@@ -241,6 +241,83 @@ def probe_f9(server: Server, count: int = 50) -> Fact:
                 "batch_seconds": round(batch_seconds, 3), "single_renames_seconds": round(single_seconds, 3)})
 
 
+def probe_f7_aba(server: Server) -> Fact:
+    """The directory id after a write that is undone, with seconds between the steps (an ABA)."""
+    root = _folder(server, "f7b")
+    server.mkdir(f"{root}/pins")
+    server.mkdir(f"{root}/pins/p")
+    server.upload(f"{root}/pins/p", "1.refs", b"one")
+
+    def pid() -> str:
+        return next((e.get("id", "") for e in server.listing(root) if e.get("name") == "pins"), "")
+
+    base = pid()
+    time.sleep(1.5)
+    server.upload(f"{root}/pins/p", "2.refs", b"two")
+    added = pid()
+    time.sleep(1.5)
+    server.delete(f"{root}/pins/p/2.refs")
+    time.sleep(1.5)
+    return fact("F7b", "directory id after a write that is undone, 1.5 s between steps", {
+        "changed_by_the_write": base != added, "back_to_the_first_value": pid() == base})
+
+
+def probe_f9b(server: Server) -> Fact:
+    """A batch move across two source folders, and of a missing source: what does the status prove?"""
+    src, dst = _folder(server, "f9m"), _folder(server, "f9d")
+    server.mkdir(f"{src}/aa")
+    server.mkdir(f"{src}/bb")
+    server.upload(f"{src}/aa", "x", b"x")
+    server.upload(f"{src}/bb", "y", b"y")
+
+    def move(parent: str, names: list[str]) -> requests.Response:
+        return server.call("POST", "/api/v2.1/repos/sync-batch-move-item/", json={
+            "src_repo_id": server.rid, "src_parent_dir": parent, "dst_repo_id": server.rid, "dst_parent_dir": dst, "src_dirents": names})
+
+    two = move(src, ["aa/x", "bb/y"])
+    missing = move(src, ["nope"])
+    return fact("F9b", "a batch move across two source folders, and of a missing source", {
+        "two_folders_status": two.status_code, "two_folders_moved": sorted(server.names(dst)),
+        "source_still_holds": [sorted(server.names(f"{src}/aa")), sorted(server.names(f"{src}/bb"))],
+        "missing_source_status": missing.status_code, "missing_source_body": missing.text[:60]})
+
+
+def probe_f9c(server: Server, trials: int = 10) -> Fact:
+    """Two concurrent batch moves of one source into two folders."""
+    both = 0
+    for _ in range(trials):
+        src, d1, d2 = _folder(server, "f9c"), _folder(server, "f9c1"), _folder(server, "f9c2")
+        server.upload(src, "obj", os.urandom(128))
+
+        def move(dst: str, parent: str = src) -> requests.Response:
+            return server.call("POST", "/api/v2.1/repos/sync-batch-move-item/", json={
+                "src_repo_id": server.rid, "src_parent_dir": parent, "dst_repo_id": server.rid, "dst_parent_dir": dst,
+                "src_dirents": ["obj"]})
+
+        _race(server, src, [lambda d=d1: move(d), lambda d=d2: move(d)])
+        if "obj" in server.names(d1) and "obj" in server.names(d2):
+            both += 1
+    return fact("F9c", "two concurrent batch moves of one source", {"trials": trials, "both_copies_exist": both})
+
+
+def probe_mtime(server: Server) -> Fact:
+    """Do a rename and a batch move keep a file's listed mtime?"""
+    src, dst = _folder(server, "mt"), _folder(server, "mtd")
+    server.upload(src, "a", b"a")
+    server.upload(src, "b", b"b")
+
+    def mtime(folder: str, name: str) -> Any:
+        return next((e.get("mtime") for e in server.listing(folder) if e.get("name") == name), None)
+
+    before_a, before_b = mtime(src, "a"), mtime(src, "b")
+    time.sleep(2.2)
+    server.rename(f"{src}/a", "a2")
+    server.call("POST", "/api/v2.1/repos/sync-batch-move-item/", json={
+        "src_repo_id": server.rid, "src_parent_dir": src, "dst_repo_id": server.rid, "dst_parent_dir": dst, "src_dirents": ["b"]})
+    return fact("F-mtime", "rename and batch move keep the listed mtime", {
+        "rename_keeps": mtime(src, "a2") == before_a, "move_keeps": mtime(dst, "b") == before_b})
+
+
 def probe_listing_cost(server: Server, count: int = 200) -> Fact:
     """The recursive listing of files, against one folder listing: shape and cost."""
     root = _folder(server, "lc")
@@ -272,7 +349,8 @@ def probe_f14(server: Server) -> Fact:
 
 
 PROBES = {"F1": probe_f1, "F2": probe_f2, "F3": probe_f3, "F4": probe_f4, "F5": probe_f5, "F6": probe_f6, "F7": probe_f7, "F8": probe_f8,
-          "F9": probe_f9, "F-list": probe_listing_cost, "F14": probe_f14}
+          "F7b": probe_f7_aba, "F9": probe_f9, "F9b": probe_f9b, "F9c": probe_f9c, "F-mtime": probe_mtime,
+          "F-list": probe_listing_cost, "F14": probe_f14}
 
 
 def main(argv: "list[str] | None" = None) -> int:
