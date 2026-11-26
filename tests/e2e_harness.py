@@ -96,13 +96,16 @@ class _Handler(BaseHTTPRequestHandler):
                 fn()
 
     def _rename_ok(self, rid, landed: str):
-        """The answer to a rename that worked: a ``200`` with a download URL (the stub's old model), or with
-        ``rename_redirects`` what the real server does: ``301``, body ``"success"``, ``Location`` naming the landing
-        (measured on CE 13.0.29, PROTOCOL.md F6)."""
-        if self.stub.faults.get("rename_redirects"):
+        """The answer to a rename that worked: what the real server does, ``301`` with body ``"success"`` and a ``Location``
+        that names the server's choice of landing (measured on CE and Pro 13.0.29, PROTOCOL.md F6), or with ``rename_200_url``
+        the old stub's ``200`` and a download URL, which no 13.0 server answers (it is what the client saw when it followed
+        the ``301``)."""
+        if not self.stub.faults.get("rename_200_url"):
             body = b'"success"'
             self.send_response(301)
-            self.send_header("Location", f"http://127.0.0.1:{self.stub.port}/api2/repos/{rid}/file/?p={quote(landed, safe='/')}")
+            # seahub's own form: ``?p=//name`` for a file at the root (measured on CE and Pro 13.0.29, review R8)
+            where = "/" + landed if landed.count("/") == 1 else landed
+            self.send_header("Location", f"http://127.0.0.1:{self.stub.port}/api2/repos/{rid}/file/?p={quote(where, safe='/')}")
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
             self.end_headers()

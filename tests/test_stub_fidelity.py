@@ -70,15 +70,19 @@ class DeleteAndRenameTests(Base):
         self.stub.faults["rename_missing_520"] = 1
         self.assertEqual(self.http.post(self.url("file", "/a"), data=form).status_code, 520)
 
-    def test_a_rename_is_a_301_with_the_landing_in_location_and_the_client_reads_it(self):
+    def test_a_rename_is_by_default_a_301_with_the_landing_in_location_and_the_client_reads_it(self):
         self.files["/a.txt"] = b"x"
-        self.stub.faults["rename_redirects"] = 1
         self.assertEqual(self.client.rename_entry_result(self.rid, "/a.txt", "b.txt"), (200, "b.txt"))
         self.assertEqual(sorted(self.files), ["/b.txt"])
         response = self.http.post(self.url("file", "/b.txt"), data={"operation": "rename", "newname": "c.txt"},
                                   allow_redirects=False)
         self.assertEqual(response.status_code, 301)
-        self.assertIn("p=/c.txt", response.headers["Location"])
+        self.assertIn("p=//c.txt", response.headers["Location"])          # seahub's form at the root
+
+    def test_the_old_200_with_a_download_url_is_still_understood_behind_a_fault(self):
+        self.files["/a.txt"] = b"x"
+        self.stub.faults["rename_200_url"] = 1
+        self.assertEqual(self.client.rename_entry_result(self.rid, "/a.txt", "b.txt"), (200, "b.txt"))
 
     def test_two_renames_of_one_source_both_win_with_the_fault(self):
         self.files["/o"] = b"object"
