@@ -23,6 +23,7 @@ helper code over a real socket.  This harness closes that gap.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -83,6 +84,32 @@ class _Handler(BaseHTTPRequestHandler):
     def stub(self) -> "SeafileStub":
         return self.server.stub  # type: ignore[attr-defined]
 
+    def date_time_string(self, timestamp=None):
+        """The ``Date`` header; the ``date_skew`` fault (seconds) moves the server's clock (PLAN_0.12 C1, PROTOCOL.md F14)."""
+        skew = self.stub.faults.get("date_skew", 0) if hasattr(self, "stub") else 0
+        return super().date_time_string((timestamp if timestamp is not None else time.time()) + skew)
+
+    def _run_hooks(self, method: str) -> None:
+        """Run the request hooks of ``stub.pause`` / ``stub.on_request`` for this request, before it is handled."""
+        for hook_method, pred, fn in list(self.stub.request_hooks):
+            if hook_method == method and pred(self.path):
+                fn()
+
+    def _rename_ok(self, rid, landed: str):
+        """The answer to a rename that worked: a ``200`` with a download URL (the stub's old model), or with
+        ``rename_redirects`` what the real server does: ``301``, body ``"success"``, ``Location`` naming the landing
+        (measured on CE 13.0.29, PROTOCOL.md F6)."""
+        if self.stub.faults.get("rename_redirects"):
+            body = b'"success"'
+            self.send_response(301)
+            self.send_header("Location", f"http://127.0.0.1:{self.stub.port}/api2/repos/{rid}/file/?p={quote(landed, safe='/')}")
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return None
+        return self._send(200, self._landing_reply(landed))
+
     def _send(self, code: int, body: bytes = b"", ctype: str = "application/json"):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
@@ -128,6 +155,7 @@ class _Handler(BaseHTTPRequestHandler):
         for pred, fn in list(getattr(self.stub, "get_hooks", [])):
             if pred(self.path):
                 fn()
+        self._run_hooks("GET")
         f = self.stub.faults
 
         if f.get("throttle", 0) > 0 and "/dir/" not in path:
@@ -183,6 +211,20 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(404, b"[]")
             if p != "/" and not self.stub.has_under(rid, p):
                 return self._send(404, b"[]")
+            query = parse_qs(urlparse(self.path).query)
+            if query.get("recursive") == ["1"]:
+                # ``?recursive=1&t=f``: every file under the folder, each with its ``parent_dir`` (modelled from
+                # SEAFILE_SERVER.md; PLAN_0.12 C0 measures the real shape).
+                return self._json(self.stub.list_recursive(rid, p, files_only=query.get("t") == ["f"]))
+            if f.get("listing_ids") and query.get("oid") and query["oid"][0] == self.stub.dir_id(rid, p):
+                body = json.dumps("uptodate").encode("utf-8")
+                self.send_response(200)
+                self.send_header("oid", query["oid"][0])
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return None
             return self._json(self.stub.list_dir(rid, p))
 
         if path.startswith("/api2/repos/") and path.endswith("/file/"):
@@ -276,6 +318,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self._read_body()
+        self._run_hooks("POST")
         if self._write_fault():
             return
         path = urlparse(self.path).path
@@ -306,7 +349,14 @@ class _Handler(BaseHTTPRequestHandler):
                 files = self.stub.files.setdefault(rid, {})
                 new = _norm(p.rsplit("/", 1)[0] + "/" + form.get("newname", [""])[0])
                 if p not in files:
-                    return self._send(404, b'{"error":"not found"}')
+                    twin = self.stub.recent_rename.get((rid, p)) if self.stub.faults.get("rename_both_win") else None
+                    if twin is not None:
+                        # Two simultaneous renames of one source to two names both answer 200 and both names exist
+                        # (7 of 10 trials on CE 13.0.29; PROTOCOL.md F4): the second one finds the bytes the first moved.
+                        files[new] = twin
+                        return self._rename_ok(rid, new)
+                    # The real server answers 520 for a rename of a missing source (PROTOCOL.md F6).
+                    return self._send(520 if self.stub.faults.get("rename_missing_520") else 404, b'{"error":"not found"}')
                 if new in files:
                     # Measured on CE 13.0.28: the rename onto a taken name
                     # answers success and creates "<name> (1)" beside the
@@ -325,9 +375,11 @@ class _Handler(BaseHTTPRequestHandler):
                         n += 1
                         dup = f"{parent}{slash}{stem} ({n}){suffix}"
                     files[dup] = files.pop(p)
-                    return self._send(200, self._landing_reply(dup))
+                    self.stub.recent_rename[(rid, p)] = files[dup]
+                    return self._rename_ok(rid, dup)
                 files[new] = files.pop(p)
-                return self._send(200, self._landing_reply(new))
+                self.stub.recent_rename[(rid, p)] = files[new]
+                return self._rename_ok(rid, new)
         if path == "/api/v2.1/repos/sync-batch-copy-item/":
             req = json.loads(body.decode("utf-8") or "{}")
             rid = req["src_repo_id"]
@@ -389,6 +441,10 @@ class _Handler(BaseHTTPRequestHandler):
                 parent = unicodedata.normalize("NFC", parent)
                 filename = unicodedata.normalize("NFC", filename).replace('"', "%22")
             target = _norm(parent + "/" + filename)
+            if (self.stub.faults.get("strict_parent") and _norm(parent) != "/"
+                    and not self.stub.has_under(rid, parent)):
+                # The real server refuses an upload into a folder that does not exist (PROTOCOL.md; D18 row 5).
+                return self._send(400, b'{"error": "Parent dir doesn\'t exist."}')
             if self.stub.faults.get("upload_fail_path") and self.stub.faults["upload_fail_path"] in target:
                 return self._send(500, b"injected failure")
             rng = re.match(r"bytes (\d+)-(\d+)/(\d+)", self.headers.get("Content-Range", ""))
@@ -459,6 +515,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         self._drain()
+        self._run_hooks("DELETE")
         if self._write_fault():
             return
         rid, p = self._rid(), _norm(self._query_p())
@@ -478,7 +535,34 @@ class _Handler(BaseHTTPRequestHandler):
         if p in files:
             del files[p]
             return self._send(200, b'{"success":true}')
+        if self.stub.faults.get("delete_dir_via_file") and any(k.startswith(p + "/") for k in files):
+            # ``DELETE`` through ``/file/`` of a folder removes the tree and answers 200 (measured on CE 13.0.29, PROTOCOL.md F5).
+            for k in [k for k in files if k.startswith(p + "/")]:
+                del files[k]
+            return self._send(200, b'{"success":true}')
+        if self.stub.faults.get("delete_missing_ok"):
+            return self._send(200, b'{"success":true}')          # a missing name answers 200 too (PROTOCOL.md F5)
         return self._send(404, b"{}")
+
+
+class Pause:
+    """A request held between two steps: ``reached`` is set when the request arrives, ``release()`` lets it go.
+
+    Made by ``SeafileStub.pause``; the point of the harness (PLAN_0.12 C1): stop one client's request, run another writer, then
+    release, so an interleaving is a test and not luck.
+    """
+
+    def __init__(self, timeout: float = 30.0) -> None:
+        self.reached = threading.Event()
+        self._go = threading.Event()
+        self._timeout = timeout
+
+    def __call__(self) -> None:
+        self.reached.set()
+        self._go.wait(self._timeout)
+
+    def release(self) -> None:
+        self._go.set()
 
 
 class SeafileStub:
@@ -506,6 +590,10 @@ class SeafileStub:
         self.explicit_dirs = False
         self.dirs: dict[str, set[str]] = {}
         self.get_hooks: list[tuple[Any, Any]] = []
+        #: ``(method, predicate on the request path, function)`` run before a request is handled (``pause``, ``on_request``).
+        self.request_hooks: list[tuple[str, Any, Any]] = []
+        #: ``(repo, path)`` -> the bytes of the last file renamed away from it (``rename_both_win``).
+        self.recent_rename: dict[tuple[str, str], bytes] = {}
         self.partial: dict[tuple[str, str], bytearray] = {}
         self.port = 0
         self._httpd = None
@@ -543,11 +631,61 @@ class SeafileStub:
         self.conflict_copies = []
         self.raw_hits.clear()
         self.get_hooks.clear()
+        self.request_hooks.clear()
+        self.recent_rename.clear()
         self.partial.clear()
         self.explicit_dirs = False
         self.dirs.clear()
 
+    # -- interleavings ----------------------------------------------------
+    def pause(self, method: str, contains: str, *, once: bool = True) -> Pause:
+        """Hold the next request of *method* whose path contains *contains*; run something else; ``release()`` it."""
+        hold = Pause()
+        fired = threading.Event()
+
+        def hook() -> None:
+            if once and fired.is_set():
+                return
+            fired.set()
+            hold()
+
+        self.request_hooks.append((method, lambda path: contains in path, hook))
+        return hold
+
+    def on_request(self, method: str, contains: str, fn: Any) -> None:
+        """Run *fn* once, in the server's thread, before the next matching request is handled."""
+        done = threading.Event()
+
+        def hook() -> None:
+            if not done.is_set():
+                done.set()
+                fn()
+
+        self.request_hooks.append((method, lambda path: contains in path, hook))
+
     # -- store helpers ----------------------------------------------------
+    def dir_id(self, repo_id: str, path: str) -> str:
+        """A directory id that changes only when something under it changes (PROTOCOL.md F7), from the files' content ids."""
+        prefix = _norm(path).rstrip("/") + "/"
+        rows = sorted((k, self.file_id(v)) for k, v in self.files.get(repo_id, {}).items() if k.startswith(prefix))
+        return hashlib.sha1(repr(rows).encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def file_id(data: bytes) -> str:
+        """A file id that is a content id (PROTOCOL.md F8): equal bytes, equal id (the real one is Seafile's own hash)."""
+        return hashlib.sha1(data).hexdigest() if data else "0" * 40
+
+    def list_recursive(self, repo_id: str, path: str, *, files_only: bool) -> list[dict]:
+        prefix = _norm(path).rstrip("/") + "/"
+        now_ts = int(time.time())
+        out = []
+        for key, data in sorted(self.files.get(repo_id, {}).items()):
+            if key.startswith(prefix):
+                parent, _, leaf = key.rpartition("/")
+                out.append({"type": "file", "name": leaf, "parent_dir": parent + "/", "mtime": now_ts, "size": len(data),
+                            "id": self.file_id(data)})
+        return out
+
     def has_under(self, repo_id: str, path: str) -> bool:
         prefix = _norm(path).rstrip("/") + "/"
         return (any(k.startswith(prefix) for k in self.files.get(repo_id, {}))
@@ -565,10 +703,16 @@ class SeafileStub:
                 d = rest.split("/")[0]
                 if d not in seen:
                     seen.add(d)
-                    out.append({"type": "dir", "name": d, "mtime": now_ts})
+                    entry = {"type": "dir", "name": d, "mtime": now_ts}
+                    if self.faults.get("listing_ids"):
+                        entry["id"] = self.dir_id(repo_id, prefix + d)
+                    out.append(entry)
             else:
                 file_bytes = self.files.get(repo_id, {}).get(key, b"")
-                out.append({"type": "file", "name": rest, "mtime": now_ts, "size": len(file_bytes)})
+                entry = {"type": "file", "name": rest, "mtime": now_ts, "size": len(file_bytes)}
+                if self.faults.get("listing_ids"):
+                    entry["id"] = self.file_id(file_bytes)
+                out.append(entry)
         for d in sorted(self.dirs.get(repo_id, ())):
             if d.startswith(prefix):
                 name = d[len(prefix):].split("/")[0]
