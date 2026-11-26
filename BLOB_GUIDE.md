@@ -80,6 +80,7 @@ A reference kept outside the store (git, a notebook) does not protect an object 
 sfblob put dataset.tar --pin thesis        # the pin is written first, then the object is listed
 sfblob pin thesis sha256:<full reference>... [--from-file refs.txt]
 sfblob pin ls                 # every pin; `sfblob pin ls NAME` shows one
+sfblob pin thesis --from-record blobs.txt   # keep every object a record file names (the roots live on the server)
 sfblob unpin thesis
 ```
 
@@ -91,6 +92,8 @@ In this version `gc` is a **report only**: it says what no pin names, which inte
 sfblob verify                      # every object is present
 sfblob verify --deep               # also reads each object back and hashes it (reads every byte)
 sfblob verify --from blobs.txt     # every entry of a record, at its recorded size
+sfblob verify --deep --subset 3/7  # a seventh of the objects (by fan-out folder): run 1/7 to 7/7 on seven days, no state file
+sfblob status                      # is this store all right? marker, counts, pins, cache, and the next command to run
 sfblob exists sha256:...           # exit 1 when one is missing
 sfblob ls                          # every object and its size
 sfblob usage                       # how many objects and bytes, and the local cache
@@ -109,11 +112,31 @@ sfblob cache --clear
 
 Once over its bound the cache trims down to 70% of it, so it is not trimmed one object at a time. A path printed by `get` or `path` is not evicted for a minute.
 
+## 7b. Files you already back up with the snapshot tool
+
+A git vault in payload mode keeps its large files at `<vault>/payload/objects/<sha256[:2]>/<sha256>`, which is the same name and the same bytes as a blob object. So the commands that only read can open the vault as it is, with no copy and no upload:
+
+```
+sfblob --store seafile://<library>/<vault folder> --payload-vault ls
+sfblob --store seafile://<library>/<vault folder> --payload-vault get -o big.tar sha256:<reference>
+sfblob --store seafile://<library>/<vault folder> --payload-vault verify --deep --subset 1/7
+```
+
+`--payload-vault` works with `get`, `path`, `cat`, `exists`, `stat`, `ls`, `usage`, `verify` and `payload-record`; it is read-only (`put`, `pin`, `unpin`, `gc`, `init` and `status` are refused), and a vault is never adopted as a store without it. To restore the vault's payload files by path, write a record from a snapshot's manifest and use it with `get --from`:
+
+```
+sfblob --store seafile://<library>/<vault folder> --payload-vault payload-record -o vault.txt   # the newest snapshot, or --rev
+sfblob --store seafile://<library>/<vault folder> --payload-vault get --from vault.txt --to restored/
+```
+
+The record holds only the **payload** files (path, size, sha256). The vault's other files (the small ones git keeps), their modes and their modification times are not in it, and the command says how many it left out: do not delete the vault on the strength of the record. Nothing is moved or copied: the payload stays where the snapshot tool put it, and a payload `gc` still sees it as its own.
+
 ## 8. Scripts and AI agents
 
 - Standard output is the answer and nothing else; notes, warnings and progress go to standard error.
 - `--json` answers with one JSON document, including the items that failed. Nothing ever prompts.
-- Exit codes: `0` success, `1` failure (a missing object, a server error), `2` a usage error (including a malformed reference). `exists` exits 1 when any reference is missing.
+- With `--json` a failure is one document on standard output as well as the text on standard error: `{"ok": false, "error": {"code": "network", "message": "...", "retryable": true, "exit": 3}}`. The codes are `usage` (2), `network` (3, retryable: run it again), `server`, `auth`, `store` (a fact about the store: not in the store, a marker this version will not use) and `io` (1). Without `--json` nothing is written to standard output.
+- Exit codes: `0` success, `1` failure (a fact about the store: a missing object, a marker this version will not use, a pin that names an object that is gone), `2` a usage error (including a malformed reference), `3` the server or the network failed (a dropped connection, a timeout: run it again), `130` interrupted. `exists` exits 1 when any reference is missing.
 - The shared flags (`--store`, `--cache-dir`, `--json`, `--jobs`, `-q`) work before or after the command's name.
 
 ## 9. What to know before you rely on it
@@ -136,7 +159,8 @@ Once over its bound the cache trims down to 70% of it, so it is not trimmed one 
 | `path REF`, `cat REF` | the cache path; the bytes on standard output |
 | `exists REF...`, `stat REF` | presence; size |
 | `ls`, `usage` | the objects; counts and sizes |
-| `verify [REF...]` | presence and size; `--deep`, `--from RECORD` |
+| `verify [REF...]` | presence and size; `--deep`, `--from RECORD`, `--subset K/N` |
+| `status` | one read-only look at the store: marker, counts, pins, cache, and what to run next |
 | `pin NAME REF...`, `pin ls`, `unpin NAME` | keep objects from a later `gc` |
 | `gc` | a report; changes nothing |
 | `log [PATTERN]` | find a reference by the file's name (local) |

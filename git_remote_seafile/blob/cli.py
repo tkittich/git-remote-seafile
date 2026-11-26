@@ -1,7 +1,7 @@
 """``seafile-blob`` (``sfblob``, ``git-seafile-blob``, ``seafile blob``): the blob store's command line (STORE.md D3, CLI.md).
 
 Plain lines by default and one JSON document with ``--json``; no prompt ever (a command is told what to do by its
-flags); exit 0 success, 1 failure, 2 usage error.  Standard output is the answer and nothing else; every note,
+flags); exit 0 success, 1 failure (a fact about the store), 2 usage error, 3 the server or the network failed (run it again).  Standard output is the answer and nothing else; every note,
 warning and progress line goes to standard error.  ``offload``, ``link`` and ``read`` are not in this version.
 """
 
@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from ..client import SeafileAPIError, SeafileAuthError
+from ..client import SeafileAPIError, SeafileAuthError, SeafileConnectionError
 from ..units import format_bytes
 from . import cache as cache_mod
 from . import gcreport, pins, putlog, refs, store, tree
@@ -57,6 +57,12 @@ def store_url(given: "str | None") -> str:
     return url
 
 
+#: Set by ``main`` for the command that runs: ``--payload-vault`` opens a vault's payload objects, read-only.
+_PAYLOAD_VAULT = False
+#: What cannot be done to a vault's payload (it is read-only and is not a store).
+_NEEDS_A_STORE = frozenset({"put", "pin", "unpin", "gc", "init", "status"})
+
+
 def open_store(url: str, cache_dir: "str | None") -> store.Store:
     from ..client import SeafileClient
     from ..url import parse_seafile_url
@@ -79,6 +85,9 @@ def open_store(url: str, cache_dir: "str | None") -> store.Store:
         # Decided from the server the client actually uses, not from the URL's text: ``seafile://lib/folder`` names no
         # server, and the one in the configuration may be plain http (review R6 G3, D2).
         plain_http = str(client.server_url or "").lower().startswith("http://")
+        if _PAYLOAD_VAULT:
+            from .payload_view import PayloadView
+            return PayloadView(client, known["id"], parsed.repo_path, cache, verify_by_download=plain_http, factory=factory)
         return store.Store(client, known["id"], parsed.repo_path, cache, verify_by_download=plain_http, factory=factory)
 
     return factory()
@@ -171,6 +180,9 @@ def _common(top: bool) -> argparse.ArgumentParser:
     common.add_argument("--jobs", type=int, default=default(4), help="transfers at once for a folder (default 4; the server "
                                                                        "slows a client down above about that)")
     common.add_argument("-q", "--quiet", action="store_true", default=default(False), help="no progress line")
+    common.add_argument("--payload-vault", action="store_true", default=default(False),
+                        help="read the store address as a git vault in payload mode: its payload/objects are read, never written "
+                             "(get, path, cat, exists, stat, ls, usage, verify, payload-record)")
     return common
 
 
@@ -232,6 +244,8 @@ def _parser() -> argparse.ArgumentParser:
     pin.add_argument("name", help="the pin's name, or `ls` to list pins")
     pin.add_argument("refs", nargs="*", help="full references to keep (with `ls`: the one pin to list)")
     pin.add_argument("--from-file", metavar="FILE", help="read references from FILE, one a line (- for standard input)")
+    pin.add_argument("--from-record", metavar="FILE", help="pin every object a record file names (so the roots live on the server, "
+                     "where every machine's `gc` sees them)")
 
     unpin = sub.add_parser("unpin", parents=shared, help="remove a pin (objects only it kept become unused)")
     unpin.add_argument("name")
@@ -243,10 +257,17 @@ def _parser() -> argparse.ArgumentParser:
     verify.add_argument("refs", nargs="*", help="references (default: every object, or those in --from)")
     verify.add_argument("--from", dest="record", metavar="FILE", help="check every entry of a record file, at its recorded size")
     verify.add_argument("--deep", action="store_true", help="download each object and check its hash (reads every byte)")
+    verify.add_argument("--subset", metavar="K/N", help="only the objects whose fan-out folder falls in part K of N (1 <= K <= N): "
+                        "run 1/7 to 7/7 on seven days to check every object, with no state file")
 
     for name in NOT_YET:          # known words, so a global flag before one answers "not yet" and not a usage error
         sub.add_parser(name, parents=shared, add_help=False).add_argument("rest", nargs=argparse.REMAINDER)
 
+    prec = sub.add_parser("payload-record", parents=shared, help="write a record file (path, size, sha256) for a vault's payload "
+                                                              "files, from a snapshot's manifest (use with --payload-vault and get --from)")
+    prec.add_argument("--rev", help="the snapshot (default: the newest branch of the vault)")
+    prec.add_argument("-o", "--output", required=True, metavar="FILE", help="the record file to write (it must not exist)")
+    sub.add_parser("status", parents=shared, help="is this store all right? marker, counts, pins, cache, and what to run next")
     sub.add_parser("ls", parents=shared, help="list the objects in the store, with their sizes")
     sub.add_parser("usage", parents=shared, help="how many objects the store holds, how many bytes, and the local cache")
 
@@ -503,6 +524,90 @@ def _usage(args: argparse.Namespace) -> int:
     return 0
 
 
+def _manifest_of_vault(url: str, rev: "str | None") -> "tuple[dict[str, Any], int]":
+    """The payload manifest of the vault's snapshot, and how many other files that snapshot keeps in git.  Clones the vault's git
+    data (small: payload files are not in git) with the helper, into a temporary folder that is removed."""
+    import subprocess
+
+    from ..snapshot import gitrun, payload_manifest, payload_upload
+    with tempfile.TemporaryDirectory(prefix="sfblob-vault-") as scratch:
+        git_dir = Path(scratch) / "vault.git"
+        cloned = subprocess.run(["git", "clone", "--bare", "--quiet", url, str(git_dir)], capture_output=True, text=True, timeout=1800)
+        if cloned.returncode != 0:
+            raise store.StoreError(f"could not read the vault's git data from {url}: {cloned.stderr.strip()[-300:]}")
+        work = Path(scratch)
+        if not rev:
+            heads = gitrun.git(git_dir, None, ["for-each-ref", "--sort=-committerdate", "--count=1", "--format=%(objectname)",
+                                               "refs/heads"], cwd=work, check=False)
+            rev = heads.stdout.strip() or "HEAD"
+        manifest = payload_manifest.load_manifest(git_dir, work, rev)
+        if manifest is None:
+            raise store.StoreError(f"{rev[:12]} of the vault has no payload manifest ({payload_upload.PAYLOAD_MANIFEST}): "
+                                   "it holds no payload files")
+        listing = gitrun.git(git_dir, None, ["ls-tree", "-r", "--name-only", rev], cwd=work, check=False)
+        in_git = len([line for line in listing.stdout.splitlines() if line and not line.startswith(payload_upload.PAYLOAD_RESERVED_DIR)])
+        return manifest, in_git
+
+
+def _payload_record(args: argparse.Namespace) -> int:
+    from . import payload_view, record
+    if not _PAYLOAD_VAULT:
+        raise UsageError("payload-record reads a vault: add --payload-vault and name the vault with --store")
+    out = Path(args.output)
+    if out.exists():
+        raise UsageError(f"{out} already exists; payload-record does not overwrite")
+    url = store_url(args.store)
+    manifest, other = _manifest_of_vault(url, args.rev)
+    entries = payload_view.records_from_manifest(manifest)
+    out.write_text(record.render(entries), encoding="utf-8", newline="\n")
+    total = sum(e.size for e in entries)
+    _say({"record": str(out), "files": len(entries), "bytes": total, "other_files_in_git": other}, args,
+         f"wrote {len(entries)} payload file(s), {format_bytes(total)}, to {out}")
+    if other:
+        _err(f"Note: {other} other file(s) of this snapshot are kept in git, not in the payload, and are not in this record "
+             "(nor are modes or modification times): deleting the vault after using the record would lose them")
+    return 0
+
+
+def _status(args: argparse.Namespace) -> int:
+    """One read-only look: which store, what it holds, what no pin names, what a pin names that is gone, and the next command."""
+    url = store_url(args.store)
+    base = open_store(url, args.cache_dir)
+    base.check_root(create=False)
+    report = gcreport.scan(base)
+    cache = base.cache
+    features = {key: list(base.marker.get(key, [])) for key in ("incompat", "ro_compat", "compat") if base.marker.get(key)}
+    next_steps: "list[str]" = []
+    if report.missing:
+        next_steps.append("sfblob put <the file> --pin <name>   (a pinned object is not in the store: store it again)")
+    if report.unused:
+        next_steps.append("sfblob pin <name> <reference>   (objects no pin names would be collected: keep the ones you need)")
+    if report.foreign:
+        next_steps.append("look at the entries `sfblob gc` calls foreign: this version leaves them alone")
+    if base._read_only_because:
+        next_steps.append("use a newer sfblob to write to this store")
+    rows: "dict[str, Any]" = {
+        "store": url, "format": base.marker.get("format"), "features": features, "writable": not base._read_only_because,
+        "objects": len(report.objects), "bytes": sum(report.objects.values()), "pins": len(report.pins),
+        "pinned_objects": len(report.pinned), "unused": len(report.unused), "missing": len(report.missing),
+        "foreign": len(report.foreign), "newer": len(report.newer), "temporaries": len(report.temporaries),
+        "cache_objects": len(cache.objects()), "cache_bytes": cache.used(), "cache_limit": cache.size_limit, "next": next_steps}
+    lines = [
+        f"store    : {url} (format {rows['format']}{', ' + ', '.join(f'{k}: {v}' for k, v in features.items()) if features else ''}"
+        f"{'' if rows['writable'] else '; read-only for this version'})",
+        f"objects  : {rows['objects']}, {format_bytes(rows['bytes'])}",
+        f"pins     : {rows['pins']} pin(s) keep {rows['pinned_objects']} object(s); {rows['unused']} object(s) no pin names; "
+        f"{rows['missing']} pinned object(s) not in the store",
+        f"cache    : {rows['cache_objects']} object(s), {format_bytes(rows['cache_bytes'])}"
+        + (f", kept to {format_bytes(cache.size_limit)}" if cache.size_limit is not None else ""),
+    ]
+    if rows["foreign"] or rows["newer"] or rows["temporaries"]:
+        lines.append(f"other    : {rows['foreign']} foreign, {rows['newer']} from a newer version, {rows['temporaries']} interrupted upload(s)")
+    lines += ["next     : " + step for step in next_steps] or ["next     : nothing to do"]
+    _say(rows, args, "\n".join(lines))
+    return 1 if report.missing else 0
+
+
 def _log(args: argparse.Namespace) -> int:
     base_cache = cache_mod.Cache(Path(args.cache_dir) if args.cache_dir else None)
     rows = putlog.search(base_cache, args.pattern)
@@ -548,7 +653,7 @@ def _init(args: argparse.Namespace) -> int:
 def _pin(args: argparse.Namespace) -> int:
     base = open_store(store_url(args.store), args.cache_dir)
     if args.name == "ls":
-        if args.from_file or len(args.refs) > 1:
+        if args.from_file or args.from_record or len(args.refs) > 1:
             raise UsageError("`pin ls` takes at most one pin name; to pin references, give the pin another name")
         base.check_root(create=False)
         held = pins.read_all(base)
@@ -569,8 +674,14 @@ def _pin(args: argparse.Namespace) -> int:
         except OSError as exc:
             raise UsageError(f"cannot read {args.from_file}: {exc}") from None
         texts += [line.strip() for line in raw.splitlines() if line.strip()]
+    if args.from_record:
+        from . import record
+        try:
+            texts += [str(e.ref) for e in record.parse(Path(args.from_record).read_text(encoding="utf-8"))]
+        except (OSError, record.RecordError) as exc:
+            raise UsageError(f"{args.from_record}: {exc}") from None
     if not texts:
-        raise UsageError("pin needs references, or --from-file FILE")
+        raise UsageError("pin needs references, or --from-file FILE, or --from-record FILE")
     wanted = _refs(texts)
     if any(not r.is_full for r in wanted):
         raise UsageError("a pin names full references (sha256:<64 hex>), not prefixes")
@@ -636,6 +747,14 @@ def _gc(args: argparse.Namespace) -> int:
     return exit_code
 
 
+def _subset(text: str) -> "tuple[int, int]":
+    """``K/N`` -> (K, N): part K of N, by the object's two-hex fan-out folder (deterministic, so no state file is needed)."""
+    match = re.fullmatch(r"(\d+)/(\d+)", text.strip())
+    if not match or not 1 <= int(match.group(1)) <= int(match.group(2)) <= 256:
+        raise UsageError(f"--subset {text!r}: write K/N with 1 <= K <= N <= 256, as 3/7")
+    return int(match.group(1)), int(match.group(2))
+
+
 def _verify(args: argparse.Namespace) -> int:
     base = open_store(store_url(args.store), args.cache_dir)
     base.check_root(create=False)
@@ -650,6 +769,9 @@ def _verify(args: argparse.Namespace) -> int:
     wanted += [(_resolved(base, r), None) for r in parsed]
     if not wanted and not args.record:
         wanted = [(r, s) for r, s in base.objects()]          # an empty record names nothing: it verifies nothing
+    if args.subset:
+        part, parts = _subset(args.subset)
+        wanted = [(r, s) for r, s in wanted if int(r.hex[:2], 16) % parts == part - 1]
     rows: "list[dict[str, Any]]" = []
     bad = 0
     for ref, size in wanted:
@@ -680,7 +802,7 @@ def _verify(args: argparse.Namespace) -> int:
 
 
 _COMMANDS = {"put": _put, "get": _get, "path": _path, "cat": _cat, "exists": _exists, "stat": _stat, "cache": _cache,
-             "ls": _ls, "usage": _usage, "log": _log, "init": _init, "pin": _pin, "unpin": _unpin, "gc": _gc,
+             "ls": _ls, "usage": _usage, "status": _status, "payload-record": _payload_record, "log": _log, "init": _init, "pin": _pin, "unpin": _unpin, "gc": _gc,
              "verify": _verify}
 
 
@@ -694,27 +816,40 @@ def main(argv: "list[str] | None" = None) -> int:
     if not args.command:
         parser.print_help(sys.stderr)
         return 2
+    global _PAYLOAD_VAULT
+    _PAYLOAD_VAULT = bool(getattr(args, "payload_vault", False))
+    if _PAYLOAD_VAULT and args.command in _NEEDS_A_STORE:
+        _err(f"{PROG}: --payload-vault opens a vault's payload read-only: `{args.command}` is for a blob store")
+        return 2
     if args.command in NOT_YET:
-        _err(f"{PROG}: `{args.command}` is not in this version yet (put, get, path, cat, exists, stat, cache, ls, usage, log, init, pin, unpin, gc and verify are)")
+        _err(f"{PROG}: `{args.command}` is not in this version yet (put, get, path, cat, exists, stat, cache, ls, usage, status, log, init, pin, unpin, gc and verify are)")
         return 1          # not a mistake in how it was called, so not the usage code
+    def failed(code: str, status: int, message: str, retryable: bool = False) -> int:
+        """Say it on standard error as ever; with ``--json`` also as one document on standard output, so a program can tell "the
+        network failed, run it again" from "that object is not in the store" without reading prose."""
+        _err(f"{PROG}: {message}")
+        if getattr(args, "json", False):
+            sys.stdout.write(json.dumps({"ok": False, "error": {"code": code, "message": message, "retryable": retryable,
+                                                                "exit": status}}, sort_keys=True) + "\n")
+        return status
+
     try:
         return _COMMANDS[args.command](args)
     except UsageError as exc:
-        _err(f"{PROG}: {exc}")
-        return 2
+        return failed("usage", 2, str(exc))
+    except SeafileConnectionError as exc:
+        return failed("network", 3, f"the server or the network failed ({exc}); run it again", retryable=True)
     except SeafileAPIError as exc:
-        _err(f"{PROG}: the server said: {exc}")
-        return 1
+        return failed("server", 1, f"the server said: {exc}")
     except SeafileAuthError as exc:
-        _err(f"{PROG}: {exc}")
-        return 1
+        return failed("auth", 1, str(exc))
+    except store.StoreTransportError as exc:
+        return failed("network", 3, f"{exc} (the server or the network failed: run it again)", retryable=True)
     except (store.StoreError, refs.RefError, OSError) as exc:
-        _err(f"{PROG}: {exc}")
-        return 1
+        return failed("store" if isinstance(exc, (store.StoreError, refs.RefError)) else "io", 1, str(exc))
     except KeyboardInterrupt:
         _err("\nInterrupted.")
         return 130
-
 
 if __name__ == "__main__":
     sys.exit(main())

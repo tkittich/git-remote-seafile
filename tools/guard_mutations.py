@@ -98,6 +98,22 @@ M = [
     (B + "store.py", "        if not self._marker_checked:\n            self.check_root(create=False)          # the marker's feature lists", "        if False:\n            self.check_root(create=False)          # the marker's feature lists", T + "RoundSevenTests.test_the_pins_api_on_a_fresh_store_object_still_honours_the_marker"),
     (B + "tree.py", "        if names is None:\n            names = {unicodedata.normalize", "        if True:\n            names = {unicodedata.normalize", T + "RestoreCostTests.test_a_restore_copies_each_file_once_and_lists_each_folder_once"),
     (B + "cli.py", '"missing_list": [', '"missing_x": [', "tests.test_blob_cli.CommandTests.test_gc_json_names_the_missing_objects", "error_ok"),
+    # folded in from 0.11.1: status, --subset, pin --from-record, exit code 3
+    (B + "cli.py", 'run it again")\n        return 3', 'run it again")\n        return 1', "tests.test_blob_round6b.CommandGuardTests.test_a_connection_error_that_escapes_a_command_exits_3_too"),
+    (B + "cli.py", 'run it again)")\n        return 3', 'run it again)")\n        return 1', "tests.test_blob_round6b.CommandGuardTests.test_a_dropped_connection_exits_3_and_a_fact_about_the_store_exits_1"),
+    (B + "cli.py", "wanted = [(r, s) for r, s in wanted if int(r.hex[:2], 16) % parts == part - 1]", "pass", "tests.test_blob_round6b.CommandGuardTests.test_verify_subset_partitions_the_objects_by_fan_out_folder"),
+    (B + "cli.py", "    if args.from_record:\n        from . import record", "    if False:\n        from . import record", "tests.test_blob_round6b.CommandGuardTests.test_pin_from_record_pins_every_object_the_record_names", "error_ok"),
+    (B + "cli.py", "    return 1 if report.missing else 0", "    return 0", "tests.test_blob_round6b.CommandGuardTests.test_status_exits_1_and_names_the_fix_when_a_pinned_object_is_gone"),
+    # structured --json failures
+    (B + "cli.py", "        if getattr(args, \"json\", False):\n            sys.stdout.write(json.dumps({\"ok\": False,", "        if False:\n            sys.stdout.write(json.dumps({\"ok\": False,", "tests.test_blob_round6b.CommandGuardTests.test_json_failures_are_one_document_with_a_code_and_whether_to_retry", "error_ok"),
+    (B + "cli.py", 'failed: run it again)", retryable=True)', 'failed: run it again)", retryable=False)', "tests.test_blob_round6b.CommandGuardTests.test_json_failures_are_one_document_with_a_code_and_whether_to_retry"),
+    # D1a and D1b: a vault's payload, read-only
+    (B + "payload_view.py", '        raise StoreError(READ_ONLY.format(what="put"))\n\n    def would_put', '        return None\n\n    def would_put', "tests.test_blob_payload_view.PayloadViewTests.test_nothing_can_be_written_and_nothing_was"),
+    (B + "payload_view.py", "        pass          # never the store's layout rules", "        client.store_layout = True", "tests.test_blob_payload_view.PayloadViewTests.test_the_client_is_never_told_it_is_a_stores_layout"),
+    (B + "payload_view.py", '    OBJECTS = "payload/objects"', '    OBJECTS = "blobs"', "tests.test_blob_payload_view.PayloadViewTests.test_the_read_verbs_work_on_a_vaults_payload_objects"),
+    (B + "payload_view.py", 'if not any(e.get("name") == "payload"', 'if False and not any(e.get("name") == "payload"', "tests.test_blob_payload_view.PayloadViewTests.test_a_folder_with_no_payload_is_not_a_vault"),
+    (B + "cli.py", "    if _PAYLOAD_VAULT and args.command in _NEEDS_A_STORE:", "    if False:", "tests.test_blob_payload_view.PayloadVaultCommandTests.test_the_commands_that_write_are_refused_with_a_usage_error"),
+    (B + "cli.py", "    if other:\n        _err(f\"Note: {other} other file(s)", "    if False:\n        _err(f\"Note: {other} other file(s)", "tests.test_blob_payload_view.PayloadRecordTests.test_payload_record_writes_the_record_says_what_it_leaves_out_and_get_from_restores_it"),
 ]
 
 only = sys.argv[1:]
