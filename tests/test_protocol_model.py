@@ -101,6 +101,13 @@ class TwoRunsAtOnce(unittest.TestCase):
                 self.assertIsNone(found, found)
                 self.assertGreater(states, 20000, "the second run is not being explored")
 
+    def test_a_batch_move_that_answers_success_and_moves_nothing_loses_nothing(self):
+        # F9: no run decides from a status (PROTOCOL.md section 4), so a "tombstoned" object that never moved changes no decision
+        env = model.Env("grace", False, True, True, True)
+        states, found = model.explore(ALL, env)
+        self.assertIsNone(found, found)
+        self.assertGreater(states, 250000)
+
     def test_with_the_witness_proving_only_the_root_the_quarantine_is_still_what_saves_two_runs(self):
         env = model.Env("grace", False, True, True)
         self.assertIsNotNone(model.explore(ALL - {"quarantine"}, env)[1])

@@ -53,6 +53,7 @@ class Env:
     witness_covers_pins: bool = True
     two_runs: bool = False          # a second run 1 starts at any time, with its own tombstone suffix (two ``gc`` at once, I4)
     double_rename: bool = False     # F4: two renames of one source can both succeed, so a second tombstone copy appears
+    silent_noop: bool = False       # F9: a batch move can answer success and move nothing, so a run believes it tombstoned
 
 
 DEFAULT_ENV = Env()
@@ -189,6 +190,8 @@ def _step(world: World, who: str, a: Actor, rules: frozenset[str], env: Env) -> 
                     yield move(replace(a, pc="end"))
         elif a.pc == "tombstone":
             nxt_pc = "witness2" if reread else "decide_delete"
+            if env.silent_noop:
+                yield move(replace(a, pc=nxt_pc))                              # F9: "success", nothing moved
             if obj:                                                             # the rename acts on the real state
                 yield move(replace(a, pc=nxt_pc), (0, tomb | bit, pin))
             elif env.double_rename and tomb and not tomb & bit:
@@ -301,6 +304,7 @@ ENVIRONMENTS = {
     "two gc runs at once, lag under the grace, witness proves pins": Env("grace", True, two_runs=True),
     "two gc runs at once, F4 double rename, lag under the grace, witness proves pins": Env("grace", True, True, True),
     "two gc runs at once, F4 double rename, lag under the grace, witness proves only the root": Env("grace", False, True, True),
+    "two gc runs at once, F4 and F9 (a batch move that moves nothing), witness proves only the root": Env("grace", False, True, True, True),
 }
 
 
