@@ -225,6 +225,10 @@ class SeafileAPIError(Exception):
     pass
 
 
+class NotAFileError(SeafileAPIError):
+    """A name that was to be deleted as a file holds a folder: nothing is deleted (``DELETE`` through ``/file/`` removes a folder's whole tree)."""
+
+
 class UploadCorruptedError(SeafileAPIError):
     """The server stored a chunk of an upload one byte too long (its multipart parser, measured on CE 13.0).
 
@@ -2757,6 +2761,23 @@ class SeafileClient:
             self._forget_dirs_under(repo_id, clean_path)
             return True
         return False
+
+    def delete_file_checked(self, repo_id: str, path: str) -> bool:
+        """Delete a **file**: ``False`` when nothing is there, ``NotAFileError`` when a folder holds the name.
+
+        ``delete_entry`` answers 200 for a missing name and, through ``/file/``, removes a whole folder tree (PROTOCOL.md F5, measured),
+        so a delete that must never take a folder looks first (a fresh listing of the parent).  The look and the delete are two requests:
+        the callers of this one delete names they made themselves (``<sha>.gc-<run>``), which nobody makes into a folder in between
+        (typed delete, PLAN_0.12 C2a; round 9)."""
+        clean_path = "/" + path.strip("/")
+        parent, _, leaf = clean_path.rpartition("/")
+        entries = self.list_dir_checked(repo_id, parent or "/", fresh=True) or []
+        entry = next((e for e in entries if e.get("name") == leaf), None)
+        if entry is None:
+            return False
+        if entry.get("type") == "dir":
+            raise NotAFileError(f"{clean_path} is a folder, not a file: it is left alone")
+        return self.delete_entry(repo_id, clean_path)
 
     def create_library(self, name: str) -> str:
         """Create an unencrypted library called *name* and return its id."""

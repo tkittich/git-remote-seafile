@@ -132,6 +132,30 @@ class FreshListingTests(_InitialisedStore):
         self.assertNotIn("_=", first)
 
 
+class TypedDeleteTests(_InitialisedStore):
+    """C2a: a delete that must never take a folder (PROTOCOL.md F5: ``DELETE`` through ``/file/`` removes a folder's whole tree)."""
+
+    def test_a_file_is_deleted_and_a_missing_name_says_so(self):
+        folder = f"{ROOT}/blobs/ab"
+        self.client.upload_file(self.rid, folder, "x.gc-run1", b"bytes")
+        self.assertTrue(self.client.delete_file_checked(self.rid, f"{folder}/x.gc-run1"))
+        self.assertFalse(self.client.delete_file_checked(self.rid, f"{folder}/x.gc-run1"))
+
+    def test_a_folder_that_holds_the_name_is_never_deleted(self):
+        from git_remote_seafile.client import NotAFileError
+        folder = f"{ROOT}/blobs/ab"
+        self.client.upload_file(self.rid, f"{folder}/x.gc-run1", "inside", b"precious")
+        with self.assertRaises(NotAFileError):
+            self.client.delete_file_checked(self.rid, f"{folder}/x.gc-run1")
+        self.assertIn(f"{folder}/x.gc-run1/inside", self.stub.files[self.rid])          # the tree is intact
+
+    def test_the_untyped_delete_does_take_the_folder_which_is_why_there_is_a_typed_one(self):
+        folder = f"{ROOT}/blobs/ab"
+        self.client.upload_file(self.rid, f"{folder}/x.gc-run1", "inside", b"precious")
+        self.client.delete_entry(self.rid, f"{folder}/x.gc-run1")
+        self.assertNotIn(f"{folder}/x.gc-run1/inside", self.stub.files[self.rid])
+
+
 class ClientIsUnchangedForPlainCallers(unittest.TestCase):
     def test_list_dir_keeps_its_call_shape_without_fresh(self):
         client = SeafileClient(server_url="https://seafile.example.com", token="t")
