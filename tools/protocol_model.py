@@ -36,7 +36,12 @@ from typing import Any, Iterator
 #: a witness is a *position in the history* that a listing must not precede.
 Snap = tuple[int, int, int]
 
-RULES = ("witness", "pin_first", "own_writes_visible", "quarantine", "reread")
+#: The protocol's choices, each of which the model can switch off.  ``put_fresh``: ``put --pin`` makes the listing it decides from
+#: fresh (a nonce on the request, or the directory-id chain): F1 gives read-your-writes **within one folder only**, so a write to
+#: ``pins/`` does not freshen ``blobs/<xx>/`` by itself (round 9: Opus P2, Qwen P3, Gemini P2).  ``done_file``: a run writes a
+#: write-once ``gc/runs/<run>.done`` when it ends; a later run deletes only tombstones of a run that ended, so it may not start
+#: its delete while an earlier run is still going, and never deletes the tombstones of a run that died (round 9: P1).
+RULES = ("witness", "pin_first", "put_fresh", "quarantine", "reread", "done_file")
 
 
 @dataclass(frozen=True)
@@ -128,7 +133,7 @@ def successors(world: World, rules: frozenset[str], env: Env = DEFAULT_ENV) -> I
         actor: Actor = getattr(world, who)
         if actor.pc in ("end", "dead"):
             continue
-        if who == "gc2" and not (_finished(world.gc1) and _finished(world.gcb)):
+        if who == "gc2" and "done_file" in rules and not (_finished(world.gc1) and _finished(world.gcb)):
             continue                                  # run 2 starts after run 1 ended or died: a day later
         crash: dict[str, Any] = {who: _crashed(actor)}
         for nxt in [replace(world, **crash), *_step(world, who, actor, rules, env)]:
@@ -151,13 +156,18 @@ def _step(world: World, who: str, a: Actor, rules: frozenset[str], env: Env) -> 
         order = ("write_pin", "list", "upload") if pin_first else ("list", "write_pin", "upload")
         if a.pc == "start":
             a = replace(a, pc=order[0])
-        own = "own_writes_visible" in rules
+        own = "put_fresh" in rules
         if a.pc == "write_pin":
             nxt = "list" if pin_first else "upload_or_done"
             yield move(replace(a, pc=nxt, mark=n + 1), (obj, tomb, 1))
         elif a.pc == "list":
             # F1: the pinner's own earlier write is visible; anything older than the pin write may be lagging
             lowest = a.mark if (own and pin_first) else 0
+            if env.lag == "grace" and world.gc2.pc != "start" and world.quiet >= 0:
+                # "a listing is never older than the grace": run 2 starts a day after run 1 ended, so a listing taken while
+                # run 2 is running shows everything run 1 did (round 9: without this bound the model let a pinner see a
+                # state older than the whole of run 1, which the environment says never happens)
+                lowest = max(lowest, world.quiet)
             for j in _views(world, lowest, stale_ok=True):
                 present = world.hist[j][0]
                 if pin_first:
@@ -228,19 +238,23 @@ def _step(world: World, who: str, a: Actor, rules: frozenset[str], env: Env) -> 
         # a tombstone whose object is absent and which a pin names is renamed back: one of them (any run's), the rest stay
         yield move(replace(a, pc="end"), (1, tomb & (tomb - 1), pin) if (not obj and tomb) else world.now)
     elif a.pc == "delete":
-        # a delete by exact name of the tombstones its listing showed: acts on the real state (a missing name answers 200)
-        yield move(replace(a, pc="end"), (obj, tomb & ~a.seen_tomb, pin))
+        # a delete by exact name of the tombstones its listing showed: acts on the real state (a missing name answers 200).
+        # With the done file only a run that *ended* has one: a dead run's tombstones are adopted, never deleted by a later run.
+        allowed = 3
+        if "done_file" in rules:
+            allowed = (1 if world.gc1.pc == "end" else 0) | (2 if world.gcb.pc == "end" else 0)
+        yield move(replace(a, pc="end"), (obj, tomb & ~(a.seen_tomb & allowed), pin))
 
 
 def violation(world: World) -> "str | None":
     """A ``put`` that returned success while the object is nowhere when everything has stopped.
 
-    A tombstone is not nowhere: the next ``gc`` (or ``gc --recover``) renames back a tombstone whose object is absent and
-    pinned (PROTOCOL.md section 5, "gc killed after step 1").  That state is an *unavailability* (``get`` says "left by an
+    A tombstone that a pin names is not nowhere: the next ``gc`` (or ``gc --recover``) renames back a tombstone whose object is
+    absent and pinned (an unpinned one is not recovered: a pin removed by ``unpin`` makes the tombstone a loss) (PROTOCOL.md section 5, "gc killed after step 1").  That state is an *unavailability* (``get`` says "left by an
     interrupted gc"), counted by ``unavailable`` below, not a loss.
     """
     obj, tomb, pin = world.now
-    if world.pinner.done and not obj and not tomb:
+    if world.pinner.done and not obj and not (tomb and pin):
         return "a put returned success and the object is gone"
     return None
 
@@ -248,7 +262,7 @@ def violation(world: World) -> "str | None":
 def unavailable(world: World) -> bool:
     """The object exists only as a tombstone and a pin names it: recoverable, but a ``get`` fails until a ``gc`` runs."""
     obj, tomb, pin = world.now
-    return bool(world.pinner.done and not obj and tomb)
+    return bool(world.pinner.done and not obj and tomb and pin)
 
 
 def explore(rules: "frozenset[str] | set[str]", env: Env = DEFAULT_ENV, limit: int = 3_000_000) -> "tuple[int, list[str] | None]":
@@ -324,8 +338,9 @@ def minimal(sets: "list[frozenset[str]]") -> "list[frozenset[str]]":
     return [s for s in sets if not any(other < s for other in sets)]
 
 
-def main(only: "list[str] | None" = None) -> int:
-    """The whole report takes minutes (every subset of the rules in every environment); *only* names a few environments."""
+def main(only: "list[str] | None" = None, quick: bool = False) -> int:
+    """The whole report takes minutes (every subset of the rules in every environment); *only* names a few environments, and
+    *quick* skips the search over every subset of the rules (the slow part) and keeps all-rules-on and the single ablations."""
     everything = frozenset(RULES)
     status = 0
     for name, env in ENVIRONMENTS.items():
@@ -341,9 +356,10 @@ def main(only: "list[str] | None" = None) -> int:
         for rule in RULES:
             _, found = explore(everything - {rule}, env)
             print(f"    without {rule!r}: " + ("violation" if found else "still safe (redundant here)"))
-        print("    smallest safe sets: " + "; ".join(sorted("{" + ", ".join(sorted(m)) + "}" for m in minimal(safe_sets(env)))))
+        if not quick:
+            print("    smallest safe sets: " + "; ".join(sorted("{" + ", ".join(sorted(m)) + "}" for m in minimal(safe_sets(env)))))
     return status
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(quick="--quick" in sys.argv[1:]))

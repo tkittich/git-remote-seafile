@@ -49,11 +49,18 @@ class WithEveryRule(unittest.TestCase):
 class EachRuleIsSeen(unittest.TestCase):
     """The model must find the loss that a rule prevents, or it says nothing about that rule."""
 
-    def test_pin_before_listing_and_read_your_writes_are_each_needed_everywhere(self):
-        for rule in ("pin_first", "own_writes_visible"):
+    def test_pin_before_listing_and_the_done_file_are_each_needed_everywhere(self):
+        for rule in ("pin_first", "done_file"):
             for env in (GRACE_PINS, GRACE_ROOT, LONG_PINS):
                 with self.subTest(rule=rule, env=env):
                     self.assertIsNotNone(model.explore(ALL - {rule}, env)[1])
+
+    def test_put_fresh_is_needed_unless_a_listing_cannot_be_older_than_the_grace_and_the_witness_proves_the_pins(self):
+        # Round 9 (Opus P2, Gemini P2): F1 is read-your-writes within one folder, so ``put --pin`` must make its own listing fresh
+        # (a nonce, or the directory-id chain).  A 0.11 client does not: it is safe only in the first environment.
+        self.assertIsNone(model.explore(ALL - {"put_fresh"}, GRACE_PINS)[1])
+        self.assertIsNotNone(model.explore(ALL - {"put_fresh"}, GRACE_ROOT)[1])
+        self.assertIsNotNone(model.explore(ALL - {"put_fresh"}, LONG_PINS)[1])
 
     def test_the_witness_is_needed_exactly_when_a_listing_can_be_older_than_the_grace(self):
         self.assertIsNone(model.explore(ALL - {"witness"}, GRACE_PINS)[1])
@@ -70,6 +77,18 @@ class EachRuleIsSeen(unittest.TestCase):
             with self.subTest(env=env):
                 self.assertIsNone(model.explore(ALL - {"reread"}, env)[1])
 
+    def test_without_the_done_file_a_run_that_outlives_the_grace_loses_an_object_with_every_other_rule_on(self):
+        # Round 9 P1 (Opus, Qwen, Gemini): the grace is measured from the run file written first, so run 2 can start while run 1
+        # is still going; run 1 then tombstones an object whose pin run 2 never saw.
+        found = model.explore(ALL - {"done_file"}, GRACE_PINS)[1]
+        self.assertIsNotNone(found)
+        self.assertTrue(any(line.strip().startswith("gc2: list") for line in found), found)
+
+    def test_the_quarantine_and_the_second_read_are_alternatives_to_each_other_not_to_both_missing(self):
+        # DeepSeek P8: "still safe without the second read" is vacuous unless the pair that makes the claim meaningful is checked.
+        self.assertIsNone(model.explore(ALL - {"quarantine"}, GRACE_PINS)[1])
+        self.assertIsNotNone(model.explore(ALL - {"quarantine", "reread", "witness"}, GRACE_PINS)[1])
+
 
 class TheModelItself(unittest.TestCase):
     def test_a_tombstone_is_unavailable_not_lost(self):
@@ -78,6 +97,25 @@ class TheModelItself(unittest.TestCase):
         self.assertTrue(model.unavailable(world))
         gone = model.World(hist=((0, 0, 1),), pinner=model.Actor(done=1), gc1=model.Actor(pc="end"), gc2=model.Actor(pc="end"))
         self.assertIsNotNone(model.violation(gone))
+
+    def test_a_tombstone_with_no_pin_is_a_loss_because_gc_recover_renames_back_only_pinned_ones(self):
+        # DeepSeek P7: once ``unpin`` exists, "recoverable" must not depend on a pin that is gone
+        world = model.World(hist=((0, 1, 0),), pinner=model.Actor(done=1), gc1=model.Actor(pc="end"), gc2=model.Actor(pc="end"))
+        self.assertIsNotNone(model.violation(world))
+        self.assertFalse(model.unavailable(world))
+
+    def test_the_rescue_renames_back_exactly_one_copy_and_the_rest_stay(self):
+        # Qwen K2: a rescue that took every copy back passed the whole suite
+        world = model.World(hist=((0, 3, 1),), pinner=model.Actor(), gc1=model.Actor(pc="end"), gc2=model.Actor(pc="rescue"),
+                            gcb=model.Actor(pc="end"))
+        after = [w.now for w in model._step(world, "gc2", world.gc2, ALL, model.DEFAULT_ENV)]
+        self.assertEqual(after, [(1, 2, 1)])          # the object is back, one tombstone copy is left
+
+    def test_a_knob_that_is_never_explored_changes_nothing_and_that_is_caught(self):
+        # DeepSeek P8: ``silent_noop`` could be removed and a threshold test (states > 250000) still passed
+        base = model.explore(ALL, model.Env("grace", False, True, True))[0]
+        with_f9 = model.explore(ALL, model.Env("grace", False, True, True, True))[0]
+        self.assertNotEqual(base, with_f9)
 
     def test_the_minimal_sets_are_minimal(self):
         sets = model.safe_sets(GRACE_PINS)
