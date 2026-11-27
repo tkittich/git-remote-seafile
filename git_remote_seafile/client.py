@@ -1971,7 +1971,9 @@ class SeafileClient:
                 if hit is not None and time.monotonic() - hit[1] < UPLOAD_LINK_MAX_AGE:
                     return hit[0]
             link_url = f"{self.server_url}/api2/repos/{repo_id}/upload-link/?p={quote(clean_parent, safe='/')}"
-            resp = self.session.get(link_url, timeout=self.timeout)
+            # A 429 is waited out beyond the session's own three retries: asking for a link changes nothing, and a burst of
+            # uploads from several threads can be throttled for longer than those retries wait (Pro 13.0.29, 0.11.0 CI).
+            resp = self._send_waiting_out_a_throttle(lambda: self.session.get(link_url, timeout=self.timeout))
             if resp.status_code != 200:
                 raise SeafileAPIError(
                     f"Failed to get upload link for {clean_parent}: HTTP {resp.status_code} "

@@ -616,6 +616,30 @@ class TestClientAPI(unittest.TestCase):
             "https://seafile.example.com/seafhttp/upload-api/abc123?ret-json=1",          # the reply then names the stored size
         )
 
+    def test_a_throttled_upload_link_request_is_waited_out_and_asked_again(self):
+        """A burst of uploads can be throttled for longer than the session's retries wait (Pro 13.0.29): ask again."""
+        throttled = MagicMock(status_code=429, text='{"detail":"Request was throttled."}', headers={"Retry-After": "1"})
+        link = MagicMock(status_code=200, text='"https://seafile.example.com/seafhttp/upload-api/abc"')
+        self.client.dir_exists = MagicMock(return_value=True)
+        self.client.session.get = MagicMock(side_effect=[throttled, throttled, link])
+        session = MagicMock()
+        session.post.return_value = MagicMock(status_code=200)
+        self.client._transfer_session = MagicMock(return_value=session)
+        with patch("git_remote_seafile.client.time.sleep") as slept:
+            self.client.upload_file("repo1", "/seafile", "f", b"x")
+        self.assertEqual(self.client.session.get.call_count, 3)
+        self.assertEqual(slept.call_count, 2)
+        session.post.assert_called_once()
+
+    def test_an_upload_link_that_stays_throttled_fails_naming_the_status(self):
+        throttled = MagicMock(status_code=429, text="throttled", headers={})
+        self.client.dir_exists = MagicMock(return_value=True)
+        self.client.session.get = MagicMock(return_value=throttled)
+        with patch("git_remote_seafile.client.time.sleep"), self.assertRaises(SeafileAPIError) as ctx:
+            self.client.upload_file("repo1", "/seafile", "f", b"x")
+        self.assertIn("429", str(ctx.exception))
+        self.assertEqual(self.client.session.get.call_count, 4)          # the first ask and three more
+
     def test_upload_failure_names_the_endpoint_but_not_the_token(self):
         """A 400 with an empty body should still say where the POST went."""
         self.client.dir_exists = MagicMock(return_value=True)
