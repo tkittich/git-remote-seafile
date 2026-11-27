@@ -591,6 +591,8 @@ class SeafileStub:
         self.listing_cache: dict = {}
         #: Stored modification times a test sets (``(repo_id, path) -> seconds``); a file without one lists the current time.
         self.mtimes: dict = {}
+        #: The first time a file was listed: its modification time when a test set none (the real server keeps the upload time, F15).
+        self.birth: dict = {}
         #: Directory listings answered since the last reset (``dir_fail_nth`` counts them).
         self.dir_calls = 0
         #: Upload links issued, and chunk POSTs seen per link (``expire_link_after``).
@@ -646,6 +648,7 @@ class SeafileStub:
         self.faults.clear()
         self.listing_cache.clear()
         self.mtimes.clear()
+        self.birth.clear()
         self.dir_calls = 0
         self.link_serial = 0
         self.link_uses.clear()
@@ -731,7 +734,7 @@ class SeafileStub:
                     out.append(entry)
             else:
                 file_bytes = self.files.get(repo_id, {}).get(key, b"")
-                entry = {"type": "file", "name": rest, "mtime": self.mtimes.get((repo_id, key), now_ts), "size": len(file_bytes)}
+                entry = {"type": "file", "name": rest, "mtime": self.mtimes.get((repo_id, key)) or self.birth.setdefault((repo_id, key), now_ts), "size": len(file_bytes)}
                 if self.faults.get("listing_ids"):
                     entry["id"] = self.file_id(file_bytes)
                 out.append(entry)

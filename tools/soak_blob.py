@@ -83,17 +83,17 @@ class Soak:
         self.gc_deleted: "set[str]" = set()          # shas the gc actor deleted (a finished run's tombstone that no pin named)
         self.gc_counts = {"cycles": 0, "tombstoned": 0, "recovered": 0, "deleted": 0, "adopted": 0, "died": 0, "not_fresh": 0}
 
-    def env(self, worker: int) -> "dict[str, str]":
+    def env(self, worker: int, direct: bool = False) -> "dict[str, str]":
         env = dict(os.environ)
-        env.update({"SEAFILE_TOKEN": os.environ.get("SEAFILE_TOKEN", "t"), "SEAFILE_SERVER": self.args.proxy or self.server,
+        env.update({"SEAFILE_TOKEN": os.environ.get("SEAFILE_TOKEN", "t"), "SEAFILE_SERVER": self.server if direct else (self.args.proxy or self.server),
                     "SFBLOB_CACHE": str(self.work / f"cache{worker}"), "SFBLOB_STORE": self.store, "SFBLOB_LOG": "off",
                     "PYTHONPATH": str(ROOT), "SEAFILE_FORCE_FILE_HOST": "1"})          # a container on a port other than 80
         env.pop("HTTP_PROXY", None)
         env.pop("HTTPS_PROXY", None)
         return env
 
-    def run(self, worker: int, argv: "list[str]", rng: random.Random, kill: bool) -> "tuple[int | None, str, str]":
-        proc = subprocess.Popen([sys.executable, "-m", "git_remote_seafile.blob.cli", *argv], env=self.env(worker),
+    def run(self, worker: int, argv: "list[str]", rng: random.Random, kill: bool, direct: bool = False) -> "tuple[int | None, str, str]":
+        proc = subprocess.Popen([sys.executable, "-m", "git_remote_seafile.blob.cli", *argv], env=self.env(worker, direct),
                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=self.work)
         killed = False
         if kill:
@@ -177,20 +177,133 @@ class Soak:
             elif op == "unpin":
                 self.run(number, ["unpin", f"pin{number}-{rng.randint(0, 5)}"], rng, kill)
 
+    # -- the gc actor: PROTOCOL.md sections 4 and 9, on the real server, beside the workers ---------------------------------
+
+    def open_store(self):
+        os.environ.setdefault("SEAFILE_TOKEN", "t")          # the stub accepts any token; a container's was set by the login
+        os.environ.update({"SEAFILE_SERVER": self.server, "SEAFILE_FORCE_FILE_HOST": "1"})          # straight to the server, not the proxy
+        from git_remote_seafile.blob import cli
+        return cli.open_store(self.store, str(self.work / "cache-gc"))
+
+    def _fanouts(self, store) -> "list[str]":
+        blobs = store._listing(f"{store.root}/blobs", fresh=True)
+        return [str(e["name"]) for e in (blobs.entries if blobs else ()) if e.get("type") == "dir" and len(str(e.get("name"))) == 2]
+
+    def _objects(self, store) -> "dict[str, str]":
+        """sha -> the fan-out folder holding it, from fresh listings."""
+        found: "dict[str, str]" = {}
+        for fan in self._fanouts(store):
+            folder = f"{store.root}/blobs/{fan}"
+            listing = store._listing(folder, fresh=True)
+            for item in (listing.entries if listing else ()):
+                name = str(item.get("name"))
+                if len(name) == 64 and item.get("type") != "dir":
+                    found[name] = folder
+        return found
+
+    def _tombstones(self, store) -> "list[tuple[str, str]]":
+        """(path, name) of every ``<sha>.gc-<run>`` file in the store."""
+        found: "list[tuple[str, str]]" = []
+        for fan in self._fanouts(store):
+            folder = f"{store.root}/blobs/{fan}"
+            listing = store._listing(folder, fresh=True)
+            for item in (listing.entries if listing else ()):
+                name = str(item.get("name"))
+                if ".gc-" in name and item.get("type") != "dir":
+                    found.append((folder, name))
+        return found
+
+    def gc_cycle(self, store, rng: random.Random) -> None:
+        from git_remote_seafile.blob import freshness, pins, recover, runs
+        run = runs.new_run_name()
+        self.gc_counts["cycles"] += 1
+        witness = freshness.write_witness(store, run)
+        pinned = {r.hex for wanted in pins.read_all_verified(store, witness).values() for r in wanted}
+        objects = self._objects(store)
+        due = sorted(h for h in objects if h not in pinned)
+        rng.shuffle(due)
+        due = due[: self.args.gc_batch]
+        runs.start(store, run, due)
+        for sha_hex in due:
+            store.client.rename_entry_result(store.repo_id, f"{objects[sha_hex]}/{sha_hex}", f"{sha_hex}.gc-{run}")
+            self.gc_counts["tombstoned"] += 1
+        # step 2: read the pins again behind a fresh witness and rename back what is pinned
+        report = recover.recover(store, freshness.write_witness(store, run))
+        self.gc_counts["recovered"] += len(report.renamed_back)
+        if rng.random() < self.args.die:
+            self.gc_counts["died"] += 1
+            return                                   # the run dies before its done file
+        runs.finish(store, run)
+        # a later phase of the same actor: delete what a finished run quarantined a grace ago and nothing pins; adopt a dead run's
+        witness = freshness.write_witness(store, run)
+        pinned = {r.hex for wanted in pins.read_all_verified(store, witness).values() for r in wanted}
+        deletable, adoptable = runs.deletable(store, run, self.args.grace_seconds), runs.adoptable(store, run)
+        for folder, name in self._tombstones(store):
+            shaname, _, other = name.partition(".gc-")
+            if shaname in pinned:
+                continue                             # recover renames it back; nothing deletes a pinned object's tombstone
+            if other in deletable:
+                if store.client.delete_file_checked(store.repo_id, f"{folder}/{name}"):
+                    self.gc_counts["deleted"] += 1
+                    with self.lock:
+                        self.gc_deleted.add(shaname)
+            elif other in adoptable:
+                store.client.rename_entry_result(store.repo_id, f"{folder}/{name}", f"{shaname}.gc-{run}")
+                self.gc_counts["adopted"] += 1
+
+    def gc_actor(self) -> None:
+        from git_remote_seafile.blob import freshness
+        from git_remote_seafile.blob.store import StoreError
+        rng = random.Random(self.args.seed + 7)
+        store = self.open_store()
+        while time.monotonic() < self.deadline:
+            time.sleep(rng.uniform(0.3, 1.5))
+            try:
+                self.gc_cycle(store, rng)
+            except freshness.NotFresh as exc:
+                self.gc_counts["not_fresh"] += 1
+                if len(self.gc_log) < 4:
+                    self.gc_log.append(f"not fresh: {str(exc)[:200]}")
+            except StoreError as exc:
+                if len(self.gc_log) < 8:
+                    self.gc_log.append(f"store error: {str(exc)[:200]}")
+            except Exception as exc:                  # noqa: BLE001 - a crash of the actor is a finding
+                with self.lock:
+                    self.failures.append(f"gc actor crashed: {type(exc).__name__}: {str(exc)[:200]}")
+                return
+
+    def gc_oracle(self, quiet: random.Random) -> "list[str]":
+        """After everything stopped: recover, then every object a pin that still exists names must be in the store."""
+        from git_remote_seafile.blob import pins
+        bad: "list[str]" = []
+        rc, _, err = self.run(0, ["gc", "--recover"], quiet, False, direct=True)
+        if rc not in (0, 1):
+            bad.append(f"gc --recover failed (exit {rc}): {err[-300:]}")
+        store = self.open_store()
+        for name, wanted in sorted(pins.read_all(store).items()):
+            for ref in wanted:
+                rc, _, _ = self.run(0, ["exists", f"sha256:{ref.hex}"], quiet, False, direct=True)
+                if rc != 0 and ref.hex not in self.maybe_missing:
+                    bad.append(f"LOSS: pin {name} names sha256:{ref.hex}, a put --pin of it exited 0, and the object is gone"
+                               + (" (the gc actor deleted its tombstone)" if ref.hex in self.gc_deleted else ""))
+        return bad
+
     def oracle(self) -> "list[str]":
         bad: "list[str]" = []
         quiet = random.Random(0)
-        rc, out, err = self.run(0, ["verify", "--deep"], quiet, False)
+        rc, out, err = self.run(0, ["verify", "--deep"], quiet, False, direct=True)
         if rc != 0:
             bad.append(f"verify --deep is not clean (exit {rc}): {err[-300:]}")
+        if self.args.gc_actor:
+            bad.extend(self.gc_oracle(quiet))
         absent = []
-        for digest in self.put_ok:
-            rc, _, _ = self.run(0, ["exists", f"sha256:{digest}"], quiet, False)
+        for digest in ([] if self.args.gc_actor else self.put_ok):          # with the gc actor an unpinned object may be collected
+            rc, _, _ = self.run(0, ["exists", f"sha256:{digest}"], quiet, False, direct=True)
             if rc != 0:
                 absent.append(digest)
         if absent:
             bad.append(f"{len(absent)} object(s) of a put that exited 0 are not in the store, first sha256:{absent[0]}")
-        rc, out, err = self.run(0, ["gc", "--json"], quiet, False)
+        rc, out, err = self.run(0, ["gc", "--json"], quiet, False, direct=True)
         try:
             missing = set(json.loads(out).get("missing_list", []))
         except ValueError:
@@ -202,7 +315,7 @@ class Soak:
         for digest in self.pin_ok:
             if f"sha256:{digest}" in missing:
                 bad.append(f"a put --pin that exited 0 left its object missing: sha256:{digest}")
-        sample = self.rng.sample(sorted(self.put_ok), min(15, len(self.put_ok)))
+        sample = [] if self.args.gc_actor else self.rng.sample(sorted(self.put_ok), min(15, len(self.put_ok)))          # gc may have collected an unpinned object
         for digest in sample:
             target = self.work / f"oracle-{digest[:12]}.bin"
             env_cache = self.work / "oracle-cache"
@@ -249,6 +362,11 @@ def main(argv: "list[str] | None" = None) -> int:
     parser.add_argument("--kill", type=float, default=0.15, help="the fraction of commands killed at a random moment")
     parser.add_argument("--server", help="a throwaway container's address (default: the in-process stub)")
     parser.add_argument("--library", default=None, help="the library name (a container: default a scratch library made and deleted here)")
+    parser.add_argument("--gc-actor", action="store_true", help="run a gc as the protocol specifies it beside the workers, and check for loss")
+    parser.add_argument("--proxy", default=None, help="send the workers' commands through this caching proxy (the actor and the oracle go direct)")
+    parser.add_argument("--grace-seconds", type=int, default=20, help="the gc actor's grace between a done file and a delete (use more than the proxy's cache time)")
+    parser.add_argument("--die", type=float, default=0.3, help="the chance that a gc actor cycle dies before its done file")
+    parser.add_argument("--gc-batch", type=int, default=4, help="objects the gc actor tombstones per cycle")
     args = parser.parse_args(argv)
     stub = None
     with tempfile.TemporaryDirectory(prefix="soak-blob-", ignore_cleanup_errors=True) as tmp:
@@ -273,6 +391,10 @@ def main(argv: "list[str] | None" = None) -> int:
 
         injector = threading.Thread(target=faults, daemon=True)
         injector.start()
+        if args.gc_actor:
+            if stub is not None:
+                stub.faults["listing_ids"] = 1          # the oid header and the entries' ids, as Seafile sends them
+            threads.append(threading.Thread(target=soak.gc_actor))
         for t in threads:
             t.start()
         for t in threads:
@@ -285,6 +407,10 @@ def main(argv: "list[str] | None" = None) -> int:
         ops = sum(1 for _ in (Path(tmp) / "ledger.jsonl").open(encoding="utf-8"))
         sys.stdout.write(f"soak: {ops} commands by {args.workers} workers in {args.seconds:.0f} s (seed {args.seed}); "
                          f"{len(soak.put_ok)} object(s) put and confirmed, {len(soak.pin_ok)} pinned\n")
+        if args.gc_actor:
+            sys.stdout.write("gc actor: " + ", ".join(f"{k} {v}" for k, v in soak.gc_counts.items()) + "\n")
+            for line in soak.gc_log:
+                sys.stdout.write(f"gc actor note: {line}\n")
         if stub is not None:
             stub.stop()
         if scratch is not None:
