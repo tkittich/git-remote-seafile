@@ -81,28 +81,50 @@ class StreamedHashTests(_Fixture):
 
 
 class LastChunkWaitTests(_Fixture):
-    """After the last chunk the server assembles the file; the wait for it grows with the size, and only there."""
+    """After the last chunk the server assembles the file: no rate is guessed (the disk it runs on is unknown).
 
-    def sleeps(self, total: int, *, last: bool) -> "list[float]":
+    While it says it holds exactly the total and does not list the name yet it is still working, so the wait goes on (up to
+    ASSEMBLY_WAIT_SECONDS); when it holds nothing and lists nothing there is nothing to wait for."""
+
+    def run_verdict(self, held: int, total: int, *, last: bool, listing: "list | None" = None) -> "tuple[str, list[float]]":
         from unittest.mock import patch
 
         offset = total - 10 if last else 0
-        self.client.uploaded_bytes = MagicMock(return_value=offset + 3)  # type: ignore[method-assign]  # neither stored nor absent
+        self.client.uploaded_bytes = MagicMock(return_value=held)  # type: ignore[method-assign]
+        self.client.list_dir = MagicMock(return_value=listing or [])  # type: ignore[method-assign]
         with patch("git_remote_seafile.client.time.sleep") as slept:
             verdict = self.client._chunk_verdict("repo1", "/d", "f", offset, 10, total)
+        return verdict, [call.args[0] for call in slept.call_args_list]
+
+    def test_a_small_upload_whose_count_is_neither_stored_nor_absent_waits_as_it_always_did(self):
+        total = 1 << 20
+        verdict, waits = self.run_verdict(total - 10 + 3, total, last=True)
+        self.assertEqual((verdict, waits), ("unknown", [0.5, 1.0, 1.5, 2.0, 2.5, 3.0]))
+
+    def test_a_server_that_holds_the_whole_file_and_has_not_listed_it_is_given_a_long_wait_whatever_the_size(self):
+        from git_remote_seafile.client import ASSEMBLY_WAIT_SECONDS
+
+        for total in (1 << 20, 50 << 30):
+            with self.subTest(total=total):
+                verdict, waits = self.run_verdict(total, total, last=True)
+                self.assertEqual(verdict, "unknown")
+                self.assertGreaterEqual(sum(waits), ASSEMBLY_WAIT_SECONDS * 0.95)
+                self.assertLessEqual(max(waits), 5.0)
+
+    def test_a_server_that_holds_nothing_and_lists_nothing_settles_in_a_few_rounds(self):
+        # Round 9 (Qwen P7, DeepSeek P5, Gemini P9): a failed last chunk of a big upload sat for minutes
+        verdict, waits = self.run_verdict(0, 50 << 30, last=True)
         self.assertEqual(verdict, "unknown")
-        return [call.args[0] for call in slept.call_args_list]
+        self.assertLessEqual(len(waits), 4)
 
-    def test_a_small_upload_waits_as_it_always_did(self):
-        self.assertEqual(self.sleeps(1 << 20, last=True), [0.5, 1.0, 1.5, 2.0, 2.5, 3.0])
-
-    def test_a_big_upload_waits_longer_after_its_last_chunk_but_each_pause_stays_short(self):
-        waits = self.sleeps(50 << 30, last=True)
-        self.assertGreater(sum(waits), 150)
-        self.assertLessEqual(max(waits), 5.0)
+    def test_a_file_that_appears_while_waiting_is_stored(self):
+        total = 4096
+        verdict, _ = self.run_verdict(total, total, last=True, listing=[{"name": "f", "size": total}])
+        self.assertEqual(verdict, "stored")
 
     def test_a_chunk_that_is_not_the_last_never_gets_the_longer_wait(self):
-        self.assertEqual(len(self.sleeps(50 << 30, last=False)), 6)
+        verdict, waits = self.run_verdict(5, 50 << 30, last=False)
+        self.assertEqual(len(waits), 6)
 
 
 class ResumeTests(_Fixture):

@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **The wait after a lost last-chunk reply no longer guesses how fast the server assembles a file.** 0.11.1 and 0.11.2 sized it by the upload's total at an assumed 100 MiB/s (a failed last chunk of a 50 GiB upload could sit for about 9 minutes, and a server on a slow disk could still be called `unknown` too early). It now waits, for up to half an hour, only while the server says it holds exactly the whole file and has not listed it yet; when it holds nothing and lists nothing it settles in a few rounds. Measured on a fast local disk only: 1.5 to 2.3 s per GiB up to 5 GiB (`tools/probe_assembly.py`).
+
 ## [0.11.2] - 2026-11-27
 
 A fixes-only release: one data-safety fix and a handful of small ones, found by the round 9 review (Opus, DeepSeek, Gemini, Qwen).

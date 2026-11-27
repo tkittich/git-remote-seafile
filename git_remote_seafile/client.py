@@ -565,11 +565,11 @@ UPLOAD_CHUNK_BYTES = 128 * 1024 * 1024
 #: the size.  The connect timeout stays short.
 UPLOAD_READ_TIMEOUT_SECONDS = 600
 
-#: The rate the wait after a last chunk assumes the server assembles at (see ``_chunk_verdict``).  Measured on CE 13.0.29 in a container
-#: (``tools/probe_assembly.py``, the last POST of a chunked upload): 1.1 GiB in 1.7 s, 3 GiB in 7 s, 5 GiB in 9.3 s, that is 1.5 to
-#: 2.3 s per GiB (about 450 to 650 MiB/s).  The assumption is half the slowest of those: a 50 GiB upload (never run here) would take
-#: about 2 minutes and is given about 3.5.  Pro and a loaded server are unmeasured.
-ASSEMBLY_BYTES_PER_SECOND = 250 * 1024 * 1024
+#: The longest the client waits for the server to put a file together after its last chunk, while the server says it holds the whole of it
+#: (see ``_chunk_verdict``).  No rate is assumed: the only measurement is a fast local disk (``tools/probe_assembly.py``, CE 13.0.29 in a
+#: container: 1.5 to 2.3 s per GiB, about 450 to 650 MiB/s), and a server on a slow disk, a network share or object storage may be far
+#: slower.  Half an hour covers 50 GiB at about 30 MiB/s; the wait costs time only when the last chunk's reply was lost.
+ASSEMBLY_WAIT_SECONDS = 1800
 
 #: Attempts per chunk (the first plus retries) before the upload is abandoned.
 UPLOAD_CHUNK_ATTEMPTS = 3
@@ -2373,13 +2373,15 @@ class SeafileClient:
         """
         end = offset + length
         last = end >= total
-        # After the last chunk the server assembles the file, and that takes longer the bigger the file is: the wait grows
-        # with *total* (one more round of up to 5 s per 1.25 GiB at the assumed rate, at most the upload reply timeout), so a big
-        # object is not called ``unknown`` only because the server was still working.  The rate was measured on CE up to 5 GiB
-        # (see ``ASSEMBLY_BYTES_PER_SECOND``) and is half the slowest result; a 50 GiB upload has not been run, and a wait that is
-        # too long costs time only after a failed last chunk.
-        extra_rounds = int(min(total / ASSEMBLY_BYTES_PER_SECOND, UPLOAD_READ_TIMEOUT_SECONDS) / 5) if last else 0
-        for tries in range(6 + extra_rounds):
+        # After the last chunk the server assembles the file.  How long that takes depends on its disk (measured only on a fast
+        # local one: 1.5 to 2.3 s per GiB), so no rate is guessed: while the server says it holds **exactly the total** and the
+        # name is not listed yet, it is still putting the file together and the wait goes on, up to ASSEMBLY_WAIT_SECONDS.  When it
+        # holds **nothing** and the name is not listed there is nothing to wait for, so a few rounds settle it (a failed 50 GiB
+        # upload is not left waiting for minutes).  The verdict is ``unknown`` either way, never a guess that makes the caller resend.
+        limit = 6
+        idle = 0
+        tries = 0
+        while tries < limit:
             held = self.uploaded_bytes(repo_id, parent_dir, filename)
             if held is None:
                 held = self.uploaded_bytes(repo_id, parent_dir, filename)      # one retry
@@ -2394,6 +2396,12 @@ class SeafileClient:
                 size = listed.get("size") if listed is not None else None
                 if isinstance(size, int) and not isinstance(size, bool) and size > total:
                     return "corrupt"          # the last chunk was stored one byte too long
+                if held == total:
+                    limit = max(limit, int(ASSEMBLY_WAIT_SECONDS / 5))      # all of it is there and is being put together
+                else:
+                    idle += 1
+                    if idle >= 4:
+                        return "unknown"          # it holds nothing and lists nothing: more waiting changes nothing
             if (not last and held > end) or (last and held > total):
                 return "corrupt"          # more than was sent: the server stored a chunk one byte too long
             if held == offset:
@@ -2403,6 +2411,7 @@ class SeafileClient:
             if offset_refused and not last and held != offset and held != end:
                 return "corrupt"          # the server refused our offset and holds neither it nor the chunk's end
             time.sleep(min(0.5 * (tries + 1), 5.0))        # in flight or assembling: wait and ask again
+            tries += 1
         return "unknown"
 
     def download_file_to(
