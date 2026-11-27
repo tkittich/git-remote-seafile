@@ -2374,9 +2374,10 @@ class SeafileClient:
         end = offset + length
         last = end >= total
         # After the last chunk the server assembles the file, and that takes longer the bigger the file is: the wait grows
-        # with *total* (5 s more per 500 MiB, at most the upload reply timeout), so a big object is not called ``unknown``
-        # only because the server was still working.  The rate is an assumption, not a measurement: nobody could run a
-        # 50 GiB upload here (PLAN_0.12), and a wait that is too long costs time only after a failed last chunk.
+        # with *total* (one more round of up to 5 s per 1.25 GiB at the assumed rate, at most the upload reply timeout), so a big
+        # object is not called ``unknown`` only because the server was still working.  The rate was measured on CE up to 5 GiB
+        # (see ``ASSEMBLY_BYTES_PER_SECOND``) and is half the slowest result; a 50 GiB upload has not been run, and a wait that is
+        # too long costs time only after a failed last chunk.
         extra_rounds = int(min(total / ASSEMBLY_BYTES_PER_SECOND, UPLOAD_READ_TIMEOUT_SECONDS) / 5) if last else 0
         for tries in range(6 + extra_rounds):
             held = self.uploaded_bytes(repo_id, parent_dir, filename)
