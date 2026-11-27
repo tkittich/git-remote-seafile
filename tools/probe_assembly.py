@@ -55,7 +55,7 @@ def main(argv: "list[str] | None" = None) -> int:
     posts: "list[tuple[float, float]]" = []
     real_post = requests.Session.post
 
-    def timed(self, url, *a, **kw):                                 # type: ignore[no-untyped-def]
+    def timed(self, url, *a, **kw):
         started = time.monotonic()
         try:
             return real_post(self, url, *a, **kw)

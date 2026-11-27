@@ -24,6 +24,7 @@ import json
 import os
 import sys
 import uuid
+from typing import Any
 
 import requests
 
@@ -72,7 +73,7 @@ def main(argv: "list[str] | None" = None) -> int:
     repo = created.json()["repo_id"]
     info = requests.get(f"{direct}/api2/server-info/", timeout=30).json()
     via_proxy = SeafileClient(server_url=proxy, token=token)           # every write goes through the proxy, as a client behind one would
-    out: "dict[str, object]" = {"server": info.get("version"), "edition": info.get("features")}
+    out: "dict[str, Any]" = {"server": info.get("version"), "edition": info.get("features")}
 
     # M1: the same URL after a write
     via_proxy.mkdir_p(repo, "/a")
