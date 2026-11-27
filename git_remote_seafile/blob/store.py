@@ -204,11 +204,21 @@ class Store:
             self._presence_ttl = 0.0
             self._presence.clear()
 
-    def _list(self, path: str) -> "list[dict[str, Any]]":
+    def _list(self, path: str, *, fresh: bool = False) -> "list[dict[str, Any]]":
         try:
-            entries = self.client.list_dir(self.repo_id, path or "/")
+            entries = self.client.list_dir(self.repo_id, path or "/", **({"fresh": True} if fresh else {}))
         except SeafileAPIError as exc:
             raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
+        return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+
+    def _list_or_none(self, path: str, *, fresh: bool = False) -> "list[dict[str, Any]] | None":
+        """As ``_list``, but ``None`` for a folder that does not exist (not an empty one)."""
+        try:
+            entries = self.client.list_dir_checked(self.repo_id, path or "/", **({"fresh": True} if fresh else {}))
+        except SeafileAPIError as exc:
+            raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
+        if entries is None:
+            return None
         return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 
     # -- the marker (D2) --------------------------------------------------------------------------------------
@@ -471,7 +481,7 @@ class Store:
         if not fresh and held is not None and time.monotonic() - held[0] < self._presence_ttl:
             return held[1].get(ref.hex)
         sizes: "dict[str, int]" = {}
-        for entry in self._list(folder):
+        for entry in self._list(folder, fresh=fresh):
             name, size = entry.get("name"), entry.get("size")
             if entry.get("type") != "dir" and isinstance(name, str) and isinstance(size, int) and not isinstance(size, bool):
                 sizes[name] = size

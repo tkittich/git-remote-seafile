@@ -61,7 +61,11 @@ def write(store: "Store", name: str, wanted: "list[refs.Ref]") -> str:
 
 
 def remove(store: "Store", name: str) -> bool:
-    """Remove a pin's folder; ``False`` when there was none (a pin another run removed is not an error)."""
+    """Remove a pin: each file in its folder **by its exact name**, then the folder only if it is empty.  ``False`` when there was none
+    (a pin another run removed is not an error).
+
+    Deleting the folder as a whole lost a pin that a concurrent ``pin`` had written and read back after this listing (round 9, Opus P3):
+    a pin file written after the listing survives, and keeps the folder."""
     folder = pin_folder(store, name)
     store.require_writable()
     present = [e for e in store._list(f"{store.root}/{PINS}") if e.get("name") == name]
@@ -70,7 +74,11 @@ def remove(store: "Store", name: str) -> bool:
     if present[0].get("type") != "dir":
         raise StoreError(f"{PINS}/{name} is not a pin folder; it is left alone")
     try:
-        store.client.delete_entry(store.repo_id, folder)
+        for entry in store._list(folder):
+            if entry.get("type") != "dir":
+                store.client.delete_entry(store.repo_id, f"{folder}/{entry.get('name')}")
+        if not store._list(folder, fresh=True):
+            store.client.delete_entry(store.repo_id, folder)          # empty: nothing a later pin wrote can be inside it
     except SeafileAPIError as exc:
         raise StoreError(f"could not remove the pin {name!r}: {exc}") from None
     return True
@@ -93,15 +101,25 @@ def parse(text: str, where: str) -> "list[refs.Ref]":
     return found
 
 
-def read_all(store: "Store") -> "dict[str, list[refs.Ref]]":
-    """Every pin with the references it names.  A file that is listed but cannot be read or is not valid raises."""
+def read_all(store: "Store", *, strict: bool = False) -> "dict[str, list[refs.Ref]]":
+    """Every pin with the references it names.  A file that is listed but cannot be read or is not valid raises.
+
+    With *strict* (what ``gc`` decides from): every listing carries a nonce, and a pin folder that the listing of ``pins/`` showed and
+    that is **gone** a moment later raises instead of reading as an empty pin (``list_dir`` turns a 404 into ``[]``, so a vanished
+    folder and an empty one looked alike; round 9, Opus P4).  A reader that only shows pins (``pin ls``) does not need to stop for it."""
     result: "dict[str, list[refs.Ref]]" = {}
-    for folder in sorted(store._list(f"{store.root}/{PINS}"), key=lambda e: str(e.get("name", ""))):
+    for folder in sorted(store._list(f"{store.root}/{PINS}", fresh=strict), key=lambda e: str(e.get("name", ""))):
         name = str(folder.get("name", ""))
         if folder.get("type") != "dir":
             continue          # not ours: reported by the caller as foreign, never read
         wanted: "list[refs.Ref]" = []
-        for entry in store._list(f"{store.root}/{PINS}/{name}"):
+        inside = store._list_or_none(f"{store.root}/{PINS}/{name}", fresh=strict)
+        if inside is None:
+            if strict:
+                raise StoreError(f"the pin folder {PINS}/{name} was listed and is gone: a pin was removed while this ran, "
+                                 "and nothing is decided from a pin that vanished; run again")
+            inside = []
+        for entry in inside:
             if entry.get("type") == "dir":
                 continue
             where = f"{PINS}/{name}/{entry.get('name')}"

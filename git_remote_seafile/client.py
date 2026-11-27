@@ -1481,13 +1481,29 @@ class SeafileClient:
             f"Please specify the library UUID in the remote URL (seafile://<uuid>/...)."
         )
 
-    def list_dir(self, repo_id: str, path: str = "/") -> list[dict[str, Any]]:
-        """List entries in a directory. Returns empty list if directory does not exist."""
+    def list_dir(self, repo_id: str, path: str = "/", *, fresh: bool = False) -> list[dict[str, Any]]:
+        """List entries in a directory. Returns empty list if directory does not exist (see ``list_dir_checked``).
+
+        With *fresh* the request carries a one-off ``&_=<nonce>`` and ``Cache-Control: no-cache``: Seafile ignores the unknown
+        parameter, and a cache keyed on the URL then cannot answer it from before a write (measured behind a caching proxy,
+        PROTOCOL.md section 10).  It is a courtesy and not a proof: a cache that ignores the nonce is caught by comparing the
+        listing's ``oid`` header with the id the parent's entry gave.
+        """
+        found = self.list_dir_checked(repo_id, path, fresh=fresh)
+        return [] if found is None else found
+
+    def list_dir_checked(self, repo_id: str, path: str = "/", *, fresh: bool = False) -> "list[dict[str, Any]] | None":
+        """As ``list_dir``, but ``None`` when the directory does not exist: a missing folder and an empty one are different answers
+        for a caller that decides from them (``gc`` reading ``pins/``: a vanished pin folder must stop it, round 9, Opus P4)."""
         clean_path = ("/" + path.strip("/")).rstrip("/") or "/"
         url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
-        resp = self.session.get(url, timeout=self.timeout)
+        headers = None
+        if fresh:
+            url += f"&_={os.urandom(8).hex()}"
+            headers = {"Cache-Control": "no-cache"}
+        resp = self.session.get(url, timeout=self.timeout, headers=headers) if headers else self.session.get(url, timeout=self.timeout)
         if resp.status_code == 404:
-            return []
+            return None
         if resp.status_code != 200:
             raise SeafileAPIError(
                 f"Failed to list dir {clean_path}: HTTP {resp.status_code} {self._said(resp.text)}"

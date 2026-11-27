@@ -49,7 +49,7 @@ class Report:
 def scan(store: "Store") -> Report:
     store.check_root(create=False)
     report = Report()
-    held = pins.read_all(store)
+    held = pins.read_all(store, strict=True)          # what gc decides from: fresh listings, and a vanished pin folder stops it
     for name, wanted in held.items():
         report.pins[name] = len({r.hex for r in wanted})          # as ``pin ls`` counts: a reference named twice is one
         report.pinned.update(r.hex for r in wanted)
