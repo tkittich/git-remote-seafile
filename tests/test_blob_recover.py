@@ -1,0 +1,125 @@
+"""``gc --recover``: finish what an interrupted gc left (STORE.md D6 rule 9; PROTOCOL.md section 5, "gc killed after step 1")."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_blob_cli import CliCase  # noqa: E402
+from test_blob_store import DATA, ROOT, SHA, StoreCase  # noqa: E402
+
+from git_remote_seafile.blob import pins, recover, refs  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+REF = refs.full(f"sha256:{SHA}")
+FOLDER = f"{ROOT}/blobs/{SHA[:2]}"
+
+
+class RecoverTests(StoreCase):
+    def setUp(self) -> None:
+        super().setUp()
+        self.store.put(self.source)                         # the object, and the marker
+        self.stub.faults["listing_ids"] = 1                 # the oid header and the entries' file ids, as Seafile sends them
+
+    def tombstone(self, run: str = "a1b2c3") -> str:
+        name = f"{SHA}.gc-{run}"
+        status, landing = self.client.rename_entry_result(self.rid, f"{FOLDER}/{SHA}", name)
+        self.assertIn(status, (200, 201, 301))
+        self.assertIn(f"{FOLDER}/{name}", self.stub.files[self.rid])
+        return name
+
+    def files(self) -> "set[str]":
+        return {k for k in self.stub.files[self.rid] if k.startswith(FOLDER)}
+
+    def test_a_pinned_tombstone_whose_object_is_absent_is_renamed_back(self):
+        pins.write(self.store, "keep", [REF])
+        self.tombstone()
+        report = recover.recover(self.store)
+        self.assertEqual(report.renamed_back, [SHA])
+        self.assertEqual(self.files(), {f"{FOLDER}/{SHA}"})
+        self.assertEqual(self.stub.files[self.rid][f"{FOLDER}/{SHA}"], DATA)
+        self.assertTrue(report.clean)
+
+    def test_an_unpinned_tombstone_is_left_to_the_quarantine(self):
+        pins.write(self.store, "other", [refs.full("sha256:" + "ab" * 32)])
+        name = self.tombstone()
+        report = recover.recover(self.store)
+        self.assertEqual(report.unpinned, [name])
+        self.assertEqual(self.files(), {f"{FOLDER}/{name}"})
+
+    def test_a_tombstone_beside_an_object_with_the_same_file_id_is_a_duplicate_and_is_deleted(self):
+        pins.write(self.store, "keep", [REF])
+        name = f"{SHA}.gc-a1b2c3"
+        self.client.upload_file(self.rid, FOLDER, name, DATA)         # the same bytes: the same file id (F8)
+        report = recover.recover(self.store)
+        self.assertEqual(report.duplicates_deleted, [name])
+        self.assertEqual(self.files(), {f"{FOLDER}/{SHA}"})
+
+    def test_a_tombstone_beside_an_object_with_another_file_id_is_reported_and_left(self):
+        pins.write(self.store, "keep", [REF])
+        name = f"{SHA}.gc-a1b2c3"
+        self.client.upload_file(self.rid, FOLDER, name, DATA + b"damaged")          # other bytes
+        report = recover.recover(self.store)
+        self.assertEqual(report.differs, [name])
+        self.assertFalse(report.clean)
+        self.assertEqual(self.files(), {f"{FOLDER}/{SHA}", f"{FOLDER}/{name}"})          # nothing was deleted
+
+    def test_a_folder_named_like_a_tombstone_is_never_touched(self):
+        pins.write(self.store, "keep", [REF])
+        self.client.upload_file(self.rid, f"{FOLDER}/{SHA}.gc-a1b2c3", "inside", b"precious")
+        self.stub.files[self.rid].pop(f"{FOLDER}/{SHA}")                # the object is absent too
+        report = recover.recover(self.store)
+        self.assertEqual(report.renamed_back, [])
+        self.assertIn(f"{FOLDER}/{SHA}.gc-a1b2c3/inside", self.stub.files[self.rid])
+
+    def test_what_the_pins_say_is_proved_fresh_first_and_a_server_with_no_oid_header_stops_it(self):
+        pins.write(self.store, "keep", [REF])
+        self.tombstone()
+        self.stub.faults["listing_ids"] = 0
+        from git_remote_seafile.blob import freshness
+        with self.assertRaises(freshness.NotFresh):
+            recover.recover(self.store)
+        self.assertIn(f"{FOLDER}/{SHA}.gc-a1b2c3", self.stub.files[self.rid])          # nothing was renamed on an unproved read
+
+    def test_a_second_run_finds_nothing_to_do(self):
+        pins.write(self.store, "keep", [REF])
+        self.tombstone()
+        recover.recover(self.store)
+        again = recover.recover(self.store)
+        self.assertEqual((again.renamed_back, again.duplicates_deleted, again.differs, again.failed), ([], [], [], []))
+
+
+class RecoverCommandTests(CliCase):
+    def _object(self) -> "tuple[str, str, str]":
+        """Put and pin the source, then return (repository id, the object's folder, its hash)."""
+        self.run_cli("put", str(self.source), "--pin", "keep")
+        self.stub.faults["listing_ids"] = 1
+        rid = next(iter(self.stub.files))
+        key = next(k for k in self.stub.files[rid] if "/blobs/" in k and len(k.rsplit("/", 1)[1]) == 64)
+        folder, _, sha = key.rpartition("/")
+        return rid, folder, sha
+
+    def test_gc_recover_renames_back_a_pinned_tombstone_and_says_so(self):
+        rid, folder, sha = self._object()
+        status, _ = SeafileClient(server_url=self.stub.base_url, token="t").rename_entry_result(rid, f"{folder}/{sha}", f"{sha}.gc-a1b2c3")
+        self.assertIn(status, (200, 201, 301))
+        code, text, err = self.run_cli("gc", "--recover")
+        self.assertEqual(code, 0, err)
+        self.assertIn("renamed back : 1", text)
+        self.assertIn(f"{folder}/{sha}", self.stub.files[rid])
+        self.assertNotIn(f"{folder}/{sha}.gc-a1b2c3", self.stub.files[rid])
+
+    def test_gc_recover_json_names_what_it_did(self):
+        import json
+        rid, folder, sha = self._object()
+        SeafileClient(server_url=self.stub.base_url, token="t").rename_entry_result(rid, f"{folder}/{sha}", f"{sha}.gc-a1b2c3")
+        code, text, _ = self.run_cli("gc", "--recover", "--json")
+        self.assertEqual(code, 0)
+        self.assertEqual(json.loads(text)["renamed_back"], [f"sha256:{sha}"])
+
+
+if __name__ == "__main__":
+    unittest.main()

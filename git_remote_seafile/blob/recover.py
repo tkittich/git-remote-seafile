@@ -1,0 +1,113 @@
+"""``gc --recover``: finish what a crashed or interrupted ``gc`` left (STORE.md D6 rule 9, PROTOCOL.md section 4 and 5).
+
+A tombstone is ``<sha>.gc-<run>`` beside where ``<sha>`` was.  This renames one back when **its object is absent and a pin names it**
+(safe: the name only ever held committed bytes, and ``get`` still hashes, R3).  It never deletes a tombstone that nothing proves is a
+duplicate and never uses RESUME.md D1's three-case rule, because a tombstone is whatever was due, possibly damaged:
+
+* ``<sha>`` absent and pinned: rename the tombstone to ``<sha>``, then **read the folder** (never trust the answer: F3, F4, F9) and
+  require ``<sha>`` listed at the tombstone's size and file id, with the tombstone gone;
+* ``<sha>`` present and its **file id equals the tombstone's** (F8, I7): the tombstone is a duplicate, deleted (typed: never a folder);
+* ``<sha>`` present with another file id: reported and left alone;
+* not pinned: left to the quarantine (a later run deletes it, once its run is done and a grace old).
+
+What the pins say is read through the freshness chain (``pins.read_all_verified``) and anything that cannot be proved stops the run.
+"""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+from ..client import NotAFileError, SeafileAPIError
+from . import pins
+from .store import StoreError, _failure
+
+if TYPE_CHECKING:
+    from .store import Store
+
+TOMBSTONE = re.compile(r"^([0-9a-f]{64})\.gc-([0-9a-f]+)$")
+FANOUT = re.compile(r"^[0-9a-f]{2}$")
+
+
+@dataclass
+class Recovery:
+    renamed_back: "list[str]" = field(default_factory=list)
+    duplicates_deleted: "list[str]" = field(default_factory=list)
+    differs: "list[str]" = field(default_factory=list)          # object present under another file id: left, reported
+    unpinned: "list[str]" = field(default_factory=list)         # left to the quarantine
+    failed: "list[str]" = field(default_factory=list)           # a rename whose outcome the listing did not confirm
+
+    @property
+    def clean(self) -> bool:
+        return not self.differs and not self.failed
+
+
+def _fanout_folders(store: "Store") -> "list[str]":
+    blobs = store._listing(f"{store.root}/blobs", fresh=True)
+    return sorted(str(e.get("name")) for e in (blobs.entries if blobs else ()) if e.get("type") == "dir" and FANOUT.match(str(e.get("name", ""))))
+
+
+def recover(store: "Store", witness: "str | None" = None) -> Recovery:
+    """Rename back every pinned tombstone whose object is absent; report the rest (see the module text)."""
+    store.require_writable()
+    held = pins.read_all_verified(store, witness)
+    pinned = {r.hex for wanted in held.values() for r in wanted}
+    report = Recovery()
+    for fan in _fanout_folders(store):
+        folder = f"{store.root}/blobs/{fan}"
+        listing = store._listing(folder, fresh=True)
+        if listing is None:
+            continue
+        by_name = {str(e.get("name")): e for e in listing.entries}
+        for name, entry in sorted(by_name.items()):
+            match = TOMBSTONE.match(name)
+            if not match or entry.get("type") == "dir":
+                continue
+            sha = match.group(1)
+            if sha not in pinned:
+                report.unpinned.append(name)
+                continue
+            present = by_name.get(sha)
+            if present is not None:
+                if present.get("type") != "dir" and present.get("id") and present.get("id") == entry.get("id"):
+                    _delete_duplicate(store, folder, name, report)
+                else:
+                    report.differs.append(name)
+                continue
+            _rename_back(store, folder, name, sha, entry, report)
+    return report
+
+
+def _delete_duplicate(store: "Store", folder: str, name: str, report: Recovery) -> None:
+    try:
+        store.client.delete_file_checked(store.repo_id, f"{folder}/{name}")
+    except NotAFileError:
+        report.differs.append(name)
+        return
+    except SeafileAPIError as exc:
+        raise _failure(f"could not delete the duplicate tombstone {name}: {exc}", exc) from None
+    report.duplicates_deleted.append(name)
+
+
+def _rename_back(store: "Store", folder: str, name: str, sha: str, entry: "dict", report: Recovery) -> None:
+    try:
+        store.client.rename_entry_result(store.repo_id, f"{folder}/{name}", sha)
+    except SeafileAPIError:
+        pass          # an answer, or the lack of one, is not an outcome (F3, F4, F9): the listing below decides
+    after = store._listing(folder, fresh=True)
+    if after is None:
+        raise StoreError(f"{folder} is gone after renaming {name}: nothing more is decided")
+    names = {str(e.get("name")): e for e in after.entries}
+    back = names.get(sha)
+    if back is not None and back.get("size") == entry.get("size") and back.get("id") == entry.get("id") and name not in names:
+        report.renamed_back.append(sha)
+        return
+    # a rename that landed as ``<sha> (N)`` left a copy beside it: ours to remove if its id is the tombstone's (never a folder)
+    for other, other_entry in names.items():
+        if other.startswith(f"{sha} (") and other_entry.get("id") == entry.get("id") and other_entry.get("type") != "dir":
+            try:
+                store.client.delete_file_checked(store.repo_id, f"{folder}/{other}")
+            except SeafileAPIError:
+                pass
+    report.failed.append(name)

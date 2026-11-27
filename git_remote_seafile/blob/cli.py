@@ -252,6 +252,9 @@ def _parser() -> argparse.ArgumentParser:
 
     gc = sub.add_parser("gc", parents=shared, help="report what no pin keeps, and the upload temporaries; deletes nothing")
     gc.add_argument("--apply", action="store_true", help="(not in this version: object removal comes later)")
+    gc.add_argument("--recover", action="store_true",
+                    help="finish what an interrupted gc left: rename a tombstone back when its object is absent and a pin names it "
+                         "(writes: the pins are read through the freshness proof first)")
 
     verify = sub.add_parser("verify", parents=shared, help="check that objects are in the store (--deep also reads and hashes them)")
     verify.add_argument("refs", nargs="*", help="references (default: every object, or those in --from)")
@@ -714,9 +717,31 @@ def _unpin(args: argparse.Namespace) -> int:
     return 0
 
 
+def _gc_recover(args: argparse.Namespace) -> int:
+    from . import freshness, recover, runs
+    base = open_store(store_url(args.store), args.cache_dir)
+    base.check_root(create=False)
+    witness = freshness.write_witness(base, runs.new_run_name())
+    report = recover.recover(base, witness)
+    rows = {"renamed_back": [f"sha256:{h}" for h in report.renamed_back], "duplicates_deleted": len(report.duplicates_deleted),
+            "differs": report.differs, "unpinned": len(report.unpinned), "failed": report.failed}
+    lines = [f"renamed back : {len(report.renamed_back)} object(s) (pinned, and absent but for a tombstone)",
+             f"duplicates   : {len(report.duplicates_deleted)} tombstone(s) deleted (same file id as the object)",
+             f"unpinned     : {len(report.unpinned)} tombstone(s) left to the quarantine"]
+    if report.differs:
+        lines.append(f"DIFFERENT    : {len(report.differs)} tombstone(s) beside an object with another file id, left alone: "
+                     + ", ".join(report.differs[:5]))
+    if report.failed:
+        lines.append(f"NOT CONFIRMED: {len(report.failed)} rename(s) the listing did not confirm: " + ", ".join(report.failed[:5]))
+    _say(rows, args, "\n".join(lines))
+    return 0 if report.clean else 1
+
+
 def _gc(args: argparse.Namespace) -> int:
     if args.apply:
         raise UsageError("gc --apply is not in this version: this version reports, and removes nothing")
+    if args.recover:
+        return _gc_recover(args)
     base = open_store(store_url(args.store), args.cache_dir)
     risk = None
     try:
