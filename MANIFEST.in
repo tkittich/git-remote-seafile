@@ -58,6 +58,10 @@ include tools/mutate_check.py
 include tools/guard_mutations.py
 include tools/soak_blob.py
 include tools/protocol_model.py
+include tools/probe_assembly.py
+include tools/probe_proxy.py
+include tools/probe_proxy_nginx.conf
+include tools/probe_proxy_compose.yml
 include tools/check_red_before.py
 
 # CHANGELOG.md and ROADMAP.md link the desktop-client patch; an sdist that
