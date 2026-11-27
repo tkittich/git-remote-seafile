@@ -7,10 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.11.0] - 2026-11-27
+
+A feature release and the first breaking one (see UPGRADING.md: it breaks little). The blob store (`seafile-blob`) is new and add-only: it stores, pins, verifies and reads objects by hash, and it can read a git vault's payload objects read-only; nothing in it deletes. The snapshot tool has commands, the token can live in git's credential store, and uploads survive a lost reply and a dropped download. Reviewed over eight rounds, soaked on Seafile CE and Pro 13.0 containers.
+
 ### Removed
 - **The warn-first options of 0.10.1 to 0.10.4 are refused** (usage error, exit 2) instead of warned about and ignored: the options each snapshot mode accepted and never read (`--restore-drill` with five payload options, `--status` with three, `--maintain` with four, `--payload-gc` and `--payload-verify` with nine, `--payload-view` with fifteen, `--restore --payload-jobs`, and four payload options with `--no-push`; `SNAPSHOT.md` "Options by mode" lists them). `ignored_option_warnings` is gone, and with it the `Warning:` and the exit 3 it caused under `--exit-warnings` (ROADMAP AA74).
 
 ### Added
+- **A blob `put` proves its object without a scratch copy.** The read-back after an upload hashes the stream as it arrives and writes nothing, so a 50 GiB object needs no 50 GiB of free disk and no second pass (`download_file_to` takes a `hasher`).
+- **A big upload is no longer called `unknown` because the server was still assembling it.** After a failed last chunk the wait grows with the upload's size (at most the upload reply timeout); the assembly rate it assumes is an estimate, not a measurement.
 - **Read a git vault's payload objects with the blob commands, read-only (`--payload-vault`)**: `get`, `path`, `cat`, `exists`, `stat`, `ls`, `usage` and `verify` open `<vault>/payload/objects` (the same names and bytes as blob objects) with no copy and no upload, through a separate read-only class that can write nothing and never tells the client it is a store's layout. `sfblob payload-record -o FILE` writes a record (path, size, sha256) from a snapshot's payload manifest, so `get --from` restores the payload files; it says how many other files of the snapshot (kept in git) the record leaves out.
 - **`sfblob status`**: one read-only look at a store (its marker and feature lists, what it holds, how many objects no pin names and how many a pin names that are gone, the cache) with the next command to run; exits 1 when a pinned object is missing.
 - **`sfblob verify --subset K/N`**: only the objects whose fan-out folder falls in part K of N, so `1/7` to `7/7` on seven days check every object with no state file (restic's `check --read-data-subset`, made deterministic).
@@ -2360,6 +2366,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.11.0]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.7...v0.11.0
 [0.10.7]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.4...v0.10.5
