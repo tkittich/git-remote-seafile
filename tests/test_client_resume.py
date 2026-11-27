@@ -98,7 +98,7 @@ class LastChunkWaitTests(_Fixture):
 
     def test_a_big_upload_waits_longer_after_its_last_chunk_but_each_pause_stays_short(self):
         waits = self.sleeps(50 << 30, last=True)
-        self.assertGreater(sum(waits), 300)
+        self.assertGreater(sum(waits), 150)
         self.assertLessEqual(max(waits), 5.0)
 
     def test_a_chunk_that_is_not_the_last_never_gets_the_longer_wait(self):

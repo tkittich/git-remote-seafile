@@ -565,8 +565,11 @@ UPLOAD_CHUNK_BYTES = 128 * 1024 * 1024
 #: the size.  The connect timeout stays short.
 UPLOAD_READ_TIMEOUT_SECONDS = 600
 
-#: The rate the wait after a last chunk assumes the server assembles at (see ``_chunk_verdict``); an assumption.
-ASSEMBLY_BYTES_PER_SECOND = 100 * 1024 * 1024
+#: The rate the wait after a last chunk assumes the server assembles at (see ``_chunk_verdict``).  Measured on CE 13.0.29 in a container
+#: (``tools/probe_assembly.py``, the last POST of a chunked upload): 1.1 GiB in 1.7 s, 3 GiB in 7 s, 5 GiB in 9.3 s, that is 1.5 to
+#: 2.3 s per GiB (about 450 to 650 MiB/s).  The assumption is half the slowest of those: a 50 GiB upload (never run here) would take
+#: about 2 minutes and is given about 3.5.  Pro and a loaded server are unmeasured.
+ASSEMBLY_BYTES_PER_SECOND = 250 * 1024 * 1024
 
 #: Attempts per chunk (the first plus retries) before the upload is abandoned.
 UPLOAD_CHUNK_ATTEMPTS = 3
