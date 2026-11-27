@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import os
 import re
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from ..client import SeafileAPIError
 from . import refs
@@ -112,36 +112,51 @@ def read_all(store: "Store", *, strict: bool = False) -> "dict[str, list[refs.Re
         name = str(folder.get("name", ""))
         if folder.get("type") != "dir":
             continue          # not ours: reported by the caller as foreign, never read
-        wanted: "list[refs.Ref]" = []
         inside = store._list_or_none(f"{store.root}/{PINS}/{name}", fresh=strict)
         if inside is None:
             if strict:
                 raise StoreError(f"the pin folder {PINS}/{name} was listed and is gone: a pin was removed while this ran, "
                                  "and nothing is decided from a pin that vanished; run again")
             inside = []
-        for entry in inside:
-            if entry.get("type") == "dir":
-                continue
-            where = f"{PINS}/{name}/{entry.get('name')}"
-            try:
-                data = store.client.get_file_bytes(store.repo_id, f"{store.root}/{where}", max_bytes=MAX_PIN_FILE_BYTES)
-            except SeafileAPIError as exc:
-                raise StoreError(f"cannot read the pin file {where} ({exc}); nothing is decided from a pin that cannot be read") from None
-            if data is None:
-                raise StoreError(f"the pin file {where} is listed but cannot be read; nothing is decided from it")
-            listed = entry.get("size")
-            if isinstance(listed, int) and not isinstance(listed, bool) and listed != len(data):
-                # A proxy that cut the body at a line end would give a valid pin with fewer references: fail-open for gc.
-                raise StoreError(f"the pin file {where} read back at {len(data)} bytes, the listing says {listed}; "
-                                 "nothing is decided from it")
-            try:
-                found = parse(data.decode("utf-8"), where)
-            except UnicodeDecodeError:
-                raise StoreError(f"the pin file {where} is not text; nothing is decided from it") from None
-            if not found:
-                # ``write`` never writes an empty pin, so an empty body is a read that lost its bytes (a proxy, a
-                # truncated reply): reading it as "pins nothing" would let a later gc delete what the pin keeps.
-                raise StoreError(f"the pin file {where} is empty; nothing is decided from it")
-            wanted.extend(found)
-        result[name] = wanted
+        result[name] = _read_pin_files(store, name, inside)
     return result
+
+
+def read_all_verified(store: "Store", witness: "str | None" = None) -> "dict[str, list[refs.Ref]]":
+    """As ``read_all(strict=True)``, from listings proved fresh by the id chain (and, with *witness*, by the witness file): what
+    ``gc --apply`` decides from.  Raises ``freshness.NotFresh`` when a listing cannot be proved (STORE.md D6, PROTOCOL.md section 10)."""
+    from . import freshness
+
+    root = freshness.fresh_root(store, witness)
+    view = freshness.pins_view(store, root)
+    return {name: _read_pin_files(store, name, list(listing.entries)) for name, listing in sorted(view.items())}
+
+
+def _read_pin_files(store: "Store", name: str, inside: "list[dict[str, Any]]") -> "list[refs.Ref]":
+    """The references of one pin: every file in its folder (conflict copies included), each read, size-checked and parsed."""
+    wanted: "list[refs.Ref]" = []
+    for entry in inside:
+        if entry.get("type") == "dir":
+            continue
+        where = f"{PINS}/{name}/{entry.get('name')}"
+        try:
+            data = store.client.get_file_bytes(store.repo_id, f"{store.root}/{where}", max_bytes=MAX_PIN_FILE_BYTES)
+        except SeafileAPIError as exc:
+            raise StoreError(f"cannot read the pin file {where} ({exc}); nothing is decided from a pin that cannot be read") from None
+        if data is None:
+            raise StoreError(f"the pin file {where} is listed but cannot be read; nothing is decided from it")
+        listed = entry.get("size")
+        if isinstance(listed, int) and not isinstance(listed, bool) and listed != len(data):
+            # A proxy that cut the body at a line end would give a valid pin with fewer references: fail-open for gc.
+            raise StoreError(f"the pin file {where} read back at {len(data)} bytes, the listing says {listed}; "
+                             "nothing is decided from it")
+        try:
+            found = parse(data.decode("utf-8"), where)
+        except UnicodeDecodeError:
+            raise StoreError(f"the pin file {where} is not text; nothing is decided from it") from None
+        if not found:
+            # ``write`` never writes an empty pin, so an empty body is a read that lost its bytes (a proxy, a
+            # truncated reply): reading it as "pins nothing" would let a later gc delete what the pin keeps.
+            raise StoreError(f"the pin file {where} is empty; nothing is decided from it")
+        wanted.extend(found)
+    return wanted

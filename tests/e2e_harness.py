@@ -113,8 +113,10 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         return self._send(200, self._landing_reply(landed))
 
-    def _send(self, code: int, body: bytes = b"", ctype: str = "application/json"):
+    def _send(self, code: int, body: bytes = b"", ctype: str = "application/json", headers: "dict[str, str] | None" = None):
         self.send_response(code)
+        for name, value in (headers or {}).items():
+            self.send_header(name, value)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
@@ -228,7 +230,18 @@ class _Handler(BaseHTTPRequestHandler):
                 self.end_headers()
                 self.wfile.write(body)
                 return None
-            return self._json(self.stub.list_dir(rid, p))
+            listed = self.stub.list_dir(rid, p)
+            oid = self.stub.dir_id(rid, p) if f.get("listing_ids") else None          # the folder's own id, as Seafile sends it
+            mode = f.get("listing_cache")
+            if mode:
+                # A cache in front that answers from before a write (PROTOCOL.md F16, measured in section 10): 1 keys on the whole URL,
+                # so a ``&_=<nonce>`` defeats it; 2 keys on the folder and ``oid`` only, so it ignores the nonce.
+                key = (rid, self.path) if mode == 1 else (rid, p, tuple(query.get("oid", ())))
+                if key in self.stub.listing_cache:
+                    listed, oid = self.stub.listing_cache[key]
+                else:
+                    self.stub.listing_cache[key] = (listed, oid)
+            return self._send(200, json.dumps(listed).encode("utf-8"), headers={"oid": oid} if oid else None)
 
         if path.startswith("/api2/repos/") and path.endswith("/file/"):
             if f.get("file"):
@@ -574,6 +587,10 @@ class SeafileStub:
     def __init__(self):
         self.files: dict[str, dict[str, bytes]] = {}
         self.faults: dict[str, int] = {}
+        #: Listings a caching proxy would hold (``listing_cache`` fault); cleared by ``reset``.
+        self.listing_cache: dict = {}
+        #: Stored modification times a test sets (``(repo_id, path) -> seconds``); a file without one lists the current time.
+        self.mtimes: dict = {}
         #: Directory listings answered since the last reset (``dir_fail_nth`` counts them).
         self.dir_calls = 0
         #: Upload links issued, and chunk POSTs seen per link (``expire_link_after``).
@@ -627,6 +644,8 @@ class SeafileStub:
     def reset(self) -> None:
         self.files.clear()
         self.faults.clear()
+        self.listing_cache.clear()
+        self.mtimes.clear()
         self.dir_calls = 0
         self.link_serial = 0
         self.link_uses.clear()
@@ -712,7 +731,7 @@ class SeafileStub:
                     out.append(entry)
             else:
                 file_bytes = self.files.get(repo_id, {}).get(key, b"")
-                entry = {"type": "file", "name": rest, "mtime": now_ts, "size": len(file_bytes)}
+                entry = {"type": "file", "name": rest, "mtime": self.mtimes.get((repo_id, key), now_ts), "size": len(file_bytes)}
                 if self.faults.get("listing_ids"):
                     entry["id"] = self.file_id(file_bytes)
                 out.append(entry)

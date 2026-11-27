@@ -24,6 +24,7 @@ from urllib3.util.retry import Retry
 
 from . import gitcred
 from .git_util import get_git_config_bool
+from .listing import Listing
 from .seafile_paths import get_candidate_db_paths
 from .url import is_loopback_host, normalize_netloc
 
@@ -1509,6 +1510,11 @@ class SeafileClient:
     def list_dir_checked(self, repo_id: str, path: str = "/", *, fresh: bool = False) -> "list[dict[str, Any]] | None":
         """As ``list_dir``, but ``None`` when the directory does not exist: a missing folder and an empty one are different answers
         for a caller that decides from them (``gc`` reading ``pins/``: a vanished pin folder must stop it, round 9, Opus P4)."""
+        listing = self.list_dir_listing(repo_id, path, fresh=fresh)
+        return None if listing is None else list(listing.entries)
+
+    def list_dir_listing(self, repo_id: str, path: str = "/", *, fresh: bool = False) -> "Listing | None":
+        """The entries of a directory **with the folder's own id** (the ``oid`` response header), or ``None`` when it does not exist."""
         clean_path = ("/" + path.strip("/")).rstrip("/") or "/"
         url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
         headers = None
@@ -1534,8 +1540,12 @@ class SeafileClient:
         # An entry without a string name cannot be addressed or compared, and
         # every caller indexes ``name``; drop it here once instead of crashing
         # in a caller with a bare KeyError.
-        return [e for e in data if isinstance(e, dict) and isinstance(e.get("name"), str)]
-
+        oid = resp.headers.get("oid") if isinstance(getattr(resp, "headers", None), (dict, requests.structures.CaseInsensitiveDict)) else None
+        return Listing(
+            clean_path,
+            tuple(e for e in data if isinstance(e, dict) and isinstance(e.get("name"), str)),
+            oid if isinstance(oid, str) and oid else None,
+        )
 
     def dir_exists(self, repo_id: str, dir_path: str) -> bool:
         """Check if directory exists on Seafile."""

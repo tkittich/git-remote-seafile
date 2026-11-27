@@ -22,6 +22,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, BinaryIO
 
+from ..listing import Listing
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError
 from . import cache as cache_mod
 from . import refs
@@ -210,6 +211,13 @@ class Store:
         except SeafileAPIError as exc:
             raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
         return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
+
+    def _listing(self, path: str, *, fresh: bool = True) -> "Listing | None":
+        """The typed listing (entries and the folder's own ``oid``), or ``None`` for a folder that does not exist."""
+        try:
+            return self.client.list_dir_listing(self.repo_id, path or "/", fresh=fresh)
+        except SeafileAPIError as exc:
+            raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
 
     def _list_or_none(self, path: str, *, fresh: bool = False) -> "list[dict[str, Any]] | None":
         """As ``_list``, but ``None`` for a folder that does not exist (not an empty one)."""
