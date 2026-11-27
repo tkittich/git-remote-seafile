@@ -85,8 +85,25 @@ class TheModelItself(unittest.TestCase):
             self.assertFalse(any(other < chosen for other in sets))
 
     def test_it_runs_as_a_command(self):
-        # exit 1 is the report of the unsafe environment: the command's job is to say so, so it is the expected answer
-        self.assertEqual(model.main(), 1)
+        # exit 1 is the report of the unsafe environment: the command's job is to say so, so it is the expected answer.
+        # The whole report takes minutes; the two environments named here are the cheapest of each kind.
+        self.assertEqual(model.main(only=["lag under the grace, witness proves pins"]), 0)
+        self.assertEqual(model.main(only=["lag unbounded, witness proves only the root"]), 1)
+
+
+class TwoRunsAtOnce(unittest.TestCase):
+    """Two ``gc`` runs with their own tombstone suffixes (I4), and F4: two renames of one source can both win."""
+
+    def test_two_concurrent_runs_lose_nothing_and_the_double_rename_adds_nothing(self):
+        for env in (model.Env("grace", True, two_runs=True), model.Env("grace", True, True, True)):
+            with self.subTest(env=env):
+                states, found = model.explore(ALL, env)
+                self.assertIsNone(found, found)
+                self.assertGreater(states, 20000, "the second run is not being explored")
+
+    def test_with_the_witness_proving_only_the_root_the_quarantine_is_still_what_saves_two_runs(self):
+        env = model.Env("grace", False, True, True)
+        self.assertIsNotNone(model.explore(ALL - {"quarantine"}, env)[1])
 
 
 if __name__ == "__main__":

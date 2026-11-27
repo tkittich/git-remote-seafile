@@ -10,6 +10,8 @@ that returned success can end with the object gone:
   rename back what is pinned, leave the rest quarantined;
 * **gc run 2**, started after run 1 ended or died (a day later): witness, list, rescue what is pinned, delete the
   tombstone nobody names.
+* optionally a second run 1 at the same time (``Env.two_runs``; each run's tombstone has its own suffix, I4), and
+  ``Env.double_rename`` (F4: two renames of one source can both succeed, so two tombstone copies exist).
 
 The server is the measured one, not an ideal one: **a listing may be a stale prefix of the server's history** (F16: a
 caching proxy or a lagging replica).  The freshness witness (I9) is what bounds the staleness: a listing that shows the
@@ -49,6 +51,8 @@ class Env:
 
     lag: str = "grace"
     witness_covers_pins: bool = True
+    two_runs: bool = False          # a second run 1 starts at any time, with its own tombstone suffix (two ``gc`` at once, I4)
+    double_rename: bool = False     # F4: two renames of one source can both succeed, so a second tombstone copy appears
 
 
 DEFAULT_ENV = Env()
@@ -79,6 +83,7 @@ class World:
     pinner: Actor
     gc1: Actor
     gc2: Actor
+    gcb: Actor = Actor(pc="end")   # the second run 1, when the environment has one
     quiet: int = -1                # the history position when run 1 ended or died: older than the grace by the time run 2 starts
 
     @property
@@ -118,15 +123,15 @@ def _finished(actor: Actor) -> bool:
 
 def successors(world: World, rules: frozenset[str], env: Env = DEFAULT_ENV) -> Iterator[World]:
     """Every state one atomic step (or one crash) away."""
-    for who in ("pinner", "gc1", "gc2"):
+    for who in ("pinner", "gc1", "gcb", "gc2"):
         actor: Actor = getattr(world, who)
         if actor.pc in ("end", "dead"):
             continue
-        if who == "gc2" and not _finished(world.gc1):
+        if who == "gc2" and not (_finished(world.gc1) and _finished(world.gcb)):
             continue                                  # run 2 starts after run 1 ended or died: a day later
         crash: dict[str, Any] = {who: _crashed(actor)}
         for nxt in [replace(world, **crash), *_step(world, who, actor, rules, env)]:
-            if who == "gc1" and _finished(nxt.gc1) and nxt.quiet < 0:
+            if who in ("gc1", "gcb") and _finished(nxt.gc1) and _finished(nxt.gcb) and nxt.quiet < 0:
                 nxt = replace(nxt, quiet=len(nxt.hist) - 1)
             yield nxt
 
@@ -168,7 +173,8 @@ def _step(world: World, who: str, a: Actor, rules: frozenset[str], env: Env) -> 
             yield move(replace(a, pc="end", done=1), (1, tomb, pin))
         return
 
-    if who == "gc1":
+    if who in ("gc1", "gcb"):
+        bit = 1 if who == "gc1" else 2                                          # each run's tombstone has its own suffix (I4)
         quarantine, reread = "quarantine" in rules, "reread" in rules
         if a.pc == "start":
             yield move(replace(a, pc="list1", mark=n + 1), world.now)          # the witness write
@@ -182,8 +188,11 @@ def _step(world: World, who: str, a: Actor, rules: frozenset[str], env: Env) -> 
                 else:
                     yield move(replace(a, pc="end"))
         elif a.pc == "tombstone":
+            nxt_pc = "witness2" if reread else "decide_delete"
             if obj:                                                             # the rename acts on the real state
-                yield move(replace(a, pc="witness2" if reread else "decide_delete"), (0, 1, pin))
+                yield move(replace(a, pc=nxt_pc), (0, tomb | bit, pin))
+            elif env.double_rename and tomb and not tomb & bit:
+                yield move(replace(a, pc=nxt_pc), (0, tomb | bit, pin))        # F4: both renames won, a second copy exists
             else:
                 yield move(replace(a, pc="end"))
         elif a.pc == "witness2":
@@ -193,12 +202,12 @@ def _step(world: World, who: str, a: Actor, rules: frozenset[str], env: Env) -> 
                 seen_pin = world.hist[j][2]
                 yield move(replace(a, pc="rename_back" if seen_pin else "decide_delete"))
         elif a.pc == "rename_back":
-            yield move(replace(a, pc="end"), (1, 0, pin) if (not obj and tomb) else world.now)
+            yield move(replace(a, pc="end"), (1, tomb & ~bit, pin) if (not obj and tomb & bit) else world.now)
         elif a.pc == "decide_delete":
             if quarantine:
                 yield move(replace(a, pc="end"))
             else:
-                yield move(replace(a, pc="end"), (obj, 0, pin))                 # no quarantine: delete at once
+                yield move(replace(a, pc="end"), (obj, tomb & ~bit, pin))       # no quarantine: delete its own at once
         return
 
     # gc2: a day later; its listing may lag behind recent writes but never behind its own witness
@@ -211,11 +220,13 @@ def _step(world: World, who: str, a: Actor, rules: frozenset[str], env: Env) -> 
             if not seen_tomb:
                 yield move(replace(a, pc="end"))
             else:
-                yield move(replace(a, pc="rescue" if seen_pin else "delete", seen_pin=seen_pin))
+                yield move(replace(a, pc="rescue" if seen_pin else "delete", seen_pin=seen_pin, seen_tomb=seen_tomb))
     elif a.pc == "rescue":
-        yield move(replace(a, pc="end"), (1, 0, pin) if (not obj and tomb) else world.now)
+        # a tombstone whose object is absent and which a pin names is renamed back: one of them (any run's), the rest stay
+        yield move(replace(a, pc="end"), (1, tomb & (tomb - 1), pin) if (not obj and tomb) else world.now)
     elif a.pc == "delete":
-        yield move(replace(a, pc="end"), (obj, 0, pin))                         # a delete by exact name: acts on the real state
+        # a delete by exact name of the tombstones its listing showed: acts on the real state (a missing name answers 200)
+        yield move(replace(a, pc="end"), (obj, tomb & ~a.seen_tomb, pin))
 
 
 def violation(world: World) -> "str | None":
@@ -247,12 +258,12 @@ def explore_all(rules: "frozenset[str] | set[str]", env: Env = DEFAULT_ENV, limi
     """As ``explore``, and the number of finished states in which a successful ``put`` is only a tombstone away."""
     rules = frozenset(rules)
     gaps = 0
-    start = World(hist=((1, 0, 0),), pinner=Actor(), gc1=Actor(), gc2=Actor())
+    start = World(hist=((1, 0, 0),), pinner=Actor(), gc1=Actor(), gc2=Actor(), gcb=Actor(pc="start" if env.two_runs else "end"))
     seen: dict[World, "World | None"] = {start: None}
     queue = deque([start])
     while queue:
         world = queue.popleft()
-        if all(_finished(getattr(world, w)) for w in ("pinner", "gc1", "gc2")):
+        if all(_finished(getattr(world, w)) for w in ("pinner", "gc1", "gcb", "gc2")):
             problem = violation(world)
             if problem:
                 return len(seen), _trace(seen, world, problem), gaps
@@ -276,7 +287,7 @@ def _trace(seen: "dict[World, World | None]", end: World, problem: str) -> list[
     path.reverse()
     lines = [problem]
     for before, after in zip(path, path[1:], strict=False):
-        changed = [w for w in ("pinner", "gc1", "gc2") if getattr(before, w) != getattr(after, w)]
+        changed = [w for w in ("pinner", "gc1", "gcb", "gc2") if getattr(before, w) != getattr(after, w)]
         lines.append(f"  {','.join(changed) or '?'}: {', '.join(getattr(after, w).pc for w in changed)}"
                      f"   server (object, tombstone, pin) = {after.now}")
     return lines
@@ -287,6 +298,9 @@ ENVIRONMENTS = {
     "lag under the grace, witness proves only the root": Env("grace", False),
     "lag unbounded, witness proves pins": Env("unbounded", True),
     "lag unbounded, witness proves only the root": Env("unbounded", False),
+    "two gc runs at once, lag under the grace, witness proves pins": Env("grace", True, two_runs=True),
+    "two gc runs at once, F4 double rename, lag under the grace, witness proves pins": Env("grace", True, True, True),
+    "two gc runs at once, F4 double rename, lag under the grace, witness proves only the root": Env("grace", False, True, True),
 }
 
 
@@ -306,10 +320,13 @@ def minimal(sets: "list[frozenset[str]]") -> "list[frozenset[str]]":
     return [s for s in sets if not any(other < s for other in sets)]
 
 
-def main() -> int:
+def main(only: "list[str] | None" = None) -> int:
+    """The whole report takes minutes (every subset of the rules in every environment); *only* names a few environments."""
     everything = frozenset(RULES)
     status = 0
     for name, env in ENVIRONMENTS.items():
+        if only is not None and name not in only:
+            continue
         states, found, gaps = explore_all(everything, env)
         print(f"{name}: all rules on: {states} states, " + ("NO violation" if found is None else "VIOLATION")
               + f"; {gaps} finished states leave a pinned object only as a tombstone")
