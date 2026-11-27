@@ -565,6 +565,9 @@ UPLOAD_CHUNK_BYTES = 128 * 1024 * 1024
 #: the size.  The connect timeout stays short.
 UPLOAD_READ_TIMEOUT_SECONDS = 600
 
+#: The rate the wait after a last chunk assumes the server assembles at (see ``_chunk_verdict``); an assumption.
+ASSEMBLY_BYTES_PER_SECOND = 100 * 1024 * 1024
+
 #: Attempts per chunk (the first plus retries) before the upload is abandoned.
 UPLOAD_CHUNK_ATTEMPTS = 3
 #: How many times a caller starts an object again under a new temporary name after the server stored a chunk wrongly.
@@ -2365,7 +2368,12 @@ class SeafileClient:
         """
         end = offset + length
         last = end >= total
-        for tries in range(6):
+        # After the last chunk the server assembles the file, and that takes longer the bigger the file is: the wait grows
+        # with *total* (5 s more per 500 MiB, at most the upload reply timeout), so a big object is not called ``unknown``
+        # only because the server was still working.  The rate is an assumption, not a measurement: nobody could run a
+        # 50 GiB upload here (PLAN_0.12), and a wait that is too long costs time only after a failed last chunk.
+        extra_rounds = int(min(total / ASSEMBLY_BYTES_PER_SECOND, UPLOAD_READ_TIMEOUT_SECONDS) / 5) if last else 0
+        for tries in range(6 + extra_rounds):
             held = self.uploaded_bytes(repo_id, parent_dir, filename)
             if held is None:
                 held = self.uploaded_bytes(repo_id, parent_dir, filename)      # one retry
@@ -2388,7 +2396,7 @@ class SeafileClient:
                 return "stored"
             if offset_refused and not last and held != offset and held != end:
                 return "corrupt"          # the server refused our offset and holds neither it nor the chunk's end
-            time.sleep(0.5 * (tries + 1))        # in flight or assembling: wait and ask again
+            time.sleep(min(0.5 * (tries + 1), 5.0))        # in flight or assembling: wait and ask again
         return "unknown"
 
     def download_file_to(
@@ -2399,6 +2407,7 @@ class SeafileClient:
         progress_callback: Any = None,
         max_bytes: int | None = None,
         resume_from: int = 0,
+        hasher: Any = None,
     ) -> bool:
         """Stream a remote file to *dest* without holding it in memory.
 
@@ -2432,7 +2441,13 @@ class SeafileClient:
         that answers ``416`` for a complete object, which would throw the file
         away, so the call returns at once and the caller's hash decides.  The
         declared size bounds the whole object, as ``resume_from + transferred``.
+
+        ``hasher`` (anything with ``update(bytes)``) is fed every byte as it arrives, so a caller that wants only the
+        digest can pass ``os.devnull`` as *dest* and need no scratch space.  It sees the whole body or nothing it can
+        trust: with ``resume_from`` it would miss the partial's bytes, so that combination is refused.
         """
+        if hasher is not None and resume_from:
+            raise ValueError("hasher cannot be combined with resume_from: it would not see the bytes already held")
         clean_path = "/" + file_path.strip("/")
         dest_path = Path(dest)
         resume = max(0, int(resume_from or 0))
@@ -2475,10 +2490,10 @@ class SeafileClient:
                     expected_total = int(match.group(3))
                 else:
                     file_resp.close()   # another range than the one asked for: never appended
-                    return self.download_file_to(repo_id, file_path, dest, progress_callback, max_bytes, 0)
+                    return self.download_file_to(repo_id, file_path, dest, progress_callback, max_bytes, 0, hasher=hasher)
             elif resume and file_resp.status_code == 416:
                 file_resp.close()
-                return self.download_file_to(repo_id, file_path, dest, progress_callback, max_bytes, 0)
+                return self.download_file_to(repo_id, file_path, dest, progress_callback, max_bytes, 0, hasher=hasher)
             elif file_resp.status_code != 200:
                 said = self._said(self._body_sample(file_resp), *self._link_secrets(dl_url))
                 raise SeafileAPIError(
@@ -2507,7 +2522,7 @@ class SeafileClient:
                     unchanged = False
                 if not unchanged:
                     file_resp.close()
-                    return self.download_file_to(repo_id, file_path, dest, progress_callback, max_bytes, 0)
+                    return self.download_file_to(repo_id, file_path, dest, progress_callback, max_bytes, 0, hasher=hasher)
             # The declared size bounds the stream; when the caller gave none, the server's own total does.
             cap = max_bytes if max_bytes is not None else (expected_total if append else None)
             with open(dest_path, "ab" if append else "wb") as fh:
@@ -2519,6 +2534,8 @@ class SeafileClient:
                                 "download stopped"
                             )
                         fh.write(chunk)
+                        if hasher is not None:
+                            hasher.update(chunk)
                         transferred += len(chunk)
                         if progress_callback:
                             try:
