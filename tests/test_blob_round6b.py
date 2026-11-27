@@ -324,7 +324,9 @@ class GcReportTests(StoreCase):
         files[f"{ROOT}/stray.txt"] = b"x"                                       # in the store's root
         files[f"{ROOT}/pins/loose.txt"] = b"x"                                  # a file where a pin folder belongs
         files[f"{ROOT}/pins/keep/inner/x"] = b"x"                               # a folder inside a pin
-        misplaced = "ab" + SHA[2:]                                              # an object name in the wrong fan-out
+        # An object name in the wrong fan-out folder.  The test data is random, so its hash can itself start with ``ab`` (one run in
+        # 256: CI, ubuntu 3.13, v0.11.2), and then ``"ab" + SHA[2:]`` was the real object: pick a prefix that is not its own.
+        misplaced = ("ab" if SHA[:2] != "ab" else "ac") + SHA[2:]
         files[f"{ROOT}/blobs/cd/{misplaced}"] = b"x"
         report = gcreport.scan(self.store)
         self.assertIn("stray.txt", report.foreign)

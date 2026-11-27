@@ -6,7 +6,15 @@
 Each worker is a loop that runs the real command line (``python -m git_remote_seafile.blob.cli``) as a subprocess: ``put`` (bare, with
 ``--pin``, ``-r``), ``pin``, ``get``, ``cat``, ``get --from``, ``verify`` (also ``--deep``), ``gc``, ``cache --clear``.  A random
 fraction of the subprocesses is killed (SIGKILL) at a random moment, so an outcome is "unknown", and against the stub the controller
-sets one-shot faults (a body stored one byte long, a refused upload).  Nothing is unpinned, so the oracle is simple.
+sets one-shot faults (a body stored one byte long, a refused upload).  Without ``--gc-actor`` nothing is unpinned, so the oracle is simple.
+
+With ``--gc-actor`` (round 9) a thread plays the part of ``gc`` as PROTOCOL.md section 4 and 9 specify it, **on the real server, beside the
+workers**: run file first, witness, pins read through the freshness chain, unpinned objects renamed to tombstones, the re-read and
+rename-back (``recover``), the done file (or a death before it, ``--die``), and in a later cycle the delete of a finished run's tombstones
+that no pin names, a grace after its done file, and the adoption of a dead run's.  Workers also ``unpin``.  ``--proxy`` sends the workers'
+commands through a caching proxy (``tools/probe_proxy_compose.yml``: :8088 keys on the URL, :8089 ignores the nonce) while the actor and the
+oracle go straight to the server.  The oracle then also requires: **every object a pin that still exists names is in the store after
+``gc --recover``, unless the ``put --pin`` that made it was killed or failed.**  This is the loss the model says the rules prevent.
 
 After the workers stop, the oracle checks what must be true however the run went:
   1. ``verify --deep`` is clean: every object in the store hashes to its name and is listed at its size;
@@ -71,10 +79,13 @@ class Soak:
         self.pin_ok: "set[str]" = set()          # shas whose put --pin exited 0
         self.maybe_missing: "set[str]" = set()          # shas of a put --pin that was killed or failed
         self.deadline = time.monotonic() + args.seconds
+        self.gc_log: "list[str]" = []          # what the gc actor did, for the summary
+        self.gc_deleted: "set[str]" = set()          # shas the gc actor deleted (a finished run's tombstone that no pin named)
+        self.gc_counts = {"cycles": 0, "tombstoned": 0, "recovered": 0, "deleted": 0, "adopted": 0, "died": 0, "not_fresh": 0}
 
     def env(self, worker: int) -> "dict[str, str]":
         env = dict(os.environ)
-        env.update({"SEAFILE_TOKEN": os.environ.get("SEAFILE_TOKEN", "t"), "SEAFILE_SERVER": self.server,
+        env.update({"SEAFILE_TOKEN": os.environ.get("SEAFILE_TOKEN", "t"), "SEAFILE_SERVER": self.args.proxy or self.server,
                     "SFBLOB_CACHE": str(self.work / f"cache{worker}"), "SFBLOB_STORE": self.store, "SFBLOB_LOG": "off",
                     "PYTHONPATH": str(ROOT), "SEAFILE_FORCE_FILE_HOST": "1"})          # a container on a port other than 80
         env.pop("HTTP_PROXY", None)
@@ -111,7 +122,10 @@ class Soak:
         known: "list[str]" = []
         while time.monotonic() < self.deadline:
             kill = rng.random() < self.args.kill
-            op = rng.choice(["put", "put", "pin_put", "tree", "get", "cat", "from", "verify", "deep", "gc", "clear", "pinls"])
+            ops = ["put", "put", "pin_put", "tree", "get", "cat", "from", "verify", "deep", "gc", "clear", "pinls"]
+            if self.args.gc_actor:
+                ops += ["unpin", "pin_put", "pin_put"]          # pins come and go while the gc actor runs
+            op = rng.choice(ops)
             path = rng.choice(self.files)
             digest = sha(path)
             if op == "put":
@@ -160,6 +174,8 @@ class Soak:
                 self.run(number, ["cache", "--clear"], rng, kill)
             elif op == "pinls":
                 self.run(number, ["pin", "ls"], rng, kill)
+            elif op == "unpin":
+                self.run(number, ["unpin", f"pin{number}-{rng.randint(0, 5)}"], rng, kill)
 
     def oracle(self) -> "list[str]":
         bad: "list[str]" = []
