@@ -86,14 +86,15 @@ class LastChunkWaitTests(_Fixture):
     While it says it holds exactly the total and does not list the name yet it is still working, so the wait goes on (up to
     ASSEMBLY_WAIT_SECONDS); when it holds nothing and lists nothing there is nothing to wait for."""
 
-    def run_verdict(self, held: int, total: int, *, last: bool, listing: "list | None" = None) -> "tuple[str, list[float]]":
+    def run_verdict(self, held: int, total: int, *, last: bool, listing: "list | None" = None,
+                    observed: "float | None" = None) -> "tuple[str, list[float]]":
         from unittest.mock import patch
 
         offset = total - 10 if last else 0
         self.client.uploaded_bytes = MagicMock(return_value=held)  # type: ignore[method-assign]
         self.client.list_dir = MagicMock(return_value=listing or [])  # type: ignore[method-assign]
         with patch("git_remote_seafile.client.time.sleep") as slept:
-            verdict = self.client._chunk_verdict("repo1", "/d", "f", offset, 10, total)
+            verdict = self.client._chunk_verdict("repo1", "/d", "f", offset, 10, total, observed_bytes_per_second=observed)
         return verdict, [call.args[0] for call in slept.call_args_list]
 
     def test_a_small_upload_whose_count_is_neither_stored_nor_absent_waits_as_it_always_did(self):
@@ -110,6 +111,31 @@ class LastChunkWaitTests(_Fixture):
                 self.assertEqual(verdict, "unknown")
                 self.assertGreaterEqual(sum(waits), ASSEMBLY_WAIT_SECONDS * 0.95)
                 self.assertLessEqual(max(waits), 5.0)
+
+    def test_the_wait_adapts_to_how_fast_this_server_took_this_uploads_own_chunks(self):
+        from git_remote_seafile.client import (
+            ASSEMBLY_SAFETY_FACTOR,
+            ASSEMBLY_WAIT_CEILING_SECONDS,
+            ASSEMBLY_WAIT_FLOOR_SECONDS,
+            ASSEMBLY_WAIT_SECONDS,
+            assembly_wait_seconds,
+        )
+
+        mib = 1024 * 1024
+        gib = 1024 * mib
+        self.assertEqual(assembly_wait_seconds(50 * gib, None), ASSEMBLY_WAIT_SECONDS)          # nothing timed: the default
+        fast = assembly_wait_seconds(50 * gib, 230 * mib)                                       # this machine's NVMe
+        slow = assembly_wait_seconds(50 * gib, 10 * mib)                                        # a slow disk or a share
+        self.assertAlmostEqual(fast, ASSEMBLY_SAFETY_FACTOR * 50 * gib / (230 * mib), places=3)
+        self.assertGreater(slow, 10 * fast)
+        self.assertEqual(assembly_wait_seconds(1 * mib, 230 * mib), ASSEMBLY_WAIT_FLOOR_SECONDS)       # never below the floor
+        self.assertEqual(assembly_wait_seconds(10_000 * gib, 1 * mib), ASSEMBLY_WAIT_CEILING_SECONDS)  # never above the ceiling
+
+    def test_a_slow_server_is_waited_for_longer_than_a_fast_one_for_the_same_file(self):
+        total = 50 << 30
+        _, fast = self.run_verdict(total, total, last=True, observed=230 * 1024 * 1024)
+        _, slow = self.run_verdict(total, total, last=True, observed=10 * 1024 * 1024)
+        self.assertGreater(sum(slow), 5 * sum(fast))
 
     def test_a_server_that_holds_nothing_and_lists_nothing_settles_in_a_few_rounds(self):
         # Round 9 (Qwen P7, DeepSeek P5, Gemini P9): a failed last chunk of a big upload sat for minutes

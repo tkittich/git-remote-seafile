@@ -565,11 +565,25 @@ UPLOAD_CHUNK_BYTES = 128 * 1024 * 1024
 #: the size.  The connect timeout stays short.
 UPLOAD_READ_TIMEOUT_SECONDS = 600
 
-#: The longest the client waits for the server to put a file together after its last chunk, while the server says it holds the whole of it
-#: (see ``_chunk_verdict``).  No rate is assumed: the only measurement is a fast local disk (``tools/probe_assembly.py``, CE 13.0.29 in a
+#: How long the client waits for the server to put a file together after its last chunk, while the server says it holds the whole of it
+#: (see ``_chunk_verdict``).  No fixed rate is assumed: the only measurement is a fast local disk (``tools/probe_assembly.py``, CE 13.0.29 in a
 #: container: 1.5 to 2.3 s per GiB, about 450 to 650 MiB/s), and a server on a slow disk, a network share or object storage may be far
-#: slower.  Half an hour covers 50 GiB at about 30 MiB/s; the wait costs time only when the last chunk's reply was lost.
+#: slower.  So the wait **adapts to the server in front of it**: ``ASSEMBLY_SAFETY_FACTOR`` times the time the slowest of this upload's own
+#: chunks implies for the whole file (a chunk is a disk write and a transfer: a slow server shows it), never less than
+#: ``ASSEMBLY_WAIT_FLOOR_SECONDS`` and never more than ``ASSEMBLY_WAIT_CEILING_SECONDS``; with no chunk timed (a one-chunk file), half an hour.
+#: The wait costs time only when the last chunk's reply was lost.
 ASSEMBLY_WAIT_SECONDS = 1800
+ASSEMBLY_SAFETY_FACTOR = 4.0
+ASSEMBLY_WAIT_FLOOR_SECONDS = 300
+ASSEMBLY_WAIT_CEILING_SECONDS = 6 * 3600
+
+
+def assembly_wait_seconds(total: int, observed_bytes_per_second: "float | None") -> float:
+    """How long to wait while the server holds the whole file and has not listed it (see ``ASSEMBLY_WAIT_SECONDS``)."""
+    if observed_bytes_per_second is None or observed_bytes_per_second <= 0:
+        return float(ASSEMBLY_WAIT_SECONDS)
+    scaled = ASSEMBLY_SAFETY_FACTOR * total / observed_bytes_per_second
+    return float(min(max(scaled, ASSEMBLY_WAIT_FLOOR_SECONDS), ASSEMBLY_WAIT_CEILING_SECONDS))
 
 #: Attempts per chunk (the first plus retries) before the upload is abandoned.
 UPLOAD_CHUNK_ATTEMPTS = 3
@@ -2238,6 +2252,7 @@ class SeafileClient:
         safe_name = _sanitize_header_param(filename)
         offset = 0
         refreshes = 0
+        slowest_chunk_rate: "float | None" = None          # bytes a second of the slowest chunk the server answered: its own speed
         issued = time.monotonic()
 
         def renew() -> None:
@@ -2289,6 +2304,7 @@ class SeafileClient:
                     "Content-Disposition": f'attachment; filename="{safe_name}"',
                 }
                 resp = None
+                posted_at = time.monotonic()
                 try:
                     # No redirect is followed: a chunk is not re-sent where a 3xx points (as in _xfer), and
                     # the 3xx falls to the status check below as the failure it is (review dfd2269,
@@ -2302,6 +2318,9 @@ class SeafileClient:
                 if resp is not None:
                     if resp.status_code == 200:
                         last_error = ""
+                        if offset + length < file_size:          # the last reply includes the assembly: not a measure of the chunks
+                            rate = length / max(time.monotonic() - posted_at, 0.001)
+                            slowest_chunk_rate = rate if slowest_chunk_rate is None else min(slowest_chunk_rate, rate)
                         if begin_attempt is not None:
                             fh.accept()
                         if offset + length < file_size:
@@ -2322,7 +2341,7 @@ class SeafileClient:
                 # resend, and act on the answer, never on a guess.
                 offset_refused = resp is not None and resp.status_code == 400 and "offset" in (resp.text or "").lower()
                 verdict = self._chunk_verdict(repo_id, parent_dir, filename, offset, length, file_size,
-                                              offset_refused=offset_refused)
+                                              offset_refused=offset_refused, observed_bytes_per_second=slowest_chunk_rate)
                 if verdict == "stored":
                     last_error = ""
                     if begin_attempt is not None:
@@ -2375,7 +2394,7 @@ class SeafileClient:
 
     def _chunk_verdict(
         self, repo_id: str, parent_dir: str, filename: str, offset: int, length: int, total: int,
-        offset_refused: bool = False,
+        offset_refused: bool = False, observed_bytes_per_second: "float | None" = None,
     ) -> str:
         """After a chunk failed or went unanswered: ``stored``, ``absent``, ``corrupt`` or ``unknown`` (RESUME.md D1 step 2).
 
@@ -2413,7 +2432,7 @@ class SeafileClient:
                 if isinstance(size, int) and not isinstance(size, bool) and size > total:
                     return "corrupt"          # the last chunk was stored one byte too long
                 if held == total:
-                    limit = max(limit, int(ASSEMBLY_WAIT_SECONDS / 5))      # all of it is there and is being put together
+                    limit = max(limit, int(assembly_wait_seconds(total, observed_bytes_per_second) / 5))   # all of it is there, being put together
                 else:
                     idle += 1
                     if idle >= 4:
