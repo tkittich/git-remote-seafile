@@ -89,7 +89,7 @@ class Soak:
     def env(self, worker: int, direct: bool = False) -> "dict[str, str]":
         env = dict(os.environ)
         env.update({"SEAFILE_TOKEN": os.environ.get("SEAFILE_TOKEN", "t"), "SEAFILE_SERVER": self.server if direct else (self.args.proxy or self.server),
-                    "SFBLOB_CACHE": str(self.work / f"cache{worker}"), "SFBLOB_STORE": self.store, "SFBLOB_LOG": "off",
+                    "SFBLOB_CACHE": str(self.work / f"cache{worker}"), "SFBLOB_STORE": self.store if direct or not self.args.proxy else self.store.replace(self.server, self.args.proxy.rstrip("/"), 1), "SFBLOB_LOG": "off",
                     "PYTHONPATH": str(ROOT), "SEAFILE_FORCE_FILE_HOST": "1"})          # a container on a port other than 80
         env.pop("HTTP_PROXY", None)
         env.pop("HTTPS_PROXY", None)
@@ -122,6 +122,8 @@ class Soak:
                                           "killed": killed}) + "\n")
             self.ledger.flush()
             os.fsync(self.ledger.fileno())
+            if not killed and proc.returncode == 1 and argv[0] == "put" and not self.put_ok and len(self.failures) < 6:
+                self.failures.append(f"exit 1 (nothing has succeeded yet): {' '.join(argv)[:100]} -> {err.strip()[-250:]}")
             if not killed and proc.returncode not in (0, 1) and len(self.failures) < 6:
                 self.failures.append(f"exit {proc.returncode}: {' '.join(argv)[:100]} -> {err.strip()[-250:]}")
             if "Traceback" in err:
@@ -338,6 +340,8 @@ class Soak:
     def oracle(self) -> "list[str]":
         bad: "list[str]" = []
         quiet = random.Random(0)
+        if not self.put_ok and not self.pin_ok:
+            bad.append("VACUOUS: no put exited 0 in the whole run, so nothing was tested (see FAILED COMMAND lines)")
         rc, out, err = self.run(0, ["verify", "--deep"], quiet, False, direct=True)
         if rc != 0 and not self.person_broken:          # the person's debris is a finding of its own, reported below
             bad.append(f"verify --deep is not clean (exit {rc}): {err[-300:]}")
