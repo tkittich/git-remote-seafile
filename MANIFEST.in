@@ -59,6 +59,7 @@ include tools/guard_mutations.py
 include tools/soak_blob.py
 include tools/soak_child.py
 include tools/protocol_model.py
+include tools/view_model.py
 include tools/probe_assembly.py
 include tools/probe_proxy.py
 include tools/probe_proxy_nginx.conf
