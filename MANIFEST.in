@@ -57,6 +57,7 @@ include tools/release_check.py
 include tools/mutate_check.py
 include tools/guard_mutations.py
 include tools/soak_blob.py
+include tools/soak_child.py
 include tools/protocol_model.py
 include tools/probe_assembly.py
 include tools/probe_proxy.py

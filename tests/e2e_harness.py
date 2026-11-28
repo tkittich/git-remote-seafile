@@ -692,7 +692,7 @@ class SeafileStub:
     def dir_id(self, repo_id: str, path: str) -> str:
         """A directory id that changes only when something under it changes (PROTOCOL.md F7), from the files' content ids."""
         prefix = _norm(path).rstrip("/") + "/"
-        rows = sorted((k, self.file_id(v)) for k, v in self.files.get(repo_id, {}).items() if k.startswith(prefix))
+        rows = sorted((k, self.file_id(v)) for k, v in list(self.files.get(repo_id, {}).items()) if k.startswith(prefix))
         return hashlib.sha1(repr(rows).encode("utf-8")).hexdigest()
 
     @staticmethod
@@ -720,7 +720,7 @@ class SeafileStub:
         prefix = _norm(path).rstrip("/") + "/"
         out, seen = [], set()
         now_ts = int(time.time())
-        for key in self.files.get(repo_id, {}):
+        for key in list(self.files.get(repo_id, {})):
             if not key.startswith(prefix):
                 continue
             rest = key[len(prefix):]
