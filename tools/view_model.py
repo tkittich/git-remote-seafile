@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""An exhaustive small model of the overlay view of the blob redesign (BLOB_FOR_A_PERSON.md draft 8, sections 2, 5 and 7).
+"""An exhaustive small model of the overlay view of the blob redesign (BLOB_FOR_A_PERSON.md draft 9, sections 2, 5 and 7).
 
 Stdlib only.  Grown from the round 11 and 12 review models (Opus), with the rules made switchable so that each rule has an
 *ablation*: a rule with no ablation that goes red is a rule nothing checks (the pattern of tools/protocol_model.py).
 
 One machine runs every sequence of up to DEPTH commands:
-  put x | put d | put f   a short put (lands at once): files d/x, the folder d (complete for d/), the file d;
+  put x | put d | put f | put t   a short put (lands at once): the file d/x, the folder d (complete for d/), the file d, the loose top file t;
+  put T                   the binding's own folder put (``put ~``): every entry in it (d now holds only x), the subfolder d complete for itself, loose files added;
+                          **never complete for the top** (section 5 rule 2: ``top`` below); the loose file t, deleted locally, stays in the view;
   B d | B x ... E | X | R a long put: B hashes it, claims ``seq`` and writes its pending file; E lands the layer; X its pending file
                           expires and housekeeping removes it; R the put wakes and writes a new pending file (rule 4 of section 4);
   del P | undo P          a delete record for a path; ``undo`` removes every record naming it;
@@ -14,7 +16,7 @@ One machine runs every sequence of up to DEPTH commands:
 Every id order is tried (ids are hashes).  ``seq`` is claimed when the pending file is written and kept by the layer; the order is
 (seq, id); a delete record hides the path in layers older than itself.
 
-Rules (``Cfg``); the defaults are draft 8:
+Rules (``Cfg``); the defaults are draft 9:
   counter  "all"     seq counts layers, delete records and pending files;  "layers": layers and pending only (draft 6)
   hide     "seq"     a delete hides the path in layers older than itself (a later put shows again);  "all": in every layer
                      (draft 6's literal "from every layer");  "off": a delete hides nothing
@@ -22,14 +24,19 @@ Rules (``Cfg``); the defaults are draft 8:
   repend   "restart" a put whose pending expired keeps its seq unless the listing shows another file at or above it; "keep": always
                      keeps it;  "new": always takes a new one
   at_date  "dall"    delete records apply to every --at DATE reading;  "dfilt": only those listed at or before DATE
-  at_id    "front"   --at ID is the layer and everything it had seen (its ``front``: the puts still pending when it landed);
-                     "plain": every layer with a smaller (seq, id)
+  at_id    "front"   --at ID is the layer and everything it had seen (its ``front``: the puts still pending **when its ``seq`` was
+                     claimed**, and again when a re-pend claims a new one);  "plain": every layer with a smaller (seq, id)
+  top      True      a put of the binding's own folder is never complete for the top (False: it clears what the other puts stored)
+  complete True      a put of a folder is complete for it (False: a folder put only adds)
+  rule4a   True      a newer file at p shadows everything older under p/ (the first half of rule 4; ``rule4`` is the second half)
 
 Checks: ``now`` (the view equals the replay of what the person did, in hashing order), ``at`` (the same at every listed second),
-``tree`` (no path under a file), ``atid`` (without deletes, ``--at ID`` read when ID landed equals ``--at ID`` read at the end).
+``tree`` (no path under a file), ``atid`` (without deletes, ``--at ID`` read when ID landed equals ``--at ID`` read at the end),
+``atsep`` (two ``--at DATE`` readings with no layer landing between them agree: delete records apply to every reading, ``dall``).
+Two machines (overlapping claims; ``--at ID`` stable) and "already there" with a put in flight are in tools/claims_model.py.
 ``hidden`` is information, not a violation: a put that landed already hidden by a delete made during it (the put says so).
 
-    python tools/view_model.py [DEPTH]          # default 4: about a minute per configuration
+    python tools/view_model.py [DEPTH]          # default 4: about 15 seconds per configuration; depth 5 (the two repend ablations) without ``t`` and ``T``
 """
 
 from __future__ import annotations
@@ -38,13 +45,13 @@ import itertools
 import sys
 from dataclasses import dataclass, replace
 
-U = ("d", "d/x", "d/y")
-PUTS = {"x": ({"d/x"}, ()), "d": ({"d/x", "d/y"}, ("d",)), "f": ({"d"}, ())}
+U = ("d", "d/x", "d/y", "t")
+PUTS = {"x": ({"d/x"}, ()), "d": ({"d/x", "d/y"}, ("d",)), "f": ({"d"}, ()), "t": ({"t"}, ()), "T": ({"d/x"}, ("d",))}
 DELS = ("d/x", "d")
 
 
 def under(p, q):
-    return p == q or p.startswith(q + "/")
+    return q == "" or p == q or p.startswith(q + "/")
 
 
 @dataclass(frozen=True)
@@ -55,6 +62,9 @@ class Cfg:
     repend: str = "restart"
     at_date: str = "dall"
     at_id: str = "front"
+    top: bool = True
+    complete: bool = True
+    rule4a: bool = True
 
 
 @dataclass(frozen=True)
@@ -72,6 +82,7 @@ class O:      # L layer, P delete record (path or layer), Q pending.  front: put
 
 
 CFG = Cfg()
+PUTSET = tuple(PUTS)               # the short puts tried; depth 5 uses a smaller set (the search is about 10 times larger per command)
 
 
 def nextseq(live):
@@ -92,9 +103,9 @@ def view(live, rank, T=None, upto=None):
                                          if not any(under(p, q.path) and key(s) < key(q) for q in dels))) for s in layers]
 
     def covers(s, p):
-        if any(under(p, d) for d in s.complete):
+        if CFG.complete and any(under(p, d) for d in s.complete):
             return True
-        return any(under(p, q) or (CFG.rule4 and under(q, p)) for q, _ in s.files)
+        return any((under(p, q) if CFG.rule4a else p == q) or (CFG.rule4 and under(q, p)) for q, _ in s.files)
 
     out = {}
     for p in U:
@@ -137,11 +148,12 @@ def apply(st, op):
     if k in ("put", "B"):
         paths, comp = PUTS[a]
         n = sum(e[0] == "put" for e in log)
+        layer_comp = comp + (("",) if (a == "T" and not CFG.top) else ())
         files = tuple((p, n) for p in sorted(paths))
         front = tuple(o.put for o in live if o.kind == "Q")
         if k == "put":
-            return live + (O("L", nid, nextseq(live), now, n, files, comp, front=front),), now, nid + 1, log + (("put", n, files, comp, now),), fl
-        q = O("Q", nid, nextseq(live), put=n, files=files, complete=comp, front=front)
+            return live + (O("L", nid, nextseq(live), now, n, files, layer_comp, front=front),), now, nid + 1, log + (("put", n, files, comp, now),), fl
+        q = O("Q", nid, nextseq(live), put=n, files=files, complete=layer_comp, front=front)
         return live + (q,), now, nid + 1, log + (("put", n, files, comp, None),), (q, len(log))
     q, li = fl if fl else (None, None)
     if k == "X":
@@ -153,7 +165,8 @@ def apply(st, op):
             if CFG.repend == "restart":
                 lg = log[:li] + log[li + 1:] + (log[li],)       # re-hashed: content is as of now
                 li = len(lg) - 1
-        nq = replace(q, kind="Q", sid=nid, seq=seq)
+        nq = replace(q, kind="Q", sid=nid, seq=seq,
+                     front=q.front if seq == q.seq else tuple(o.put for o in live if o.kind == "Q"))       # a new claim sees what is pending now
         return live + (nq,), now, nid + 1, lg, (nq, li)
     if k == "E":
         s = O("L", nid, q.seq, now, q.put, q.files, q.complete, front=q.front)
@@ -173,7 +186,7 @@ def apply(st, op):
 def ops(st):
     live, now, nid, log, fl = st
     yield ("tick", None)
-    for k in PUTS:
+    for k in PUTSET:
         yield ("put", k)
     for p in DELS:
         yield ("del", p)
@@ -194,8 +207,9 @@ def ops(st):
 
 def search(depth, cfg=None):
     """Every sequence of up to ``depth`` commands, every id order.  Returns ({check: (trail, ranks, got, want, pairs)}, pairs checked)."""
-    global CFG
+    global CFG, PUTSET
     CFG = cfg or Cfg()
+    PUTSET = tuple(PUTS) if depth < 5 else ("x", "d", "f")
     found, cnt, n = {}, {}, [0]
 
     def check(st, trail):
@@ -214,6 +228,10 @@ def search(depth, cfg=None):
             for T in range(now + 1):
                 if view(live, rank, T) != oracle(log, T):
                     bad.append(("at", (T, view(live, rank, T)), oracle(log, T)))
+                    break
+            for T in range(now):          # no layer lands in (T, T+1]: the two readings must agree (delete records apply to both)
+                if not any(o.kind == "L" and T < o.t <= T + 1 for o in live) and view(live, rank, T) != view(live, rank, T + 1):
+                    bad.append(("atsep", (T, view(live, rank, T)), (T + 1, view(live, rank, T + 1))))
                     break
             if trail and trail[-1][0] == "E":
                 s = max((o for o in live if o.kind == "L"), key=lambda o: o.sid)
@@ -251,19 +269,21 @@ ABLATIONS = {                     # name -> (the rule taken away, the check that
     "delete_hides_every_layer": (Cfg(hide="all"), "now", 3),
     "delete_hides_nothing": (Cfg(hide="off"), "now", 3),
     "no_rule4_second_half": (Cfg(rule4=False), "tree", 3),
+    "no_rule4_first_half": (Cfg(rule4a=False), "tree", 3),
+    "a_folder_put_is_not_complete": (Cfg(complete=False), "now", 3),
+    "the_binding_top_is_complete": (Cfg(top=False), "now", 3),
     "at_id_without_front": (Cfg(at_id="plain"), "atid", 3),
+    "at_date_applies_only_earlier_deletes": (Cfg(at_date="dfilt"), "atsep", 3),    # the reading no check separated in draft 8: ``atsep`` does
     "repend_keeps_seq": (Cfg(repend="keep"), "now", 5),       # needs a long put, an expiry, a put and a re-pend: 5 commands (about 2 minutes)
+    "repend_takes_a_new_seq_without_rehashing": (Cfg(repend="new"), "now", 5),
 }
-# Not an ablation: ``at_date="dfilt"`` (only delete records listed at or before DATE apply to --at DATE) is a *reading* of the text, not a rule
-# the view can lose; the oracle changes with it, so no check goes red.  Draft 8 fixes the reading ("dall") because section 5 and section 7
-# disagreed, and the model keeps the switch so a future reading can be tried.
 
 
 def main(argv) -> int:
     depth = int(argv[1]) if len(argv) > 1 else 4
     bad = 0
-    for name, cfg in (("draft 8 (every rule)", Cfg()),) + tuple((f"without: {k}", v[0]) for k, v in ABLATIONS.items()):
-        if depth < 5 and name == "without: repend_keeps_seq":
+    for name, cfg in (("draft 9 (every rule)", Cfg()),) + tuple((f"without: {k}", v[0]) for k, v in ABLATIONS.items()):
+        if depth < 5 and name.startswith("without: repend_"):
             print(f"== {name}: needs depth 5 (about 2 minutes); skipped at depth {depth}")
             continue
         res, n = search(depth, cfg)
@@ -271,7 +291,7 @@ def main(argv) -> int:
         print(f"== {name}: {n} (state, id order) pairs, {len(violations)} violation kind(s), put-lands-hidden {res.get('hidden', (0,) * 5)[4]}")
         for v, (trail, rank, got, want, c) in sorted(violations.items()):
             print(f"  {v} ({c} pairs): ops {trail}\n      id ranks {rank}\n      got  {got}\n      want {want}")
-        if name.startswith("draft 8") and violations:
+        if name.startswith("draft 9") and violations:
             bad = 1
     return bad
 
