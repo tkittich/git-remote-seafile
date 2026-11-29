@@ -66,6 +66,7 @@ include tools/claims_model.py
 include tools/records_model.py
 include tools/probe_assembly.py
 include tools/probe_proxy.py
+include tools/probe_overlay_facts.py
 include tools/probe_proxy_nginx.conf
 include tools/probe_proxy_compose.yml
 include tools/check_red_before.py
