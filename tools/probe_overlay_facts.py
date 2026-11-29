@@ -9,9 +9,11 @@ Throwaway CE container (tools/probe_proxy_compose.yml): server :8081, caching pr
   M5  does a copy (file and folder) keep each file's mtime?   and a move?
   M6  the oid header at three levels
   M7  a 5,000 and a 10,000-entry folder: does a listing return all of them, and how long does it take?
+  M9  Pro only: what a non-owner sees when a folder under layers/ is invisible to it (OVERLAY_DIRECT=http://127.0.0.1 OVERLAY_PROXY= for a Pro container on port 80)
   M8  the library's history limit, and a recovery drill: delete a file, find it in the trash, restore it
 """
 import json
+import os
 import sys
 import threading
 import time
@@ -21,7 +23,8 @@ from urllib.parse import urlparse
 
 import requests
 
-DIRECT, PROXY = "http://127.0.0.1:8081", "http://127.0.0.1:8088"
+DIRECT = os.environ.get("OVERLAY_DIRECT", "http://127.0.0.1:8081")
+PROXY = os.environ.get("OVERLAY_PROXY", "http://127.0.0.1:8088")      # "" : no proxy (a Pro container on port 80)
 OUT = {}
 
 
@@ -223,9 +226,34 @@ def m8(c):
         OUT["M8_restore"] = {"status": r.status_code, "listed_again": [(e["name"], e["size"]) for e in ents]}
 
 
+def m9(c):
+    """Pro only: a folder permission 'invisible' on layers/0: what does a non-owner see, and does the owner's guard (hidden_history_risk) rest on the right fact?"""
+    repo = new_repo(c, "perm")
+    c.mkdir(repo, "/layers/0")
+    c.mkdir(repo, "/layers/1")
+    c.upload(repo, "/layers/0", "live", b"1")
+    second = ("second@grs.invalid", "grs-ci-second")
+    requests.post(c.base + "/api/v2.1/admin/users/", headers=c.h, data={"email": second[0], "password": second[1], "name": "grs second"}, timeout=60)
+    tok = requests.post(DIRECT + "/api2/auth-token/", data={"username": second[0], "password": second[1]}, timeout=60).json()["token"]
+    info = requests.get(c.base + "/api2/account/info/", headers={"Authorization": f"Token {tok}"}, timeout=60).json()
+    who = info.get("email", second[0])
+    r1 = requests.put(c.base + f"/api2/repos/{repo}/dir/shared_items/", headers=c.h, params={"p": "/"},
+                      data={"share_type": "user", "username": who, "permission": "rw"}, timeout=60)
+    r2 = requests.post(c.base + f"/api2/repos/{repo}/user-folder-perm/", headers=c.h,
+                       data={"user_email": who, "folder_path": "/layers/0", "permission": "invisible"}, timeout=60)
+    h2 = {"Authorization": f"Token {tok}"}
+    owner_ls = [e["name"] for e in c.ls(repo, "/layers", nonce=True)[1]]
+    sec = requests.get(c.base + f"/api2/repos/{repo}/dir/?p=/layers&_={uuid.uuid4().hex}", headers=h2, timeout=60)
+    sec_names = [e["name"] for e in sec.json()] if sec.status_code == 200 else sec.text[:100]
+    inside = requests.get(c.base + f"/api2/repos/{repo}/dir/?p=/layers/0&_={uuid.uuid4().hex}", headers=h2, timeout=60)
+    owner_oid = c.get(f"/api2/repos/{repo}/dir/?p=/layers&_={uuid.uuid4().hex}").headers.get("oid")
+    OUT["M9_non_owner"] = {"share": r1.status_code, "perm": [r2.status_code, r2.text[:80]], "owner_sees": owner_ls, "second_sees": sec_names,
+                           "second_inside_status": inside.status_code, "oid_owner": owner_oid, "oid_second": sec.headers.get("oid")}
+
+
 def main():
-    which = sys.argv[1:] or ["m1", "m3", "m4", "m5", "m6", "m7", "m8"]
-    for base, label in ((DIRECT, "direct"), (PROXY, "proxy")):
+    which = sys.argv[1:] or ["m1", "m3", "m4", "m5", "m6", "m7", "m8", "m9"]
+    for base, label in [(b, l) for b, l in ((DIRECT, "direct"), (PROXY, "proxy")) if b]:
         c = C(base)
         if "m1" in which:
             repo = m1_m2_m3(c, label)
@@ -244,6 +272,8 @@ def main():
                 m7(c)
             if "m8" in which:
                 m8(c)
+            if "m9" in which and "pro" in json.dumps(requests.get(DIRECT + "/api2/server-info/", timeout=30).json()).lower():
+                m9(c)
         print(json.dumps(OUT, indent=1, default=str), flush=True)
     json.dump(OUT, open("overlay_facts.json", "w"), indent=1, default=str)
 
