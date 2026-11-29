@@ -1,58 +1,62 @@
 #!/usr/bin/env python3
-"""An exhaustive small model of the pending file, ``undo`` and housekeeping (BLOB_FOR_A_PERSON.md draft 10, sections 4 and 7).
+"""An exhaustive small model of the pending file, ``undo`` and housekeeping (BLOB_FOR_A_PERSON.md draft 11, sections 4 and 7).
 
-Stdlib only.  Grown from the round 11 to 14 review models (Opus: the split steps, the scenarios ``r1``/``r2``, the lost layer and lost undo
-record; GLM-5.4: the housekeeper's clock and UNAVAILABLE; Gemini and Opus: the symmetry reduction), with the constants in the **real order**
-(expiry < grace < wait) and every check split from the write it guards.  Each *flag* turns one rule on or off, so that a rule with no
-ablation that loses is a rule nothing checks (the pattern of tools/protocol_model.py and tools/view_model.py).
+Stdlib only.  Grown from the round 11 to 15 review models: Opus (the split steps, the scenarios ``r1``/``r2``, the lost layer and undo record;
+round 15: ``hkrun``, ``tomb-first``, ``skew``, ``margin``, ``ttl2``/``ttlmax``, ``rm-unreadable``), GLM-5.4 (the housekeeper's clock, UNAVAILABLE),
+Qwen (``tb-run`` and SHORTGRACE), Gemini and Opus (the symmetry reduction), with the constants in the **real order** (expiry < grace < wait) and
+every check split from the write it guards.  Each *flag* turns one rule on or off (or one hazard in), so that a rule with no ablation that
+loses is a rule nothing checks (the pattern of tools/protocol_model.py and tools/view_model.py).
 
 The world: one object ``h``, named by an old layer L0.  One put P relies on ``h`` (deduplication).  A delete record R hides L0, in one of
 four scenarios: "old" (R written long ago, past its ``free-after``), "new" (the person may write R at any moment; an undo may cancel it), and
-"r1" / "r2" (R was written before t=0 and is still inside its wait, so that an undo, the keep-until-``free-after`` rule and EARLY can be
-reached at a short TMAX: in "new" nothing can be freed before t=5, and a final configuration run there only is **vacuous**).  Housekeepers
-have 0.11's shape: read (keep set, candidates, the tombstones seen), re-read, act (rescue a tombstone it keeps, delete an old tombstone it
-does not keep, tombstone a present candidate it does not keep, remove expired pending files).  P writes its pending file (it may come back
-unreadable, or be lost: answered ok and never stored), reads it back and checks presence (uploads if absent); it may renew; it writes its
-layer (which may be lost); it lists the layer and deletes its pending file.  An unreadable pending file stops a housekeeper (fail closed).
-A tombstone has an identity (``<sha>.gc-<run>``: the second and a serial), not only a second.  Everything interleaves; anything may stall or
-die.  Times are listed (server) seconds.
+"r1" / "r2" (R was written before t=0 and is still inside its wait, so that an undo and EARLY can be reached at a short TMAX: in "new"
+nothing can be freed before t=5, and a final configuration run there only is **vacuous**).  A housekeeper has 0.11's shape: write its run
+file (``hkrun``: its "now" is that listed time), read, **tombstone, then re-read, then rename back at once** what a reading names or delete
+the tombstones that a done file proves a grace old (``tomb-first``: the draft's and the code's order), remove expired pending files.  P
+writes its pending file (it may come back unreadable, or be lost), reads it back and checks presence (uploads if absent); it may renew; it
+writes its layer (which may be lost, or stamped a second early by a stepping server clock: ``skew``); it lists the layer and deletes its
+pending file.  An unreadable pending file stops a housekeeper (fail closed) until its put deletes it (``rm-unreadable``).  A tombstone has an
+identity (``<sha>.gc-<run>``: an age origin, a serial, the true time it was made).  Times are listed (server) seconds.
 
-**The deadline rule (draft 10, section 4): a deadline is met only by a write whose listed time is at or before it; an act with no listed
-time (a delete, a rename) can never meet one; and every instant compared is a listed time of a write-once file** (a pending file's own listed
-time plus its stored setting; a housekeeper's "now" is the listed time of the run file it writes, never a clock).  So a client's check of its
-own deadline is a separate step from the write it guards, a layer counts only if listed at or before the ``expires`` it records
-(``layer-valid``), an undo is a write-once record that counts only if listed at or before its pending file's ``expires`` (``undo-record``),
-and a housekeeper with a clock of its own (``hkclock``) loses.
+**The deadline rule (draft 11, section 4): a deadline is met only by a write whose listed time is at or before it; an act with no listed
+time (a delete, a rename) can never meet one; every instant compared is the listed time of a write-once file; and housekeeping treats a
+pending file as expired only after ``expires + drift``** (``margin``: a lease's allowance against a server clock that steps back or two nodes
+that stamp the store).
 
 Predicates (each reported separately, the shortest trail of each):
-  LOSS     the view (P's counted layer, or L0 when R does not hide it) names ``h`` and no copy of ``h`` is left
-  EARLY    no copy of ``h`` is left while R is still inside its wait (``undo`` is promised until ``free-after``: section 7)
-  SILENT   the put finished (said "stored") and its layer does not count      USILENT  the undo finished (said "back") and R still hides L0
-  Together LOSS and EARLY are the model's form of **KEEP ⊇ READABLE**.  UNAVAILABLE (information, not a violation): a reading names ``h`` and
-  ``h`` is only in a tombstone; counted by ``count_unavailable``.  ``reach`` counts the states in which ``h`` is gone: a final configuration
-  whose precondition is unreachable proves nothing (round 14, Opus and Gemini).
+  LOSS       the view (P's counted layer, or L0 when R does not hide it) names ``h`` and no copy of ``h`` is left
+  EARLY      no copy of ``h`` is left while R is still inside its wait (``undo`` is promised until ``free-after``: section 7)
+  SILENT     the put finished (said "stored") and its layer does not count      USILENT   the undo finished (said "back") and R still hides L0
+  SHORTGRACE a tombstone was deleted less than a grace after ``h`` left ``blobs/`` (D12's "recoverable by the tool for a week" is shorter)
+  Together LOSS and EARLY are the model's form of **KEEP ⊇ READABLE**.  UNAVAILABLE (information): a reading names ``h`` and ``h`` is only in
+  a tombstone.  ``stats["gone"]`` counts the states in which ``h`` is gone: a final configuration whose precondition is unreachable proves nothing.
 
 Flags (a configuration is a frozenset of them):
-  two-hk         two housekeepers instead of one (symmetry-reduced: the pair is kept in one order)
+  two-hk         two housekeepers (symmetry-reduced: the pair is kept in one order; ``nosym`` turns the reduction off, to check it is exact)
   split-layer    P's "is my newest pending unexpired?" check and its layer write are two steps; afterwards it reads the layer's listed time
-  layer-valid    (the fix) a layer counts only if listed at or before the ``expires`` of the pending file it names; a late layer is ignored
-  lost-layer, layer-rb   the layer write may be lost (answered ok, nothing stored); layer-rb: the put lists its layer before deleting its
-                 pending file and writes again if it is absent
-  split-undo     undo's "is my pending unexpired?" check and its removal of R are two steps (removing a file has no listed time)
-  undo-record    (the fix) undo writes a write-once record that cancels R only if listed at or before the undo's ``expires``
-  lost-undo, undo-rb   the undo record write may be lost; undo-rb: undo lists its record before it reports "back"
+  layer-valid    a layer counts only if listed at or before the ``expires`` of the pending file it names; a late layer is ignored
+  lost-layer, layer-rb   the layer write may be lost; layer-rb: the put lists its layer before deleting its pending file
+  split-undo     undo's check and its removal of R are two steps (kept for the record)
+  undo-record    undo writes a write-once record that cancels R only if listed at or before the undo's ``expires``
+  lost-undo, undo-rb   the undo record write may be lost; undo-rb: undo lists its record before it says "back"
   undo-pend      undo is a put: a pending file naming ``h`` (read back), ``h`` present or its tombstone renamed back, else refuse
-  undo-server    undo judges its window by the server's time (without it: a clock SK behind, the hazard)
-  split-read     a housekeeper's read and re-read are two listings (``pending/`` then ``layers/`` and ``deletes/``)
+  undo-server    undo judges its window by the server's time (without it: a clock SK behind: **not a rule**, SAFE either way)
+  split-read     a housekeeper's read and re-read are two listings (``pending/`` then ``layers/`` and ``deletes/``); not with tomb-first
   lf             with split-read: ``layers/`` first (the order rule 5 forbids)
-  keep-deleted   the keep set holds L0's object while R is inside its wait (rule 5)
-  rescue-now     (the fix) a housekeeper that sees a tombstone a reading names renames it back at once, whatever its age
-  hkclock        the housekeeper has a clock of its own, HK seconds fast (the hazard the run file's listed time replaces)
-  lost           a pending write may answer success and never be stored (a proxy, PROTOCOL F3/F4); only a read-back sees it
-  noRB           no read-back of the pending file
+  keep-deleted   the keep set holds L0's object while R is inside its wait
+  rescue-now     a housekeeper that sees a tombstone a reading names renames it back at once, whatever its age
+  hkrun          the housekeeper's "now" is the listed time of the run file it writes first (a step of its own, then any stall)
+  hkclock        the housekeeper's now runs HK seconds ahead (the hazard; with hkrun: the run file stamped ahead of the layers)
+  tomb-first     tombstone, then re-read, then rename back (atomic read only)
+  tb-run         (hazard) a tombstone is aged from its run file's listed time, not from the done file: the run that acts late deletes it at once
+  skew           (hazard) a layer's listed time may be SKEWK seconds earlier than its commit (a server clock step back, two Pro nodes)
+  margin         housekeeping judges a pending file expired only after expires + MARGIN (the drift allowance)
+  budget         (with tomb-first) a run over BUDGET seconds by a local monotonic clock renames back its own tombstones and stops
+  ttl2, ttlmax   a pending file stores its own ttl (the setting changed between two writes); ttlmax: the put keeps the LATEST expires it wrote
+  rm-unreadable  the put deletes its own unreadable pending file by exact name before writing again
+  lost           a pending write may answer success and never be stored; only a read-back sees it     noRB   no read-back
   draft7         a renewal listed after the old pending file expired is still trusted (no lapse rule)
   putclock       P judges its deadline by its own clock, SK behind
-  undo-stall, undo-skew, split-uwin   hazards kept for the record
   no-reread      the re-read left out
 
     python tools/pending_model.py [TMAX [E G WAIT [FLAG,FLAG ...]]]       # PM_STATES=1 prints the state after every step of a losing trail
@@ -64,118 +68,87 @@ import os
 import sys
 from collections import deque
 
-E, G, WAIT, SK, HK = 1, 2, 3, 3, 1   # expiry < grace < wait, as in the real settings (6 hours, 24 hours, 7 days); SK, HK: clock skews
-TMAX = 4
-
-F9 = frozenset({"split-layer", "layer-valid", "split-undo", "undo-record", "undo-pend", "undo-server", "split-read", "keep-deleted", "lost"})
-F10 = F9 | {"lost-layer", "layer-rb", "lost-undo", "undo-rb", "rescue-now"}
-FINAL = {                             # the draft: (flags, TMAX, scenarios).  Two housekeepers with the split read pass the 4M-state cap (and in "r1"
-    "draft 10, one housekeeper": (F10, 3, ("old", "r1")),                    # even with an atomic read), so the pair is checked in "old" with an atomic
-    "draft 10, two housekeepers (atomic read)": ((F10 - {"split-read"}) | {"two-hk"}, 3, ("old",)),     # read; the split read has its own pair
-}
-# "new" cannot free anything before t=5 (R may be written at t=0 at the earliest): a final run there is vacuous, so the scenarios "r1" and "r2"
-# start with R already written.
-# An ablation is a pair: the smallest configuration that holds the rule (must be SAFE) and the same without it (must lose: LOSS, EARLY, SILENT
-# or USILENT), in the scenarios and at the TMAX named.  The smaller base keeps each run short (every extra step multiplies the states).
-_L = frozenset({"split-layer", "layer-valid", "keep-deleted"})
-_U = frozenset({"undo-pend", "undo-server", "keep-deleted"})
-ABLATIONS = {                         # name -> (with the rule, without it, scenarios, TMAX)
-    "layer_counts_even_if_listed_late": (_L, _L - {"layer-valid"}, ("old",), 3),
-    "undo_removes_the_record_after_a_stall": (_U | {"split-undo", "undo-record"}, _U | {"split-undo"}, ("new",), 5),
-    "keep_set_without_the_deleted_layers_objects": (_U, _U - {"keep-deleted"}, ("new",), 4),
-    "layers_first_and_no_reread": (frozenset({"split-read", "lf"}), frozenset({"split-read", "lf", "no-reread"}), ("old",), 3),
-    "no_readback_of_the_pending_file_with_a_lost_write": (_L | {"lost"}, _L | {"lost", "noRB"}, ("old",), 5),
-    "renewal_trusted_after_the_old_expiry": (_L - {"keep-deleted"}, (_L - {"keep-deleted"}) | {"draft7"}, ("old",), 3),
-    "housekeeper_with_a_clock_of_its_own": (_L, _L | {"hkclock"}, ("old",), 3),
-    "no_readback_of_the_layer_with_a_lost_write": (_L | {"lost-layer", "layer-rb"}, _L | {"lost-layer"}, ("old",), 3),
-    "no_readback_of_the_undo_record_with_a_lost_write": (_U | {"undo-record", "lost-undo", "undo-rb"}, _U | {"undo-record", "lost-undo"}, ("r1",), 3),
-}
-SAFE_ALONE = {                        # not ablations: each rule alone is enough, or the clock does not matter; each must stay SAFE (TMAX 3)
-    "layers_first_alone (the re-read saves it)": F10 | {"lf"},
-    "no_reread_alone (pending-first saves it)": F10 | {"no-reread"},
-    "the_clients_clock_for_a_put (the listed time of the layer judges)": F10 | {"putclock"},
-}
-SCENARIOS = ("old", "new", "r1", "r2")
+E, E2, G, WAIT, SK, HK, SKEWK, BUDGET, MARGIN = 1, 2, 2, 3, 3, 1, 1, 0, 1
+TMAX = 3
 
 
 def init(scn):
-    # now, present, tombs, rec, pend, ph, mt, lay, h1, h2, u, tc
-    #  lay: 0 none, 1 written late (ignored under layer-valid), 2 counts.  rec: R's listed time or None (undone / never written)
-    #  tombs: frozenset of (second, serial) tombstone identities; tc: the serial counter
     rec0 = {"old": -WAIT, "new": None, "r1": 1 - WAIT, "r2": 2 - WAIT}[scn]
-    return (0, True, frozenset(), rec0, frozenset(), "start", None, 0, None, None, None, 0)
+    return (0, True, frozenset(), rec0, frozenset(), "start", None, 0, None, None, None, 0, False)
 
 
-def hknow(s, v):
-    """The housekeeper's now: the run file's listed time (the true time) unless the flag gives it a clock of its own."""
-    return s[0] + HK if "hkclock" in v else s[0]
+def kP(pend, hn):
+    return any(ok and hn <= t + ttl for _, t, ok, ttl in pend)
 
 
-def kP(s, v):
-    return any(ok and hknow(s, v) <= t + E for _, t, ok in s[4])
+def cP(pend, hn):
+    return any(ok and hn > t + ttl for _, t, ok, ttl in pend)
 
 
-def kL(s, v):
+def kL(s, v, hn):
     rec = s[3]
-    return s[7] == 2 or rec is None or ("keep-deleted" in v and hknow(s, v) < rec + WAIT)
+    return s[7] == 2 or rec is None or ("keep-deleted" in v and hn < rec + WAIT)
 
 
-def cP(s, v):
-    return any(ok and hknow(s, v) > t + E for _, t, ok in s[4])
+def cL(s, hn):
+    return s[3] is not None and hn >= s[3] + WAIT
 
 
-def cL(s, v):
-    return s[3] is not None and hknow(s, v) >= s[3] + WAIT
-
-
-def unreadable(s):
-    return any(not ok for _, _, ok in s[4])
+def unreadable(pend):
+    return any(not ok for _, _, ok, _ in pend)
 
 
 def steps(s, scn, v):
-    now, present, tombs, rec, pend, ph, mt, lay, h1, h2, u, tc = s
+    now, present, tombs, rec, pend, ph, dl, lay, h1, h2, u, tc, sg = s
 
     def S(**k):
-        d = dict(now=now, present=present, tombs=tombs, rec=rec, pend=pend, ph=ph, mt=mt, lay=lay, h1=h1, h2=h2, u=u, tc=tc)
+        d = dict(now=now, present=present, tombs=tombs, rec=rec, pend=pend, ph=ph, dl=dl, lay=lay, h1=h1, h2=h2, u=u, tc=tc, sg=sg)
         d.update(k)
-        if "two-hk" in v and repr(d["h1"]) > repr(d["h2"]):          # the two housekeepers are the same process: keep the pair in one order
+        if "two-hk" in v and "nosym" not in v and repr(d["h1"]) > repr(d["h2"]):
             d["h1"], d["h2"] = d["h2"], d["h1"]
-        return (d["now"], d["present"], d["tombs"], d["rec"], d["pend"], d["ph"], d["mt"], d["lay"], d["h1"], d["h2"], d["u"], d["tc"])
+        return (d["now"], d["present"], d["tombs"], d["rec"], d["pend"], d["ph"], d["dl"], d["lay"], d["h1"], d["h2"], d["u"], d["tc"], d["sg"])
 
     if now < TMAX:
         yield "tick", S(now=now + 1)
+    ttls = (E, E2) if "ttl2" in v else (E,)
     # --- the put ---
     if ph in ("start", "renew"):
-        for ok in (True, False):
-            yield f"P writes pending{'' if ok else ' (unreadable)'}", S(pend=pend | {("P", now, ok)}, ph=("rb" if ph == "start" else "rrb", now, ok))
-        if "lost" in v:           # the upload answered success but nothing is listed: only the read-back sees it
-            yield "P writes pending (reported ok, LOST)", S(ph=("rb" if ph == "start" else "rrb", now, "lost"))
+        for ttl in ttls:
+            tl = f" ttl={ttl}" if "ttl2" in v else ""
+            for ok in (True, False):
+                yield f"P writes pending{tl}{'' if ok else ' (unreadable)'}", S(pend=pend | {("P", now, ok, ttl)}, ph=("rb" if ph == "start" else "rrb", now, ok, ttl))
+            if "lost" in v:
+                yield f"P writes pending{tl} (reported ok, LOST)", S(ph=("rb" if ph == "start" else "rrb", now, "lost", ttl))
     if isinstance(ph, tuple) and ph[0] != "Lq":
-        kind, t, ok = ph
+        kind, t, ok, ttl = ph
+        lost_but_trusted = False
         if ok == "lost" and "noRB" in v:
-            ok = True             # no read-back: P trusts the write
-            lost_but_trusted = True
-        else:
-            lost_but_trusted = False
+            ok, lost_but_trusted = True, True
         if ok == "lost":
             yield "P reads back: not there, writes again", S(ph="start" if kind == "rb" else "renew")
         elif not ok:
-            yield "P reads back: unreadable, writes again", S(ph="start" if kind == "rb" else "renew")
+            if "rm-unreadable" in v:       # the put deletes its own unreadable file by exact name (it protects nothing the put needs)
+                yield "P reads back: unreadable, deletes it, writes again", S(ph="start" if kind == "rb" else "renew", pend=pend - {("P", t, False, ttl)})
+            else:
+                yield "P reads back: unreadable, writes again", S(ph="start" if kind == "rb" else "renew")
         else:
             drop = frozenset(x for x in pend if x[0] == "P" and x[1] < t)
-            if lost_but_trusted and kind == "rb":    # noRB: P goes on although nothing is stored (its pending file protects nothing)
-                yield "P trusts its lost pending, checks presence" + ("" if present else ", uploads"), S(present=True, mt=t, ph="ok")
-            elif lost_but_trusted:                   # a lost renewal trusted: no recheck, the deadline moves, the old file expires
-                yield "P trusts its lost renewal", S(mt=t, ph="ok")
+            ndl = t + ttl
+            if "ttlmax" in v and dl is not None:
+                ndl = max(dl, ndl)
+            if lost_but_trusted and kind == "rb":
+                yield "P trusts its lost pending, checks presence" + ("" if present else ", uploads"), S(present=True, dl=t + ttl, ph="ok")
+            elif lost_but_trusted:
+                yield "P trusts its lost renewal", S(dl=ndl, ph="ok")
             elif kind == "rb":
-                yield "P reads back, checks presence" + ("" if present else ", uploads"), S(present=True, mt=t, ph="ok", pend=pend - drop)
-            elif "draft7" in v or t <= mt + E:
-                yield "P renewal read back", S(mt=t, ph="ok", pend=pend - drop)
+                yield "P reads back, checks presence" + ("" if present else ", uploads"), S(present=True, dl=t + ttl, ph="ok", pend=pend - drop)
+            elif "draft7" in v or t <= dl:
+                yield "P renewal read back", S(dl=ndl, ph="ok", pend=pend - drop)
             else:
-                yield "P renewal late: rechecks" + ("" if present else ", uploads"), S(present=True, mt=t, ph="ok", pend=pend - drop)
+                yield "P renewal late: rechecks" + ("" if present else ", uploads"), S(present=True, dl=t + ttl, ph="ok", pend=pend - drop)
     if ph == "ok":
         clock = now - SK if "putclock" in v else now
-        if clock <= mt + E:
+        if clock <= dl:
             if "split-layer" in v:
                 yield "P checks its deadline: ok", S(ph="chk")
             else:
@@ -184,45 +157,39 @@ def steps(s, scn, v):
         else:
             yield "P past expiry: a new pending, then a recheck", S(ph="start")
     if ph == "chk":
-        late = now > mt + E
-        if not late:
-            yield "P writes layer (listed in time)", S(lay=2, ph="L")
+        stamps = {now} | ({now - SKEWK} if "skew" in v else set())
+        if any(st <= dl for st in stamps):
+            yield "P writes layer (listed in time" + (", STAMPED BACK" if now > dl else "") + ")", S(lay=2, ph="L")
             if "lost-layer" in v:
-                yield "P writes layer (reported ok, LOST)", S(ph=("Lq", mt) if "layer-rb" in v else "L")
-        elif "layer-valid" in v:
-            yield "P writes layer (listed LATE: ignored by readers); P starts again", S(lay=max(lay, 1), ph="start")
-        else:
-            yield "P writes layer (listed LATE: counts)", S(lay=2, ph="late")
-    if isinstance(ph, tuple) and ph[0] == "Lq":    # the layer's read-back finds nothing: back to the deadline check (the old pending is still listed)
+                yield "P writes layer (reported ok, LOST)", S(ph=("Lq", dl) if "layer-rb" in v else "L")
+        if any(st > dl for st in stamps):
+            if "layer-valid" in v:
+                yield "P writes layer (listed LATE: ignored by readers); P starts again", S(lay=max(lay, 1), ph="start")
+            else:
+                yield "P writes layer (listed LATE: counts)", S(lay=2, ph="late")
+    if isinstance(ph, tuple) and ph[0] == "Lq":
         yield "P lists its layer: absent, back to the deadline check", S(ph="ok")
     if ph == "late":
         yield "P sees its layer late, rechecks h" + ("" if present else ": absent, uploads"), S(present=True, ph="L")
-    if ph == "L" and any(o == "P" for o, _, _ in pend):
+    if ph == "L" and any(o == "P" for o, _, _, _ in pend):
         yield "P deletes its pending", S(pend=frozenset(x for x in pend if x[0] != "P"), ph="done")
-    # --- the person ---
+    # --- the person (unchanged; the undo's pending file has ttl E) ---
     if scn == "new" and rec is None and u is None:
         yield "person deletes L0 (R written)", S(rec=now)
     uclock = now - SK if ("undo-skew" in v or ("undo-pend" in v and "undo-server" not in v)) else now
+    nou = frozenset(x for x in pend if x[0] != "U")
     if rec is not None and scn != "old" and u is None and uclock < rec + WAIT:
-        if "split-uwin" in v and "undo-pend" in v:
-            yield "undo checks the window (before free-after): ok", S(u="wchk")
-        elif "undo-stall" in v:
-            yield "undo checks the window", S(u="chk")
-        elif "undo-pend" in v:
-            yield "undo writes pending naming h (read back)", S(u=("p", now), pend=pend | {("U", now, True)})
+        if "undo-pend" in v:
+            yield "undo writes pending naming h (read back)", S(u=("p", now), pend=pend | {("U", now, True, E)})
         else:
             yield "undo removes R", S(rec=None, u="done")
-    if u == "wchk":
-        yield "undo writes pending naming h (read back)" + (" AFTER free-after" if now >= rec + WAIT else ""), S(u=("p", now), pend=pend | {("U", now, True)})
-    if u == "chk":
-        yield "undo removes R (late)", S(rec=None, u="done")
     if isinstance(u, tuple) and u[0] == "p":
         if present:
             yield "undo: h present", S(u=("ok", u[1]))
         elif tombs:
             yield "undo renames h's tombstone back", S(present=True, tombs=tombs - {max(tombs)}, u=("ok", u[1]))
         else:
-            yield "undo refuses: bytes gone", S(u="refused", pend=frozenset(x for x in pend if x[0] != "U"))
+            yield "undo refuses: bytes gone", S(u="refused", pend=nou)
     if isinstance(u, tuple) and u[0] == "ok":
         if "undo-record" in v:
             if now <= u[1] + E:
@@ -230,15 +197,15 @@ def steps(s, scn, v):
                 if "lost-undo" in v:
                     yield "undo writes its undo record (reported ok, LOST)", S(u=("uq", u[1]) if "undo-rb" in v else "L")
             else:
-                yield "undo writes its undo record (listed LATE: ignored); new pending", S(u=("p", now), pend=frozenset(x for x in pend if x[0] != "U") | {("U", now, True)})
+                yield "undo writes its undo record (listed LATE: ignored); new pending", S(u=("p", now), pend=nou | {("U", now, True, E)})
         elif now <= u[1] + E:
             if "split-undo" in v:
                 yield "undo checks its pending is unexpired: ok", S(u=("go", u[1]))
             else:
                 yield "undo removes R (before its pending expires)", S(rec=None, u="L")
         else:
-            yield "undo past expiry: new pending", S(u=("p", now), pend=frozenset(x for x in pend if x[0] != "U") | {("U", now, True)})
-    if isinstance(u, tuple) and u[0] == "uq":      # the undo record's read-back finds nothing
+            yield "undo past expiry: new pending", S(u=("p", now), pend=nou | {("U", now, True, E)})
+    if isinstance(u, tuple) and u[0] == "uq":
         yield "undo lists its record: absent, writes again", S(u=("ok", u[1]))
     if isinstance(u, tuple) and u[0] == "go":
         yield "undo removes R" + (" (LATE)" if now > u[1] + E else ""), S(rec=None, u="post")
@@ -250,39 +217,89 @@ def steps(s, scn, v):
         else:
             yield "undo rechecks h: GONE, reports", S(u="L")
     if u == "L":
-        yield "undo deletes its pending", S(u="done", pend=frozenset(x for x in pend if x[0] != "U"))
+        yield "undo deletes its pending", S(u="done", pend=nou)
     # --- the housekeepers ---
     split = "split-read" in v
+    tf = "tomb-first" in v
+    assert not (tf and split), "tomb-first is built for the atomic read only"
     first, second = (("L", "P") if "lf" in v else ("P", "L"))
     for idx, snap in ((8, h1), (9, h2))[:2 if "two-hk" in v else 1]:
         name = f"H{idx - 7}"
-        hn = hknow(s, v)
+        cur = now + HK if "hkclock" in v else now          # the original model's now: the true time (or a clock of its own) at each listing
 
         def put_snap(val, idx=idx):
             return S(**{("h1" if idx == 8 else "h2"): val})
 
-        def part(which):           # (keep part, cand part, expired pending seen) of one listing, or None when it must stop
-            if which == "P":
-                if unreadable(s):
-                    return None
-                return kP(s, v), cP(s, v), frozenset(x for x in pend if hn > x[1] + E)
-            return kL(s, v), cL(s, v), frozenset()
+        M = MARGIN if "margin" in v else 0             # margin: a pending file is expired for housekeeping only after expires + MARGIN
 
-        if snap is None:
+        def keepc(hn):
+            return kP(pend, hn - M) or kL(s, v, hn), cP(pend, hn - M) or cL(s, hn)
+
+        def part(which, hn):
+            if which == "P":
+                if unreadable(pend):
+                    return None
+                return kP(pend, hn - M), cP(pend, hn - M), frozenset(x for x in pend if hn - M > x[1] + x[3])
+            return kL(s, v, hn), cL(s, hn), frozenset()
+
+        if snap is None and "hkrun" in v:
+            yield f"{name} writes its run file (its now: {cur})", put_snap(("W", cur, now))
+            continue
+        if snap is None or snap[0] == "W":
+            hn = snap[1] if snap else cur
+            t0 = snap[2] if snap else now                    # the true start of the run (a local monotonic clock measures the budget)
             if not split:
-                if unreadable(s):
+                if unreadable(pend):
                     continue
-                k, c = kP(s, v) or kL(s, v), cP(s, v) or cL(s, v)
-                yield f"{name} reads (keep={k}, cand={c})", put_snap(("R", hn, k, c, tombs, frozenset(x for x in pend if hn > x[1] + E), "no-reread" in v))
+                k, c = keepc(hn)
+                ex = frozenset(x for x in pend if hn - M > x[1] + x[3])
+                if tf:
+                    yield f"{name} reads (keep={k}, cand={c})", put_snap(("T", hn, k, c, tombs, ex, t0, frozenset()))
+                else:
+                    yield f"{name} reads (keep={k}, cand={c})", put_snap(("R", hn, k, c, tombs, ex, "no-reread" in v))
             else:
-                p = part(first)
+                p = part(first, hn)
                 if p is None:
                     continue
                 yield f"{name} reads {'pending/' if first == 'P' else 'layers/+deletes/'}", put_snap(("half", hn, p, tombs))
             continue
+        rn = snap[1] if "hkrun" in v else cur                # the instant the later listings of this run compare with
+        if snap[0] in ("T", "RR", "A") and "budget" in v and now - snap[6] > BUDGET:     # over its time budget: undo its own tombstones, stop
+            made = snap[7] & tombs
+            yield f"{name} over budget: renames back {len(made)}", S(present=present or bool(made), tombs=tombs - made,
+                                                                   **{("h1" if idx == 8 else "h2"): None})
+            continue
+        if snap[0] == "T":                                   # tomb-first: tombstone what the first read made a candidate
+            _, rt, k, c, seen, ex, t0, made = snap
+            if present and c and not k:
+                new = (rt if "tb-run" in v else now, tc, now)          # (age origin, serial, true time it was made)
+                yield f"{name} tombstones h", S(present=False, tombs=tombs | {new}, tc=tc + 1,
+                                                 **{("h1" if idx == 8 else "h2"): ("RR", rt, k, c, seen | {new}, ex, t0, made | {new})})
+            else:
+                yield f"{name} tombstones nothing", put_snap(("RR", rt, k, c, seen, ex, t0, made))
+            continue
+        if snap[0] == "RR":
+            _, rt, k, c, seen, ex, t0, made = snap
+            if unreadable(pend):
+                continue
+            k2, c2 = keepc(rn)
+            yield f"{name} re-reads (keep={k2})", put_snap(("A", rt, k or k2, c and c2, seen, ex & pend, t0, made))
+            continue
+        if snap[0] == "A":
+            _, rt, k, c, seen, ex, t0, made = snap
+            mine = seen & tombs
+            old = {t for t in mine if rt - t[0] >= G}
+            if k:
+                back = mine if "rescue-now" in v else old
+                yield f"{name} renames back {len(back)}" if back else f"{name} acts (nothing)", S(
+                    present=present or bool(back), tombs=tombs - back, pend=pend - ex, **{("h1" if idx == 8 else "h2"): None})
+            else:
+                yield f"{name} deletes {len(old)} old tombstone(s)", S(tombs=tombs - old, pend=pend - ex, sg=sg or any(now - t[2] < G for t in old),
+                                                                        **{("h1" if idx == 8 else "h2"): None})
+            continue
         if snap[0] == "half":
             _, rt, p1, seen = snap
-            p2 = part(second)
+            p2 = part(second, rn)
             if p2 is None:
                 continue
             k, c, ex = p1[0] or p2[0], p1[1] or p2[1], p1[2] | p2[2]
@@ -290,7 +307,7 @@ def steps(s, scn, v):
             continue
         if snap[0] == "rhalf":
             _, rt, k, c, seen, ex, p1 = snap
-            p2 = part(second)
+            p2 = part(second, rn)
             if p2 is None:
                 continue
             yield f"{name} re-reads the second listing", put_snap(("R", rt, k or p1[0] or p2[0], c and (p1[1] or p2[1]), seen, ex & pend, True))
@@ -298,33 +315,35 @@ def steps(s, scn, v):
         _, rt, k, c, seen, ex, reread = snap
         if not reread:
             if split:
-                p1 = part(first)
+                p1 = part(first, rn)
                 if p1 is None:
                     continue
                 yield f"{name} re-reads the first listing", put_snap(("rhalf", rt, k, c, seen, ex, p1))
             else:
-                if unreadable(s):
+                if unreadable(pend):
                     continue
-                yield f"{name} re-reads pending/ and R", put_snap(("R", rt, k or kP(s, v) or kL(s, v), c and (cP(s, v) or cL(s, v)), seen, ex & pend, True))
+                k2, c2 = keepc(rn)
+                yield f"{name} re-reads pending/ and R", put_snap(("R", rt, k or k2, c and c2, seen, ex & pend, True))
             continue
-        mine = seen & tombs                                           # tombstones this run listed and that are still there (by identity)
+        mine = seen & tombs
         old = {t for t in mine if rt - t[0] >= G}
-        pr, tb, ntc = present, set(tombs), tc
+        pr, tb, ntc, nsg = present, set(tombs), tc, sg
         if k:
-            back = mine if "rescue-now" in v else old               # rescue-now: a tombstone a reading names is renamed back whatever its age
+            back = mine if "rescue-now" in v else old
             if back:
                 pr, tb = True, tb - back
         else:
             tb -= old
+            nsg = sg or any(now - t[2] < G for t in old)
         if pr and c and not k:
-            pr, tb, ntc = False, tb | {(now, tc)}, tc + 1
+            pr, tb, ntc = False, tb | {(rt if "tb-run" in v else now, tc, now)}, tc + 1
         yield (f"{name} acts" + (" (rescues)" if k and mine and ("rescue-now" in v or old) else " (deletes a tombstone)" if (not k and old) else "")
                + (" (tombstones h)" if present and not pr else ""),
-               S(present=pr, tombs=frozenset(tb), pend=pend - ex, tc=ntc, **{("h1" if idx == 8 else "h2"): None}))
+               S(present=pr, tombs=frozenset(tb), pend=pend - ex, tc=ntc, sg=nsg, **{("h1" if idx == 8 else "h2"): None}))
 
 
 def violations(s, scn):
-    now, present, tombs, rec, pend, ph, mt, lay, h1, h2, u, tc = s
+    now, present, tombs, rec, pend, ph, dl, lay, h1, h2, u, tc, sg = s
     gone = not present and not tombs
     out = []
     if gone and (lay == 2 or rec is None):
@@ -333,15 +352,14 @@ def violations(s, scn):
         out.append("EARLY")
     if ph == "done" and lay != 2:
         out.append("SILENT")
-    if u == "done" and rec is not None:                                             # a refused undo ends in "refused", not "done"
+    if u == "done" and rec is not None:
         out.append("USILENT")
+    if sg:
+        out.append("SHORTGRACE")
     return out
 
 
 def search(v, scn, cap=4_000_000, stats=None):
-    """Breadth-first over every interleaving.  Returns (states, found): ``found`` maps each violated predicate to its shortest trail;
-    ``{}`` is SAFE; ``{"UNFINISHED": []}`` means the state cap was hit (not a proof of anything).  ``stats`` (a dict) receives the number of
-    states with ``h`` gone ("gone") and with ``h`` only in a tombstone while a reading names it ("unavailable")."""
     v = frozenset(v)
     start = init(scn)
     seen, q, found = {start: None}, deque([start]), {}
@@ -373,18 +391,47 @@ def search(v, scn, cap=4_000_000, stats=None):
     return len(seen), found
 
 
-def run(flags, scn, tmax=None, consts=None, stats=None):
-    """``search`` with a TMAX and the constants (E, G, WAIT) set for the call."""
-    global TMAX, E, G, WAIT
-    old = (TMAX, E, G, WAIT)
+def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000):
+    """consts: a dict of any of E, E2, G, WAIT, SK, HK, SKEWK."""
+    g = globals()
+    keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
+    old = {k: g[k] for k in keys}
     if tmax is not None:
-        TMAX = tmax
-    if consts is not None:
-        E, G, WAIT = consts
+        g["TMAX"] = tmax
+    g.update(consts or {})
     try:
-        return search(flags, scn, stats=stats)
+        return search(flags, scn, cap=cap, stats=stats)
     finally:
-        TMAX, E, G, WAIT = old
+        g.update(old)
+
+
+def verdict(found):
+    return ", ".join(f"{k} in {len(t)} steps" if k != "UNFINISHED" else "UNFINISHED (cap)" for k, t in sorted(found.items())) or "SAFE"
+
+
+def show(trail):
+    t = 0
+    for step in trail:
+        if step == "tick":
+            t += 1
+            continue
+        print(f"     t={t}  {step}")
+
+
+def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000):
+    """``search`` with a TMAX and constants set for the call; ``consts``: a dict of any of E, E2, G, WAIT, SK, HK, SKEWK, BUDGET, MARGIN."""
+    g = globals()
+    keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
+    old = {k: g[k] for k in keys}
+    if tmax is not None:
+        g["TMAX"] = tmax
+    if isinstance(consts, tuple):                 # (E, G, WAIT): the older calling convention
+        consts = {"E": consts[0], "G": consts[1], "WAIT": consts[2]}
+    g.update(consts or {})
+    try:
+        return search(flags, scn, cap=cap, stats=stats)
+    finally:
+        g.update(old)
 
 
 def verdict(found):
@@ -401,19 +448,55 @@ def show(trail):
 
 
 def show_states(flags, scn, trail):
-    """Replay a trail and print the state after every step (round 14, GLM: a trail of labels alone costs a second script to understand).
-    Fields: now, present, tombstones, R's listed time, pending files, the put's phase, its deadline origin, its layer (0 none, 1 late, 2 counts),
-    the two housekeepers' snapshots, the undo's phase, the tombstone serial."""
+    """Replay a trail and print the state after every step."""
     flags = frozenset(flags)
     s, t = init(scn), 0
     print(f"     t=0  start: {s}")
     for step in trail:
+        s = next(n for lab, n in steps(s, scn, flags) if lab == step)
         if step == "tick":
             t += 1
-            s = next(n for lab, n in steps(s, scn, flags) if lab == "tick")
             continue
-        s = next(n for lab, n in steps(s, scn, flags) if lab == step)
         print(f"     t={t}  {step}\n           -> {s}")
+
+
+# ---- the configurations ------------------------------------------------------------------------------------------------------------------
+F10 = frozenset({"split-layer", "layer-valid", "split-undo", "undo-record", "undo-pend", "undo-server", "split-read", "keep-deleted", "lost",
+                 "lost-layer", "layer-rb", "lost-undo", "undo-rb", "rescue-now"})
+F10A = F10 - {"split-read"}                       # the atomic read (tomb-first is built for it)
+# draft 11: tomb-first (the code's order), the run file's listed time, the drift allowance against a stepping clock, the put's own unreadable file deleted
+F11A = F10A | {"tomb-first", "hkrun", "margin", "rm-unreadable", "skew"}
+F11S = F10 | {"hkrun", "margin", "rm-unreadable", "skew"}       # the split read, in the model's order (tomb-first is built for the atomic read only)
+FINAL = {                             # (flags, TMAX, scenarios).  Two housekeepers pass the 4M-state cap with tomb-first or the split read
+    "draft 11, atomic read, tomb-first, one housekeeper": (F11A, 3, ("old", "r1")),
+    "draft 11, split read, one housekeeper": (F11S, 3, ("old", "r1")),
+}
+# An ablation is a pair: the smallest configuration that holds the rule (must be SAFE) and the same without it (must lose: LOSS, EARLY, SILENT,
+# USILENT or SHORTGRACE), in the scenarios and at the TMAX named (and with the constants, if a fifth item is given).
+_L = frozenset({"split-layer", "layer-valid", "keep-deleted"})
+_U = frozenset({"undo-pend", "undo-server", "keep-deleted"})
+_T = _L | {"tomb-first", "rescue-now"}
+ABLATIONS = {                         # name -> (with the rule, without it, scenarios, TMAX[, consts])
+    "layer_counts_even_if_listed_late": (_L, _L - {"layer-valid"}, ("old",), 3),
+    "undo_removes_the_record_after_a_stall": (_U | {"split-undo", "undo-record"}, _U | {"split-undo"}, ("new",), 5),
+    "keep_set_without_a_dead_puts_deleted_layers_objects": (_U, _U - {"keep-deleted"}, ("new",), 4),
+    "layers_first_and_no_reread": (frozenset({"split-read", "lf"}), frozenset({"split-read", "lf", "no-reread"}), ("old",), 3),
+    "no_readback_of_the_pending_file_with_a_lost_write": (_L | {"lost"}, _L | {"lost", "noRB"}, ("old",), 5),
+    "renewal_trusted_after_the_old_expiry": (_L - {"keep-deleted"}, (_L - {"keep-deleted"}) | {"draft7"}, ("old",), 3),
+    "housekeeper_with_a_clock_of_its_own": (_L | {"hkrun"}, _L | {"hkclock"}, ("old",), 3),
+    "no_readback_of_the_layer_with_a_lost_write": (_L | {"lost-layer", "layer-rb"}, _L | {"lost-layer"}, ("old",), 3),
+    "no_readback_of_the_undo_record_with_a_lost_write": (_U | {"undo-record", "lost-undo", "undo-rb"}, _U | {"undo-record", "lost-undo"}, ("r1",), 3),
+    "no_drift_allowance_against_a_clock_step": (_L | {"skew", "margin"}, _L | {"skew"}, ("old",), 4),
+    "a_tombstone_aged_from_its_run_file": (_T | {"hkrun"}, _T | {"hkrun", "tb-run"}, ("old",), 3),
+    "the_put_keeps_the_latest_expires_it_wrote": (_L | {"ttl2"}, _L | {"ttl2", "ttlmax"}, ("old",), 4, {"E": 3, "E2": 1, "G": 4, "WAIT": 5}),
+}
+SAFE_ALONE = {                        # not ablations: each rule alone is enough, or the clock does not matter; each must stay SAFE (TMAX 3)
+    "layers_first_alone (the re-read saves it)": F10 | {"lf"},
+    "no_reread_alone (pending-first saves it)": F10 | {"no-reread"},
+    "the_clients_clock_for_a_put (the listed time of the layer judges)": F10 | {"putclock"},
+    "undo_server_off (undo's window by a slow clock: not a rule)": F10 - {"undo-server"},
+}
+SCENARIOS = ("old", "new", "r1", "r2")
 
 
 def main(argv) -> int:
@@ -439,13 +522,14 @@ def main(argv) -> int:
         for scn in scns:
             st = {}
             n, f = run(flags, scn, tmax, stats=st)
-            vac = "" if (scn != "old" or st["gone"]) else "  VACUOUS: h is never gone"
+            vac = "" if st["gone"] else "  VACUOUS: h is never gone"
             print(f"== {name}, R {scn}, TMAX {tmax}: {n} states, {verdict(f)}; gone in {st['gone']} states{vac}", flush=True)
             bad |= 1 if (f or vac) else 0
-    for name, (with_, without, scns, tmax) in ABLATIONS.items():
+    for name, (with_, without, scns, tmax, *rest) in ABLATIONS.items():
+        consts = rest[0] if rest else None
         for scn in scns:
-            n1, f1 = run(with_, scn, tmax)
-            n2, f2 = run(without, scn, tmax)
+            n1, f1 = run(with_, scn, tmax, consts)
+            n2, f2 = run(without, scn, tmax, consts)
             lost = {k for k in f2 if k != "UNFINISHED"}
             print(f"== rule {name}, R {scn}, TMAX {tmax}: with it {verdict(f1)} ({n1} states); without it {verdict(f2)} ({n2} states)", flush=True)
             for k in sorted(lost):
