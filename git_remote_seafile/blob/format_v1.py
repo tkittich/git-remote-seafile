@@ -17,6 +17,7 @@ import gzip
 import hashlib
 import json
 import re
+import unicodedata
 import zlib
 
 V = 1
@@ -114,7 +115,7 @@ def _common(o, kind) -> None:
         raise FormatError("machine label")
     if kind != "setting" and not _bounded(o.get("seq"), MAX_SEQ):
         raise FormatError("seq")
-    if kind in ("pending", "undo", "delete") and not (isinstance(o.get("nonce"), str) and NONCE.match(o["nonce"])):
+    if kind in ("pending", "undo", "delete", "setting") and not (isinstance(o.get("nonce"), str) and NONCE.match(o["nonce"])):
         raise FormatError("nonce")
 
 
@@ -182,6 +183,8 @@ def _validate(o, kind) -> None:
     elif kind == "delete":
         if not _bounded(o.get("wait"), MAX_WAIT):
             raise FormatError("delete.wait")
+        if "path" not in o or "layer" not in o:
+            raise FormatError("a delete record has both keys, path and layer, one of them null")
         path, layer = o.get("path"), o.get("layer")
         if (path is None) == (layer is None):
             raise FormatError("a delete record names a path or a layer, not both and not neither")
@@ -274,10 +277,35 @@ def parse_path(path: str):
 
 # ---- encode, decode ---------------------------------------------------------------------------------------------------------------------------------
 
+def _names_of(kind: str, o: dict):
+    """Every name and path a record spells (for the NFC rule of a writer)."""
+    if kind == "layer":
+        for folder, node in o["tree"].items():
+            yield folder
+            for e in node["entries"]:
+                yield e[0]
+        yield from o["complete"]
+        yield from o["links"]["skipped"]
+        yield from o["links"]["followed"]
+    elif kind == "delete" and o.get("path") is not None:
+        yield o["path"]
+    elif kind == "undo" and o.get("paths") != "all":
+        yield from o["paths"]
+
+
 def encode(kind: str, o: dict) -> "tuple[str, bytes, str]":
-    """``(path, file bytes, id)`` of a record.  Raises FormatError when the record is not valid, or too large for one file."""
+    """``(path, file bytes, id)`` of a record.  Raises FormatError (and nothing else) when the record is not valid, is not in NFC, or is too large for one file.
+
+    A writer writes names in NFC (a byte rule: it decides which bytes hash to which id); ``encode`` **refuses** a name that is not, it does not normalise (the id would
+    cover a name the caller never built).  A reader compares exactly and does not check (round 16, DeepSeek DS1)."""
     validate(o, kind)
-    body = canon(o)
+    for n in _names_of(kind, o):
+        if unicodedata.normalize("NFC", n) != n:
+            raise FormatError(f"a name is written in NFC: {n!r} is not")
+    try:
+        body = canon(o)
+    except (TypeError, ValueError):
+        raise FormatError("a field cannot be written as JSON") from None
     if len(body) > MAX_DECOMPRESSED:
         raise FormatError("too large for one file: put the folders separately")
     rid = hashlib.sha256(body).hexdigest()

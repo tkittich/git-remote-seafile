@@ -19,7 +19,7 @@ LAYER = {"v": 1, "kind": "layer", "seq": 1234, "parents": [H1], "expires": 17959
 PENDING = {"v": 1, "kind": "pending", "nonce": "0123456789abcdef", "seq": 1234, "ttl": 21600, "machine": "laptop", "for": "put", "objects": sorted([H2, H3])}
 DELETE = {"v": 1, "kind": "delete", "nonce": "00000000000000a1", "seq": 2000, "wait": 604800, "machine": "laptop", "path": "data/photos", "layer": None}
 UNDO = {"v": 1, "kind": "undo", "nonce": "00000000000000b2", "seq": 2001, "cancels": H1, "paths": "all", "expires": 1795950000, "machine": "desk"}
-SETTING = {"v": 1, "kind": "setting", "name": "housekeeping", "value": "report-only", "machine": "laptop"}
+SETTING = {"v": 1, "kind": "setting", "nonce": "00000000000000c3", "name": "housekeeping", "value": "report-only", "machine": "laptop"}
 SAMPLES = {"layer": LAYER, "pending": PENDING, "delete": DELETE, "undo": UNDO, "setting": SETTING}
 
 # Golden ids are in tests/data_blob_format_v1_golden.json: a change to any of them is a change of the format (a new ``v``), never a refactor.

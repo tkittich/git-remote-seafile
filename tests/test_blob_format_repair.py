@@ -46,7 +46,7 @@ class TheRenewalIsNotACopy(unittest.TestCase):
 
 class TheSettingNameParses(unittest.TestCase):
     def test_a_setting_with_hyphens_in_its_name_and_machine_round_trips(self):
-        o = {"v": 1, "kind": "setting", "name": "pending-expiry", "value": 3600, "machine": "work-laptop"}
+        o = {"v": 1, "kind": "setting", "nonce": "00000000000000c4", "name": "pending-expiry", "value": 3600, "machine": "work-laptop"}
         path, data, rid = bf.encode("setting", o)
         self.assertEqual(path, "settings/" + rid)
         self.assertEqual(bf.decode(path, data)[1], o)
@@ -131,3 +131,77 @@ class TheDecoderIsTotal(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheRound17Repairs(unittest.TestCase):
+    """DESIGN_REVIEW_TRIAGE_R17.md K5, K10, K11, K13, K14 and the claim from names (K3)."""
+
+    def test_a_delete_record_without_one_of_its_two_keys_is_refused_by_every_door(self):
+        base = {"v": 1, "kind": "delete", "nonce": "1" * 16, "seq": 1, "wait": 5, "machine": "m", "path": "a", "layer": None}
+        bf.encode("delete", base)
+        for gone in ("path", "layer"):
+            bad = {k: v for k, v in base.items() if k != gone}
+            if gone == "layer":
+                bad["layer"] = None
+                del bad["layer"]
+            with self.assertRaises(bf.FormatError):
+                bf.encode("delete", bad)
+        # a hand-made file that omits the key is invalid for the reader too, and never reaches view() or keep_set()
+        body = bf.canon({k: v for k, v in base.items() if k != "layer"})
+        import hashlib
+        rid = hashlib.sha256(body).hexdigest()
+        st = ov.load([(f"deletes/0/0000000001-{rid}", 1, body)])
+        self.assertEqual((st.deletes, st.invalid), ([], {"deletes": 1}))
+        st.view()
+        st.keep_set(10)
+
+    def test_every_required_key_of_every_kind_is_required(self):
+        samples = {
+            "layer": LAYER, "pending": PEND,
+            "delete": {"v": 1, "kind": "delete", "nonce": "1" * 16, "seq": 1, "wait": 5, "machine": "m", "path": "a", "layer": None},
+            "undo": {"v": 1, "kind": "undo", "nonce": "1" * 16, "seq": 1, "cancels": H, "paths": "all", "expires": 5, "machine": "m"},
+            "setting": {"v": 1, "kind": "setting", "nonce": "1" * 16, "name": "wait", "value": 5, "machine": "m"},
+        }
+        for kind, o in samples.items():
+            bf.encode(kind, o)
+            for key in o:
+                if key in ("needs",):
+                    continue
+                bad = {k: v for k, v in o.items() if k != key}
+                with self.assertRaises(bf.FormatError, msg=f"{kind} without {key}"):
+                    bf.encode(kind, bad)
+
+    def test_a_name_that_is_not_nfc_is_refused_by_encode_and_not_by_the_reader(self):
+        nfd = "café"
+        o = json.loads(json.dumps(LAYER))
+        o["tree"][""]["entries"] = [[nfd, "f", 1, 0, 0, H]]
+        with self.assertRaises(bf.FormatError):
+            bf.encode("layer", o)
+        o["tree"][""]["entries"] = [["café", "f", 1, 0, 0, H]]
+        path, data, _ = bf.encode("layer", o)
+        self.assertEqual(bf.decode(path, data)[1], o)
+
+    def test_a_setting_written_again_with_the_same_value_is_a_new_record_and_the_newest_wins(self):
+        def setting(value, nonce):
+            return {"v": 1, "kind": "setting", "nonce": nonce, "name": "wait", "value": value, "machine": "m"}
+        a, b, c = (bf.encode("setting", setting(v, n)) for v, n in ((7, "a" * 16), (3, "b" * 16), (7, "c" * 16)))
+        st = ov.load([(a[0], 100, a[1]), (b[0], 200, b[1]), (c[0], 300, c[1])])
+        self.assertEqual(st.setting("wait").obj["value"], 7)
+        self.assertEqual(st.setting("wait").mtime, 300)
+        self.assertEqual(len(st.settings), 3)
+        self.assertIsNone(st.setting("housekeeping"))
+        tie = ov.load([(a[0], 100, a[1]), (b[0], 100, b[1])])
+        self.assertEqual(tie.setting("wait").id, max(a[2], b[2]))               # one second: the larger id
+
+    def test_the_claim_counts_the_seq_in_every_name_even_an_unreadable_file(self):
+        path, data, _ = bf.encode("pending", PEND)
+        st = ov.load([(path, 5, data[:-3] + b"zzz"), (f"layers/4/0000004321-{'a' * 64}", 5, b"junk")])
+        self.assertEqual(st.invalid, {"pending": 1, "layers": 1})
+        self.assertEqual(st.next_seq(), 4322)
+
+    def test_the_verdict_before_the_run_file_needs_no_now(self):
+        st = ov.load([])
+        self.assertEqual(st.verdict(None), ("free", ""))
+        path, data, _ = bf.encode("pending", PEND)
+        bad = ov.load([(path, 5, data[:-3] + b"zzz")])
+        self.assertEqual(bad.verdict(None)[0], "refuse")

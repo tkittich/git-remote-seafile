@@ -118,6 +118,7 @@ class Store:
     invalid: "dict[str, int]" = field(default_factory=dict)    # files under layers/, pending/, deletes/, settings/ that are not valid records, by folder
     too_new: bool = False                                       # a later format was met: read-only, frees nothing
     too_new_in: "set[str]" = field(default_factory=set)
+    name_seq: int = 0                                           # the largest ``seq`` in the name of any file under the four folders, valid or not
 
     def invalid_total(self) -> int:
         return sum(self.invalid.values())
@@ -175,6 +176,10 @@ class Store:
                 out.setdefault(d.obj["layer"], []).append(d)
         return out
 
+    def setting(self, name: str) -> "Rec | None":
+        """The newest setting of ``name``: the one listed latest, ties by id (BLOB_FORMAT_V1.md section 3)."""
+        return max((x for x in self.settings if x.obj["name"] == name), key=lambda x: (x.mtime, x.id), default=None)
+
     # ---- the view ------------------------------------------------------------------------------------------------------------------------------------
     def view(self, *, at_date: "int | None" = None, upto: "str | None" = None) -> "dict[str, str]":
         """The files a reading returns: path -> hash.
@@ -217,7 +222,7 @@ class Store:
     # ---- what a new write records -------------------------------------------------------------------------------------------------------------------
     def next_seq(self) -> int:
         """The largest ``seq`` in a fresh listing of ``layers/``, ``deletes/`` and ``pending/``, plus one (section 5, rule 1)."""
-        seqs = [x.obj["seq"] for x in (*self.layers, *self.deletes, *self.undos, *self.pending)]
+        seqs = [x.obj["seq"] for x in (*self.layers, *self.deletes, *self.undos, *self.pending)] + [self.name_seq]
         return max(seqs, default=0) + 1
 
     def tips(self) -> "list[str]":
@@ -250,7 +255,7 @@ class Store:
         for layer in self.valid_layers():
             recs = gone.get(layer.id)
             if recs is not None:
-                freeable = any(now >= d.mtime + d.obj["wait"] + drift for d in recs)
+                freeable = any(now >= max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in recs)
                 (cand if freeable else keep).update(files_of(layer).values())
                 continue
             for p, h in files_of(layer).items():
@@ -264,7 +269,7 @@ class Store:
         return keep, cand - keep
 
     # ---- may housekeeping free at all? ------------------------------------------------------------------------------------------------------------
-    def verdict(self, now: int, *, cache_valid_layers: int = 0, local_now: "int | None" = None) -> "tuple[str, str]":
+    def verdict(self, now: "int | None", *, cache_valid_layers: int = 0, local_now: "int | None" = None) -> "tuple[str, str]":
         """``("free", "")`` or ``("refuse", reason)``: the fail-closed rules in the one function every caller shares (round 16).
 
         Refuses on: a later format; **any file under ``layers/``, ``pending/``, ``deletes/`` or ``settings/`` that is not a valid record** (named per folder: an
@@ -282,6 +287,8 @@ class Store:
             return "refuse", f"{valid} valid layers listed, {cache_valid_layers} known before"
         if late and (valid == 0 or late > max(5, (valid + late) // 20)):
             return "refuse", f"{late} of {valid + late} layers are listed after their expires (a store copied by upload or sync loses its timestamps)"
+        if now is None:                                 # the checks that need no run file yet (a housekeeper asks before it writes one)
+            return "free", ""
         newest = max((x.mtime for x in (*self.layers, *self.pending, *self.deletes, *self.undos, *self.settings)), default=0)
         if now < newest:
             return "refuse", f"the run file is listed at {now}, before the newest file ({newest}): the server's clock stepped back"
@@ -307,6 +314,8 @@ def load(files: "Iterable[tuple[str, int, bytes]]") -> Store:
             folder = path.split("/", 1)[0]
             st.invalid[folder] = st.invalid.get(folder, 0) + 1
             continue
+        if parsed[1] is not None:
+            st.name_seq = max(st.name_seq, parsed[1])
         groups.setdefault((parsed[0], parsed[2]), []).append((path, mtime, data))
     bucket = {"layer": st.layers, "pending": st.pending, "delete": st.deletes, "undo": st.undos, "setting": st.settings}
     for (kind, _), copies in sorted(groups.items()):
