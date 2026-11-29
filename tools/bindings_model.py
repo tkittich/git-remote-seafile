@@ -25,8 +25,10 @@ The model checks, over every set of up to three bindings of a small world (folde
       stored ``e/...`` name onto the wrong disk without a word); a typed symlink's hint is followed through the binding check to a command that works
 
 ``Cfg`` switches one rule off each (an ablation, as in tools/view_model.py); each must turn some check red.  Not modelled: Windows and
-WSL paths to one disk (names depend only on the relative places, tested in tests/test_bindings_model.py), case-insensitive volumes
-(a rule of the same shape; the model compares as given; Gemini's and GLM's round 14 scripts show the three rules it needs).  Also modelled
+WSL paths to one disk (names depend only on the relative places: a test shifts every folder under a new root and the names stay), and the
+volume's own rules beyond the model (a folder's real case, short names).  **Case-insensitive disks are modelled** (``search_ci``: ``h`` and ``H``, ``h/a`` and
+``H/A`` are one folder each, prefixes stay case-sensitive; V9 a spelling a binding holds refused as outside, V10 one disk folder bound twice;
+``Cfg(fold=True)`` is the rule and compares as the disk does, ``fold=False`` goes red).  Also modelled
 as functions with their own tests: ``move`` (``config map`` of a bound folder to the same store: how many stored names change place),
 ``rebind`` (the old drive is missing: offer the move), ``symlink_hint`` (the hint is followed to its end), ``config map`` over an existing *file*
 (``files``) and the precise shadow check (a refusal only when the claimant would really get the paths).
@@ -43,6 +45,7 @@ from dataclasses import dataclass, replace
 F = ("h", "h/a", "h/a/b", "h/ab", "h/e", "h/a/z", "e")      # folders that may exist (every file probe is "<folder>/f")
 PREFIXES = ("", "a", "e", "a/b")
 STORES = ("S", "T")
+CI = False                                                    # the disk is case-insensitive: ``h`` and ``H`` are one folder (the oracle's truth; see ``search_ci``)
 FRESH = ("m1", "m2", "m3", "m4", "m5", "m6", "m7")           # prefixes no folder of the world is called: what a hint proposes
 PROBES = tuple(f"{f}/f" for f in F)
 
@@ -59,6 +62,7 @@ class Cfg:
     boundary: bool = True         # a folder holds "h/a/b" but not "h/ab" when it is "h/a" (False: plain startswith)
     precise: bool = True          # config map refuses a shadowed place only if the claimant would really get the paths there (False: any place that exists)
     stop_child: bool = True       # a folder put stops at any child binding whose names leave the folder (False: only another store's)
+    fold: bool = False            # the tool compares folders without case (a case-insensitive volume: the world ``CI`` below says whether the disk does)
 
 
 @dataclass(frozen=True)
@@ -78,7 +82,17 @@ def parent(p: str) -> str:
     return p.rsplit("/", 1)[0] if "/" in p else ""
 
 
+def _k(x: str, cfg: Cfg) -> str:
+    return x.lower() if cfg.fold else x
+
+
+def _eq(a: str, b: str) -> bool:
+    """Are two spellings one place on the disk?  (The oracle: independent of ``Cfg``.)"""
+    return a.lower() == b.lower() if CI else a == b
+
+
 def under(path: str, folder: str, cfg: Cfg) -> bool:
+    path, folder = _k(path, cfg), _k(folder, cfg)
     return path == folder or (path.startswith(folder + "/") if cfg.boundary else path.startswith(folder))
 
 
@@ -136,7 +150,7 @@ def claim_place(x: B, y: B):
 def add(bs, new: B, dirs, cfg: Cfg, files=frozenset()):
     """``config map``: the new list of bindings, or a Refusal.  ``files``: existing paths that are not folders (a file named like the place counts)."""
     for b in bs:
-        if cfg.one_folder and b.folder == new.folder:
+        if cfg.one_folder and _k(b.folder, cfg) == _k(new.folder, cfg):
             return Refusal("folder-twice", (b,))
         if b.store != new.store:
             continue
@@ -145,7 +159,7 @@ def add(bs, new: B, dirs, cfg: Cfg, files=frozenset()):
         if cfg.map_check:
             for x, y in ((b, new), (new, b)):
                 place = claim_place(x, y)
-                if place and place != y.folder and (place in dirs or place in files):
+                if place and _k(place, cfg) != _k(y.folder, cfg) and (_k(place, cfg) in {_k(d, cfg) for d in dirs | set(files)}):
                     if cfg.precise and deepest(bs + (new,), place, cfg) != x:
                         continue                     # a deeper binding holds the place: nothing there would get the claimant's names
                     return Refusal("shadow", (x, y, place))
@@ -168,7 +182,7 @@ def put_file(bs, q, cfg):
         return Refusal("tie")
     n = name(b, q)
     got = local(bs, b.store, n, cfg)
-    if cfg.put_check and (got is None or got[1] != q):
+    if cfg.put_check and (got is None or not _eq(got[1], q)):
         # every other binding of the store whose prefix starts the name and is longer than this one's: they all claim it
         claim = tuple(c for c in bs if c.store == b.store and c != b and len(c.prefix) > len(b.prefix)
                       and (n == c.prefix or n.startswith(c.prefix + "/")))
@@ -249,17 +263,24 @@ def check(bs, dirs_at_map, cfg: Cfg):
             bad.append(("V0", q))
         elif b is not None:
             got = local(bs, b.store, name(b, q), cfg)
-            if got is None or got[1] != q:
+            if got is None or not _eq(got[1], q):
                 bad.append(("V4", q, "shadowed by", got[0] if got else None))
+    if CI:
+        for i, x in enumerate(bs):                              # V10: two bindings of one disk folder (the tool called them two folders)
+            for y in bs[i + 1:]:
+                if _eq(x.folder, y.folder):
+                    bad.append(("V10", x, y))
     for q in PROBES:                                            # V1
         r = put_file(bs, q, cfg)
         if isinstance(r, Refusal):
             if r.reason == "tie":
                 bad.append(("V0", q))
+            elif r.reason == "outside" and CI and true_store(bs, q) is not None:
+                bad.append(("V9", q, "refused as outside, but a binding holds it"))      # a spelling of a bound folder is not "outside"
             continue
         store, n, _ = r
         got = local(bs, store, n, cfg)
-        if got is None or got[1] != q:
+        if got is None or not _eq(got[1], q):
             bad.append(("V1", q, store, n, got))
         if store != true_store(bs, q):
             bad.append(("V2", q, store, "should be", true_store(bs, q)))
@@ -272,7 +293,7 @@ def check(bs, dirs_at_map, cfg: Cfg):
         top = deepest(bs, f, cfg)
         for q, (s, n, b) in r:
             got = local(bs, s, n, cfg)
-            if got is None or got[1] != q:
+            if got is None or not _eq(got[1], q):
                 bad.append(("V3", f, q, s, n, got))
             if top not in (None, "tie") and not _stays_under(top, f, b, q):
                 bad.append(("V3b", f, q, n))
@@ -449,7 +470,8 @@ def same_folder(ids, a, b):
 
 def true_store(bs, q):
     """The store of the binding with the longest folder that really holds ``q`` (the oracle; independent of Cfg)."""
-    held = [b for b in bs if q == b.folder or q.startswith(b.folder + "/")]
+    lo = (lambda x: x.lower()) if CI else (lambda x: x)
+    held = [b for b in bs if lo(q) == lo(b.folder) or lo(q).startswith(lo(b.folder) + "/")]
     return max(held, key=lambda b: len(b.folder)).store if held else None
 
 
@@ -500,6 +522,20 @@ def search(depth, cfg: Cfg, hints=True):
     return found, accepted, refused
 
 
+def search_ci(depth, cfg: Cfg):
+    """The same search in a **case-insensitive** world (round 15, Gemini and GLM: Windows and macOS): the folders ``h`` and ``H``, ``h/a`` and ``H/A`` are one
+    folder each; prefixes are store names and stay case-sensitive (``a`` and ``A``).  Violations by kind, accepted, refused.  ``Cfg(fold=True)`` is the rule: a
+    folder is compared without case, a bound folder is bound once however it is spelled, a path in another spelling is held by it."""
+    global F, PROBES, PREFIXES, CI
+    saved = (F, PROBES, PREFIXES, CI)
+    F, PREFIXES, CI = ("h", "H", "h/a", "H/A", "e"), ("", "a", "A"), True
+    PROBES = tuple(f"{f}/f" for f in F)
+    try:
+        return search(depth, cfg, hints=False)
+    finally:
+        F, PROBES, PREFIXES, CI = saved
+
+
 # Not an ablation: "a prefix belongs to one folder per store" is a special case of the shadow check (the same prefix gives each folder the
 # other's place), so taking it away changes the message ("prefix taken": the clearer one) and no result.  Cfg.one_prefix keeps the message.
 
@@ -519,9 +555,14 @@ ABLATIONS = {
 
 def main(argv) -> int:
     depth = int(argv[1]) if len(argv) > 1 else 3
+    res, acc, ref = search_ci(min(depth, 3), Cfg(fold=True))
+    print(f"== a case-insensitive disk, folding on: {acc} accepted, {ref} refused, violations: {sorted(res) or 'none'}")
+    off, _, _ = search_ci(2, Cfg(fold=False))
+    print(f"== a case-insensitive disk, the tool compares as typed: {'RED ' + ', '.join(sorted(off)) if off else 'GREEN (the model cannot see this rule)'}")
+    bad = (1 if res else 0) | (0 if off else 1)
     res, acc, ref = search(depth, Cfg())
     print(f"== all rules on, depth {depth}: {acc} accepted configurations, {ref} refused maps, violations: {sorted(res) or 'none'}")
-    bad = 1 if res else 0
+    bad |= 1 if res else 0
     for k, (bs, v) in res.items():
         print(f"   {k}: {v}   with {bs}")
     for n, cfg in ABLATIONS.items():

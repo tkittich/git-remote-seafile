@@ -260,5 +260,35 @@ class RoundFifteen(unittest.TestCase):
         self.assertFalse(bm.same_folder(ids, "/home/me/photos", "/nowhere"))
 
 
+class RoundSixteen(unittest.TestCase):
+    """Case-insensitive volumes and WSL beside Windows, in the model (the 'not folded in' list of round 15)."""
+
+    def test_a_case_insensitive_disk_is_safe_with_folding_and_red_without(self):
+        on, accepted, _ = bm.search_ci(3, bm.Cfg(fold=True))
+        self.assertEqual(on, {})
+        self.assertGreater(accepted, 1000)
+        off, _, _ = bm.search_ci(2, bm.Cfg(fold=False))
+        # one disk folder bound twice under two spellings (V10), a spelling a binding holds refused as outside (V9), and the wrong store (V2)
+        self.assertTrue({"V10", "V9"} <= set(off), sorted(off))
+
+    def test_the_world_is_restored_after_the_case_search(self):
+        before = (bm.F, bm.PREFIXES, bm.PROBES, bm.CI)
+        bm.search_ci(1, bm.Cfg(fold=True))
+        self.assertEqual((bm.F, bm.PREFIXES, bm.PROBES, bm.CI), before)
+
+    def test_the_same_disk_under_another_root_has_the_same_names(self):
+        # WSL sees C:\data as /mnt/c/data: every folder gets a longer common parent and a name must not change (names come from relative places)
+        def shift(b):
+            return B("mnt/c/" + b.folder, b.prefix, b.store)
+        for bs in (( B("h", "", "S"), B("h/a", "x", "S")), (B("h", "k", "S"), B("h/a/b", "", "T")), (B("e", "e", "S"),)):
+            moved = tuple(shift(b) for b in bs)
+            for f in bm.F:
+                q = f + "/f"
+                a, c = bm.put_file(bs, q, CFG), bm.put_file(moved, "mnt/c/" + q, CFG)
+                self.assertEqual(type(a).__name__, type(c).__name__, (bs, q))
+                if not isinstance(a, bm.Refusal):
+                    self.assertEqual(a[:2], c[:2], (bs, q))
+
+
 if __name__ == "__main__":
     unittest.main()
