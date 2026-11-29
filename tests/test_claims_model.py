@@ -1,9 +1,9 @@
-"""Two machines claiming ``seq`` at once, and "already there" with a put in flight (tools/claims_model.py; BLOB_FOR_A_PERSON.md draft 9, section 5).
+"""Two machines claiming ``seq`` at once, and "already there" with a put in flight (tools/claims_model.py; BLOB_FOR_A_PERSON.md draft 11, section 5).
 
 What these tests pin (round 13: Opus E3 and E6, Gemini E4; the one-machine view model could not express either):
 
 * draft 8's rule (no re-claim) breaks ``--at ID``: two long puts whose claims overlap change what an id means after the fact;
-* the re-claim of draft 9 (the witness shows the put every file at or above its own ``seq``, and it claims again) holds only as one atomic step; in its real steps it does not (round 14);
+* the re-claim of draft 11 (the witness shows the put every file at or above its own ``seq``, and it claims again) holds only as one atomic step; in its real steps it does not (round 14);
 * **decision D7, taken 2026-11-29: parent links like git** hold, with no re-claim and no loop;
 * "already there" without a guard shows the wrong content when a put is in flight; the guard (no pending file listed) fixes it.
 """

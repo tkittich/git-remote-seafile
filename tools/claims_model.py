@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two machines claim ``seq`` at once; and "already there" while a put is in flight (BLOB_FOR_A_PERSON.md draft 9, section 5 rules 1, 6 and 7).
+"""Two machines claim ``seq`` at once; and "already there" while a put is in flight (BLOB_FOR_A_PERSON.md draft 11, section 5 rules 1, 6 and 7).
 
 Stdlib only.  The two models of Opus's round 13 review (``atid_two_machines`` and ``already_there``), merged, with the rules made switchable
 and the alternative of decision D7 added.  tools/view_model.py runs one machine, where a put's listing for ``seq`` and its pending-file write
@@ -12,7 +12,7 @@ and every order of the ids (hashes) is tried.  Check ``atid``: for every layer o
 end (section 5 rule 7: "the layer and its ``front`` are fixed forever").  Check ``saw``: a put whose claim listing showed another file is
 newer than it (rule 1).
   draft8    ``--at o`` = the layers s with (s.seq, id) <= (o.seq, id) that are not in o.front   (no re-claim: draft 8; **violates ``atid``**)
-  reclaim   draft 9: after ``W`` the witness listing shows the put every file at or above its own ``seq`` that it did not see; if there is
+  reclaim   draft 11: after ``W`` the witness listing shows the put every file at or above its own ``seq`` that it did not see; if there is
             one it re-hashes and claims again (the re-pend rule of rule 1, applied to the first claim); ``--at`` as in draft8
   reclaim-split   the same re-claim in its real steps (round 14, Opus and Gemini): the witness sees an overlap (``V``), the put lists again
             (``RL``), writes a new pending file (``RW``) and witnesses again; at most RECLAIM_BOUND times.  **Violates ``atid``** (one round is not
@@ -24,7 +24,7 @@ newer than it (rule 1).
 (claims, writes its pending file) and ``land``.  The oracle is what the person put last.
   write     no rule 6: a put always writes a layer
   rule6     draft 8: a put whose content the view already shows writes nothing  (**wrong view**: a put in flight lands later)
-  guarded   draft 9: only while no pending file is listed
+  guarded   draft 11: only while no pending file is listed
 
     python tools/claims_model.py [DEPTH]
 """

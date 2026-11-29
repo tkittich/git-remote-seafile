@@ -1,8 +1,8 @@
-"""The overlay view, checked over every command sequence (tools/view_model.py; BLOB_FOR_A_PERSON.md draft 9, sections 2, 5, 7).
+"""The overlay view, checked over every command sequence (tools/view_model.py; BLOB_FOR_A_PERSON.md draft 11, sections 2, 5, 7).
 
 What these tests pin:
 
-* with every rule of draft 9 on, the view equals the replay of what the person did, at every listed second, never has a path under a
+* with every rule of draft 11 on, the view equals the replay of what the person did, at every listed second, never has a path under a
   file, and ``--at ID`` does not change when a long put lands late, for every sequence of up to 4 commands and every order of the ids;
 * each rule that matters has an *ablation* that goes red: a rule with no ablation that loses is a rule nothing checks.  The ablation
   that needs five commands (two of them: a put whose pending file expired keeps its old ``seq``, or takes a new one without re-hashing)

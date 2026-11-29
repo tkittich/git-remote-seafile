@@ -189,5 +189,76 @@ class RoundFourteen(unittest.TestCase):
             bs = r
 
 
+class RoundFifteen(unittest.TestCase):
+    """Round 15: Gemini E2 to E8, GLM E5 and E7."""
+
+    HOME = B("C/me", "", "home")
+
+    def test_put_of_a_folder_above_a_same_store_child_that_renames_stops(self):
+        # `put ~` with ~/a/b bound as e: nf (the home folder's own name) is empty, which let the child's names through (round 15, Gemini E2)
+        bs = (B("h", "", "S"), B("h/a/b", "e", "S"))
+        universe = ("h/f", "h/a/f", "h/a/b/f")
+        r = bm.put_folder(bs, "h", {"h", "h/a", "h/a/b"}, CFG, universe=universe)
+        self.assertEqual((r.reason, r.culprit), ("shadowed", ("h/a/b",)))
+        ok = bm.put_folder(bs, "h", {"h", "h/a", "h/a/b"}, CFG, exclude=("h/a/b",), universe=universe)
+        self.assertEqual([q for q, _ in ok], ["h/f", "h/a/f"])
+
+    def test_an_empty_shadowed_folder_is_refused_not_written_as_a_complete_empty_layer(self):
+        bs = (B("h", "", "S"), B("e", "e", "S"))
+        r = bm.put_folder(bs, "h/e", {"h", "h/e", "e"}, CFG, universe=())
+        self.assertIsInstance(r, Refusal)
+        self.assertEqual(r.culprit, (B("e", "e", "S"),))                      # the claimant to move, not a folder to exclude
+
+    def test_a_folder_put_hint_is_never_to_exclude_the_folder_itself(self):
+        bs = (B("h", "", "S"), B("e", "e", "S"))
+        r = bm.put_folder(bs, "h/e", {"h", "h/e", "e"}, CFG, universe=("h/e/f",))
+        self.assertNotIn("h/e", r.culprit)
+
+    def test_a_symlink_chain_is_followed_and_a_cycle_is_refused(self):
+        bs = (self.HOME,)
+        dirs = {"C/me", "E"}
+        self.assertEqual(bm.symlink_hint(bs, "C/me/l1", {"C/me/l1": "C/me/l2", "C/me/l2": "C/me/real.txt"}, dirs, CFG), [("put", "C/me/real.txt")])
+        self.assertIsNone(bm.symlink_hint(bs, "C/me/l1", {"C/me/l1": "C/me/l2", "C/me/l2": "C/me/l1"}, dirs, CFG))
+
+    def test_a_symlink_to_a_shadowed_target_gets_a_name_hint_and_two_stores_are_never_picked_for_you(self):
+        bs = (self.HOME, B("E", "e", "home"))
+        self.assertEqual(bm.symlink_hint(bs, "C/me/l", {"C/me/l": "C/me/e/x"}, {"C/me", "C/me/e", "E"}, CFG), [("name", "C/me/e/x")])
+        two = (self.HOME, B("D", "d", "work"))
+        cmds = bm.symlink_hint(two, "C/me/l", {"C/me/l": "Z/x"}, {"C/me", "D", "Z"}, CFG)
+        self.assertEqual(cmds[0][0], "map")
+        self.assertIsNone(cmds[0][3])                                         # the store is asked for, not the first one
+
+    def test_a_target_directly_under_the_root_is_named_not_mapped(self):
+        self.assertEqual(bm.symlink_hint((self.HOME,), "C/me/l", {"C/me/l": "x.bin"}, {"C/me"}, CFG), [("name", "x.bin")])
+
+    def test_a_missing_drive_is_not_offered_a_move_that_would_not_be_accepted(self):
+        bs = (self.HOME, B("E", "e", "home"), B("F", "", "work"))
+        r = bm.rebind(bs, "F", "e", "home", {"C/me"}, CFG, missing=("E",))
+        self.assertIsInstance(r, Refusal)                                      # F is already bound (to work): a tie
+        ok = bm.rebind((self.HOME, B("E", "e", "home")), "F2", "e", "home", {"C/me"}, CFG, missing=("E",))
+        self.assertEqual(ok, ("move", B("E", "e", "home")))
+
+    def test_unmap_prints_the_count_and_the_folder_it_exposes(self):
+        # Example 15: ~ in S, ~/e in T, E:\ as e in S; unmapping ~/e exposes ~/e to S, where E:\ claims `e`
+        bs = (B("h", "", "S"), B("h/e", "", "T"), B("e", "e", "S"))
+        r = bm.unmap(bs, "h/e", {"h", "h/e", "e"}, CFG, stored=("e/model.bin",))
+        nb, moved, exposed = r
+        self.assertTrue(exposed)
+        self.assertEqual(moved, 1)                                            # the name stored in T under ~/e now has nowhere to restore to
+        nb2, moved2, _ = bm.unmap((B("h", "", "S"), B("e", "e", "S")), "e", {"h", "e"}, CFG, stored=("e/model.bin", "e/a.bin"))
+        self.assertEqual(moved2, 2)                                           # both stored names now restore under ~/e/...
+
+    def test_nfc_and_case_collisions_stop_a_put(self):
+        self.assertEqual(bm.name_collisions(["café.txt", "café.txt", "other"]), [["café.txt", "café.txt"]])
+        self.assertEqual(bm.name_collisions(["A.txt", "a.txt"]), [])
+        self.assertEqual(bm.name_collisions(["A.txt", "a.txt"], fold=True), [["A.txt", "a.txt"]])
+
+    def test_a_bind_mount_is_one_folder_by_device_and_inode(self):
+        ids = {"/home/me/photos": (7, 42), "/data/photos": (7, 42), "/data/other": (7, 43)}
+        self.assertTrue(bm.same_folder(ids, "/home/me/photos", "/data/photos"))
+        self.assertFalse(bm.same_folder(ids, "/home/me/photos", "/data/other"))
+        self.assertFalse(bm.same_folder(ids, "/home/me/photos", "/nowhere"))
+
+
 if __name__ == "__main__":
     unittest.main()

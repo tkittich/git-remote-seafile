@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""An exhaustive small model of the overlay view of the blob redesign (BLOB_FOR_A_PERSON.md draft 9, sections 2, 5 and 7).
+"""An exhaustive small model of the overlay view of the blob redesign (BLOB_FOR_A_PERSON.md draft 11, sections 2, 5 and 7).
 
 Stdlib only.  Grown from the round 11 and 12 review models (Opus), with the rules made switchable so that each rule has an
 *ablation*: a rule with no ablation that goes red is a rule nothing checks (the pattern of tools/protocol_model.py).
@@ -16,7 +16,7 @@ One machine runs every sequence of up to DEPTH commands:
 Every id order is tried (ids are hashes).  ``seq`` is claimed when the pending file is written and kept by the layer; the order is
 (seq, id); a delete record hides the path in layers older than itself.
 
-Rules (``Cfg``); the defaults are draft 9:
+Rules (``Cfg``); the defaults are draft 11:
   counter  "all"     seq counts layers, delete records and pending files;  "layers": layers and pending only (draft 6)
   hide     "seq"     a delete hides the path in layers older than itself (a later put shows again);  "all": in every layer
                      (draft 6's literal "from every layer");  "off": a delete hides nothing
@@ -34,6 +34,9 @@ Checks: ``now`` (the view equals the replay of what the person did, in hashing o
 ``tree`` (no path under a file), ``atid`` (without deletes, ``--at ID`` read when ID landed equals ``--at ID`` read at the end),
 ``atsep`` (two ``--at DATE`` readings with no layer landing between them agree: delete records apply to every reading, ``dall``).
 Two machines (overlapping claims; ``--at ID`` stable) and "already there" with a put in flight are in tools/claims_model.py.
+**``front`` and the parents of draft 11 are the same on one machine** (a layer pending at a claim is in ``front``, a landed one is a parent), so this
+model's ``atid`` is right for one machine; ``--at ID`` with two machines, deletes and undos is tools/parents_model.py.  The undo record is not here:
+``undo`` removes the record (equivalent for one machine; a cancelled record applies to no reading).
 ``hidden`` is information, not a violation: a put that landed already hidden by a delete made during it (the put says so).
 
     python tools/view_model.py [DEPTH]          # default 4: about 15 seconds per configuration; depth 5 (the two repend ablations) without ``t`` and ``T``
@@ -282,7 +285,7 @@ ABLATIONS = {                     # name -> (the rule taken away, the check that
 def main(argv) -> int:
     depth = int(argv[1]) if len(argv) > 1 else 4
     bad = 0
-    for name, cfg in (("draft 9 (every rule)", Cfg()),) + tuple((f"without: {k}", v[0]) for k, v in ABLATIONS.items()):
+    for name, cfg in (("draft 11 (every rule)", Cfg()),) + tuple((f"without: {k}", v[0]) for k, v in ABLATIONS.items()):
         if depth < 5 and name.startswith("without: repend_"):
             print(f"== {name}: needs depth 5 (about 2 minutes); skipped at depth {depth}")
             continue
@@ -291,7 +294,7 @@ def main(argv) -> int:
         print(f"== {name}: {n} (state, id order) pairs, {len(violations)} violation kind(s), put-lands-hidden {res.get('hidden', (0,) * 5)[4]}")
         for v, (trail, rank, got, want, c) in sorted(violations.items()):
             print(f"  {v} ({c} pairs): ops {trail}\n      id ranks {rank}\n      got  {got}\n      want {want}")
-        if name.startswith("draft 9") and violations:
+        if name.startswith("draft 11") and violations:
             bad = 1
     return bad
 

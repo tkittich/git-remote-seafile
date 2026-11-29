@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-r"""An exhaustive small model of stores, bindings and names (BLOB_BINDINGS_RULES.md, the round-trip rule; draft 10 section 3).
+r"""An exhaustive small model of stores, bindings and names (BLOB_BINDINGS_RULES.md, the round-trip rule; draft 11 section 3).
 
 Stdlib only.  Grown from Gemini's round 13 bindings model, rebuilt around the one rule the maintainer chose (decision D8):
 
@@ -176,21 +176,25 @@ def put_file(bs, q, cfg):
     return (b.store, n, b)
 
 
-def put_typed(bs, q, links, cfg):
-    """``put PATH`` where PATH may be a symlink: refused, with the target as the hint (no ``--follow`` flag: one more option, and
-    ``put link`` then deleting the link would leave ``get link`` with nothing to find)."""
-    if q in links:
+def put_typed(bs, q, links, cfg, follow=False):
+    """``put PATH`` where PATH may be a symlink: refused, with the target as the hint; with ``--follow`` (decision D11) a followed link is **named from the
+    link's own path** and goes through the round-trip check like any file (round 15, GLM E6); the link itself is never stored."""
+    if q in links and not follow:
         return Refusal("symlink", (links[q],))
     return put_file(bs, q, cfg)
 
 
 def put_folder(bs, f, dirs, cfg, exclude=(), universe=PROBES):
-    """``put FOLDER``: every file under it, or a Refusal that names the folders in the way."""
+    """``put FOLDER``: every file under it, or a Refusal that names the folders in the way.  **The folder itself goes through the round-trip check first**:
+    an empty folder whose name another binding claims would write a complete empty layer that hides everything stored under that name (round 15, Gemini E3)."""
     top = deepest(bs, f, cfg)
     if top is None:
         return Refusal("outside")
     if top == "tie":
         return Refusal("tie")
+    own = put_file(bs, f, cfg)                                  # the folder as a path: its name must lead back to it
+    if isinstance(own, Refusal) and own.reason == "shadowed":
+        return Refusal("shadowed", own.culprit)                  # bindings (a claimant to move), not folders to exclude
     files = [q for q in universe if under(q, f, cfg) and parent(q) in dirs and not any(under(q, x, cfg) for x in exclude)]
     in_the_way, out = [], []
     for q in files:
@@ -217,10 +221,9 @@ def put_folder(bs, f, dirs, cfg, exclude=(), universe=PROBES):
 
 
 def _stays_under(top, f, b, q):
-    """Does the name binding ``b`` gives to ``q`` stay under the name of the folder ``f`` that was put (named by its own binding ``top``)?"""
-    nf = name(top, f)
-    n = name(b, q)
-    return nf == "" or n == nf or n.startswith(nf + "/")
+    """Does a same-store child binding ``b`` leave ``q`` the name it would have had under the folder's own binding ``top``?  (Round 15, Gemini E2: comparing
+    with the folder's name instead let ``put ~`` cross into a child that renames, because the home folder's own name is empty.)"""
+    return name(b, q) == name(top, q)
 
 
 def needed_dirs(bs):
@@ -276,41 +279,83 @@ def check(bs, dirs_at_map, cfg: Cfg):
     return bad
 
 
+def _independent_count(before, after, claimant):
+    """How many names stored under ``claimant`` restore to another place after the hint: counted over every path of the world held by it."""
+    return sum(1 for q in PROBES if under(q, claimant.folder, Cfg()) and deepest(before, q, Cfg()) == claimant
+               and local(before, claimant.store, name(claimant, q), Cfg()) != local(after, claimant.store, name(claimant, q), Cfg()))
+
+
 def hints_work(bs, dirs_at_map, cfg: Cfg):
-    """V7: follow each refusal's hint and see that it is accepted and the put goes through."""
+    """V7: follow each refusal's hint and see that it is accepted and the put goes through; V7b: a hint that moves a binding states how many stored names
+    change place, and that number is the true one."""
     bad = []
     everything = set(F)
+    stores = {b.store for b in bs}
+
+    def follow_claimants(claimants):
+        nb = bs
+        for c in claimants:                                      # one `config map` per claimant, one after the other, each to a prefix that works then
+            rest = tuple(x for x in nb if x != c)
+            p = fresh_prefix(rest, B(c.folder, "", c.store), everything, cfg)
+            nb = add(rest, B(c.folder, p, c.store), everything, cfg) if p is not None else None
+            if nb is None or isinstance(nb, Refusal):
+                return None
+        return nb
+
     for q in PROBES:
         r = put_file(bs, q, cfg)
         if not isinstance(r, Refusal):
             continue
         if r.reason == "outside":
+            if len(stores) > 1:
+                continue                                         # several stores: the tool stops and lists them, it never picks "the first"
             store = bs[0].store if bs else STORES[0]
             folder = parent(q)
+            if folder in ("", "h") and not any(under(folder, b.folder, cfg) for b in bs) and folder == "":
+                continue                                         # above every user folder: `--name` only (config map refuses it)
             p = fresh_prefix(bs, B(folder, "", store), everything, cfg)
             nb = add(bs, B(folder, p, store), everything, cfg) if p is not None else None
             if nb is None or isinstance(nb, Refusal) or isinstance(put_file(nb, q, cfg), Refusal):
                 bad.append(("V7 outside", q, bs))
         elif r.reason == "shadowed":
-            nb = tuple(x for x in bs if x not in r.culprit)       # the hint: one `config map` per claimant, each to a fresh prefix
-            for c in r.culprit:
-                p = fresh_prefix(nb, B(c.folder, "", c.store), everything, cfg)
-                nb = add(nb, B(c.folder, p, c.store), everything, cfg) if p is not None else None
-                if nb is None or isinstance(nb, Refusal):
-                    break
-            if nb is None or isinstance(nb, Refusal) or isinstance(put_file(nb, q, cfg), Refusal):
+            nb = follow_claimants(r.culprit)
+            if nb is None or isinstance(put_file(nb, q, cfg), Refusal):
                 bad.append(("V7 shadowed", q, r.culprit, bs))
-            else:                                                  # V7b: the message must say what the move does to names already stored
+            else:
                 for c in r.culprit:
-                    stored = [name(c, p) for p in PROBES if under(p, c.folder, cfg)]
-                    if moved_names(bs, nb, c.store, stored, cfg) and not stored:
-                        bad.append(("V7b", q, c))
+                    stated = moved_names(bs, nb, c.store, [name(c, p) for p in PROBES if under(p, c.folder, cfg) and deepest(bs, p, cfg) == c], cfg)
+                    if stated != _independent_count(bs, nb, c):
+                        bad.append(("V7b", q, c, stated))
     for f in F:
         r = put_folder(bs, f, everything, cfg)
-        if isinstance(r, Refusal) and r.reason in ("crosses", "shadowed"):
-            again = put_folder(bs, f, everything, cfg, exclude=r.culprit)
-            if isinstance(again, Refusal):
-                bad.append(("V7 folder", f, r.culprit))
+        if not (isinstance(r, Refusal) and r.reason in ("crosses", "shadowed")):
+            continue
+        cur, excl = bs, ()                                       # follow the hints one after the other: each refusal has one, and the chain ends
+        for _ in range(4):
+            r = put_folder(cur, f, everything, cfg, exclude=excl)
+            if not isinstance(r, Refusal):
+                break
+            if r.culprit and isinstance(r.culprit[0], B):        # the folder itself is shadowed: move the claimants (never `--exclude` the folder put)
+                nb = cur
+                for c in r.culprit:
+                    rest = tuple(x for x in nb if x != c)
+                    p = fresh_prefix(rest, B(c.folder, "", c.store), everything, cfg)
+                    nb = add(rest, B(c.folder, p, c.store), everything, cfg) if p is not None else None
+                    if nb is None or isinstance(nb, Refusal):
+                        break
+                if nb is None or isinstance(nb, Refusal):
+                    break
+                cur = nb
+            elif f in r.culprit:
+                bad.append(("V7 folder-self-exclude", f, r.culprit))
+                break
+            else:
+                excl = tuple(excl) + tuple(r.culprit)
+        else:
+            bad.append(("V7 folder", f, r.culprit))
+            continue
+        if isinstance(r, Refusal):
+            bad.append(("V7 folder", f, r.culprit))
     return bad
 
 
@@ -333,34 +378,73 @@ def move(bs, folder, prefix, dirs, cfg, stored=()):
 
 
 def rebind(bs, folder, prefix, store, dirs, cfg, missing=()):
-    """``config map F:\\ e`` while the old drive holding prefix ``e`` is missing from the disk: offer the move instead of ``prefix-taken``
-    (round 14, Gemini S14 and GLM).  Returns ("move", old binding) or the plain ``add`` result."""
+    """``config map F:\\ e`` while the old drive holding prefix ``e`` is missing from the disk: offer the move instead of ``prefix-taken``, **only if the
+    move itself would be accepted** (round 15, Gemini E4: offering it unchecked created a tie or a shadow).  Returns ("move", old binding) or a Refusal
+    or the plain ``add`` result."""
     holder = next((b for b in bs if b.store == store and b.prefix == prefix and b.folder in missing), None)
     if holder is not None:
-        return ("move", holder)
+        rest = tuple(b for b in bs if b != holder)
+        nb = add(rest, B(folder, prefix, store), dirs, cfg)
+        return nb if isinstance(nb, Refusal) else ("move", holder)
     return add(bs, B(folder, prefix, store), dirs, cfg)
 
 
 def symlink_hint(bs, link, links, dirs, cfg):
-    """The commands a typed symlink's hint ends in: put its target; if the target is outside every binding or shadowed, the hint of that refusal in
-    turn (round 14, Gemini E8: a hint that loops into another refusal is not a hint).  Returns the list of commands, ending in a put that works."""
-    cmds, bs = [], tuple(bs)
-    target = links[link]
-    for _ in range(4):
-        r = put_file(bs, target, cfg)
-        if not isinstance(r, Refusal):
-            return cmds + [("put", target)]
-        if r.reason == "outside":
-            store = bs[0].store if bs else STORES[0]
-            p = fresh_prefix(bs, B(parent(target), "", store), dirs, cfg)
-            nb = add(bs, B(parent(target), p, store), dirs, cfg) if p else None
-            if not nb or isinstance(nb, Refusal):
-                return None
-            cmds.append(("map", parent(target), p, store))
-            bs = nb
-        else:
+    """The commands a typed symlink's hint ends in.  The chain is resolved with a visited set (a cycle is refused: ``None``); the target is put; if it is
+    outside every binding the hint of that refusal in turn (a ``config map``, never above every user folder: then ``--name``); if it is shadowed, the
+    claimants are named (``--name`` or rename).  With several stores the tool asks which: the list carries ``None`` for the store, never ``bs[0]``."""
+    target, seen = link, set()
+    while target in links:
+        if target in seen:
             return None
+        seen.add(target)
+        target = links[target]
+    cmds, bs = [], tuple(bs)
+    r = put_file(bs, target, cfg)
+    if not isinstance(r, Refusal):
+        return [("put", target)]
+    if r.reason == "outside":
+        folder = parent(target)
+        if folder == "":
+            return [("name", target)]
+        stores = {b.store for b in bs}
+        store = next(iter(stores)) if len(stores) == 1 else None
+        p = fresh_prefix(bs, B(folder, "", store or STORES[0]), dirs, cfg)
+        nb = add(bs, B(folder, p, store or STORES[0]), dirs, cfg) if p else None
+        if not nb or isinstance(nb, Refusal):
+            return [("name", target)]
+        return [("map", folder, p, store), ("put", target)]
+    if r.reason == "shadowed":
+        return [("name", target)]
     return None
+
+
+def unmap(bs, folder, dirs, cfg, stored=()):
+    """``config unmap FOLDER``: (the new bindings, how many of ``stored`` names restore somewhere else, the paths that become shadowed) or a Refusal.
+    The message prints both and asks once (round 15, Gemini E5: unmapping a binding silently redirected stored names and could expose a shadowed folder)."""
+    old = next((b for b in bs if b.folder == folder), None)
+    if old is None:
+        return Refusal("no-such-binding")
+    nb = tuple(b for b in bs if b != old)
+    exposed = [v for v in check(nb, dirs, cfg) if v[0] == "V4"] if nb else []
+    return nb, moved_names(bs, nb, old.store, stored, cfg), exposed
+
+
+def name_collisions(names, fold=False):
+    """Groups of local names that have one stored name: NFC-equal (``cafe\u0301`` and ``caf\u00e9``), and with ``fold`` (a case-insensitive volume) case-equal
+    too.  A put stops before the first upload when a group has two members (round 15, GLM E5)."""
+    import unicodedata
+    groups = {}
+    for n in names:
+        key = unicodedata.normalize("NFC", n)
+        groups.setdefault(key.casefold() if fold else key, []).append(n)
+    return [g for g in groups.values() if len(g) > 1]
+
+
+def same_folder(ids, a, b):
+    """Two paths are one folder when their (device, inode) are equal: ``realpath`` does not see a Linux bind mount (round 15, Gemini E8).
+    ``ids`` maps a path to its (st_dev, st_ino)."""
+    return ids.get(a) is not None and ids.get(a) == ids.get(b)
 
 
 def true_store(bs, q):
