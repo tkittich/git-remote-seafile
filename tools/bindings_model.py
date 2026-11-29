@@ -63,6 +63,7 @@ class Cfg:
     precise: bool = True          # config map refuses a shadowed place only if the claimant would really get the paths there (False: any place that exists)
     stop_child: bool = True       # a folder put stops at any child binding whose names leave the folder (False: only another store's)
     fold: bool = False            # the tool compares folders without case (a case-insensitive volume: the world ``CI`` below says whether the disk does)
+    respell: bool = False         # the stored name uses the folder's own spelling, not the typed one (V11; only meaningful on a case-insensitive disk)
 
 
 @dataclass(frozen=True)
@@ -111,8 +112,10 @@ def deepest(bs, path, cfg):
     return tied[0] if len(tied) == 1 else "tie"
 
 
-def name(b: B, path: str) -> str:
+def name(b: B, path: str, cfg: "Cfg | None" = None) -> str:
     r = rel(path, b.folder)
+    if cfg is not None and cfg.respell and CI:
+        r = r.lower()                 # the model's disk spells every folder in lower case: its own spelling
     return f"{b.prefix}/{r}" if b.prefix and r else (b.prefix or r)
 
 
@@ -180,7 +183,7 @@ def put_file(bs, q, cfg):
         return Refusal("outside")
     if b == "tie":
         return Refusal("tie")
-    n = name(b, q)
+    n = name(b, q, cfg)
     got = local(bs, b.store, n, cfg)
     if cfg.put_check and (got is None or not _eq(got[1], q)):
         # every other binding of the store whose prefix starts the name and is longer than this one's: they all claim it
@@ -270,6 +273,13 @@ def check(bs, dirs_at_map, cfg: Cfg):
             for y in bs[i + 1:]:
                 if _eq(x.folder, y.folder):
                     bad.append(("V10", x, y))
+    if CI:                                                      # V11: one disk file, one stored name (round 16, GLM E4: 512 of 3,088 configurations had two)
+        for i, q1 in enumerate(PROBES):
+            for q2 in PROBES[i + 1:]:
+                if _eq(q1, q2):
+                    r1, r2 = put_file(bs, q1, cfg), put_file(bs, q2, cfg)
+                    if not isinstance(r1, Refusal) and not isinstance(r2, Refusal) and r1[1] != r2[1]:
+                        bad.append(("V11", q1, q2, r1[1], r2[1]))
     for q in PROBES:                                            # V1
         r = put_file(bs, q, cfg)
         if isinstance(r, Refusal):
@@ -555,11 +565,13 @@ ABLATIONS = {
 
 def main(argv) -> int:
     depth = int(argv[1]) if len(argv) > 1 else 3
-    res, acc, ref = search_ci(min(depth, 3), Cfg(fold=True))
+    res, acc, ref = search_ci(min(depth, 3), Cfg(fold=True, respell=True))
     print(f"== a case-insensitive disk, folding on: {acc} accepted, {ref} refused, violations: {sorted(res) or 'none'}")
     off, _, _ = search_ci(2, Cfg(fold=False))
+    nr, _, _ = search_ci(2, Cfg(fold=True))
+    print(f"== a case-insensitive disk, folding but the typed spelling stored: {'RED ' + ', '.join(sorted(nr)) if nr else 'GREEN (the model cannot see this rule)'}")
     print(f"== a case-insensitive disk, the tool compares as typed: {'RED ' + ', '.join(sorted(off)) if off else 'GREEN (the model cannot see this rule)'}")
-    bad = (1 if res else 0) | (0 if off else 1)
+    bad = (1 if res else 0) | (0 if off else 1) | (0 if "V11" in nr else 1)
     res, acc, ref = search(depth, Cfg())
     print(f"== all rules on, depth {depth}: {acc} accepted configurations, {ref} refused maps, violations: {sorted(res) or 'none'}")
     bad |= 1 if res else 0

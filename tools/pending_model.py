@@ -58,6 +58,7 @@ Flags (a configuration is a frozenset of them):
   draft7         a renewal listed after the old pending file expired is still trusted (no lapse rule)
   putclock       P judges its deadline by its own clock, SK behind
   no-reread      the re-read left out
+  late-undo      the undo may start after the delete record's free-after (the message refuses; the protocol does not: round 16, GLM E3: it makes ``undo-pend`` an ablation)
 
     python tools/pending_model.py [TMAX [E G WAIT [FLAG,FLAG ...]]]       # PM_STATES=1 prints the state after every step of a losing trail
 """
@@ -178,7 +179,7 @@ def steps(s, scn, v):
         yield "person deletes L0 (R written)", S(rec=now)
     uclock = now - SK if ("undo-skew" in v or ("undo-pend" in v and "undo-server" not in v)) else now
     nou = frozenset(x for x in pend if x[0] != "U")
-    if rec is not None and scn != "old" and u is None and uclock < rec + WAIT:
+    if rec is not None and scn != "old" and u is None and (uclock < rec + WAIT or "late-undo" in v):
         if "undo-pend" in v:
             yield "undo writes pending naming h (read back)", S(u=("p", now), pend=pend | {("U", now, True, E)})
         else:
@@ -187,7 +188,7 @@ def steps(s, scn, v):
         if present:
             yield "undo: h present", S(u=("ok", u[1]))
         elif tombs:
-            yield "undo renames h's tombstone back", S(present=True, tombs=tombs - {max(tombs)}, u=("ok", u[1]))
+            yield "undo renames h's tombstone back", S(present=True, tombs=tombs - {min(tombs, key=lambda t: t[1])}, u=("ok", u[1]))
         else:
             yield "undo refuses: bytes gone", S(u="refused", pend=nou)
     if isinstance(u, tuple) and u[0] == "ok":
@@ -213,7 +214,7 @@ def steps(s, scn, v):
         if present:
             yield "undo rechecks h: present", S(u="L")
         elif tombs:
-            yield "undo rechecks h: renames its tombstone back", S(present=True, tombs=tombs - {max(tombs)}, u="L")
+            yield "undo rechecks h: renames its tombstone back", S(present=True, tombs=tombs - {min(tombs, key=lambda t: t[1])}, u="L")
         else:
             yield "undo rechecks h: GONE, reports", S(u="L")
     if u == "L":
@@ -348,14 +349,17 @@ _MADE = {"T": 7, "RR": 7, "A": 7}                                       # ... an
 _K = {"rhalf": 2, "R": 2, "T": 2, "RR": 2, "A": 2}                      # ... and whether it already saw something that keeps the object
 
 
-def canon(s, v):
-    """An exact reduction of the state (``search(..., reduce=True)``; ``tests/test_pending_model.py`` checks it against the unreduced search).
+def canon(s, v, collapse_blocked=False):
+    """A reduction of the state (``search(..., reduce=True)``).  It is a **stutter** reduction, not a bisimulation (round 16, Opus E4 and GLM E2): no predicate
+    differs inside a class (57 configurations, GLM), and ``tests/test_pending_model.py`` compares verdicts and shortest-trail lengths with the unreduced search; the
+    commutation of ``canon`` with every step is the deep test ``test_canon_commutes_with_the_steps``.
 
-    Four steps, each one a rename or a drop that no predicate and no later step can tell apart: (1) a tombstone a snapshot saw but that is gone is dropped from
-    the snapshot (a serial never comes back); (2) the serials left are renumbered by rank, ``tc`` is their count; (3) a tombstone's ages are cut where they stop
-    changing an answer (``made`` at ``now - G``, the age origin at the oldest instant a later run could compare with, minus ``G``); (4) **a housekeeper that
-    already saw something that keeps the object, has no live tombstone to touch and no pending file to delete is a stutter: its act changes nothing, so the
-    snapshot becomes ``None``** (Gemini's ``canon_plus``, round 14).  With the two housekeepers' snapshots put in order, at last.
+    Four steps, in this order: (1) a tombstone a snapshot saw but that is gone is dropped from the snapshot (a serial never comes back); (2) **a housekeeper that
+    already saw something that keeps the object, has no live tombstone to touch, no pending file to delete, and is not blocked on an unreadable pending file is a
+    stutter: its act changes nothing, so the snapshot becomes ``None``** (Gemini's ``canon_plus``; a blocked one is kept, it cannot start a new run); (3) the
+    serials left are renumbered by rank, ``tc`` is their count; (4) a tombstone's ages are cut where they stop changing an answer (``made`` at ``now - G``, the age
+    origin at the oldest instant a later run could compare with, minus ``G``), **computed from the snapshots that remain** (so ``canon`` is idempotent).  The two
+    housekeepers' snapshots are put in order.  Step (2)'s condition is for one object: with two objects it is "no candidate" as well (``pending_model2``).
     """
     now, present, tombs, rec, pend, ph, dl, lay, h1, h2, u, tc, sg = s
 
@@ -369,11 +373,17 @@ def canon(s, v):
             h[_MADE[h[0]]] = frozenset(x for x in h[_MADE[h[0]]] if x in tombs)
         return tuple(h)
 
-    h1, h2 = prune(h1), prune(h2)
+    blocked = unreadable(pend) and not collapse_blocked           # ``collapse_blocked``: the looser relation the simulation test compares in
+
+    def stutter(h):
+        if h is not None and h[0] in _K and h[_K[h[0]]] and not h[_SEEN[h[0]]] and not h[_EX[h[0]]] and not blocked:
+            return None
+        return h
+
+    h1, h2 = stutter(prune(h1)), stutter(prune(h2))
     live = sorted({x[1] for x in tombs} | {x[1] for h in (h1, h2) if h is not None and h[0] in _SEEN for x in h[_SEEN[h[0]]]})
     rank = {old: new for new, old in enumerate(live)}
-    rts = [h[1] for h in (h1, h2) if h is not None]
-    low = min([now] + rts)
+    low = min([now] + [h[1] for h in (h1, h2) if h is not None])
 
     def tomb(x):
         age, ser, made = x
@@ -393,11 +403,8 @@ def canon(s, v):
             h = tuple(h)
         elif h[0] == "W" and "budget" not in v:
             h = ("W", h[1], 0)
-        if h[0] in _K and h[_K[h[0]]] and not h[_SEEN[h[0]]] and not h[_EX[h[0]]]:
-            return None
         return h
 
-    # the age cut uses the run times of the snapshots, so the tombstones are rewritten with ``low`` fixed first
     tombs = frozenset(tomb(x) for x in tombs)
     h1, h2 = snap(h1), snap(h2)
     if "two-hk" in v and "nosym" not in v and repr(h1) > repr(h2):
@@ -529,6 +536,7 @@ ABLATIONS = {                         # name -> (with the rule, without it, scen
     "no_drift_allowance_against_a_clock_step": (_L | {"skew", "margin"}, _L | {"skew"}, ("old",), 4),
     "a_tombstone_aged_from_its_run_file": (_T | {"hkrun"}, _T | {"hkrun", "tb-run"}, ("old",), 3),
     "the_put_keeps_the_latest_expires_it_wrote": (_L | {"ttl2"}, _L | {"ttl2", "ttlmax"}, ("old",), 4, {"E": 3, "E2": 1, "G": 4, "WAIT": 5}),
+    "undo_writes_a_pending_file_when_it_may_start_after_free_after": (_U | {"late-undo"}, (_U - {"undo-pend"}) | {"late-undo"}, ("r1",), 3),
 }
 SAFE_ALONE = {                        # not ablations: each rule alone is enough, or the clock does not matter; each must stay SAFE (TMAX 3)
     "layers_first_alone (the re-read saves it)": F10 | {"lf"},
@@ -542,28 +550,50 @@ SCENARIOS = ("old", "new", "r1", "r2")
 _ACTORS = (("P ", "put"), ("H1 ", "housekeeper 1"), ("H2 ", "housekeeper 2"), ("undo", "undo"), ("person", "person"), ("tick", "clock"))
 
 
+BASES = {"F11A": F11A, "F11S": F11S}
+#: Each rule of the final, removed from the final itself (round 16, GLM E1 and Gemini E5: a trail of a *smaller* configuration is not a trail the code can follow, since
+#: the code has every rule).  name -> (base, flags removed, flags added, scenario, TMAX, constants, rules that mask it).  A row whose rule is masked has no loss alone:
+#: it is listed with the extra rule removed too, and the replay prints it as "not checked against the code".
+RULES = {
+    "layer_counts_even_if_listed_late": ("F11A", {"layer-valid"}, set(), "old", 5, {}, []),
+    "keep_set_keeps_a_dead_puts_deleted_layers_objects": ("F11A", {"keep-deleted"}, set(), "new", 5, {}, []),
+    "renewal_trusted_after_the_old_expiry": ("F11A", set(), {"draft7"}, "old", 5, {}, []),
+    "pending_file_trusted_after_a_lost_write": ("F11A", set(), {"noRB"}, "old", 5, {}, []),
+    "layers_first_and_no_reread": ("F11S", set(), {"lf", "no-reread"}, "old", 3, {}, []),
+    "housekeeper_with_a_clock_of_its_own": ("F11A", set(), {"hkclock"}, "old", 3, {}, []),
+    "a_tombstone_aged_from_its_run_file": ("F11A", set(), {"tb-run"}, "old", 3, {}, []),
+    "no_readback_of_the_layer": ("F11A", {"layer-rb"}, set(), "old", 3, {}, []),
+    "no_readback_of_the_undo_record": ("F11A", {"undo-rb"}, set(), "r1", 3, {}, []),
+    "undo_removes_the_record_after_a_stall": ("F11A", {"undo-record"}, set(), "new", 5, {}, []),
+    "undo_writes_a_pending_file_when_it_may_start_late": ("F11A", {"undo-pend"}, {"late-undo"}, "r1", 3, {}, []),
+    "no_drift_allowance_against_a_clock_step": ("F11A", {"margin", "rescue-now"}, set(), "old", 5, {}, ["rescue-now"]),
+    "the_put_keeps_the_latest_expires_it_wrote": ("F11A", {"rescue-now"}, {"ttl2", "ttlmax"}, "old", 4, {"E": 3, "E2": 1, "G": 4, "WAIT": 5}, ["rescue-now"]),
+}
+
+
 def trails():
     """The corpus the code's trace replay will run (the gate; ``SeafileStub.pause`` holds a request between two steps).
 
-    One entry per ablation pair and scenario: the shortest losing trail of the configuration **without** the rule, as ``[time, actor, step]`` rows (a ``tick`` is
-    a row of its own: the replayer sets the clock there), with the constants, the flags and the predicate it ends in.  ``tools/pending_trails.json`` is this
-    function's output, and a test fails when the two differ, so the corpus never drifts from the model.  The code replays each trail and must *not* lose
-    (the real client has the rule); with the rule removed by a test switch the replay must reach the same loss: a replay that cannot lose is no replay.
+    One row per rule of **the final**: the shortest losing trail of the final with that rule removed (``base`` with ``remove`` taken out and ``add`` put in), as
+    ``[time, actor, step]`` rows (a ``tick`` is a row of its own: the replayer sets the clock there).  ``masked_by`` names the rules that hide the loss when this one
+    is removed alone (the row then removes them too, and the replay prints it as *not checked against the code*).  ``mutation`` is filled in when the code exists
+    (the change that removes the rule, run through ``tools/mutate_check.py``: a rule is removed by mutation, not by a switch in shipped code: D24).
+    ``tools/pending_trails.json`` is this function's output and a test compares them (deep).
     """
     out = []
-    for name, (with_, without, scns, tmax, *rest) in ABLATIONS.items():
-        consts = dict(rest[0]) if rest else {}
-        for scn in scns:
-            _, f = run(without, scn, tmax, consts or None, reduce=True)
-            for kind in sorted(k for k in f if k != "UNFINISHED"):
-                rows, t = [], 0
-                for step in f[kind]:
-                    if step == "tick":
-                        t += 1
-                    actor = next((a for pre, a in _ACTORS if step.startswith(pre)), "?")
-                    rows.append([t, actor, step])
-                out.append({"rule": name, "scenario": scn, "tmax": tmax, "constants": consts, "without": sorted(without), "with": sorted(with_),
-                            "ends_in": kind, "steps": rows})
+    for name, (base, remove, add, scn, tmax, consts, masked) in RULES.items():
+        flags = (BASES[base] - remove) | add
+        _, f = run(flags, scn, tmax, consts or None, reduce=True)
+        lost = sorted(k for k in f if k != "UNFINISHED")
+        for kind in lost or [None]:
+            rows, t = [], 0
+            for step in (f[kind] if kind else []):
+                if step == "tick":
+                    t += 1
+                actor = next((a for pre, a in _ACTORS if step.startswith(pre)), "?")
+                rows.append([t, actor, step])
+            out.append({"rule": name, "base": base, "remove": sorted(remove), "add": sorted(add), "scenario": scn, "tmax": tmax, "constants": dict(consts),
+                        "ends_in": kind, "steps": rows, "masked_by": masked, "mutation": None})
     return out
 
 

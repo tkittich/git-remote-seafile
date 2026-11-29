@@ -173,24 +173,85 @@ class TheReductionIsExact(unittest.TestCase):
                         q.append(n)
 
 
+class CanonCommutesWithTheSteps(unittest.TestCase):
+    """Round 16 (Opus E4, GLM E2): ``canon`` is a stutter **simulation**, not a bisimulation.  On every reachable unreduced state the predicates agree, ``canon`` is
+    idempotent, and every canonical successor reached from the state after stutter steps is also reached from its canonical form (Opus's ``canon_bisim.py``).  The
+    reverse does not hold: a housekeeper that a later unreadable pending file would block is, once collapsed, an idle one that may still write a run file.  So the
+    reduced search has *more* behaviours: a SAFE verdict is sound, and a reduced loss must be replayed unreduced (the corpus test does for every row)."""
+
+    @staticmethod
+    def moves(s, c, v, scn):
+        out, todo, done = {}, [s], {s}
+        while todo:
+            x = todo.pop()
+            for lab, n in pm.steps(x, scn, v):
+                cn = pm.canon(n, v)
+                if cn == c:
+                    if n not in done:
+                        done.add(n)
+                        todo.append(n)
+                else:
+                    out.setdefault(pm.canon(cn, v, collapse_blocked=True), lab)
+        return out
+
+    def check(self, flags, scn, tmax, cap):
+        from collections import deque
+        v = frozenset(flags)
+        keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
+        saved = {k: getattr(pm, k) for k in keys}
+        pm.TMAX = tmax
+        try:
+            start = pm.init(scn)
+            seen, q, n = {start}, deque([start]), 0
+            while q and n < cap:
+                s = q.popleft()
+                n += 1
+                c = pm.canon(s, v)
+                self.assertEqual(sorted(pm.violations(s, scn)), sorted(pm.violations(c, scn)))
+                self.assertEqual(pm.canon(c, v), c, "canon is not idempotent")
+                for _, x in pm.steps(s, scn, v):
+                    if x not in seen:
+                        seen.add(x)
+                        q.append(x)
+                a, b = self.moves(s, c, v, scn), self.moves(c, c, v, scn)
+                self.assertLessEqual(set(a), set(b), f"canon does not simulate the steps at {s}")
+            return n
+        finally:
+            for k, val in saved.items():
+                setattr(pm, k, val)
+
+    def test_the_finals_are_simulated_by_canon(self):
+        for flags, scn in ((pm.F11A, "old"), (pm.F11S, "old")):
+            with self.subTest(scn=scn, split="split-read" in flags):
+                self.assertGreater(self.check(flags, scn, 3, 30000 if not DEEP else 400000), 1000)
+
+    @unittest.skipUnless(DEEP, "about 15 minutes: PENDING_MODEL_DEEP=1")
+    def test_the_undo_half_and_two_housekeepers_are_simulated_by_canon(self):
+        for flags, scn in ((pm.F11A, "r1"), (pm.F11S | {"two-hk"}, "old"), (pm.F11A | {"two-hk"}, "r1")):
+            with self.subTest(scn=scn):
+                self.check(flags, scn, 3, 150000)
+
+
 class TheTrailCorpus(unittest.TestCase):
-    """``tools/pending_trails.json``: the losing trails the code's replay (``SeafileStub.pause``) will run.  The model must still accept every row."""
+    """``tools/pending_trails.json``: one losing trail per rule **of the final** (the final with that rule removed), for the code's replay (``SeafileStub.pause``).
+    The model must still accept every row, and every rule of ``pm.RULES`` has one."""
 
     PATH = pathlib.Path(__file__).resolve().parent.parent / "tools" / "pending_trails.json"
 
-    def test_every_trail_replays_in_the_model_and_ends_in_its_predicate(self):
+    def test_every_trail_replays_in_the_final_with_its_rule_removed_and_ends_in_its_predicate(self):
         import json
         corpus = json.loads(self.PATH.read_text(encoding="utf-8"))
-        self.assertEqual({c["rule"] for c in corpus}, set(pm.ABLATIONS))
+        self.assertEqual({c["rule"] for c in corpus}, set(pm.RULES))
         for c in corpus:
             with self.subTest(c["rule"], scn=c["scenario"], ends_in=c["ends_in"]):
+                self.assertIsNotNone(c["ends_in"], "a rule of the final has no losing trail even with its maskers removed")
                 keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
                 saved = {k: getattr(pm, k) for k in keys}
                 pm.TMAX = c["tmax"]
                 for k, val in c["constants"].items():
                     setattr(pm, k, val)
                 try:
-                    flags, state = frozenset(c["without"]), pm.init(c["scenario"])
+                    flags, state = frozenset((pm.BASES[c["base"]] - set(c["remove"])) | set(c["add"])), pm.init(c["scenario"])
                     for _, _, step in c["steps"]:
                         nxt = [n for name, n in pm.steps(state, c["scenario"], flags) if name == step]
                         self.assertEqual(len(nxt), 1, f"the model has no single step {step!r} here")
@@ -200,10 +261,28 @@ class TheTrailCorpus(unittest.TestCase):
                     for k, val in saved.items():
                         setattr(pm, k, val)
 
+    def test_a_masked_rule_says_so(self):
+        import json
+        corpus = {c["rule"]: c for c in json.loads(self.PATH.read_text(encoding="utf-8"))}
+        self.assertEqual({k for k, c in corpus.items() if c["masked_by"]}, {"no_drift_allowance_against_a_clock_step", "the_put_keeps_the_latest_expires_it_wrote"})
+
     @unittest.skipUnless(DEEP, "regenerating the corpus takes minutes: PENDING_MODEL_DEEP=1")
     def test_the_file_is_what_the_model_makes(self):
         import json
         self.assertEqual(json.loads(self.PATH.read_text(encoding="utf-8")), json.loads(json.dumps(pm.trails())))
+
+
+class TheFinalWithAMarginBelowTheExpiry(unittest.TestCase):
+    """Round 16 (Opus E1): with ``MARGIN = E`` the drift allowance hid a bug; the real constants have the drift (1 hour) below the expiry (6 hours)."""
+
+    @unittest.skipUnless(DEEP, "about 2 minutes: PENDING_MODEL_DEEP=1")
+    def test_the_finals_are_safe_and_not_vacuous_with_margin_below_the_expiry(self):
+        for flags, scn in ((pm.F11A, "old"), (pm.F11A, "r1"), (pm.F11S, "old")):
+            with self.subTest(scn=scn, split="split-read" in flags):
+                st: dict = {}
+                _, found = pm.run(flags, scn, 8, consts={"E": 3, "G": 4, "WAIT": 5, "MARGIN": 1}, stats=st, reduce=True, cap=3_000_000)
+                self.assertEqual(found, {})
+                self.assertGreater(st["gone"], 0)
 
 
 class NotRules(unittest.TestCase):

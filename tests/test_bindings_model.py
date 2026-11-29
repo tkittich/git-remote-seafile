@@ -264,10 +264,12 @@ class RoundSixteen(unittest.TestCase):
     """Case-insensitive volumes and WSL beside Windows, in the model (the 'not folded in' list of round 15)."""
 
     def test_a_case_insensitive_disk_is_safe_with_folding_and_red_without(self):
-        on, accepted, _ = bm.search_ci(3, bm.Cfg(fold=True))
+        on, accepted, _ = bm.search_ci(3, bm.Cfg(fold=True, respell=True))
         self.assertEqual(on, {})
         self.assertGreater(accepted, 1000)
         off, _, _ = bm.search_ci(2, bm.Cfg(fold=False))
+        typed, _, _ = bm.search_ci(2, bm.Cfg(fold=True))
+        self.assertIn("V11", typed)                                  # one disk file stored under two names (round 16, GLM E4)
         # one disk folder bound twice under two spellings (V10), a spelling a binding holds refused as outside (V9), and the wrong store (V2)
         self.assertTrue({"V10", "V9"} <= set(off), sorted(off))
 

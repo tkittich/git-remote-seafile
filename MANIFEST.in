@@ -80,6 +80,7 @@ include tools/probe_cluster_compose.yml
 include tools/bench_format.py
 include tools/bench_put_cost.py
 include tools/bench_small_files.py
+include tools/pending_model2.py
 include tools/probe_proxy_nginx.conf
 include tools/probe_proxy_compose.yml
 include tools/check_red_before.py
