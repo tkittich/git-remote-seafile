@@ -21,8 +21,6 @@ UNDO rules   own: draft 9: cancel the uncancelled records naming p with free-aft
 
     python tools/records_model.py
 """
-import itertools
-import sys
 
 WAIT, T = 3, 7
 

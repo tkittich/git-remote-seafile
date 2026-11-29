@@ -420,7 +420,7 @@ def symlink_hint(bs, link, links, dirs, cfg):
             return None
         seen.add(target)
         target = links[target]
-    cmds, bs = [], tuple(bs)
+    bs = tuple(bs)
     r = put_file(bs, target, cfg)
     if not isinstance(r, Refusal):
         return [("put", target)]

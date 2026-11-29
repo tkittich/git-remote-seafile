@@ -459,33 +459,6 @@ def search(v, scn, cap=4_000_000, stats=None, reduce=False):
 
 
 def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000, reduce=False):
-    """consts: a dict of any of E, E2, G, WAIT, SK, HK, SKEWK."""
-    g = globals()
-    keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
-    old = {k: g[k] for k in keys}
-    if tmax is not None:
-        g["TMAX"] = tmax
-    g.update(consts or {})
-    try:
-        return search(flags, scn, cap=cap, stats=stats, reduce=reduce)
-    finally:
-        g.update(old)
-
-
-def verdict(found):
-    return ", ".join(f"{k} in {len(t)} steps" if k != "UNFINISHED" else "UNFINISHED (cap)" for k, t in sorted(found.items())) or "SAFE"
-
-
-def show(trail):
-    t = 0
-    for step in trail:
-        if step == "tick":
-            t += 1
-            continue
-        print(f"     t={t}  {step}")
-
-
-def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000, reduce=False):
     """``search`` with a TMAX and constants set for the call; ``consts``: a dict of any of E, E2, G, WAIT, SK, HK, SKEWK, BUDGET, MARGIN."""
     g = globals()
     keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")

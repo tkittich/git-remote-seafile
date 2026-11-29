@@ -101,7 +101,7 @@ class TheDraftsRules(unittest.TestCase):
 
     @unittest.skipUnless(DEEP, "set PENDING_MODEL_DEEP=1 (about a minute)")
     def test_g0_with_two_housekeepers_is_safe_once_tombstones_have_an_identity(self):
-        flags = F = (pm.F10A) | {"two-hk"}
+        flags = (pm.F10A) | {"two-hk"}
         _, found = pm.run(flags, "old", 3, consts={"G": 0})
         self.assertEqual(lost(found), set(), found)
 

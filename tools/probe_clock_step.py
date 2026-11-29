@@ -8,7 +8,7 @@ Setup (once): copy the shim into the container, ``gcc -shared -fPIC -o /tmp/shim
 Then this script uploads in four phases (offset 0, -10, 0, +5 seconds) and prints each file's listed ``mtime`` against the response's ``Date`` (nginx, not
 stepped) and the client clock.  The container name below is the throwaway's; set DOCKER to the docker CLI if it is not on PATH.
 """
-import json, os, subprocess, sys, time
+import os, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 os.environ.setdefault("OVERLAY_DIRECT", "http://127.0.0.1:8081")
 os.environ["OVERLAY_PROXY"] = ""

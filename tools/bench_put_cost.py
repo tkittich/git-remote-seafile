@@ -4,8 +4,9 @@ rate limit on file-link requests (HTTP 429 under concurrency).  Not the code: th
 import os, sys, time
 from concurrent.futures import ThreadPoolExecutor
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import probe_overlay_facts as of
-import blob_format_v1 as bf
+from git_remote_seafile.blob import format_v1 as bf
 import bench_format as bfm
 import requests
 from urllib.parse import urlparse

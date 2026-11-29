@@ -13,7 +13,6 @@ import socketserver
 import sys
 import threading
 import time
-import uuid
 
 import requests
 

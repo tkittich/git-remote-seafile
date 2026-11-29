@@ -97,6 +97,14 @@ target-version = "py310"
 [tool.ruff.lint]
 select = ["F", "E9", "B"]
 
+[tool.ruff.lint.per-file-ignores]
+# The exhaustive models, the probes and the benchmarks are research tools: a closure over a loop variable that is
+# used at once (B023), a loop counter that is not read (B007) and zip of equal lengths (B905) are how they are written.
+"tools/*_model.py" = ["B007", "B023", "B905"]
+"tools/probe_*.py" = ["B007", "B023", "B905"]
+"tools/bench_*.py" = ["B007", "B023", "B905"]
+"tests/test_*_model.py" = ["B007", "B023", "B905"]
+
 [tool.mypy]
 # Read by the `typecheck` job in .github/workflows/ci.yml.
 #
@@ -107,6 +115,8 @@ select = ["F", "E9", "B"]
 # describe.  A check that has to exclude a third of what it sees is not one
 # people trust.
 files = ["git_remote_seafile", "tools"]
+# The exhaustive models, the probes and the benchmarks are research tools (their own tests run them); they are not annotated.
+exclude = ['^tools/[a-z_]*_model\.py$', '^tools/probe_', '^tools/bench_']
 # The floor, not the interpreter -- the same reasoning as [tool.ruff] above:
 # this decides which syntax and which stdlib signatures are legal, so it has to
 # track requires-python.

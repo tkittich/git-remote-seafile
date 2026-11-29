@@ -157,7 +157,7 @@ def m5(c, repo):
     _, before = c.ls(repo, "/m1", nonce=True)
     src = {e["name"]: e["mtime"] for e in before}
     time.sleep(3)
-    r = c.post(f"/api/v2.1/repos/sync-batch-copy-item/", json={"src_repo_id": repo, "src_parent_dir": "/", "src_dirents": ["m1"],
+    r = c.post("/api/v2.1/repos/sync-batch-copy-item/", json={"src_repo_id": repo, "src_parent_dir": "/", "src_dirents": ["m1"],
                                                                  "dst_repo_id": repo, "dst_parent_dir": "/"})
     OUT["M5_copy_status"] = [r.status_code, r.text[:200]]
     _, root = c.ls(repo, "/", nonce=True)

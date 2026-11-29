@@ -77,7 +77,6 @@ include tools/probe_freshness_restore.py
 include tools/probe_retry_proxy.py
 include tools/probe_two_nodes.py
 include tools/probe_cluster_compose.yml
-include tools/blob_format_v1.py
 include tools/bench_format.py
 include tools/bench_put_cost.py
 include tools/bench_small_files.py
@@ -90,3 +89,4 @@ include tools/check_red_before.py
 include contrib/seafile-client-context-menu.patch
 
 global-exclude *.py[cod]
+include tests/data_blob_format_v1_golden.json

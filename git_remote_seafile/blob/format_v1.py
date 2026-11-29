@@ -263,7 +263,7 @@ def decode(path: str, data: bytes) -> "tuple[str, dict, str]":
         raise FormatError("seq in the name and in the record differ")
     if kind == "setting":
         m = _NAME["setting"].match(_strip_copy(path))
-        if (m.group(1), m.group(2)) != (obj["name"], obj.get("machine", "unknown")):
+        if m is None or (m.group(1), m.group(2)) != (obj["name"], obj.get("machine", "unknown")):
             raise FormatError("the setting's name or machine differs from the file's name")
     return kind, obj, real
 

@@ -3,17 +3,12 @@
 from __future__ import annotations
 
 import gzip
-import importlib.util
 import json
 import pathlib
 import random
-import sys
 import unittest
 
-_SPEC = importlib.util.spec_from_file_location("blob_format_v1", pathlib.Path(__file__).resolve().parent.parent / "tools" / "blob_format_v1.py")
-bf = importlib.util.module_from_spec(_SPEC)
-sys.modules["blob_format_v1"] = bf
-_SPEC.loader.exec_module(bf)
+from git_remote_seafile.blob import format_v1 as bf
 
 H1, H2, H3 = "a" * 64, "b" * 64, "0123456789abcdef" * 4
 
@@ -145,7 +140,7 @@ class Fuzz(unittest.TestCase):
         rnd = random.Random(7)
         for kind, o in SAMPLES.items():
             path, data, _ = bf.encode(kind, o)
-            for i in range(400):
+            for _ in range(400):
                 b = bytearray(data)
                 how = rnd.choice(("flip", "cut", "double", "drop", "junk"))
                 if how == "flip" and b:
