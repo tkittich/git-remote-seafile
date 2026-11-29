@@ -127,5 +127,67 @@ class TheWorkedExamples(unittest.TestCase):
         self.assertEqual(r.reason, "outside")
 
 
+class RoundFourteen(unittest.TestCase):
+    """Round 14: GLM E4 to E7, Gemini E4, E7, E8, S14; DeepSeek on refusals; Opus S9."""
+
+    HOME = B("C/me", "", "home")
+
+    def test_a_file_named_like_the_place_is_refused_too(self):
+        bs = (self.HOME,)
+        r = bm.add(bs, B("E", "e", "home"), {"C/me"}, CFG, files={"C/me/e"})
+        self.assertEqual(r.reason, "shadow")
+        self.assertNotIsInstance(bm.add(bs, B("E", "e", "home"), {"C/me"}, CFG), Refusal)
+
+    def test_a_place_held_by_a_deeper_binding_is_not_refused(self):
+        # ~/e is bound to another store: nothing there would get home's names, so mapping E:\ as e is fine (round 14: 25% of the refusals)
+        bs = (self.HOME, B("C/me/e", "", "work"))
+        ok = bm.add(bs, B("E", "e", "home"), {"C/me", "C/me/e"}, CFG)
+        self.assertNotIsInstance(ok, Refusal)
+        loose = bm.add(bs, B("E", "e", "home"), {"C/me", "C/me/e"}, bm.Cfg(precise=False))
+        self.assertIsInstance(loose, Refusal)
+
+    def test_a_folder_put_stops_at_a_same_store_child_binding_that_renames(self):
+        bs = (B("h", "", "S"), B("h/a/b", "e", "S"))
+        universe = ("h/a/f", "h/a/b/f")
+        r = bm.put_folder(bs, "h/a", {"h", "h/a", "h/a/b"}, CFG, universe=universe)
+        self.assertEqual((r.reason, r.culprit), ("shadowed", ("h/a/b",)))
+        ok = bm.put_folder(bs, "h/a", {"h", "h/a", "h/a/b"}, CFG, exclude=("h/a/b",), universe=universe)
+        self.assertEqual([q for q, _ in ok], ["h/a/f"])
+        loose = bm.put_folder(bs, "h/a", {"h", "h/a", "h/a/b"}, bm.Cfg(stop_child=False), universe=universe)
+        self.assertEqual([n for _, (_, n, _) in loose], ["a/f", "e/f"])      # the second name is outside a/: put X then get X is not X
+
+    def test_the_hint_that_moves_a_binding_says_how_many_stored_names_move(self):
+        # C/me/e exists; E:\ is bound as e with e/model.bin stored; the shadowed hint moves E:\ to a fresh prefix
+        bs = (self.HOME, B("E", "e", "home"))
+        r = bm.move(bs, "E", "edisk", {"C/me"}, CFG, stored=("e/model.bin", "e/a.bin"))
+        nb, moved = r
+        self.assertEqual(moved, 2)                     # both stored names now restore elsewhere (under C/me/e/...): the message says so
+        self.assertEqual(bm.local(nb, "home", "e/model.bin", CFG)[1], "C/me/e/model.bin")
+
+    def test_a_missing_drive_is_offered_a_move_not_a_refusal(self):
+        bs = (self.HOME, B("E", "e", "home"))
+        self.assertEqual(bm.rebind(bs, "F", "e", "home", {"C/me"}, CFG, missing=("E",)), ("move", B("E", "e", "home")))
+        self.assertIsInstance(bm.rebind(bs, "F", "e", "home", {"C/me"}, CFG, missing=()), Refusal)      # E is there: prefix taken
+
+    def test_a_symlink_hint_is_followed_to_the_end(self):
+        bs = (self.HOME,)
+        links = {"C/me/data": "E/real.bin"}                 # the link's target is outside every binding
+        cmds = bm.symlink_hint(bs, "C/me/data", links, {"C/me", "E"}, CFG)
+        self.assertEqual(cmds[-1], ("put", "E/real.bin"))
+        self.assertEqual(cmds[0][0], "map")
+        nb = bm.add(bs, B(cmds[0][1], cmds[0][2], cmds[0][3]), {"C/me", "E"}, CFG)
+        self.assertNotIsInstance(bm.put_file(nb, "E/real.bin", CFG), Refusal)
+
+    def test_natural_sequences_are_never_refused(self):
+        # Opus S9: 34,920 refused maps over every combination is not what a person meets; a person types home, a second disk with a name of its
+        # own, a dataset folder under its own name.  None of these is refused.
+        dirs = {"C/me", "C/me/work", "D/datasets", "E"}
+        bs = (self.HOME,)
+        for folder, prefix, store in (("E", "disk-e", "home"), ("D/datasets", "datasets", "home"), ("C/me/work", "work", "home")):
+            r = bm.add(bs, B(folder, prefix, store), dirs, CFG)
+            self.assertNotIsInstance(r, Refusal, (folder, prefix))
+            bs = r
+
+
 if __name__ == "__main__":
     unittest.main()
