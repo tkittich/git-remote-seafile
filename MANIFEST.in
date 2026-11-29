@@ -77,6 +77,7 @@ include tools/probe_freshness_restore.py
 include tools/probe_retry_proxy.py
 include tools/probe_two_nodes.py
 include tools/probe_cluster_compose.yml
+include tools/blob_format_v1.py
 include tools/probe_proxy_nginx.conf
 include tools/probe_proxy_compose.yml
 include tools/check_red_before.py
