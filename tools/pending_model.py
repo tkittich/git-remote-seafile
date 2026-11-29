@@ -342,6 +342,69 @@ def steps(s, scn, v):
                S(present=pr, tombs=frozenset(tb), pend=pend - ex, tc=ntc, sg=nsg, **{("h1" if idx == 8 else "h2"): None}))
 
 
+_SEEN = {"half": 3, "rhalf": 4, "R": 4, "T": 4, "RR": 4, "A": 4}      # where a housekeeper snapshot keeps the tombstones it saw
+_EX = {"rhalf": 5, "R": 5, "T": 5, "RR": 5, "A": 5}                     # ... and the pending files it will delete
+_MADE = {"T": 7, "RR": 7, "A": 7}                                       # ... and the tombstones this run made (the budget rule only)
+_K = {"rhalf": 2, "R": 2, "T": 2, "RR": 2, "A": 2}                      # ... and whether it already saw something that keeps the object
+
+
+def canon(s, v):
+    """An exact reduction of the state (``search(..., reduce=True)``; ``tests/test_pending_model.py`` checks it against the unreduced search).
+
+    Four steps, each one a rename or a drop that no predicate and no later step can tell apart: (1) a tombstone a snapshot saw but that is gone is dropped from
+    the snapshot (a serial never comes back); (2) the serials left are renumbered by rank, ``tc`` is their count; (3) a tombstone's ages are cut where they stop
+    changing an answer (``made`` at ``now - G``, the age origin at the oldest instant a later run could compare with, minus ``G``); (4) **a housekeeper that
+    already saw something that keeps the object, has no live tombstone to touch and no pending file to delete is a stutter: its act changes nothing, so the
+    snapshot becomes ``None``** (Gemini's ``canon_plus``, round 14).  With the two housekeepers' snapshots put in order, at last.
+    """
+    now, present, tombs, rec, pend, ph, dl, lay, h1, h2, u, tc, sg = s
+
+    def prune(h):
+        if h is None or h[0] not in _SEEN:
+            return h
+        h = list(h)
+        i = _SEEN[h[0]]
+        h[i] = frozenset(x for x in h[i] if x in tombs)
+        if h[0] in _MADE:
+            h[_MADE[h[0]]] = frozenset(x for x in h[_MADE[h[0]]] if x in tombs)
+        return tuple(h)
+
+    h1, h2 = prune(h1), prune(h2)
+    live = sorted({x[1] for x in tombs} | {x[1] for h in (h1, h2) if h is not None and h[0] in _SEEN for x in h[_SEEN[h[0]]]})
+    rank = {old: new for new, old in enumerate(live)}
+    rts = [h[1] for h in (h1, h2) if h is not None]
+    low = min([now] + rts)
+
+    def tomb(x):
+        age, ser, made = x
+        return (max(age, low - G) if low - age >= G else age, rank[ser], max(made, now - G) if now - made >= G else made)
+
+    def snap(h):
+        if h is None:
+            return None
+        if h[0] in _SEEN:
+            h = list(h)
+            i = _SEEN[h[0]]
+            h[i] = frozenset(tomb(x) for x in h[i])
+            if h[0] in _MADE:
+                h[_MADE[h[0]]] = frozenset(tomb(x) for x in h[_MADE[h[0]]])
+                if "budget" not in v:
+                    h[6] = 0
+            h = tuple(h)
+        elif h[0] == "W" and "budget" not in v:
+            h = ("W", h[1], 0)
+        if h[0] in _K and h[_K[h[0]]] and not h[_SEEN[h[0]]] and not h[_EX[h[0]]]:
+            return None
+        return h
+
+    # the age cut uses the run times of the snapshots, so the tombstones are rewritten with ``low`` fixed first
+    tombs = frozenset(tomb(x) for x in tombs)
+    h1, h2 = snap(h1), snap(h2)
+    if "two-hk" in v and "nosym" not in v and repr(h1) > repr(h2):
+        h1, h2 = h2, h1
+    return (now, present, tombs, rec, pend, ph, dl, lay, h1, h2, u, len(live), sg)
+
+
 def violations(s, scn):
     now, present, tombs, rec, pend, ph, dl, lay, h1, h2, u, tc, sg = s
     gone = not present and not tombs
@@ -359,9 +422,11 @@ def violations(s, scn):
     return out
 
 
-def search(v, scn, cap=4_000_000, stats=None):
+def search(v, scn, cap=4_000_000, stats=None, reduce=False):
     v = frozenset(v)
     start = init(scn)
+    if reduce:
+        start = canon(start, v)
     seen, q, found = {start: None}, deque([start]), {}
     gone = una = 0
     while q:
@@ -383,6 +448,8 @@ def search(v, scn, cap=4_000_000, stats=None):
         if "LOSS" in found and "EARLY" in found and stats is None:
             break
         for step, n in steps(s, scn, v):
+            if reduce:
+                n = canon(n, v)
             if n not in seen:
                 seen[n] = (s, step)
                 q.append(n)
@@ -391,7 +458,7 @@ def search(v, scn, cap=4_000_000, stats=None):
     return len(seen), found
 
 
-def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000):
+def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000, reduce=False):
     """consts: a dict of any of E, E2, G, WAIT, SK, HK, SKEWK."""
     g = globals()
     keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
@@ -400,7 +467,7 @@ def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000):
         g["TMAX"] = tmax
     g.update(consts or {})
     try:
-        return search(flags, scn, cap=cap, stats=stats)
+        return search(flags, scn, cap=cap, stats=stats, reduce=reduce)
     finally:
         g.update(old)
 
@@ -418,7 +485,7 @@ def show(trail):
         print(f"     t={t}  {step}")
 
 
-def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000):
+def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000, reduce=False):
     """``search`` with a TMAX and constants set for the call; ``consts``: a dict of any of E, E2, G, WAIT, SK, HK, SKEWK, BUDGET, MARGIN."""
     g = globals()
     keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
@@ -429,7 +496,7 @@ def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000):
         consts = {"E": consts[0], "G": consts[1], "WAIT": consts[2]}
     g.update(consts or {})
     try:
-        return search(flags, scn, cap=cap, stats=stats)
+        return search(flags, scn, cap=cap, stats=stats, reduce=reduce)
     finally:
         g.update(old)
 

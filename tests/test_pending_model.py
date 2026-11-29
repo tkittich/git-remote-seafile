@@ -130,6 +130,49 @@ class EachRuleIsAnAblationPair(unittest.TestCase):
         self.assertEqual(len(set(pm.ABLATIONS)), len(pm.ABLATIONS))
 
 
+class TheReductionIsExact(unittest.TestCase):
+    """``canon`` (round 14 G18, Gemini's ``canon_plus`` with GLM's brute-force check): the reduced search and the unreduced one must say the same thing."""
+
+    @staticmethod
+    def kinds(found):
+        return {k: len(v) for k, v in found.items()}
+
+    def test_both_sides_of_every_pair_say_the_same_with_the_same_shortest_trail(self):
+        for name, (with_, without, scns, tmax, *rest) in pm.ABLATIONS.items():
+            consts = rest[0] if rest else None
+            for scn in scns:
+                if (tmax >= 4 or consts) and not DEEP:
+                    continue
+                for label, flags in (("with", with_), ("without", without)):
+                    with self.subTest(name, scn=scn, side=label):
+                        full = pm.run(flags, scn, tmax, consts)
+                        small = pm.run(flags, scn, tmax, consts, reduce=True)
+                        self.assertEqual(self.kinds(full[1]), self.kinds(small[1]))
+                        self.assertLessEqual(small[0], full[0])
+
+    def test_the_finals_and_the_two_housekeeper_search_are_the_same_and_smaller(self):
+        for flags, scn in ((pm.F11A, "old"), (pm.F11A, "r1"), (pm.F11S, "old"), (pm.F11A | {"two-hk"}, "old")):
+            if "two-hk" in flags and not DEEP:
+                continue
+            with self.subTest(sorted(flags)[:3], scn=scn):
+                full, small = pm.run(flags, scn, 3), pm.run(flags, scn, 3, reduce=True)
+                self.assertEqual(self.kinds(full[1]), self.kinds(small[1]))
+                self.assertLess(small[0], full[0])
+
+    def test_canon_is_idempotent_and_keeps_every_predicate_on_every_reachable_state(self):
+        for flags in (pm.F11A, pm.F11S, pm.F11A | {"two-hk", "budget"}):
+            seen, q = {pm.init("old")}, [pm.init("old")]
+            while q and len(seen) < 60000:
+                s = q.pop()
+                c = pm.canon(s, frozenset(flags))
+                self.assertEqual(pm.canon(c, frozenset(flags)), c)
+                self.assertEqual(set(pm.violations(s, "old")), set(pm.violations(c, "old")))
+                for _, n in pm.steps(s, "old", frozenset(flags)):
+                    if n not in seen:
+                        seen.add(n)
+                        q.append(n)
+
+
 class NotRules(unittest.TestCase):
     def test_the_read_order_and_the_reread_are_each_enough_alone(self):
         for name, flags in pm.SAFE_ALONE.items():
