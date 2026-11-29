@@ -106,6 +106,18 @@ class TheDraftsRules(unittest.TestCase):
         self.assertEqual(lost(found), set(), found)
 
 
+class TheRunStopsOnAnUnreadablePendingFile(unittest.TestCase):
+    """Round 16 (Opus E2, E4): the draft says the run *stops* (its tombstones stay), the older model blocked.  Both finals stay SAFE and not vacuous when it stops."""
+
+    def test_the_finals_are_safe_when_the_run_stops(self):
+        for flags, scn in ((pm.F11A, "old"), (pm.F11A, "r1"), (pm.F11S, "old")):
+            with self.subTest(scn=scn, split="split-read" in flags):
+                st: dict = {}
+                _, found = pm.run(flags | {"stop-unreadable"}, scn, 3, stats=st, reduce=True)
+                self.assertEqual(found, {})
+                self.assertGreater(st["gone"], 0)
+
+
 class EachRuleIsAnAblationPair(unittest.TestCase):
     def test_with_the_rule_safe_and_without_it_loses(self):
         for name, (with_, without, scns, tmax, *rest) in pm.ABLATIONS.items():

@@ -89,10 +89,15 @@ class _Handler(BaseHTTPRequestHandler):
         skew = self.stub.faults.get("date_skew", 0) if hasattr(self, "stub") else 0
         return super().date_time_string((timestamp if timestamp is not None else time.time()) + skew)
 
-    def _run_hooks(self, method: str) -> None:
-        """Run the request hooks of ``stub.pause`` / ``stub.on_request`` for this request, before it is handled."""
+    def _run_hooks(self, method: str, path: "str | None" = None) -> None:
+        """Run the request hooks of ``stub.pause`` / ``stub.on_request`` for this request, before it is handled.
+
+        ``method`` ``"UPLOAD"`` is run with the stored path of an upload once its multipart body is read (the URL of an upload names only the link, so a hold on
+        "the layer upload" cannot match before): ``stub.pause("UPLOAD", "layers/0/")``.  The requesting actor (header ``X-GRS-Actor``) is visible to ``actor=``.
+        """
+        _REQUEST.actor = self.headers.get("X-GRS-Actor")
         for hook_method, pred, fn in list(self.stub.request_hooks):
-            if hook_method == method and pred(self.path):
+            if hook_method == method and pred(path if path is not None else self.path):
                 fn()
 
     def _rename_ok(self, rid, landed: str):
@@ -457,6 +462,7 @@ class _Handler(BaseHTTPRequestHandler):
                 parent = unicodedata.normalize("NFC", parent)
                 filename = unicodedata.normalize("NFC", filename).replace('"', "%22")
             target = _norm(parent + "/" + filename)
+            self._run_hooks("UPLOAD", target)
             if (self.stub.faults.get("strict_parent") and _norm(parent) != "/"
                     and not self.stub.has_under(rid, parent)):
                 # The real server refuses an upload into a folder that does not exist (PROTOCOL.md; D18 row 5).
@@ -506,7 +512,16 @@ class _Handler(BaseHTTPRequestHandler):
                 filedata = filedata + b"\r"          # the server's parser stored one byte too many (measured on CE 13.0)
             if self.stub.faults.pop("upload_400_once", None):
                 return self._send(400, b'{"error": "Bad request.\\n"}')
-            self.stub.files.setdefault(rid, {})[target] = filedata
+            dropped = self.stub.faults.get("drop_upload") and self.stub.faults["drop_upload"] in target
+            if dropped:
+                self.stub.faults.pop("drop_upload")                  # reported ok, stored nothing: a lost write (round 16: the models' ``lost``)
+            else:
+                if self.stub.faults.get("corrupt_upload") and self.stub.faults["corrupt_upload"] in target:
+                    self.stub.faults.pop("corrupt_upload")
+                    filedata = filedata[: max(1, len(filedata) // 2)]  # a body cut by a proxy: listed, and not the record
+                self.stub.files.setdefault(rid, {})[target] = filedata
+                if self.stub.clock is not None:
+                    self.stub.birth[(rid, target)] = self.stub.clock + self.stub.faults.pop("stamp_skew", 0)
             if self.stub.faults.get("upload_lost_answer") and self.stub.faults["upload_lost_answer"] in target:
                 # The write landed and the answer did not (a proxy timeout): outcome unknown.
                 return self._send(500, b"injected failure after the write")
@@ -561,6 +576,9 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(404, b"{}")
 
 
+_REQUEST = threading.local()          # the request being handled in this thread: ``actor``
+
+
 class Pause:
     """A request held between two steps: ``reached`` is set when the request arrives, ``release()`` lets it go.
 
@@ -593,6 +611,9 @@ class SeafileStub:
         self.mtimes: dict = {}
         #: The first time a file was listed: its modification time when a test set none (the real server keeps the upload time, F15).
         self.birth: dict = {}
+        #: A settable clock (an int, seconds): with it every listed time comes from it and an upload is stamped **when it lands** (PROTOCOL F15), plus the one-off
+        #: ``stamp_skew`` fault (a server clock that stepped back, F25).  ``None``: the wall clock, a time stamped at the first listing (the old behaviour).
+        self.clock: "int | None" = None
         #: Directory listings answered since the last reset (``dir_fail_nth`` counts them).
         self.dir_calls = 0
         #: Upload links issued, and chunk POSTs seen per link (``expire_link_after``).
@@ -649,6 +670,7 @@ class SeafileStub:
         self.listing_cache.clear()
         self.mtimes.clear()
         self.birth.clear()
+        self.clock = None
         self.dir_calls = 0
         self.link_serial = 0
         self.link_uses.clear()
@@ -663,12 +685,15 @@ class SeafileStub:
         self.dirs.clear()
 
     # -- interleavings ----------------------------------------------------
-    def pause(self, method: str, contains: str, *, once: bool = True) -> Pause:
-        """Hold the next request of *method* whose path contains *contains*; run something else; ``release()`` it."""
+    def pause(self, method: str, contains: str, *, once: bool = True, actor: "str | None" = None) -> Pause:
+        """Hold the next request of *method* whose path contains *contains* (and, with *actor*, that a client with that ``X-GRS-Actor`` header makes); run something
+        else; ``release()`` it.  ``method="UPLOAD"`` matches the stored path of an upload (``layers/0/0000000001-<id>``)."""
         hold = Pause()
         fired = threading.Event()
 
         def hook() -> None:
+            if actor is not None and getattr(_REQUEST, "actor", None) != actor:
+                return
             if once and fired.is_set():
                 return
             fired.set()
@@ -700,9 +725,12 @@ class SeafileStub:
         """A file id that is a content id (PROTOCOL.md F8): equal bytes, equal id (the real one is Seafile's own hash)."""
         return hashlib.sha1(data).hexdigest() if data else "0" * 40
 
+    def now(self) -> int:
+        return int(time.time()) if self.clock is None else self.clock
+
     def list_recursive(self, repo_id: str, path: str, *, files_only: bool) -> list[dict]:
         prefix = _norm(path).rstrip("/") + "/"
-        now_ts = int(time.time())
+        now_ts = self.now()
         out = []
         for key, data in sorted(self.files.get(repo_id, {}).items()):
             if key.startswith(prefix):
@@ -719,7 +747,7 @@ class SeafileStub:
     def list_dir(self, repo_id: str, path: str) -> list[dict]:
         prefix = _norm(path).rstrip("/") + "/"
         out, seen = [], set()
-        now_ts = int(time.time())
+        now_ts = self.now()
         for key in list(self.files.get(repo_id, {})):
             if not key.startswith(prefix):
                 continue

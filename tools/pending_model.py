@@ -58,6 +58,7 @@ Flags (a configuration is a frozenset of them):
   draft7         a renewal listed after the old pending file expired is still trusted (no lapse rule)
   putclock       P judges its deadline by its own clock, SK behind
   no-reread      the re-read left out
+  stop-unreadable the run **stops** when it meets an unreadable pending file (the draft's words, section 4 (6); its tombstones stay): without it the housekeeper blocks until the put removes the file (the older model)
   late-undo      the undo may start after the delete record's free-after (the message refuses; the protocol does not: round 16, GLM E3: it makes ``undo-pend`` an ablation)
 
     python tools/pending_model.py [TMAX [E G WAIT [FLAG,FLAG ...]]]       # PM_STATES=1 prints the state after every step of a losing trail
@@ -251,6 +252,8 @@ def steps(s, scn, v):
             t0 = snap[2] if snap else now                    # the true start of the run (a local monotonic clock measures the budget)
             if not split:
                 if unreadable(pend):
+                    if "stop-unreadable" in v:
+                        yield f"{name} stops: an unreadable pending file (its tombstones stay)", put_snap(None)
                     continue
                 k, c = keepc(hn)
                 ex = frozenset(x for x in pend if hn - M > x[1] + x[3])
@@ -261,6 +264,8 @@ def steps(s, scn, v):
             else:
                 p = part(first, hn)
                 if p is None:
+                    if "stop-unreadable" in v:
+                        yield f"{name} stops: an unreadable pending file (its tombstones stay)", put_snap(None)
                     continue
                 yield f"{name} reads {'pending/' if first == 'P' else 'layers/+deletes/'}", put_snap(("half", hn, p, tombs))
             continue
@@ -282,6 +287,8 @@ def steps(s, scn, v):
         if snap[0] == "RR":
             _, rt, k, c, seen, ex, t0, made = snap
             if unreadable(pend):
+                if "stop-unreadable" in v:
+                    yield f"{name} stops: an unreadable pending file (its tombstones stay)", put_snap(None)
                 continue
             k2, c2 = keepc(rn)
             yield f"{name} re-reads (keep={k2})", put_snap(("A", rt, k or k2, c and c2, seen, ex & pend, t0, made))
@@ -302,6 +309,8 @@ def steps(s, scn, v):
             _, rt, p1, seen = snap
             p2 = part(second, rn)
             if p2 is None:
+                if "stop-unreadable" in v:
+                    yield f"{name} stops: an unreadable pending file (its tombstones stay)", put_snap(None)
                 continue
             k, c, ex = p1[0] or p2[0], p1[1] or p2[1], p1[2] | p2[2]
             yield f"{name} reads {'layers/+deletes/' if second == 'L' else 'pending/'} (keep={k}, cand={c})", put_snap(("R", rt, k, c, seen, ex, "no-reread" in v))
@@ -310,6 +319,8 @@ def steps(s, scn, v):
             _, rt, k, c, seen, ex, p1 = snap
             p2 = part(second, rn)
             if p2 is None:
+                if "stop-unreadable" in v:
+                    yield f"{name} stops: an unreadable pending file (its tombstones stay)", put_snap(None)
                 continue
             yield f"{name} re-reads the second listing", put_snap(("R", rt, k or p1[0] or p2[0], c and (p1[1] or p2[1]), seen, ex & pend, True))
             continue
@@ -318,10 +329,14 @@ def steps(s, scn, v):
             if split:
                 p1 = part(first, rn)
                 if p1 is None:
+                    if "stop-unreadable" in v:
+                        yield f"{name} stops: an unreadable pending file (its tombstones stay)", put_snap(None)
                     continue
                 yield f"{name} re-reads the first listing", put_snap(("rhalf", rt, k, c, seen, ex, p1))
             else:
                 if unreadable(pend):
+                    if "stop-unreadable" in v:
+                        yield f"{name} stops: an unreadable pending file (its tombstones stay)", put_snap(None)
                     continue
                 k2, c2 = keepc(rn)
                 yield f"{name} re-reads pending/ and R", put_snap(("R", rt, k or k2, c and c2, seen, ex & pend, True))

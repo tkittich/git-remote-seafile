@@ -59,7 +59,7 @@ _HEX2 = re.compile(r"[0-9a-f]{2}")
 
 #: Folders of a blob store (``<store>/blobs/<xx>``, ``<store>/pins/<name>``), recognised only when the client says it is
 #: working in a store root, so a repository that happens to hold a ``blobs`` or ``pins`` folder is unaffected.
-_STORE_LAYOUT = re.compile(r"blobs|pins|blobs/[0-9a-f]{2}|pins/[^/]+")
+_STORE_LAYOUT = re.compile(r"blobs|pins|blobs/[0-9a-f]{2}|pins/[^/]+|gc|gc/runs|layers|layers/(?:[1-9][0-9]*|0)|deletes|deletes/(?:[1-9][0-9]*|0)|pending|settings")
 
 #: Where a fan-out folder may sit, relative to the repository's own path: ``lfs/xx`` and
 #: ``lfs/xx/yy`` (the LFS store), ``payload/objects/xx`` and ``objects/xx``.  A branch
