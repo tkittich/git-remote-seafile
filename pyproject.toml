@@ -116,7 +116,7 @@ select = ["F", "E9", "B"]
 # people trust.
 files = ["git_remote_seafile", "tools"]
 # The exhaustive models, the probes and the benchmarks are research tools (their own tests run them); they are not annotated.
-exclude = ['^tools/[a-z0-9_]*_model\.py$', '^tools/probe_', '^tools/bench_']
+exclude = ['^tools/[a-z0-9_]*_model[0-9]*\.py$', '^tools/probe_', '^tools/bench_']
 # The floor, not the interpreter -- the same reasoning as [tool.ruff] above:
 # this decides which syntax and which stdlib signatures are legal, so it has to
 # track requires-python.
