@@ -54,12 +54,12 @@ class TheVerdict(unittest.TestCase):
 
 
 class TheKeepRule(unittest.TestCase):
-    def test_every_hiding_record_must_be_past_the_latest_wait(self):
+    def test_the_earliest_hiding_record_frees_and_the_undo_date_is_the_earliest(self):
         lay = layer_obj(1, [("d/x", 1)])
         lay["tree"] = {"": {"mtime_ns": 0, "entries": [["d", "d"]]}, "d": {"mtime_ns": 0, "entries": [["x", "f", 1, 0, 0, h(1)]]}}
         st = ov.load(listing(("layer", lay, 10), ("delete", delete_obj(2, "d", 700), 20), ("delete", delete_obj(3, "d/x", 100), 21)))
-        self.assertEqual(st.keep_set(now=719, drift=0)[1], set())                       # the earlier record is not enough
-        self.assertEqual(st.keep_set(now=720, drift=0)[1], {h(1)})
+        self.assertEqual(st.keep_set(now=120, drift=0)[1], set())
+        self.assertEqual(st.keep_set(now=121, drift=0)[1], {h(1)})                       # the second delete (21 + 100) frees; the first (20 + 700) is not waited for
 
     def test_a_put_that_lands_hidden_still_has_its_own_window(self):
         hidden = layer_obj(1, [("a", 1)])                                                  # seq 1 < the delete's seq 2
@@ -68,14 +68,14 @@ class TheKeepRule(unittest.TestCase):
         self.assertEqual(st.keep_set(now=4999 + 50, drift=0)[1], set())                  # the record's own time is long past, the entry's is not
         self.assertEqual(st.keep_set(now=5050, drift=0)[1], {h(1)})
 
-    def test_a_deleted_layer_uses_the_latest_record(self):
+    def test_a_deleted_layer_uses_the_earliest_record(self):
         lay = layer_obj(1, [("a", 1)])
         lid = fmt.encode("layer", lay)[2]
         d1 = {"v": 1, "kind": "delete", "nonce": "1" * 16, "seq": 2, "wait": 10, "machine": "m", "path": None, "layer": lid}
         d2 = dict(d1, nonce="2" * 16, seq=3, wait=500)
         st = ov.load(listing(("layer", lay, 10), ("delete", d1, 20), ("delete", d2, 21)))
-        self.assertEqual(st.keep_set(now=300, drift=0)[1], set())
-        self.assertEqual(st.keep_set(now=521, drift=0)[1], {h(1)})
+        self.assertEqual(st.keep_set(now=29, drift=0)[1], set())
+        self.assertEqual(st.keep_set(now=30, drift=0)[1], {h(1)})
 
 
 class TheView(unittest.TestCase):

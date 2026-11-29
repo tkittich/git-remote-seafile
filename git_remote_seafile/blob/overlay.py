@@ -7,7 +7,9 @@ reads a clock except the one sanity check in ``verdict``.  The tests check the v
 against ``tools/pending_model.py``.
 
 Round 16: the view is a path trie (``O(entries x depth)``, not quadratic); a file the reader cannot use is counted **per folder** and stops freeing; one keep
-rule: an entry is freeable when **every** record hiding it is past ``wait + drift`` counted from the later of the record's and the entry's listed time.
+rule: an entry is freeable when **some** record hiding it is past ``wait + drift`` counted from the later of the record's and the entry's listed time (the
+**earliest** rule: the undo date a person is told is the earliest; ``tools/records_nested_model.py`` shows that the latest rule promises a date the bytes did not
+live to when a second delete is written after the first one's wait has passed: BROKEN).
 """
 
 from __future__ import annotations
@@ -234,9 +236,9 @@ class Store:
         """``(keep, candidates)`` at housekeeping time ``now`` (the listed time of its run file).
 
         ``keep`` is every object some reading can still return: the entries of every valid layer **minus what delete records past their time hide**, the objects
-        of a deleted layer until its records' time, and every pending file's objects until ``expires + drift``.  An entry hidden by several records is freeable only
-        when **every** one is past ``max(record's listed time, the entry's layer's listed time) + wait + drift`` (the latest rule; an entry that landed after its
-        hiding record has its own window, so a put that lands hidden still has an undo window).  Taken over entries ``(layer, path)``: the same bytes under two
+        of a deleted layer until its records' time, and every pending file's objects until ``expires + drift``.  An entry hidden by several records is freeable as soon
+        as **one** is past ``max(record's listed time, the entry's layer's listed time) + wait + drift`` (the earliest rule, the date ``delete`` prints; an entry that
+        landed after its hiding record has its own window, so a put that lands hidden still has an undo window).  Taken over entries ``(layer, path)``: the same bytes under two
         names survive the delete of one.  ``candidates`` is what housekeeping may free: objects named only by freeable entries, by a deleted layer past its time,
         or by an expired pending file, and by nothing in ``keep``.  A late layer names nothing (it never counted).  **Call ``verdict`` first: this function does not
         know about files it could not read.**
@@ -248,12 +250,12 @@ class Store:
         for layer in self.valid_layers():
             recs = gone.get(layer.id)
             if recs is not None:
-                freeable = all(now >= d.mtime + d.obj["wait"] + drift for d in recs)
+                freeable = any(now >= d.mtime + d.obj["wait"] + drift for d in recs)
                 (cand if freeable else keep).update(files_of(layer).values())
                 continue
             for p, h in files_of(layer).items():
                 hiding = self.hiding(layer, p, _undos=undos, _index=index) if index else []
-                if hiding and all(now >= max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in hiding):
+                if hiding and any(now >= max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in hiding):
                     cand.add(h)
                 else:
                     keep.add(h)
