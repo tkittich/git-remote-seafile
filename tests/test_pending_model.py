@@ -1,17 +1,18 @@
-"""The pending file and ``undo``, checked over every interleaving (tools/pending_model.py; BLOB_FOR_A_PERSON.md draft 8, sections 4 and 7).
+"""The pending file, ``undo`` and housekeeping, checked over every interleaving (tools/pending_model.py; BLOB_FOR_A_PERSON.md draft 9, sections 4 and 7).
 
 What these tests pin:
 
-* with the draft's rules on, no interleaving of a put (with a renewal, an expiry, an unreadable pending file), the person's delete and
-  undo, and the housekeepers loses an object that the view still names;
-* each rule that matters has an ablation that *does* lose (a deadline judged by the client's own clock, a renewal trusted after the
-  old pending file expired, an undo that checks and then stalls, an undo judged by a slow clock);
-* one thing the model does NOT yet show is stated: rule 6's re-read of ``pending/`` and the delete records stays SAFE when removed, so
-  the model cannot tell whether the re-read is needed (round 12, Opus).  When a model that finds it is built, that test flips and must be
-  changed to demand LOSS.  The two halves of the draft (one housekeeper with undo as a put; two housekeepers with plain undo) are
-  checked apart because together they pass the 4M-state cap at the sizes tried (UNFINISHED is not SAFE).
+* with the draft's rules on, in the **real order of the constants** (expiry < grace < wait), with every check split from the write it guards, no
+  interleaving loses an object that a reading can still return (LOSS) or frees one inside an `undo`'s promise (EARLY);
+* each rule is an **ablation pair**: the smallest configuration that holds the rule is SAFE, the same without it loses.  The rules: a layer
+  counts only if listed in time; `undo` is a write-once record; the keep set holds a deleted layer's objects until `free-after`; the read order
+  *together with* no re-read; the read-back of the pending file with a lost write; the renewal lapse rule;
+* two things are **not** rules: the read order and the re-read are each enough alone (round 13 E5), and a put's own clock does not matter once
+  the layer's listed time judges (it stays SAFE);
+* the constants are not equal: equal constants hide the keep-set rule (round 13: Opus E4, DeepSeek E1, Gemini E2), and a test fails if they are.
 
-``PENDING_MODEL_DEEP=1`` runs the larger searches (TMAX 5; a few minutes).
+``PENDING_MODEL_DEEP=1`` runs everything (about 2 minutes: the pair of housekeepers, the scenarios with a delete in flight, and the two ablations that need TMAX 5);
+the default run is the part that finishes in about 15 seconds.
 """
 
 from __future__ import annotations
@@ -32,47 +33,58 @@ _SPEC.loader.exec_module(pm)
 DEEP = os.environ.get("PENDING_MODEL_DEEP") == "1"
 
 
-def run(flags, scn, tmax):
-    old, pm.TMAX = pm.TMAX, tmax
-    try:
-        return pm.search(frozenset(flags), scn)
-    finally:
-        pm.TMAX = old
+def lost(found):
+    return {k for k in found if k != "UNFINISHED"}
+
+
+class TheConstants(unittest.TestCase):
+    def test_they_are_in_the_real_order_and_not_equal(self):
+        self.assertLess(pm.E, pm.G)
+        self.assertLess(pm.G, pm.WAIT)
+
+    def test_equal_constants_hide_the_keep_set_rule(self):
+        # the reason for the test above: with expiry = grace = wait the model is SAFE without the rule, for a reason the design does not have
+        flags = frozenset({"undo-pend", "undo-server"})
+        _, found = pm.run(flags, "new", 4, consts=(2, 2, 2))
+        self.assertEqual(lost(found), set(), "equal constants no longer hide the rule: update this test")
+        _, found = pm.run(flags, "new", 4, consts=(1, 2, 3))
+        self.assertIn("EARLY", found)
 
 
 class TheDraftsRules(unittest.TestCase):
-    def test_one_housekeeper_and_undo_as_a_put_loses_nothing(self):
-        for scn in ("old", "new"):
-            with self.subTest(scn):
-                states, trail = run({"undo-pend"}, scn, 5 if DEEP else 4)
-                self.assertIsNone(trail, trail)
-                self.assertGreater(states, 10000, "the search is not exploring")
-
-    def test_two_housekeepers_and_plain_undo_lose_nothing(self):
-        for scn in ("old", "new"):
-            with self.subTest(scn):
-                states, trail = run({"two-hk"}, scn, 4 if DEEP else 3)
-                self.assertIsNone(trail, trail)
-                self.assertGreater(states, 1000, "the search is not exploring")
+    def test_every_final_configuration_is_safe(self):
+        for name, (flags, tmax) in pm.FINAL.items():
+            for scn in (pm.SCENARIOS if DEEP else ("old",)):
+                if not DEEP and "two-hk" in flags:
+                    continue
+                with self.subTest(name, scn=scn):
+                    states, found = pm.run(flags, scn, tmax + (1 if DEEP and "two-hk" not in flags else 0))
+                    self.assertEqual(found, {}, found)
+                    self.assertGreater(states, 50000, "the search is not exploring")
 
 
-class EachRuleHasAnAblationThatLoses(unittest.TestCase):
-    def test_every_ablation_loses_in_some_scenario(self):
-        for name, flags in pm.ABLATIONS.items():
-            with self.subTest(name):
-                results = [run(flags, scn, 4) for scn in ("old", "new")]
-                lost = [trail for _, trail in results if trail is not None and not trail[0].startswith("UNFINISHED")]
-                self.assertTrue(lost, f"removing '{name}' loses nothing: the model cannot see the rule")
+class EachRuleIsAnAblationPair(unittest.TestCase):
+    def test_with_the_rule_safe_and_without_it_loses(self):
+        for name, (with_, without, scns, tmax) in pm.ABLATIONS.items():
+            for scn in scns:
+                if tmax >= 5 and not DEEP:
+                    continue
+                with self.subTest(name, scn=scn):
+                    _, f1 = pm.run(with_, scn, tmax)
+                    self.assertEqual(f1, {}, f"with the rule '{name}' the base config is not SAFE: {f1}")
+                    _, f2 = pm.run(without, scn, tmax)
+                    self.assertTrue(lost(f2), f"removing '{name}' loses nothing: the model cannot see the rule")
 
 
-class WhatTheModelDoesNotShowYet(unittest.TestCase):
-    def test_rule_6s_reread_is_not_yet_shown_to_be_needed(self):
-        # Known gap (round 12, Opus): with the re-read left out the model is still SAFE.  The draft keeps the rule (0.11's tombstone,
-        # re-read, delete shape; DESIGN 3.3) and Gemini's model reads pending/ before layers/; a model that finds the loss replaces this.
-        for scn in ("old", "new"):
-            with self.subTest(scn):
-                _, trail = run({"undo-pend", "no-reread"}, scn, 4)
-                self.assertIsNone(trail, "the model now shows the re-read is needed: demand LOSS here and keep the rule")
+class NotRules(unittest.TestCase):
+    def test_the_read_order_and_the_reread_are_each_enough_alone(self):
+        # round 13 E5: the re-read cannot go red by itself; it matters only when the read is split and layers/ comes first, and then either
+        # the order or the re-read is enough.  The pair ablation above is the check; these two stay SAFE.
+        for name, flags in pm.SAFE_ALONE.items():
+            for scn in (pm.SCENARIOS if DEEP else ("old",)):
+                with self.subTest(name, scn=scn):
+                    _, found = pm.run(flags, scn, 3)
+                    self.assertEqual(found, {}, found)
 
 
 if __name__ == "__main__":
