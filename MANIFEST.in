@@ -61,6 +61,7 @@ include tools/soak_child.py
 include tools/protocol_model.py
 include tools/view_model.py
 include tools/pending_model.py
+include tools/bindings_model.py
 include tools/probe_assembly.py
 include tools/probe_proxy.py
 include tools/probe_proxy_nginx.conf
