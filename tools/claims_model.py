@@ -14,8 +14,11 @@ newer than it (rule 1).
   draft8    ``--at o`` = the layers s with (s.seq, id) <= (o.seq, id) that are not in o.front   (no re-claim: draft 8; **violates ``atid``**)
   reclaim   draft 9: after ``W`` the witness listing shows the put every file at or above its own ``seq`` that it did not see; if there is
             one it re-hashes and claims again (the re-pend rule of rule 1, applied to the first claim); ``--at`` as in draft8
-  parents   decision D7 (b), Gemini: no ``front``; a layer records the landed layers it saw (its parents) and ``--at o`` is the closure of
-            o's parents.  Immutable by construction; costs a changed idea (layers become a graph) and a graph walk
+  reclaim-split   the same re-claim in its real steps (round 14, Opus and Gemini): the witness sees an overlap (``V``), the put lists again
+            (``RL``), writes a new pending file (``RW``) and witnesses again; at most RECLAIM_BOUND times.  **Violates ``atid``** (one round is not
+            enough); with a larger bound some interleaving uses every re-claim allowed (the rule would have to loop, and can livelock)
+  parents   **decision D7 (b), taken 2026-11-29**: no ``front``; a layer records the landed layers it saw (its parents) and ``--at o`` is the
+            closure of o's parents.  Immutable by construction, no re-claim, no loop; costs a graph walk the cached index does anyway
 
 **2. "Already there" (rule 6).**  One path x, contents A and B; one machine; every sequence up to DEPTH of ``put A|B`` (short), ``long A|B``
 (claims, writes its pending file) and ``land``.  The oracle is what the person put last.
@@ -33,7 +36,8 @@ import sys
 
 PUTS = ("P1", "P2")
 PATHS = {"P1": ("x",), "P2": ("x", "y"), "S": ("y",)}
-CLAIM_RULES = ("draft8", "reclaim", "parents")
+CLAIM_RULES = ("draft8", "reclaim", "reclaim-split", "parents")
+RECLAIM_BOUND = 1                    # how many times a put may claim again before it lands anyway (the model must stop somewhere; see reclaim-split)
 THERE_RULES = ("write", "rule6", "guarded")
 
 
@@ -43,7 +47,8 @@ def claims(rule):
     pairs = [0]
 
     def steps(st):
-        # st: name -> (phase, seq, front, landed_clock, seen, parents)    phase: 0 idle, 1 listed, 2 written, 3 verified, 4 landed
+        # st: name -> (phase, seq, front, landed_clock, seen, parents, re-claims)   phase: 0 idle, 1 listed, 2 written, 3 verified, 4 landed,
+        #                                                                         5 overlap seen (reclaim-split), 6 re-listed (reclaim-split)
         for p in PUTS:
             ph = st[p][0]
             if ph == 0:
@@ -51,9 +56,13 @@ def claims(rule):
             elif ph == 1:
                 yield p, "W"
             elif ph == 2:
-                yield p, ("V" if rule == "reclaim" else "E")
+                yield p, ("V" if rule in ("reclaim", "reclaim-split") else "E")
             elif ph == 3:
                 yield p, "E"
+            elif ph == 5:
+                yield p, "RL"
+            elif ph == 6:
+                yield p, "RW"
         if st["S"][0] == 0:
             yield "S", "now"
 
@@ -67,12 +76,21 @@ def claims(rule):
 
     def apply(st, who, op, clock):
         st = dict(st)
-        ph, seq, front, landed, seen, par = st[who]
+        ph, seq, front, landed, seen, par, rc = st[who]
         if op == "L":
             seq, front, seen, par = listing(st)
-            st[who] = (1, seq, front, None, seen, par)
+            st[who] = (1, seq, front, None, seen, par, rc)
         elif op == "W":
-            st[who] = (2, seq, front, None, seen, par)
+            st[who] = (2, seq, front, None, seen, par, rc)
+        elif op == "RL":          # reclaim-split: the put lists again (what it sees now) and takes the next number, in memory only
+            seq, front, seen, par = listing(st)
+            st[who] = (6, seq, front, None, seen, par, rc + 1)
+        elif op == "RW":          # ... then writes a new pending file under it (the old one is still listed at the old number meanwhile)
+            st[who] = (2, seq, front, None, seen, par, rc)
+        elif op == "V" and rule == "reclaim-split":
+            others = [f for f in files(st) if f[0] != who]
+            overlap = any(f[1] >= seq for f in others)
+            st[who] = (5 if (overlap and rc < RECLAIM_BOUND) else 3, seq, front, None, seen, par, rc)
         elif op == "V":
             others = [f for f in files(st) if f[0] != who]
             if any(f[1] >= seq for f in others):
@@ -80,12 +98,12 @@ def claims(rule):
                 front = frozenset(f[0] for f in others if f[2] == "Q")
                 seen = frozenset((f[0], f[1]) for f in others)          # a re-claim re-hashes: what others saw of the old claim is gone
                 par = frozenset(f[0] for f in others if f[2] == "L")
-            st[who] = (3, seq, front, None, seen, par)
+            st[who] = (3, seq, front, None, seen, par, rc)
         elif op == "E":
-            st[who] = (4, seq, front, clock, seen, par)
+            st[who] = (4, seq, front, clock, seen, par, rc)
         elif op == "now":
             seq, front, seen, par = listing(st)
-            st[who] = (4, seq, front, clock, seen, par)
+            st[who] = (4, seq, front, clock, seen, par, rc)
         return st
 
     def at(st, o, rank, upto_clock=None):
@@ -128,7 +146,7 @@ def claims(rule):
         for who, op in nxt:
             go(apply(st, who, op, clock), trail + [f"{who}.{op}"], clock + 1)
 
-    go({n: (0, 0, frozenset(), None, frozenset(), frozenset()) for n in ("P1", "P2", "S")}, [], 0)
+    go({n: (0, 0, frozenset(), None, frozenset(), frozenset(), 0) for n in ("P1", "P2", "S")}, [], 0)
     return bad, pairs[0]
 
 
@@ -163,7 +181,7 @@ def already_there(rule, depth=5):
 
 def main(argv) -> int:
     depth = int(argv[1]) if len(argv) > 1 else 5
-    expect = {"draft8": {"atid"}, "reclaim": set(), "parents": set()}
+    expect = {"draft8": {"atid"}, "reclaim": set(), "reclaim-split": {"atid"}, "parents": set()}
     bad_run = 0
     for rule in CLAIM_RULES:
         bad, n = claims(rule)

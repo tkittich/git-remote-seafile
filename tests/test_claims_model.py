@@ -3,8 +3,8 @@
 What these tests pin (round 13: Opus E3 and E6, Gemini E4; the one-machine view model could not express either):
 
 * draft 8's rule (no re-claim) breaks ``--at ID``: two long puts whose claims overlap change what an id means after the fact;
-* draft 9's rule (the witness shows the put every file at or above its own ``seq`` that it did not see, and it claims again) does not;
-* decision D7's alternative, parent links like git, does not either (the maintainer decides between them);
+* the re-claim of draft 9 (the witness shows the put every file at or above its own ``seq``, and it claims again) holds only as one atomic step; in its real steps it does not (round 14);
+* **decision D7, taken 2026-11-29: parent links like git** hold, with no re-claim and no loop;
 * "already there" without a guard shows the wrong content when a put is in flight; the guard (no pending file listed) fixes it.
 """
 
@@ -34,7 +34,14 @@ class TwoMachines(unittest.TestCase):
         self.assertEqual(bad, {})
         self.assertGreater(pairs, 10000)
 
-    def test_parent_links_keep_at_id_fixed_too(self):
+    def test_reclaiming_in_its_real_steps_does_not(self):
+        # round 14 (Opus, Gemini): the witness, the new listing, the new pending file and the second witness are four steps, not one; one round of
+        # re-claim still lets --at ID drift (and a loop that runs until clean has no bound under adversarial timing)
+        bad, pairs = cm.claims("reclaim-split")
+        self.assertIn("atid", bad)
+        self.assertGreater(pairs, 100000)
+
+    def test_parent_links_keep_at_id_fixed_decision_d7(self):
         bad, _ = cm.claims("parents")
         self.assertEqual(bad, {})
 
