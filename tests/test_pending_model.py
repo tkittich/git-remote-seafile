@@ -173,6 +173,39 @@ class TheReductionIsExact(unittest.TestCase):
                         q.append(n)
 
 
+class TheTrailCorpus(unittest.TestCase):
+    """``tools/pending_trails.json``: the losing trails the code's replay (``SeafileStub.pause``) will run.  The model must still accept every row."""
+
+    PATH = pathlib.Path(__file__).resolve().parent.parent / "tools" / "pending_trails.json"
+
+    def test_every_trail_replays_in_the_model_and_ends_in_its_predicate(self):
+        import json
+        corpus = json.loads(self.PATH.read_text(encoding="utf-8"))
+        self.assertEqual({c["rule"] for c in corpus}, set(pm.ABLATIONS))
+        for c in corpus:
+            with self.subTest(c["rule"], scn=c["scenario"], ends_in=c["ends_in"]):
+                keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
+                saved = {k: getattr(pm, k) for k in keys}
+                pm.TMAX = c["tmax"]
+                for k, val in c["constants"].items():
+                    setattr(pm, k, val)
+                try:
+                    flags, state = frozenset(c["without"]), pm.init(c["scenario"])
+                    for _, _, step in c["steps"]:
+                        nxt = [n for name, n in pm.steps(state, c["scenario"], flags) if name == step]
+                        self.assertEqual(len(nxt), 1, f"the model has no single step {step!r} here")
+                        state = nxt[0]
+                    self.assertIn(c["ends_in"], pm.violations(state, c["scenario"]))
+                finally:
+                    for k, val in saved.items():
+                        setattr(pm, k, val)
+
+    @unittest.skipUnless(DEEP, "regenerating the corpus takes minutes: PENDING_MODEL_DEEP=1")
+    def test_the_file_is_what_the_model_makes(self):
+        import json
+        self.assertEqual(json.loads(self.PATH.read_text(encoding="utf-8")), json.loads(json.dumps(pm.trails())))
+
+
 class NotRules(unittest.TestCase):
     def test_the_read_order_and_the_reread_are_each_enough_alone(self):
         for name, flags in pm.SAFE_ALONE.items():

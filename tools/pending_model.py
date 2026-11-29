@@ -566,7 +566,39 @@ SAFE_ALONE = {                        # not ablations: each rule alone is enough
 SCENARIOS = ("old", "new", "r1", "r2")
 
 
+_ACTORS = (("P ", "put"), ("H1 ", "housekeeper 1"), ("H2 ", "housekeeper 2"), ("undo", "undo"), ("person", "person"), ("tick", "clock"))
+
+
+def trails():
+    """The corpus the code's trace replay will run (the gate; ``SeafileStub.pause`` holds a request between two steps).
+
+    One entry per ablation pair and scenario: the shortest losing trail of the configuration **without** the rule, as ``[time, actor, step]`` rows (a ``tick`` is
+    a row of its own: the replayer sets the clock there), with the constants, the flags and the predicate it ends in.  ``tools/pending_trails.json`` is this
+    function's output, and a test fails when the two differ, so the corpus never drifts from the model.  The code replays each trail and must *not* lose
+    (the real client has the rule); with the rule removed by a test switch the replay must reach the same loss: a replay that cannot lose is no replay.
+    """
+    out = []
+    for name, (with_, without, scns, tmax, *rest) in ABLATIONS.items():
+        consts = dict(rest[0]) if rest else {}
+        for scn in scns:
+            _, f = run(without, scn, tmax, consts or None, reduce=True)
+            for kind in sorted(k for k in f if k != "UNFINISHED"):
+                rows, t = [], 0
+                for step in f[kind]:
+                    if step == "tick":
+                        t += 1
+                    actor = next((a for pre, a in _ACTORS if step.startswith(pre)), "?")
+                    rows.append([t, actor, step])
+                out.append({"rule": name, "scenario": scn, "tmax": tmax, "constants": consts, "without": sorted(without), "with": sorted(with_),
+                            "ends_in": kind, "steps": rows})
+    return out
+
+
 def main(argv) -> int:
+    if len(argv) > 1 and argv[1] == "--trails":
+        import json
+        print(json.dumps(trails(), indent=1, sort_keys=True))
+        return 0
     global TMAX, E, G, WAIT
     if len(argv) > 4:
         E, G, WAIT = int(argv[2]), int(argv[3]), int(argv[4])

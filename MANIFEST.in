@@ -72,6 +72,7 @@ include tools/probe_proxy.py
 include tools/probe_overlay_facts.py
 include tools/probe_clock_step.py
 include tools/probe_clock_step_shim.c
+include tools/pending_trails.json
 include tools/probe_proxy_nginx.conf
 include tools/probe_proxy_compose.yml
 include tools/check_red_before.py

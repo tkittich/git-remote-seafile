@@ -1,0 +1,1061 @@
+[
+ {
+  "constants": {},
+  "ends_in": "LOSS",
+  "rule": "layer_counts_even_if_listed_late",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    0,
+    "put",
+    "P writes pending"
+   ],
+   [
+    0,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    0,
+    "put",
+    "P checks its deadline: ok"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    2,
+    "put",
+    "P writes layer (listed LATE: counts)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 3,
+  "with": [
+   "keep-deleted",
+   "layer-valid",
+   "split-layer"
+  ],
+  "without": [
+   "keep-deleted",
+   "split-layer"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "LOSS",
+  "rule": "undo_removes_the_record_after_a_stall",
+  "scenario": "new",
+  "steps": [
+   [
+    0,
+    "person",
+    "person deletes L0 (R written)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    1,
+    "undo",
+    "undo writes pending naming h (read back)"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "undo",
+    "undo: h present"
+   ],
+   [
+    2,
+    "undo",
+    "undo checks its pending is unexpired: ok"
+   ],
+   [
+    3,
+    "clock",
+    "tick"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    4,
+    "clock",
+    "tick"
+   ],
+   [
+    5,
+    "clock",
+    "tick"
+   ],
+   [
+    5,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    5,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    5,
+    "undo",
+    "undo removes R (LATE)"
+   ],
+   [
+    5,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 5,
+  "with": [
+   "keep-deleted",
+   "split-undo",
+   "undo-pend",
+   "undo-record",
+   "undo-server"
+  ],
+  "without": [
+   "keep-deleted",
+   "split-undo",
+   "undo-pend",
+   "undo-server"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "EARLY",
+  "rule": "keep_set_without_a_dead_puts_deleted_layers_objects",
+  "scenario": "new",
+  "steps": [
+   [
+    0,
+    "put",
+    "P writes pending"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "person",
+    "person deletes L0 (R written)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    3,
+    "clock",
+    "tick"
+   ],
+   [
+    4,
+    "clock",
+    "tick"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=False)"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 4,
+  "with": [
+   "keep-deleted",
+   "undo-pend",
+   "undo-server"
+  ],
+  "without": [
+   "undo-pend",
+   "undo-server"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "LOSS",
+  "rule": "layers_first_and_no_reread",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads layers/+deletes/"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads pending/ (keep=False, cand=True)"
+   ],
+   [
+    0,
+    "put",
+    "P writes pending"
+   ],
+   [
+    0,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    0,
+    "put",
+    "P renews"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    1,
+    "put",
+    "P writes pending"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "put",
+    "P renewal read back"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads layers/+deletes/"
+   ],
+   [
+    2,
+    "put",
+    "P writes layer (before expiry)"
+   ],
+   [
+    3,
+    "clock",
+    "tick"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 reads pending/ (keep=False, cand=True)"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 3,
+  "with": [
+   "lf",
+   "split-read"
+  ],
+  "without": [
+   "lf",
+   "no-reread",
+   "split-read"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "LOSS",
+  "rule": "no_readback_of_the_pending_file_with_a_lost_write",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "put",
+    "P writes pending (reported ok, LOST)"
+   ],
+   [
+    0,
+    "put",
+    "P trusts its lost pending, checks presence"
+   ],
+   [
+    0,
+    "put",
+    "P renews"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "put",
+    "P writes pending (reported ok, LOST)"
+   ],
+   [
+    2,
+    "put",
+    "P trusts its lost renewal"
+   ],
+   [
+    2,
+    "put",
+    "P checks its deadline: ok"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    2,
+    "put",
+    "P writes layer (listed in time)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 5,
+  "with": [
+   "keep-deleted",
+   "layer-valid",
+   "lost",
+   "split-layer"
+  ],
+  "without": [
+   "keep-deleted",
+   "layer-valid",
+   "lost",
+   "noRB",
+   "split-layer"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "LOSS",
+  "rule": "renewal_trusted_after_the_old_expiry",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    0,
+    "put",
+    "P writes pending"
+   ],
+   [
+    0,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    0,
+    "put",
+    "P renews"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    2,
+    "put",
+    "P writes pending"
+   ],
+   [
+    2,
+    "put",
+    "P renewal read back"
+   ],
+   [
+    2,
+    "put",
+    "P checks its deadline: ok"
+   ],
+   [
+    2,
+    "put",
+    "P writes layer (listed in time)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 3,
+  "with": [
+   "layer-valid",
+   "split-layer"
+  ],
+  "without": [
+   "draft7",
+   "layer-valid",
+   "split-layer"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "LOSS",
+  "rule": "housekeeper_with_a_clock_of_its_own",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    0,
+    "put",
+    "P writes pending"
+   ],
+   [
+    0,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    0,
+    "put",
+    "P checks its deadline: ok"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    1,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    1,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    1,
+    "put",
+    "P writes layer (listed in time)"
+   ],
+   [
+    1,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 3,
+  "with": [
+   "hkrun",
+   "keep-deleted",
+   "layer-valid",
+   "split-layer"
+  ],
+  "without": [
+   "hkclock",
+   "keep-deleted",
+   "layer-valid",
+   "split-layer"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "SHORTGRACE",
+  "rule": "housekeeper_with_a_clock_of_its_own",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    1,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    1,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    1,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 3,
+  "with": [
+   "hkrun",
+   "keep-deleted",
+   "layer-valid",
+   "split-layer"
+  ],
+  "without": [
+   "hkclock",
+   "keep-deleted",
+   "layer-valid",
+   "split-layer"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "SILENT",
+  "rule": "no_readback_of_the_layer_with_a_lost_write",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "put",
+    "P writes pending"
+   ],
+   [
+    0,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    0,
+    "put",
+    "P checks its deadline: ok"
+   ],
+   [
+    0,
+    "put",
+    "P writes layer (reported ok, LOST)"
+   ],
+   [
+    0,
+    "put",
+    "P deletes its pending"
+   ]
+  ],
+  "tmax": 3,
+  "with": [
+   "keep-deleted",
+   "layer-rb",
+   "layer-valid",
+   "lost-layer",
+   "split-layer"
+  ],
+  "without": [
+   "keep-deleted",
+   "layer-valid",
+   "lost-layer",
+   "split-layer"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "USILENT",
+  "rule": "no_readback_of_the_undo_record_with_a_lost_write",
+  "scenario": "r1",
+  "steps": [
+   [
+    0,
+    "undo",
+    "undo writes pending naming h (read back)"
+   ],
+   [
+    0,
+    "undo",
+    "undo: h present"
+   ],
+   [
+    0,
+    "undo",
+    "undo writes its undo record (reported ok, LOST)"
+   ],
+   [
+    0,
+    "undo",
+    "undo deletes its pending"
+   ]
+  ],
+  "tmax": 3,
+  "with": [
+   "keep-deleted",
+   "lost-undo",
+   "undo-pend",
+   "undo-rb",
+   "undo-record",
+   "undo-server"
+  ],
+  "without": [
+   "keep-deleted",
+   "lost-undo",
+   "undo-pend",
+   "undo-record",
+   "undo-server"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "LOSS",
+  "rule": "no_drift_allowance_against_a_clock_step",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    0,
+    "put",
+    "P writes pending"
+   ],
+   [
+    0,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    0,
+    "put",
+    "P checks its deadline: ok"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    2,
+    "put",
+    "P writes layer (listed in time, STAMPED BACK)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 4,
+  "with": [
+   "keep-deleted",
+   "layer-valid",
+   "margin",
+   "skew",
+   "split-layer"
+  ],
+  "without": [
+   "keep-deleted",
+   "layer-valid",
+   "skew",
+   "split-layer"
+  ]
+ },
+ {
+  "constants": {},
+  "ends_in": "SHORTGRACE",
+  "rule": "a_tombstone_aged_from_its_run_file",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "housekeeper 1",
+    "H1 writes its run file (its now: 0)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 tombstones h"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads (keep=False)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 deletes 0 old tombstone(s)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 writes its run file (its now: 2)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 tombstones nothing"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads (keep=False)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 deletes 1 old tombstone(s)"
+   ]
+  ],
+  "tmax": 3,
+  "with": [
+   "hkrun",
+   "keep-deleted",
+   "layer-valid",
+   "rescue-now",
+   "split-layer",
+   "tomb-first"
+  ],
+  "without": [
+   "hkrun",
+   "keep-deleted",
+   "layer-valid",
+   "rescue-now",
+   "split-layer",
+   "tb-run",
+   "tomb-first"
+  ]
+ },
+ {
+  "constants": {
+   "E": 3,
+   "E2": 1,
+   "G": 4,
+   "WAIT": 5
+  },
+  "ends_in": "LOSS",
+  "rule": "the_put_keeps_the_latest_expires_it_wrote",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    0,
+    "put",
+    "P writes pending ttl=3"
+   ],
+   [
+    0,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    0,
+    "put",
+    "P renews"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    1,
+    "put",
+    "P writes pending ttl=3"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "put",
+    "P renewal read back"
+   ],
+   [
+    2,
+    "put",
+    "P renews"
+   ],
+   [
+    2,
+    "put",
+    "P writes pending ttl=1"
+   ],
+   [
+    3,
+    "clock",
+    "tick"
+   ],
+   [
+    4,
+    "clock",
+    "tick"
+   ],
+   [
+    4,
+    "put",
+    "P renewal read back"
+   ],
+   [
+    4,
+    "put",
+    "P checks its deadline: ok"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 re-reads pending/ and R"
+   ],
+   [
+    4,
+    "put",
+    "P writes layer (listed in time)"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 4,
+  "with": [
+   "keep-deleted",
+   "layer-valid",
+   "split-layer",
+   "ttl2"
+  ],
+  "without": [
+   "keep-deleted",
+   "layer-valid",
+   "split-layer",
+   "ttl2",
+   "ttlmax"
+  ]
+ }
+]
