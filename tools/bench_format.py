@@ -24,14 +24,14 @@ def h(i):
 
 
 def small_layer(seq, parent):
-    return {"v": 1, "kind": "layer", "seq": seq, "parents": [parent] if parent else [], "expires": 1800000000, "machine": "bench", "put_time": 1799990000,
+    return {"v": 1, "kind": "layer", "seq": seq, "parents": [parent] if parent else [], "expires": 1800000000, "machine": "bench",
             "complete": [], "links": {"skipped": [], "followed": []},
             "tree": {f"d{seq % 50}": {"mtime_ns": 1, "entries": [[f"f{seq}.bin", "f", 1000 + seq, 1700000000000000000 + seq, 0, h(seq)]]}}}
 
 
 def big_layer(seq, files, parent):
     entries = [[f"file{i:06d}.dat", "f", 5000 + i, 1700000000000000000 + i, 0, h(seq * 10_000_000 + i)] for i in range(files)]
-    return {"v": 1, "kind": "layer", "seq": seq, "parents": [parent] if parent else [], "expires": 1800000000, "machine": "bench", "put_time": 1799990000,
+    return {"v": 1, "kind": "layer", "seq": seq, "parents": [parent] if parent else [], "expires": 1800000000, "machine": "bench",
             "complete": [f"proj{seq}"], "links": {"skipped": [], "followed": []}, "tree": {f"proj{seq}": {"mtime_ns": 1, "entries": entries}}}
 
 
@@ -86,13 +86,13 @@ def local(n_small=10000, n_big=20, files=5000):
     t = time.time(); path, data, rid = bf.encode("layer", one); te = time.time() - t
     t = time.time(); bf.decode(path, data); td = time.time() - t
     print(f"one layer of 100,000 files: {len(data) / 2**20:.1f} MiB stored; encode {te:.2f}s; decode {td:.2f}s")
-    pend = {"v": 1, "kind": "pending", "seq": 1, "ttl": 21600, "machine": "bench", "for": "put", "objects": sorted(h(i) for i in range(100_000))}
+    pend = {"v": 1, "kind": "pending", "nonce": "00000000000000aa", "seq": 1, "ttl": 21600, "machine": "bench", "for": "put", "objects": sorted(h(i) for i in range(100_000))}
     t = time.time(); path, data, rid = bf.encode("pending", pend); te = time.time() - t
     print(f"one pending file of 100,000 objects: {len(data) / 2**20:.1f} MiB; encode {te:.2f}s")
     t = time.time()
     dels = []
     for s in range(1, 10001):
-        dels.append(bf.encode("delete", {"v": 1, "kind": "delete", "seq": s, "wait": 604800, "machine": "bench", "path": f"d{s % 50}/f{s}.bin", "layer": None}))
+        dels.append(bf.encode("delete", {"v": 1, "kind": "delete", "nonce": "00000000000000aa", "seq": s, "wait": 604800, "machine": "bench", "path": f"d{s % 50}/f{s}.bin", "layer": None}))
     print(f"10,000 delete records: {sum(len(d[1]) for d in dels) / 1e3:.0f} kB total ({len(dels[0][1])} B each); encode {time.time() - t:.2f}s")
 
 
@@ -115,7 +115,7 @@ def server(n=3000, m=1000):
     for s in range(1, n + 1):
         path, data, rid = bf.encode("layer", small_layer(s, parent))
         files.append((path, data)); parent = rid
-    dfiles = [bf.encode("delete", {"v": 1, "kind": "delete", "seq": s, "wait": 604800, "machine": "bench", "path": f"d{s % 50}/f{s}.bin", "layer": None})[:2] for s in range(1, m + 1)]
+    dfiles = [bf.encode("delete", {"v": 1, "kind": "delete", "nonce": "00000000000000aa", "seq": s, "wait": 604800, "machine": "bench", "path": f"d{s % 50}/f{s}.bin", "layer": None})[:2] for s in range(1, m + 1)]
     local_c = threading.local()
 
     def up(item):

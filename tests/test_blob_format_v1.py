@@ -12,13 +12,13 @@ from git_remote_seafile.blob import format_v1 as bf
 
 H1, H2, H3 = "a" * 64, "b" * 64, "0123456789abcdef" * 4
 
-LAYER = {"v": 1, "kind": "layer", "seq": 1234, "parents": [H1], "expires": 1795950000, "machine": "laptop", "put_time": 1795940000,
+LAYER = {"v": 1, "kind": "layer", "seq": 1234, "parents": [H1], "expires": 1795950000, "machine": "laptop",
          "complete": ["data/photos"], "links": {"skipped": [], "followed": ["data/link"]},
          "tree": {"data": {"mtime_ns": 5, "entries": [["notes.txt", "f", 12, 1700000000000000000, 0, H2], ["photos", "d"]]},
                   "data/photos": {"mtime_ns": 6, "entries": [["a.jpg", "f", 3, 1700000000000000001, 1, H3]]}}}
-PENDING = {"v": 1, "kind": "pending", "seq": 1234, "ttl": 21600, "machine": "laptop", "for": "put", "objects": sorted([H2, H3])}
-DELETE = {"v": 1, "kind": "delete", "seq": 2000, "wait": 604800, "machine": "laptop", "path": "data/photos", "layer": None}
-UNDO = {"v": 1, "kind": "undo", "seq": 2001, "cancels": H1, "paths": "all", "expires": 1795950000, "machine": "desk"}
+PENDING = {"v": 1, "kind": "pending", "nonce": "0123456789abcdef", "seq": 1234, "ttl": 21600, "machine": "laptop", "for": "put", "objects": sorted([H2, H3])}
+DELETE = {"v": 1, "kind": "delete", "nonce": "00000000000000a1", "seq": 2000, "wait": 604800, "machine": "laptop", "path": "data/photos", "layer": None}
+UNDO = {"v": 1, "kind": "undo", "nonce": "00000000000000b2", "seq": 2001, "cancels": H1, "paths": "all", "expires": 1795950000, "machine": "desk"}
 SETTING = {"v": 1, "kind": "setting", "name": "housekeeping", "value": "report-only", "machine": "laptop"}
 SAMPLES = {"layer": LAYER, "pending": PENDING, "delete": DELETE, "undo": UNDO, "setting": SETTING}
 
@@ -62,7 +62,7 @@ class Unicode(unittest.TestCase):
         path, data, _ = bf.encode("layer", o)
         body = gzip.decompress(data)
         self.assertTrue(body.isascii())
-        self.assertIn(b"\ud83d\ude00", body)
+        self.assertIn(rb"\ud83d\ude00", body)
         self.assertEqual(bf.decode(path, data)[1], o)
         o["tree"]["data"]["entries"].sort(key=lambda e: e[0], reverse=True)
         with self.assertRaises(bf.FormatError):
@@ -75,7 +75,7 @@ class Names(unittest.TestCase):
         self.assertEqual(p, f"layers/1/0000001234-{rid}")
         self.assertTrue(bf.encode("undo", UNDO)[0].endswith(".undo"))
         self.assertTrue(bf.encode("pending", PENDING)[0].startswith("pending/0000001234-"))
-        self.assertEqual(bf.encode("setting", SETTING)[0].rsplit("-", 1)[0], "settings/housekeeping-laptop")
+        self.assertEqual(bf.encode("setting", SETTING)[0], "settings/" + bf.record_id(SETTING))
 
     def test_a_server_copy_name_is_recognised_before_the_extension(self):
         p, _, rid = bf.encode("undo", UNDO)

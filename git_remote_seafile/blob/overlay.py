@@ -1,9 +1,13 @@
 """The overlay store's core, as pure functions over a listing (BLOB_FOR_A_PERSON.md draft 11, sections 4, 5 and 7; BLOB_FORMAT_V1.md).
 
 Nothing here talks to a server: ``load`` takes the files of a store as ``(path, listed_mtime, bytes)`` (what a listing and a read give) and builds a ``Store``;
-the questions the commands ask are methods of it: which layers count, the view, the order, the parents a new layer would record, the next ``seq``, the keep set.
-Every instant compared is the **listed mtime of a write-once file** (the one deadline rule); nothing reads a clock.  The tests check the view against the
-exhaustive model (``tools/view_model.py``) and the keep rules against ``tools/pending_model.py``.
+the questions the commands ask are methods of it: which layers count, the view, the order, the parents a new layer would record, the next ``seq``, the keep set,
+and **whether housekeeping may free at all** (``verdict``).  Every instant compared is the **listed mtime of a write-once file** (the one deadline rule); nothing
+reads a clock except the one sanity check in ``verdict``.  The tests check the view against the exhaustive model (``tools/view_model.py``) and the keep rules
+against ``tools/pending_model.py``.
+
+Round 16: the view is a path trie (``O(entries x depth)``, not quadratic); a file the reader cannot use is counted **per folder** and stops freeing; one keep
+rule: an entry is freeable when **every** record hiding it is past ``wait + drift`` counted from the later of the record's and the entry's listed time.
 """
 
 from __future__ import annotations
@@ -13,14 +17,29 @@ from typing import Any, Iterable
 
 from . import format_v1 as fmt
 
-#: Housekeeping judges a pending file expired only after ``expires + DRIFT`` seconds (design section 4 (4); PROTOCOL F25, F29): a lease's allowance against a
-#: server clock that steps back and against two nodes whose clocks differ.
+#: Housekeeping judges a pending file expired only after ``expires + DRIFT`` seconds, and a delete record's ``free-after`` is honoured only ``DRIFT`` later
+#: (design section 4 (4); PROTOCOL F25, F29): an allowance against a server clock that steps back and against two nodes whose clocks differ.
 DRIFT = 3600
+#: A run file listed this far from the local clock stops freeing (a gross clock error: a VM resume, a dead RTC battery).
+CLOCK_SANITY = 6 * 3600
+_FOLDER = {"layer": "layers", "pending": "pending", "delete": "deletes", "undo": "deletes", "setting": "settings"}
+
+
+class UnknownLayer(ValueError):
+    """``--at ID`` named a layer that is not a valid layer of this store (unknown, or listed after its deadline)."""
 
 
 def under(p: str, q: str) -> bool:
     """Is path ``p`` at or below path ``q``?  The empty path holds everything."""
     return q == "" or p == q or p.startswith(q + "/")
+
+
+def prefixes(p: str):
+    """``p`` and every folder above it, longest first, ending with the empty path."""
+    while p:
+        yield p
+        p = p.rpartition("/")[0]
+    yield ""
 
 
 @dataclass(frozen=True)
@@ -46,6 +65,47 @@ def files_of(layer: Rec) -> "dict[str, str]":
     return out
 
 
+class _Trie:
+    """The view as a trie: a file at a node, children by name.  A file at ``q`` removes the files above and everything below ``q``; a complete folder drops its
+    subtree (section 5, rules 4 and 7)."""
+
+    __slots__ = ("root",)
+
+    def __init__(self) -> None:
+        self.root: list = [None, {}]
+
+    def clear(self, folder: str) -> None:
+        if folder == "":
+            self.root = [None, {}]
+            return
+        node, parts = self.root, folder.split("/")
+        for part in parts[:-1]:
+            node = node[1].get(part)
+            if node is None:
+                return
+        node[1].pop(parts[-1], None)
+
+    def set(self, path: str, value: str) -> None:
+        node = self.root
+        node[0] = None
+        for part in path.split("/"):
+            node = node[1].setdefault(part, [None, {}])
+            node[0] = None                                 # a file above is shadowed by an entry below
+        node[1] = {}                                       # a file shadows everything below it
+        node[0] = value
+
+    def items(self) -> "dict[str, str]":
+        out: dict[str, str] = {}
+        stack = [("", self.root)]
+        while stack:
+            prefix, node = stack.pop()
+            if node[0] is not None and prefix:
+                out[prefix] = node[0]
+            for name, child in node[1].items():
+                stack.append((f"{prefix}/{name}" if prefix else name, child))
+        return out
+
+
 @dataclass
 class Store:
     layers: "list[Rec]" = field(default_factory=list)          # every layer that parsed, valid or late
@@ -53,8 +113,12 @@ class Store:
     deletes: "list[Rec]" = field(default_factory=list)
     undos: "list[Rec]" = field(default_factory=list)
     settings: "list[Rec]" = field(default_factory=list)
-    invalid: int = 0                                            # files that are not valid records (ignored and counted)
-    too_new: bool = False                                       # a later format: read-only, frees nothing
+    invalid: "dict[str, int]" = field(default_factory=dict)    # files under layers/, pending/, deletes/, settings/ that are not valid records, by folder
+    too_new: bool = False                                       # a later format was met: read-only, frees nothing
+    too_new_in: "set[str]" = field(default_factory=set)
+
+    def invalid_total(self) -> int:
+        return sum(self.invalid.values())
 
     # ---- which records count -------------------------------------------------------------------------------------------------------------------------
     def valid_layers(self) -> "list[Rec]":
@@ -64,7 +128,7 @@ class Store:
     def late_layers(self) -> "list[Rec]":
         return [x for x in self.layers if x.mtime > x.obj["expires"]]
 
-    def live_undos(self) -> "dict[str, list[Rec]]":
+    def _undos_by_record(self) -> "dict[str, list[Rec]]":
         """Undo records that count (listed at or before the ``expires`` they were judged by), by the delete record they cancel."""
         out: dict[str, list[Rec]] = {}
         for u in self.undos:
@@ -72,23 +136,41 @@ class Store:
                 out.setdefault(u.obj["cancels"], []).append(u)
         return out
 
+    def _path_deletes(self) -> "dict[str, list[Rec]]":
+        out: dict[str, list[Rec]] = {}
+        for d in self.deletes:
+            if d.obj["path"] is not None:
+                out.setdefault(d.obj["path"], []).append(d)
+        return out
+
+    @staticmethod
+    def _cancelled(undos: "dict[str, list[Rec]]", d: Rec, path: str) -> bool:
+        for u in undos.get(d.id, ()):
+            paths = u.obj["paths"]
+            if paths == "all" or any(under(path, r) for r in paths):
+                return True
+        return False
+
+    def hiding(self, layer: Rec, path: str, *, _undos=None, _index=None) -> "list[Rec]":
+        """The live delete records that hide ``path`` of ``layer``: newer than the layer, at or above the path, not cancelled for it by a live undo."""
+        undos = _undos if _undos is not None else self._undos_by_record()
+        index = _index if _index is not None else self._path_deletes()
+        return [d for q in prefixes(path) for d in index.get(q, ()) if layer.key < d.key and not self._cancelled(undos, d, path)]
+
     def applies(self, d: Rec, path: str) -> bool:
         """Does delete record ``d`` (a path record) hide ``path``?  Not if a live undo cancelled it for a path above ``path``."""
         if d.obj["path"] is None or not under(path, d.obj["path"]):
             return False
-        for u in self.live_undos().get(d.id, ()):
-            paths = u.obj["paths"]
-            if paths == "all" or any(under(path, r) for r in paths):
-                return False
-        return True
+        return not self._cancelled(self._undos_by_record(), d, path)
 
-    def gone_layers(self) -> "dict[str, Rec]":
-        """Layers a live ``delete --at ID`` hides, by layer id, with the record that hides it (an undo for ``all`` cancels it)."""
-        undone = self.live_undos()
-        out: dict[str, Rec] = {}
+    def gone_layers(self) -> "dict[str, list[Rec]]":
+        """Layers a live ``delete --at ID`` hides, by layer id, with every record that hides it (an undo with ``paths: "all"`` cancels one; a list-form undo of a
+        layer delete is ignored: the format says a layer comes back whole or not at all, section 7 of the design)."""
+        undos = self._undos_by_record()
+        out: dict[str, list[Rec]] = {}
         for d in self.deletes:
-            if d.obj["layer"] is not None and not any(u.obj["paths"] == "all" for u in undone.get(d.id, ())):
-                out.setdefault(d.obj["layer"], d)
+            if d.obj["layer"] is not None and not any(u.obj["paths"] == "all" for u in undos.get(d.id, ())):
+                out.setdefault(d.obj["layer"], []).append(d)
         return out
 
     # ---- the view ------------------------------------------------------------------------------------------------------------------------------------
@@ -96,29 +178,31 @@ class Store:
         """The files a reading returns: path -> hash.
 
         ``at_date``: only layers listed at or before it (every delete record still applies, whatever its date).  ``upto``: only that layer and the layers it had
-        seen (its ``parents``, transitively).  Rules (section 5): the order is ``(seq, id)``; a delete record hides a path in layers older than itself; a complete
-        folder clears what older layers stored under it; a newer file at ``p`` shadows everything under ``p/`` and a newer entry at ``p/c`` shadows an older
-        file at ``p`` (the view is always a tree).
+        seen (its ``parents``, transitively; raises ``UnknownLayer`` for an id that never counted).  Rules (section 5): the order is ``(seq, id)``; a delete record
+        hides a path in layers older than itself; a complete folder clears what older layers stored under it; a newer file at ``p`` shadows everything under ``p/``
+        and a newer entry at ``p/c`` shadows an older file at ``p`` (the view is always a tree).
         """
         gone = self.gone_layers()
         keep_ids = self.ancestors(upto) if upto is not None else None
-        dels = [d for d in self.deletes if d.obj["path"] is not None]
-        fs: dict[str, str] = {}
+        undos, index = self._undos_by_record(), self._path_deletes()
+        trie = _Trie()
         for layer in self.valid_layers():
             if layer.id in gone or (at_date is not None and layer.mtime > at_date) or (keep_ids is not None and layer.id not in keep_ids):
                 continue
-            files = {p: h for p, h in files_of(layer).items()
-                     if not any(layer.key < d.key and self.applies(d, p) for d in dels)}
             for c in layer.obj["complete"]:
-                fs = {p: h for p, h in fs.items() if not under(p, c)}
-            for q in files:
-                fs = {p: h for p, h in fs.items() if not (under(p, q) or under(q, p))}
-            fs.update(files)
-        return fs
+                trie.clear(c)
+            for p, h in files_of(layer).items():
+                if not (index and self.hiding(layer, p, _undos=undos, _index=index)):
+                    trie.set(p, h)
+        return trie.items()
 
     def ancestors(self, layer_id: str) -> "set[str]":
-        """The layer and every layer it had seen, through ``parents``."""
-        by_id = {x.id: x for x in self.valid_layers()}
+        """The layer and every layer it had seen, through ``parents``.  The walk goes through a parent that is late or unreadable-as-valid as long as its record
+        parsed, so a hole in the middle never hides the layers behind it (round 16, Opus D4); an id that is not a valid layer raises ``UnknownLayer``."""
+        by_id = {x.id: x for x in self.layers}
+        valid = {x.id for x in self.valid_layers()}
+        if layer_id not in valid:
+            raise UnknownLayer(f"layer {layer_id[:12]} never counted in this store (unknown, or listed after its deadline)")
         out, todo = set(), [layer_id]
         while todo:
             i = todo.pop()
@@ -141,30 +225,35 @@ class Store:
         return sorted(x.id for x in valid if x.id not in named)
 
     # ---- the keep set (section 4 (5)) ---------------------------------------------------------------------------------------------------------------
-    def free_after(self, d: Rec) -> int:
+    @staticmethod
+    def free_after(d: Rec) -> int:
+        """The undo date a person is told: the record's own listed time plus its ``wait``."""
         return d.mtime + d.obj["wait"]
 
     def keep_set(self, now: int, *, drift: int = DRIFT) -> "tuple[set[str], set[str]]":
         """``(keep, candidates)`` at housekeeping time ``now`` (the listed time of its run file).
 
-        ``keep`` is every object some reading can still return: the entries of every valid layer **minus what a delete record past its ``free-after`` hides**
-        (taken over entries ``(layer, path)``, so the same bytes under two names survive the delete of one), the objects of a deleted layer until that record's
-        ``free-after``, and every pending file's objects until ``expires + drift``.  ``candidates`` is what housekeeping may free: objects named only by
-        hidden entries past their ``free-after``, by a deleted layer past its ``free-after``, or by an expired pending file, and by nothing in ``keep``.
-        A late layer names nothing (it never counted).
+        ``keep`` is every object some reading can still return: the entries of every valid layer **minus what delete records past their time hide**, the objects
+        of a deleted layer until its records' time, and every pending file's objects until ``expires + drift``.  An entry hidden by several records is freeable only
+        when **every** one is past ``max(record's listed time, the entry's layer's listed time) + wait + drift`` (the latest rule; an entry that landed after its
+        hiding record has its own window, so a put that lands hidden still has an undo window).  Taken over entries ``(layer, path)``: the same bytes under two
+        names survive the delete of one.  ``candidates`` is what housekeeping may free: objects named only by freeable entries, by a deleted layer past its time,
+        or by an expired pending file, and by nothing in ``keep``.  A late layer names nothing (it never counted).  **Call ``verdict`` first: this function does not
+        know about files it could not read.**
         """
         keep: set[str] = set()
         cand: set[str] = set()
         gone = self.gone_layers()
-        dels = [d for d in self.deletes if d.obj["path"] is not None]
+        undos, index = self._undos_by_record(), self._path_deletes()
         for layer in self.valid_layers():
-            g = gone.get(layer.id)
-            if g is not None:
-                (cand if now >= self.free_after(g) else keep).update(files_of(layer).values())
+            recs = gone.get(layer.id)
+            if recs is not None:
+                freeable = all(now >= d.mtime + d.obj["wait"] + drift for d in recs)
+                (cand if freeable else keep).update(files_of(layer).values())
                 continue
             for p, h in files_of(layer).items():
-                hiding = [d for d in dels if layer.key < d.key and self.applies(d, p)]
-                if hiding and all(now >= self.free_after(d) for d in hiding):
+                hiding = self.hiding(layer, p, _undos=undos, _index=index) if index else []
+                if hiding and all(now >= max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in hiding):
                     cand.add(h)
                 else:
                     keep.add(h)
@@ -172,36 +261,72 @@ class Store:
             (cand if now > pf.mtime + pf.obj["ttl"] + drift else keep).update(pf.obj["objects"])
         return keep, cand - keep
 
+    # ---- may housekeeping free at all? ------------------------------------------------------------------------------------------------------------
+    def verdict(self, now: int, *, cache_valid_layers: int = 0, local_now: "int | None" = None) -> "tuple[str, str]":
+        """``("free", "")`` or ``("refuse", reason)``: the fail-closed rules in the one function every caller shares (round 16).
+
+        Refuses on: a later format; **any file under ``layers/``, ``pending/``, ``deletes/`` or ``settings/`` that is not a valid record** (named per folder: an
+        unreadable pending file stops the run, section 4 (6)); fewer valid layers than the cache knew; **late layers that make a copied store** (any late layer and no
+        valid one, or more than ``max(5, 5%)`` late: a store re-uploaded or synced loses its timestamps, and a cold machine has no cache to notice); a run file listed
+        before the newest time seen (the clock stepped back); a run file listed more than ``CLOCK_SANITY`` from ``local_now`` when that is known.
+        """
+        if self.too_new:
+            return "refuse", "a record of a later format is present (" + ", ".join(sorted(self.too_new_in)) + "): upgrade before freeing"
+        bad = {k: v for k, v in self.invalid.items() if v}
+        if bad:
+            return "refuse", "files that are not valid records: " + ", ".join(f"{v} in {k}/" for k, v in sorted(bad.items()))
+        valid, late = len(self.valid_layers()), len(self.late_layers())
+        if valid < cache_valid_layers:
+            return "refuse", f"{valid} valid layers listed, {cache_valid_layers} known before"
+        if late and (valid == 0 or late > max(5, (valid + late) // 20)):
+            return "refuse", f"{late} of {valid + late} layers are listed after their expires (a store copied by upload or sync loses its timestamps)"
+        newest = max((x.mtime for x in (*self.layers, *self.pending, *self.deletes, *self.undos, *self.settings)), default=0)
+        if now < newest:
+            return "refuse", f"the run file is listed at {now}, before the newest file ({newest}): the server's clock stepped back"
+        if local_now is not None and abs(now - local_now) > CLOCK_SANITY:
+            return "refuse", f"the run file's listed time and this machine's clock differ by {abs(now - local_now)} s"
+        return "free", ""
+
 
 def load(files: "Iterable[tuple[str, int, bytes]]") -> Store:
     """Build a ``Store`` from ``(path, listed_mtime, data)`` of every file under ``layers/``, ``pending/``, ``deletes/`` and ``settings/``.
 
-    A file that is not one of ours is skipped silently (``blobs/`` and ``gc/`` are not read here); a file of ours that is not a valid record is counted in
-    ``invalid`` and ignored; a ` (n)` copy of the same content is one record with the earliest listed time; a record of a later format sets ``too_new``.
+    A file elsewhere is skipped (``blobs/`` and ``gc/`` are not read here).  **A file under one of the four folders that is not a v1 name, or whose content is not a
+    valid record, is counted in ``invalid`` by folder** (never skipped silently: round 16, Opus E3); a ` (n)` copy of the same content is one record with the
+    earliest listed time; a record of a later format sets ``too_new`` and does not hide the count of the others.
     """
     st = Store()
     groups: dict[tuple[str, str], list[tuple[str, int, bytes]]] = {}
     for path, mtime, data in files:
+        if not fmt.is_ours(path):
+            continue
         parsed = fmt.parse_path(path)
         if parsed is None:
+            folder = path.split("/", 1)[0]
+            st.invalid[folder] = st.invalid.get(folder, 0) + 1
             continue
         groups.setdefault((parsed[0], parsed[2]), []).append((path, mtime, data))
     bucket = {"layer": st.layers, "pending": st.pending, "delete": st.deletes, "undo": st.undos, "setting": st.settings}
     for (kind, _), copies in sorted(groups.items()):
         ok = None
+        newer = False
         for path, mtime, data in copies:
             try:
                 k, obj, rid = fmt.decode(path, data)
             except fmt.TooNew:
-                st.too_new = True
+                newer = True
                 continue
             except fmt.FormatError:
                 continue
             if ok is None or mtime < ok.mtime:
                 ok = Rec(k, rid, obj, mtime, path)
+        if newer:
+            st.too_new = True
+            st.too_new_in.add(_FOLDER[kind])
         if ok is None:
-            if not st.too_new:
-                st.invalid += 1
+            if not newer:
+                folder = _FOLDER[kind]
+                st.invalid[folder] = st.invalid.get(folder, 0) + 1
             continue
         bucket[kind].append(ok)
     return st
