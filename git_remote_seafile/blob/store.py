@@ -386,11 +386,13 @@ class Store:
 
     # -- put ------------------------------------------------------------------------------------------------------
 
-    def put(self, path: Path, progress: "Callable[[int, int], None] | None" = None, pin: "str | None" = None) -> Put:
+    def put(self, path: Path, progress: "Callable[[int, int], None] | None" = None, pin: "str | None" = None,
+            presence: "dict[str, int] | None" = None) -> Put:
         """Hash, upload if absent, and prove it: the object is listed at its size under its hash name.
 
         With *pin* the pin is written (and read back) **before** the object is listed: a pinner lists after its pin is
-        readable, which is what a later ``gc`` relies on (STORE.md D6).
+        readable, which is what a later ``gc`` relies on (STORE.md D6).  With *presence* (object name -> listed size of the object's fan-out folder, **proved fresh by
+        the caller**: the overlay put's witness chain) the presence check uses it and asks nothing: the 30-second in-process listing is never trusted there.
         """
         if pin:
             from . import pins
@@ -404,7 +406,7 @@ class Store:
         ref = refs.full(f"sha256:{hex_digest}")
         if pin:
             pins.write(self, pin, [ref])
-        have = self._listed_size(ref, fresh=bool(pin))
+        have = presence.get(ref.hex) if presence is not None else self._listed_size(ref, fresh=bool(pin))
         if have == size:
             return Put(ref, size, uploaded=False)
         directory = self.blob_dir(ref.hex)

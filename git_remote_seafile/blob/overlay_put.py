@@ -1,12 +1,31 @@
 """The writer of the overlay store's ``put`` (BLOB_FOR_A_PERSON.md draft 11, section 4 rules 1 to 6; BLOB_FORMAT_V1.md): pending file, objects, layer.
 
 This is the first code that writes to a server.  It is the **core of one put**, with every step a request the trail corpus can hold between two steps
-(``tools/pending_trails.json``, replayed by ``tests/test_overlay_replay.py``): claim ``seq`` from a fresh read of the store, write the pending file and read it back,
-prove the listing fresh (the witness), put each object (0.11's ``Store.put``: presence, upload, read-back), write the layer, **list it and only then say stored**,
-delete the pending file (every copy).  No clock decides anything here: every deadline is judged by a **listed time** of a write-once file (the one deadline rule);
-the local clock only decides *when to renew* (``now``), and a wrong one costs a renewal, never a loss.
+(``tools/pending_trails.json``, replayed by ``tests/test_overlay_replay.py``).  The steps, in order, and the request each makes:
 
-Not in this slice (the rows of the plan): ``delete``, ``undo``, housekeeping, the cache, bindings and names, the commands.
+1. plan: hash every file, build the tree, ``encode`` the layer with placeholders (the cap is found **before** anything is written), refuse a duplicate path or a file and a
+   folder of one name, normalise names to NFC; ``hidden_history_risk`` (F24);
+2. ``read_store``: a fresh listing of every folder and a read of every record; refuse on a later format and on an invalid file under ``layers/`` or ``deletes/``;
+   ``seq`` is the largest ``seq`` in any **name**, plus one; ``parents`` are the tips of the valid layers;
+3. write a pending file (a ``nonce`` of its own), **list the folder** for its earliest listed time at the written size, read it back (rule 1); delete the previous
+   attempt's pending file only now;
+4. the witness: root listing (``oid``) -> ``pending/`` shows the file; and the top two shards of ``layers/`` and ``deletes/`` through the same root: a record there that the
+   read of step 2 did not see means that read was stale, and the put starts again;
+5. **proved presence**: ``blobs/`` and each fan-out folder through the same chain; ``Store.put`` per object with that listing (never its 30-second cache);
+6. **renew inside the object loop** when half the ``ttl`` has passed on the local clock: a renewal is a new write with its own listed time; **one listed after the previous
+   file's ``expires`` is a new pending file**: witness again, recheck presence of every object (the corpus row ``renewal_trusted_after_the_old_expiry``); the old file is
+   deleted only after that;
+7. before the layer: if the local clock says the deadline is near, renew (the clock only *avoids* a write: a wrong clock costs a renewal, never a loss);
+8. write the layer and **list it**: its listed time must be at or before ``expires``; a late layer is ignored by every reader, the put starts again and deletes the late
+   layer once the retry lands; a layer reported ok and not listed (or listed at another size) is written again;
+9. delete every copy of the pending file; say stored.
+
+The outcome has three states: ``stored``, ``not stored`` and ``unknown`` (a write may have landed: its answer was lost and the folder does not show it yet; the pending file
+is **kept** and expires on its own).  Every other failure deletes the put's pending files by exact name.
+
+No clock decides a deadline: every deadline is judged by a **listed time** of a write-once file (the one deadline rule); the local clock decides only *when to renew*.
+
+Not in this slice (the plan): ``delete``, ``undo``, housekeeping, the cache (``read_store`` reads every record), bindings and names, the commands.
 """
 
 from __future__ import annotations
@@ -14,7 +33,8 @@ from __future__ import annotations
 import hashlib
 import os
 import time
-from dataclasses import dataclass, field
+import unicodedata
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -24,9 +44,15 @@ from . import freshness
 from . import overlay as ov
 from .store import Store, StoreError
 
+DEFAULT_TTL = 6 * 3600
+
 
 class LostWrite(StoreError):
     """A write was answered and is not in the listing (or is listed at another size): it did not land."""
+
+
+class _Restart(Exception):
+    """This attempt cannot go on and the put starts again (its reason is the text)."""
 
 
 @dataclass(frozen=True)
@@ -50,12 +76,23 @@ class FileSpec:
 
 @dataclass
 class PutResult:
-    stored: bool
+    outcome: str = "not stored"          # stored | not stored | unknown
     layer: "Written | None" = None
     seq: int = 0
     attempts: int = 0
     objects: "list[str]" = field(default_factory=list)
     why: str = ""
+    restarts: "list[str]" = field(default_factory=list)       # the reason of each restart: late, lost, stale, renewal lapsed
+    notes: "list[str]" = field(default_factory=list)
+    hidden_by: "list[str]" = field(default_factory=list)      # delete records newer than the layer that hide some of its paths (it landed hidden: draft section 7)
+
+    @property
+    def stored(self) -> bool:
+        return self.outcome == "stored"
+
+    def as_json(self) -> "dict[str, Any]":
+        return {"schema": 1, "outcome": self.outcome, "layer": self.layer.id if self.layer else None, "seq": self.seq, "attempts": self.attempts,
+                "restarts": self.restarts, "why": self.why, "notes": self.notes, "landed_hidden_by": self.hidden_by}
 
 
 def sha256_file(path: Path) -> "tuple[str, int]":
@@ -68,19 +105,30 @@ def sha256_file(path: Path) -> "tuple[str, int]":
 
 
 def tree_of(specs: "list[tuple[FileSpec, str, int]]", complete: "list[str]") -> "dict[str, Any]":
-    """The layer's ``tree`` object per folder, from ``(spec, hash, size)`` rows and the folders the layer is complete for."""
+    """The layer's ``tree`` object per folder from ``(spec, hash, size)`` rows and the folders the layer is complete for.  A duplicate path, or a file and a folder of one name,
+    raises ``StoreError`` here, before anything is written."""
     t: dict[str, dict[str, list]] = {"": {}}
+    files: set[str] = set()
     for c in complete:
         parts = c.split("/")
         for i in range(len(parts)):
             t.setdefault("/".join(parts[:i + 1]), {})
             t["/".join(parts[:i])][parts[i]] = ["d"]
     for spec, digest, size in specs:
+        if spec.path in files:
+            raise StoreError(f"{spec.path} is named twice in one put")
+        files.add(spec.path)
         parts = spec.path.split("/")
         for i in range(len(parts) - 1):
             t.setdefault("/".join(parts[:i + 1]), {})
-            t["/".join(parts[:i])][parts[i]] = ["d"]
-        t["/".join(parts[:-1])][parts[-1]] = ["f", size, spec.mtime_ns, 1 if spec.executable else 0, digest]
+            parent = "/".join(parts[:i])
+            if t[parent].get(parts[i]) not in (None, ["d"]):
+                raise StoreError(f"{'/'.join(parts[:i + 1])} is a file and a folder in one put")
+            t[parent][parts[i]] = ["d"]
+        parent = "/".join(parts[:-1])
+        if t[parent].get(parts[-1]) == ["d"] or spec.path in t:
+            raise StoreError(f"{spec.path} is a file and a folder in one put")
+        t[parent][parts[-1]] = ["f", size, spec.mtime_ns, 1 if spec.executable else 0, digest]
     tree = {}
     for folder, ents in t.items():
         if folder == "" and not ents:
@@ -90,13 +138,23 @@ def tree_of(specs: "list[tuple[FileSpec, str, int]]", complete: "list[str]") -> 
     return tree
 
 
+def _largest_folders(specs: "list[tuple[FileSpec, str, int]]", n: int = 3) -> str:
+    counts: dict[str, int] = {}
+    for spec, _, _ in specs:
+        top = spec.path.split("/", 1)[0] if "/" in spec.path else spec.path
+        counts[top] = counts.get(top, 0) + 1
+    return ", ".join(f"{k} ({v} files)" for k, v in sorted(counts.items(), key=lambda kv: -kv[1])[:n])
+
+
 class OverlayWriter:
     """Writes one overlay ``put`` through a ``Store``'s client.  ``machine`` is the label of this machine (format section 2, rule 7); ``ttl`` the setting
-    ``pending-expiry``; ``now`` the local clock (renewal only); ``actor`` a header the test stub reads to hold one actor's request."""
+    ``pending-expiry`` (``None``: read it from ``settings/``, else six hours); ``now`` the local clock (renewal only); ``actor`` a header the test stub reads to hold one
+    actor's request; ``margin`` how many seconds before ``expires`` the writer renews instead of writing the layer."""
 
-    def __init__(self, store: Store, machine: str, *, ttl: int = 6 * 3600, now: "Callable[[], float]" = time.time, actor: "str | None" = None,
-                 renew_after: float = 0.5, token: "Callable[[], str]" = lambda: os.urandom(8).hex()) -> None:
+    def __init__(self, store: Store, machine: str, *, ttl: "int | None" = None, now: "Callable[[], float]" = time.time, actor: "str | None" = None,
+                 renew_after: float = 0.5, margin: "float | None" = None, token: "Callable[[], str]" = lambda: os.urandom(8).hex()) -> None:
         self.store, self.machine, self.ttl, self.now, self.renew_after, self.token = store, machine, ttl, now, renew_after, token
+        self.margin = margin
         self.client = store.client
         self.repo = store.repo_id
         if actor:
@@ -110,7 +168,7 @@ class OverlayWriter:
         return f"{self.store.root}/{name}"
 
     def _entries(self, folder: str) -> "list[dict[str, Any]]":
-        return [e for e in (self.client.list_dir_checked(self.repo, self._folder(folder), fresh=True) or [])]
+        return list(self.client.list_dir_checked(self.repo, self._folder(folder), fresh=True) or [])
 
     def read_store(self) -> ov.Store:
         """Every file under ``layers/``, ``pending/``, ``deletes/`` and ``settings/`` through a fresh listing, read and loaded.  (A cache and zip tasks come later.)"""
@@ -132,23 +190,36 @@ class OverlayWriter:
     # ---- one write-once record ------------------------------------------------------------------------------------------------------------------
     def write_record(self, kind: str, obj: "dict[str, Any]") -> Written:
         """Upload a record with ``replace=0``, then **list the folder** and take the record's listed time from the listing: the earliest copy of the name whose listed size is
-        the size written (a cut body is not there).  Raises ``LostWrite`` when no copy is listed at that size (the write did not land)."""
+        the size written (a cut body is not there, and a cut copy of **our own** record is deleted by exact name).  An error from the upload does not end it: the folder is
+        listed first (F28: the write may have landed and its answer been lost).  Raises ``LostWrite`` when no copy is listed at that size."""
         path, data, rid = fmt.encode(kind, obj)
         folder, _, name = path.rpartition("/")
         self.client.mkdir_p(self.repo, self._folder(folder))
+        error: "SeafileAPIError | None" = None
         try:
             self.client.upload_file(self.repo, self._folder(folder), name, data, replace=False)
         except SeafileAPIError as exc:
-            raise StoreError(f"could not write {path}: {exc}") from None
-        copies, listed = [], []
+            error = exc
+        copies, listed, cut = [], [], []
         for e in self._entries(folder):
             if e.get("type") == "dir":
                 continue
             parsed = fmt.parse_path(f"{folder}/{e['name']}")
-            if parsed is not None and parsed[0] == kind and parsed[2] == rid and e.get("size") == len(data):
+            if parsed is None or parsed[0] != kind or parsed[2] != rid:
+                continue
+            if e.get("size") == len(data):
                 copies.append(f"{folder}/{e['name']}")
                 listed.append(int(e.get("mtime") or 0))
+            else:
+                cut.append(f"{folder}/{e['name']}")
+        for c in cut:                                   # our own record, cut by a proxy: it is invalid for every reader and it stops freeing
+            try:
+                self.client.delete_file_checked(self.repo, self._folder(c))
+            except Exception:                           # noqa: BLE001 - best effort: the next read counts it
+                pass
         if not copies:
+            if error is not None:
+                raise StoreError(f"could not write {path}: {error}") from None
             raise LostWrite(f"{path} was written and is not listed at {len(data)} bytes: it did not land")
         return Written(path, rid, min(listed), tuple(copies), len(data))
 
@@ -166,81 +237,220 @@ class OverlayWriter:
                 return obj
         raise LostWrite(f"{w.path} is listed and cannot be read back as the record written")
 
-    def delete_copies(self, w: Written) -> None:
-        """Delete every listed copy of a record by exact name (the put's pending file; a retried upload leaves a ` (1)`)."""
+    def delete_copies(self, w: "Written | None") -> None:
+        """Delete every listed copy of a record by exact name (the put's pending file; a retried upload leaves a ` (1)`).  A name that is gone is harmless."""
+        if w is None:
+            return
         for c in w.copies:
-            self.client.delete_file_checked(self.repo, self._folder(c))
+            try:
+                self.client.delete_file_checked(self.repo, self._folder(c))
+            except SeafileAPIError:
+                pass
 
     # ---- the steps of a put ----------------------------------------------------------------------------------------------------------------------
-    def write_pending(self, seq: int, objects: "list[str]", kind: str = "put", tries: int = 3) -> "tuple[Written, int]":
-        """Write a pending file and read it back; returns it and its ``expires`` (its earliest listed time plus its ``ttl``).  A write that did not land is written again
-        (a new nonce: a lost write leaves nothing to collide with)."""
+    def write_pending(self, seq: int, objects: "list[str]", ttl: int, kind: str = "put", tries: int = 3, written: "list[Written] | None" = None) -> "tuple[Written, int]":
+        """Write a pending file, list it, read it back; returns it and its ``expires`` (its earliest listed time plus its ``ttl``).  A write that did not land, or that
+        reads back wrong, is written again with a new nonce; the file that read back wrong is deleted by exact name once a readable one is read back."""
+        broken: list[Written] = []
         for _ in range(tries):
-            obj = {"v": 1, "kind": "pending", "nonce": self.token()[:16].ljust(16, "0"), "seq": seq, "ttl": self.ttl, "for": kind, "machine": self.machine,
+            obj = {"v": 1, "kind": "pending", "nonce": self.token()[:16].ljust(16, "0"), "seq": seq, "ttl": ttl, "for": kind, "machine": self.machine,
                    "objects": sorted(set(objects))}
             try:
                 w = self.write_record("pending", obj)
-                self.read_back(w, "pending")
             except LostWrite:
                 continue
-            return w, w.listed + self.ttl
+            if written is not None:
+                written.append(w)
+            try:
+                self.read_back(w, "pending")
+            except LostWrite:
+                broken.append(w)
+                continue
+            for b in broken:
+                self.delete_copies(b)
+            return w, w.listed + ttl
         raise StoreError("the pending file would not land after three tries; nothing was uploaded")
 
     def witness(self, w: Written) -> None:
         """Prove the ``pending/`` listing fresh: the root's entry for ``pending`` must carry the id the folder's own listing sends, and the folder must show the file
-        (the pending file *is* the witness: it was written a moment ago).  Raises ``freshness.NotFresh``."""
+        (any copy of it: the pending file *is* the witness).  Raises ``freshness.NotFresh``."""
         root = freshness._root(self.store)
         folder = freshness._child(self.store, root, "pending", "the pending folder")
-        if w.path.rpartition("/")[2] not in folder.names():
+        names = set(folder.names())
+        if not any(c.rpartition("/")[2] in names for c in w.copies):
             raise freshness.NotFresh("the pending folder's listing does not show the pending file written a moment ago: nothing is decided from it")
+
+    def stale_reads(self, st: ov.Store) -> "list[str]":
+        """Names in the top two shards of ``layers/`` and ``deletes/``, listed through the same proved root, that the read of ``st`` did not see: the read was stale (the
+        claim of ``seq`` and the ``parents`` came from it).  An empty list is a fresh read."""
+        root = freshness._root(self.store)
+        known = {x.id for x in (*st.layers, *st.deletes, *st.undos)}
+        missing: list[str] = []
+        for top in ("layers", "deletes"):
+            if root.entry(top) is None:
+                continue
+            listing = freshness._child(self.store, root, top, f"the {top} folder")
+            shards = sorted((str(e["name"]) for e in listing.entries if e.get("type") == "dir" and str(e["name"]).isdigit()), key=int)[-2:]
+            for shard in shards:
+                inner = freshness._child(self.store, listing, shard, f"{top}/{shard}")
+                for e in inner.entries:
+                    parsed = fmt.parse_path(f"{top}/{shard}/{e['name']}")
+                    if parsed is not None and parsed[2] not in known:
+                        missing.append(f"{top}/{shard}/{e['name']}")
+        return missing
+
+    def proved_presence(self, objects: "list[str]") -> "dict[str, int]":
+        """The listed size of every object of these hashes that is in the store, from ``blobs/`` and each fan-out folder **proved fresh through the root's id chain**
+        (never the 30-second cache of ``Store.put``).  A folder that is not there holds nothing."""
+        root = freshness._root(self.store)
+        if root.entry("blobs") is None:
+            return {}
+        blobs = freshness._child(self.store, root, "blobs", "the blobs folder")
+        out: dict[str, int] = {}
+        for xx in sorted({h[:2] for h in objects}):
+            if blobs.entry(xx) is None:
+                continue
+            for e in freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries:
+                if e.get("type") != "dir" and isinstance(e.get("size"), int) and isinstance(e.get("name"), str):
+                    out[e["name"]] = e["size"]
+        return out
+
+    def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", tick: "Callable[[], bool] | None" = None) -> None:
+        """Every object present on a proved listing, uploaded if absent (0.11's ``Store.put``: upload, commit, read-back).  The pending file already protects them.
+
+        ``tick`` is called **between objects** (the renewal rule: a long put renews inside the loop); when it says the renewal lapsed, the presence of **every** object is
+        rechecked from the start on a new proved listing."""
+        for _ in range(5):
+            presence = self.proved_presence([d for _, d, _ in hashed])
+            lapsed = False
+            for spec, digest, size in hashed:
+                if tick is not None and tick():
+                    lapsed = True
+                    break
+                stored = self.store.put(spec.source, presence=presence)
+                if stored.ref.hex != digest:
+                    raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
+                presence[digest] = size
+            if not lapsed:
+                return
+        raise _Restart("renewal lapsed")
+
+    def _renew(self, pending: Written, expires: int, seq: int, objects: "list[str]", ttl: int, written: "list[Written]") -> "tuple[Written, int, bool]":
+        """A renewal is a new write with its own listed time.  Returns it, its ``expires`` and whether it **lapsed** (listed after the previous file's ``expires``: then it is
+        a new pending file, witnessed again).  The old file is deleted only after the new one is read back (and witnessed)."""
+        new, new_expires = self.write_pending(seq, objects, ttl, written=written)
+        lapsed = new.listed > expires
+        if lapsed:
+            self.witness(new)
+        self.delete_copies(pending)
+        return new, new_expires, lapsed
+
+    # ---- one put ---------------------------------------------------------------------------------------------------------------------------------
+    def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3) -> PutResult:
+        """Plan, claim, protect, store the objects, write the layer, list it in time, release the pending file (the module docstring has the steps)."""
+        self.store.check_root(create=True)
+        self.store.require_writable()
+        risk = self.client.hidden_history_risk(self.repo, "objects") if hasattr(self.client, "hidden_history_risk") else None
+        if risk:
+            raise StoreError(risk)
+        specs = [replace(f, path=unicodedata.normalize("NFC", f.path)) for f in files]
+        comp = sorted(unicodedata.normalize("NFC", c) for c in complete)
+        hashed = []
+        for spec in specs:
+            digest, size = sha256_file(spec.source)
+            hashed.append((spec, digest, size))
+        objects = [d for _, d, _ in hashed]
+        tree = tree_of(hashed, comp)
+        try:                                                    # the cap is found before anything is written
+            fmt.encode("layer", {"v": 1, "kind": "layer", "seq": 0, "parents": [], "expires": 0, "machine": self.machine, "complete": comp,
+                                 "links": {"skipped": [], "followed": []}, "tree": tree})
+        except fmt.FormatError as exc:
+            raise StoreError(f"{exc}; the largest folders are {_largest_folders(hashed)}") from None
+        result = PutResult(objects=objects)
+        written: list[Written] = []                              # every pending file this put wrote
+        late: list[Written] = []
+        keep_pending = False
+        previous: "Written | None" = None
+        try:
+            for attempt in range(1, attempts + 1):
+                result.attempts = attempt
+                st = self.read_store()
+                if st.too_new:                                   # a later format: read-only (an unreadable file under pending/ or settings/ only stops *freeing*)
+                    raise StoreError("this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade before writing")
+                bad = {k: v for k, v in st.invalid.items() if v and k in ("layers", "deletes")}
+                if bad:                                          # they decide the order and the parents: a put beside one would give `--at ID` a wrong history
+                    raise StoreError("files that are not valid records under " + ", ".join(f"{k}/ ({v})" for k, v in sorted(bad.items()))
+                                     + "; nothing was written (a person removes them in the web interface)")
+                result.notes = [f"{v} file(s) under {k}/ are not valid records" for k, v in sorted(st.invalid.items()) if v and k not in ("layers", "deletes")]
+                setting = st.setting("pending-expiry")
+                ttl = self.ttl if self.ttl is not None else (int(setting.obj["value"]) if setting is not None and isinstance(setting.obj["value"], int) else DEFAULT_TTL)
+                seq, parents = st.next_seq(), st.tips()
+                pending, expires = self.write_pending(seq, objects, ttl, written=written)
+                self.delete_copies(previous)                     # only now: the new file is read back
+                previous = None
+                try:
+                    self.witness(pending)
+                    stale = self.stale_reads(st)
+                    if stale:
+                        raise _Restart("stale")
+                    margin = self.margin if self.margin is not None else ttl * 0.1
+                    lease: "dict[str, Any]" = {"pending": pending, "expires": expires, "started": self.now()}
+
+                    def tick(lease=lease, seq=seq, ttl=ttl, margin=margin) -> bool:
+                        """Renew when due (half the ttl on the local clock, or the deadline near); True when the renewal **lapsed**: a new pending file."""
+                        if not (self.now() - lease["started"] > ttl * self.renew_after or self.now() >= lease["expires"] - margin):
+                            return False
+                        new, new_expires, lapsed = self._renew(lease["pending"], lease["expires"], seq, objects, ttl, written)
+                        lease.update(pending=new, expires=new_expires, started=self.now())
+                        if lapsed:
+                            result.restarts.append("renewal lapsed")
+                        return lapsed
+
+                    self._ensure_objects(hashed, tick)
+                    for _ in range(5):                           # the last look before the layer: a lapsed renewal here rechecks every object again
+                        if not tick():
+                            break
+                        self._ensure_objects(hashed, tick)
+                    pending, expires = lease["pending"], int(lease["expires"])
+                    keep_pending = True                          # a layer may land from here: unless it is proved absent the pending file stays
+                    layer = self.write_layer(seq, parents, expires, comp, tree)
+                    keep_pending = False
+                except _Restart as why:
+                    result.restarts.append(str(why))
+                    previous = pending
+                    continue
+                except LostWrite:
+                    keep_pending = False
+                    result.restarts.append("lost")
+                    previous = pending
+                    continue
+                if layer.listed > expires:                       # listed late: ignored by every reader; start again, and remove it once the retry lands
+                    result.restarts.append("late")
+                    late.append(layer)
+                    previous = pending
+                    continue
+                self.delete_copies(pending)
+                for lw in late:
+                    self.delete_copies(lw)
+                result.outcome, result.layer, result.seq = "stored", layer, seq
+                paths = [s.path for s, _, _ in hashed]
+                after = self.read_store()
+                result.hidden_by = [d.id for d in after.deletes if d.obj["path"] is not None and (seq, layer.id) < d.key
+                                    and any(ov.under(p, d.obj["path"]) for p in paths)]
+                return result
+            result.why = "the layer was not listed in time after every try: " + ", ".join(result.restarts)
+            return result
+        except StoreError as exc:
+            if keep_pending:                                     # the layer's answer is unknown: it may land later; its pending file expires on its own
+                result.outcome, result.why = "unknown", str(exc)
+                return result
+            raise
+        finally:
+            if not keep_pending:
+                for w in written:
+                    self.delete_copies(w)
 
     def write_layer(self, seq: int, parents: "list[str]", expires: int, complete: "list[str]", tree: "dict[str, Any]") -> Written:
         obj = {"v": 1, "kind": "layer", "seq": seq, "parents": sorted(parents), "expires": expires, "machine": self.machine,
                "complete": sorted(complete), "links": {"skipped": [], "followed": []}, "tree": tree}
         return self.write_record("layer", obj)
-
-    # ---- one put ---------------------------------------------------------------------------------------------------------------------------------
-    def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3) -> PutResult:
-        """Hash, claim, protect, store the objects, write the layer, list it in time, release the pending file.
-
-        A layer listed after the ``expires`` it relied on does not count: the put starts again (a new ``seq`` claim from a fresh read, a new pending file, a presence
-        recheck), at most ``attempts`` times; ``stored`` is False and ``why`` says so if none lands in time.
-        """
-        self.store.check_root(create=True)
-        self.store.require_writable()
-        hashed = []
-        for spec in files:
-            digest, size = sha256_file(spec.source)
-            hashed.append((spec, digest, size))
-        objects = [d for _, d, _ in hashed]
-        result = PutResult(stored=False)
-        for attempt in range(1, attempts + 1):
-            result.attempts = attempt
-            st = self.read_store()
-            if st.too_new:                                      # a later format: read-only (an unreadable file only stops *freeing*)
-                raise StoreError("this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade before writing")
-            seq, parents = st.next_seq(), st.tips()
-            pending, expires = self.write_pending(seq, objects)
-            started = self.now()
-            try:
-                self.witness(pending)
-                for spec, digest, _size in hashed:              # presence, upload, read-back (0.11's put): the pending file already protects them
-                    stored = self.store.put(spec.source)
-                    if stored.ref.hex != digest:
-                        raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
-                if self.now() - started > self.ttl * self.renew_after:        # a long put renews: a new write, its own listed time
-                    renewal, expires = self.write_pending(seq, objects)
-                    self.delete_copies(pending)
-                    pending = renewal
-                layer = self.write_layer(seq, parents, expires, list(complete), tree_of(hashed, list(complete)))
-            except LostWrite:
-                self.delete_copies(pending)
-                continue
-            if layer.listed > expires:                          # listed late: ignored by every reader; start again
-                self.delete_copies(pending)
-                continue
-            self.delete_copies(pending)
-            result.stored, result.layer, result.seq, result.objects = True, layer, seq, objects
-            return result
-        result.why = "the layer was not listed in time after every try"
-        return result

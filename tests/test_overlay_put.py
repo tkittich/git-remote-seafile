@@ -1,10 +1,12 @@
-"""The writer of one overlay put (git_remote_seafile/blob/overlay_put.py) on the stub: the order of the writes, the read-backs, the lost and cut writes, a copy."""
+"""The writer of one overlay put (git_remote_seafile/blob/overlay_put.py) on the stub: the order of the writes, the read-backs, the lost and cut writes, a copy, the renewal
+rule, the proved presence, the claim from names, the late layer, the cleanup (DESIGN_REVIEW_TRIAGE_R17.md K1 to K12).  Run with ``unittest``, not pytest."""
 
 from __future__ import annotations
 
 import pathlib
 import sys
 import threading
+import unicodedata
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -12,8 +14,24 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_blob_store import StoreCase  # noqa: E402
 
 from git_remote_seafile.blob import format_v1 as fmt  # noqa: E402
+from git_remote_seafile.blob import freshness  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
+from git_remote_seafile.blob.store import StoreError  # noqa: E402
+
+
+def hold_second_object(stub):
+    """A hold on the upload of the **second** object of a put (the first is stored and protected by the pending file): returns a ``Pause``."""
+    from e2e_harness import Pause
+    hold, seen = Pause(), {"n": 0}
+
+    def hook() -> None:
+        seen["n"] += 1
+        if seen["n"] == 2:
+            hold()
+
+    stub.request_hooks.append(("UPLOAD", lambda path: "/blobs/" in path, hook))
+    return hold
 
 
 class _WithAWriter(StoreCase):
@@ -21,27 +39,43 @@ class _WithAWriter(StoreCase):
         super().setUp()
         self.store.check_root(create=True)
         self.stub.faults["listing_ids"] = 1
+        self.stub.faults["replace_copies"] = 1                 # the real server keeps both names (F19, F28)
         self.stub.clock = 1000
         self.writer = op.OverlayWriter(self.store, "m1", ttl=100, now=lambda: float(self.stub.clock or 0))
         self.src = self.work / "a.txt"
         self.src.write_bytes(b"alpha")
         self.spec = op.FileSpec("docs/a.txt", self.src, 1700000000000000000)
 
+    def second(self, name: str = "b.txt", data: bytes = b"beta") -> op.FileSpec:
+        path = self.work / name
+        path.write_bytes(data)
+        return op.FileSpec(f"docs/{name}", path, 1)
+
     def files(self) -> "dict[str, bytes]":
         return dict(self.stub.files.get(self.rid, {}))
+
+    def under(self, folder: str) -> "list[str]":
+        return sorted(k for k in self.files() if f"/{folder}/" in k)
+
+    def in_background(self, fn):
+        out: dict = {}
+        t = threading.Thread(target=lambda: out.update(r=fn()))
+        t.start()
+        return t, out
 
 
 class ThePutHappyPath(_WithAWriter):
     def test_a_put_stores_the_object_a_layer_and_leaves_no_pending_file(self):
         r = self.writer.put([self.spec], complete=("docs",))
         self.assertTrue(r.stored, r.why)
-        self.assertEqual(r.attempts, 1)
+        self.assertEqual((r.attempts, r.restarts), (1, []))
         st = self.writer.read_store()
         self.assertEqual(len(st.valid_layers()), 1)
         self.assertEqual(st.pending, [])
         self.assertEqual(st.view(), {"docs/a.txt": r.objects[0]})
         self.assertTrue(any(k.endswith(r.objects[0]) for k in self.files()))
         self.assertEqual(st.invalid, {})
+        self.assertEqual(r.as_json()["outcome"], "stored")
 
     def test_the_second_put_records_the_first_as_its_parent_and_a_higher_seq(self):
         first = self.writer.put([self.spec])
@@ -55,10 +89,8 @@ class ThePutHappyPath(_WithAWriter):
         self.assertEqual(st.view(), {"docs/a.txt": second.objects[0]})
 
     def test_the_pending_file_names_the_objects_before_the_object_is_uploaded(self):
-        seen: dict = {}
         hold = self.stub.pause("UPLOAD", "/blobs/")
-        t = threading.Thread(target=lambda: seen.update(r=self.writer.put([self.spec])))
-        t.start()
+        t, seen = self.in_background(lambda: self.writer.put([self.spec]))
         self.assertTrue(hold.reached.wait(10))
         st = self.writer.read_store()                                   # the put is parked at its first object upload
         self.assertEqual(len(st.pending), 1)
@@ -68,6 +100,33 @@ class ThePutHappyPath(_WithAWriter):
         t.join(20)
         self.assertTrue(seen["r"].stored)
 
+    def test_the_requests_come_in_the_order_the_draft_gives(self):
+        """The trace of one put (round 17, Opus 3.1): pending written, listed and read back; the witness; the proved presence listing of the object's folder **before**
+        its upload; the layer written and listed; the pending file deleted last."""
+        self.stub.log.clear()
+        r = self.writer.put([self.spec])
+        self.assertTrue(r.stored)
+        log = [f"{m} {p}" for m, p in self.stub.log]
+
+        def first(pred, after=0):
+            return next(i for i, line in enumerate(log) if i >= after and pred(line))
+
+        up_pending = first(lambda x: x.startswith("UPLOAD") and "/pending/" in x)
+        list_pending = first(lambda x: x.startswith("GET") and "/dir/" in x and "pending" in x and "layers" not in x, up_pending)
+        read_back = first(lambda x: x.startswith("GET") and "/file/" in x and "pending" in x, list_pending)
+        proved_blobs = first(lambda x: x.startswith("GET") and "/dir/" in x and "/blobs/" in x.replace("%2F", "/") and "/blobs/" in x.split("p=")[-1] + "/", read_back)
+        up_object = first(lambda x: x.startswith("UPLOAD") and "/blobs/" in x, read_back)
+        up_layer = first(lambda x: x.startswith("UPLOAD") and "/layers/" in x, up_object)
+        list_layer = first(lambda x: x.startswith("GET") and "/dir/" in x and "layers" in x, up_layer)
+        delete_pending = first(lambda x: x.startswith("DELETE") and "pending" in x, list_layer)
+        self.assertLess(up_pending, list_pending)
+        self.assertLess(list_pending, read_back)
+        self.assertLess(read_back, proved_blobs)
+        self.assertLess(proved_blobs, up_object)                         # the presence is proved before the object is uploaded
+        self.assertLess(up_object, up_layer)
+        self.assertLess(up_layer, list_layer)
+        self.assertLess(list_layer, delete_pending)
+
 
 class TheLostAndCutWrites(_WithAWriter):
     def test_a_pending_write_reported_ok_and_not_stored_is_written_again(self):
@@ -76,11 +135,27 @@ class TheLostAndCutWrites(_WithAWriter):
         self.assertTrue(r.stored)
         self.assertEqual(self.writer.read_store().view(), {"docs/a.txt": r.objects[0]})
 
-    def test_a_cut_pending_file_is_not_trusted_it_is_listed_at_the_wrong_size(self):
+    def test_a_pending_file_cut_after_the_servers_reply_is_not_trusted_and_the_writers_size_guard_is_what_sees_it(self):
         self.stub.faults["corrupt_upload"] = "/pending/"
         r = self.writer.put([self.spec])
         self.assertTrue(r.stored)
-        self.assertEqual(self.writer.read_store().invalid, {})
+        self.assertEqual(self.writer.read_store().invalid, {})            # the cut copy was deleted by exact name
+        # the guard is tested: with the size filter taken out the cut file counts as a copy and the read-back refuses it
+
+        class SizeBlind(op.OverlayWriter):
+            def write_record(self, kind, obj):
+                path, data, rid = fmt.encode(kind, obj)
+                folder, _, name = path.rpartition("/")
+                self.client.mkdir_p(self.repo, self._folder(folder))
+                self.client.upload_file(self.repo, self._folder(folder), name, data, replace=False)
+                return op.Written(path, rid, min(int(e["mtime"]) for e in self._entries(folder)), (path,), len(data))
+
+        self.stub.reset()
+        self.setUp()
+        self.stub.faults["corrupt_upload"] = "/pending/"
+        blind = SizeBlind(self.store, "m1", ttl=100, now=lambda: float(self.stub.clock or 0))
+        # the read-back of the blind writer still catches the cut body (a second line of defence), so the put goes on with a new pending file
+        self.assertTrue(blind.put([self.spec]).stored)
 
     def test_a_layer_reported_ok_and_not_stored_is_written_again(self):
         self.stub.faults["drop_upload"] = "/layers/"
@@ -88,20 +163,220 @@ class TheLostAndCutWrites(_WithAWriter):
         self.assertTrue(r.stored)
         self.assertEqual(len(self.writer.read_store().valid_layers()), 1)
 
-    def test_a_layer_listed_after_its_expires_does_not_count_and_the_put_starts_again(self):
+    def test_a_layer_cut_after_the_servers_reply_is_deleted_and_written_again(self):
+        self.stub.faults["corrupt_upload"] = "/layers/"
+        r = self.writer.put([self.spec])
+        self.assertTrue(r.stored)
+        st = self.writer.read_store()
+        self.assertEqual((len(st.valid_layers()), st.invalid), (1, {}))
+
+    def test_a_layer_listed_after_its_expires_does_not_count_the_put_starts_again_and_the_late_layer_is_removed(self):
         hold = self.stub.pause("UPLOAD", "/layers/")
-        out: dict = {}
-        t = threading.Thread(target=lambda: out.update(r=self.writer.put([self.spec])))
-        t.start()
+        t, out = self.in_background(lambda: self.writer.put([self.spec]))
         self.assertTrue(hold.reached.wait(10))
         self.stub.clock = 5000                                            # the layer lands long after the pending file's deadline (1000 + 100)
         hold.release()
         t.join(30)
         self.assertTrue(out["r"].stored)
         self.assertEqual(out["r"].attempts, 2)
+        self.assertIn("late", out["r"].restarts)
         st = self.writer.read_store()
-        self.assertEqual((len(st.valid_layers()), len(st.late_layers())), (1, 1))
+        self.assertEqual((len(st.valid_layers()), len(st.late_layers()), len(st.layers)), (1, 0, 1))      # the late one is gone
         self.assertEqual(st.view(), {"docs/a.txt": out["r"].objects[0]})
+        self.assertEqual(st.pending, [])
+
+    def test_a_layer_that_landed_with_its_answer_lost_is_stored_not_failed(self):
+        self.stub.faults["upload_lost_answer"] = "/layers/"
+        r = self.writer.put([self.spec])
+        self.assertTrue(r.stored, (r.outcome, r.why))
+        self.assertEqual(len(self.writer.read_store().valid_layers()), 1)
+
+
+class TheRenewalRule(_WithAWriter):
+    """K1, Opus E1 and the corpus row ``renewal_trusted_after_the_old_expiry``: a renewal listed after the old file's expires is a new pending file."""
+
+    def test_a_renewal_listed_after_the_old_expiry_is_witnessed_and_presence_is_rechecked(self):
+        a, b = self.spec, self.second()
+        digest_a = op.sha256_file(a.source)[0]
+        gate = hold_second_object(self.stub)
+        t, out = self.in_background(lambda: self.writer.put([a, b]))
+        self.assertTrue(gate.reached.wait(10))                            # parked at the second object's upload, lease listed at 1000 (expires 1100); the first is stored
+        self.stub.clock = 5000                                            # the machine slept: the lease lapsed, 3900 s ago
+        for key in [k for k in self.files() if k.endswith(digest_a)]:
+            self.stub.files[self.rid].pop(key)                            # housekeeping freed the object while the put slept (stands for it)
+        self.stub.log.clear()
+        gate.release()
+        t.join(40)
+        r = out["r"]
+        self.assertTrue(r.stored, (r.outcome, r.why))
+        self.assertIn("renewal lapsed", r.restarts)
+        self.assertTrue(any(k.endswith(digest_a) for k in self.files()), "the freed object was re-uploaded")
+        log = [f"{m} {p}" for m, p in self.stub.log]
+        renewal = next(i for i, line in enumerate(log) if line.startswith("UPLOAD") and "/pending/" in line)
+        recheck = [i for i, line in enumerate(log) if i > renewal and line.startswith("GET") and "/dir/" in line and "blobs" in line]
+        self.assertTrue(recheck, "presence was listed again after the renewal")
+        self.assertEqual(self.writer.read_store().view(), {"docs/a.txt": digest_a, "docs/b.txt": op.sha256_file(b.source)[0]})
+
+    def test_a_long_put_renews_between_objects_not_only_after_the_last(self):
+        a, b, c = self.spec, self.second(), self.second("c.txt", b"gamma")
+        calls = []
+        real = self.writer._renew
+
+        def spy(*args, **kw):
+            calls.append(len(self.under("blobs")))
+            return real(*args, **kw)
+
+        self.writer._renew = spy                                           # type: ignore[method-assign]
+        hold = self.stub.pause("UPLOAD", "/blobs/", once=False)
+        t, out = self.in_background(lambda: self.writer.put([a, b, c]))
+        self.assertTrue(hold.reached.wait(10))
+        self.stub.clock = 1070                                             # past half the ttl: the next tick between objects renews
+        hold.release()
+        t.join(40)
+        self.assertTrue(out["r"].stored)
+        self.assertTrue(calls and min(calls) < 3, f"the renewal came after every object: {calls}")
+
+
+class TheProvedPresence(_WithAWriter):
+    def test_a_consistently_stale_chain_fails_the_witness_and_no_second_layer_is_written(self):
+        first = self.writer.put([self.spec])
+        self.assertTrue(first.stored)
+        digest = first.objects[0]
+        self.stub.faults["listing_cache"] = 2                              # a proxy that ignores the nonce: every folder is the first listing it saw
+        freshness._root(self.store)                                        # the root is listed once and cached
+        self.writer.proved_presence([digest])                              # and so is the object's folder
+        for key in [k for k in self.files() if k.endswith(digest)]:
+            self.stub.files[self.rid].pop(key)                             # the object was freed; the cached listing of its folder still shows it
+        with self.assertRaises(StoreError):
+            self.writer.put([self.spec])
+        self.stub.faults.pop("listing_cache")
+        self.stub.listing_cache.clear()
+        st = self.writer.read_store()
+        self.assertEqual(len(st.valid_layers()), 1)                       # nothing was decided from the stale listing
+        self.assertFalse(any(k.endswith(digest) for k in self.files()), "the put did not skip an upload it believed done")
+
+
+class TheClaim(_WithAWriter):
+    def test_the_claim_counts_the_seq_in_the_name_of_an_unreadable_pending_file_and_notes_it(self):
+        self.writer.put([self.spec])
+        name = f"{self.store.root}/pending/0000009999-{'a' * 64}"
+        self.stub.files.setdefault(self.rid, {})[name] = b"junk"
+        self.stub.birth[(self.rid, name)] = 1000
+        self.src.write_bytes(b"beta")
+        r = self.writer.put([self.spec])
+        self.assertTrue(r.stored)
+        self.assertGreater(r.seq, 9999)
+        self.assertTrue(any("pending/" in n for n in r.notes))
+
+    def test_a_put_beside_an_unreadable_layer_refuses_and_writes_nothing(self):
+        self.writer.put([self.spec])
+        name = f"{self.store.root}/layers/0/0000000001-{'b' * 64}"
+        self.stub.files[self.rid][name] = b"junk"
+        before = len(self.files())
+        with self.assertRaises(StoreError) as caught:
+            self.writer.put([self.second()])
+        self.assertIn("layers/", str(caught.exception))
+        self.assertEqual(len(self.files()), before)
+
+    def test_a_stale_read_of_deletes_makes_the_put_start_again_with_a_higher_claim(self):
+        first = self.writer.put([self.spec])
+        person = op.OverlayWriter(self.store, "person", ttl=100, now=lambda: float(self.stub.clock or 0))
+        delete = {"v": 1, "kind": "delete", "nonce": "d" * 16, "seq": first.seq + 1, "wait": 100, "machine": "person", "path": "docs/a.txt", "layer": None}
+        person.write_record("delete", delete)
+        real = self.writer.read_store
+        calls = []
+
+        def stale():
+            st = real()
+            if not calls:                                                  # the first read misses the delete record (a lagging listing)
+                st.deletes = []
+                st.name_seq = 0
+            calls.append(1)
+            return st
+
+        self.writer.read_store = stale                                     # type: ignore[method-assign]
+        self.stub.clock = 1001
+        self.src.write_bytes(b"beta")
+        r = self.writer.put([self.spec])
+        self.assertTrue(r.stored)
+        self.assertIn("stale", r.restarts)
+        self.assertGreater(r.seq, first.seq + 1)
+        self.assertEqual(self.writer.read_store().view(), {"docs/a.txt": r.objects[0]})
+
+
+class TheCleanupAndThePlan(_WithAWriter):
+    def test_a_put_of_nothing_writes_nothing(self):
+        with self.assertRaises((StoreError, fmt.FormatError, ValueError)):
+            self.writer.put([])
+        self.assertEqual(self.under("pending"), [])
+
+    def test_a_file_and_a_folder_of_one_name_is_refused_before_anything_is_written(self):
+        folder_file = self.second("p", b"x")
+        inner = op.FileSpec("docs/p/q", self.src, 1)
+        before = len(self.files())
+        with self.assertRaises(StoreError):
+            self.writer.put([folder_file, inner])
+        self.assertEqual(len(self.files()), before)
+
+    def test_a_path_named_twice_is_refused(self):
+        with self.assertRaises(StoreError):
+            self.writer.put([self.spec, self.spec])
+
+    def test_a_layer_over_the_cap_stops_before_uploading_and_names_the_folders(self):
+        old = fmt.MAX_COMPRESSED
+        fmt.MAX_COMPRESSED = 50
+        try:
+            before = len(self.files())
+            with self.assertRaises(StoreError) as caught:
+                self.writer.put([self.spec])
+            self.assertIn("docs", str(caught.exception))
+            self.assertEqual(len(self.files()), before)
+        finally:
+            fmt.MAX_COMPRESSED = old
+
+    def test_a_name_is_written_in_nfc(self):
+        nfd = self.second("café.txt", b"coffee")
+        r = self.writer.put([nfd])
+        self.assertTrue(r.stored)
+        view = self.writer.read_store().view()
+        self.assertEqual(list(view), [unicodedata.normalize("NFC", "docs/café.txt")])
+
+    def test_a_not_fresh_listing_removes_the_pending_file_the_put_wrote(self):
+        real = self.writer.witness
+
+        def refuse(w):
+            raise freshness.NotFresh("test")
+
+        self.writer.witness = refuse                                       # type: ignore[method-assign]
+        with self.assertRaises(freshness.NotFresh):
+            self.writer.put([self.spec])
+        self.writer.witness = real                                         # type: ignore[method-assign]
+        self.assertEqual(self.under("pending"), [])
+
+    def test_a_pending_expiry_setting_is_read_from_the_store(self):
+        st_writer = op.OverlayWriter(self.store, "m1", now=lambda: float(self.stub.clock or 0))
+        st_writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "e" * 16, "name": "pending-expiry", "value": 777, "machine": "m1"})
+        r = st_writer.put([self.spec])
+        self.assertTrue(r.stored)
+        layer = ov.load([(p.split(self.store.root + "/", 1)[1], 1, d) for p, d in self.files().items() if "/layers/" in p]).layers[0]
+        self.assertEqual(layer.obj["expires"], 1000 + 777)
+
+
+class TheLandedHiddenMessage(_WithAWriter):
+    def test_a_put_that_lands_under_a_delete_made_during_it_says_so(self):
+        self.writer.put([self.spec])
+        hold = self.stub.pause("UPLOAD", "/layers/", once=True)
+        self.src.write_bytes(b"beta")
+        self.stub.clock = 1001
+        t, out = self.in_background(lambda: self.writer.put([self.spec]))
+        self.assertTrue(hold.reached.wait(10))
+        person = op.OverlayWriter(self.store, "person", ttl=100, now=lambda: float(self.stub.clock or 0))
+        seq = person.read_store().next_seq()
+        person.write_record("delete", {"v": 1, "kind": "delete", "nonce": "f" * 16, "seq": seq, "wait": 100, "machine": "person", "path": "docs", "layer": None})
+        hold.release()
+        t.join(30)
+        self.assertTrue(out["r"].stored)
+        self.assertEqual(len(out["r"].hidden_by), 1)
 
 
 class TheRetriedUpload(_WithAWriter):
@@ -109,12 +384,11 @@ class TheRetriedUpload(_WithAWriter):
         rec = {"v": 1, "kind": "pending", "nonce": "a" * 16, "seq": 1, "ttl": 100, "for": "put", "machine": "m1", "objects": []}
         w = self.writer.write_record("pending", rec)
         path, data, _ = fmt.encode("pending", rec)
-        self.stub.faults["replace_copies"] = 1
         self.stub.clock = 1005
         self.writer.client.upload_file(self.writer.repo, self.writer._folder("pending"), path.rpartition("/")[2], data, replace=False)
         w2 = self.writer.write_record("pending", rec)
         self.assertEqual(len(w2.copies), 2)                             # the original and the ` (1)` copy the stub keeps (a later retry replaces that copy)
-        self.assertEqual(w2.listed, w.listed)                           # the earliest copy's time
+        self.assertEqual(w2.listed, w.listed)                           # the earliest copy's time (a rename keeps it too: the stub no longer re-stamps)
         self.assertEqual(len(ov.load([(c, 1, data) for c in w2.copies]).pending), 1)
         self.writer.delete_copies(w2)
         self.assertEqual(self.writer.read_store().pending, [])

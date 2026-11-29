@@ -96,6 +96,7 @@ class _Handler(BaseHTTPRequestHandler):
         "the layer upload" cannot match before): ``stub.pause("UPLOAD", "layers/0/")``.  The requesting actor (header ``X-GRS-Actor``) is visible to ``actor=``.
         """
         _REQUEST.actor = self.headers.get("X-GRS-Actor")
+        self.stub.log.append((method, path if path is not None else self.path))
         for hook_method, pred, fn in list(self.stub.request_hooks):
             if hook_method == method and pred(path if path is not None else self.path):
                 fn()
@@ -396,9 +397,11 @@ class _Handler(BaseHTTPRequestHandler):
                         n += 1
                         dup = f"{parent}{slash}{stem} ({n}){suffix}"
                     files[dup] = files.pop(p)
+                    self.stub.move_stamp(rid, p, dup)
                     self.stub.recent_rename[(rid, p)] = files[dup]
                     return self._rename_ok(rid, dup)
                 files[new] = files.pop(p)
+                self.stub.move_stamp(rid, p, new)
                 self.stub.recent_rename[(rid, p)] = files[new]
                 return self._rename_ok(rid, new)
         if path == "/api/v2.1/repos/sync-batch-copy-item/":
@@ -423,6 +426,7 @@ class _Handler(BaseHTTPRequestHandler):
                             n += 1
                             target = f"{base or taken} ({n}){('.' + ext) if dot else ''}"
                     files[target] = files[key]
+                    self.stub.copy_stamp(rid, key, target)
             return self._send(200, b'{"success":true}')
 
         if path.startswith("/upload/"):
@@ -463,6 +467,7 @@ class _Handler(BaseHTTPRequestHandler):
                 filename = unicodedata.normalize("NFC", filename).replace('"', "%22")
             target = _norm(parent + "/" + filename)
             self._run_hooks("UPLOAD", target)
+            original_size = len(filedata)
             if (self.stub.faults.get("strict_parent") and _norm(parent) != "/"
                     and not self.stub.has_under(rid, parent)):
                 # The real server refuses an upload into a folder that does not exist (PROTOCOL.md; D18 row 5).
@@ -493,7 +498,16 @@ class _Handler(BaseHTTPRequestHandler):
                     del self.stub.faults["lost_reply_start"]
                 if end + 1 < total:
                     return self._send(500, b"injected: reply lost") if lose else self._send(200, b'{"success": true}')
-                self.stub.files.setdefault(rid, {})[target] = bytes(self.stub.partial.pop((rid, target)))
+                whole = bytes(self.stub.partial.pop((rid, target)))
+                if self.stub.faults.get("drop_upload") and self.stub.faults["drop_upload"] in target:
+                    self.stub.faults.pop("drop_upload")
+                else:
+                    if self.stub.faults.get("corrupt_upload") and self.stub.faults["corrupt_upload"] in target:
+                        self.stub.faults.pop("corrupt_upload")
+                        whole = whole[: max(1, len(whole) // 2)]
+                    self.stub.files.setdefault(rid, {})[target] = whole
+                    if self.stub.clock is not None:
+                        self.stub.birth[(rid, target)] = self.stub.stamp_for(target)
                 if lose:
                     return self._send(500, b"injected: reply lost")
                 body = '[{"id":"uploaded","name":"%s","size":%d}]' % (filename, total)
@@ -518,10 +532,10 @@ class _Handler(BaseHTTPRequestHandler):
             else:
                 if self.stub.faults.get("corrupt_upload") and self.stub.faults["corrupt_upload"] in target:
                     self.stub.faults.pop("corrupt_upload")
-                    filedata = filedata[: max(1, len(filedata) // 2)]  # a body cut by a proxy: listed, and not the record
+                    filedata = filedata[: max(1, len(filedata) // 2)]  # a body cut by a proxy after the server's reply: listed at the wrong size, answered at the right one
                 self.stub.files.setdefault(rid, {})[target] = filedata
                 if self.stub.clock is not None:
-                    self.stub.birth[(rid, target)] = self.stub.clock + self.stub.faults.pop("stamp_skew", 0)
+                    self.stub.birth[(rid, target)] = self.stub.stamp_for(target)
             if self.stub.faults.get("upload_lost_answer") and self.stub.faults["upload_lost_answer"] in target:
                 # The write landed and the answer did not (a proxy timeout): outcome unknown.
                 return self._send(500, b"injected failure after the write")
@@ -540,7 +554,7 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, b'[{"id": "0000", "size": 1}]')          # a broken proxy or server: a size, no name
             if "ret-json=1" not in self.path:
                 return self._send(200, b'"e14654ea2bd7646d541370d2f47ee8afd1165762"')          # a bare file id, as the server answers
-            return self._send(200, ('[{"id":"uploaded","name":"%s","size":%d}]' % (filename, len(filedata))).encode())
+            return self._send(200, ('[{"id":"uploaded","name":"%s","size":%d}]' % (filename, original_size)).encode())
 
         return self._send(404, b"{}")
 
@@ -614,6 +628,9 @@ class SeafileStub:
         #: A settable clock (an int, seconds): with it every listed time comes from it and an upload is stamped **when it lands** (PROTOCOL F15), plus the one-off
         #: ``stamp_skew`` fault (a server clock that stepped back, F25).  ``None``: the wall clock, a time stamped at the first listing (the old behaviour).
         self.clock: "int | None" = None
+        #: Every request handled, in order: ``(method, path)``; an upload is logged a second time as ``("UPLOAD", stored path)`` once its body is read (round 17: the replay
+        #: asserts the order of the writer's requests).
+        self.log: "list[tuple[str, str]]" = []
         #: Directory listings answered since the last reset (``dir_fail_nth`` counts them).
         self.dir_calls = 0
         #: Upload links issued, and chunk POSTs seen per link (``expire_link_after``).
@@ -671,6 +688,7 @@ class SeafileStub:
         self.mtimes.clear()
         self.birth.clear()
         self.clock = None
+        self.log.clear()
         self.dir_calls = 0
         self.link_serial = 0
         self.link_uses.clear()
@@ -728,6 +746,27 @@ class SeafileStub:
     def now(self) -> int:
         return int(time.time()) if self.clock is None else self.clock
 
+    def move_stamp(self, rid: str, old: str, new: str) -> None:
+        """A rename keeps the file's listed time (PROTOCOL F15, F20): its stamp moves with it."""
+        for table in (self.birth, self.mtimes):
+            if (rid, old) in table:
+                table[(rid, new)] = table.pop((rid, old))
+        if self.clock is not None and (rid, new) not in self.birth:
+            self.birth[(rid, new)] = self.clock
+
+    def copy_stamp(self, rid: str, old: str, new: str) -> None:
+        for table in (self.birth, self.mtimes):
+            if (rid, old) in table:
+                table[(rid, new)] = table[(rid, old)]
+
+    def stamp_for(self, target: str) -> int:
+        """The time an upload to ``target`` is stamped with: the clock, moved by the ``stamp_skew`` fault: an int is one-shot (the next upload), a ``(substring, delta)``
+        pair applies to every upload whose stored path contains the substring (a node whose clock stepped: F25, F29)."""
+        skew = self.faults.get("stamp_skew", 0)
+        if isinstance(skew, (tuple, list)):
+            return self.now() + (skew[1] if skew[0] in target else 0)
+        return self.now() + self.faults.pop("stamp_skew", 0)
+
     def list_recursive(self, repo_id: str, path: str, *, files_only: bool) -> list[dict]:
         prefix = _norm(path).rstrip("/") + "/"
         now_ts = self.now()
@@ -735,7 +774,7 @@ class SeafileStub:
         for key, data in sorted(self.files.get(repo_id, {}).items()):
             if key.startswith(prefix):
                 parent, _, leaf = key.rpartition("/")
-                out.append({"type": "file", "name": leaf, "parent_dir": parent + "/", "mtime": now_ts, "size": len(data),
+                out.append({"type": "file", "name": leaf, "parent_dir": parent + "/", "mtime": self.mtimes.get((repo_id, key)) or self.birth.get((repo_id, key), now_ts), "size": len(data),
                             "id": self.file_id(data)})
         return out
 
