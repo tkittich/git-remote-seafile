@@ -65,6 +65,7 @@ include tools/bindings_model.py
 include tools/claims_model.py
 include tools/records_model.py
 include tools/stale_model.py
+include tools/records_nested_model.py
 include tools/probe_assembly.py
 include tools/probe_proxy.py
 include tools/probe_overlay_facts.py
