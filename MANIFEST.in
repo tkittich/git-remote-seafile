@@ -74,6 +74,9 @@ include tools/probe_clock_step.py
 include tools/probe_clock_step_shim.c
 include tools/pending_trails.json
 include tools/probe_freshness_restore.py
+include tools/probe_retry_proxy.py
+include tools/probe_two_nodes.py
+include tools/probe_cluster_compose.yml
 include tools/probe_proxy_nginx.conf
 include tools/probe_proxy_compose.yml
 include tools/check_red_before.py

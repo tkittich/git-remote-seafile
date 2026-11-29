@@ -1,0 +1,61 @@
+# Throwaway Pro cluster for measurements (round 15): MariaDB, Redis, and N seafile-pro nodes sharing one /shared volume (the stand-in for NFS).
+# The image's own cluster init (CLUSTER_INIT_MODE) crashes on 13.0.29 (``setup-seafile-mysql.py``: no ``write_database_config``), so this is **two ordinary
+# Pro servers on one data volume, one database and one Redis**: not a supported cluster, but the same storage and database two cluster nodes share.
+# Step 1 (once):  docker compose -p grs-cluster -f tools/probe_cluster_compose.yml up -d db redis node1      (first boot writes conf and data into the volume)
+# Step 2:         docker compose -p grs-cluster -f tools/probe_cluster_compose.yml up -d node2               (node1 :8091, node2 :8092)
+# SEAFILE_IMAGE is the pro image (seafileltd/seafile-pro-mc:13.0-latest or a digest).  Throwaway credentials, no licence file.
+name: grs-cluster
+x-node: &node
+  image: ${SEAFILE_IMAGE}
+  volumes:
+    - shared:/shared
+  environment: &env
+    CLUSTER_SERVER: "false"
+    SEAFILE_MYSQL_DB_HOST: db
+    SEAFILE_MYSQL_DB_PORT: "3306"
+    SEAFILE_MYSQL_DB_USER: seafile
+    SEAFILE_MYSQL_DB_PASSWORD: grs-ci-db
+    INIT_SEAFILE_MYSQL_ROOT_PASSWORD: grs-ci-root
+    SEAFILE_MYSQL_DB_CCNET_DB_NAME: ccnet_db
+    SEAFILE_MYSQL_DB_SEAFILE_DB_NAME: seafile_db
+    SEAFILE_MYSQL_DB_SEAHUB_DB_NAME: seahub_db
+    TIME_ZONE: Etc/UTC
+    INIT_SEAFILE_ADMIN_EMAIL: ci@grs.invalid
+    INIT_SEAFILE_ADMIN_PASSWORD: grs-ci-admin
+    SEAFILE_SERVER_HOSTNAME: 127.0.0.1
+    SEAFILE_SERVER_PROTOCOL: http
+    JWT_PRIVATE_KEY: grs-ci-not-a-secret-but-long-enough-0123456789
+    CACHE_PROVIDER: redis
+    REDIS_HOST: redis
+    REDIS_PORT: "6379"
+    REDIS_PASSWORD: ""
+    ENABLE_SEADOC: "false"
+    ENABLE_NOTIFICATION_SERVER: "false"
+    ENABLE_SEAFILE_AI: "false"
+  depends_on:
+    db:
+      condition: service_healthy
+    redis:
+      condition: service_started
+services:
+  db:
+    image: mariadb:10.11@sha256:d769e37960821dfdcf096954f6e7ac89f747e116c1bba98e48edd265dfc7deae
+    environment: {MYSQL_ROOT_PASSWORD: grs-ci-root, MYSQL_LOG_CONSOLE: "true"}
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 36
+  redis:
+    image: redis@sha256:f245f4c83b84a9e9a0588da1c9456e579455310f0945d5db52cd2ba27f2000cc
+    command: [/bin/sh, -c, 'exec redis-server --save "" --appendonly no']
+  node1:
+    <<: *node
+    ports: ["8091:80"]
+    environment: {<<: *env}
+  node2:
+    <<: *node
+    ports: ["8092:80"]
+    environment: {<<: *env}
+volumes:
+  shared:
