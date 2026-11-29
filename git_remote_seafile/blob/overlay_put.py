@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import hashlib
 import os
+import re
 import time
 import unicodedata
 from dataclasses import dataclass, field, replace
@@ -223,6 +224,29 @@ class OverlayWriter:
             raise LostWrite(f"{path} was written and is not listed at {len(data)} bytes: it did not land")
         return Written(path, rid, min(listed), tuple(copies), len(data))
 
+    def write_named(self, folder: str, name: str, data: bytes) -> Written:
+        """Write a file that is not a v1 record (a run file, a done file) the way a record is written: upload with ``replace=0``, **list the folder** and require the name (or a
+        ` (n)` copy of it) at the written size; its listed time is the earliest copy's.  Raises ``LostWrite`` when it is not there."""
+        self.client.mkdir_p(self.repo, self._folder(folder))
+        try:
+            self.client.upload_file(self.repo, self._folder(folder), name, data, replace=False)
+        except SeafileAPIError as exc:
+            error: "SeafileAPIError | None" = exc
+        else:
+            error = None
+        stem, dot, ext = name.rpartition(".")
+        copy = re.compile(rf"^{re.escape(stem)}(?: \(\d+\))?{re.escape(dot + ext)}$")
+        copies, listed = [], []
+        for e in self._entries(folder):
+            if e.get("type") != "dir" and copy.match(str(e.get("name", ""))) and e.get("size") == len(data):
+                copies.append(f"{folder}/{e['name']}")
+                listed.append(int(e.get("mtime") or 0))
+        if not copies:
+            if error is not None:
+                raise StoreError(f"could not write {folder}/{name}: {error}") from None
+            raise LostWrite(f"{folder}/{name} was written and is not listed at {len(data)} bytes: it did not land")
+        return Written(f"{folder}/{name}", hashlib.sha256(data).hexdigest(), min(listed), tuple(copies), len(data))
+
     def read_back(self, w: Written, kind: str) -> "dict[str, Any]":
         """The record as the server holds it (rule 1: a pending file is read back before its first presence check)."""
         for c in w.copies:
@@ -280,23 +304,28 @@ class OverlayWriter:
         if not any(c.rpartition("/")[2] in names for c in w.copies):
             raise freshness.NotFresh("the pending folder's listing does not show the pending file written a moment ago: nothing is decided from it")
 
-    def stale_reads(self, st: ov.Store) -> "list[str]":
-        """Names in the top two shards of ``layers/`` and ``deletes/``, listed through the same proved root, that the read of ``st`` did not see: the read was stale (the
-        claim of ``seq`` and the ``parents`` came from it).  An empty list is a fresh read."""
+    def stale_reads(self, st: ov.Store, folders: "tuple[str, ...]" = ("layers", "deletes"), all_shards: bool = False) -> "list[str]":
+        """Names in the top two shards (or every shard) of these folders, listed through the same proved root, that the read of ``st`` did not see: the read was stale (the
+        claim of ``seq`` and the ``parents`` came from it).  An empty list is a fresh read.  The housekeeper asks for every folder and every shard it decides from."""
         root = freshness._root(self.store)
-        known = {x.id for x in (*st.layers, *st.deletes, *st.undos)}
+        known = {x.id for x in (*st.layers, *st.deletes, *st.undos, *st.pending, *st.settings)}
         missing: list[str] = []
-        for top in ("layers", "deletes"):
+        for top in folders:
             if root.entry(top) is None:
                 continue
             listing = freshness._child(self.store, root, top, f"the {top} folder")
-            shards = sorted((str(e["name"]) for e in listing.entries if e.get("type") == "dir" and str(e["name"]).isdigit()), key=int)[-2:]
-            for shard in shards:
+            shards = sorted((str(e["name"]) for e in listing.entries if e.get("type") == "dir" and str(e["name"]).isdigit()), key=int)
+            for shard in (shards if all_shards else shards[-2:]):
                 inner = freshness._child(self.store, listing, shard, f"{top}/{shard}")
                 for e in inner.entries:
                     parsed = fmt.parse_path(f"{top}/{shard}/{e['name']}")
                     if parsed is not None and parsed[2] not in known:
                         missing.append(f"{top}/{shard}/{e['name']}")
+            for e in listing.entries:                              # a flat folder (pending/, settings/): the files are in the listing itself
+                if e.get("type") != "dir":
+                    parsed = fmt.parse_path(f"{top}/{e['name']}")
+                    if parsed is not None and parsed[2] not in known:
+                        missing.append(f"{top}/{e['name']}")
         return missing
 
     def proved_presence(self, objects: "list[str]") -> "dict[str, int]":

@@ -1,0 +1,166 @@
+"""Housekeeping of the overlay store, **slice 1: read, verdict, report** (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) and section 7; DESIGN_REVIEW_TRIAGE_R17.md K27, K28).
+
+``Housekeeper.report()`` is *report-only as the only mode*: it writes a run file and a done file under ``gc/runs/`` and **nothing else**; it renames nothing and deletes nothing.
+It answers, with proofs: may this store be freed from at all (``Store.verdict``, the history guard, the owner check, the setting), what would be freed (the candidates by two
+routes: the fast ``keep_set`` and the deliberately dumb ``keep_set_slow``: the run refuses when they disagree and names the object), how many bytes that is, and for every
+pending delete its two dates (the undo date, and the date the bytes may go: ``drift`` later).
+
+The steps are the draft's, in the code's order:
+0. the owner check (F24), the ``housekeeping`` setting, the history guard (``-1`` is full history and passes), the pre-run ``verdict(None)``: **a refusal here leaves no run file**;
+1. the run file, written as a record is (upload, list, require it at its size); its listed time is this run's ``now``; ``due: []`` (D28: the report-only bound is re-derived);
+2. every folder and shard it decides from, **proved** through one root listing; a record the read did not see means the read was stale: refuse;
+3. ``verdict(now, ...)`` with the run file's time (a run file listed before the newest file, or far from the local clock, refuses);
+4. the candidates by both routes, their sizes from proved fan-out listings;
+5. the done file (also after a refusal past step 1: the run ended normally and made no tombstone, so there is nothing to adopt).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import time
+from dataclasses import dataclass, field
+from typing import Any, Callable
+
+from . import freshness
+from . import overlay as ov
+from .overlay_put import OverlayWriter
+from .store import Store, StoreError
+
+GRACE = 7 * 86400                    # the tombstone grace (D15); the history guard needs ``wait + GRACE``
+DAY = 86400
+
+
+@dataclass
+class Report:
+    refused: str = ""                        # why nothing was decided ("" when the run decided)
+    run: str = ""
+    now: "int | None" = None
+    mode: str = "report-only"
+    due: "list[str]" = field(default_factory=list)          # the objects both routes call candidates, sorted
+    bytes_due: int = 0
+    disagreement: "list[str]" = field(default_factory=list)  # objects one route calls a candidate and the other does not
+    dates: "list[dict[str, Any]]" = field(default_factory=list)   # one per live delete record: path or layer, the undo date, the date the bytes may go
+    dead_puts: "list[str]" = field(default_factory=list)    # objects of puts that never finished (expired pending files) among the candidates
+    notes: "list[str]" = field(default_factory=list)
+    wrote: "list[str]" = field(default_factory=list)        # every file this run wrote (the gate: only gc/runs/)
+
+    @property
+    def decided(self) -> bool:
+        return not self.refused
+
+    def as_json(self) -> "dict[str, Any]":
+        return {"schema": 1, "mode": self.mode, "run": self.run, "refused": self.refused, "now": self.now, "candidates": len(self.due), "bytes": self.bytes_due,
+                "disagreement": self.disagreement, "dates": self.dates, "from_puts_that_never_finished": len(self.dead_puts), "notes": self.notes}
+
+
+def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
+    """The history guard (D12; F34): ``-1`` is **full history** and passes; unknown refuses; a finite number must cover ``wait`` plus the grace."""
+    if days is None:
+        return False, "the library's history length is unknown: bytes are not freed until it is known (`doctor --set-history` says how)"
+    if days == -1:
+        return True, ""
+    need = -(-(wait_seconds + GRACE) // DAY)
+    if days < need:
+        return False, f"the library keeps {days} day(s) of history and a delete's wait plus the grace is {need}: bytes are not freed (`doctor --set-history`)"
+    return True, ""
+
+
+class Housekeeper:
+    def __init__(self, store: Store, machine: str, *, local_now: "Callable[[], float]" = time.time, actor: "str | None" = None,
+                 writer: "OverlayWriter | None" = None) -> None:
+        self.store = store
+        self.local_now = local_now
+        self.writer = writer or OverlayWriter(store, machine, now=local_now, actor=actor)
+        self.client = store.client
+        self.repo = store.repo_id
+
+    # ---- step 0 ----------------------------------------------------------------------------------------------------------------------------------
+    def _pre(self, report: Report) -> "ov.Store | None":
+        risk = self.client.hidden_history_risk(self.repo, "objects") if hasattr(self.client, "hidden_history_risk") else None
+        if risk:
+            report.refused = risk
+            return None
+        st = self.writer.read_store()
+        setting = st.setting("housekeeping")
+        mode = str(setting.obj["value"]) if setting is not None else "report-only"
+        if mode == "off":
+            report.refused = "housekeeping is off for this store (`config housekeeping report-only` turns it on)"
+            return None
+        report.mode = "report-only"
+        verdict, why = st.verdict(None)
+        if verdict == "refuse":
+            report.refused = why
+            return None
+        waits = [d.obj["wait"] for d in st.deletes] or [0]
+        ok, why = history_allows(self.client.get_history_limit(self.repo), max(waits))
+        if not ok:
+            report.notes.append(why)                    # a report-only run can still report; the free path would refuse
+        return st
+
+    # ---- the run -----------------------------------------------------------------------------------------------------------------------------------
+    def report(self) -> Report:
+        report = Report()
+        st = self._pre(report)
+        if st is None:
+            return report
+        run = os.urandom(8).hex()
+        report.run = run
+        body = json.dumps({"due": [], "run": run}, sort_keys=True).encode("utf-8")
+        run_file = self.writer.write_named("gc/runs", f"{run}.json", body)
+        report.wrote.append(run_file.path)
+        now = run_file.listed
+        report.now = now
+        try:
+            self._decide(st, report, run_file, now)
+        finally:
+            done = self.writer.write_named("gc/runs", f"{run}.done", b"done\n")
+            report.wrote.append(done.path)
+        return report
+
+    def _decide(self, st: ov.Store, report: Report, run_file: Any, now: int) -> None:
+        root = freshness._root(self.store)
+        gc = freshness._child(self.store, root, "gc", "the gc folder")
+        runs = freshness._child(self.store, gc, "runs", "gc/runs")
+        if run_file.copies[0].rpartition("/")[2] not in runs.names():
+            raise freshness.NotFresh("the run file written a moment ago is not in the proved gc/runs listing: nothing is decided from it")
+        stale = self.writer.stale_reads(st, folders=("layers", "pending", "deletes", "settings"), all_shards=True)
+        if stale:
+            report.refused = f"the read of the store was stale (it did not see {len(stale)} file(s), e.g. {stale[0]}): nothing is decided from it"
+            return
+        verdict, why = st.verdict(now, local_now=int(self.local_now()))
+        if verdict == "refuse":
+            report.refused = why
+            return
+        keep, cand = st.keep_set(now)
+        _, cand_slow = st.keep_set_slow(now)
+        if cand != cand_slow:
+            report.disagreement = sorted(cand ^ cand_slow)
+            report.refused = f"the two routes to the candidates disagree on {len(report.disagreement)} object(s), e.g. {report.disagreement[0][:12]}: nothing is decided"
+            return
+        report.due = sorted(cand)
+        report.bytes_due = self._bytes(report.due)
+        expired = {h for pf in st.pending if now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
+        report.dead_puts = sorted(set(report.due) & expired)
+        report.dates = self._dates(st)
+
+    def _bytes(self, hashes: "list[str]") -> int:
+        """The listed sizes of these objects from proved fan-out listings (an object not listed counts 0: it is already gone)."""
+        sizes = self.writer.proved_presence(hashes)
+        return sum(sizes.get(h, 0) for h in hashes)
+
+    @staticmethod
+    def _dates(st: ov.Store) -> "list[dict[str, Any]]":
+        """For every delete record not cancelled for all its paths: the undo date and the date the bytes may go (``drift`` later): the two dates ``delete`` prints."""
+        undos = st._undos_by_record()
+        out = []
+        for d in sorted(st.deletes, key=lambda x: x.key):
+            if any(u.obj["paths"] == "all" for u in undos.get(d.id, ())):
+                continue
+            undo_until = st.free_after(d)
+            out.append({"record": d.id, "path": d.obj["path"], "layer": d.obj["layer"], "undo_until": undo_until, "bytes_may_go": undo_until + ov.DRIFT})
+        return out
+
+    def raise_if_refused(self, report: Report) -> None:
+        if report.refused:
+            raise StoreError(report.refused)

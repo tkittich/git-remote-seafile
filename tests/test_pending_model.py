@@ -74,13 +74,12 @@ class TheDraftsRules(unittest.TestCase):
         self.assertEqual(st["gone"], 0)
 
     def test_taking_a_rule_out_of_the_final_loses_where_it_can_fail(self):
-        # the rules whose removal the final configuration must feel at its own scenario (old, TMAX 3): layer validity, the lost-layer read-back, the
-        # drift allowance, the aged-from-the-done-file rule; and the order/re-read combination, which is a pair on the split-read final.
-        # (`hkrun`, a housekeeper whose now is its run file's earlier listed time, masks layer validity and the drift allowance in the final: it
-        # frees later, so they are taken out together with it: round 15, found while folding)
-        for rule, out, tmax in (("layer-valid", {"layer-valid", "hkrun"}, 3), ("layer-rb", {"layer-rb"}, 3), ("margin", {"margin", "hkrun"}, 4)):
+        # Round 17 (GLM G1): the model carries the done file and adoption (0.11's ``runs.deletable``: a tombstone is deleted only a grace after the done file of the run that made
+        # it, a dead run's are adopted), so a loss needs a later run: the rules below lose at TMAX 5, not 3 (the corpus rows).  The lost-layer read-back and the tomb-run hazard
+        # still lose at TMAX 3.  ``margin`` and the newest-expires rule are masked by ``rescue-now`` (the rows say so: ``masked_by``).
+        for rule, out, tmax in (("layer-valid", {"layer-valid"}, 5), ("layer-rb", {"layer-rb"}, 3), ("margin", {"margin", "rescue-now"}, 5)):
             with self.subTest(rule):
-                _, found = pm.run(pm.F11A - out, "old", tmax)
+                _, found = pm.run(pm.F11A - out, "old", tmax, reduce=True)
                 self.assertTrue(lost(found), f"removing '{rule}' from the final configuration loses nothing")
         _, found = pm.run(pm.F11S | {"lf", "no-reread"}, "old", 3)
         self.assertTrue(lost(found))
@@ -233,8 +232,8 @@ class CanonCommutesWithTheSteps(unittest.TestCase):
                 setattr(pm, k, val)
 
     def test_the_finals_are_simulated_by_canon(self):
-        for flags, scn in ((pm.F11A, "old"), (pm.F11S, "old")):
-            with self.subTest(scn=scn, split="split-read" in flags):
+        for flags, scn in ((pm.F11A, "old"), (pm.F11S, "old"), (pm.F11A | {"stop-unreadable"}, "old")):
+            with self.subTest(scn=scn, split="split-read" in flags, stop="stop-unreadable" in flags):
                 self.assertGreater(self.check(flags, scn, 3, 30000 if not DEEP else 400000), 1000)
 
     @unittest.skipUnless(DEEP, "about 15 minutes: PENDING_MODEL_DEEP=1")

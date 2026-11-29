@@ -268,6 +268,43 @@ class Store:
             (cand if now > pf.mtime + pf.obj["ttl"] + drift else keep).update(pf.obj["objects"])
         return keep, cand - keep
 
+    def keep_set_slow(self, now: int, *, drift: int = DRIFT) -> "tuple[set[str], set[str]]":
+        """The same answer as ``keep_set`` by a **deliberately dumb second route** (round 15's gate, round 17 DeepSeek: shipped code, not a test): no trie, no index, no cache,
+        every rule written out per entry.  Housekeeping frees only what **both routes** call a candidate and refuses, naming the object, when they disagree."""
+        live = [u for u in self.undos if u.mtime <= u.obj["expires"]]
+        keep: set[str] = set()
+        cand: set[str] = set()
+        for layer in self.layers:
+            if layer.mtime > layer.obj["expires"]:
+                continue
+            whole = [d for d in self.deletes if d.obj["layer"] == layer.id
+                     and not any(u.obj["cancels"] == d.id and u.obj["paths"] == "all" for u in live)]
+            for folder, node in layer.obj["tree"].items():
+                for e in node["entries"]:
+                    if e[1] != "f":
+                        continue
+                    path = f"{folder}/{e[0]}" if folder else e[0]
+                    if whole:
+                        (cand if any(now >= max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in whole) else keep).add(e[5])
+                        continue
+                    hiding = []
+                    for d in self.deletes:
+                        p = d.obj["path"]
+                        if p is None or (layer.obj["seq"], layer.id) >= (d.obj["seq"], d.id):
+                            continue
+                        if not (path == p or path.startswith(p + "/")):
+                            continue
+                        if any(u.obj["cancels"] == d.id and (u.obj["paths"] == "all" or any(path == r or path.startswith(r + "/") for r in u.obj["paths"])) for u in live):
+                            continue
+                        hiding.append(d)
+                    if hiding and any(now >= max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in hiding):
+                        cand.add(e[5])
+                    else:
+                        keep.add(e[5])
+        for pf in self.pending:
+            (cand if now > pf.mtime + pf.obj["ttl"] + drift else keep).update(pf.obj["objects"])
+        return keep, cand - keep
+
     # ---- may housekeeping free at all? ------------------------------------------------------------------------------------------------------------
     def verdict(self, now: "int | None", *, cache_valid_layers: int = 0, local_now: "int | None" = None) -> "tuple[str, str]":
         """``("free", "")`` or ``("refuse", reason)``: the fail-closed rules in the one function every caller shares (round 16).

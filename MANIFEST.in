@@ -92,3 +92,4 @@ include contrib/seafile-client-context-menu.patch
 
 global-exclude *.py[cod]
 include tests/data_blob_format_v1_golden.json
+include tools/records_long_model.py

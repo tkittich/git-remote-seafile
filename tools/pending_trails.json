@@ -5,7 +5,7 @@
   "constants": {},
   "ends_in": "LOSS",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "writer: drop the ``layer.listed > expires`` test after the layer is listed (a late layer is taken as stored); core: ``valid_layers`` counts a late layer",
   "remove": [
    "layer-valid"
   ],
@@ -58,6 +58,16 @@
     "H1 tombstones h"
    ],
    [
+    3,
+    "housekeeper 1",
+    "H1 re-reads (keep=False)"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 deletes 0 old tombstone(s)"
+   ],
+   [
     4,
     "clock",
     "tick"
@@ -66,16 +76,6 @@
     5,
     "clock",
     "tick"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
    ],
    [
     5,
@@ -116,7 +116,7 @@
   "constants": {},
   "ends_in": "EARLY",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "core: ``keep_set`` frees a deleted layer's objects before its records' time (the gone-layer branch drops the window)",
   "remove": [
    "keep-deleted"
   ],
@@ -164,6 +164,16 @@
     "H1 tombstones h"
    ],
    [
+    3,
+    "housekeeper 1",
+    "H1 re-reads (keep=False)"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 deletes 0 old tombstone(s)"
+   ],
+   [
     4,
     "clock",
     "tick"
@@ -172,16 +182,6 @@
     5,
     "clock",
     "tick"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
    ],
    [
     5,
@@ -219,7 +219,7 @@
   "constants": {},
   "ends_in": "LOSS",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "writer (replayed): ``_renew`` returns ``lapsed=False`` always (the renewal is trusted: no witness, no presence recheck)",
   "remove": [],
   "rule": "renewal_trusted_after_the_old_expiry",
   "scenario": "old",
@@ -270,6 +270,16 @@
     "H1 tombstones h"
    ],
    [
+    3,
+    "housekeeper 1",
+    "H1 re-reads (keep=False)"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 deletes 0 old tombstone(s)"
+   ],
+   [
     4,
     "clock",
     "tick"
@@ -278,16 +288,6 @@
     5,
     "clock",
     "tick"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
    ],
    [
     5,
@@ -345,7 +345,7 @@
   "constants": {},
   "ends_in": "LOSS",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "writer: ``write_pending`` skips ``read_back`` and the listing check (a pending file reported ok is trusted)",
   "remove": [],
   "rule": "pending_file_trusted_after_a_lost_write",
   "scenario": "old",
@@ -381,6 +381,16 @@
     "H1 tombstones h"
    ],
    [
+    0,
+    "housekeeper 1",
+    "H1 re-reads (keep=False)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 deletes 0 old tombstone(s)"
+   ],
+   [
     1,
     "clock",
     "tick"
@@ -389,16 +399,6 @@
     2,
     "clock",
     "tick"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
    ],
    [
     2,
@@ -442,7 +442,7 @@
   "constants": {},
   "ends_in": "LOSS",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "housekeeper: read ``layers/`` and ``deletes/`` before ``pending/`` and skip the re-read before the delete",
   "remove": [],
   "rule": "layers_first_and_no_reread",
   "scenario": "old",
@@ -533,7 +533,7 @@
   "constants": {},
   "ends_in": "SHORTGRACE",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "housekeeper: ``now`` is ``time.time()``, not the listed time of its run file",
   "remove": [],
   "rule": "housekeeper_with_a_clock_of_its_own",
   "scenario": "old",
@@ -554,19 +554,19 @@
     "H1 tombstones h"
    ],
    [
-    1,
-    "clock",
-    "tick"
-   ],
-   [
-    1,
+    0,
     "housekeeper 1",
     "H1 re-reads (keep=False)"
    ],
    [
-    1,
+    0,
     "housekeeper 1",
     "H1 deletes 0 old tombstone(s)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
    ],
    [
     1,
@@ -604,7 +604,7 @@
   "constants": {},
   "ends_in": "SHORTGRACE",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "housekeeper / ``runs.deletable``: a tombstone's age is measured from its run file's listed time, not from the ``.done`` file of the run that made it",
   "remove": [],
   "rule": "a_tombstone_aged_from_its_run_file",
   "scenario": "old",
@@ -678,7 +678,7 @@
   "constants": {},
   "ends_in": "SILENT",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "writer (replayed): ``write_record`` for a layer believes the answer and does not list the folder (two mutants: the local clock as its time; the size check dropped)",
   "remove": [
    "layer-rb"
   ],
@@ -719,7 +719,7 @@
   "constants": {},
   "ends_in": "USILENT",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "undo writer: the undo record is not listed before the command says back",
   "remove": [
    "undo-rb"
   ],
@@ -755,7 +755,7 @@
   "constants": {},
   "ends_in": "LOSS",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "undo writer: no undo record; the delete record is removed or the undo is not judged by its ``expires``",
   "remove": [
    "undo-record"
   ],
@@ -813,6 +813,16 @@
     "H1 tombstones h"
    ],
    [
+    3,
+    "housekeeper 1",
+    "H1 re-reads (keep=False)"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 deletes 0 old tombstone(s)"
+   ],
+   [
     4,
     "clock",
     "tick"
@@ -821,16 +831,6 @@
     5,
     "clock",
     "tick"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
    ],
    [
     5,
@@ -873,7 +873,7 @@
   "constants": {},
   "ends_in": "LOSS",
   "masked_by": [],
-  "mutation": null,
+  "mutation": "undo writer: no pending file and no presence check before the undo record (a late undo)",
   "remove": [
    "undo-pend"
   ],
@@ -901,6 +901,16 @@
     "H1 tombstones h"
    ],
    [
+    1,
+    "housekeeper 1",
+    "H1 re-reads (keep=False)"
+   ],
+   [
+    1,
+    "housekeeper 1",
+    "H1 deletes 0 old tombstone(s)"
+   ],
+   [
     2,
     "clock",
     "tick"
@@ -909,16 +919,6 @@
     3,
     "clock",
     "tick"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
    ],
    [
     3,
@@ -961,7 +961,7 @@
   "masked_by": [
    "rescue-now"
   ],
-  "mutation": null,
+  "mutation": "core: ``keep_set`` drops ``drift`` from the pending expiry (and the housekeeper's ``rescue-now`` is off: the row is masked)",
   "remove": [
    "margin",
    "rescue-now"
@@ -1000,6 +1000,16 @@
     "H1 tombstones h"
    ],
    [
+    0,
+    "housekeeper 1",
+    "H1 re-reads (keep=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (nothing)"
+   ],
+   [
     1,
     "clock",
     "tick"
@@ -1008,16 +1018,6 @@
     2,
     "clock",
     "tick"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 re-reads (keep=True)"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 acts (nothing)"
    ],
    [
     2,
@@ -1068,7 +1068,7 @@
   "masked_by": [
    "rescue-now"
   ],
-  "mutation": null,
+  "mutation": "writer: after a renewal the put keeps the older file's ``expires`` (and the housekeeper's ``rescue-now`` is off: the row is masked)",
   "remove": [
    "rescue-now"
   ],
@@ -1106,6 +1106,16 @@
     "H1 tombstones h"
    ],
    [
+    0,
+    "housekeeper 1",
+    "H1 re-reads (keep=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (nothing)"
+   ],
+   [
     1,
     "clock",
     "tick"
@@ -1139,16 +1149,6 @@
     4,
     "clock",
     "tick"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 re-reads (keep=True)"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 acts (nothing)"
    ],
    [
     4,

@@ -278,7 +278,7 @@ def steps(s, scn, v):
         if snap[0] == "T":                                   # tomb-first: tombstone what the first read made a candidate
             _, rt, k, c, seen, ex, t0, made = snap
             if present and c and not k:
-                new = (rt if "tb-run" in v else now, tc, now)          # (age origin, serial, true time it was made)
+                new = (rt if "tb-run" in v else now, tc, now, None)    # (age origin, serial, true time it was made, done file of the run that made or adopted it)
                 yield f"{name} tombstones h", S(present=False, tombs=tombs | {new}, tc=tc + 1,
                                                  **{("h1" if idx == 8 else "h2"): ("RR", rt, k, c, seen | {new}, ex, t0, made | {new})})
             else:
@@ -296,13 +296,15 @@ def steps(s, scn, v):
         if snap[0] == "A":
             _, rt, k, c, seen, ex, t0, made = snap
             mine = seen & tombs
-            old = {t for t in mine if rt - t[0] >= G}
+            old = {t for t in mine if ((rt - t[0] >= G) if "tb-run" in v else (t[3] is not None and rt - t[3] >= G))}   # 0.11: a done file a grace old
+            def closed(tb):                                   # this run's done file: what it made or adopted and leaves is dated now
+                return frozenset((t[0], t[1], t[2], now) if (t in mine and t[3] is None) else t for t in tb)
             if k:
                 back = mine if "rescue-now" in v else old
                 yield f"{name} renames back {len(back)}" if back else f"{name} acts (nothing)", S(
-                    present=present or bool(back), tombs=tombs - back, pend=pend - ex, **{("h1" if idx == 8 else "h2"): None})
+                    present=present or bool(back), tombs=closed(tombs - back), pend=pend - ex, **{("h1" if idx == 8 else "h2"): None})
             else:
-                yield f"{name} deletes {len(old)} old tombstone(s)", S(tombs=tombs - old, pend=pend - ex, sg=sg or any(now - t[2] < G for t in old),
+                yield f"{name} deletes {len(old)} old tombstone(s)", S(tombs=closed(tombs - old), pend=pend - ex, sg=sg or any(now - t[2] < G for t in old),
                                                                         **{("h1" if idx == 8 else "h2"): None})
             continue
         if snap[0] == "half":
@@ -342,7 +344,7 @@ def steps(s, scn, v):
                 yield f"{name} re-reads pending/ and R", put_snap(("R", rt, k or k2, c and c2, seen, ex & pend, True))
             continue
         mine = seen & tombs
-        old = {t for t in mine if rt - t[0] >= G}
+        old = {t for t in mine if ((rt - t[0] >= G) if "tb-run" in v else (t[3] is not None and rt - t[3] >= G))}       # 0.11: a done file a grace old
         pr, tb, ntc, nsg = present, set(tombs), tc, sg
         if k:
             back = mine if "rescue-now" in v else old
@@ -351,8 +353,9 @@ def steps(s, scn, v):
         else:
             tb -= old
             nsg = sg or any(now - t[2] < G for t in old)
+        tb = {(t[0], t[1], t[2], now) if (t in mine and t[3] is None) else t for t in tb}   # this run's done file dates what it leaves
         if pr and c and not k:
-            pr, tb, ntc = False, tb | {(rt if "tb-run" in v else now, tc, now)}, tc + 1
+            pr, tb, ntc = False, tb | {(rt if "tb-run" in v else now, tc, now, now)}, tc + 1
         yield (f"{name} acts" + (" (rescues)" if k and mine and ("rescue-now" in v or old) else " (deletes a tombstone)" if (not k and old) else "")
                + (" (tombstones h)" if present and not pr else ""),
                S(present=pr, tombs=frozenset(tb), pend=pend - ex, tc=ntc, sg=nsg, **{("h1" if idx == 8 else "h2"): None}))
@@ -374,7 +377,7 @@ def canon(s, v, collapse_blocked=False):
     stutter: its act changes nothing, so the snapshot becomes ``None``** (Gemini's ``canon_plus``; a blocked one is kept, it cannot start a new run); (3) the
     serials left are renumbered by rank, ``tc`` is their count; (4) a tombstone's ages are cut where they stop changing an answer (``made`` at ``now - G``, the age
     origin at the oldest instant a later run could compare with, minus ``G``), **computed from the snapshots that remain** (so ``canon`` is idempotent).  The two
-    housekeepers' snapshots are put in order.  Step (2)'s condition is for one object: with two objects it is "no candidate" as well (``pending_model2``).
+    housekeepers' snapshots are put in order.  Step (2)'s condition is for one object (parenthesise every subtraction of flags: ``A | {x} - {y}`` parses as ``A | ({x} - {y})``): with two objects it is "no candidate" as well (``pending_model2``).
     """
     now, present, tombs, rec, pend, ph, dl, lay, h1, h2, u, tc, sg = s
 
@@ -401,8 +404,9 @@ def canon(s, v, collapse_blocked=False):
     low = min([now] + [h[1] for h in (h1, h2) if h is not None])
 
     def tomb(x):
-        age, ser, made = x
-        return (max(age, low - G) if low - age >= G else age, rank[ser], max(made, now - G) if now - made >= G else made)
+        age, ser, made, done = x
+        return (max(age, low - G) if low - age >= G else age, rank[ser], max(made, now - G) if now - made >= G else made,
+                max(done, low - G) if done is not None and low - done >= G else done)
 
     def snap(h):
         if h is None:
@@ -586,6 +590,25 @@ RULES = {
 }
 
 
+#: The change to the code that removes each rule (D24: a rule is removed by mutation, never by a switch in shipped code).  ``writer``: ``git_remote_seafile/blob/overlay_put.py``
+#: (a test subclass in ``tests/test_overlay_replay.py`` for the rows replayed there); ``housekeeper``: not built yet, the text is the specification it is written to.
+MUTATIONS = {
+    "layer_counts_even_if_listed_late": "writer: drop the ``layer.listed > expires`` test after the layer is listed (a late layer is taken as stored); core: ``valid_layers`` counts a late layer",
+    "keep_set_keeps_a_dead_puts_deleted_layers_objects": "core: ``keep_set`` frees a deleted layer's objects before its records' time (the gone-layer branch drops the window)",
+    "renewal_trusted_after_the_old_expiry": "writer (replayed): ``_renew`` returns ``lapsed=False`` always (the renewal is trusted: no witness, no presence recheck)",
+    "pending_file_trusted_after_a_lost_write": "writer: ``write_pending`` skips ``read_back`` and the listing check (a pending file reported ok is trusted)",
+    "layers_first_and_no_reread": "housekeeper: read ``layers/`` and ``deletes/`` before ``pending/`` and skip the re-read before the delete",
+    "housekeeper_with_a_clock_of_its_own": "housekeeper: ``now`` is ``time.time()``, not the listed time of its run file",
+    "a_tombstone_aged_from_its_run_file": "housekeeper / ``runs.deletable``: a tombstone's age is measured from its run file's listed time, not from the ``.done`` file of the run that made it",
+    "no_readback_of_the_layer": "writer (replayed): ``write_record`` for a layer believes the answer and does not list the folder (two mutants: the local clock as its time; the size check dropped)",
+    "no_readback_of_the_undo_record": "undo writer: the undo record is not listed before the command says back",
+    "undo_removes_the_record_after_a_stall": "undo writer: no undo record; the delete record is removed or the undo is not judged by its ``expires``",
+    "undo_writes_a_pending_file_when_it_may_start_late": "undo writer: no pending file and no presence check before the undo record (a late undo)",
+    "no_drift_allowance_against_a_clock_step": "core: ``keep_set`` drops ``drift`` from the pending expiry (and the housekeeper's ``rescue-now`` is off: the row is masked)",
+    "the_put_keeps_the_latest_expires_it_wrote": "writer: after a renewal the put keeps the older file's ``expires`` (and the housekeeper's ``rescue-now`` is off: the row is masked)",
+}
+
+
 def trails():
     """The corpus the code's trace replay will run (the gate; ``SeafileStub.pause`` holds a request between two steps).
 
@@ -608,7 +631,7 @@ def trails():
                 actor = next((a for pre, a in _ACTORS if step.startswith(pre)), "?")
                 rows.append([t, actor, step])
             out.append({"rule": name, "base": base, "remove": sorted(remove), "add": sorted(add), "scenario": scn, "tmax": tmax, "constants": dict(consts),
-                        "ends_in": kind, "steps": rows, "masked_by": masked, "mutation": None})
+                        "ends_in": kind, "steps": rows, "masked_by": masked, "mutation": MUTATIONS[name]})
     return out
 
 

@@ -36,6 +36,20 @@ class RunFileTests(StoreCase):
             runs.finish(self.store, name)
             self.at(f"{name}.done", finished)
 
+    def test_a_retried_done_file_is_the_same_file_at_its_earliest_time(self):
+        """Round 17 (Gemini, DeepSeek): a ` (1)` copy of ``<run>.done`` must not make a run that finished look dead (its tombstones adopted for ever)."""
+        self.make_run("r1", T0, T0 + 10)
+        body = self.stub.files[self.rid][f"{ROOT}/gc/runs/r1.done"]
+        self.stub.files[self.rid][f"{ROOT}/gc/runs/r1 (1).done"] = body
+        self.at("r1 (1).done", T0 + 500)
+        self.at("r1.json", T0)
+        known = runs.runs(self.store)
+        self.assertEqual((known["r1"].started, known["r1"].finished), (T0, T0 + 10))
+        self.assertEqual(set(known), {"r1"})
+        self.stub.files[self.rid][f"{ROOT}/gc/runs/r2 (1).json"] = b"{}"
+        self.at("r2 (1).json", T0 + 20)
+        self.assertEqual(runs.runs(self.store)["r2"].started, T0 + 20)          # a run file that exists only as a copy is still the run's
+
     def test_a_run_file_is_written_first_and_carries_the_due_list(self):
         runs.start(self.store, "r1", ["ab" * 32, "cd" * 32])
         self.assertIn(f"{ROOT}/gc/runs/r1.json", self.stub.files[self.rid])

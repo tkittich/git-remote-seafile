@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -61,14 +62,23 @@ def finish(store: "Store", run: str) -> None:
         store.client.upload_file(store.repo_id, _folder(store), f"{run}.done", b"done\n", replace=False)
     except SeafileAPIError as exc:
         raise _failure(f"could not write the done file for {run}: {exc}", exc) from None
+    if _mtime(store, f"{run}.done") is None:
+        raise StoreError(f"the done file for {run} was written but is not listed: this run is not finished")
+
+
+_RUN_FILE = re.compile(r"^(?P<run>.+?)(?: \(\d+\))?\.(?P<kind>json|done)$")
 
 
 def _mtime(store: "Store", name: str) -> "int | None":
+    """The listed time of a run file: the earliest of the file and its server-made ` (n)` copies (a retried upload lands twice: PROTOCOL F28)."""
+    found = []
     for entry in store._list(_folder(store), fresh=True):
-        if entry.get("name") == name and entry.get("type") != "dir":
+        m = _RUN_FILE.match(str(entry.get("name", "")))
+        if m and f"{m.group('run')}.{m.group('kind')}" == name and entry.get("type") != "dir":
             value = entry.get("mtime")
-            return int(value) if isinstance(value, int) and not isinstance(value, bool) else None
-    return None
+            if isinstance(value, int) and not isinstance(value, bool):
+                found.append(int(value))
+    return min(found) if found else None
 
 
 def runs(store: "Store") -> "dict[str, Run]":
@@ -76,14 +86,12 @@ def runs(store: "Store") -> "dict[str, Run]":
     started: "dict[str, int]" = {}
     finished: "dict[str, int]" = {}
     for entry in store._list(_folder(store), fresh=True):
-        name = str(entry.get("name", ""))
         mtime = entry.get("mtime")
-        if entry.get("type") == "dir" or not isinstance(mtime, int) or isinstance(mtime, bool):
+        m = _RUN_FILE.match(str(entry.get("name", "")))
+        if m is None or entry.get("type") == "dir" or not isinstance(mtime, int) or isinstance(mtime, bool):
             continue
-        if name.endswith(".json"):
-            started[name[:-5]] = mtime
-        elif name.endswith(".done"):
-            finished[name[:-5]] = mtime
+        table = started if m.group("kind") == "json" else finished          # a ` (1)` copy is the same file, listed at the earliest copy (round 17)
+        table[m.group("run")] = min(mtime, table.get(m.group("run"), mtime))
     return {r: Run(r, started.get(r), finished.get(r)) for r in sorted(set(started) | set(finished))}
 
 

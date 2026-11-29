@@ -199,7 +199,7 @@ def steps(s, scn, v):
     if ph == "L" and any(o == "P" for o, *_ in pend):
         yield "P deletes its pending", S(pend=frozenset(x for x in pend if x[0] != "P"), ph="done")
     # --- the person ---
-    if scn == "new" and rec is None:
+    if scn == "new" and rec is None and s["u"] is None:       # as in pending_model: no delete once an undo has started (a delete after "back" is HOLLOW-RACE, by design: round 17, GLM)
         yield "person deletes d (R written)", S(rec=now)
     if rec2 is None and "e" in world:
         yield "person deletes e (R2 written)", S(rec2=now)
@@ -320,7 +320,7 @@ def canon(s, v):
     elif h1 is not None:
         made = frozenset(cut(x) for x in h1[7] if x in tombs)
         seen = frozenset(cut(x) for x in seen)
-        if not h1[3] and not seen and not h1[5]:                    # nothing left to do: no candidate, no tombstone seen, no pending to delete
+        if not h1[3] and not seen and not h1[5] and not unreadable(s["pend"]):      # nothing left to do (and not blocked on an unreadable file: round 17, Gemini)
             h1 = None
         else:
             h1 = (h1[0], h1[1], h1[2], h1[3], seen, h1[5], h1[6], made)
