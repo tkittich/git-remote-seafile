@@ -17,6 +17,7 @@ import time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 from git_remote_seafile.blob import format_v1 as bf
+from git_remote_seafile.blob import overlay as ov
 
 
 def h(i):
@@ -36,14 +37,11 @@ def big_layer(seq, files, parent):
 
 
 def view(layers):
-    """The newest entry per path: (seq, id) order, a later layer wins (the fold the real view does, without deletes)."""
-    out = {}
-    for seq, rid, o in sorted(layers, key=lambda x: (x[0], x[1])):
-        for folder, node in o["tree"].items():
-            for e in node["entries"]:
-                if e[1] == "f":
-                    out[f"{folder}/{e[0]}" if folder else e[0]] = e[5]
-    return out
+    """The real core's view (round 16: the first benchmark measured a linear loop that left out complete folders, rule 4 and deletes)."""
+    st = ov.Store()
+    for seq, rid, o in layers:
+        st.layers.append(ov.Rec("layer", rid, o, 10, ""))
+    return st.view()
 
 
 def local(n_small=10000, n_big=20, files=5000):

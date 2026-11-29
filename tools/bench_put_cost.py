@@ -22,8 +22,7 @@ def main(n=20):
         t0 = time.time(); reqs = 0
         obj = bf.encode("pending", {"v": 1, "kind": "pending", "nonce": "00000000000000aa", "seq": s, "ttl": 21600, "machine": "bench", "for": "put", "objects": [bfm.h(s)]})
         c.upload(repo, "/pending", obj[0].split("/")[1], obj[1]); reqs += 2                        # link + post
-        c.get(f"/api2/repos/{repo}/file/?p=/pending/{obj[0].split('/')[1]}&reuse=1"); reqs += 1    # read back (the link; the bytes are a 2nd request)
-        requests.get(of.DIRECT + urlparse(c.get(f"/api2/repos/{repo}/file/?p=/pending/{obj[0].split('/')[1]}&reuse=1").json()).path); reqs += 2
+        requests.get(of.DIRECT + urlparse(c.get(f"/api2/repos/{repo}/file/?p=/pending/{obj[0].split('/')[1]}&reuse=1").json()).path); reqs += 2     # the read back: the link, then the bytes (counted once, round 16)
         c.ls(repo, "/", nonce=True); c.ls(repo, "/pending", nonce=True); reqs += 2                 # the witness: root, then the folder
         c.ls(repo, "/blobs/ab", nonce=True); reqs += 1                                             # the presence check
         c.upload(repo, "/blobs/ab", bfm.h(s)[2:], b"x" * 100); reqs += 2                          # the data object
