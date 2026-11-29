@@ -95,7 +95,8 @@ class TheDraftsRules(unittest.TestCase):
         _, found = pm.run(pm.F11A, "r1", 4, stats=st)
         self.assertEqual(found, {}, found)
         self.assertGreater(st["gone"], 0)
-        _, found = pm.run(pm.F11A - {"undo-record"}, "r1", 4)
+        # (the drift allowance moves the earliest free past r1's TMAX 4, so the undo record is taken out in `new`, TMAX 5: LOSS in 20 steps, 43 s)
+        _, found = pm.run(pm.F11A - {"undo-record"}, "new", 5)
         self.assertTrue(lost(found))
 
     @unittest.skipUnless(DEEP, "set PENDING_MODEL_DEEP=1 (about a minute)")
