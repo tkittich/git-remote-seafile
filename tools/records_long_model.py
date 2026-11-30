@@ -52,7 +52,7 @@ def anc(rpath, p):          # a record naming rpath hides path p (a file name x 
     return rpath == "d" or rpath == p
 
 
-def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDOW="record", RELIST=False, SPLIT=False, LAZY=False, UDL=None, STALL=False, DSTALE=False, DWIT=False, UNDER=False):
+def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDOW="record", RELIST=False, SPLIT=False, LAZY=False, UDL=None, STALL=False, DSTALE=False, DWIT=False, UNDER=False, NOPEND=False, NPMARGIN=1, DRETRY=False):
     """``RELIST``: False, True or "freed" (the undo skips a file whose hidden object is freed at the re-list: D29 as shipped), "strict" (also a file whose hidden layer was not in
     the undo's step-1 listing, decided by **identity**: round 18, GLM G2).  ``SPLIT``: the re-list and the record are two steps in one instant (no tick between), as the
     requests are.  ``LAZY``: housekeeping is a move of its own, not eager after every step.
@@ -60,7 +60,13 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
     Round 20 (D82, Opus): ``DSTALE``: a ``delete`` takes its ``seq`` from the listing of its first step, and that listing may miss a layer that has landed (a lagging read): the record
     is then not newer than the layer and hides nothing (VOID).  ``DWIT``: after the record is written the delete lists ``layers/`` through a proved root; a landed layer at or above
     the record's ``seq`` means the record hid nothing, and the delete says so instead of printing a date.  ``UNDER``: ``undo d/x`` may cancel a record that names the folder ``d``
-    above it, **for the files under d/x only** (the format allows an undo record's ``paths`` below the record's path); the rest of the folder stays hidden."""
+    above it, **for the files under d/x only** (the format allows an undo record's ``paths`` below the record's path); the rest of the folder stays hidden.
+
+    Round 21 (D102, Opus): ``NOPEND``: the undo writes **no pending file** (it keeps nothing), checks **no presence** and does no re-list; its record for delete record ``r`` counts
+    only if listed at or before ``r.t + WAIT - NPMARGIN`` (the record's own free-after, less the drift, which is 1 tick here: housekeeping frees at ``>= r.t + WAIT``).  The keep set
+    already keeps every object a record hides until then, so an undo that lands in time has nothing to protect.  With ``NPMARGIN=0`` (no drift margin) it loses: the margin is the
+    rule.  ``DRETRY`` (D109): instead of printing no date when a landed layer is at or above the record's ``seq`` (``DWIT``), the delete **claims again from the root that showed the
+    record and writes a second record** (once; the first is harmless, it hides what the second hides and the earliest listed time is the date printed).  ``UNHID-INFO`` is set when an undo record changes the view (the row is not vacuous)."""
     cmds = cmds or tuple(MACHINE)
     # state: now, recs (tuple of (rid, path, seq, t, cancelled)), l2 (seq or None), freed (frozenset), busy (tuple of (cmd, snap) per running
     #        command), done (frozenset of cmds), promises (tuple of (cmd, date, frozenset of objects removed, t_done)), events (tuple of
@@ -169,7 +175,9 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                 else:                               # every object its records hide, whatever other records do
                     objs = frozenset(e[3] for r in nm for e in layers(recs, l2) if r in hidden(e, recs) and mine(r, e, path))
                 gone_files = frozenset(e[2] for r in nm for e in layers(recs, l2) if r in hidden(e, recs) and e[3] in freed and mine(r, e, path))
-                if refuse is None and objs & freed and (OBJS != "entry" or gone_files >= frozenset(f_ for r in nm for f_ in PATH[r[1]] if not UNDER or f_ in PATH[path])):
+                if NOPEND:
+                    objs, gone_files = frozenset(), frozenset()
+                if refuse is None and not NOPEND and objs & freed and (OBJS != "entry" or gone_files >= frozenset(f_ for r in nm for f_ in PATH[r[1]] if not UNDER or f_ in PATH[path])):
                     refuse = "gone"
                 if refuse:
                     f = set(flags)
@@ -192,7 +200,10 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                 seq = (base if DSTALE else max([r[2] for r in recs] + [0, l2[0] if l2 is not None else 0])) + 1
                 nrecs = recs + ((rid, path, seq, now, frozenset()),)
                 date = undo_date(path, nrecs)
-                if DWIT and l2 is not None and l2[1] is not None and l2[0] >= seq:
+                if DRETRY and l2 is not None and l2[1] is not None and l2[0] >= seq:
+                    nrecs = nrecs + ((rid + 1, path, l2[0] + 1, now, frozenset()),)
+                    date = undo_date(path, nrecs)
+                elif DWIT and l2 is not None and l2[1] is not None and l2[0] >= seq:
                     date = None                         # a landed layer is not older than the record: it hides nothing, and the delete says so (no date, no promise)
             mx = max([0, l2[0] if l2 is not None and l2[1] is not None else 0])
             return (now, nrecs, l2, freed, rest, done | {who}, prom + ((who, date, removed, False, mx),), ev, flags, kept)
@@ -208,6 +219,8 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
             return skip_ | frozenset(e[2] for r in recs if r[0] in rids for e in layers(recs, l2)
                                      if r in hidden(e, recs) and mine(r, e, path) and (e[3] in freed or (RELIST == "strict" and e[1] not in seen_layers)))
 
+        if NOPEND:                            # each undo record counts only if listed by its own record's free-after (less the drift); a late one is not counted
+            rids = tuple(r[0] for r in recs if r[0] in rids and now <= r[3] + WAIT - NPMARGIN)
         if snap[0] == "u" and RELIST and SPLIT:   # the re-list is a step of its own, the record the next one, in one instant (no tick between them)
             return (now, recs, l2, freed, tuple(sorted(rest + ((who, ("u2", rids, objs, relist(skip), seen_layers, t1)),))), done, prom, ev, flags, kept)
         if snap[0] == "u" and RELIST:
@@ -230,6 +243,8 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
             ex_ = max(e for e in layers(nrecs, l2) if e[2] == "x" and not hidden(e, nrecs))
             if any(p[0].endswith(":x") and ex_[0] <= p[4] for p in prom):
                 f.add("REVIVE")
+        if view(nrecs, l2) != view(recs, l2):
+            f.add("UNHID-INFO")               # the undo record brought something back (the row is not vacuous)
         nkept = frozenset()                   # its pending file is deleted (another undo in flight keeps its own: rebuilt below)
         for c, sn in rest:
             if sn[0] in ("u", "u2"):

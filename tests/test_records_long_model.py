@@ -18,7 +18,7 @@ NESTED = ("dA:d", "dA:x", "uB:d", "put1:x", "put2:x")
 
 
 def kinds(cmds, window, relist):
-    return set(rl.run("never", "exact", "anc", cmds, "entry", window, relist)[1])
+    return set(rl.run("never", "exact", "anc", cmds, "entry", window, relist)[1]) - {"UNHID-INFO"}
 
 
 class TheWindowIsTheEntrys(unittest.TestCase):
@@ -77,7 +77,7 @@ class TheDeleteHasAWitness(unittest.TestCase):
     LANDED = ("put1:x", "put2:x", "dA:x")
 
     def kinds(self, cmds, **kw):
-        return set(rl.run("never", "exact", "anc", cmds, "entry", "entry", **kw)[1])
+        return set(rl.run("never", "exact", "anc", cmds, "entry", "entry", **kw)[1]) - {"UNHID-INFO"}
 
     def test_a_stale_listing_gives_a_delete_that_hides_nothing(self):
         for cmds in (self.LANDED, UNDER_FOLDER):
@@ -107,6 +107,44 @@ class AnUndoBelowAFolderDelete(unittest.TestCase):
         both = ("dA:d", "dA:x", "uA:x", "uB:d")
         self.assertIn("HOLLOW-ANC", self.found(both, False))
         self.assertNotIn("HOLLOW-ANC", self.found(both, True))
+
+
+class TheUndoNeedsNoPendingFile(unittest.TestCase):
+    """Round 21 (D102, Opus; reproduced here): an undo record counts only if listed by its delete record's own free-after less the drift.  The keep set already keeps every object the
+    record hides until then, so an undo in time has nothing to protect: no pending file, no presence pass, no re-list, no lease.  Without the drift margin it loses."""
+    SETS = {"long put": LONG_PUT, "under a folder delete": UNDER_FOLDER, "nested": NESTED, "two undos": ("dA:d", "uA:d", "uB:d", "put1:x", "put2:x"),
+            "landed": ("put1:x", "put2:x", "dA:x", "uA:x"), "under d/x": ("dA:d", "uA:x", "uB:d"), "d and d/x": ("dA:d", "dA:x", "uA:x", "uB:d")}
+
+    def found(self, cmds, margin, under=False):
+        return rl.run("never", "exact", "anc", cmds, "entry", "entry", LAZY=True, STALL=True, UNDER=under, NOPEND=True, NPMARGIN=margin)[1]
+
+    def test_with_the_drift_margin_it_is_safe_in_every_set(self):
+        for label, cmds in self.SETS.items():
+            for under in (False, True):
+                with self.subTest(label, under=under):
+                    self.assertFalse({"LOSS", "EARLY", "NOWINDOW", "VOID"} & set(self.found(cmds, 1, under)))
+
+    def test_without_the_margin_it_loses(self):
+        for label, cmds in self.SETS.items():
+            with self.subTest(label):
+                self.assertIn("LOSS", self.found(cmds, 0, under=True))
+
+    def test_the_row_is_not_vacuous_an_undo_record_does_bring_things_back(self):
+        for label, cmds in self.SETS.items():
+            with self.subTest(label):
+                self.assertIn("UNHID-INFO", self.found(cmds, 1, under=True))
+
+
+class TheDeleteClaimsAgain(unittest.TestCase):
+    """Round 21 (D109): a delete whose witness shows a landed layer at or above its record's ``seq`` writes a second record (once) instead of saying it hid nothing."""
+
+    def test_a_retry_leaves_no_void_and_prints_a_date(self):
+        for cmds in (("put1:x", "put2:x", "dA:x"), UNDER_FOLDER, LONG_PUT):
+            with self.subTest(cmds):
+                _, found = rl.run("never", "exact", "anc", cmds, "entry", "entry", DSTALE=True)
+                self.assertIn("VOID", found)
+                _, found = rl.run("never", "exact", "anc", cmds, "entry", "entry", DSTALE=True, DRETRY=True)
+                self.assertNotIn("VOID", found)
 
 
 class TheRelistIsTwoRequests(unittest.TestCase):
