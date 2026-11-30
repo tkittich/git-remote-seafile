@@ -14,6 +14,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import socket
 import stat
 import sys
@@ -24,8 +25,10 @@ from pathlib import Path, PurePath
 from typing import Any, TextIO
 
 from ..client import SeafileAPIError
-from . import names, overlay_ops, recover, refs
+from . import format_v1 as fmt
+from . import names, overlay_hk as hk_mod, overlay_ops, recover, refs, settings as settings_mod
 from . import overlay as ov
+from . import runs as runs_mod
 from .names import Flavor, NamesError
 from .overlay_put import FileSpec, OverlayWriter
 from .store import Store, StoreError
@@ -652,6 +655,231 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     return EXIT_PARTIAL if bad else 0
 
 
+# ---- config -------------------------------------------------------------------------------------------------------------------------------------------
+_DURATION = re.compile(r"^(\d+)(d|w|h|min)$")
+STORE_SETTINGS = ("housekeeping", "wait")
+
+
+def parse_duration(text: str) -> int:
+    """``7d``, ``2w``, ``6h``, ``90min`` in seconds (no months or years: they are not fixed lengths)."""
+    mt = _DURATION.match(text.strip())
+    if mt is None:
+        raise Refusal("bad-value", f"{text!r} is not a length of time", "write it as 7d, 2w, 12h or 90min")
+    return int(mt.group(1)) * {"d": 86400, "w": 7 * 86400, "h": 3600, "min": 60}[mt.group(2)]
+
+
+def _show_wait(seconds: int) -> str:
+    return f"{seconds // 86400} days" if seconds % 86400 == 0 else (f"{seconds // 3600} hours" if seconds % 3600 == 0 else f"{seconds} seconds")
+
+
+def _setting_now(st: Any, name: str) -> "tuple[Any, bool]":
+    rec = st.setting(name)
+    if rec is not None:
+        return rec.obj["value"], True
+    return (settings_mod.DEFAULT_WAIT if name == "wait" else "report-only"), False
+
+
+def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    name, _entry, store = pick_store(m, args.store)
+    writer = _writer(m, store)
+    st = writer.read_store()
+    if not args.name:
+        docs = {}
+        for n in STORE_SETTINGS:
+            value, set_ = _setting_now(st, n)
+            shown = _show_wait(value) if n == "wait" else value
+            p.line(f"{n} = {shown}" + ("" if set_ else "  (the default; nothing was set)"))
+            docs[n] = {"value": value, "set": set_}
+        p.result({"store": name, "settings": docs})
+        return 0
+    if args.name not in STORE_SETTINGS:
+        why = settings_mod.refusal(args.name, args.value)
+        raise Refusal("unknown-setting", why or f"{args.name!r} is not a setting of a store", "sfblob config   (lists the settings)")
+    if args.value is None:
+        value, set_ = _setting_now(st, args.name)
+        p.line(f"{args.name} = " + (_show_wait(value) if args.name == "wait" else str(value)) + ("" if set_ else "  (the default)"))
+        p.result({"store": name, "name": args.name, "value": value, "set": set_})
+        return 0
+    value = parse_duration(args.value) if args.name == "wait" else args.value
+    why = settings_mod.refusal(args.name, value)
+    if why:
+        raise Refusal("setting", why)
+    if args.dry_run:
+        p.line(f"would set {args.name} = {args.value}")
+        p.result({"store": name, "name": args.name, "value": value, "dry_run": True})
+        return 0
+    try:
+        overlay_ops._gate(writer)
+        rec = {"v": 1, "kind": "setting", "nonce": writer.token(), "name": args.name, "value": value, "machine": m.label}
+        writer.write_record("setting", rec)
+        now = writer.read_store().setting(args.name)
+    except (StoreError, SeafileAPIError) as exc:
+        raise Refusal("setting", str(exc)) from None
+    if now is None or now.obj["value"] != value:
+        raise Refusal("setting-lost", f"another setting of {args.name} was written at the same moment and wins", f"run it again: sfblob config {args.name} {args.value}")
+    p.line(f"{args.name} = {args.value}")
+    if args.name == "housekeeping" and value == "auto":
+        p.note("Note: auto frees only what a delete made free-able and housekeeping can prove; `sfblob status` says what it did and when it last ran")
+    p.result({"store": name, "name": args.name, "value": value})
+    return 0
+
+
+# ---- status -------------------------------------------------------------------------------------------------------------------------------------------
+def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, Any]":
+    store = _open(m, entry["address"])
+    writer = _writer(m, store)
+    st = writer.read_store()
+    view = st.view_entries()
+    unique = {h: size for h, size, _m, _x in view.values()}
+    by_top: "dict[str, int]" = {}
+    for path, (_h, size, _m, _x) in view.items():
+        top = path.split("/", 1)[0]
+        by_top[top] = by_top.get(top, 0) + size
+    now = writer.now()
+    live = overlay_ops.live_records(st)
+    mode, _set = _setting_now(st, "housekeeping")
+    wait = overlay_ops.store_wait(st)
+    space = mode == "auto"
+    dates = hk_mod.Housekeeper._dates(st, lambda hs: {}, int(now), space=space)
+    by_record = {d["record"]: d for d in dates}
+    rows = []
+    for d in live:
+        row = by_record.get(d.id, {})
+        rows.append({"id": d.id, "target": _what(d), "deleted": d.mtime, "undo_until": d.mtime + d.obj["wait"] - ov.DRIFT, "space_back": row.get("space_back")})
+    days = store.client.get_history_limit(store.repo_id) if hasattr(store.client, "get_history_limit") else None
+    ok, why = hk_mod.history_allows(days, max([wait] + [d.obj["wait"] for d in live]))
+    try:
+        runs = runs_mod.runs(store)
+    except (StoreError, SeafileAPIError):
+        runs = {}
+    last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
+    dead = sum(1 for r in runs.values() if r.finished is None)
+    expired = sum(1 for pf in st.pending if now > pf.mtime + pf.obj["ttl"] + ov.DRIFT)
+    return {"store": name, "address": entry["address"], "shared": bool(entry.get("shared")), "user": entry.get("user"), "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
+            "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,
+            "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
+            "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer}
+
+
+def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool) -> "list[str]":
+    """Every object a valid layer names is stored (and, with ``deep``, hashes right).  An object only housekeeping's tombstone holds is renamed back first (section 4 (6))."""
+    store: Store = doc["_store"]
+    st = doc["_st"]
+    view = st.view_entries()
+    objs = {h: size for h, size, _m, _x in view.values()}
+    present: "dict[str, int]" = {}
+    folders = sorted({h[:2] for h in objs})
+    for xx in folders:
+        listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
+        for e in (listing.entries if listing is not None else []):
+            n = str(e.get("name"))
+            if len(n) == 64 and e.get("type") != "dir":
+                present[n] = int(e.get("size") or 0)
+    problems: "list[str]" = []
+    rescued = 0
+    for h, size in sorted(objs.items()):
+        if h not in present:
+            if _rescue(store, h):
+                rescued += 1
+                continue
+            problems.append(f"an object a layer names is gone: {next(pth for pth, v in view.items() if v[0] == h)} ({h[:12]})")
+        elif present[h] != size:
+            problems.append(f"{next(pth for pth, v in view.items() if v[0] == h)} is stored with {present[h]} bytes and the layer says {size}")
+    if deep:
+        for h in sorted(objs):
+            if any(h[:12] in x for x in problems):
+                continue
+            try:
+                path, _cached = store.get(refs.full(f"sha256:{h}"), keep=False, use_cache=False)
+                Path(path).unlink(missing_ok=True)
+            except (StoreError, SeafileAPIError) as exc:
+                problems.append(f"{h[:12]} does not read back right: {exc}")
+    p.line(f"  verified {len(objs)} objects" + (" (their bytes too)" if deep else "") + (f"; {rescued} brought back from housekeeping's quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))
+    late = doc["late"]
+    if late:
+        p.line(f"  {late} late layers (listed after their deadline: no reader counts them)")
+    return problems
+
+
+def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool) -> int:
+    """Delete by exact name the unreadable files whose names are ours (they stop all freeing): never a name that does not parse (a later version may own it)."""
+    ours = [x for x in doc["invalid"] if x["ours"]]
+    left = [x for x in doc["invalid"] if not x["ours"]]
+    for x in left:
+        p.note(f"Note: {x['path']} is not a name this version knows: left alone")
+    if not ours:
+        p.line("  nothing to repair")
+        return 0
+    for x in ours:
+        p.line(f"  unreadable: {x['path']} ({x['size']} bytes)")
+    writer: OverlayWriter = doc["_writer"]
+    _ask(m, f"delete these {len(ours)} unreadable files by name?", yes)
+    for x in ours:
+        writer.client.delete_file_checked(writer.repo, writer._folder(x["path"]))
+        p.line(f"  deleted {x['path']}")
+    return len(ours)
+
+
+def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    stores = _load(m)["stores"]
+    if args.store and args.store not in stores:
+        raise Refusal("unknown-store", f"no store named {args.store!r} on this machine", "use one of: " + ", ".join(sorted(stores)) if stores else "sfblob init seafile://LIBRARY/FOLDER")
+    chosen = [args.store] if args.store else sorted(stores)
+    if not chosen:
+        p.line("no store is set up on this machine")
+        p.line("next: sfblob init seafile://LIBRARY/FOLDER")
+        p.result({"stores": [], "roots": m.roots.load()})
+        return 0
+    problem = False
+    docs = []
+    for name in chosen:
+        entry = stores[name]
+        try:
+            doc = _store_status(m, name, entry)
+        except (Refusal, StoreError, SeafileAPIError) as exc:
+            problem = True
+            p.line(f"store {name} ({entry['address']}): could not be read: {exc}")
+            docs.append({"store": name, "error": str(exc)})
+            continue
+        shared = f", shared as +u/{doc['user']}" if doc["shared"] else ""
+        p.line(f"store {name} ({doc['address']}{shared})")
+        p.line(f"  {doc['files']} files, {_size(doc['bytes'])} in {doc['layers']} layers" + (f"; largest: {', '.join(f'{k} {_size(v)}' for k, v in doc['largest'])}" if doc["largest"] else ""))
+        for r in doc["deleted"]:
+            space = f"; quota back after {overlay_ops.iso(r['space_back'])} at the earliest" if r["space_back"] else ""
+            p.line(f"  deleted: {r['target']} (undo until {overlay_ops.iso(r['undo_until'])}{space}): sfblob undo {r['target']}")
+        last = overlay_ops.iso(doc["last_run"]) if doc["last_run"] else "never"
+        p.line(f"  housekeeping: {doc['housekeeping']} (last run {last}); wait {_show_wait(doc['wait'])}; the library keeps history for "
+               + ("all time" if doc["history_days"] == -1 else ("an unknown time" if doc["history_days"] is None else f"{doc['history_days']} days")))
+        if doc["history_note"]:
+            p.note(f"Note: {doc['history_note']}")
+        if doc["dead_runs"]:
+            p.line(f"  {doc['dead_runs']} housekeeping runs ended without finishing; a later run takes over what they left")
+        if doc["pending_expired"]:
+            p.line(f"  {doc['pending_expired']} puts that never finished (their bytes are freed after the grace)")
+        if doc["too_new"]:
+            p.note("Warning: this store was written by a newer version: this one only reads it")
+        bad = [x for x in doc["invalid"]]
+        if bad:
+            problem = True
+            for x in bad[:5]:
+                p.line(f"  unreadable file: {x['path']} ({x['size']} bytes, listed {overlay_ops.iso(x['listed'])})")
+            p.line("  next: sfblob status --repair   (deletes the unreadable files that are ours, by name, after a yes)")
+        if args.verify:
+            problems = _verify(m, p, doc, bool(args.deep))
+            for pr in problems:
+                p.line(f"  PROBLEM: {pr}")
+            problem = problem or bool(problems)
+            doc["problems"] = problems
+        if args.repair:
+            doc["repaired"] = _repair(m, p, doc, bool(args.yes))
+        docs.append({k: v for k, v in doc.items() if not k.startswith("_")})
+    roots = m.roots.load()
+    if roots:
+        p.line("roots on this machine: " + ", ".join(f"+{k} -> {v}" for k, v in sorted(roots.items())))
+    p.result({"stores": docs, "roots": roots})
+    return EXIT_REFUSED if problem else 0
+
+
 # ---- ls -----------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
@@ -729,13 +957,21 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("undo", parents=[common], help="bring back what delete hid, until its undo date")
     a.add_argument("paths", nargs="*")
     a.add_argument("--at", metavar="ID", default=None)
+    a = sub.add_parser("config", parents=[common], help="show or change a setting of a store")
+    a.add_argument("name", nargs="?")
+    a.add_argument("value", nargs="?")
+    a = sub.add_parser("status", parents=[common], help="how every store is, and what to do next")
+    a.add_argument("--verify", action="store_true")
+    a.add_argument("--deep", action="store_true")
+    a.add_argument("--repair", action="store_true")
+    a.add_argument("--yes", action="store_true")
     a = sub.add_parser("ls", parents=[common], help="list what is stored")
     a.add_argument("path", nargs="?")
     a.add_argument("--deleted", action="store_true")
     return ap
 
 
-VERBS = {"init": cmd_init, "root": cmd_root, "put": cmd_put, "get": cmd_get, "delete": cmd_delete, "undo": cmd_undo, "ls": cmd_ls}
+VERBS = {"init": cmd_init, "root": cmd_root, "put": cmd_put, "get": cmd_get, "delete": cmd_delete, "undo": cmd_undo, "config": cmd_config, "status": cmd_status, "ls": cmd_ls}
 
 
 def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO | None" = None) -> int:
