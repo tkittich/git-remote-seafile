@@ -184,6 +184,31 @@ class OutcomesAndCleanup(_Base):
         self.assertLessEqual(len(listings), 6, listings)         # 7 before round 18: the cleanup listed a deleted file again
 
 
+class PendingExpiryBelowTheGrace(_Base):
+    """D43: ``config pending-expiry`` refuses above the grace; the writer never uses more (the undo's re-list rests on it)."""
+
+    def test_the_setting_is_refused_above_the_grace_and_allowed_at_it(self):
+        self.assertIn("grace", op.setting_refusal("pending-expiry", op.GRACE + 1))
+        self.assertEqual(op.setting_refusal("pending-expiry", op.GRACE), "")
+        self.assertEqual(op.setting_refusal("wait", 10 ** 9), "")
+
+    def test_a_put_uses_the_grace_when_the_store_holds_a_longer_setting(self):
+        w = op.OverlayWriter(self.store, "m1", now=lambda: float(self.stub.clock or 0))
+        w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "4" * 16, "name": "pending-expiry", "value": 30 * 86400, "machine": "m1"})
+        seen = []
+        real = w.write_pending
+
+        def spy(seq, objects, ttl, *a, **k):
+            seen.append(ttl)
+            return real(seq, objects, ttl, *a, **k)
+
+        w.write_pending = spy                                          # type: ignore[method-assign]
+        r = w.put([self.file("a.txt", b"alpha")])
+        self.assertTrue(r.stored, r.why)
+        self.assertEqual(seen, [op.GRACE])
+        self.assertTrue(any("grace" in n for n in r.notes))
+
+
 class RenewalCost(_Base):
     def pending_uploads(self, skew: float) -> int:
         specs = [self.file(f"f{i}.txt", f"data {i}".encode()) for i in range(10)]
