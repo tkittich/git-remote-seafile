@@ -253,7 +253,7 @@ class Soak:
         # a later phase of the same actor: delete what a finished run quarantined a grace ago and nothing pins; adopt a dead run's
         witness = freshness.write_witness(store, run)
         pinned = {r.hex for wanted in pins.read_all_verified(store, witness).values() for r in wanted}
-        deletable, adoptable = runs.deletable(store, run, self.args.grace_seconds), runs.adoptable(store, run)
+        deletable, adoptable = runs.deletable(store, run, self.args.grace_seconds), runs.adoptable(store, run, 0)
         for folder, name in self._tombstones(store):
             match = recover.TOMBSTONE.match(name)                   # ``<sha> (n).gc-<run>`` too: the object is the sha, never ``<sha> (n)`` (round 19, DeepSeek)
             if match is None:

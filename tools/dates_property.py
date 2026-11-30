@@ -18,6 +18,7 @@ import os
 import random
 import sys
 from collections import Counter
+from typing import Any
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))
@@ -172,10 +173,10 @@ def unmask(n):
     return sorted(HASHES[i] for i in range(len(HASHES)) if n >> i & 1)
 
 
-def main(n_stores: int) -> int:
+def main(n_stores: int) -> "Counter[str]":
     rng = random.Random(20261130)
-    tally = Counter()
-    first = {}
+    tally: "Counter[str]" = Counter()
+    first: "dict[str, Any]" = {}
     nows_total = 0
     for s in range(n_stores):
         files = gen(rng)
@@ -202,7 +203,7 @@ def main(n_stores: int) -> int:
             for L in st.late_layers():
                 late |= set(ov.files_of(L).values())
             expired_now = {h for pf in st.pending if now > pf.mtime + pf.obj["ttl"] + D for h in pf.obj["objects"]}
-            counted = Counter()
+            counted: "Counter[str]" = Counter()
             for r in rows:
                 objs = unmask(r["bytes"])
                 for h in objs:
@@ -235,7 +236,7 @@ def main(n_stores: int) -> int:
                     tally["... of which named by an expired pending file"] += 1
                 else:
                     tags.append("CAND: a candidate no row and no late layer or pending file accounts for")
-            seen = Counter()
+            seen: "Counter[str]" = Counter()
             for r in rows:
                 for h in unmask(r["bytes"]):
                     seen[h] += 1
@@ -273,15 +274,15 @@ def controls(n_stores: int) -> None:
     for label, patch in (("space_back without the grace (D92 undone)", lambda: setattr(hk.Housekeeper, "_dates", staticmethod(dates_without_grace))),
                          ("keep_set without the drift", lambda: setattr(ov.Store, "keep_set", keep_without_drift)),
                          ("hiding that ignores undo records", lambda: setattr(ov.Store, "hiding", hiding_without_undos))):
-        hk.Housekeeper._dates = real_dates
-        ov.Store.keep_set = real_keep
-        ov.Store.hiding = real_hiding
+        hk.Housekeeper._dates = real_dates  # type: ignore[method-assign]
+        ov.Store.keep_set = real_keep  # type: ignore[method-assign]
+        ov.Store.hiding = real_hiding  # type: ignore[method-assign]
         patch()
         print(f"control: {label}")
         main(n_stores)
-    hk.Housekeeper._dates = real_dates
-    ov.Store.keep_set = real_keep
-    ov.Store.hiding = real_hiding
+    hk.Housekeeper._dates = real_dates  # type: ignore[method-assign]
+    ov.Store.keep_set = real_keep  # type: ignore[method-assign]
+    ov.Store.hiding = real_hiding  # type: ignore[method-assign]
 
 
 if __name__ == "__main__":
