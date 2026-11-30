@@ -14,6 +14,7 @@ from test_overlay_gc3a import _Auto  # noqa: E402
 from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
+from git_remote_seafile.blob import runs  # noqa: E402
 
 
 class TheRunFiles(_Auto):
@@ -143,6 +144,57 @@ class TheExpiredPendingFiles(_Auto):
         self.stub.clock += 100 + hk.ov.DRIFT + hk.GRACE + 10
         self.assertEqual(len(self.hk.report().pending_deleted), gc.BATCH_OBJECTS)
         self.assertEqual(len(self.pending_names()), 5)
+
+
+class TheRound23Fixes(_Auto):
+    """Opus, round 23 (F-A, F-B): a leaked tombstone is one no run's files or done body lists any more."""
+
+    def test_a_lost_adoption_rename_does_not_close_the_dead_run(self):
+        h = self.put_and_delete()
+        self.due_time()
+        dead = "d" * 16
+        root = self.store.root
+        self.stub.files[self.rid][f"{root}/gc/runs/{dead}.json"] = b'{"run":"dddddddddddddddd","due":[],"mode":"auto"}'
+        self.stub.files[self.rid][self.blob(h) + f".gc-{dead}"] = self.stub.files[self.rid].pop(self.blob(h))
+        self.stub.birth[(self.rid, f"{root}/gc/runs/{dead}.json")] = 1000
+        self.stub.birth[(self.rid, self.blob(h) + f".gc-{dead}")] = 1000
+        self.after_a_grace()
+        self.stub.faults["rename_lost"] = f".gc-{dead}"                  # the adoption rename is answered and moves nothing, once
+        r = self.hk.report()
+        self.assertEqual(self.names_in(h), [f"{h}.gc-{dead}"], "setup: the rename did not land")
+        self.assertIn(dead, runs.runs(self.store), "the dead run's files stay while its tombstone is under its suffix")
+        self.after_a_grace()
+        r2 = self.hk.report()                                           # a later run adopts it again
+        self.assertEqual(r2.adopted, [h], (r.notes, r2.notes))
+        self.assertNotIn(dead, runs.runs(self.store))
+
+    def test_a_folder_listing_that_disagrees_with_its_parent_is_not_whole(self):
+        h = self.put_and_delete()
+        self.due_time()
+        before = self.stub.snapshot()                                   # the fan-out folder as it was before the tombstone existed
+        first = self.hk.report()
+        self.assertEqual(first.tombstoned, [h])
+        self.after_a_grace()
+        folder = f"{self.store.root}/blobs/{h[:2]}"
+        window = {"on": False}
+        self.stub.lagging_replica(before, lambda p, actor: window["on"] and p == folder)
+        real = gc._delete_old
+
+        def wrapped(*a, **k):                                           # the lag sits on the delete pass's inventory of this one folder
+            window["on"] = True
+            try:
+                return real(*a, **k)
+            finally:
+                window["on"] = False
+
+        gc._delete_old = wrapped
+        try:
+            second = self.hk.report()
+        finally:
+            gc._delete_old = real
+            self.stub.lag.clear()
+        self.assertNotIn(first.run, second.removed_runs)
+        self.assertIn(first.run, runs.runs(self.store))
 
 
 if __name__ == "__main__":

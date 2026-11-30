@@ -69,6 +69,7 @@ class Outcome:
     removed_runs: "list[str]" = field(default_factory=list)     # slice 3b: finished runs whose two files were removed (a full inventory showed no ``*.gc-<run>`` left)
     pending_deleted: "list[str]" = field(default_factory=list)  # slice 3b: pending files past ``expires + drift + grace``, deleted by name
     closed: "list[str]" = field(default_factory=list)           # dead runs whose tombstones this run adopted to the last one (named in the done body)
+    adopted_from: "list[tuple[str, str]]" = field(default_factory=list)   # (sha, dead run) of every adoption rename this run sent: a rename that did not land keeps its run open (round 23, F-A)
     notes: "list[str]" = field(default_factory=list)
 
 
@@ -130,6 +131,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                     except SeafileAPIError:
                         pass                                            # the answer is a hint: the listing below decides
                     adopted.append((xx, m.group(1)))
+                    out.adopted_from.append((m.group(1), m.group(3)))
                 else:
                     left_of_dead[m.group(3)] = left_of_dead.get(m.group(3), 0) + 1
         out.closed = [r for r in dead if not left_of_dead.get(r)]       # adopted to the last tombstone (or it had none): never adopted again
@@ -182,6 +184,9 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
         out.notes.append(f"{len(out.dropped)} object(s) were neither under their name nor quarantined (an earlier run freed them, or they were never uploaded): left out, e.g. {out.dropped[0][:12]}")
     out.tombstoned = [h for h in batch if state[h].tombs]
     out.adopted = [s for _, s in adopted if state[s].tombs]
+    unlanded = {r for s, r in out.adopted_from if s not in set(out.adopted)}      # an adoption rename that was answered and did not land (or whose object is gone): the tombstone may still be under the dead run's suffix
+    if unlanded:
+        out.closed = [r for r in out.closed if r not in unlanded]       # round 23, F-A (Opus): that run's files stay and a later run adopts it again
 
     # ---- (6) the re-read through the settle root, and the rescue ---------------------------------------------------------------------------------
     st2: "ov.Store | None" = None
@@ -488,6 +493,8 @@ def _inventory_whole(hk: "Housekeeper", folders: "list[str] | None") -> "tuple[d
         listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
         if listing is not None and listing.oid != present[xx].get("id"):
             listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
+            if listing is not None and listing.oid != present[xx].get("id"):
+                whole = False                                           # round 23, F-B (Opus): a folder that still disagrees with the id its parent gave may be a lagging copy that hides a name
         if listing is not None:
             out[xx] = {str(e.get("name")): e for e in listing.entries}
         else:
