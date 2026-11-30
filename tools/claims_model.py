@@ -150,6 +150,86 @@ def claims(rule):
     return bad, pairs[0]
 
 
+RESTART_MODES = ("fresh", "held-root", "first-read")
+
+
+def restarts(mode):
+    """Round 20, D78: a put's first read is **stale** (it may be any older state), the witness root shows layers it missed, and the put restarts.  What does the second attempt read?
+
+      fresh       list everything again (today: each restart is a new full read, and a writer that lands meanwhile makes the next one restart too)
+      held-root   the root listing that showed attempt 1's pending file: it is a witness, so it holds **every** layer landed before the pending file was visible; a layer it does
+                  not show landed after, by a writer that could see the held pending file (concurrent: ``seq`` and id break the tie).  No second stale check is needed.
+      first-read  keep the first read and ignore what the witness showed (the bug the stale check exists for)
+
+    One long put P (attempt 1 reads a prefix of the landed order; the witness root R1 shows everything landed at that moment) and two short puts S1, S2 that land at any moment
+    (each lists the landed layers and the pending files, ``seq`` = the largest plus one, parents = the tips).  The check: **every layer in R1 is an ancestor of P's layer and
+    below it in ``seq``.**  Returns ({check: first failure}, states)."""
+    bad = {}
+    states = [0]
+
+    def tips(view, layers):
+        named = {p for n in view for p in layers[n][1]}
+        return frozenset(n for n in view if n not in named)
+
+    def seqof(view, layers, pend):
+        return max([layers[n][0] for n in view] + list(pend) + [0]) + 1
+
+    def closure(n, layers):
+        out, todo = set(), [n]
+        while todo:
+            x = todo.pop()
+            if x not in out:
+                out.add(x)
+                todo.extend(layers[x][1])
+        return out
+
+    def go(layers, order, pend, p, shorts, trail):
+        """layers: name -> (seq, parents); order: landed names in landing order; pend: the seqs of listed pending files; p: P's phase and memory; shorts: S1, S2 still to land."""
+        states[0] += 1
+        phase = p[0]
+        if phase == "done":
+            r1, name = p[1], p[2]
+            anc = closure(name, layers) - {name}
+            for b in r1:
+                if b not in anc or layers[b][0] >= layers[name][0]:
+                    bad.setdefault("saw-witnessed", (trail, b, layers[name]))
+            return
+        for s in shorts:                                              # a short put lands now
+            seq = seqof(order, layers, pend)
+            name = s
+            go({**layers, name: (seq, tips(order, layers))}, order + (name,), pend, p, tuple(x for x in shorts if x != s), trail + [f"{s}.land"])
+        if phase == "start":                                          # attempt 1 reads any older state: a prefix of what has landed
+            for k in range(len(order) + 1):
+                view = order[:k]
+                go(layers, order, pend, ("read1", view), shorts, trail + [f"P.read1(prefix {k})"])
+        elif phase == "read1":
+            view = p[1]
+            seq = seqof(view, layers, pend)
+            go(layers, order, pend | {seq}, ("wrote1", view, seq, tips(view, layers)), shorts, trail + [f"P.pending1(seq {seq})"])
+        elif phase == "wrote1":
+            view, seq, par = p[1:]
+            r1 = order                                                # the witness root: shows the pending file, so it is the state now
+            if all(n in view for n in r1):                            # nothing was missed: the put goes on with its read
+                go(layers, order, pend, ("ready", r1, seq, par), shorts, trail + ["P.witness(fresh read)"])
+                return
+            if mode == "first-read":
+                go(layers, order, pend, ("ready", r1, seq, par), shorts, trail + ["P.witness(missed layers, ignored)"])
+            elif mode == "held-root":
+                v2 = r1
+                s2 = seqof(v2, layers, pend - {seq})
+                go(layers, order, (pend - {seq}) | {s2}, ("ready", r1, s2, tips(v2, layers)), shorts, trail + [f"P.restart from R1, pending2(seq {s2})"])
+            else:                                                     # fresh: list again (a layer landing since is read too)
+                v2 = order
+                s2 = seqof(v2, layers, pend - {seq})
+                go(layers, order, (pend - {seq}) | {s2}, ("ready", r1, s2, tips(v2, layers)), shorts, trail + [f"P.restart fresh, pending2(seq {s2})"])
+        elif phase == "ready":
+            r1, seq, par = p[1:]
+            go({**layers, "P": (seq, par)}, order + ("P",), pend - {seq}, ("done", r1, "P"), shorts, trail + ["P.layer"])
+
+    go({}, (), frozenset(), ("start",), ("S1", "S2"), [])
+    return bad, states[0]
+
+
 def already_there(rule, depth=5):
     """Wrong views of one path under ``rule``: the person's last put is not what the view shows once nothing is pending."""
     bad = []
@@ -179,6 +259,41 @@ def already_there(rule, depth=5):
     return bad
 
 
+def already_there_with_deletes(rule, depth=6):
+    """Round 20 (D82, Opus): "already there" (rule 6) racing a ``delete``.  One path, contents A and B; one machine; every sequence up to DEPTH of ``put A|B``, ``long A|B``, ``land``
+    and ``delete`` (a record newer than every listed layer, hiding the layers older than it).  The oracle is what the person did last: a put's content, or nothing after a delete.
+      guarded  the put's check reads ``layers/`` and ``deletes/`` through a root that showed its pending file (a proved listing: the state now), and only while no pending file is listed
+      stale    the check reads ``deletes/`` as it may have been at any earlier moment (a lagging listing), so a delete record can be missing from it"""
+    bad = []
+
+    def view(layers, dels):
+        vis = [(s_, c) for s_, c in layers if not any(d > s_ for d in dels)]
+        return max(vis)[1] if vis else None
+
+    def go(layers, dels, pend, did, trail, d):
+        want = did[-1] if did else None
+        if pend is None and view(layers, dels) != want:
+            bad.append((trail, view(layers, dels), want))
+            return
+        if not d:
+            return
+        nseq = max([s_ for s_, _ in layers] + dels + ([pend[0]] if pend else []) + [0]) + 1
+        olds = {view(layers, dels[:k]) for k in range(len(dels) + 1)} if rule == "stale" else {view(layers, dels)}
+        for c in "AB":
+            if c in olds and pend is None:
+                go(layers, dels, pend, did + [c], trail + [f"put {c} (already there)"], d - 1)
+            else:
+                go(layers + [(nseq, c)], dels, pend, did + [c], trail + [f"put {c}"], d - 1)
+            if pend is None:
+                go(layers, dels, (nseq, c), did + [c], trail + [f"long {c}"], d - 1)
+        go(layers, dels + [nseq], pend, did + [None], trail + ["delete"], d - 1)
+        if pend is not None:
+            go(layers + [pend], dels, None, did, trail + ["land"], d - 1)
+
+    go([], [], None, [], [], depth)
+    return bad
+
+
 def main(argv) -> int:
     depth = int(argv[1]) if len(argv) > 1 else 5
     expect = {"draft8": {"atid"}, "reclaim": set(), "reclaim-split": {"atid"}, "parents": set()}
@@ -189,6 +304,16 @@ def main(argv) -> int:
         for k, v in sorted(bad.items()):
             print(f"   {k}: {v}")
         bad_run |= 0 if set(bad) == expect[rule] else 1
+    for mode in RESTART_MODES:
+        bad, n = restarts(mode)
+        print(f"== a restarted put, second read: {mode}: {n} states, violations: {sorted(bad) or 'none'}")
+        for k, v in sorted(bad.items()):
+            print(f"   {k}: {v}")
+        bad_run |= 0 if bool(bad) == (mode == "first-read") else 1
+    for rule in ("guarded", "stale"):
+        wrong = already_there_with_deletes(rule, depth + 1)
+        print(f"== already there beside a delete, {rule}, depth {depth + 1}: {len(wrong)} wrong views" + (f"; shortest: {min(wrong, key=lambda b: len(b[0]))}" if wrong else ""))
+        bad_run |= 0 if bool(wrong) == (rule == "stale") else 1
     for rule in THERE_RULES:
         wrong = already_there(rule, depth)
         print(f"== already there, {rule}, depth {depth}: {len(wrong)} wrong views" + (f"; shortest: {min(wrong, key=lambda b: len(b[0]))}" if wrong else ""))

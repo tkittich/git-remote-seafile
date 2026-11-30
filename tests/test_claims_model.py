@@ -46,6 +46,34 @@ class TwoMachines(unittest.TestCase):
         self.assertEqual(bad, {})
 
 
+class ARestartedPut(unittest.TestCase):
+    """Round 20, D78: the second attempt of a put whose stale-read check restarted reads from the root that showed its first pending file."""
+
+    def test_listing_again_and_reading_from_the_held_root_are_both_safe(self):
+        for mode in ("fresh", "held-root"):
+            bad, states = cm.restarts(mode)
+            self.assertEqual(bad, {}, mode)
+            self.assertGreater(states, 50)
+
+    def test_ignoring_what_the_witness_showed_loses_a_layer(self):
+        bad, _ = cm.restarts("first-read")
+        self.assertIn("saw-witnessed", bad)
+
+
+class AlreadyThereBesideADelete(unittest.TestCase):
+    """Round 20 (D82, Opus): rule 6 read through ``deletes/`` as it may have been misses the record of a delete made since."""
+
+    def test_a_stale_deletes_listing_says_already_there_for_a_file_that_was_deleted(self):
+        wrong = cm.already_there_with_deletes("stale", 6)
+        self.assertTrue(wrong)
+        trail, got, want = min(wrong, key=lambda b: len(b[0]))
+        self.assertIn("put A (already there)", trail)
+        self.assertEqual((got, want), (None, "A"))
+
+    def test_a_proved_listing_with_no_pending_file_listed_is_right(self):
+        self.assertEqual(cm.already_there_with_deletes("guarded", 6), [])
+
+
 class AlreadyThere(unittest.TestCase):
     def test_without_a_guard_a_put_in_flight_wins(self):
         wrong = cm.already_there("rule6", 5)

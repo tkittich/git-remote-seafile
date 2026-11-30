@@ -72,6 +72,43 @@ class TheUndosDeadline(unittest.TestCase):
         self.assertTrue(self.lost(None, "strict"))                   # no deadline at all: what the shipped model assumed it did not need
 
 
+class TheDeleteHasAWitness(unittest.TestCase):
+    """Round 20 (D82, Opus): a ``delete`` whose listing missed a landed layer writes a record that is not newer than it, and prints a date for a file it hid nothing of."""
+    LANDED = ("put1:x", "put2:x", "dA:x")
+
+    def kinds(self, cmds, **kw):
+        return set(rl.run("never", "exact", "anc", cmds, "entry", "entry", **kw)[1])
+
+    def test_a_stale_listing_gives_a_delete_that_hides_nothing(self):
+        for cmds in (self.LANDED, UNDER_FOLDER):
+            with self.subTest(cmds):
+                self.assertEqual(self.kinds(cmds), set())
+                self.assertIn("VOID", self.kinds(cmds, DSTALE=True))
+
+    def test_listing_layers_again_through_a_proved_root_after_the_record_removes_it(self):
+        for cmds in (self.LANDED, UNDER_FOLDER, LONG_PUT):
+            with self.subTest(cmds):
+                self.assertNotIn("VOID", self.kinds(cmds, DSTALE=True, DWIT=True))
+
+
+class AnUndoBelowAFolderDelete(unittest.TestCase):
+    """Round 20 (D82, Opus): the format lets ``undo d/x`` cancel a record that names ``d`` for the files under ``d/x``; the text refused it.  With the clamped deadline it loses nothing."""
+    SETS = (("dA:d", "uA:x"), ("dA:d", "uA:x", "uB:d"), ("put1:x", "dB:d", "put2:x", "uA:x"), ("dA:d", "dA:x", "uA:x", "uB:d"))
+
+    def found(self, cmds, under, relist=False, udl=rl.WAIT - 1):
+        return rl.run("never", "exact", "anc", cmds, "entry", "entry", RELIST=relist, SPLIT=True, LAZY=True, UDL=udl, STALL=True, UNDER=under)[1]
+
+    def test_it_loses_no_object_and_gives_no_early_free(self):
+        for cmds in self.SETS:
+            with self.subTest(cmds):
+                self.assertFalse({"LOSS", "EARLY", "NOWINDOW", "VOID"} & set(self.found(cmds, True)))
+
+    def test_the_folder_delete_no_longer_hollows_an_undo_of_one_file(self):
+        both = ("dA:d", "dA:x", "uA:x", "uB:d")
+        self.assertIn("HOLLOW-ANC", self.found(both, False))
+        self.assertNotIn("HOLLOW-ANC", self.found(both, True))
+
+
 class TheRelistIsTwoRequests(unittest.TestCase):
     """D29's re-list is sound only while it is atomic with the undo record.  As two requests the shipped rule loses in every set; ``strict`` (a file whose hidden layer was
     not in the undo's step-1 listing is named and not brought back, decided by identity) does not.  Both reviewers found it by different routes."""

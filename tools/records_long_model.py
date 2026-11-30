@@ -52,10 +52,15 @@ def anc(rpath, p):          # a record naming rpath hides path p (a file name x 
     return rpath == "d" or rpath == p
 
 
-def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDOW="record", RELIST=False, SPLIT=False, LAZY=False, UDL=None, STALL=False):
+def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDOW="record", RELIST=False, SPLIT=False, LAZY=False, UDL=None, STALL=False, DSTALE=False, DWIT=False, UNDER=False):
     """``RELIST``: False, True or "freed" (the undo skips a file whose hidden object is freed at the re-list: D29 as shipped), "strict" (also a file whose hidden layer was not in
     the undo's step-1 listing, decided by **identity**: round 18, GLM G2).  ``SPLIT``: the re-list and the record are two steps in one instant (no tick between), as the
-    requests are.  ``LAZY``: housekeeping is a move of its own, not eager after every step."""
+    requests are.  ``LAZY``: housekeeping is a move of its own, not eager after every step.
+
+    Round 20 (D82, Opus): ``DSTALE``: a ``delete`` takes its ``seq`` from the listing of its first step, and that listing may miss a layer that has landed (a lagging read): the record
+    is then not newer than the layer and hides nothing (VOID).  ``DWIT``: after the record is written the delete lists ``layers/`` through a proved root; a landed layer at or above
+    the record's ``seq`` means the record hid nothing, and the delete says so instead of printing a date.  ``UNDER``: ``undo d/x`` may cancel a record that names the folder ``d``
+    above it, **for the files under d/x only** (the format allows an undo record's ``paths`` below the record's path); the rest of the folder stays hidden."""
     cmds = cmds or tuple(MACHINE)
     # state: now, recs (tuple of (rid, path, seq, t, cancelled)), l2 (seq or None), freed (frozenset), busy (tuple of (cmd, snap) per running
     #        command), done (frozenset of cmds), promises (tuple of (cmd, date, frozenset of objects removed, t_done)), events (tuple of
@@ -95,7 +100,10 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
         return min((r[3] + WAIT for r in rs), default=None)
 
     def names(path, recs):
-        return [r for r in live(recs) if r[1] == path or (NAMES == "under" and path == "d" and r[1] == "x")]
+        return [r for r in live(recs) if r[1] == path or (NAMES == "under" and path == "d" and r[1] == "x") or (UNDER and path == "x" and r[1] == "d" and "x" not in r[4])]
+
+    def mine(r, e, path):                  # an entry this undo is about: under UNDER only the files under its own path
+        return not UNDER or e[2] in PATH[path]
 
     def hk(st):
         now, recs, l2, freed, busy, done, prom, ev, flags, kept = st
@@ -117,7 +125,7 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
         ents = {f_: max(e for e in layers(recs, l2) if e[2] == f_ and not hidden(e, recs)) for f_ in v}
         for cmd, date, objs, td, mx in prom:      # VOID: a file under the deleted path is visible from a layer that existed when the delete
             pth = cmd.split(":")[1]               # said "deleted", and no undo was typed after it
-            if not td and any(ents[f_][0] <= mx for f_ in PATH[pth] if f_ in ents):
+            if date is not None and not td and any(ents[f_][0] <= mx for f_ in PATH[pth] if f_ in ents):
                 f.add("VOID")
         return f
 
@@ -142,7 +150,8 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                 already = NOTHING != "never" and all(hides_now(f_) for f_ in PATH[path])
                 vis = view(recs, l2)
                 removed = frozenset(vis[f] for f in PATH[path] if f in vis)
-                snap = ("d", bool(already), removed)
+                base = max([r[2] for r in recs] + [0, l2[0] if l2 is not None and not (DSTALE and l2[1] is not None) else 0])
+                snap = ("d", bool(already), removed, base)
             else:
                 ev = ev | {path}
                 prom = tuple((c, d_, o, True, m) for c, d_, o, _, m in prom)    # an undo was typed after each delete so far
@@ -158,9 +167,9 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                 if OBJS == "delta":                 # what becomes visible, given the other records as listed
                     objs = frozenset(view(after, l2).values()) - frozenset(view(recs, l2).values())
                 else:                               # every object its records hide, whatever other records do
-                    objs = frozenset(e[3] for r in nm for e in layers(recs, l2) if r in hidden(e, recs))
-                gone_files = frozenset(e[2] for r in nm for e in layers(recs, l2) if r in hidden(e, recs) and e[3] in freed)
-                if refuse is None and objs & freed and (OBJS != "entry" or gone_files >= frozenset(f_ for r in nm for f_ in PATH[r[1]])):
+                    objs = frozenset(e[3] for r in nm for e in layers(recs, l2) if r in hidden(e, recs) and mine(r, e, path))
+                gone_files = frozenset(e[2] for r in nm for e in layers(recs, l2) if r in hidden(e, recs) and e[3] in freed and mine(r, e, path))
+                if refuse is None and objs & freed and (OBJS != "entry" or gone_files >= frozenset(f_ for r in nm for f_ in PATH[r[1]] if not UNDER or f_ in PATH[path])):
                     refuse = "gone"
                 if refuse:
                     f = set(flags)
@@ -173,16 +182,18 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
         snap = busyd[who]
         rest = tuple(x for x in busy if x[0] != who)
         if snap[0] == "d":                    # step 2 of a delete
-            _, already, removed = snap
+            _, already, removed, base = snap
             if already:
                 cur = [r for r in live(recs) if r[1] == path or r[1] == "d"]
                 date = min((r[3] + WAIT for r in cur), default=None)
                 nrecs = recs
             else:
                 rid = len(recs)
-                seq = max([r[2] for r in recs] + [0, l2[0] if l2 is not None else 0]) + 1
+                seq = (base if DSTALE else max([r[2] for r in recs] + [0, l2[0] if l2 is not None else 0])) + 1
                 nrecs = recs + ((rid, path, seq, now, frozenset()),)
                 date = undo_date(path, nrecs)
+                if DWIT and l2 is not None and l2[1] is not None and l2[0] >= seq:
+                    date = None                         # a landed layer is not older than the record: it hides nothing, and the delete says so (no date, no promise)
             mx = max([0, l2[0] if l2 is not None and l2[1] is not None else 0])
             return (now, nrecs, l2, freed, rest, done | {who}, prom + ((who, date, removed, False, mx),), ev, flags, kept)
         _, rids, objs, skip, seen_layers, t1 = snap
@@ -195,13 +206,13 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
 
         def relist(skip_):                    # D29 (round 17, Gemini): the undo lists ``layers/`` again and rechecks every object its records hide, including layers landed since
             return skip_ | frozenset(e[2] for r in recs if r[0] in rids for e in layers(recs, l2)
-                                     if r in hidden(e, recs) and (e[3] in freed or (RELIST == "strict" and e[1] not in seen_layers)))
+                                     if r in hidden(e, recs) and mine(r, e, path) and (e[3] in freed or (RELIST == "strict" and e[1] not in seen_layers)))
 
         if snap[0] == "u" and RELIST and SPLIT:   # the re-list is a step of its own, the record the next one, in one instant (no tick between them)
             return (now, recs, l2, freed, tuple(sorted(rest + ((who, ("u2", rids, objs, relist(skip), seen_layers, t1)),))), done, prom, ev, flags, kept)
         if snap[0] == "u" and RELIST:
             skip = relist(skip)
-        nrecs = tuple((r[0], r[1], r[2], r[3], r[4] | (frozenset(PATH[r[1]]) - skip)) if r[0] in rids else r for r in recs)
+        nrecs = tuple((r[0], r[1], r[2], r[3], r[4] | ((frozenset(PATH[r[1]]) & frozenset(PATH[path]) if UNDER else frozenset(PATH[r[1]])) - skip)) if r[0] in rids else r for r in recs)
         f = set(flags)
         pf = PATH[path]
         vw = view(nrecs, l2)

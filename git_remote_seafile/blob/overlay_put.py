@@ -175,6 +175,8 @@ class OverlayWriter:
         self._bodies: "dict[tuple[str, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new (D77)
         self._pending_listing: "freshness.Listing | None" = None   # the ``pending/`` listing the witness proved through ``last_root`` (reused by the stale-read check, D77)
         self.uploaded = False                                  # this put uploaded at least one object (round 19, D60: then its pending file is not deleted on a failure)
+        self._files: "list[tuple[str, int, bytes]]" = []       # the files of the newest ``read_store`` (a restart that read from a held root starts from them, D78)
+        self._missing: "dict[str, dict[str, Any]]" = {}        # the entries of the names the newest ``stale_reads`` found that the read did not see
         self.client = store.client
         self.repo = store.repo_id
         if actor:
@@ -207,6 +209,7 @@ class OverlayWriter:
                     got = self._read(f"{top}/{e['name']}", e)
                     if got is not None:
                         files.append(got)
+        self._files = files
         return ov.load(files)
 
     def _read(self, rel: str, entry: "dict[str, Any]") -> "tuple[str, int, bytes] | None":
@@ -387,6 +390,7 @@ class OverlayWriter:
         unreadable = {path for path, _, _ in st.invalid_files}                  # seen, and counting for no reader: not a record the read missed
         known |= own                                                            # this put's own pending files (the claim's read was taken before they were written)
         missing: list[str] = []
+        self._missing = {}
         for top in folders:
             if root.entry(top) is None:
                 continue
@@ -402,12 +406,14 @@ class OverlayWriter:
                     parsed = fmt.parse_path(path)
                     if path not in unreadable and (parsed is None and fmt.is_ours(path) or parsed is not None and parsed[2] not in known):
                         missing.append(path)                           # a name the read did not see, even one that is not a record (D59)
+                        self._missing[path] = e
             for e in listing.entries:                              # a flat folder (pending/, settings/): the files are in the listing itself
                 if e.get("type") != "dir":
                     path = f"{top}/{e['name']}"
                     parsed = fmt.parse_path(path)
                     if path not in unreadable and (parsed is None and fmt.is_ours(path) or parsed is not None and parsed[2] not in known):
                         missing.append(path)
+                        self._missing[path] = e
         return missing
 
     def proved_presence(self, objects: "list[str]", root: "freshness.Listing | None" = None) -> "dict[str, int]":
@@ -507,10 +513,14 @@ class OverlayWriter:
         keep_pending = False
         keep_newest = False
         previous: "Written | None" = None
+        held: "list[tuple[str, int, bytes]] | None" = None      # D78: after a stale restart, the first read plus the records the witness root showed and it had missed
         try:
             for attempt in range(1, attempts + 1):
                 result.attempts = attempt
-                st = self.read_store()
+                if held is not None:
+                    st, from_held, held = ov.load(held), True, None
+                else:
+                    st, from_held = self.read_store(), False
                 if st.too_new:                                   # a later format: read-only (an unreadable file under pending/ or settings/ only stops *freeing*)
                     raise StoreError("this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade before writing")
                 # D37 (round 18, Opus): a file that does not decode counts for no reader and orders nothing anyone can read (a later version's record is ``too_new``, refused above), so
@@ -536,8 +546,16 @@ class OverlayWriter:
                     def look(r: "freshness.Listing", mine: "frozenset[str]" = mine, st: ov.Store = st) -> "list[str]":
                         return self.stale_reads(st, r, own=mine)
 
-                    if any(self._stale_matters(n, seq) or self._too_new(n) for n in self.descend(look, root)):
-                        raise _Restart("stale")
+                    if not from_held:                            # a second attempt read from the root that showed the first pending file: that root holds every record landed before it
+                        names = self.descend(look, root)         # was visible, and one that landed after is concurrent with the claim that file has held all along (D78)
+                        if any(self._stale_matters(n, seq) or self._too_new(n) for n in names):
+                            held = list(self._files)
+                            have = {f[0] for f in held}
+                            for rel, entry in self._missing.items():
+                                got = self._read(rel, entry) if rel not in have else None
+                                if got is not None:
+                                    held.append(got)
+                            raise _Restart("stale")
                     margin = self.margin if self.margin is not None else ttl * 0.1
                     lease: "dict[str, Any]" = {"pending": pending, "expires": expires, "started": self.now()}
 
@@ -591,7 +609,10 @@ class OverlayWriter:
                 except (StoreError, SeafileAPIError):
                     result.notes.append("could not check whether a delete made during the put hides it: run `sfblob status`")
                 return result
-            result.why = "the layer was not listed in time after every try: " + ", ".join(result.restarts)
+            if result.restarts and all(r == "stale" for r in result.restarts):
+                result.why = "other writers kept adding records while this put was starting, every try: run it again (nothing was stored)"
+            else:
+                result.why = "the layer was not listed in time after every try: " + ", ".join(result.restarts)
             keep_newest = self.uploaded
             return result
         except (StoreError, SeafileAPIError) as exc:

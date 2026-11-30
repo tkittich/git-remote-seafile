@@ -49,6 +49,66 @@ class TheReadsOfAPut(_Base):
         self.assertLessEqual(len(listed), 5, listed)             # 6 before D77: the stale check listed pending/ again through the same root
 
 
+class ARestartedPut(_Base):
+    """D78 (Opus, DeepSeek; ``claims_model.restarts``): the second attempt of a put whose stale check restarted starts from its first read plus the records the witness root showed,
+    and does not read the store again; a record that lands after the first pending file is concurrent with it and does not restart the put again."""
+
+    def put_beside_a_landing(self, land_on_call: int):
+        w = self.writer()
+        other = self.writer(machine="m2")
+        reads = {"n": 0}
+        real_read = w.read_store
+
+        def counting():
+            reads["n"] += 1
+            return real_read()
+
+        w.read_store = counting                                        # type: ignore[method-assign]
+        landed: list = []
+        real = w.write_pending
+        calls = {"n": 0}
+
+        def pending(*a, **k):
+            out = real(*a, **k)
+            calls["n"] += 1
+            if calls["n"] == land_on_call:
+                landed.append(other.put([self.file("b.txt", b"beta")]))
+            return out
+
+        w.write_pending = pending                                      # type: ignore[method-assign]
+        r = w.put([self.file("a.txt", b"alpha")])
+        return w, r, landed[0], reads["n"]
+
+    def test_the_second_attempt_does_not_read_the_store_again(self):
+        w, r, theirs, reads = self.put_beside_a_landing(1)
+        self.assertTrue(r.stored, r.why)
+        self.assertEqual(r.restarts, ["stale"])
+        self.assertEqual(reads, 2, "one read to start and one after the layer: the restart read the whole store again")
+        mine = next(layer for layer in w.read_store().layers if layer.id == r.layer.id)
+        self.assertIn(theirs.layer.id, mine.obj["parents"], "the layer the witness showed is an ancestor of this put's layer")
+        self.assertGreater(r.seq, theirs.seq)
+
+    def test_a_layer_landing_after_the_first_pending_file_does_not_restart_it_again(self):
+        w2 = self.writer()
+        other = self.writer(machine="m3")
+        first = {"n": 0}
+        real = w2.write_pending
+
+        def pending(*a, **k):
+            out = real(*a, **k)
+            first["n"] += 1
+            if first["n"] == 1:
+                other.put([self.file("c.txt", b"gamma")])                # missed by the read: the first restart
+            elif first["n"] == 2:
+                other.put([self.file("d.txt", b"delta")])                # after the held pending file: concurrent
+            return out
+
+        w2.write_pending = pending                                     # type: ignore[method-assign]
+        r2 = w2.put([self.file("e.txt", b"epsilon")])
+        self.assertTrue(r2.stored, r2.why)
+        self.assertEqual(r2.restarts, ["stale"])
+
+
 class AVanishedFile(_Base):
     def test_a_file_deleted_between_the_listing_and_the_read_is_not_an_invalid_record(self):
         """DeepSeek: a pending file its put deleted a moment ago read back as ``b""`` and made ``verdict`` refuse the run for 'a file that is not a valid record'."""
