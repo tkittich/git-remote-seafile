@@ -388,7 +388,7 @@ class TheRetriedUpload(_WithAWriter):
         self.stub.clock = 1005
         self.writer.client.upload_file(self.writer.repo, self.writer._folder("pending"), path.rpartition("/")[2], data, replace=False)
         w2 = self.writer.write_record("pending", rec)
-        self.assertEqual(len(w2.copies), 2)                             # the original and the ` (1)` copy the stub keeps (a later retry replaces that copy)
+        self.assertEqual(len(w2.copies), 3)                             # the original, ` (1)` and ` (2)`: the server numbers again and keeps every copy (F19, F28)
         self.assertEqual(w2.listed, w.listed)                           # the earliest copy's time (a rename keeps it too: the stub no longer re-stamps)
         self.assertEqual(len(ov.load([(c, 1, data) for c in w2.copies]).pending), 1)
         self.writer.delete_copies(w2)

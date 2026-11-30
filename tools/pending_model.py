@@ -92,8 +92,11 @@ def kL(s, v, hn):
     return s[7] == 2 or rec is None or ("keep-deleted" in v and hn < rec + WAIT)
 
 
-def cL(s, hn):
-    return s[3] is not None and hn >= s[3] + WAIT
+def cL(s, hn, v=frozenset()):
+    """A delete record frees its bytes at ``rec + WAIT``; with ``rmargin`` at ``rec + WAIT + MARGIN``, the drift the code adds on the record side too (``overlay.py``:
+    ``max(record, layer) + wait + drift``).  Round 18, GLM G4: the final does not carry it (every corpus row would move) and ``SAFE_ALONE`` keeps ``F11A | rmargin`` SAFE;
+    the model's atomic reads cannot lose without it, so the record-side drift is tested in the code, not here."""
+    return s[3] is not None and hn - (MARGIN if "rmargin" in v else 0) >= s[3] + WAIT
 
 
 def unreadable(pend):
@@ -243,14 +246,14 @@ def steps(s, scn, v):
         M = MARGIN if "margin" in v else 0             # margin: a pending file is expired for housekeeping only after expires + MARGIN
 
         def keepc(hn):
-            return kP(pend, hn - M) or kL(s, v, hn), cP(pend, hn - M) or cL(s, hn)
+            return kP(pend, hn - M) or kL(s, v, hn), cP(pend, hn - M) or cL(s, hn, v)
 
         def part(which, hn):
             if which == "P":
                 if unreadable(pend):
                     return None
                 return kP(pend, hn - M), cP(pend, hn - M), frozenset(x for x in pend if hn - M > x[1] + x[3])
-            return kL(s, v, hn), cL(s, hn), frozenset()
+            return kL(s, v, hn), cL(s, hn, v), frozenset()
 
         if snap is None and "hkrun" in v:
             yield f"{name} writes its run file (its now: {cur})", put_snap(("W", cur, now))
@@ -570,6 +573,7 @@ SAFE_ALONE = {                        # not ablations: each rule alone is enough
     "no_reread_alone (pending-first saves it)": F10 | {"no-reread"},
     "the_clients_clock_for_a_put (the listed time of the layer judges)": F10 | {"putclock"},
     "undo_server_off (undo's window by a slow clock: not a rule)": F10 - {"undo-server"},
+    "record_side_drift (the code's ``free-after + drift``: the model's atomic reads cannot lose without it, round 18 GLM G4)": F11A | {"rmargin"},
 }
 SCENARIOS = ("old", "new", "r1", "r2")
 
@@ -595,6 +599,9 @@ RULES = {
     "undo_writes_a_pending_file_when_it_may_start_late": ("F11A", {"undo-pend"}, {"late-undo"}, "r1", 3, {}, []),
     "no_drift_allowance_against_a_clock_step": ("F11A", {"margin", "rescue-now"}, set(), "old", 5, {}, ["rescue-now"]),
     "the_put_keeps_the_latest_expires_it_wrote": ("F11A", {"rescue-now"}, {"ttl2", "ttlmax"}, "old", 4, {"E": 3, "E2": 1, "G": 4, "WAIT": 5}, ["rescue-now"]),
+    # the same two rules in the split-read final, where nothing masks them (round 18, GLM G4): rows the replay can check as they stand once a housekeeper exists
+    "no_drift_allowance_in_the_split_read": ("F11S", {"margin"}, set(), "old", 5, {}, []),
+    "the_put_keeps_the_latest_expires_it_wrote_in_the_split_read": ("F11S", set(), {"ttl2", "ttlmax"}, "old", 4, {"E": 3, "E2": 1, "G": 4, "WAIT": 5}, []),
 }
 
 
@@ -613,6 +620,8 @@ MUTATIONS = {
     "undo_removes_the_record_after_a_stall": "undo writer: no undo record; the delete record is removed or the undo is not judged by its ``expires``",
     "undo_writes_a_pending_file_when_it_may_start_late": "undo writer: no pending file and no presence check before the undo record (a late undo)",
     "no_drift_allowance_against_a_clock_step": "core: ``keep_set`` drops ``drift`` from the pending expiry (and the housekeeper's ``rescue-now`` is off: the row is masked)",
+    "no_drift_allowance_in_the_split_read": "core: ``keep_set`` drops ``drift`` from the pending expiry, with a housekeeper that reads ``pending/`` before it tombstones and ``layers/`` after (no ``rescue-now`` change)",
+    "the_put_keeps_the_latest_expires_it_wrote_in_the_split_read": "writer: after a renewal the layer records the **first** pending file's ``expires`` (``max`` of the two) instead of the newest's, with the split-read housekeeper",
     "the_put_keeps_the_latest_expires_it_wrote": "writer: after a renewal the put keeps the older file's ``expires`` (and the housekeeper's ``rescue-now`` is off: the row is masked)",
 }
 

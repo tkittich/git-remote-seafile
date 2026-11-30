@@ -162,6 +162,98 @@ class UploadAndListingTests(Base):
         self.assertGreater(stamp - time.time(), 7000)
 
 
+class StampsAndCopiesTests(Base):
+    """Round 18 (Opus S1 to S5, Gemini S1 to S8): each stub feature the overlay tests lean on has a test of its own, against what PROTOCOL F15, F19, F20, F25, F28 measured."""
+
+    def upload(self, name: str, data: bytes, replace: int = 0) -> None:
+        self.client.upload_file(self.rid, "/d", name, data, replace=bool(replace))
+
+    def listing(self) -> "dict[str, dict]":
+        return {e["name"]: e for e in self.client.list_dir_checked(self.rid, "/d", fresh=True) or []}
+
+    def test_a_third_replace_0_upload_is_numbered_again_and_every_copy_is_kept(self):
+        self.stub.clock = 1000
+        self.stub.faults["replace_copies"] = 1
+        for i, t in enumerate((1000, 1010, 1020)):
+            self.stub.clock = t
+            self.upload("x.undo", f"v{i}".encode())
+        names = self.listing()
+        self.assertEqual(sorted(names), ["x (1).undo", "x (2).undo", "x.undo"])
+        self.assertEqual([names[n]["mtime"] for n in ("x.undo", "x (1).undo", "x (2).undo")], [1000, 1010, 1020])          # the second copy is not restamped (F19, F28)
+
+    def test_a_fault_armed_on_a_name_still_matches_when_the_server_stored_a_numbered_copy(self):
+        self.stub.clock = 1000
+        self.stub.faults["replace_copies"] = 1
+        self.upload("a.undo", b"first")
+        self.stub.faults["drop_upload"] = "a.undo"
+        self.upload("a.undo", b"second")
+        self.assertEqual(sorted(self.listing()), ["a.undo"])
+        self.assertNotIn("drop_upload", self.stub.faults)
+
+    def test_the_date_header_follows_the_servers_clock_not_this_machines(self):
+        self.stub.clock = 1000
+        r = self.http.get(self.url("dir", "/"))
+        got = email.utils.parsedate_to_datetime(r.headers["Date"]).timestamp()
+        self.assertAlmostEqual(got, 1000, delta=1)
+
+    def test_a_rename_and_a_copy_keep_the_listed_time(self):
+        self.stub.clock = 1000
+        self.upload("f", b"bytes")
+        self.stub.clock = 5000
+        self.client.rename_entry_result(self.rid, "/d/f", "g")
+        self.assertEqual(self.listing()["g"]["mtime"], 1000)
+
+    def test_a_persistent_stamp_skew_applies_to_every_upload_whose_path_matches_and_to_no_other(self):
+        self.stub.clock = 1000
+        self.stub.faults["stamp_skew"] = ("late", 500)
+        self.upload("late.bin", b"1")
+        self.upload("late2.bin", b"2")
+        self.upload("on-time.bin", b"3")
+        names = self.listing()
+        self.assertEqual([names["late.bin"]["mtime"], names["late2.bin"]["mtime"], names["on-time.bin"]["mtime"]], [1500, 1500, 1000])
+
+    def test_a_deleted_name_keeps_no_listed_time(self):
+        self.stub.clock = 1000
+        self.upload("f", b"old")
+        self.client.delete_file_checked(self.rid, "/d/f")
+        self.stub.clock = 2000
+        self.upload("f", b"new")
+        self.assertEqual(self.listing()["f"]["mtime"], 2000)
+
+    def test_a_directory_id_changes_when_a_listed_time_does(self):
+        self.stub.clock = 1000
+        self.upload("f", b"same")
+        before = self.stub.dir_id(self.rid, "/d")
+        self.stub.clock = 2000
+        self.stub.birth[(self.rid, "/d/f")] = 2000                      # the same bytes, stamped again
+        self.assertNotEqual(self.stub.dir_id(self.rid, "/d"), before)
+
+    def test_the_library_history_length_is_answered_and_defaults_to_full_history(self):
+        self.assertEqual(self.client.get_history_limit(self.rid), -1)
+        self.stub.faults["keep_days"] = 30
+        self.assertEqual(self.client.get_history_limit(self.rid), 30)
+
+    def test_a_delete_that_keeps_a_copy_answers_200_and_deletes_nothing_once(self):
+        self.upload("f", b"x")
+        self.stub.faults["delete_keeps_copy"] = "/d/f"
+        self.client.delete_file_checked(self.rid, "/d/f")
+        self.assertIn("f", self.listing())
+
+    def test_a_lagging_replica_answers_a_consistent_old_listing_whose_ids_pass_the_chain(self):
+        self.stub.clock = 1000
+        self.upload("f", b"old")
+        snap = self.stub.snapshot()
+        self.stub.faults["listing_ids"] = 1
+        old_id = self.stub.dir_id(self.rid, "/d")
+        self.upload("g", b"new")
+        self.stub.lagging_replica(snap, lambda path, actor: path == "/d")
+        r = self.http.get(self.url("dir", "/d"))
+        self.assertEqual(sorted(e["name"] for e in r.json()), ["f"])
+        self.assertEqual(r.headers.get("oid"), old_id)                  # its id is the snapshot's own: the chain passes, only the witness in the same root catches it
+        self.stub.lag.clear()
+        self.assertEqual(sorted(e["name"] for e in self.http.get(self.url("dir", "/d")).json()), ["f", "g"])
+
+
 class InterleavingTests(Base):
     """C1's acceptance: a request held between two steps of code that exists today, while another writer runs."""
 

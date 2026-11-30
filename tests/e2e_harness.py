@@ -87,7 +87,8 @@ class _Handler(BaseHTTPRequestHandler):
     def date_time_string(self, timestamp=None):
         """The ``Date`` header; the ``date_skew`` fault (seconds) moves the server's clock (PLAN_0.12 C1, PROTOCOL.md F14)."""
         skew = self.stub.faults.get("date_skew", 0) if hasattr(self, "stub") else 0
-        return super().date_time_string((timestamp if timestamp is not None else time.time()) + skew)
+        now = self.stub.now() if hasattr(self, "stub") else time.time()                    # the server's clock (``stub.clock``), not this machine's (round 18, S2)
+        return super().date_time_string((timestamp if timestamp is not None else now) + skew)
 
     def _run_hooks(self, method: str, path: "str | None" = None) -> None:
         """Run the request hooks of ``stub.pause`` / ``stub.on_request`` for this request, before it is handled.
@@ -182,6 +183,8 @@ class _Handler(BaseHTTPRequestHandler):
     def _do_get(self, drained: bool = False):
         if not drained:
             self._drain()
+        if urlparse(self.path).path.endswith("/history-limit/"):
+            return self._json({"keep_days": self.stub.faults.get("keep_days", -1)})          # the library's history length (F23, F34): -1 is full history
         path = urlparse(self.path).path
         for pred, fn in list(getattr(self.stub, "get_hooks", [])):
             if pred(self.path):
@@ -532,13 +535,19 @@ class _Handler(BaseHTTPRequestHandler):
                     return self._send(500, b"injected: reply lost")
                 body = '[{"id":"uploaded","name":"%s","size":%d}]' % (filename, total)
                 return self._send(200, body.encode())
+            asked = target                           # the name the client asked for: a fault armed on it still matches when the server stores a numbered copy
             if (self.stub.faults.get("replace_copies") and fields.get("replace") == "0"
                     and target in self.stub.files.get(rid, {})):
                 # ``replace=0`` onto a taken name: the server keeps the old file and stores this one as ``<stem> (1).<ext>``
                 # (the number goes before the last dot; measured on CE 13.0.29), answering with that name.
                 folder, _, leaf = target.rpartition("/")
                 stem, dot, ext = leaf.rpartition(".")
-                filename = f"{stem} (1){dot}{ext}" if dot else f"{leaf} (1)"
+                n = 1
+                while True:                          # the server numbers again while the numbered name is taken too (F19, F28): both copies are kept
+                    filename = f"{stem} ({n}){dot}{ext}" if dot else f"{leaf} ({n})"
+                    if f"{folder}/{filename}" not in self.stub.files.get(rid, {}):
+                        break
+                    n += 1
                 target = f"{folder}/{filename}"
             if (self.stub.faults.get("store_long_for") or "\x00") in target:
                 filedata = filedata + b"\r"          # every upload to a matching name is stored one byte long, every attempt
@@ -546,11 +555,11 @@ class _Handler(BaseHTTPRequestHandler):
                 filedata = filedata + b"\r"          # the server's parser stored one byte too many (measured on CE 13.0)
             if self.stub.faults.pop("upload_400_once", None):
                 return self._send(400, b'{"error": "Bad request.\\n"}')
-            dropped = self.stub.faults.get("drop_upload") and self.stub.faults["drop_upload"] in target
+            dropped = self.stub.faults.get("drop_upload") and (self.stub.faults["drop_upload"] in target or self.stub.faults["drop_upload"] in asked)
             if dropped:
                 self.stub.faults.pop("drop_upload")                  # reported ok, stored nothing: a lost write (round 16: the models' ``lost``)
             else:
-                if self.stub.faults.get("corrupt_upload") and self.stub.faults["corrupt_upload"] in target:
+                if self.stub.faults.get("corrupt_upload") and (self.stub.faults["corrupt_upload"] in target or self.stub.faults["corrupt_upload"] in asked):
                     self.stub.faults.pop("corrupt_upload")
                     filedata = filedata[: max(1, len(filedata) // 2)]  # a body cut by a proxy after the server's reply: listed at the wrong size, answered at the right one
                 self.stub.files.setdefault(rid, {})[target] = filedata
@@ -598,7 +607,12 @@ class _Handler(BaseHTTPRequestHandler):
                 return self._send(200, b'{"success":true}')
             return self._send(404, b"{}")
         if p in files:
+            if self.stub.faults.get("delete_keeps_copy") and self.stub.faults["delete_keeps_copy"] in p:
+                self.stub.faults.pop("delete_keeps_copy")                    # answered 200 and deleted nothing (round 18: "deletes every copy" has a red test)
+                return self._send(200, b'{"success":true}')
             del files[p]
+            self.stub.birth.pop((rid, p), None)                              # a name that is gone keeps no listed time (F15): a later upload is stamped when it lands
+            self.stub.mtimes.pop((rid, p), None)
             return self._send(200, b'{"success":true}')
         if self.stub.faults.get("delete_dir_via_file") and any(k.startswith(p + "/") for k in files):
             # ``DELETE`` through ``/file/`` of a folder removes the tree and answers 200 (measured on CE 13.0.29, PROTOCOL.md F5).
@@ -769,7 +783,11 @@ class SeafileStub:
     def dir_id(self, repo_id: str, path: str) -> str:
         """A directory id that changes only when something under it changes (PROTOCOL.md F7), from the files' content ids."""
         prefix = _norm(path).rstrip("/") + "/"
-        rows = sorted((k, self.file_id(v)) for k, v in list(self.files.get(repo_id, {}).items()) if k.startswith(prefix))
+        if self.clock is not None:
+            rows = sorted((k, self.file_id(v), self.birth.get((repo_id, k)), self.mtimes.get((repo_id, k))) for k, v in list(self.files.get(repo_id, {}).items())
+                          if k.startswith(prefix))
+        else:
+            rows = sorted((k, self.file_id(v)) for k, v in list(self.files.get(repo_id, {}).items()) if k.startswith(prefix))
         return hashlib.sha1(repr(rows).encode("utf-8")).hexdigest()
 
     @staticmethod

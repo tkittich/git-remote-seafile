@@ -1,0 +1,55 @@
+"""``tools/mutate_check.py`` with several edits (round 18, D51): every file put back, a miss is exit 2, a killed mutation is exit 0 and a survivor is exit 1."""
+
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+import sys
+import tempfile
+import unittest
+
+_SPEC = importlib.util.spec_from_file_location("mutate_check", pathlib.Path(__file__).resolve().parent.parent / "tools" / "mutate_check.py")
+mc = importlib.util.module_from_spec(_SPEC)
+sys.modules["mutate_check"] = mc
+_SPEC.loader.exec_module(mc)
+
+
+class SeveralEdits(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory(dir=mc.ROOT / "tests")
+        self.addCleanup(self.dir.cleanup)
+        d = pathlib.Path(self.dir.name)
+        (d / "__init__.py").write_text("")
+        self.a, self.b = d / "mod_a.py", d / "mod_b.py"
+        self.a.write_text("VALUE = 1\n")
+        self.b.write_text("LIMIT = 10\n")
+        (d / "test_probe.py").write_text("import unittest\nfrom . import mod_a, mod_b\n\n\nclass T(unittest.TestCase):\n    def test_both(self):\n"
+                                         "        self.assertEqual((mod_a.VALUE, mod_b.LIMIT), (1, 10))\n")
+        self.target = f"tests.{d.name}.test_probe"
+
+    def run_main(self, *edits):
+        argv = []
+        for name, old, new in edits:
+            argv += ["--edit", str(name), old, new]
+        return mc.main([*argv, self.target])
+
+    def test_two_edits_in_two_files_kill_the_test_and_both_files_come_back(self):
+        before = (self.a.read_bytes(), self.b.read_bytes())
+        self.assertEqual(self.run_main((self.a, "VALUE = 1", "VALUE = 2"), (self.b, "LIMIT = 10", "LIMIT = 11")), 0)
+        self.assertEqual((self.a.read_bytes(), self.b.read_bytes()), before)
+
+    def test_an_edit_that_changes_nothing_the_test_sees_survives(self):
+        self.assertEqual(self.run_main((self.a, "VALUE = 1", "VALUE = 1  # same")), 1)
+
+    def test_an_old_text_that_is_not_there_once_is_exit_2_and_nothing_is_written(self):
+        before = (self.a.read_bytes(), self.b.read_bytes())
+        self.assertEqual(self.run_main((self.a, "VALUE = 1", "VALUE = 2"), (self.b, "no such text", "x")), 2)
+        self.assertEqual((self.a.read_bytes(), self.b.read_bytes()), before)
+
+    def test_the_single_edit_form_still_works(self):
+        self.assertEqual(mc.main([str(self.a), "--old", "VALUE = 1", "--new", "VALUE = 3", self.target]), 0)
+        self.assertEqual(self.a.read_text(), "VALUE = 1\n")
+
+
+if __name__ == "__main__":
+    unittest.main()
