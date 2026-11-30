@@ -11,7 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_blob_cli import CliCase  # noqa: E402
 from test_blob_store import DATA, ROOT, SHA, StoreCase  # noqa: E402
 
-from git_remote_seafile.blob import pins, recover, refs  # noqa: E402
+from git_remote_seafile.blob import gcreport, pins, recover, refs  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REF = refs.full(f"sha256:{SHA}")
@@ -42,6 +42,18 @@ class RecoverTests(StoreCase):
         self.assertEqual(self.files(), {f"{FOLDER}/{SHA}"})
         self.assertEqual(self.stub.files[self.rid][f"{FOLDER}/{SHA}"], DATA)
         self.assertTrue(report.clean)
+
+    def test_a_tombstone_the_server_numbered_is_still_a_tombstone(self):
+        """A rename onto a taken tombstone name lands as ``<sha> (1).gc-<run>`` (the server numbers before the last dot: F2, F19): the parsers must know it (round 18, D49)."""
+        pins.write(self.store, "keep", [REF])
+        self.tombstone()
+        numbered = f"{SHA} (1).gc-a1b2c3"
+        self.client.upload_file(self.rid, FOLDER, numbered, b"other")
+        self.stub.files[self.rid].pop(f"{FOLDER}/{SHA}.gc-a1b2c3")
+        report = recover.recover(self.store)
+        self.assertEqual(report.unpinned, [])
+        self.assertTrue(recover.TOMBSTONE.match(numbered) and gcreport._NEWER_TOMBSTONE.fullmatch(numbered))
+        self.assertEqual(report.renamed_back + report.failed, [SHA] if report.renamed_back else [numbered])
 
     def test_an_unpinned_tombstone_is_left_to_the_quarantine(self):
         pins.write(self.store, "other", [refs.full("sha256:" + "ab" * 32)])

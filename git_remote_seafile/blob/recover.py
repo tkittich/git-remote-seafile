@@ -26,7 +26,8 @@ from .store import StoreError, _failure
 if TYPE_CHECKING:
     from .store import Store
 
-TOMBSTONE = re.compile(r"^([0-9a-f]{64})\.gc-([0-9a-f]+)$")
+#: ``<sha>.gc-<run>``, or ``<sha> (n).gc-<run>`` when a rename landed on a taken name (the server numbers before the last dot: PROTOCOL F2, F19; round 18, DeepSeek 13).
+TOMBSTONE = re.compile(r"^([0-9a-f]{64})(?: \((\d+)\))?\.gc-([0-9a-f]+)$")
 FANOUT = re.compile(r"^[0-9a-f]{2}$")
 
 

@@ -181,6 +181,8 @@ class OverlayWriter:
                     for f in self._entries(f"{top}/{e['name']}"):
                         if f.get("type") != "dir":
                             files.append(self._read(f"{top}/{e['name']}/{f['name']}", f))
+                        else:                                            # files only: a folder inside a shard is counted as an invalid file (round 18, DS-r18-6)
+                            files.append((f"{top}/{e['name']}/{f['name']}", int(f.get("mtime") or 0), b""))
                 else:
                     files.append(self._read(f"{top}/{e['name']}", e))
         return ov.load(files)

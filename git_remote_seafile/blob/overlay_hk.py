@@ -26,6 +26,7 @@ from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
 from .overlay_put import OverlayWriter
+from ..client import SeafileAPIError
 from .store import Store, StoreError
 
 GRACE = 7 * 86400                    # the tombstone grace (D15); the history guard needs ``wait + GRACE``
@@ -78,25 +79,42 @@ class Housekeeper:
 
     # ---- step 0 ----------------------------------------------------------------------------------------------------------------------------------
     def _pre(self, report: Report) -> "ov.Store | None":
-        risk = self.client.hidden_history_risk(self.repo, "objects") if hasattr(self.client, "hidden_history_risk") else None
-        if risk:
-            report.refused = risk
+        """Everything before the run file.  **A refusal here leaves no run file.**  A failure of a request is a refusal with its reason, not a traceback (the caller is inside
+        ``put``'s guard)."""
+        try:
+            self.store.check_root(create=False)
+            self.store.require_writable()                               # a later version's feature in the marker: read-only (BLOB_FORMAT_V1 section 6.2)
+            risk = self.client.hidden_history_risk(self.repo, "objects") if hasattr(self.client, "hidden_history_risk") else None
+            if risk:
+                report.refused = risk
+                return None
+            root = self.writer.fresh_root()
+            if root.entry("layers") is None and root.entry("pending") is None:   # the marker rule: a store is an overlay store when layers/ or pending/ is listed (section 4)
+                report.refused = "this is not an overlay store (`layers/` and `pending/` are not listed): nothing is decided (`sfblob init`, or `migrate`)"
+                return None
+            st = self.writer.read_store()
+            setting = st.setting("housekeeping")
+            mode = str(setting.obj["value"]) if setting is not None else "report-only"
+            if mode == "off":
+                report.refused = "housekeeping is off for this store (`config housekeeping report-only` turns it on)"
+                return None
+            if mode != "report-only":                                   # fail closed: an unknown value is not a mode (round 18, Gemini H3)
+                report.refused = f"the housekeeping setting is {mode!r}, which this version does not know: nothing is decided"
+                return None
+            report.mode = mode
+            verdict, why = st.verdict(None)
+            if verdict == "refuse":
+                report.refused = why
+                return None
+            undos = st._undos_by_record()
+            live = [d for d in st.deletes if not any(u.obj["paths"] == "all" for u in undos.get(d.id, ()))]
+            waits = [d.obj["wait"] for d in live] or [0]
+            ok, why = history_allows(self.client.get_history_limit(self.repo), max(waits))
+            if not ok:
+                report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
+        except (StoreError, SeafileAPIError) as exc:
+            report.refused = str(exc)
             return None
-        st = self.writer.read_store()
-        setting = st.setting("housekeeping")
-        mode = str(setting.obj["value"]) if setting is not None else "report-only"
-        if mode == "off":
-            report.refused = "housekeeping is off for this store (`config housekeeping report-only` turns it on)"
-            return None
-        report.mode = "report-only"
-        verdict, why = st.verdict(None)
-        if verdict == "refuse":
-            report.refused = why
-            return None
-        waits = [d.obj["wait"] for d in st.deletes] or [0]
-        ok, why = history_allows(self.client.get_history_limit(self.repo), max(waits))
-        if not ok:
-            report.notes.append(why)                    # a report-only run can still report; the free path would refuse
         return st
 
     # ---- the run -----------------------------------------------------------------------------------------------------------------------------------
@@ -107,16 +125,14 @@ class Housekeeper:
             return report
         run = os.urandom(8).hex()
         report.run = run
-        body = json.dumps({"due": [], "run": run}, sort_keys=True).encode("utf-8")
+        body = json.dumps({"due": [], "mode": report.mode, "run": run}, sort_keys=True).encode("utf-8")
         run_file = self.writer.write_named("gc/runs", f"{run}.json", body)
         report.wrote.append(run_file.path)
         now = run_file.listed
         report.now = now
-        try:
-            self._decide(st, report, run_file, now)
-        finally:
-            done = self.writer.write_named("gc/runs", f"{run}.done", b"done\n")
-            report.wrote.append(done.path)
+        self._decide(st, report, run_file, now)                         # an exception leaves **no** done file: the run died and its tombstones are adopted (round 18, DS-r18-2)
+        done = self.writer.write_named("gc/runs", f"{run}.done", b"done\n")   # only on a normal exit: decided, or refused past the run file
+        report.wrote.append(done.path)
         return report
 
     def _decide(self, st: ov.Store, report: Report, run_file: Any, now: int) -> None:
@@ -135,15 +151,14 @@ class Housekeeper:
             return
         keep, cand = st.keep_set(now)
         _, cand_slow = st.keep_set_slow(now)
-        if cand != cand_slow:
+        if cand != cand_slow:                           # report-only prints the disagreement and goes on (nothing is freed); a run that frees refuses (round 18, DS-r18-12)
             report.disagreement = sorted(cand ^ cand_slow)
-            report.refused = f"the two routes to the candidates disagree on {len(report.disagreement)} object(s), e.g. {report.disagreement[0][:12]}: nothing is decided"
-            return
+            report.notes.append(f"the two routes to the candidates disagree on {len(report.disagreement)} object(s), e.g. {report.disagreement[0][:12]}: a run that frees refuses")
         report.due = sorted(cand)
         report.bytes_due = self._bytes(report.due, root)
-        expired = {h for pf in st.pending if now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
+        expired = {h for pf in st.pending if pf.obj["for"] == "put" and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
         report.dead_puts = sorted(set(report.due) & expired)
-        report.dates = self._dates(st)
+        report.dates = self._dates(st, lambda hashes: self._bytes(hashes, root))
 
     def _bytes(self, hashes: "list[str]", root: "freshness.Listing") -> int:
         """The listed sizes of these objects from proved fan-out listings (an object not listed counts 0: it is already gone)."""
@@ -151,16 +166,36 @@ class Housekeeper:
         return sum(sizes.get(h, 0) for h in hashes)
 
     @staticmethod
-    def _dates(st: ov.Store) -> "list[dict[str, Any]]":
-        """For every delete record not cancelled for all its paths: the undo date and the date the bytes may go (``drift`` later): the two dates ``delete`` prints."""
+    def _dates(st: ov.Store, bytes_of: "Callable[[list[str]], int]") -> "list[dict[str, Any]]":
+        """One row per path (or layer) with a live delete record, the **earliest** record's dates: the undo date a person is told, the date the first bytes may go and the
+        date the last may (an entry that landed after its record has its own window, ``max(record, layer) + wait + drift``), how many objects and bytes the record hides.
+        A record cancelled for all it hides (``"all"``, or a list-form undo covering its path) is not printed."""
         undos = st._undos_by_record()
-        out = []
+        layers = {x.id: x for x in st.valid_layers()}
+        rows: dict[str, dict[str, Any]] = {}
         for d in sorted(st.deletes, key=lambda x: x.key):
             if any(u.obj["paths"] == "all" for u in undos.get(d.id, ())):
                 continue
+            path = d.obj["path"]
+            if path is not None and st._cancelled(undos, d, path):
+                continue
+            hidden: list[tuple[int, str]] = []                          # (the date this entry's bytes may go, its object)
+            if path is not None:
+                for layer in layers.values():
+                    for p, h in ov.files_of(layer).items():
+                        if ov.under(p, path) and d in st.hiding(layer, p, _undos=undos):
+                            hidden.append((max(d.mtime, layer.mtime) + d.obj["wait"] + ov.DRIFT, h))
+            elif d.obj["layer"] in layers:
+                layer = layers[d.obj["layer"]]
+                hidden = [(max(d.mtime, layer.mtime) + d.obj["wait"] + ov.DRIFT, h) for h in ov.files_of(layer).values()]
             undo_until = st.free_after(d)
-            out.append({"record": d.id, "path": d.obj["path"], "layer": d.obj["layer"], "undo_until": undo_until, "bytes_may_go": undo_until + ov.DRIFT})
-        return out
+            row = {"record": d.id, "path": path, "layer": d.obj["layer"], "undo_until": undo_until,
+                   "bytes_may_go": min([t for t, _ in hidden], default=undo_until + ov.DRIFT), "last_bytes_may_go": max([t for t, _ in hidden], default=undo_until + ov.DRIFT),
+                   "objects": len({h for _, h in hidden}), "bytes": bytes_of(sorted({h for _, h in hidden}))}
+            key = path if path is not None else f"layer:{d.obj['layer']}"
+            if key not in rows or row["undo_until"] < rows[key]["undo_until"]:
+                rows[key] = row                                         # two records for one path print one row: the earliest undo date (section 7)
+        return [rows[k] for k in sorted(rows)]
 
     def raise_if_refused(self, report: Report) -> None:
         if report.refused:
