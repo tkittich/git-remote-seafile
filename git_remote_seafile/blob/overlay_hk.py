@@ -33,7 +33,7 @@ from .overlay_put import ROOT_TRIES, OverlayWriter
 from ..client import SeafileAPIError
 from .store import Store, StoreError
 
-FREEING = frozenset[str]()           # the modes in which a run frees bytes (slice 3 adds one): until then a report-only run prints no date for when space comes back (round 21, GLM F4)
+FREEING = frozenset({"auto"})         # the modes in which a run frees bytes (slice 3a): a run that frees nothing prints no date for when space comes back (round 21, GLM F4)
 DAY = settings.DAY
 
 
@@ -52,6 +52,10 @@ class Report:
     notes: "list[str]" = field(default_factory=list)
     wrote: "list[str]" = field(default_factory=list)        # every file this run wrote (the gate: only gc/runs/; the renames of slice 2 are not files)
     sizes: "dict[str, int]" = field(default_factory=dict)   # the listed size of every due object
+    runs_entries: "list[dict[str, Any]]" = field(default_factory=list)   # the proved ``gc/runs`` listing the decision was made through (slice 3a deletes from it: D75)
+    deleted: "list[str]" = field(default_factory=list)      # slice 3a: the tombstones of finished runs a grace old that this run deleted, by name
+    freed_bytes: int = 0
+    keep: "frozenset[str]" = frozenset()                    # the objects the proved keep set holds (the audit of slice 3a drops a tombstone whose object is in it)
     tombstoned: "list[str]" = field(default_factory=list)   # slice 2: objects renamed to ``<sha>.gc-<run>`` this run (before the rescue)
     rescued: "list[str]" = field(default_factory=list)      # ... and renamed back because a reading names them
     adopted: "list[str]" = field(default_factory=list)      # ... tombstones of a provably dead run taken over
@@ -65,7 +69,7 @@ class Report:
 
     def as_json(self) -> "dict[str, Any]":
         return {"schema": 1, "mode": self.mode, "run": self.run, "refused": self.refused, "now": self.now, "candidates": len(self.due), "bytes": self.bytes_due,
-                "tombstoned": len(self.tombstoned), "rescued": len(self.rescued), "adopted": len(self.adopted),
+                "tombstoned": len(self.tombstoned), "rescued": len(self.rescued), "adopted": len(self.adopted), "deleted": len(self.deleted), "freed_bytes": self.freed_bytes,
                 "disagreement": self.disagreement, "dates": self.dates, "from_puts_that_never_finished": len(self.dead_puts), "notes": self.notes}
 
 
@@ -111,7 +115,7 @@ class Housekeeper:
             if mode == "off":
                 report.refused = "housekeeping is off for this store (`config housekeeping report-only` turns it on)"
                 return None
-            if mode not in ("report-only", "tombstone"):               # fail closed: an unknown value is not a mode (round 18, Gemini H3)
+            if mode not in ("report-only", "tombstone", "auto"):               # fail closed: an unknown value is not a mode (round 18, Gemini H3)
                 report.refused = f"the housekeeping setting is {mode!r}, which this version does not know: nothing is decided"
                 return None
             report.mode = mode
@@ -155,7 +159,7 @@ class Housekeeper:
         closed: "list[str]" = []
         try:
             self._decide(st, report, run_file, now)                     # an exception leaves **no** done file: the run died and its tombstones are adopted (round 18, DS-r18-2)
-            if report.decided and report.mode == "tombstone":
+            if report.decided and report.mode in ("tombstone", "auto"):
                 left, closed = self._quarantine(st, report, now)
         except overlay_gc.DeadRun as exc:                               # after the first tombstone an exception is a dead run: no done file, a later run adopts what it made
             report.refused, report.dead = str(exc), True
@@ -192,6 +196,7 @@ class Housekeeper:
     def _quarantine(self, st: ov.Store, report: Report, now: int) -> "tuple[dict[str, list[str]], list[str]]":
         out = overlay_gc.quarantine(self, report, st, report.sizes, now)
         report.tombstoned, report.rescued, report.adopted = out.tombstoned, out.rescued, out.adopted
+        report.deleted, report.freed_bytes = out.deleted, out.freed_bytes
         report.notes.extend(out.notes)
         return out.left, out.closed
 
@@ -236,7 +241,7 @@ class Housekeeper:
             report.refused = out.get("refused", "")
             if "due" in out:
                 report.due, report.bytes_due, report.dead_puts, report.dates = out["due"], out["bytes_due"], out["dead_puts"], out["dates"]
-                report.sizes = out["sizes"]
+                report.sizes, report.runs_entries, report.keep = out["sizes"], out["runs"], out["keep"]
                 report.disagreement = out["disagreement"]
                 report.notes.extend(out["notes"])
             return
@@ -279,7 +284,7 @@ class Housekeeper:
         due = [h for h in sorted(cand) if h in sizes]   # an object the store does not list is not due: there is nothing to rename or to count (GLM F7)
         expired = {h for pf in st.pending if pf.obj["for"] == "put" and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
         dates = self._dates(st, sizes_of, now, space=report.mode in FREEING and not report.blocked)
-        return {"due": due, "sizes": {h: sizes[h] for h in due}, "bytes_due": sum(sizes[h] for h in due), "dead_puts": sorted(set(due) & expired), "dates": dates, "disagreement": disagreement, "notes": notes}
+        return {"runs": [dict(e) for e in runs.entries], "keep": frozenset(keep), "due": due, "sizes": {h: sizes[h] for h in due}, "bytes_due": sum(sizes[h] for h in due), "dead_puts": sorted(set(due) & expired), "dates": dates, "disagreement": disagreement, "notes": notes}
 
     @staticmethod
     def _dates(st: ov.Store, sizes_of: "Callable[[list[str]], dict[str, int]]", now: int = 0, *, space: bool = True) -> "list[dict[str, Any]]":

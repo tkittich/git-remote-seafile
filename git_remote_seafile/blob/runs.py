@@ -107,6 +107,24 @@ def deletable(store: "Store", this_run: str, grace_seconds: int) -> "set[str]":
             if name != this_run and run.finished is not None and me.started - run.finished >= grace_seconds}
 
 
+def deletable_in(entries: "list[dict]", this_run: str, grace_seconds: int) -> "set[str]":
+    """``deletable`` from a listing the caller already **proved** (the housekeeper's ``gc/runs`` through its root: D75) instead of a second, unproved one.  Same rule: an earlier run with a done
+    file, and this run's file listed at least the grace after it (the earliest listed time of each, a ` (n)` copy counting once)."""
+    started: "dict[str, int]" = {}
+    finished: "dict[str, int]" = {}
+    for entry in entries:
+        mtime = entry.get("mtime")
+        m = _RUN_FILE.match(str(entry.get("name", "")))
+        if m is None or entry.get("type") == "dir" or not isinstance(mtime, int) or isinstance(mtime, bool):
+            continue
+        table = started if m.group("kind") == "json" else finished
+        table[m.group("run")] = min(mtime, table.get(m.group("run"), mtime))
+    me = started.get(this_run)
+    if me is None:
+        raise StoreError(f"the run file for {this_run} is not listed: nothing is deleted without it")
+    return {name for name, done in finished.items() if name != this_run and me - done >= grace_seconds}
+
+
 def adoptable(store: "Store", this_run: str, min_age: int) -> "set[str]":
     """The earlier runs with a run file and **no** done file whose run file was listed at least *min_age* before this run's: they died, so their tombstones are adopted.
 

@@ -39,6 +39,7 @@ from . import overlay as ov
 from . import recover
 from . import runs as runs_mod
 from .overlay_put import ROOT_TRIES
+from .settings import GRACE
 from .store import StoreError
 
 if TYPE_CHECKING:
@@ -63,6 +64,8 @@ class Outcome:
     adopted: "list[str]" = field(default_factory=list)          # tombstones of a provably dead run, renamed to this run's suffix
     unrescued: "list[str]" = field(default_factory=list)        # named by a reading and not brought back (the rename did not settle)
     left: "dict[str, list[str]]" = field(default_factory=dict)  # fan-out folder -> the shas whose tombstone this run leaves (the body of the done file); the batch's folders are always keys
+    deleted: "list[str]" = field(default_factory=list)          # slice 3a: tombstone names deleted this run (a finished run's, a grace old, whose object no reading names)
+    freed_bytes: int = 0
     closed: "list[str]" = field(default_factory=list)           # dead runs whose tombstones this run adopted to the last one (named in the done body)
     notes: "list[str]" = field(default_factory=list)
 
@@ -84,6 +87,12 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
 
     def over_budget() -> bool:
         return hk.local_now() - started > BUDGET
+
+    # ---- slice 3a: the delete of what a finished run quarantined a grace ago -------------------------------------------------------------------------------
+    if report.mode == "auto" and not report.blocked and not report.disagreement:
+        _delete_old(hk, report, out, now)
+    elif report.mode == "auto":
+        out.notes.append("this run frees nothing: " + ("the library's history is too short for the wait (see the note above)" if report.blocked else "the two routes of the keep set disagree"))
 
     # ---- the batch -------------------------------------------------------------------------------------------------------------------------------
     order = sorted(report.due, reverse=int(run, 16) % 2 == 1)          # two housekeepers then work from the two ends
@@ -238,6 +247,71 @@ class Seen:
     tombs: "list[str]" = field(default_factory=list)
     own: bool = False
     entries: "dict[str, dict[str, Any]]" = field(default_factory=dict)
+
+
+def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> None:
+    """**Slice 3a: delete by exact name the tombstones of finished runs a grace old.**  A run is *deletable* when it has a done file and this run's file was listed at least the grace after it
+    (taken from the ``gc/runs`` listing the decision was proved through: D75).  Its tombstones are the names ``<sha>.gc-<run>`` (or ``<sha> (n).gc-<run>``) in the folders its done body lists.
+    **The audit, locally, before any request:** a tombstone whose object the proved keep set holds (a visible entry of a valid layer, or an unexpired pending file) is left; so is one that is
+    not a file.  At most 20 objects and 20 MiB a run.  Safe with an unproved inventory because **a finished run's tombstone names are never created again** (only run R makes ``*.gc-R`` names,
+    in its own steps, before its ``.done``): the set only shrinks, so a stale listing can only miss a name or meet a 404.  The run's two files stay (3b: after a full inventory shows no
+    ``*.gc-<run>``)."""
+    store, client = hk.store, hk.client
+    try:
+        deletable = runs_mod.deletable_in(report.runs_entries, report.run, GRACE)
+    except StoreError as exc:
+        out.notes.append(str(exc))
+        return
+    folders: set[str] = set()
+    for e in report.runs_entries:
+        m = runs_mod._RUN_FILE.match(str(e.get("name", "")))
+        if m is None or m.group("kind") != "done" or m.group("run") not in deletable:
+            continue
+        info = _body(hk, e)
+        if info is None:
+            folders = set(_ALL)                                         # a 0.11 or empty body: the folders are unknown, so every one is listed
+            break
+        folders |= set(info["tombstones"])
+    if not deletable or not folders:
+        return
+    freed = 0
+    for xx, names in sorted(_inventory(hk, None if folders == set(_ALL) else sorted(folders)).items()):
+        for n in sorted(names):
+            m = recover.TOMBSTONE.match(n)
+            entry = names[n]
+            if m is None or m.group(3) not in deletable or entry.get("type") == "dir":
+                continue
+            sha = m.group(1)
+            size = int(entry.get("size") or 0)
+            if sha in report.keep:
+                continue                                                # the audit: a reading names it (a duplicate beside a present object, or a rescue not made yet): left
+            if len(out.deleted) >= BATCH_OBJECTS or (out.deleted and freed + size > BATCH_BYTES):
+                return
+            try:
+                client.delete_file_checked(store.repo_id, f"{store.root}/blobs/{xx}/{n}")
+            except SeafileAPIError:
+                continue                                                # a 404, or a request that failed: the next run finds it (the delete is idempotent by name)
+            out.deleted.append(n)
+            out.freed_bytes += size
+            freed += size
+
+
+_ALL = tuple(f"{i:02x}" for i in range(256))
+
+
+def _body(hk: "Housekeeper", e: "dict[str, Any]") -> "dict[str, Any] | None":
+    """The body of a done file (write-once: the cache has it by file id), or ``None`` when it has none this version can read."""
+    writer = hk.writer
+    data = writer.cache.body(e.get("id"), e.get("size")) if writer.cache is not None else None
+    if data is None:
+        data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"))
+        if data is not None and writer.cache is not None:
+            writer.cache.put_body(e.get("id"), e.get("size"), data)
+    try:
+        info = json.loads(data.decode("utf-8")) if data else None
+    except ValueError:
+        return None
+    return info if isinstance(info, dict) and isinstance(info.get("tombstones"), dict) else None
 
 
 def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outcome, why: str) -> None:

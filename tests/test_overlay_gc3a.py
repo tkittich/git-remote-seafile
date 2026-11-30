@@ -1,0 +1,181 @@
+"""Housekeeping slice 3a (mode ``auto``; git_remote_seafile/blob/overlay_gc.py ``_delete_old``; DESIGN_REVIEW_TRIAGE_R22.md D124, Opus Cut 2.1): delete by exact name the tombstones of
+finished runs a grace old, behind the audit and the 20-object / 20 MiB limit.  Run with ``unittest``, not pytest."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_overlay_gc import _Slice2  # noqa: E402
+
+from git_remote_seafile.blob import overlay as ov  # noqa: E402
+from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
+from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
+from git_remote_seafile.blob import overlay_put as op  # noqa: E402
+from git_remote_seafile.blob import runs  # noqa: E402
+
+
+class _Auto(_Slice2):
+    def setUp(self) -> None:
+        super().setUp()
+        self.stub.clock = (self.stub.clock or 0) + 2                    # the newer setting wins (the newest listed time, then the id)
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "6" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
+        self.stub.faults["keep_days"] = -1                              # full history: the guard passes
+
+    def after_a_grace(self) -> None:
+        self.stub.clock = (self.stub.clock or 0) + hk.GRACE + 100
+
+    def first_run(self, name: str = "a.txt", data: bytes = b"alpha") -> "tuple[str, hk.Report]":
+        h = self.put_and_delete(name, data)
+        self.due_time()
+        r = self.hk.report()
+        self.assertEqual(r.tombstoned, [h], (r.refused, r.notes))
+        return h, r
+
+
+class TheDelete(_Auto):
+    def test_a_tombstone_of_a_finished_run_a_grace_old_is_deleted_by_name(self):
+        h, first = self.first_run()
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
+        self.after_a_grace()
+        second = self.hk.report()
+        self.assertTrue(second.decided, second.refused)
+        self.assertEqual(second.deleted, [f"{h}.gc-{first.run}"])
+        self.assertEqual(second.freed_bytes, 5)
+        self.assertEqual(self.names_in(h), [], "the bytes are gone: no name of the object is left")
+
+    def test_before_the_grace_nothing_is_deleted(self):
+        h, first = self.first_run()
+        self.stub.clock += hk.GRACE - 100
+        second = self.hk.report()
+        self.assertEqual(second.deleted, [])
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
+
+    def test_the_own_runs_tombstones_are_never_deleted(self):
+        h = self.put_and_delete()
+        self.due_time()
+        r = self.hk.report()
+        self.assertEqual((r.tombstoned, r.deleted), ([h], []))
+
+    def test_a_tombstone_whose_object_a_reading_names_is_left(self):
+        """The audit: a duplicate beside a present object, or a rescue not made yet, is never deleted."""
+        h, first = self.first_run()
+        self.after_a_grace()
+        again = self.work / "again.txt"
+        again.write_bytes(b"alpha")
+        self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # the same bytes are put again: the object is named by a visible entry
+        second = self.hk.report()
+        self.assertTrue(second.decided, second.refused)
+        self.assertEqual(second.deleted, [])
+        self.assertTrue(any(n.startswith(h) for n in self.names_in(h)))
+
+    def test_a_run_inside_its_grace_of_the_done_file_is_not_deletable(self):
+        h, first = self.first_run()
+        self.stub.clock += 3600
+        self.assertEqual(self.hk.report().deleted, [])
+        self.assertIn(first.run, runs.runs(self.store))
+        self.assertEqual(len(self.tombstones_of(h)), 1)
+
+    def test_a_dead_run_is_never_deleted_from(self):
+        h = self.put_and_delete()
+        self.due_time()
+        dead = "d" * 16
+        self.stub.files[self.rid][f"{self.store.root}/gc/runs/{dead}.json"] = b'{"run":"dddddddddddddddd","due":[],"mode":"auto"}'
+        self.stub.files[self.rid][self.blob(h) + f".gc-{dead}"] = self.stub.files[self.rid].pop(self.blob(h))
+        self.stub.birth[(self.rid, f"{self.store.root}/gc/runs/{dead}.json")] = 1000
+        self.stub.birth[(self.rid, self.blob(h) + f".gc-{dead}")] = 1000
+        self.after_a_grace()
+        r = self.hk.report()
+        self.assertEqual(r.deleted, [], "no done file: it is adopted, never deleted")
+        self.assertEqual(r.adopted, [h])
+
+
+class TheLimits(_Auto):
+    def test_a_run_deletes_at_most_twenty_tombstones(self):
+        for i in range(25):
+            self.put_and_delete(f"f{i}.txt", f"data {i}".encode())
+        self.due_time()
+        for _ in range(2):                                              # two runs quarantine the 25
+            self.hk.report()
+            self.stub.clock += 60
+        self.after_a_grace()
+        report = self.hk.report()
+        self.assertEqual(len(report.deleted), gc.BATCH_OBJECTS)
+
+    def test_a_run_deletes_at_most_twenty_mib(self):
+        for i in range(3):
+            self.put_and_delete(f"g{i}.txt", f"data {i}".encode())
+        self.due_time()
+        self.hk.report()
+        self.after_a_grace()
+        real = gc.BATCH_BYTES
+        gc.BATCH_BYTES = 6                                              # each tombstone is 6 bytes ("data 0"): the first, then no more
+        try:
+            report = self.hk.report()
+        finally:
+            gc.BATCH_BYTES = real
+        self.assertEqual(len(report.deleted), 1)
+
+
+class TheGuards(_Auto):
+    def test_a_history_that_is_too_short_frees_nothing(self):
+        h, first = self.first_run()
+        self.after_a_grace()
+        self.stub.faults["keep_days"] = 3                               # the library keeps 3 days of history: the wait plus the grace does not fit
+        report = self.hk.report()
+        self.assertEqual(report.deleted, [])
+        self.assertTrue(report.blocked)
+        self.assertEqual(len(self.tombstones_of(h)), 1)
+
+    def test_the_two_routes_disagreeing_frees_nothing(self):
+        h, first = self.first_run()
+        self.after_a_grace()
+        real = ov.Store.keep_set_slow
+        ov.Store.keep_set_slow = lambda self, now, drift=ov.DRIFT: (set(), {"f" * 64})        # type: ignore[method-assign,assignment]
+        try:
+            report = self.hk.report()
+        finally:
+            ov.Store.keep_set_slow = real                                # type: ignore[method-assign]
+        self.assertEqual(report.deleted, [])
+        self.assertTrue(report.disagreement)
+        self.assertEqual(len(self.tombstones_of(h)), 1)
+
+    def test_a_report_in_auto_mode_has_a_space_date(self):
+        self.put_and_delete()
+        self.due_time()
+        row = self.hk.report().dates[0]
+        self.assertIsNotNone(row["space_back"])
+
+
+class TheInterleavings(_Auto):
+    def test_a_rescue_that_wins_the_race_makes_the_delete_a_404_and_loses_nothing(self):
+        """Opus: ``DELETE X.gc-D`` against a rename back of the same name: whichever lands first wins, and a 404 is harmless (the delete is idempotent by name)."""
+        h, first = self.first_run()
+        self.after_a_grace()
+        real = self.hk.client.delete_file_checked
+
+        def rescued_first(repo, path, *a, **k):
+            name = path.rsplit("/", 1)[1]
+            if ".gc-" in name:
+                self.stub.files[self.rid][self.blob(h)] = self.stub.files[self.rid].pop(path)      # another actor renamed it back a moment before
+            return real(repo, path, *a, **k)
+
+        self.hk.client.delete_file_checked = rescued_first              # type: ignore[method-assign]
+        report = self.hk.report()
+        self.assertTrue(report.decided, report.refused)
+        self.assertEqual(self.names_in(h), [h], "the object is under its own name: the delete found nothing and the bytes are kept")
+
+    def test_a_second_housekeeper_deleting_the_same_tombstone_is_harmless(self):
+        h, first = self.first_run()
+        self.after_a_grace()
+        other = hk.Housekeeper(self.store, "m2", local_now=self.now)
+        a, b = self.hk.report(), other.report()
+        self.assertEqual(len(a.deleted) + len(b.deleted), 1, (a.deleted, b.deleted))
+        self.assertEqual(self.names_in(h), [])
+
+
+if __name__ == "__main__":
+    unittest.main()
