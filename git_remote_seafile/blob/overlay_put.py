@@ -44,6 +44,7 @@ from ..listing import Listing
 from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
+from .metacache import MetaCache
 from .settings import GRACE, LEASE
 from .store import Store, StoreError
 
@@ -183,8 +184,9 @@ class OverlayWriter:
     actor's request; ``margin`` how many seconds before ``expires`` the writer renews instead of writing the layer."""
 
     def __init__(self, store: Store, machine: str, *, ttl: "int | None" = None, now: "Callable[[], float]" = time.time, actor: "str | None" = None,
-                 renew_after: float = 0.5, margin: "float | None" = None, token: "Callable[[], str]" = lambda: os.urandom(8).hex()) -> None:
+                 renew_after: float = 0.5, margin: "float | None" = None, token: "Callable[[], str]" = lambda: os.urandom(8).hex(), cache: "MetaCache | None" = None) -> None:
         self.store, self.machine, self.ttl, self.now, self.renew_after, self.token = store, machine, ttl, now, renew_after, token
+        self.cache = cache                                      # record bodies by file id, folder listings by id (D104, stage 1): a convenience, every decision is re-proved
         self.margin = margin
         self.last_root: "freshness.Listing | None" = None      # the root listing that showed this writer's newest witnessed pending file
         self.last_pending: "Written | None" = None             # ... and that file
@@ -211,18 +213,38 @@ class OverlayWriter:
         listing = self._listing(folder)
         return [] if listing is None else list(listing.entries)
 
-    def read_store(self) -> ov.Store:
-        """Every file under ``layers/``, ``pending/``, ``deletes/`` and ``settings/`` through a fresh listing, read and loaded.  (A cache and zip tasks come later.)"""
+    def _folder_entries(self, rel: str, wanted: "str | None", ids: "dict[str, str | None]", use_cache: bool) -> "list[dict[str, Any]]":
+        """The entries of ``<root>/<rel>`` and, in *ids*, the id they carry.  With the cache: the id the **parent's entry gave** (*wanted*) finds a stored listing and costs no request; a
+        listing fetched is stored only when its own ``oid`` header equals *wanted* (the chain proved it).  A folder the cache may not hold (``blobs/``, ``gc/``) is always fetched."""
+        if use_cache and self.cache is not None and wanted:
+            hit = self.cache.dir(f"{self.store.root}/{rel}", wanted)
+            if hit is not None:
+                ids[rel] = wanted
+                return hit
+        listing = self._listing(rel)
+        ids[rel] = listing.oid if listing is not None else None
+        entries = [] if listing is None else list(listing.entries)
+        if use_cache and self.cache is not None and listing is not None and wanted and listing.oid == wanted:
+            self.cache.put_dir(f"{self.store.root}/{rel}", wanted, entries)
+        return entries
+
+    def read_store(self, *, dirs: bool = True) -> ov.Store:
+        """Every file under ``layers/``, ``pending/``, ``deletes/`` and ``settings/``, read and loaded.  Listings are fresh; with a cache (D104) a folder whose id the **root listing** gives is
+        taken from it when stored, and record bodies come from it by file id.  *dirs* ``False`` (the housekeeper, which decides to free) lists every folder."""
         files: list[tuple[str, int, bytes]] = []
         ids: "dict[str, str | None]" = {}                                # the id of every folder this read listed: the witness root is compared with them (D95)
+        use_cache = dirs and self.cache is not None
+        root_entries: "dict[str, dict[str, Any]]" = {}
+        if use_cache:
+            root = self.client.list_dir_listing(self.repo, self.store.root, fresh=True)
+            root_entries = {str(e.get("name")): e for e in (root.entries if root is not None else ())}
+        known_before = self.cache.seen_layers()[0] if self.cache is not None else 0
         for top in fmt.READ_ORDER:
-            top_listing = self._listing(top)
-            ids[top] = top_listing.oid if top_listing is not None else None
-            for e in (top_listing.entries if top_listing is not None else ()):
+            top_entries = self._folder_entries(top, (root_entries.get(top) or {}).get("id"), ids, use_cache)
+            for e in top_entries:
                 if e.get("type") == "dir":
-                    inner = self._listing(f"{top}/{e['name']}")
-                    ids[f"{top}/{e['name']}"] = inner.oid if inner is not None else None
-                    for f in (inner.entries if inner is not None else ()):
+                    inner_entries = self._folder_entries(f"{top}/{e['name']}", e.get("id"), ids, use_cache)
+                    for f in inner_entries:
                         if f.get("type") != "dir":
                             got = self._read(f"{top}/{e['name']}/{f['name']}", f)
                             if got is not None:
@@ -234,7 +256,9 @@ class OverlayWriter:
                     if got is not None:
                         files.append(got)
         st = ov.load(files)
-        st.files, st.folder_ids = files, ids
+        st.files, st.folder_ids, st.layers_known = files, ids, known_before
+        if self.cache is not None:
+            self.cache.note_layers({x.id for x in st.valid_layers()})
         return st
 
     def _read(self, rel: str, entry: "dict[str, Any]") -> "tuple[str, int, bytes] | None":
@@ -243,12 +267,24 @@ class OverlayWriter:
         size = entry.get("size")
         key = (rel, size)
         data = self._bodies.get(key) if isinstance(size, int) else None
+        if data is None and self.cache is not None:
+            data = self.cache.body(entry.get("id"), size)    # the same file id and size are the same bytes (F8); it was admitted only after it decoded as a record
         if data is None:
             data = self.client.get_file_bytes(self.repo, self._folder(rel))
             if data is None:
                 return None
             if isinstance(size, int) and len(data) == size:
                 self._bodies[key] = data                    # a record is write-once and named by its own hash: the same name at the same size is the same bytes (D77)
+                if self.cache is not None:
+                    try:
+                        fmt.decode(rel, data)
+                    except fmt.FormatError:
+                        pass                                # not a valid record (or a later format): never cached
+                    else:
+                        self.cache.put_body(entry.get("id"), size, data)
+        else:
+            if isinstance(size, int):
+                self._bodies[key] = data
         return rel, int(entry.get("mtime") or 0), data
 
     # ---- one write-once record ------------------------------------------------------------------------------------------------------------------
@@ -564,6 +600,9 @@ class OverlayWriter:
                     st, from_held, held = held, True, None
                 else:
                     st, from_held = self.read_store(), False
+                if len(st.valid_layers()) < st.layers_known:
+                    raise StoreError(f"{len(st.valid_layers())} valid layers are listed and this machine has seen {st.layers_known}: the library may have been reverted; "
+                                     "if it was on purpose, clear this machine's cache (`sfblob raw cache --clear`) and run again")
                 if st.too_new:                                   # a later format: read-only (an unreadable file under pending/ or settings/ only stops *freeing*)
                     raise StoreError("this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade before writing")
                 # D37 (round 18, Opus): a file that does not decode counts for no reader and orders nothing anyone can read (a later version's record is ``too_new``, refused above), so

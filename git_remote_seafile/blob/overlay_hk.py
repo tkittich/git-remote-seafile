@@ -96,7 +96,7 @@ class Housekeeper:
             if root.entry("layers") is None and root.entry("pending") is None:   # the marker rule: a store is an overlay store when layers/ or pending/ is listed (section 4)
                 report.refused = "this is not an overlay store (`layers/` and `pending/` are not listed): nothing is decided (`sfblob init`, or `migrate`)"
                 return None
-            st = self.writer.read_store()
+            st = self.writer.read_store(dirs=False)                      # the housekeeper decides to free: it lists every folder itself (bodies may come from the cache)
             setting = st.setting("housekeeping")
             mode = str(setting.obj["value"]) if setting is not None else "report-only"
             if mode == "off":
@@ -106,7 +106,7 @@ class Housekeeper:
                 report.refused = f"the housekeeping setting is {mode!r}, which this version does not know: nothing is decided"
                 return None
             report.mode = mode
-            verdict, why = st.verdict(None)
+            verdict, why = st.verdict(None, cache_valid_layers=st.layers_known)
             if verdict == "refuse":
                 report.refused = why
                 return None
@@ -201,7 +201,7 @@ class Housekeeper:
         stale = self.writer.stale_reads(st, root, folders=fmt.READ_ORDER, all_shards=True)
         if stale:
             return {"refused": f"another machine stored something while this run was reading ({len(stale)} new file(s), e.g. {stale[0]}), so this run did nothing and runs again by itself"}
-        verdict, why = st.verdict(now, local_now=int(self.local_now()))
+        verdict, why = st.verdict(now, cache_valid_layers=st.layers_known, local_now=int(self.local_now()))
         if verdict == "refuse":
             return {"refused": why}
         keep, cand = st.keep_set(now)
