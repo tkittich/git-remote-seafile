@@ -224,7 +224,10 @@ class Store:
     def next_seq(self) -> int:
         """The largest ``seq`` in a fresh listing of ``layers/``, ``deletes/`` and ``pending/``, plus one (section 5, rule 1)."""
         seqs = [x.obj["seq"] for x in (*self.layers, *self.deletes, *self.undos, *self.pending)] + [self.name_seq]
-        return max(seqs, default=0) + 1
+        nxt = max(seqs, default=0) + 1
+        if nxt > fmt.MAX_SEQ:
+            raise ValueError("the store's sequence numbers are used up")      # callers map it to a StoreError; no real store gets here
+        return nxt
 
     def tips(self) -> "list[str]":
         """The ``parents`` a new layer records: the valid landed layers that are not already a parent of another valid layer (delete records ignored)."""
@@ -353,7 +356,7 @@ def load(files: "Iterable[tuple[str, int, bytes]]") -> Store:
             st.invalid[folder] = st.invalid.get(folder, 0) + 1
             st.invalid_files.append((path, len(data), mtime))
             continue
-        if parsed[1] is not None:
+        if parsed[1] is not None and parsed[1] < fmt.MAX_SEQ:   # a name at the top of the range orders nothing a writer can claim above (round 19, D58)
             st.name_seq = max(st.name_seq, parsed[1])
         groups.setdefault((parsed[0], parsed[2]), []).append((path, mtime, data))
     bucket = {"layer": st.layers, "pending": st.pending, "delete": st.deletes, "undo": st.undos, "setting": st.settings}

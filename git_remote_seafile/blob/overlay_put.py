@@ -46,7 +46,8 @@ from . import overlay as ov
 from .store import Store, StoreError
 
 DEFAULT_TTL = 6 * 3600
-GRACE = 7 * 86400                    # the tombstone grace (draft section 9); ``pending-expiry`` stays below it (D43: an undo's re-list rests on it)
+GRACE = 7 * 86400                                              # the tombstone grace (draft section 9); ``pending-expiry`` stays below it (D43: an undo's re-list rests on it)
+ROOT_TRIES = 3                                                  # how often a decision's root is taken again when another actor changed a folder under it (D55)
 
 
 def setting_refusal(name: str, value: object) -> str:
@@ -59,6 +60,8 @@ def setting_refusal(name: str, value: object) -> str:
 
 class LostWrite(StoreError):
     """A write was answered and is not in the listing (or is listed at another size): it did not land."""
+
+    written: "Written | None" = None                  # what was written, so a cleanup can delete it by exact name though it was never listed
 
 
 class _Restart(Exception):
@@ -166,6 +169,7 @@ class OverlayWriter:
         self.store, self.machine, self.ttl, self.now, self.renew_after, self.token = store, machine, ttl, now, renew_after, token
         self.margin = margin
         self.last_root: "freshness.Listing | None" = None      # the root listing that showed this writer's newest witnessed pending file
+        self.last_pending: "Written | None" = None             # ... and that file
         self.client = store.client
         self.repo = store.repo_id
         if actor:
@@ -233,7 +237,9 @@ class OverlayWriter:
         if not copies:
             if error is not None:
                 raise StoreError(f"could not write {path}: {error}") from None
-            raise LostWrite(f"{path} was written and is not listed at {len(data)} bytes: it did not land")
+            lost = LostWrite(f"{path} was written and is not listed at {len(data)} bytes: it did not land")
+            lost.written = Written(path, rid, 0, (path,), len(data))
+            raise lost
         return Written(path, rid, min(listed), tuple(copies), len(data))
 
     def write_named(self, folder: str, name: str, data: bytes) -> Written:
@@ -296,7 +302,9 @@ class OverlayWriter:
                    "objects": sorted(set(objects))}
             try:
                 w = self.write_record("pending", obj)
-            except LostWrite:
+            except LostWrite as exc:
+                if written is not None and exc.written is not None:
+                    written.append(exc.written)           # it may be on the server unlisted: the cleanup deletes it by exact name (round 19, D56)
                 continue
             if written is not None:
                 written.append(w)
@@ -308,7 +316,7 @@ class OverlayWriter:
             for b in broken:
                 self.delete_copies(b)
             return w, w.listed + ttl
-        raise StoreError("the pending file would not land after three tries; nothing was uploaded")
+        raise StoreError("the pending file would not land after three tries")
 
     def fresh_root(self) -> freshness.Listing:
         """A root listing for a caller that has no witness of its own (a test, a report).  **A put never calls it after its witness**: the one root listing that showed the
@@ -319,22 +327,46 @@ class OverlayWriter:
         """Prove the ``pending/`` listing fresh: the root's entry for ``pending`` must carry the id the folder's own listing sends, and the folder must show the file
         (any copy of it: the pending file *is* the witness).  **Returns the root listing that showed it**: ``stale_reads`` and ``proved_presence`` descend from that root
         and from no other.  Raises ``freshness.NotFresh``."""
-        root = self.fresh_root()
-        folder = freshness._child(self.store, root, "pending", "the pending folder")
-        names = set(folder.names())
-        if not any(c.rpartition("/")[2] in names for c in w.copies):
-            raise freshness.NotFresh("the pending folder's listing does not show the pending file written a moment ago: nothing is decided from it")
-        self.last_root = root
-        return root
+        last: "freshness.NotFresh | None" = None
+        for _ in range(ROOT_TRIES):
+            try:
+                root = self.fresh_root()
+                folder = freshness._child(self.store, root, "pending", "the pending folder")
+                names = set(folder.names())
+                if not any(c.rpartition("/")[2] in names for c in w.copies):
+                    raise freshness.NotFresh("the pending folder's listing does not show the pending file written a moment ago: nothing is decided from it")
+            except freshness.NotFresh as exc:                  # another writer changed the folder between the two requests, or a replica lags: take the root again
+                last = exc
+                continue
+            self.last_root, self.last_pending = root, w
+            return root
+        assert last is not None
+        raise last
 
-    def stale_reads(self, st: ov.Store, root: "freshness.Listing | None" = None, folders: "tuple[str, ...]" = ("layers", "deletes", "settings"),
-                    all_shards: bool = False) -> "list[str]":
+    def descend(self, fn: "Callable[[freshness.Listing], Any]", root: "freshness.Listing | None" = None) -> Any:
+        """Run *fn* on the root that showed the pending file.  When a folder under it no longer matches its entry (**another actor wrote** between the root and that listing, or a
+        replica lags) the root is taken again, and it must again show the pending file (PROTOCOL I9: any such root is a witness); after ``ROOT_TRIES`` the put fails closed.
+        Round 19 (D55): the one-root rule alone made two honest writers fail each other."""
+        root = root if root is not None else self.last_root
+        assert root is not None and self.last_pending is not None
+        for i in range(ROOT_TRIES):
+            try:
+                return fn(root)
+            except freshness.NotFresh:
+                if i == ROOT_TRIES - 1:
+                    raise
+                root = self.witness(self.last_pending)
+        raise AssertionError("unreachable")
+
+    def stale_reads(self, st: ov.Store, root: "freshness.Listing | None" = None, folders: "tuple[str, ...]" = ("pending", "layers", "deletes", "settings"),
+                    all_shards: bool = False, own: "frozenset[str]" = frozenset()) -> "list[str]":
         """Names in the top two shards (or every shard) of these folders, listed **through the root that showed the pending file** (or run file), that the read of ``st`` did
         not see: the read was stale (the claim of ``seq`` and the ``parents`` came from it).  An empty list is a fresh read.  The housekeeper asks for every folder and every
         shard it decides from."""
         root = root if root is not None else self.fresh_root()
         known = {x.id for x in (*st.layers, *st.deletes, *st.undos, *st.pending, *st.settings)}
         unreadable = {path for path, _, _ in st.invalid_files}                  # seen, and counting for no reader: not a record the read missed
+        known |= own                                                            # this put's own pending files (the claim's read was taken before they were written)
         missing: list[str] = []
         for top in folders:
             if root.entry(top) is None:
@@ -344,14 +376,16 @@ class OverlayWriter:
             for shard in (shards if all_shards else shards[-2:]):
                 inner = freshness._child(self.store, listing, shard, f"{top}/{shard}")
                 for e in inner.entries:
-                    parsed = fmt.parse_path(f"{top}/{shard}/{e['name']}")
-                    if parsed is not None and parsed[2] not in known and f"{top}/{shard}/{e['name']}" not in unreadable:
-                        missing.append(f"{top}/{shard}/{e['name']}")
+                    path = f"{top}/{shard}/{e['name']}"
+                    parsed = fmt.parse_path(path)
+                    if path not in unreadable and (parsed is None and fmt.is_ours(path) or parsed is not None and parsed[2] not in known):
+                        missing.append(path)                           # a name the read did not see, even one that is not a record (D59)
             for e in listing.entries:                              # a flat folder (pending/, settings/): the files are in the listing itself
                 if e.get("type") != "dir":
-                    parsed = fmt.parse_path(f"{top}/{e['name']}")
-                    if parsed is not None and parsed[2] not in known and f"{top}/{e['name']}" not in unreadable:
-                        missing.append(f"{top}/{e['name']}")
+                    path = f"{top}/{e['name']}"
+                    parsed = fmt.parse_path(path)
+                    if path not in unreadable and (parsed is None and fmt.is_ours(path) or parsed is not None and parsed[2] not in known):
+                        missing.append(path)
         return missing
 
     def proved_presence(self, objects: "list[str]", root: "freshness.Listing | None" = None) -> "dict[str, int]":
@@ -378,22 +412,31 @@ class OverlayWriter:
         (``self.last_root``)."""
         root = root if root is not None else self.last_root
         for _ in range(5):
-            presence = self.proved_presence([d for _, d, _ in hashed], root)
+            presence = self.descend(lambda r: self.proved_presence([d for _, d, _ in hashed], r), root)
             lapsed = False
             for spec, digest, size in hashed:
                 if tick is not None and tick():
                     lapsed = True
                     break
-                mid = {"lapsed": False}
+                mid: "dict[str, Any]" = {"lapsed": False, "error": None}
 
                 def progress(_done: int, _total: int, mid=mid) -> None:
-                    if tick is not None and tick():
-                        mid["lapsed"] = True
+                    """The upload's read loop swallows what this raises (but ``TransferAborted``), so the outcome is recorded and checked once the object is stored: a failed renewal
+                    is not tried again on every block (round 19, D56)."""
+                    if tick is None or mid["lapsed"] or mid["error"] is not None:
+                        return
+                    try:
+                        if tick():
+                            mid["lapsed"] = True
+                    except Exception as exc:                  # noqa: BLE001 - recorded, raised below
+                        mid["error"] = exc
 
                 stored = self.store.put(spec.source, progress=progress if tick is not None else None, presence=presence)
                 if stored.ref.hex != digest:
                     raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
                 presence[digest] = size
+                if mid["error"] is not None:
+                    raise mid["error"]
                 if mid["lapsed"]:
                     lapsed = True
                     break
@@ -454,13 +497,20 @@ class OverlayWriter:
                 if setting_refusal("pending-expiry", ttl):
                     ttl = GRACE                                  # a setting written by something that did not refuse it: used at the grace, never above (D43)
                     result.notes.append("pending-expiry is longer than the grace: used at the grace")
-                seq, parents = st.next_seq(), st.tips()
+                try:
+                    seq, parents = st.next_seq(), st.tips()
+                except ValueError as exc:
+                    raise StoreError(str(exc)) from None
                 pending, expires = self.write_pending(seq, objects, ttl, written=written)
                 self.delete_copies(previous, written)            # only now: the new file is read back
                 previous = None
                 try:
                     root = self.witness(pending)                 # the one root listing every later decision of this attempt descends from (D33)
-                    if any(self._stale_matters(n, seq) for n in self.stale_reads(st, root)):
+                    mine = frozenset(w.id for w in written)
+                    def look(r: "freshness.Listing", mine: "frozenset[str]" = mine, st: ov.Store = st) -> "list[str]":
+                        return self.stale_reads(st, r, own=mine)
+
+                    if any(self._stale_matters(n, seq) or self._too_new(n) for n in self.descend(look, root)):
                         raise _Restart("stale")
                     margin = self.margin if self.margin is not None else ttl * 0.1
                     lease: "dict[str, Any]" = {"pending": pending, "expires": expires, "started": self.now()}
@@ -509,7 +559,7 @@ class OverlayWriter:
                 result.outcome, result.layer, result.seq = "stored", layer, seq
                 paths = [s.path for s, _, _ in hashed]
                 try:                                             # the put is stored: a failing look for a delete made during it is a note, never a failed put (round 18, E4)
-                    after = self.read_store()
+                    after = self._read_after(layer)              # round 19, D57: proved through a root that shows the layer just written
                     result.hidden_by = [d.id for d in after.deletes if d.obj["path"] is not None and (seq, layer.id) < d.key
                                         and any(ov.under(p, d.obj["path"]) for p in paths)]
                 except (StoreError, SeafileAPIError):
@@ -538,6 +588,41 @@ class OverlayWriter:
             return True
         kind, seq, _id, _copy = parsed
         return kind in ("layer", "setting") or seq is None or seq >= claim
+
+    def _read_after(self, layer: Written) -> ov.Store:
+        """The store as read after the layer landed, with ``deletes/`` proved through a root listing that **shows the layer** (the layer is its own witness: a replica that has
+        it is at least that new), so ``hidden_by`` cannot be empty because a lagging replica served ``deletes/`` (round 19, Opus O3)."""
+        shard, name = layer.path.split("/")[1:3]
+        for i in range(ROOT_TRIES):
+            after = self.read_store()
+            try:
+                root = self.fresh_root()
+                inner = freshness._child(self.store, freshness._child(self.store, root, "layers", "the layers folder"), shard, f"layers/{shard}")
+                if name not in inner.names() and not any(c.rpartition("/")[2] in inner.names() for c in layer.copies):
+                    raise freshness.NotFresh("the layers folder does not show the layer written a moment ago")
+                if not self.stale_reads(after, root, folders=("deletes",)):
+                    return after
+            except freshness.NotFresh:
+                if i == ROOT_TRIES - 1:
+                    raise
+        raise freshness.NotFresh("a delete record kept appearing while the put was checked against deletes")
+
+    def _too_new(self, name: str) -> bool:
+        """A record the read missed that this version cannot read (a later format) matters whatever its ``seq``: writing beside it is writing blind (round 19, D59).  A name
+        that cannot be read at all is treated the same; a file that is simply not a valid record counts for no reader and does not."""
+        try:
+            data = self.client.get_file_bytes(self.repo, self._folder(name))
+        except SeafileAPIError:
+            return True
+        if data is None:
+            return True
+        try:
+            fmt.decode(name, data)
+        except fmt.TooNew:
+            return True
+        except fmt.FormatError:
+            return False
+        return False
 
     def layer_obj(self, seq: int, parents: "list[str]", expires: int, complete: "list[str]", tree: "dict[str, Any]") -> "dict[str, Any]":
         return {"v": 1, "kind": "layer", "seq": seq, "parents": sorted(parents), "expires": expires, "machine": self.machine,

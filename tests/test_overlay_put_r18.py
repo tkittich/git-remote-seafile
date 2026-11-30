@@ -181,7 +181,7 @@ class OutcomesAndCleanup(_Base):
         self.stub.log.clear()
         w.put([self.file("a.txt", b"alpha")])
         listings = [p for m, p in self.stub.log if m == "GET" and "/dir/" in p and "pending" in p]
-        self.assertLessEqual(len(listings), 6, listings)         # 7 before round 18: the cleanup listed a deleted file again
+        self.assertLessEqual(len(listings), 7, listings)         # 7 before round 18 with the cleanup listing a deleted file again; round 19 lists pending/ once more in the stale check (D59) and the cleanup no longer does
 
 
 class PendingExpiryBelowTheGrace(_Base):
