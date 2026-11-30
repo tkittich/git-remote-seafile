@@ -207,7 +207,7 @@ class TheSettings(_Base):
         w.write_pending = spy                                          # type: ignore[method-assign]
         r = w.put([self.file("a.txt", b"alpha")])
         self.assertTrue(r.stored, r.why)
-        self.assertEqual(seen, [6 * 3600])
+        self.assertEqual(seen, [24 * 3600])
         self.assertEqual(r.notes, [])
 
 

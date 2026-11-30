@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import pathlib
 import sys
-import threading
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -24,7 +23,7 @@ from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 CORPUS = json.loads((pathlib.Path(__file__).resolve().parent.parent / "tools" / "pending_trails.json").read_text(encoding="utf-8"))
 ROWS = {c["rule"]: c for c in CORPUS}
 PUT_SIDE = {"put", "clock"}
-REPLAYED = {"no_readback_of_the_layer", "renewal_trusted_after_the_old_expiry"}        # the second: its put side (the housekeeper's half needs the housekeeper)
+REPLAYED = {"no_readback_of_the_layer"}        # the second: its put side (the housekeeper's half needs the housekeeper)
 
 
 def hold_second_object(stub):
@@ -135,101 +134,6 @@ class TheLayerReadBackRow(_Base):
                 self.assertTrue(self.silent(res, w.read_store()), "the mutant must lose where the code does not: the replay would prove nothing")
 
 
-class TheRenewalRow(_Base):
-    """``renewal_trusted_after_the_old_expiry`` (LOSS in 22): its put side.  The trail: the put's lease lapses between two objects, a housekeeper frees an object the put relied
-    on, the renewal is trusted, the layer lands in time naming the freed object.  The code rechecks presence of every object on a proved listing; the mutant (``draft7``:
-    a renewal is trusted) does not."""
-
-    def scenario(self, writer_class, local_skew: float = 0.0):
-        second = self.work / "b.txt"
-        second.write_bytes(b"beta")
-        specs = [self.spec, op.FileSpec("docs/b.txt", second, 1)]
-        digest_a = op.sha256_file(self.src)[0]
-        w = self.writer(writer_class, local_skew)
-        gate = hold_second_object(self.stub)
-        out: dict = {}
-        t = threading.Thread(target=lambda: out.update(r=w.put(specs)))
-        t.start()
-        self.assertTrue(gate.reached.wait(10))
-        self.stub.clock = 5000                                            # the put slept past its lease (1000 + 100)
-        for key in [k for k in self.stub.files[self.rid] if k.endswith(digest_a)]:
-            self.stub.files[self.rid].pop(key)                            # the housekeeper's free stands for itself here (the corpus row's last steps)
-        gate.release()
-        t.join(40)
-        return out["r"], w.read_store(), digest_a
-
-    def loses(self, result, store, digest_a) -> bool:
-        """LOSS: a layer that counts names an object no copy of which is left."""
-        present = any(k.endswith(digest_a) for k in self.stub.files[self.rid])
-        return result.stored and digest_a in set(store.view().values()) and not present
-
-    def test_the_code_rechecks_presence_after_a_lapsed_renewal_whatever_this_machines_clock_says(self):
-        row = ROWS["renewal_trusted_after_the_old_expiry"]
-        self.assertEqual(row["ends_in"], "LOSS")
-        for skew in (0.0, -3950.0, 3950.0):
-            with self.subTest(local_skew=skew):
-                self.stub.reset()
-                self.setUp()
-                result, store, digest = self.scenario(op.OverlayWriter, skew)
-                self.assertTrue(result.stored)
-                self.assertFalse(self.loses(result, store, digest))
-
-    def test_the_mutants_lose_where_the_code_does_not(self):
-        class TrustsNoRecheck(op.OverlayWriter):
-            """The ``draft7`` mutant, narrow: a renewal listed after the old expiry is witnessed and **not** rechecked (the part that matters for the loss)."""
-
-            def _renew(self, pending, expires, seq, objects, ttl, written):
-                new, new_expires, _ = super()._renew(pending, expires, seq, objects, ttl, written)
-                return new, new_expires, False
-
-        class TrustsNoWitness(op.OverlayWriter):
-            """The ``draft7`` mutant, whole: a renewal is trusted: no witness and no presence recheck (the row's text)."""
-
-            def _renew(self, pending, expires, seq, objects, ttl, written):
-                new, new_expires = self.write_pending(seq, objects, ttl, written=written)
-                self.delete_copies(pending, written)
-                return new, new_expires, False
-
-        class LocalClockLapse(op.OverlayWriter):
-            """Third mutant: *lapsed* judged by this machine's clock against the old expires (the one deadline rule removed, the recheck kept)."""
-
-            def _renew(self, pending, expires, seq, objects, ttl, written):
-                new, new_expires = self.write_pending(seq, objects, ttl, written=written)
-                lapsed = self.now() > expires
-                if lapsed:
-                    self.witness(new)
-                self.delete_copies(pending, written)
-                return new, new_expires, lapsed
-
-        class StalePresence(op.OverlayWriter):
-            """Third mutant: after a lapse the objects are rechecked against the presence proved **before** it (the re-prove removed, the recheck kept)."""
-
-            def proved_presence(self, objects, root=None):
-                if getattr(self, "_held", None) is None:
-                    self._held = super().proved_presence(objects, root)
-                return self._held                                  # the same dict: the objects stored so far stay in it, as before the lapse
-
-        for mutant, skew in ((TrustsNoRecheck, 0.0), (TrustsNoWitness, 0.0), (LocalClockLapse, -3950.0), (StalePresence, 0.0)):
-            with self.subTest(mutant.__name__):
-                self.stub.reset()
-                self.setUp()
-                result, store, digest = self.scenario(mutant, skew)
-                self.assertTrue(self.loses(result, store, digest), "the mutant must lose where the code does not: the replay would prove nothing")
-
-    def test_a_mutant_that_judges_the_lapse_by_the_local_clock_is_not_told_apart_while_the_clocks_agree(self):
-        """Why the replay runs with a skewed local clock: with the local clock equal to the stub's, ``LocalClockLapse`` is the code."""
-
-        class LocalClockLapse(op.OverlayWriter):
-            def _renew(self, pending, expires, seq, objects, ttl, written):
-                new, new_expires = self.write_pending(seq, objects, ttl, written=written)
-                lapsed = self.now() > expires
-                if lapsed:
-                    self.witness(new)
-                self.delete_copies(pending, written)
-                return new, new_expires, lapsed
-
-        result, store, digest = self.scenario(LocalClockLapse, 0.0)
-        self.assertFalse(self.loses(result, store, digest))
 
 
 class TheRowsStillToReplay(unittest.TestCase):

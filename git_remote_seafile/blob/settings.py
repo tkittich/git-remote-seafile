@@ -12,7 +12,7 @@ from typing import Any
 
 DAY = 86400
 DRIFT = 3600                          # the allowance for a server clock that steps (``overlay.DRIFT`` is this)
-LEASE = 6 * 3600                      # a pending file's ``ttl``: fixed; a long put renews it (round 21, D111: removed as a setting, the renewals stay)
+LEASE = 24 * 3600                     # a pending file's ``ttl``: fixed, never renewed (round 22: the renewals are cut; a put longer than a day restarts and finds every object it uploaded)
 GRACE = 7 * DAY                       # the tombstone grace (draft section 9); the history guard needs ``wait + GRACE``
 DEFAULT_WAIT = 7 * DAY                # ``wait`` when the store has none (draft section 3)
 HOUSEKEEPING_MODES = ("off", "report-only", "tombstone")       # "tombstone" (slice 2): rename due objects to a quarantine name, delete nothing
@@ -25,7 +25,7 @@ def _is_int(value: object) -> bool:
 def refusal(name: str, value: Any) -> str:
     """Why ``config NAME VALUE`` must refuse, or ``""``."""
     if name == "pending-expiry":
-        return "pending-expiry is not a setting any more: a put's lease is fixed at 6 hours and a long put renews it"
+        return "pending-expiry is not a setting any more: a put's lease is fixed at 24 hours"
     if name == "wait" and _is_int(value) and value < 2 * DRIFT:
         return "wait must be at least 2 hours: an undo window is the wait less an hour, and a shorter wait leaves no time (try: sfblob config wait 7d)"
     if name == "housekeeping" and value not in HOUSEKEEPING_MODES:

@@ -181,15 +181,14 @@ def _largest_folders(specs: "list[tuple[FileSpec, str, int]]", n: int = 3) -> st
 
 class OverlayWriter:
     """Writes one overlay ``put`` through a ``Store``'s client.  ``machine`` is the label of this machine (format section 2, rule 7); ``ttl`` the setting
-    ``ttl`` the pending file's lease (``None``: six hours, ``settings.LEASE``); ``now`` the local clock (renewal only); ``actor`` a header the test stub reads to hold one
-    actor's request; ``margin`` how many seconds before ``expires`` the writer renews instead of writing the layer."""
+    ``ttl`` the pending file's lease (``None``: 24 hours, ``settings.LEASE``; **never renewed**, round 22); ``now`` the local clock (the housekeeper's sanity checks); ``actor`` a header
+    the test stub reads to hold one actor's request."""
 
     def __init__(self, store: Store, machine: str, *, ttl: "int | None" = None, now: "Callable[[], float]" = time.time, actor: "str | None" = None,
-                 renew_after: float = 0.5, margin: "float | None" = None, token: "Callable[[], str]" = lambda: os.urandom(8).hex(), cache: "MetaCache | None" = None) -> None:
-        self.store, self.machine, self.ttl, self.now, self.renew_after, self.token = store, machine, ttl, now, renew_after, token
+                 token: "Callable[[], str]" = lambda: os.urandom(8).hex(), cache: "MetaCache | None" = None) -> None:
+        self.store, self.machine, self.ttl, self.now, self.token = store, machine, ttl, now, token
         self._risk: "bool | None" = None
         self.cache = cache                                      # record bodies by file id, folder listings by id (D104, stage 1): a convenience, every decision is re-proved
-        self.margin = margin
         self.last_root: "freshness.Listing | None" = None      # the root listing that showed this writer's newest witnessed pending file
         self.last_pending: "Written | None" = None             # ... and that file
         self._bodies: "dict[tuple[str, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new (D77)
@@ -529,58 +528,19 @@ class OverlayWriter:
             out.update(sizes)
         return out
 
-    def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", tick: "Callable[[], bool] | None" = None, root: "freshness.Listing | None" = None) -> None:
-        """Every object present on a proved listing, uploaded if absent (0.11's ``Store.put``: upload, commit, read-back).  The pending file already protects them.
-
-        ``tick`` is called **between objects** and from the upload's progress callback (the renewal rule: a long put, or one long object, renews inside the loop); when it
-        says the renewal lapsed, the presence of **every** object is rechecked from the start on a listing proved through the root that showed the **new** pending file
-        (``self.last_root``)."""
+    def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", root: "freshness.Listing | None" = None) -> None:
+        """Every object present on a proved listing, uploaded if absent (0.11's ``Store.put``: upload, commit, read-back).  The pending file already protects them.  There is **no renewal**
+        (round 22: GLM measured that a put longer than its lease restarts once and stores): an upload that outlasts the lease lists its layer late, and the put starts again and finds every
+        object it uploaded present."""
         root = root if root is not None else self.last_root
-        for _ in range(5):
-            presence = self.descend(lambda r: self.proved_presence([d for _, d, _ in hashed], r), root)
-            lapsed = False
-            for spec, digest, size in hashed:
-                if tick is not None and tick():
-                    lapsed = True
-                    break
-                mid: "dict[str, Any]" = {"lapsed": False, "error": None}
-
-                def progress(_done: int, _total: int, mid=mid) -> None:
-                    """The upload's read loop swallows what this raises (but ``TransferAborted``), so the outcome is recorded and checked once the object is stored: a failed renewal
-                    is not tried again on every block (round 19, D56)."""
-                    if tick is None or mid["lapsed"] or mid["error"] is not None:
-                        return
-                    try:
-                        if tick():
-                            mid["lapsed"] = True
-                    except Exception as exc:                  # noqa: BLE001 - recorded, raised below
-                        mid["error"] = exc
-
-                if digest not in presence:
-                    self.uploaded = True
-                stored = self.store.put(spec.source, progress=progress if tick is not None else None, presence=presence)
-                if stored.ref.hex != digest:
-                    raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
-                presence[digest] = size
-                if mid["error"] is not None:
-                    raise mid["error"]
-                if mid["lapsed"]:
-                    lapsed = True
-                    break
-            if not lapsed:
-                return
-            root = self.last_root
-        raise _Restart("renewal lapsed")
-
-    def _renew(self, pending: Written, expires: int, seq: int, objects: "list[str]", ttl: int, written: "list[Written]") -> "tuple[Written, int, bool]":
-        """A renewal is a new write with its own listed time.  Returns it, its ``expires`` and whether it **lapsed** (listed after the previous file's ``expires``: then it is
-        a new pending file, witnessed again).  The old file is deleted only after the new one is read back (and witnessed)."""
-        new, new_expires = self.write_pending(seq, objects, ttl, written=written)
-        lapsed = new.listed > expires
-        if lapsed:
-            self.witness(new)                       # sets ``last_root``: the presence recheck descends from it
-        self.delete_copies(pending, written)
-        return new, new_expires, lapsed
+        presence = self.descend(lambda r: self.proved_presence([d for _, d, _ in hashed], r), root)
+        for spec, digest, size in hashed:
+            if digest not in presence:
+                self.uploaded = True
+            stored = self.store.put(spec.source, presence=presence)
+            if stored.ref.hex != digest:
+                raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
+            presence[digest] = size
 
     # ---- one put ---------------------------------------------------------------------------------------------------------------------------------
     def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3) -> PutResult:
@@ -648,27 +608,7 @@ class OverlayWriter:
                     if gone:                                     # proved: the witness root showed no layer this read missed (a lagging replica restarts above), so the library lost layers this machine saw
                         raise StoreError(f"{len(gone)} layer(s) this machine saw are no longer listed: the library may have been reverted; if it was on purpose, accept it "
                                          "(this machine forgets the layers it has seen) and run again")
-                    margin = self.margin if self.margin is not None else ttl * 0.1
-                    lease: "dict[str, Any]" = {"pending": pending, "expires": expires, "started": self.now()}
-
-                    def tick(lease=lease, seq=seq, ttl=ttl, margin=margin) -> bool:
-                        """Renew when due; True when the renewal **lapsed** (listed after the previous file's ``expires``): a new pending file.  *When* is decided by the
-                        time **elapsed on this machine** since the last write (half the ttl, or the ttl less a margin); the listed times decide only whether it lapsed (D36)."""
-                        elapsed = self.now() - lease["started"]
-                        if not (elapsed > ttl * self.renew_after or elapsed >= ttl - margin):
-                            return False
-                        new, new_expires, lapsed = self._renew(lease["pending"], lease["expires"], seq, objects, ttl, written)
-                        lease.update(pending=new, expires=new_expires, started=self.now())
-                        if lapsed:
-                            result.restarts.append("renewal lapsed")
-                        return lapsed
-
-                    self._ensure_objects(hashed, tick, root)
-                    for _ in range(5):                           # the last look before the layer: a lapsed renewal here rechecks every object again
-                        if not tick():
-                            break
-                        self._ensure_objects(hashed, tick, self.last_root)
-                    pending, expires = lease["pending"], int(lease["expires"])
+                    self._ensure_objects(hashed, root)
                     layer_obj = self.layer_obj(seq, parents, expires, comp, tree)
                     try:                                         # the real layer (its parents, seq and expires), before the flag: a layer that cannot be encoded was never written
                         fmt.encode("layer", layer_obj)
@@ -701,8 +641,7 @@ class OverlayWriter:
                 except (StoreError, SeafileAPIError):
                     result.notes.append("could not check whether a delete made during the put hides it: run `sfblob status`")
                 return result
-            words = {"stale": "another writer's records appeared while it was starting", "lost": "a write did not land", "late": "the layer was listed too late",
-                     "renewal lapsed": "the lease ran out during an upload"}
+            words = {"stale": "another writer's records appeared while it was starting", "lost": "a write did not land", "late": "the layer was listed too late (the upload outlasted its 24 hours)"}
             causes = ", ".join(dict.fromkeys(words.get(r, r) for r in result.restarts))
             result.why = f"every try had to start again ({causes}): run it again (nothing was stored)"
             return result

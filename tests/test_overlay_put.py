@@ -192,49 +192,6 @@ class TheLostAndCutWrites(_WithAWriter):
         self.assertEqual(len(self.writer.read_store().valid_layers()), 1)
 
 
-class TheRenewalRule(_WithAWriter):
-    """K1, Opus E1 and the corpus row ``renewal_trusted_after_the_old_expiry``: a renewal listed after the old file's expires is a new pending file."""
-
-    def test_a_renewal_listed_after_the_old_expiry_is_witnessed_and_presence_is_rechecked(self):
-        a, b = self.spec, self.second()
-        digest_a = op.sha256_file(a.source)[0]
-        gate = hold_second_object(self.stub)
-        t, out = self.in_background(lambda: self.writer.put([a, b]))
-        self.assertTrue(gate.reached.wait(10))                            # parked at the second object's upload, lease listed at 1000 (expires 1100); the first is stored
-        self.stub.clock = 5000                                            # the machine slept: the lease lapsed, 3900 s ago
-        for key in [k for k in self.files() if k.endswith(digest_a)]:
-            self.stub.files[self.rid].pop(key)                            # housekeeping freed the object while the put slept (stands for it)
-        self.stub.log.clear()
-        gate.release()
-        t.join(40)
-        r = out["r"]
-        self.assertTrue(r.stored, (r.outcome, r.why))
-        self.assertIn("renewal lapsed", r.restarts)
-        self.assertTrue(any(k.endswith(digest_a) for k in self.files()), "the freed object was re-uploaded")
-        log = [f"{m} {p}" for m, p in self.stub.log]
-        renewal = next(i for i, line in enumerate(log) if line.startswith("UPLOAD") and "/pending/" in line)
-        recheck = [i for i, line in enumerate(log) if i > renewal and line.startswith("GET") and "/dir/" in line and "blobs" in line]
-        self.assertTrue(recheck, "presence was listed again after the renewal")
-        self.assertEqual(self.writer.read_store().view(), {"docs/a.txt": digest_a, "docs/b.txt": op.sha256_file(b.source)[0]})
-
-    def test_a_long_put_renews_between_objects_not_only_after_the_last(self):
-        a, b, c = self.spec, self.second(), self.second("c.txt", b"gamma")
-        calls = []
-        real = self.writer._renew
-
-        def spy(*args, **kw):
-            calls.append(len(self.under("blobs")))
-            return real(*args, **kw)
-
-        self.writer._renew = spy                                           # type: ignore[method-assign]
-        hold = self.stub.pause("UPLOAD", "/blobs/", once=False)
-        t, out = self.in_background(lambda: self.writer.put([a, b, c]))
-        self.assertTrue(hold.reached.wait(10))
-        self.stub.clock = 1070                                             # past half the ttl: the next tick between objects renews
-        hold.release()
-        t.join(40)
-        self.assertTrue(out["r"].stored)
-        self.assertTrue(calls and min(calls) < 3, f"the renewal came after every object: {calls}")
 
 
 class TheProvedPresence(_WithAWriter):
@@ -362,7 +319,31 @@ class TheCleanupAndThePlan(_WithAWriter):
         r = st_writer.put([self.spec])
         self.assertTrue(r.stored)
         layer = ov.load([(p.split(self.store.root + "/", 1)[1], 1, d) for p, d in self.files().items() if "/layers/" in p]).layers[0]
-        self.assertEqual(layer.obj["expires"], 1000 + 6 * 3600)
+        self.assertEqual(layer.obj["expires"], 1000 + 24 * 3600)
+
+
+class TheLongPut(_WithAWriter):
+    """Round 22 (D111 reopened, GLM L1 to L3): there is no renewal.  A put whose upload outlasts its lease lists its layer late, starts again, and finds every object it uploaded present."""
+
+    def test_an_upload_that_outlasts_the_lease_restarts_once_and_stores_without_uploading_again(self):
+        w = op.OverlayWriter(self.store, "m1", ttl=100, now=lambda: float(self.stub.clock or 0))
+        real = self.store.put
+        slow = {"n": 0}
+
+        def wrapped(path, progress=None, pin=None, presence=None):
+            out = real(path, progress=progress, pin=pin, presence=presence)
+            if not slow["n"]:
+                slow["n"] = 1
+                self.stub.clock = (self.stub.clock or 0) + 150            # the first upload took longer than the lease
+            return out
+
+        self.store.put = wrapped                                         # type: ignore[method-assign]
+        self.stub.log.clear()
+        r = w.put([self.spec])
+        self.assertTrue(r.stored, r.why)
+        self.assertEqual(r.restarts, ["late"])
+        uploads = [p for m, p in self.stub.log if m == "UPLOAD" and "/blobs/" in p]
+        self.assertEqual(len(uploads), 1, uploads)                       # the object was uploaded once and found present by the second attempt
 
 
 class TheLandedHiddenMessage(_WithAWriter):

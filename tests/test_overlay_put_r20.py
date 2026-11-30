@@ -12,7 +12,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_put_r19 import _Base  # noqa: E402
 
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
-from git_remote_seafile.blob.store import StoreError  # noqa: E402
 
 
 
@@ -141,35 +140,6 @@ class TheRound21Repairs(_Base):
         r = w.put([self.file("a.txt", b"alpha")])
         self.assertTrue(r.stored, r.why)
         self.assertEqual(r.restarts, [])
-
-    def test_a_put_whose_renewals_all_fail_after_an_upload_keeps_its_real_lease(self):
-        w = self.writer(renew_after=0.5)
-        real_put = w.store.put
-
-        def put_and_age(*a, **k):
-            out = real_put(*a, **k)
-            self.stub.clock = (self.stub.clock or 0) + 60              # the first object took 60 s: the next tick renews (ttl 100)
-            return out
-
-        w.store.put = put_and_age                                      # type: ignore[method-assign]
-        real_wr = w.write_record
-        seen = {"n": 0}
-
-        def wr(kind, obj):
-            if kind == "pending":
-                seen["n"] += 1
-                if seen["n"] > 1:                                      # every renewal write is answered and never listed
-                    path, data, rid = op.fmt.encode(kind, obj)
-                    lost = op.LostWrite("lost")
-                    lost.written = op.Written(path, rid, 0, (path,), len(data))
-                    raise lost
-            return real_wr(kind, obj)
-
-        w.write_record = wr                                            # type: ignore[method-assign]
-        with self.assertRaises(StoreError):
-            w.put([self.file("a.txt", b"alpha"), self.file("b.txt", b"beta")])
-        self.assertTrue(w.uploaded)
-        self.assertEqual(len(self.pending_files()), 1, "D60: the newest pending file that landed stays; the placeholder of a lost write is not it")
 
     def test_every_try_restarting_names_its_causes_in_plain_words(self):
         w = self.writer()

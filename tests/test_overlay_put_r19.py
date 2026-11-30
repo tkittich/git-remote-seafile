@@ -108,96 +108,8 @@ class TheFanOutFolderIsProvedToo(_Base):
         self.assertTrue(any(k.endswith("/" + digest) for k in self.stub.files[self.rid]), "stored, and no copy of the object exists")
 
 
-class ProgressRenewal(_Base):
-    """D56: the upload swallows what its progress callback raises; the outcome is recorded once and raised when the object is stored."""
-
-    def test_a_failing_renewal_is_tried_once_and_the_put_says_why(self):
-        w = self.writer()
-        calls = {"n": 0}
-
-        def boom(*a, **k):
-            calls["n"] += 1
-            raise StoreError("the renewal could not be written")
-
-        w._renew = boom                                                  # type: ignore[method-assign]
-        real = self.store.put
-
-        def wrapped(path, progress=None, pin=None, presence=None):
-            self.stub.clock = 1060                                       # past half the ttl: a renewal is due
-            for _ in range(5):                                           # the upload's read loop calls it once per block
-                progress(1, 2)
-            return real(path, progress=progress, pin=pin, presence=presence)
-
-        self.store.put = wrapped                                         # type: ignore[method-assign]
-        with self.assertRaises(StoreError) as ctx:
-            w.put([self.file("a.txt", b"alpha")])
-        self.assertIn("renewal could not be written", str(ctx.exception))
-        self.assertEqual(calls["n"], 1, "a failed renewal was tried again on every block")
-        self.assertEqual(len(self.pending_files()), 1, "the object was uploaded: exactly the newest pending file stays (D60), no more")
-
-    def _lapse(self, where: str):
-        a, b = self.file("a.txt", b"alpha"), self.file("b.txt", b"beta")
-        w = self.writer()
-        real = self.store.put
-        n = {"i": 0}
-
-        def wrapped(path, progress=None, pin=None, presence=None):
-            n["i"] += 1
-            if n["i"] == (2 if where == "inside" else 1):
-                self.stub.clock = 5000                                   # a slow upload: its first progress callback comes now
-                progress(1, 2)
-            return real(path, progress=progress, pin=pin, presence=presence)
-
-        self.store.put = wrapped                                         # type: ignore[method-assign]
-        return w.put([a, b] if where == "inside" else [a])
-
-    def test_a_renewal_that_lapses_inside_an_upload_is_rechecked_from_after_the_object_landed(self):
-        r = self._lapse("inside")                                        # NotFresh (GLM G1) before round 19
-        self.assertTrue(r.stored, r.why)
-        self.assertEqual(self.pending_files(), [])
-
-    def test_a_renewal_that_lapses_inside_one_long_object(self):
-        r = self._lapse("inside-one")
-        self.assertTrue(r.stored, r.why)
-
-    def test_a_pending_write_that_landed_and_was_not_listed_is_cleaned_by_exact_name(self):
-        """Opus O2: the replica serving ``pending/`` is old; the upload landed, the self-listing does not show it, three tries; the files were never deleted."""
-        snap = self.stub.snapshot()
-        root = self.store.root
-        w = self.writer()
-        over = {"done": False}
-        real = w.write_pending
-
-        def write_pending(*a, **k):
-            try:
-                return real(*a, **k)
-            finally:
-                over["done"] = True                                    # the cleanup's listings are not old
-
-        w.write_pending = write_pending                                # type: ignore[method-assign]
-        self.stub.lagging_replica(snap, lambda p, a: p == f"{root}/pending" and not over["done"])
-        with self.assertRaises(StoreError):
-            w.put([self.file("a.txt", b"alpha")])
-        self.assertEqual(self.pending_files(), [], "a pending file that raised LostWrite was never deleted")
 
 
-class TheNewestFileDecides(_Base):
-    def test_the_layer_records_the_newest_pending_files_expires_even_when_it_is_earlier(self):
-        """Round 19 (Gemini): a mutant that kept the older ``expires`` survived 41 tests.  A renewal stamped earlier than the first file (a server clock that stepped back) has the
-        earlier ``expires``; the layer must record *that* one: the housekeeper judges the put by the file the put still holds."""
-        w = self.writer()
-        real = self.store.put
-
-        def wrapped(path, progress=None, pin=None, presence=None):
-            self.stub.clock = 1060                                       # a renewal is due ...
-            self.stub.faults["stamp_skew"] = ("/pending/", -61)          # ... and the server stamps it before the first file: listed 999, expires 1099 (the first: 1100)
-            progress(1, 2)
-            return real(path, progress=progress, pin=pin, presence=presence)
-
-        self.store.put = wrapped                                         # type: ignore[method-assign]
-        r = w.put([self.file("a.txt", b"alpha")])
-        self.assertTrue(r.stored, r.why)
-        self.assertEqual([x.obj["expires"] for x in w.read_store().layers], [1099])
 
 
 class TheObjectsOfAPutThatDied(_Base):
@@ -206,13 +118,11 @@ class TheObjectsOfAPutThatDied(_Base):
     def test_a_put_that_fails_after_uploading_leaves_its_newest_pending_file_and_the_object_is_a_dead_puts_after_the_expiry(self):
         from git_remote_seafile.blob import overlay_hk as hk
         w = self.writer()
-        w._renew = lambda *a, **k: (_ for _ in ()).throw(StoreError("the renewal could not be written"))    # type: ignore[method-assign]
         real = self.store.put
 
         def wrapped(path, progress=None, pin=None, presence=None):
-            self.stub.clock = 1060
-            progress(1, 2)
-            return real(path, progress=progress, pin=pin, presence=presence)
+            real(path, progress=progress, pin=pin, presence=presence)
+            raise StoreError("the connection dropped after the object landed")
 
         self.store.put = wrapped                                         # type: ignore[method-assign]
         spec = self.file("a.txt", b"alpha")
@@ -222,7 +132,7 @@ class TheObjectsOfAPutThatDied(_Base):
         st = w.read_store()
         self.assertEqual([pf.obj["for"] for pf in st.pending], ["put"])
         self.store.put = real                                            # type: ignore[method-assign]
-        self.stub.clock = 1060 + 100 + 3600 + 10                         # past the file's expires and the drift
+        self.stub.clock = 1000 + 100 + 3600 + 10                         # past the file's expires and the drift
         report = hk.Housekeeper(self.store, "m1", local_now=lambda: float(self.stub.clock or 0)).report()
         self.assertTrue(report.decided, report.refused)
         self.assertIn(digest, report.due)

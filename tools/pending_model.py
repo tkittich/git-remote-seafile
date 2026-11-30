@@ -619,7 +619,6 @@ RULES = {
 #: of ``(file, old, new)`` (each ``old`` occurs once in its file, after the earlier edits of that file), and the tests that must go red.  A row with no entry is removed by a test
 #: subclass (the replay) or needs the housekeeper's later slices; ``tests/test_pending_model.py`` checks that every ``old`` still occurs once, so a mutation cannot rot.
 EDITS = {
-    "renewal_trusted_after_the_old_expiry": ([("git_remote_seafile/blob/overlay_put.py", "lapsed = new.listed > expires", "lapsed = False")], ["tests.test_overlay_replay.TheRenewalRow"]),
     "housekeeper_with_a_clock_of_its_own": ([("git_remote_seafile/blob/overlay_hk.py", "now = run_file.listed", "now = int(self.local_now())")], ["tests.test_overlay_hk"]),
     "a_tombstone_aged_from_its_run_file": ([("git_remote_seafile/blob/runs.py", "run.finished is not None and me.started - run.finished >= grace_seconds",
                                              "run.finished is not None and me.started - run.started >= grace_seconds")], ["tests.test_blob_runs"]),
@@ -634,7 +633,6 @@ EDITS = {
 MUTATIONS = {
     "layer_counts_even_if_listed_late": "writer: drop the ``layer.listed > expires`` test after the layer is listed (a late layer is taken as stored); core: ``valid_layers`` counts a late layer",
     "keep_set_keeps_a_dead_puts_deleted_layers_objects": "core: ``keep_set`` frees a deleted layer's objects before its records' time (the gone-layer branch drops the window)",
-    "renewal_trusted_after_the_old_expiry": "writer (replayed): ``_renew`` returns ``lapsed=False`` always (the renewal is trusted: no witness, no presence recheck)",
     "pending_file_trusted_after_a_lost_write": "writer: ``write_pending`` skips ``read_back`` and the listing check (a pending file reported ok is trusted)",
     "layers_first_and_no_reread": "housekeeper: read ``layers/`` and ``deletes/`` before ``pending/`` and skip the re-read before the delete",
     "housekeeper_with_a_clock_of_its_own": "housekeeper: ``now`` is ``time.time()``, not the listed time of its run file",
