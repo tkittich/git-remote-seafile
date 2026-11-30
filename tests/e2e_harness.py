@@ -636,6 +636,10 @@ class _Handler(BaseHTTPRequestHandler):
             self.stub.birth.pop((rid, p), None)                              # a name that is gone keeps no listed time (F15): a later upload is stamped when it lands
             self.stub.mtimes.pop((rid, p), None)
             return self._send(200, b'{"success":true}')
+        made = self.stub.dirs.get(rid, set())
+        if not self.stub.faults.get("delete_dir_404") and (p in made or any(d.startswith(p + "/") for d in made)) and not any(k.startswith(p + "/") for k in files):
+            made.difference_update({d for d in made if d == p or d.startswith(p + "/")})       # an emptied folder the stub keeps (``explicit_dirs``) goes the same way
+            return self._send(200, b'{"success":true}')
         if not self.stub.faults.get("delete_dir_404") and any(k.startswith(p + "/") for k in files):
             # ``DELETE`` through ``/file/`` of a folder removes the tree and answers 200 (measured on CE 13.0.29, PROTOCOL.md F5).
             for k in [k for k in files if k.startswith(p + "/")]:
