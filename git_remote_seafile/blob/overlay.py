@@ -120,6 +120,8 @@ class Store:
     too_new: bool = False                                       # a later format was met: read-only, frees nothing
     too_new_in: "set[str]" = field(default_factory=set)
     name_seq: int = 0                                           # the largest ``seq`` in the name of any file under the four folders, valid or not
+    files: "list[tuple[str, int, bytes]]" = field(default_factory=list, repr=False, compare=False)   # what it was loaded from (a restart and the after-read start from it, D95)
+    folder_ids: "dict[str, str | None] | None" = field(default=None, repr=False, compare=False)       # the id (``oid``) of every folder the read listed, by path under the store root
 
     def invalid_total(self) -> int:
         return sum(self.invalid.values())

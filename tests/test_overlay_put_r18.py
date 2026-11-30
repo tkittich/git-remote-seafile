@@ -162,19 +162,16 @@ class OutcomesAndCleanup(_Base):
 
     def test_a_failing_look_for_hiding_deletes_is_a_note_not_a_failed_put(self):
         w = self.writer()
-        real = w.read_store
-        calls = {"n": 0}
+        real = w._read_after
 
-        def flaky():
-            calls["n"] += 1
-            if calls["n"] >= 2:                                        # the second read is the one after the layer
-                raise SeafileAPIError("502")
-            return real()
+        def flaky(st, layer):
+            raise SeafileAPIError("502")                               # the look after the layer fails (round 21: it reads nothing again, so this is the whole look)
 
-        w.read_store = flaky                                           # type: ignore[method-assign]
+        w._read_after = flaky                                          # type: ignore[method-assign]
         r = w.put([self.file("a.txt", b"alpha")])
         self.assertTrue(r.stored, r.why)
         self.assertTrue(any("delete" in n for n in r.notes), r.notes)
+        self.assertTrue(callable(real))
 
     def test_a_deleted_pending_file_is_not_listed_again_by_the_cleanup(self):
         w = self.writer()

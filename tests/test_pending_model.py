@@ -264,10 +264,19 @@ class CanonIsAFunctionOfContent(unittest.TestCase):
 
     def test_a_frozenset_inside_a_tuple_has_one_key_whatever_its_build_order(self):
         """Round 19 (Gemini): ``_key`` was not recursive; the split read keeps ``(k, c, ex)`` with a frozenset inside.  These two sets are equal and print differently."""
-        p1, p2 = ("P", 0, True, 1), ("P", 17, True, 1)
-        a, b = frozenset([p1, p2]), frozenset([p2, p1])
+        a = b = None
+        pool = [("P", i, True, 1) for i in range(60)]
+        for i, p1 in enumerate(pool):                           # which two elements collide in a set's table depends on the process's hash seed: find a pair that does here
+            for p2 in pool[i + 1:]:
+                x, y = frozenset([p1, p2]), frozenset([p2, p1])
+                if repr(x) != repr(y):
+                    a, b = x, y
+                    break
+            if a is not None:
+                break
+        self.assertIsNotNone(a, "no pair of equal frozensets printed differently: the test cannot show the old bug in this process")
+        assert a is not None and b is not None
         self.assertEqual(a, b)
-        self.assertNotEqual(repr(a), repr(b), "the example no longer collides: find another")
         self.assertEqual(pm._key((None, None, (1, 2, a))), pm._key((None, None, (1, 2, b))))
 
     def test_stale_models_window_history_has_one_form_for_one_content(self):

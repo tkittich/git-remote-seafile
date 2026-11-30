@@ -150,7 +150,7 @@ def claims(rule):
     return bad, pairs[0]
 
 
-RESTART_MODES = ("fresh", "held-root", "first-read")
+RESTART_MODES = ("fresh", "held-root", "held-window", "first-read")
 
 
 def restarts(mode):
@@ -159,10 +159,14 @@ def restarts(mode):
       fresh       list everything again (today: each restart is a new full read, and a writer that lands meanwhile makes the next one restart too)
       held-root   the root listing that showed attempt 1's pending file: it is a witness, so it holds **every** layer landed before the pending file was visible; a layer it does
                   not show landed after, by a writer that could see the held pending file (concurrent: ``seq`` and id break the tie).  No second stale check is needed.
+      held-window the same, but the stale check lists only the **top two shards** (the code of round 20): a layer of a long put that claimed early sits in an older shard and the
+                  held read never sees it.  **Red** (round 21, Opus P2 and DeepSeek): the layer is not an ancestor.  A shard is a ``seq`` here, and the window is the two newest.
+      held-root   (with the folder ids of D95 this is what the code does: a folder whose id differs from the one the read saw is listed again, **in any shard**)
       first-read  keep the first read and ignore what the witness showed (the bug the stale check exists for)
 
     One long put P (attempt 1 reads a prefix of the landed order; the witness root R1 shows everything landed at that moment) and two short puts S1, S2 that land at any moment
-    (each lists the landed layers and the pending files, ``seq`` = the largest plus one, parents = the tips).  The check: **every layer in R1 is an ancestor of P's layer and
+    (each lists the landed layers and the pending files, ``seq`` = the largest plus one, parents = the tips) and a long put L that claimed ``seq`` 1 at the start and lands at
+    any moment (a layer in an older shard).  The check: **every layer in R1 is an ancestor of P's layer and
     below it in ``seq``.**  Returns ({check: first failure}, states)."""
     bad = {}
     states = [0]
@@ -195,6 +199,9 @@ def restarts(mode):
                     bad.setdefault("saw-witnessed", (trail, b, layers[name]))
             return
         for s in shorts:                                              # a short put lands now
+            if s == "L":                                              # the long put: its claim (seq 1) was in ``pend`` from the start, its layer has no parents
+                go({**layers, "L": (1, frozenset())}, order + ("L",), pend - {1}, p, tuple(x for x in shorts if x != s), trail + ["L.land"])
+                continue
             seq = seqof(order, layers, pend)
             name = s
             go({**layers, name: (seq, tips(order, layers))}, order + (name,), pend, p, tuple(x for x in shorts if x != s), trail + [f"{s}.land"])
@@ -214,8 +221,10 @@ def restarts(mode):
                 return
             if mode == "first-read":
                 go(layers, order, pend, ("ready", r1, seq, par), shorts, trail + ["P.witness(missed layers, ignored)"])
-            elif mode == "held-root":
-                v2 = r1
+            elif mode in ("held-root", "held-window"):
+                top = max([layers[n][0] for n in r1] + [0])
+                v2 = tuple(n for n in r1 if mode == "held-root" or layers[n][0] >= top - 1)
+                v2 = tuple(n for n in v2)
                 s2 = seqof(v2, layers, pend - {seq})
                 go(layers, order, (pend - {seq}) | {s2}, ("ready", r1, s2, tips(v2, layers)), shorts, trail + [f"P.restart from R1, pending2(seq {s2})"])
             else:                                                     # fresh: list again (a layer landing since is read too)
@@ -226,7 +235,7 @@ def restarts(mode):
             r1, seq, par = p[1:]
             go({**layers, "P": (seq, par)}, order + ("P",), pend - {seq}, ("done", r1, "P"), shorts, trail + ["P.layer"])
 
-    go({}, (), frozenset(), ("start",), ("S1", "S2"), [])
+    go({}, (), frozenset({1}), ("start",), ("S1", "S2", "L"), [])
     return bad, states[0]
 
 
@@ -309,7 +318,7 @@ def main(argv) -> int:
         print(f"== a restarted put, second read: {mode}: {n} states, violations: {sorted(bad) or 'none'}")
         for k, v in sorted(bad.items()):
             print(f"   {k}: {v}")
-        bad_run |= 0 if bool(bad) == (mode == "first-read") else 1
+        bad_run |= 0 if bool(bad) == (mode in ("first-read", "held-window")) else 1
     for rule in ("guarded", "stale"):
         wrong = already_there_with_deletes(rule, depth + 1)
         print(f"== already there beside a delete, {rule}, depth {depth + 1}: {len(wrong)} wrong views" + (f"; shortest: {min(wrong, key=lambda b: len(b[0]))}" if wrong else ""))

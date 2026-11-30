@@ -86,7 +86,7 @@ class ARestartedPut(_Base):
         w, r, theirs, reads = self.put_beside_a_landing(1)
         self.assertTrue(r.stored, r.why)
         self.assertEqual(r.restarts, ["stale"])
-        self.assertEqual(reads, 2, "one read to start and one after the layer: the restart read the whole store again")
+        self.assertEqual(reads, 1, "one read to start: neither the restart nor the look after the layer reads the store again (D95)")
         mine = next(layer for layer in w.read_store().layers if layer.id == r.layer.id)
         self.assertIn(theirs.layer.id, mine.obj["parents"], "the layer the witness showed is an ancestor of this put's layer")
         self.assertGreater(r.seq, theirs.seq)
@@ -188,6 +188,55 @@ class TheRound21Repairs(_Base):
         self.assertFalse(r.stored)
         self.assertIn("another writer's records appeared", r.why)
         self.assertNotIn("not listed in time", r.why)
+
+
+class TheReadIsRevalidatedByFolderId(_Base):
+    """D95 (round 21: Opus P2, DeepSeek DS21-1; PROTOCOL I9 step 1): the read keeps the id of every folder it listed; the witness root lists again only what changed, in any shard."""
+
+    def long_layer(self, w, seq: int, name: str):
+        p = self.work / name
+        p.write_bytes(name.encode())
+        digest, size = op.sha256_file(p)
+        spec = op.FileSpec(f"long/{name}", p, 1)
+        w.store.put(p)
+        return w.write_record("layer", w.layer_obj(seq, [], 10 ** 9, [], op.tree_of([(spec, digest, size)], [])))
+
+    def delete_obj(self, seq: int, path: str, nonce: int) -> dict:
+        return {"v": 1, "kind": "delete", "nonce": f"{nonce:016x}", "seq": seq, "wait": 600, "machine": "other", "path": path, "layer": None}
+
+    def test_a_layer_in_an_older_shard_that_landed_before_the_witness_is_a_parent(self):
+        o = self.writer(machine="m2")
+        o.write_record("delete", self.delete_obj(1500, "gone/a", 1))     # the store has moved on: the newest shards are 1 and 2
+        o.write_record("delete", self.delete_obj(2500, "gone/b", 2))
+        self.long_layer(o, 1501, "mid1.bin")
+        self.long_layer(o, 2501, "mid2.bin")
+        w = self.writer()
+        landed: dict = {}
+        real = w.write_pending
+
+        def pending(*a, **k):
+            out = real(*a, **k)
+            if not landed:
+                landed["L"] = self.long_layer(o, 5, "long.bin")         # a long put claimed seq 5 long ago and lands now, in shard 0
+            return out
+
+        w.write_pending = pending                                        # type: ignore[method-assign]
+        r = w.put([self.file("a.txt", b"alpha")])
+        self.assertTrue(r.stored, r.why)
+        self.assertEqual(r.restarts, ["stale"])
+        st = w.read_store()
+        self.assertIn(landed["L"].id, st.ancestors(r.layer.id), "the layer the witness showed is an ancestor of this put's layer")
+
+    def test_an_unchanged_store_costs_no_listing_of_layers_for_the_stale_check(self):
+        w = self.writer()
+        for i in range(10):
+            w.put([self.file(f"f{i}.txt", f"d{i}".encode())])
+        self.stub.log.clear()
+        r = self.writer().put([self.file("new.txt", b"new")])
+        self.assertTrue(r.stored, r.why)
+        dirs = [p for m, p in self.stub.log if m == "GET" and "/dir/" in p]
+        self.assertLessEqual(len(self.stub.log), 56, f"{len(self.stub.log)} requests at 10 layers (61 before D95)")
+        self.assertLessEqual(len(dirs), 21, f"{len(dirs)} listings at 10 layers (26 before D95)")
 
 
 class AVanishedFile(_Base):

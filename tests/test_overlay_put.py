@@ -292,6 +292,7 @@ class TheClaim(_WithAWriter):
             if not calls:                                                  # the first read misses the delete record (a lagging listing)
                 st.deletes = []
                 st.name_seq = 0
+                st.folder_ids = {}                                         # a lagging listing carries the ids of before the write too: nothing it listed is "unchanged"
             calls.append(1)
             return st
 

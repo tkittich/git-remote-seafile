@@ -55,6 +55,13 @@ class ARestartedPut(unittest.TestCase):
             self.assertEqual(bad, {}, mode)
             self.assertGreater(states, 50)
 
+    def test_listing_only_the_two_newest_shards_misses_a_long_puts_layer(self):
+        """Round 21 (Opus P2, DeepSeek): the stale check of round 20 listed the top two shards; a layer a long put claimed early sits in an older one and is never a parent."""
+        bad, _ = cm.restarts("held-window")
+        self.assertIn("saw-witnessed", bad)
+        trail, b, _layer = bad["saw-witnessed"]
+        self.assertEqual(b, "L")
+
     def test_ignoring_what_the_witness_showed_loses_a_layer(self):
         bad, _ = cm.restarts("first-read")
         self.assertIn("saw-witnessed", bad)
