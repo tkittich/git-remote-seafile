@@ -94,6 +94,7 @@ class TheReport(_WithAStore):
         hold.release()
         t.join(30)
         # a second, dead put: pending file written and never followed by a layer
+        self.stub.files.setdefault(self.store.repo_id, {})[f"{self.store.root}/blobs/cc/{'c' * 64}"] = b"seeded"   # a dead put's object is in the store: one the store does not list is not due (round 21, GLM F7)
         dead = op.OverlayWriter(self.store, "m2", ttl=100, now=self.now)
         w, _ = dead.write_pending(99, ["c" * 64], 100)
         self.stub.clock = w.listed + 100 + ov.DRIFT + 5

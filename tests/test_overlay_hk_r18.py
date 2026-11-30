@@ -97,6 +97,7 @@ class TheRunFile(_WithAStore):
 class TheDates(_WithAStore):
     def test_an_entry_that_landed_after_its_record_has_its_own_date(self):
         digest, size = op.sha256_file(self.src)
+        self.writer.store.put(self.src)                                # the object is in the store: a row counts only objects that are listed (round 21, GLM F7)
         self.writer.write_record("delete", {"v": 1, "kind": "delete", "nonce": "d" * 16, "seq": 5, "wait": 100, "machine": "person", "path": "docs/a.txt", "layer": None})   # at 1000
         self.stub.clock = 1200
         tree = op.tree_of([(self.spec, digest, size)], [])             # a put that claimed seq 1 before the delete and lands at 1200: hidden by it
@@ -129,6 +130,7 @@ class TheDates(_WithAStore):
 
     def test_an_undos_pending_file_is_not_a_put_that_never_finished(self):
         self.writer.put([self.spec])
+        self.stub.files.setdefault(self.store.repo_id, {})[f"{self.store.root}/blobs/cc/{'c' * 64}"] = b"seeded"   # a dead put's object is in the store: one the store does not list is not due (round 21, GLM F7)
         self.writer.write_pending(99, ["c" * 64], 100, kind="undo")
         self.stub.clock = 1000 + 100 + ov.DRIFT + 50
         report = self.hk.report()

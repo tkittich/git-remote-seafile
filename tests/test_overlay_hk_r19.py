@@ -26,9 +26,36 @@ class TheDates(_WithAStore):
         from git_remote_seafile.blob import overlay_hk as hk
         self.writer.put([self.spec])
         self.delete("docs/a.txt")
-        row = self.hk.report().dates[0]
+        st = self.writer.read_store()
+        row = hk.Housekeeper._dates(st, lambda hashes: {}, 0)[0]
         self.assertEqual(row["space_back"], row["bytes_may_go"] + hk.GRACE)
         self.assertGreaterEqual(row["space_back"], row["undo_until"] + ov.DRIFT + hk.GRACE)
+
+    def test_a_run_that_frees_nothing_prints_no_date_for_space_coming_back(self):
+        """Round 21 (GLM F4, D85): a report-only run does not free, so it does not promise when space comes back; the undo date and the date the bytes may go are still true."""
+        self.writer.put([self.spec])
+        self.delete("docs/a.txt")
+        row = self.hk.report().dates[0]
+        self.assertIsNone(row["space_back"])
+        self.assertIsNone(row["last_space_back"])
+        self.assertIsNotNone(row["bytes_may_go"])
+
+    def test_bytes_under_two_names_are_promised_at_the_later_date_and_counted_once(self):
+        """Round 21 (GLM F1): one object under two names, deleted days apart: the first row printed a date four days too early and both rows counted the bytes."""
+        twin = self.second_file("b.txt", b"alpha")
+        self.writer.put([self.spec, twin])
+        self.delete("docs/a.txt", wait=100, nonce="a" * 16)
+        self.stub.clock = 1000 + 400
+        self.delete("docs/b.txt", wait=100, nonce="b" * 16)
+        report = self.hk.report()
+        self.assertTrue(report.decided, report.refused)
+        rows = {r["path"]: r for r in report.dates}
+        later = 1400 + 100 + ov.DRIFT
+        self.assertEqual(rows["docs/a.txt"]["bytes_may_go"], later, "the object stays until the second name is freeable too")
+        self.assertEqual(rows["docs/b.txt"]["bytes_may_go"], later)
+        self.assertEqual(rows["docs/a.txt"]["undo_until"], 1100)             # the undo date is the record's own
+        self.assertEqual(sum(r["bytes"] for r in report.dates), 5, "five bytes, counted once")
+        self.assertEqual(sum(r["objects"] for r in report.dates), 1)
 
     def test_a_record_that_hides_nothing_does_not_give_the_path_its_undo_date(self):
         """DeepSeek DS19-1: the first delete came *before* the put that now owns the path, so it hides nothing; the second one does."""

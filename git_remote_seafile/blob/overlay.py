@@ -14,6 +14,7 @@ live to when a second delete is written after the first one's wait has passed: B
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 
@@ -243,38 +244,53 @@ class Store:
         """The undo date a person is told: the record's own listed time plus its ``wait``."""
         return d.mtime + d.obj["wait"]
 
-    def keep_set(self, now: int, *, drift: int = DRIFT) -> "tuple[set[str], set[str]]":
-        """``(keep, candidates)`` at housekeeping time ``now`` (the listed time of its run file).
-
-        ``keep`` is every object some reading can still return: the entries of every valid layer **minus what delete records past their time hide**, the objects
-        of a deleted layer until its records' time, and every pending file's objects until ``expires + drift``.  An entry hidden by several records is freeable as soon
-        as **one** is past ``max(record's listed time, the entry's layer's listed time) + wait + drift`` (the earliest rule, the date ``delete`` prints; an entry that
-        landed after its hiding record has its own window, so a put that lands hidden still has an undo window).  Taken over entries ``(layer, path)``: the same bytes under two
-        names survive the delete of one.  ``candidates`` is what housekeeping may free: objects named only by freeable entries, by a deleted layer past its time,
-        or by an expired pending file, and by nothing in ``keep``.  A late layer names nothing (it never counted).  **Call ``verdict`` first: this function does not
-        know about files it could not read.**
-        """
-        keep: set[str] = set()
-        cand: set[str] = set()
+    def entry_dates(self, *, drift: int = DRIFT) -> "list[tuple[str, str, str | None, float]]":
+        """Every counted naming of an object, as ``(object, kind, key, date)`` with the **date from which that naming no longer keeps the object**: ``math.inf`` while a reading can
+        still return it (a visible entry; a pending file until ``expires + drift``).  ``kind`` is ``entry`` (``key`` is the entry's path), ``layer`` (a layer a ``delete --at`` removed;
+        ``key`` its id), ``pending`` or ``late``.  An entry hidden by several records is freeable as soon as **one** is past ``max(record's listed time, the entry's layer's listed time) +
+        wait + drift`` (the earliest rule, the date ``delete`` prints; an entry that landed after its hiding record has its own window, so a put that lands hidden still has an undo
+        window).  Taken over entries ``(layer, path)``: the same bytes under two names survive the delete of one."""
+        out: "list[tuple[str, str, str | None, float]]" = []
         gone = self.gone_layers()
         undos, index = self._undos_by_record(), self._path_deletes()
         for layer in self.valid_layers():
             recs = gone.get(layer.id)
             if recs is not None:
-                freeable = any(now >= max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in recs)
-                (cand if freeable else keep).update(files_of(layer).values())
+                t = min(max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in recs)
+                out.extend((h, "layer", layer.id, t) for h in files_of(layer).values())
                 continue
             for p, h in files_of(layer).items():
                 hiding = self.hiding(layer, p, _undos=undos, _index=index) if index else []
-                if hiding and any(now >= max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in hiding):
-                    cand.add(h)
-                else:
-                    keep.add(h)
+                t = min((max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in hiding), default=math.inf)
+                out.append((h, "entry", p, t))
         for pf in self.pending:
-            (cand if now > pf.mtime + pf.obj["ttl"] + drift else keep).update(pf.obj["objects"])
+            out.extend((h, "pending", None, pf.mtime + pf.obj["ttl"] + drift + 1) for h in pf.obj["objects"])      # freeable when ``now > mtime + ttl + drift``
         for late in self.late_layers():                                 # a late layer names nothing, so what only it names is a candidate: no reading returns it (round 19, D60)
-            cand.update(files_of(late).values())
-        return keep, cand - keep
+            out.extend((h, "late", late.id, -math.inf) for h in files_of(late).values())
+        return out
+
+    def fates(self, *, drift: int = DRIFT) -> "dict[str, float]":
+        """**The free date of every object** (round 21, D100): the latest date among all its namings (``entry_dates``), ``math.inf`` while any naming still keeps it.  An object is a
+        candidate at ``now`` when ``now >= fates[h]``.  ``keep_set``, the rows ``_dates`` prints and ``ls --long`` read this one table, so the date a person is told is the date the
+        keep set acts on (GLM, round 21: a row's date came from its own records and ignored a second name a later delete hid)."""
+        out: "dict[str, float]" = {}
+        for h, _kind, _key, t in self.entry_dates(drift=drift):
+            out[h] = max(out.get(h, -math.inf), t)
+        return out
+
+    def keep_set(self, now: int, *, drift: int = DRIFT) -> "tuple[set[str], set[str]]":
+        """``(keep, candidates)`` at housekeeping time ``now`` (the listed time of its run file).
+
+        ``keep`` is every object some reading can still return: the entries of every valid layer **minus what delete records past their time hide**, the objects
+        of a deleted layer until its records' time, and every pending file's objects until ``expires + drift``.  ``candidates`` is what housekeeping may free: objects named only
+        by freeable entries, by a deleted layer past its time, or by an expired pending file, and by nothing in ``keep``.  A late layer names nothing (it never counted).  The
+        dates are ``fates`` (one table).  **Call ``verdict`` first: this function does not know about files it could not read.**
+        """
+        keep: set[str] = set()
+        cand: set[str] = set()
+        for h, t in self.fates(drift=drift).items():
+            (cand if now >= t else keep).add(h)
+        return keep, cand
 
     def keep_set_slow(self, now: int, *, drift: int = DRIFT) -> "tuple[set[str], set[str]]":
         """The same answer as ``keep_set`` by a **deliberately dumb second route** (round 15's gate, round 17 DeepSeek: shipped code, not a test): no trie, no index, no cache,

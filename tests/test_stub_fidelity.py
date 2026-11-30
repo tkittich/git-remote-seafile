@@ -65,8 +65,8 @@ class DeleteAndRenameTests(Base):
         self.assertEqual(self.files, {})
         self.files["/d/a.txt"] = b"a"
         self.stub.faults["delete_dir_404"] = 1
-        self.assertEqual(self.http.delete(self.url("file", "/d")).status_code, 200)
-        self.assertEqual(sorted(self.files), ["/d/a.txt"], "the lenient stub leaves the folder alone")
+        self.assertEqual(self.http.delete(self.url("file", "/d")).status_code, 404, "round 21 (Gemini S6): the fault is the refusal, not another 200")
+        self.assertEqual(sorted(self.files), ["/d/a.txt"], "the refusing stub leaves the folder alone")
 
     def test_a_rename_of_a_missing_source_is_520_by_default_as_measured(self):
         form = {"operation": "rename", "newname": "b"}
@@ -113,8 +113,13 @@ class DeleteAndRenameTests(Base):
         self.stub.faults["listing_ids"] = 1
         self.client.upload_file(self.rid, "/d", "a.txt", b"x")
         self.stub.faults["oid_drop_nth"] = self.stub.dir_calls + 1
-        listing = self.client.list_dir_checked(self.rid, "/d", fresh=True)
-        self.assertIsNotNone(listing)
+        dropped = self.client.list_dir_listing(self.rid, "/d", fresh=True)
+        self.assertIsNotNone(dropped)
+        assert dropped is not None
+        self.assertIsNone(dropped.oid, "round 21 (Gemini S4): the n-th listing comes without its header (this test survived the removal of the fault before)")
+        kept = self.client.list_dir_listing(self.rid, "/d", fresh=True)
+        assert kept is not None
+        self.assertIsNotNone(kept.oid, "and the next one has it again")
 
     def test_a_rename_is_by_default_a_301_with_the_landing_in_location_and_the_client_reads_it(self):
         self.files["/a.txt"] = b"x"
@@ -144,6 +149,133 @@ class DeleteAndRenameTests(Base):
         form = {"operation": "rename"}
         self.assertEqual(self.http.post(self.url("file", "/o"), data={**form, "newname": "x"}).status_code, 200)
         self.assertEqual(self.http.post(self.url("file", "/o"), data={**form, "newname": "y"}).status_code, 520)
+
+
+class Round21StubTests(Base):
+    """Round 21 (Gemini S1 to S7): the faults slice 2 needs fire where slice 2 needs them, one numbering rule, folders that change id on every write, a replica that serves its snapshot."""
+
+    def rename(self, src: str, new: str) -> "requests.Response":
+        return self.http.post(self.url("file", src), data={"operation": "rename", "newname": new}, allow_redirects=False)
+
+    def test_rename_lands_copy_fires_when_the_target_is_already_taken(self):
+        self.files["/a.txt"] = b"from-a"
+        self.files["/b.txt"] = b"theirs"
+        self.stub.faults["rename_lands_copy"] = "a.txt"
+        response = self.rename("/a.txt", "b.txt")
+        self.assertTrue(response.headers["Location"].endswith("b.txt"), response.headers["Location"])        # the answer names the asked name
+        self.assertEqual(self.files["/b.txt"], b"theirs")
+        self.assertEqual(self.files["/b (1).txt"], b"from-a")
+        self.assertNotIn("rename_lands_copy", self.stub.faults)
+
+    def test_rename_lands_copy_never_overwrites_a_copy_that_exists(self):
+        self.files["/a.txt"] = b"from-a"
+        self.files["/b (1).txt"] = b"precious-existing-copy"
+        self.stub.faults["rename_lands_copy"] = "a.txt"
+        self.rename("/a.txt", "b.txt")
+        self.assertEqual(self.files["/b (1).txt"], b"precious-existing-copy")
+        self.assertEqual(self.files["/b (2).txt"], b"from-a")
+
+    def test_rename_answer_lost_fires_when_the_target_is_already_taken(self):
+        self.files["/a.txt"] = b"from-a"
+        self.files["/b.txt"] = b"theirs"
+        self.stub.faults["rename_answer_lost"] = "a.txt"
+        self.assertEqual(self.rename("/a.txt", "b.txt").status_code, 500)
+        self.assertEqual(self.files["/b (1).txt"], b"from-a")
+        self.assertNotIn("rename_answer_lost", self.stub.faults)
+
+    def test_one_numbering_rule_for_a_taken_name(self):
+        from e2e_harness import _numbered
+        self.assertEqual(_numbered("/d/x.undo", ()), "/d/x (1).undo")
+        self.assertEqual(_numbered("/d/x.undo", {"/d/x (1).undo"}), "/d/x (2).undo")
+        self.assertEqual(_numbered("/d/.seafile-store", ()), "/d/ (1).seafile-store")
+        self.assertEqual(_numbered("/d/name", ()), "/d/name (1)")
+        self.assertEqual(_numbered("/a.b/name", ()), "/a.b/name (1)")           # a dot in the folder is not the leaf's extension
+
+    def test_a_file_read_and_a_download_of_a_lagging_replica_serve_its_snapshot(self):
+        self.files["/d/p1"] = b"pending"
+        snap = self.stub.snapshot()
+        self.stub.lagging_replica(snap, lambda p, a: p.startswith("/d"))
+        del self.files["/d/p1"]                                                          # the live store no longer has it
+        link = self.http.get(self.url("file", "/d/p1"))
+        self.assertEqual(link.status_code, 200, "the replica still lists the file, so it still serves it (round 21, Gemini S3)")
+        self.assertEqual(self.http.get(link.json()).content, b"pending")
+        self.assertEqual(self.http.get(self.url("file", "/other")).status_code, 404)    # a path the predicate does not pick reads the live store
+
+    def test_a_lag_installed_while_a_listing_is_held_applies_to_it(self):
+        self.files["/d/old.txt"] = b"o"
+        snap = self.stub.snapshot()
+        self.files["/d/new.txt"] = b"n"
+        hold = self.stub.pause("GET", "/dir/")
+        out: dict = {}
+
+        def read() -> None:
+            out["names"] = sorted(e["name"] for e in self.client.list_dir_checked(self.rid, "/d", fresh=True) or [])
+
+        t = threading.Thread(target=read)
+        t.start()
+        self.assertTrue(hold.reached.wait(5))
+        self.stub.lagging_replica(snap, lambda p, a: p == "/d")                          # installed while the request is held
+        hold.release()
+        t.join(5)
+        self.assertEqual(out["names"], ["old.txt"])
+
+    def test_a_snapshot_carries_the_clock(self):
+        self.stub.clock = 1000
+        snap = self.stub.snapshot()
+        self.stub.clock = 5000
+        self.stub._tl.view = snap
+        try:
+            self.assertEqual(self.stub.clock, 1000)
+        finally:
+            self.stub._tl.view = None
+        self.assertEqual(self.stub.clock, 5000)
+
+    def test_every_empty_folder_has_an_id_of_its_own_and_it_changes_on_every_write(self):
+        self.stub.explicit_dirs = True
+        try:
+            self.http.post(self.url("dir", "/d"), data={"operation": "mkdir"})
+            self.http.post(self.url("dir", "/d/empty"), data={"operation": "mkdir"})
+            self.assertNotEqual(self.stub.dir_id(self.rid, "/d"), self.stub.dir_id(self.rid, "/d/empty"), "a parent holding only an empty folder is not its child")
+            before = self.stub.dir_id(self.rid, "/e")
+            self.http.post(self.url("dir", "/e"), data={"operation": "mkdir"})
+            after_mkdir = self.stub.dir_id(self.rid, "/e")
+            self.assertNotEqual(before, after_mkdir)
+            self.client.upload_file(self.rid, "/e", "a.txt", b"x")
+            self.client.delete_entry(self.rid, "/e/a.txt")
+            self.assertNotEqual(self.stub.dir_id(self.rid, "/e"), after_mkdir, "upload and delete leave the folder empty and changed (F7)")
+        finally:
+            self.stub.explicit_dirs = False
+
+    def test_a_folder_delete_leaves_no_folder_no_time_behind(self):
+        self.stub.explicit_dirs = True
+        try:
+            self.stub.clock = 1000
+            self.client.upload_file(self.rid, "/d", "a.txt", b"x")
+            self.http.post(self.url("dir", "/d/sub"), data={"operation": "mkdir"})
+            self.assertEqual(self.http.delete(self.url("file", "/d")).status_code, 200)
+            self.assertNotIn("/d", self.stub.dirs.get(self.rid, set()))
+            self.assertNotIn("/d/sub", self.stub.dirs.get(self.rid, set()))
+            self.assertNotIn((self.rid, "/d/a.txt"), self.stub.birth)
+        finally:
+            self.stub.explicit_dirs = False
+
+    def test_reset_forgets_the_writes_it_counted(self):
+        self.client.upload_file(self.rid, "/d", "a.txt", b"x")
+        self.assertGreater(self.stub.write_calls, 0)
+        self.stub.reset()
+        self.assertEqual(self.stub.write_calls, 0)
+
+    def test_the_second_of_two_renames_of_one_source_keeps_the_listed_time(self):
+        """F15: a rename keeps the file's listed time; the twin of ``rename_both_win`` did not (it was stamped when it was moved)."""
+        self.stub.clock = 1000
+        self.client.upload_file(self.rid, "/d", "o", b"object")
+        self.stub.faults["rename_both_win"] = 1
+        self.assertEqual(self.rename("/d/o", "o.gc-1").status_code, 301)
+        self.stub.clock = 5000
+        self.rename("/d/o", "o.gc-2")
+        times = {e["name"]: e["mtime"] for e in self.client.list_dir_checked(self.rid, "/d", fresh=True) or []}
+        self.assertEqual(times["o.gc-1"], times["o.gc-2"])
+        self.assertEqual(times["o.gc-2"], 1000)
 
 
 class UploadAndListingTests(Base):

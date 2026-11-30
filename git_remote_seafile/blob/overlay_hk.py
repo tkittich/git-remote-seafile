@@ -25,10 +25,12 @@ from typing import Any, Callable
 from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
-from .overlay_put import OverlayWriter
+from . import runs as runs_mod
+from .overlay_put import ROOT_TRIES, OverlayWriter
 from ..client import SeafileAPIError
 from .store import Store, StoreError
 
+FREEING = frozenset[str]()           # the modes in which a run frees bytes (slice 3 adds one): until then a report-only run prints no date for when space comes back (round 21, GLM F4)
 GRACE = 7 * 86400                    # the tombstone grace (D15); the history guard needs ``wait + GRACE``
 DAY = 86400
 DEFAULT_WAIT = 7 * DAY                 # the store setting ``wait`` when none was written (draft section 3)
@@ -45,6 +47,7 @@ class Report:
     disagreement: "list[str]" = field(default_factory=list)  # objects one route calls a candidate and the other does not
     dates: "list[dict[str, Any]]" = field(default_factory=list)   # one per live delete record: path or layer, the undo date, the date the bytes may go
     dead_puts: "list[str]" = field(default_factory=list)    # objects of puts that never finished (expired pending files) among the candidates
+    blocked: bool = False                    # the history guard refused to free: no space date is printed
     notes: "list[str]" = field(default_factory=list)
     wrote: "list[str]" = field(default_factory=list)        # every file this run wrote (the gate: only gc/runs/)
 
@@ -115,6 +118,7 @@ class Housekeeper:
             ok, why = history_allows(self.client.get_history_limit(self.repo), max(waits))
             if not ok:
                 report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
+                report.blocked = True
         except (StoreError, SeafileAPIError) as exc:
             report.refused = str(exc)
             return None
@@ -129,7 +133,11 @@ class Housekeeper:
         run = os.urandom(8).hex()
         report.run = run
         body = json.dumps({"due": [], "mode": report.mode, "run": run}, sort_keys=True).encode("utf-8")
-        run_file = self.writer.write_named("gc/runs", f"{run}.json", body)
+        try:
+            run_file = self.writer.write_named("gc/runs", f"{run}.json", body)
+        except (StoreError, SeafileAPIError) as exc:                    # nothing is on the server (or only a file nobody can read as a run): a refusal, never a traceback (round 21, GLM F3)
+            report.refused = f"could not start a run: {exc}"
+            return report
         report.wrote.append(run_file.path)
         now = run_file.listed
         report.now = now
@@ -137,11 +145,54 @@ class Housekeeper:
             self._decide(st, report, run_file, now)                     # an exception leaves **no** done file: the run died and its tombstones are adopted (round 18, DS-r18-2)
         except (StoreError, SeafileAPIError) as exc:                    # a failed or unproved request before any tombstone is a refusal with its reason, and the run is closed (round 19, D71;
             report.refused = str(exc)                                   # slice 2 narrows this to *before the first tombstone is attempted*: after it, an exception is a dead run)
-        done = self.writer.write_named("gc/runs", f"{run}.done", b"done\n")   # only on a normal exit: decided, or refused past the run file
+        try:
+            done = self.writer.write_named("gc/runs", f"{run}.done", b"done\n")   # only on a normal exit: decided, or refused past the run file
+        except (StoreError, SeafileAPIError) as exc:
+            report.notes.append(f"the run could not write its done file ({exc}): the next run may call it dead, and it made nothing to adopt")
+            return report
         report.wrote.append(done.path)
+        self._prune(report, run)
         return report
 
+    def _prune(self, report: Report, run: str) -> None:
+        """Remove the files of every earlier **report-only** run a grace old (round 21, GLM F2: ``gc/runs/`` takes two files per run and nothing removed them; a flat folder past
+        5,000 entries stops listing whole).  Only a run whose run file says it made no tombstone (``mode`` present and ``due`` empty: a 0.11 run file has no ``mode``) is touched, so
+        a tombstone never loses its run file; slice 2 removes the files of every run a grace past its done file **after** deleting that run's tombstones."""
+        try:
+            for name in sorted(runs_mod.deletable(self.store, run, GRACE)):
+                body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.json"))
+                try:
+                    info = json.loads(body.decode("utf-8")) if body else None
+                except ValueError:
+                    info = None
+                if not (isinstance(info, dict) and "mode" in info and info.get("due") == []):
+                    continue
+                for leaf in runs_mod.files_of(self.store, name):
+                    self.client.delete_file_checked(self.repo, self.writer._folder(f"gc/runs/{leaf}"))
+        except (StoreError, SeafileAPIError) as exc:
+            report.notes.append(f"old run files were not removed: {exc}")
+
     def _decide(self, st: ov.Store, report: Report, run_file: Any, now: int) -> None:
+        """Everything decided from the server, through **one root that shows the run file** (the run file is the housekeeper's witness, as the pending file is a put's).  When another
+        actor changed a folder under that root, the root is taken again (it must again show the run file), up to ``ROOT_TRIES`` times, then the run refuses: D55 said the housekeeper
+        does this, and it did not (round 21, DeepSeek: 3 of 7 refusals beside one writer were chain mismatches)."""
+        last: "freshness.NotFresh | None" = None
+        for _ in range(ROOT_TRIES):
+            try:
+                out = self._attempt(st, report, run_file, now)
+            except freshness.NotFresh as exc:
+                last = exc
+                continue
+            report.refused = out.get("refused", "")
+            if "due" in out:
+                report.due, report.bytes_due, report.dead_puts, report.dates = out["due"], out["bytes_due"], out["dead_puts"], out["dates"]
+                report.disagreement = out["disagreement"]
+                report.notes.extend(out["notes"])
+            return
+        assert last is not None
+        raise last
+
+    def _attempt(self, st: ov.Store, report: Report, run_file: Any, now: int) -> "dict[str, Any]":
         root = self.writer.fresh_root()                 # the one root listing: the run file is proved in it and every later read descends from it (D33)
         gc = freshness._child(self.store, root, "gc", "the gc folder")
         runs = freshness._child(self.store, gc, "runs", "gc/runs")
@@ -149,73 +200,89 @@ class Housekeeper:
             raise freshness.NotFresh("the run file written a moment ago is not in the proved gc/runs listing: nothing is decided from it")
         stale = self.writer.stale_reads(st, root, folders=fmt.READ_ORDER, all_shards=True)
         if stale:
-            report.refused = f"another machine stored something while this run was reading ({len(stale)} new file(s), e.g. {stale[0]}), so this run did nothing and runs again by itself"
-            return
+            return {"refused": f"another machine stored something while this run was reading ({len(stale)} new file(s), e.g. {stale[0]}), so this run did nothing and runs again by itself"}
         verdict, why = st.verdict(now, local_now=int(self.local_now()))
         if verdict == "refuse":
-            report.refused = why
-            return
+            return {"refused": why}
         keep, cand = st.keep_set(now)
         _, cand_slow = st.keep_set_slow(now)
+        notes: list[str] = []
+        disagreement: list[str] = []
         if cand != cand_slow:                           # report-only prints the disagreement and goes on (nothing is freed); a run that frees refuses (round 18, DS-r18-12)
-            report.disagreement = sorted(cand ^ cand_slow)
-            report.notes.append(f"this run found a disagreement in its own bookkeeping ({len(report.disagreement)} object(s), e.g. {report.disagreement[0][:12]}) and frees nothing; nothing was lost, please report this line")
-        report.due = sorted(cand)
-        report.bytes_due = self._bytes(report.due, root)
-        expired = {h for pf in st.pending if pf.obj["for"] == "put" and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
-        report.dead_puts = sorted(set(report.due) & expired)
-        report.dates = self._dates(st, lambda hashes: self.writer.proved_presence(hashes, root), now)
+            disagreement = sorted(cand ^ cand_slow)
+            notes.append(f"this run found a disagreement in its own bookkeeping ({len(disagreement)} object(s), e.g. {disagreement[0][:12]}) and frees nothing; nothing was lost, please report this line")
+        folders: "dict[str, dict[str, int]]" = {}       # the fan-out folders this root listed: one proof per root, whoever asks (round 21, GLM F6)
 
-    def _bytes(self, hashes: "list[str]", root: "freshness.Listing") -> int:
-        """The listed sizes of these objects from proved fan-out listings (an object not listed counts 0: it is already gone)."""
-        sizes = self.writer.proved_presence(hashes, root)
-        return sum(sizes.get(h, 0) for h in hashes)
+        def sizes_of(hashes: "list[str]") -> "dict[str, int]":
+            return self.writer.proved_presence(hashes, root, folders)
+
+        sizes = sizes_of(sorted(cand))
+        due = [h for h in sorted(cand) if h in sizes]   # an object the store does not list is not due: there is nothing to rename or to count (GLM F7)
+        expired = {h for pf in st.pending if pf.obj["for"] == "put" and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
+        dates = self._dates(st, sizes_of, now, space=report.mode in FREEING and not report.blocked)
+        return {"due": due, "bytes_due": sum(sizes[h] for h in due), "dead_puts": sorted(set(due) & expired), "dates": dates, "disagreement": disagreement, "notes": notes}
 
     @staticmethod
-    def _dates(st: ov.Store, sizes_of: "Callable[[list[str]], dict[str, int]]", now: int = 0) -> "list[dict[str, Any]]":
-        """One row per path (or layer) that a live delete record hides something under (round 19, D69).  The row is built from **the entries its records hide**, not from the
-        records: the undo date is the earliest ``free-after`` among the records that hide at least one entry (a record that hides nothing does not hide the path), the first and
-        the last date bytes may go come from the entries (an entry that landed after its record has its own window, ``max(record, layer) + wait + drift``), and ``objects`` and
-        ``bytes`` count what would actually be freed: an object some **visible** entry or an unexpired pending file still names is not counted (the same bytes under a second
-        name stay).  A layer a ``delete --at`` removed is governed by that delete alone (``keep_set`` gives it precedence), and a record cancelled for everything it hides
-        prints nothing."""
+    def _dates(st: ov.Store, sizes_of: "Callable[[list[str]], dict[str, int]]", now: int = 0, *, space: bool = True) -> "list[dict[str, Any]]":
+        """One row per path (or layer) that a live delete record hides something under (round 19, D69; round 21, D100).
+
+        The undo date is the earliest ``free-after`` among the records that hide at least one entry of the row (a record that hides nothing does not hide the path).  **The
+        dates bytes may go are the objects' own: ``Store.fates``, the one table the keep set reads** (round 21, GLM: a row built from its own records printed "space back in
+        14 days" for an object a later delete of a second name kept four days longer).  An object is counted once, in the row of the entry that frees it last (ties: the
+        smaller key); one that a visible entry or an unexpired pending file still names has no date and is counted nowhere; and only an object **listed in the store** counts
+        (``objects`` and ``bytes``), so a row never promises bytes that are already gone.  A layer a ``delete --at`` removed is governed by that delete alone, and a record cancelled
+        for everything it hides prints nothing.  ``space=False`` prints no ``space_back``: the mode does not free, and the date would be a promise nothing keeps (D85)."""
         undos, index = st._undos_by_record(), st._path_deletes()
         gone = st.gone_layers()
-        layers = {x.id: x for x in st.valid_layers()}
-        visible = {h for pf in st.pending if now <= pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
-        rows: dict[str, dict[str, Any]] = {}                          # key -> {"records": {id: free_after}, "hidden": [(date, hash)], "path", "layer", "first"}
+        fates = st.fates()
+        rows: dict[str, dict[str, Any]] = {}                          # key -> {"records": {id: free_after}, "path", "layer"}
+        owner: dict[str, tuple[float, str]] = {}                      # object -> (the date its latest-freeing entry frees it, that entry's row key); the latest wins, the smaller key breaks a tie
+        under: dict[str, set[str]] = {}                               # row key -> every object an entry hidden under it names (the dates of a row come from these, the counts from its own)
 
         def row(key: str, path: "str | None", layer: "str | None") -> "dict[str, Any]":
-            return rows.setdefault(key, {"records": {}, "hidden": [], "path": path, "layer": layer})
+            return rows.setdefault(key, {"records": {}, "path": path, "layer": layer})
 
-        for layer in layers.values():
+        def claim(h: str, t: float, key: str) -> None:
+            old = owner.get(h)
+            if old is None or t > old[0] or (t == old[0] and key < old[1]):
+                owner[h] = (t, key)
+
+        for layer in st.valid_layers():
             if layer.id in gone:
+                key = f"layer:{layer.id}"
                 for d in gone[layer.id]:
-                    r = row(f"layer:{layer.id}", None, layer.id)
-                    r["records"][d.id] = st.free_after(d)
-                    r["hidden"].extend((max(d.mtime, layer.mtime) + d.obj["wait"] + ov.DRIFT, h) for h in ov.files_of(layer).values())
+                    row(key, None, layer.id)["records"][d.id] = st.free_after(d)
+                t = min(max(d.mtime, layer.mtime) + d.obj["wait"] + ov.DRIFT for d in gone[layer.id])
+                for h in ov.files_of(layer).values():
+                    claim(h, t, key)
+                    under.setdefault(key, set()).add(h)
                 continue
             for p, h in ov.files_of(layer).items():
                 hiding = st.hiding(layer, p, _undos=undos, _index=index)
                 if not hiding:
-                    visible.add(h)
+                    continue
+                dated = sorted((max(d.mtime, layer.mtime) + d.obj["wait"] + ov.DRIFT, d.obj["path"], d.id) for d in hiding)
                 for d in hiding:
-                    r = row(d.obj["path"], d.obj["path"], None)
-                    r["records"][d.id] = st.free_after(d)
-                    r["hidden"].append((max(d.mtime, layer.mtime) + d.obj["wait"] + ov.DRIFT, h))
+                    row(d.obj["path"], d.obj["path"], None)["records"][d.id] = st.free_after(d)
+                    under.setdefault(d.obj["path"], set()).add(h)
+                claim(h, dated[0][0], dated[0][1])                    # the earliest hiding record frees the entry, and its row owns the object if this entry frees it last
+        mine: dict[str, list[str]] = {k: [] for k in rows}
+        for h, (_t, key) in owner.items():
+            if fates.get(h, float("inf")) != float("inf"):
+                mine[key].append(h)
+        sizes = sizes_of(sorted(h for hs in mine.values() for h in hs))     # one proved presence check for the whole report (round 19, DS19-9)
         out = []
-        shown = [k for k in sorted(rows) if rows[k]["hidden"]]       # a record that hides nothing is not a row (a folder delete fully cancelled by a list-form undo)
-        sizes = sizes_of(sorted({h for k in shown for _, h in rows[k]["hidden"]} - visible))       # one proved presence check for the whole report (round 19, DS19-9)
-        for key in shown:
+        for key in sorted(rows):
             r = rows[key]
             undo_until = min(r["records"].values())
-            freed = sorted({h for _, h in r["hidden"]} - visible)
-            dates = [t for t, h in r["hidden"] if h not in visible]
+            dates = [int(fates[h]) for h in under.get(key, ()) if fates.get(h, float("inf")) != float("inf")]
+            first, last = min(dates, default=undo_until + ov.DRIFT), max(dates, default=undo_until + ov.DRIFT)
+            listed = [h for h in mine[key] if h in sizes]
             out.append({"record": min(r["records"], key=lambda i: (r["records"][i], i)), "path": r["path"], "layer": r["layer"], "undo_until": undo_until,
-                        "bytes_may_go": min(dates, default=undo_until + ov.DRIFT), "last_bytes_may_go": max(dates, default=undo_until + ov.DRIFT),
-                        "space_back": min(dates, default=undo_until + ov.DRIFT) + GRACE,            # a rename frees no quota (F10): the bytes go a grace after they are quarantined (round 20, D92)
-                        "last_space_back": max(dates, default=undo_until + ov.DRIFT) + GRACE,
-                        "objects": len(freed), "bytes": sum(sizes.get(h, 0) for h in freed)})
+                        "bytes_may_go": first, "last_bytes_may_go": last,
+                        "space_back": first + GRACE if space else None,           # a rename frees no quota (F10): the bytes go a grace after they are quarantined (round 20, D92)
+                        "last_space_back": last + GRACE if space else None,
+                        "objects": len(listed), "bytes": sum(sizes[h] for h in listed)})
         return out
 
     def raise_if_refused(self, report: Report) -> None:

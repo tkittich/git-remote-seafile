@@ -84,7 +84,7 @@ class RunFileTests(StoreCase):
         self.make_run("died", T0)                                  # no done file
         self.make_run("now", T0 + 30 * DAY)
         self.assertEqual(runs.deletable(self.store, "now", DAY), set())
-        self.assertEqual(runs.adoptable(self.store, "now"), {"died"})
+        self.assertEqual(runs.adoptable(self.store, "now", 0), {"died"})
 
     def test_a_run_is_never_in_its_own_set_and_needs_its_own_file(self):
         self.make_run("me", T0, T0 + 5)

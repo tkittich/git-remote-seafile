@@ -107,6 +107,24 @@ def deletable(store: "Store", this_run: str, grace_seconds: int) -> "set[str]":
             if name != this_run and run.finished is not None and me.started - run.finished >= grace_seconds}
 
 
-def adoptable(store: "Store", this_run: str) -> "set[str]":
-    """The earlier runs with a run file and **no** done file: they died or are still going, so their tombstones are adopted."""
-    return {name for name, run in runs(store).items() if name != this_run and run.started is not None and run.finished is None}
+def adoptable(store: "Store", this_run: str, min_age: int) -> "set[str]":
+    """The earlier runs with a run file and **no** done file whose run file was listed at least *min_age* before this run's: they died, so their tombstones are adopted.
+
+    A run inside its time budget has no done file either, so a run is adoptable only once it is **provably dead**: the budget plus the drift after its own run file (both listed
+    times of write-once files; round 21, GLM: two machines' housekeeping otherwise turned each other's live runs into dead ones).  Without this run's own listed file nothing is adopted."""
+    known = runs(store)
+    me = known.get(this_run)
+    if me is None or me.started is None:
+        raise StoreError(f"the run file for {this_run} is not listed: nothing is adopted without it")
+    return {name for name, run in known.items()
+            if name != this_run and run.started is not None and run.finished is None and me.started - run.started >= min_age}
+
+
+def files_of(store: "Store", run: str) -> "list[str]":
+    """The exact names ``gc/runs/`` lists for *run* (its run file, its done file, and any ` (n)` copy of either), from one fresh listing."""
+    out = []
+    for entry in store._list(_folder(store), fresh=True):
+        m = _RUN_FILE.match(str(entry.get("name", "")))
+        if m is not None and m.group("run") == run and entry.get("type") != "dir":
+            out.append(str(entry["name"]))
+    return sorted(out)

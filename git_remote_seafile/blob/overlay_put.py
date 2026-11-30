@@ -438,20 +438,28 @@ class OverlayWriter:
                     note(top, e)
         return missing
 
-    def proved_presence(self, objects: "list[str]", root: "freshness.Listing | None" = None) -> "dict[str, int]":
+    def proved_presence(self, objects: "list[str]", root: "freshness.Listing | None" = None, folders: "dict[str, dict[str, int]] | None" = None) -> "dict[str, int]":
         """The listed size of every object of these hashes that is in the store, from ``blobs/`` and each fan-out folder **proved fresh through the root that showed the
         pending file** (never the 30-second cache of ``Store.put``).  A folder that is not there holds nothing."""
+        if not objects:
+            return {}                                                       # nothing to ask: no listing of ``blobs/`` (round 21, GLM F6)
         root = root if root is not None else self.fresh_root()
         if root.entry("blobs") is None:
             return {}
         blobs = freshness._child(self.store, root, "blobs", "the blobs folder")
         out: dict[str, int] = {}
         for xx in sorted({h[:2] for h in objects}):
-            if blobs.entry(xx) is None:
+            if folders is not None and xx in folders:                       # a folder this root already listed (one proof per root, not one per caller)
+                out.update(folders[xx])
                 continue
-            for e in freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries:
-                if e.get("type") != "dir" and isinstance(e.get("size"), int) and isinstance(e.get("name"), str):
-                    out[e["name"]] = e["size"]
+            sizes: dict[str, int] = {}
+            if blobs.entry(xx) is not None:
+                for e in freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries:
+                    if e.get("type") != "dir" and isinstance(e.get("size"), int) and isinstance(e.get("name"), str):
+                        sizes[e["name"]] = e["size"]
+            if folders is not None:
+                folders[xx] = sizes
+            out.update(sizes)
         return out
 
     def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", tick: "Callable[[], bool] | None" = None, root: "freshness.Listing | None" = None) -> None:
