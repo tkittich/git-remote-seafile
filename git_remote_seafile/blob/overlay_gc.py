@@ -70,6 +70,8 @@ class Outcome:
     removed_runs: "list[str]" = field(default_factory=list)     # slice 3b: finished runs whose two files were removed (a full inventory showed no ``*.gc-<run>`` left)
     pending_deleted: "list[str]" = field(default_factory=list)  # slice 3b: pending files past ``expires + drift + grace``, deleted by name
     closed: "list[str]" = field(default_factory=list)           # dead runs whose tombstones this run adopted to the last one (named in the done body)
+    orphans: "list[str]" = field(default_factory=list)          # slice 3d (B4): tombstone names whose run has no file in ``gc/runs``, adopted by this run's sweep
+    swept: bool = False                                         # the sweep ran to the last orphan: the done body says so and no run sweeps again for a grace
     adopted_from: "list[tuple[str, str]]" = field(default_factory=list)   # (sha, dead run) of every adoption rename this run sent: a rename that did not land keeps its run open (round 23, F-A)
     notes: "list[str]" = field(default_factory=list)
 
@@ -118,12 +120,16 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     # ---- (8) the adoption of a provably dead run's tombstones -----------------------------------------------------------------------------------
     dead = sorted(r for r in runs_mod.adoptable(store, run, BUDGET + ov.DRIFT) if r not in closed)
     adopted: list[tuple[str, str]] = []                                # (fan-out folder, sha)
-    if dead:
+    known = _known_runs(report)
+    sweep = _sweep_due(hk, report, now)                                 # B4: once a grace, every folder is listed for tombstones whose run left no file
+    if dead or sweep:
         left_of_dead: "dict[str, int]" = {}
+        left_orphans = 0
         for xx, names in _inventory(hk, None).items():
             for n in sorted(names):
                 m = recover.TOMBSTONE.match(n)
-                if not (m and m.group(3) in dead):
+                orphan = bool(m and sweep and m.group(3) not in known and m.group(3) != run)
+                if not (m and (m.group(3) in dead or orphan)):
                     continue
                 if len(adopted) < BATCH_OBJECTS and not over_budget():
                     report.renamed = True                               # from here on an exception ends the run dead
@@ -133,9 +139,14 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                         pass                                            # the answer is a hint: the listing below decides
                     adopted.append((xx, m.group(1)))
                     out.adopted_from.append((m.group(1), m.group(3)))
+                    if orphan:
+                        out.orphans.append(n)
+                elif orphan:
+                    left_orphans += 1
                 else:
                     left_of_dead[m.group(3)] = left_of_dead.get(m.group(3), 0) + 1
         out.closed = [r for r in dead if not left_of_dead.get(r)]       # adopted to the last tombstone (or it had none): never adopted again
+        out.swept = sweep and left_orphans == 0
         if folders is not None:
             folders = None                                              # a dead run's tombstones may be anywhere: this run lists every folder once
 
@@ -256,6 +267,32 @@ class Seen:
     tombs: "list[str]" = field(default_factory=list)
     own: bool = False
     entries: "dict[str, dict[str, Any]]" = field(default_factory=dict)
+
+
+def _known_runs(report: "Report") -> "set[str]":
+    """The runs that have a file in the proved ``gc/runs`` listing the decision was made through (a tombstone of any other run has no owner: an orphan)."""
+    out = set()
+    for e in report.runs_entries:
+        m = runs_mod._RUN_FILE.match(str(e.get("name", "")))
+        if m is not None:
+            out.add(m.group("run"))
+    return out
+
+
+def _sweep_due(hk: "Housekeeper", report: "Report", now: int) -> bool:
+    """True when no finished run listed within the last grace says it swept (``"swept": true`` in its done body): then this run lists every folder for orphans.  A store with no
+    tombstone at all still sweeps once a grace: 257 requests, in any store size (round 23, B4)."""
+    for e in report.runs_entries:
+        m = runs_mod._RUN_FILE.match(str(e.get("name", "")))
+        if m is None or m.group("kind") != "done" or m.group("run") == report.run:
+            continue
+        mtime = e.get("mtime")
+        if not isinstance(mtime, int) or now - mtime >= GRACE:
+            continue
+        info = _body(hk, e)
+        if info is not None and info.get("swept") is True:
+            return False
+    return True
 
 
 def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> None:

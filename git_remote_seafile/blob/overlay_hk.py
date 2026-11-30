@@ -56,6 +56,7 @@ class Report:
     deleted: "list[str]" = field(default_factory=list)      # slice 3a: the tombstones of finished runs a grace old that this run deleted, by name
     freed_bytes: int = 0
     removed_runs: "list[str]" = field(default_factory=list)  # slice 3b: finished runs whose files this run removed
+    orphans_adopted: "list[str]" = field(default_factory=list)   # slice 3d (B4): tombstones whose run left no file, taken over by this run's sweep
     duplicates_deleted: "list[str]" = field(default_factory=list)   # slice 3c: tombstones deleted because the object itself is listed beside them (a proved listing, the same file id)
     root: Any = None                                        # the proved root listing the decision was made through (slice 3c lists a fan-out folder through it)
     pending_deleted: "list[str]" = field(default_factory=list)   # slice 3b: expired pending files this run deleted
@@ -74,7 +75,7 @@ class Report:
     def as_json(self) -> "dict[str, Any]":
         return {"schema": 1, "mode": self.mode, "run": self.run, "refused": self.refused, "now": self.now, "candidates": len(self.due), "bytes": self.bytes_due,
                 "tombstoned": len(self.tombstoned), "rescued": len(self.rescued), "adopted": len(self.adopted), "deleted": len(self.deleted), "freed_bytes": self.freed_bytes,
-                "removed_runs": len(self.removed_runs), "pending_deleted": len(self.pending_deleted), "duplicates_deleted": len(self.duplicates_deleted),
+                "removed_runs": len(self.removed_runs), "pending_deleted": len(self.pending_deleted), "duplicates_deleted": len(self.duplicates_deleted), "orphans_adopted": len(self.orphans_adopted),
                 "disagreement": self.disagreement, "dates": self.dates, "from_puts_that_never_finished": len(self.dead_puts), "notes": self.notes}
 
 
@@ -98,6 +99,7 @@ class Housekeeper:
         self.writer = writer or OverlayWriter(store, machine, now=local_now, actor=actor)
         self.client = store.client
         self.repo = store.repo_id
+        self.swept = False                                              # the last run's sweep for orphan tombstones reached the end (its done body says so)
         self.held: "ov.Store | None" = None                             # the store the last attempt decided from when it had to take in records its root showed (D122)
 
     def _judge(self, st: ov.Store, report: Report) -> bool:
@@ -157,6 +159,7 @@ class Housekeeper:
     # ---- the run -----------------------------------------------------------------------------------------------------------------------------------
     def report(self) -> Report:
         report = Report()
+        self.swept = False
         st = self._pre(report)
         if st is None:
             return report
@@ -189,7 +192,7 @@ class Housekeeper:
         if report.renamed and report.started and self.local_now() - report.started > overlay_gc.BUDGET:
             report.refused, report.dead = "this run is past its time budget: it ends here and a later run adopts its tombstones", True
             return report
-        body = json.dumps({"tombstones": left, "adopted": sorted(closed)}, sort_keys=True).encode("utf-8")      # the tombstones this run leaves, by folder: the next run's inventory (a 0.11 done file has no body)
+        body = json.dumps({"tombstones": left, "adopted": sorted(closed), **({"swept": True} if self.swept else {})}, sort_keys=True).encode("utf-8")      # the tombstones this run leaves, by folder: the next run's inventory (a 0.11 done file has no body)
         try:
             done = self.writer.write_named("gc/runs", f"{run}.done", body)   # only on a normal exit: decided, or refused past the run file
         except (StoreError, SeafileAPIError) as exc:
@@ -216,6 +219,8 @@ class Housekeeper:
         report.deleted, report.freed_bytes = out.deleted, out.freed_bytes
         report.removed_runs, report.pending_deleted = out.removed_runs, out.pending_deleted
         report.duplicates_deleted = out.duplicates
+        report.orphans_adopted = out.orphans
+        self.swept = out.swept
         report.notes.extend(out.notes)
         return out.left, out.closed
 

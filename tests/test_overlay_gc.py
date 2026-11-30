@@ -65,7 +65,7 @@ class TheOneRun(_Slice2):
         self.due_time()
         report = self.hk.report()
         body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{report.run}.done"])
-        self.assertEqual(body, {"tombstones": {h[:2]: [h]}, "adopted": []})
+        self.assertEqual(body, {"tombstones": {h[:2]: [h]}, "adopted": [], "swept": True})
 
     def test_a_run_with_nothing_due_renames_nothing_and_says_so_in_its_body(self):
         self.writer.put([self.spec])
@@ -73,7 +73,7 @@ class TheOneRun(_Slice2):
         self.assertTrue(report.decided, report.refused)
         self.assertEqual((report.tombstoned, report.rescued), ([], []))
         body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{report.run}.done"])
-        self.assertEqual(body, {"tombstones": {}, "adopted": []})
+        self.assertEqual(body, {"tombstones": {}, "adopted": [], "swept": True})
 
     def test_report_only_mode_still_renames_nothing(self):
         h = self.put_and_delete()
@@ -148,7 +148,7 @@ class TheRescue(_Slice2):
         self.assertEqual(report.rescued, [h])
         self.assertEqual(self.names_in(h), [h], "it is back under its own name and no tombstone is left")
         body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{report.run}.done"])
-        self.assertEqual(body, {"tombstones": {h[:2]: []}, "adopted": []}, "the batch's folder stays in the body, empty: a rename that lands late is found next time")
+        self.assertEqual(body, {"tombstones": {h[:2]: []}, "adopted": [], "swept": True}, "the batch's folder stays in the body, empty: a rename that lands late is found next time")
 
     def test_a_reading_that_cannot_be_trusted_sends_every_tombstone_of_this_run_back(self):
         h = self.put_and_delete()

@@ -297,7 +297,7 @@ class TheRowsAndTheRunFiles(_Slice2):
     def test_a_tombstone_run_that_left_nothing_is_pruned_a_grace_later(self):
         self.writer.put([self.spec])
         first = self.hk.report()                                        # nothing due: a body of no tombstones
-        self.assertEqual(done_body(self, first.run), {"tombstones": {}, "adopted": []})
+        self.assertEqual(done_body(self, first.run), {"tombstones": {}, "adopted": [], "swept": True})
         self.stub.clock += gc_mod.GRACE + 100
         second = self.hk.report()
         self.assertTrue(second.decided, second.refused)
