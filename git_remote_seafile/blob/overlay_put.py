@@ -548,7 +548,7 @@ class OverlayWriter:
 
                     if not from_held:                            # a second attempt read from the root that showed the first pending file: that root holds every record landed before it
                         names = self.descend(look, root)         # was visible, and one that landed after is concurrent with the claim that file has held all along (D78)
-                        if any(self._stale_matters(n, seq) or self._too_new(n) for n in names):
+                        if any(self._stale_matters(n, seq) or self._too_new(n, self._missing.get(n)) for n in names):
                             held = list(self._files)
                             have = {f[0] for f in held}
                             for rel, entry in self._missing.items():
@@ -609,10 +609,10 @@ class OverlayWriter:
                 except (StoreError, SeafileAPIError):
                     result.notes.append("could not check whether a delete made during the put hides it: run `sfblob status`")
                 return result
-            if result.restarts and all(r == "stale" for r in result.restarts):
-                result.why = "other writers kept adding records while this put was starting, every try: run it again (nothing was stored)"
-            else:
-                result.why = "the layer was not listed in time after every try: " + ", ".join(result.restarts)
+            words = {"stale": "another writer's records appeared while it was starting", "lost": "a write did not land", "late": "the layer was listed too late",
+                     "renewal lapsed": "the lease ran out during an upload"}
+            causes = ", ".join(dict.fromkeys(words.get(r, r) for r in result.restarts))
+            result.why = f"every try had to start again ({causes}): run it again (nothing was stored)"
             keep_newest = self.uploaded
             return result
         except (StoreError, SeafileAPIError) as exc:
@@ -626,8 +626,12 @@ class OverlayWriter:
             for lw in late:                                      # a late layer counts for no reader and its listed time is fixed: it goes on **every** exit (round 18, E3)
                 self.delete_copies(lw)
             if not keep_pending:
-                for w in list(written[:-1] if keep_newest and written else written):      # the newest pending file stays when objects were uploaded and no layer names them
-                    self.delete_copies(w, written)
+                # The newest **listed** pending file stays when objects were uploaded and no layer names them; a write that never landed is a placeholder (listed 0), not a lease
+                # (round 21, Opus P4: with the last three renewals lost the placeholder was "the newest" and the real lease was deleted).
+                keep = next((w for w in reversed(written) if w.listed > 0), None) if keep_newest else None
+                for w in list(written):
+                    if w is not keep:
+                        self.delete_copies(w, written)
 
     @staticmethod
     def _stale_matters(name: str, claim: int) -> bool:
@@ -657,15 +661,19 @@ class OverlayWriter:
                     raise
         raise freshness.NotFresh("a delete record kept appearing while the put was checked against deletes")
 
-    def _too_new(self, name: str) -> bool:
+    def _too_new(self, name: str, entry: "dict[str, Any] | None" = None) -> bool:
         """A record the read missed that this version cannot read (a later format) matters whatever its ``seq``: writing beside it is writing blind (round 19, D59).  A name
         that cannot be read at all is treated the same; a file that is simply not a valid record counts for no reader and does not."""
         try:
-            data = self.client.get_file_bytes(self.repo, self._folder(name))
+            if entry is not None:
+                got = self._read(name, entry)                       # through the body memo: a name read here is not read again by the held restart (round 21, Opus)
+                data = got[2] if got is not None else None
+            else:
+                data = self.client.get_file_bytes(self.repo, self._folder(name))
         except SeafileAPIError:
             return True
         if data is None:
-            return True
+            return not name.startswith("pending/")                  # a pending file that vanished is a put that finished (D79); any other missing name is read as too new
         try:
             fmt.decode(name, data)
         except fmt.TooNew:

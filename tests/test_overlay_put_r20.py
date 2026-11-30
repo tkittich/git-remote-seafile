@@ -11,6 +11,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_put_r19 import _Base  # noqa: E402
 
+from git_remote_seafile.blob import overlay_put as op  # noqa: E402
+from git_remote_seafile.blob.store import StoreError  # noqa: E402
+
 
 
 class TheReadsOfAPut(_Base):
@@ -107,6 +110,84 @@ class ARestartedPut(_Base):
         r2 = w2.put([self.file("e.txt", b"epsilon")])
         self.assertTrue(r2.stored, r2.why)
         self.assertEqual(r2.restarts, ["stale"])
+
+
+class TheRound21Repairs(_Base):
+    """D96 (Opus probes P1 and P4, DESIGN_REVIEW_TRIAGE_R21.md)."""
+
+    def test_a_pending_file_that_finishes_between_the_listing_and_the_read_restarts_nothing(self):
+        first = self.writer(machine="m0").put([self.file("z.txt", b"zero")])
+        self.assertTrue(first.stored)
+        w, o = self.writer(), self.writer(machine="m2")
+        theirs: dict = {}
+        real_wp = w.write_pending
+
+        def wp(*a, **k):
+            out = real_wp(*a, **k)
+            if not theirs:
+                theirs["p"], _ = o.write_pending(1, [], 100)          # another put's pending file below this claim, written after this put's read
+            return out
+
+        w.write_pending = wp                                           # type: ignore[method-assign]
+        real_tn = w._too_new
+
+        def tn(name, *rest):
+            if theirs.get("p") and theirs["p"].path.rpartition("/")[2] in name and not theirs.get("gone"):
+                theirs["gone"] = True
+                o.delete_copies(theirs["p"])                          # its put finished and deleted it between the witness listing and this read
+            return real_tn(name, *rest)
+
+        w._too_new = tn                                                # type: ignore[method-assign]
+        r = w.put([self.file("a.txt", b"alpha")])
+        self.assertTrue(r.stored, r.why)
+        self.assertEqual(r.restarts, [])
+
+    def test_a_put_whose_renewals_all_fail_after_an_upload_keeps_its_real_lease(self):
+        w = self.writer(renew_after=0.5)
+        real_put = w.store.put
+
+        def put_and_age(*a, **k):
+            out = real_put(*a, **k)
+            self.stub.clock = (self.stub.clock or 0) + 60              # the first object took 60 s: the next tick renews (ttl 100)
+            return out
+
+        w.store.put = put_and_age                                      # type: ignore[method-assign]
+        real_wr = w.write_record
+        seen = {"n": 0}
+
+        def wr(kind, obj):
+            if kind == "pending":
+                seen["n"] += 1
+                if seen["n"] > 1:                                      # every renewal write is answered and never listed
+                    path, data, rid = op.fmt.encode(kind, obj)
+                    lost = op.LostWrite("lost")
+                    lost.written = op.Written(path, rid, 0, (path,), len(data))
+                    raise lost
+            return real_wr(kind, obj)
+
+        w.write_record = wr                                            # type: ignore[method-assign]
+        with self.assertRaises(StoreError):
+            w.put([self.file("a.txt", b"alpha"), self.file("b.txt", b"beta")])
+        self.assertTrue(w.uploaded)
+        self.assertEqual(len(self.pending_files()), 1, "D60: the newest pending file that landed stays; the placeholder of a lost write is not it")
+
+    def test_every_try_restarting_names_its_causes_in_plain_words(self):
+        w = self.writer()
+        other = self.writer(machine="m2")
+        n = {"i": 0}
+        real = w.write_pending
+
+        def pending(*a, **k):
+            out = real(*a, **k)
+            n["i"] += 1
+            other.put([self.file(f"o{n['i']}.txt", f"other {n['i']}".encode())])   # a layer the read missed, on every attempt: the stale check restarts each time
+            return out
+
+        w.write_pending = pending                                      # type: ignore[method-assign]
+        r = w.put([self.file("a.txt", b"alpha")], attempts=1)
+        self.assertFalse(r.stored)
+        self.assertIn("another writer's records appeared", r.why)
+        self.assertNotIn("not listed in time", r.why)
 
 
 class AVanishedFile(_Base):

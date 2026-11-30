@@ -169,8 +169,11 @@ def _validate(o, kind) -> None:
             if names != sorted(set(names)):
                 raise FormatError(f"tree[{folder!r}]: entries sorted by name (UTF-8 bytes) and distinct")
         for folder in tree:                                          # the view is always a tree: no folder under a file of the same layer
-            if folder and any(folder == f or folder.startswith(f + "/") for f in files):
-                raise FormatError(f"tree {folder!r} lies at or under a file entry of the same layer")
+            cur = folder                                             # (its ancestors, not every file: round 21, D97; 12 s for 100,000 files in 1,000 folders before)
+            while cur:
+                if cur in files:
+                    raise FormatError(f"tree {folder!r} lies at or under a file entry of the same layer")
+                cur = cur.rpartition("/")[0]
         for c in comp:
             if c not in tree:
                 raise FormatError(f"complete folder {c!r} has no tree")

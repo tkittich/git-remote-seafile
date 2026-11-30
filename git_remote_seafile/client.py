@@ -390,7 +390,13 @@ def _with_ret_json(url: str) -> str:
 
 def _is_our_landing(landed: str, filename: str) -> bool:
     """Whether *landed*, the name an upload reply gives, is the file this upload wrote: ``name`` or ``name (N)``."""
-    return bool(landed) and (landed == filename or re.fullmatch(re.escape(filename) + r" \(\d+\)", landed) is not None)
+    if not landed:
+        return False
+    if landed == filename:
+        return True
+    stem, dot, ext = filename.rpartition(".")             # the server numbers before the last dot: ``x.undo`` lands as ``x (1).undo`` (PROTOCOL F2); round 21, Gemini
+    pattern = re.escape(stem) + r" \(\d+\)" + re.escape(dot + ext) if dot else re.escape(filename) + r" \(\d+\)"
+    return re.fullmatch(pattern, landed) is not None
 
 
 #: The upload endpoint refuses a body whose last network read is only the final CRLF; a body this residue modulo this number can

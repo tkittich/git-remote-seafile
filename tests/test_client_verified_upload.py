@@ -30,6 +30,24 @@ def _reply(status: int, text: str = "", payload: object = None) -> MagicMock:
     return resp
 
 
+class OurLandingTests(unittest.TestCase):
+    """Round 21 (Gemini): the server numbers a taken name before the last dot (PROTOCOL F2); the cleanup of a wrong-size landing must recognise it, and only it."""
+
+    def test_a_dotted_name_lands_numbered_before_its_extension(self):
+        from git_remote_seafile.client import _is_our_landing
+        self.assertTrue(_is_our_landing("x (1).undo", "x.undo"))
+        self.assertTrue(_is_our_landing("a.b (12).c", "a.b.c"))
+        self.assertTrue(_is_our_landing(" (1).seafile-store", ".seafile-store"))
+        self.assertTrue(_is_our_landing("name (3)", "name"))
+        self.assertTrue(_is_our_landing("x.undo", "x.undo"))
+
+    def test_another_name_is_never_ours(self):
+        from git_remote_seafile.client import _is_our_landing
+        for landed, name in (("y (1).undo", "x.undo"), ("x.undo (1)", "x.undo"), ("", "x.undo"), ("x (1).json", "x.undo"), ("a (1).b.c", "a.b.c")):
+            with self.subTest(landed=landed):
+                self.assertFalse(_is_our_landing(landed, name))
+
+
 class RenameLandingTests(unittest.TestCase):
     def rename(self, reply: MagicMock) -> "tuple[int, str | None]":
         return _client(post=MagicMock(return_value=reply)).rename_entry_result("rid", "/d/tmp", "final")

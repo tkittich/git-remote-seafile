@@ -175,5 +175,30 @@ class Fuzz(unittest.TestCase):
             bf.MAX_COMPRESSED = old
 
 
+class Scale(unittest.TestCase):
+    def test_a_folder_at_or_under_a_file_of_the_same_layer_is_still_refused(self):
+        h = "a" * 64
+        for tree in ({"": {"mtime_ns": 1, "entries": [["a", "f", 1, 1, 0, h]]}, "a": {"mtime_ns": 1, "entries": []}},
+                     {"": {"mtime_ns": 1, "entries": [["a", "f", 1, 1, 0, h], ["b", "d"]]}, "b": {"mtime_ns": 1, "entries": [["c", "d"]]}, "b/c": {"mtime_ns": 1, "entries": []}, "a": {"mtime_ns": 1, "entries": []}}):
+            obj = {"v": 1, "kind": "layer", "seq": 1, "parents": [], "expires": 1800000000, "machine": "b", "complete": [], "links": {"skipped": [], "followed": []}, "tree": tree}
+            with self.assertRaises(bf.FormatError):
+                bf.encode("layer", obj)
+
+    def test_a_layer_of_many_folders_and_files_is_validated_in_linear_time(self):
+        """Round 21 (Gemini): the check 'no folder under a file of the same layer' compared every folder with every file (12 s for 100,000 files in 1,000 folders)."""
+        import hashlib
+        import time
+        names = sorted(f"d{d}" for d in range(300))
+        tree = {"": {"mtime_ns": 1, "entries": [[n, "d"] for n in names]}}
+        for d in range(300):
+            tree[f"d{d}"] = {"mtime_ns": 1, "entries": [[f"f{i:04d}", "f", 10 + i, 1700000000000000000 + i, 0, hashlib.sha256(f"{d}-{i}".encode()).hexdigest()]
+                                                       for i in range(100)]}
+        obj = {"v": 1, "kind": "layer", "seq": 1, "parents": [], "expires": 1800000000, "machine": "b", "complete": [], "links": {"skipped": [], "followed": []}, "tree": tree}
+        t = time.time()
+        path, data, _rid = bf.encode("layer", obj)
+        bf.decode(path, data)
+        self.assertLess(time.time() - t, 1.0, "30,000 files in 300 folders: 2.1 s with the quadratic check, 0.2 s linear")
+
+
 if __name__ == "__main__":
     unittest.main()
