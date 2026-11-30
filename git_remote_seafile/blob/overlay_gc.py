@@ -16,7 +16,8 @@ is undone by renaming back.  The steps, in the order the requests are made:
 8. adoption (no delete): a run with a run file and no done file whose run file was listed at least the budget plus a drift before this run's is **provably dead**; its tombstones are
    renamed to this run's suffix and quarantined again (the grace restarts), and take part in the re-read and the rescue like the batch.
 
-A run that cannot prove its re-read (a chain that does not match three roots in a row) **is dead**: no ``.done``, its tombstones are adopted by a later run.  That is ``DeadRun``.
+A run that cannot prove its re-read (a chain that does not match three roots in a row) **gives its tombstones back and ends normally** (round 22, D123, GLM Cut 3.5): renaming back is always
+safe (it only un-quarantines), so a busy writer makes a run that does nothing, never a dead run; whatever it could not find stays in the folders of its ``.done`` body for the next run.
 **A run is dead from its first rename on** (round 22, Opus F1): any exception after it, a network error included, ends it with no ``.done`` (``report.renamed`` is set before the first
 rename); a ``.done`` written after a tombstone without its re-read would make the run neither adoptable nor listed in any inventory.  The run's own tombstones are rescued from the **proved**
 settle state (F2); the inventory (unproved) serves the earlier runs' tombstones and the adoption.  A run that adopted **all** the tombstones of a dead run names it in its ``.done`` body
@@ -123,8 +124,25 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         if folders is not None:
             folders = None                                              # a dead run's tombstones may be anywhere: this run lists every folder once
 
-    # ---- (5) rename, settle, send again ------------------------------------------------------------------------------------------------------------
     wanted = sorted(set(batch) | {s for _, s in adopted})
+    try:
+        return _run(hk, report, st, now, out, batch, adopted, wanted, folders, started)
+    except DeadRun as exc:
+        if "past its time budget" in str(exc):
+            raise                                                       # no time to give back: a later run adopts what is left
+        _give_back(hk, report, wanted, out, str(exc))                   # three roots that do not match: rename back what this run made and end normally
+        return out
+
+
+def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outcome, batch: "list[str]", adopted: "list[tuple[str, str]]", wanted: "list[str]",
+         folders: "list[str] | None", started: float) -> Outcome:
+    run, store, client = report.run, hk.store, hk.client
+    root_path = store.root
+
+    def over_budget() -> bool:
+        return hk.local_now() - started > BUDGET
+
+    # ---- (5) rename, settle, send again ------------------------------------------------------------------------------------------------------------
     if folders is not None:
         folders = sorted(set(folders) | {h[:2] for h in wanted})
     if not wanted and folders == []:
@@ -220,6 +238,29 @@ class Seen:
     tombs: "list[str]" = field(default_factory=list)
     own: bool = False
     entries: "dict[str, dict[str, Any]]" = field(default_factory=dict)
+
+
+def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outcome, why: str) -> None:
+    """A run that cannot prove its re-read renames back every tombstone of its own suffix it can find (an inventory: not proved, and it does not need to be: a rename back only un-quarantines).
+    What it cannot find stays in the folders of its done body, and the next run's inventory lists them."""
+    store, run = hk.store, report.run
+    rec = recover.Recovery()
+    want = set(shas)
+    for xx, names in _inventory(hk, sorted({h[:2] for h in shas})).items():
+        for n in sorted(names):
+            m = recover.TOMBSTONE.match(n)
+            if m and m.group(3) == run and m.group(1) in want and m.group(1) not in names:
+                recover._rename_back(store, f"{store.root}/blobs/{xx}", n, m.group(1), names[n], rec)
+                names[m.group(1)] = names[n]
+    out.rescued = list(rec.renamed_back)
+    back = set(out.rescued)
+    out.tombstoned = [h for h in out.tombstoned if h not in back]
+    out.adopted = [h for h in out.adopted if h not in back]
+    out.notes.append(f"{why}: this run renamed its tombstones back ({len(back)} of {len(want)} found) and ended with nothing quarantined; it runs again by itself")
+    out.left = _group([h for h in shas if h not in back])
+    for h in shas:
+        out.left.setdefault(h[:2], [])
+    out.left = dict(sorted(out.left.items()))
 
 
 def _settle(hk: "Housekeeper", hashes: "list[str]", run: str) -> "tuple[freshness.Listing, dict[str, Seen]]":

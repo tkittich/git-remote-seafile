@@ -17,6 +17,7 @@ from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 from git_remote_seafile.blob import recover, runs  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError  # noqa: E402
 
 
 class _Slice2(_WithAStore):
@@ -226,7 +227,8 @@ class TheAdoption(_Slice2):
 
 
 class TheDeadRun(_Slice2):
-    def test_a_re_read_that_cannot_be_proved_ends_the_run_with_no_done_file(self):
+    def test_a_re_read_that_cannot_be_proved_gives_the_tombstones_back_and_ends_normally(self):
+        """Round 22 (D123, GLM): renaming back only un-quarantines, so a run that cannot prove its re-read renames its own tombstones back and writes its done file."""
         h = self.put_and_delete()
         self.due_time()
 
@@ -239,8 +241,27 @@ class TheDeadRun(_Slice2):
             report = self.hk.report()
         finally:
             gc._read_through = real                                     # type: ignore[assignment]
+        self.assertFalse(report.dead)
+        self.assertTrue(any(p.endswith(".done") for p in report.wrote), "the run ends normally")
+        self.assertEqual(self.names_in(h), [h], "its tombstone is back under its own name")
+        self.assertTrue(any("renamed its tombstones back" in n for n in report.notes), report.notes)
+        self.assertEqual(report.tombstoned, [])
+
+    def test_a_network_error_after_the_first_rename_is_still_a_dead_run(self):
+        h = self.put_and_delete()
+        self.due_time()
+
+        def boom(*a, **k):
+            raise SeafileAPIError("connection reset")
+
+        real = gc._read_through
+        gc._read_through = boom                                         # type: ignore[assignment]
+        try:
+            report = self.hk.report()
+        finally:
+            gc._read_through = real                                     # type: ignore[assignment]
         self.assertTrue(report.dead)
-        self.assertFalse(any(p.endswith(".done") for p in report.wrote), "a dead run leaves no done file: a later run adopts its tombstones")
+        self.assertFalse(any(p.endswith(".done") for p in report.wrote))
         self.assertEqual(len(self.tombstones_of(h)), 1)
 
 

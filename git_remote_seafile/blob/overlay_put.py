@@ -718,7 +718,7 @@ class OverlayWriter:
             if got is not None:
                 files.append(got)
         out = ov.load(files)
-        out.files, out.folder_ids = files, st.folder_ids
+        out.files, out.folder_ids, out.layers_known = files, st.folder_ids, st.layers_known      # the guard of the cache survives the hold (round 22, Gemini C5)
         return out
 
     def _read_after(self, st: ov.Store, layer: Written) -> ov.Store:

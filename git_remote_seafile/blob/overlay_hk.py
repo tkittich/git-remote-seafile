@@ -249,12 +249,20 @@ class Housekeeper:
         runs = freshness._child(self.store, gc, "runs", "gc/runs")
         if not any(c.rpartition("/")[2] in runs.names() for c in run_file.copies):
             raise freshness.NotFresh("the run file written a moment ago is not in the proved gc/runs listing: nothing is decided from it")
-        stale = self.writer.stale_reads(st, root, folders=fmt.READ_ORDER, all_shards=True)
-        if stale:
-            return {"refused": f"another machine stored something while this run was reading ({len(stale)} new file(s), e.g. {stale[0]}), so this run did nothing and runs again by itself"}
-        verdict, why = st.verdict(now, cache_valid_layers=st.layers_known, local_now=int(self.local_now()))
+        verdict, why = st.verdict(now, cache_valid_layers=st.layers_known, local_now=int(self.local_now()))      # the clock checks are for the read this run's file follows
         if verdict == "refuse":
             return {"refused": why}
+        stale = self.writer.stale_reads(st, root, folders=fmt.READ_ORDER, all_shards=True)
+        if stale:
+            # Round 22 (D122, GLM F4; D72): beside a writer every refusal was a stale read (45 of 45) and 37 to 40 % of runs decided.  The put decides from the read plus the records the
+            # proved root showed (D78); so does the housekeeper: a record that lands after the root is concurrent with this run and the re-read of slice 2 rescues what it forbids.
+            st = self.writer._with_missing(st)
+            again = self.writer.stale_reads(st, root, folders=fmt.READ_ORDER, all_shards=True)
+            if again:                                                   # a second stale read through the same root: the run refuses, as it did
+                return {"refused": f"another machine stored something while this run was reading ({len(again)} new file(s), e.g. {again[0]}), so this run did nothing and runs again by itself"}
+            verdict, why = st.verdict(None, cache_valid_layers=st.layers_known)      # structure only: a record newer than the run file is not a clock that stepped back
+            if verdict == "refuse":
+                return {"refused": why}
         keep, cand = st.keep_set(now)
         _, cand_slow = st.keep_set_slow(now)
         notes: list[str] = []

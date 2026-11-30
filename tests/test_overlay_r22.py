@@ -194,9 +194,8 @@ class F4b_TheHousekeeperDecidesFromTheSameHole(_Slice2):
         w._listing = listing                                   # type: ignore[method-assign]
         report = self.hk.report()
         self.assertNotIn(h, report.due, "FINDING F4b: an object a valid layer names was decided due (the read missed layer 2 and the proved root did not catch it)")
-        self.assertFalse(report.decided)
-        self.assertIn("another machine stored something", report.refused)
-        self.assertEqual(report.tombstoned, [], "nothing was renamed on a read that missed a layer")
+        self.assertTrue(report.decided, report.refused)                 # round 22, D122: it decides from the read plus what the proved root showed, it does not refuse
+        self.assertEqual(report.tombstoned, [], "nothing was renamed")
         self.assertEqual(self.names_in(h), [h])
 
 
@@ -224,6 +223,52 @@ class TheReReadIsNotAClockCheck(_Slice2):
         self.assertEqual(report.rescued, [h], "only the object a reading names goes back")
         self.assertFalse(any("re-read refused" in n for n in report.notes), report.notes)
         self.assertEqual(len(self.tombstones_of(k)), 1, "the other tombstone stays")
+
+
+class TheHeldRead(_Slice2):
+    """D122 (round 22, GLM F4): a record that lands between the housekeeper's read and its root no longer refuses the run (45 of 45 refusals beside a writer were stale reads)."""
+
+    def test_a_put_that_lands_after_the_read_is_decided_from_the_held_read(self):
+        h = self.put_and_delete()
+        self.due_time()
+        other = op.OverlayWriter(self.store, "m2", ttl=100, now=self.now)
+        real = self.hk.writer.write_named
+        landed: dict = {}
+
+        def write_then_a_put_lands(folder, name, data):
+            out = real(folder, name, data)
+            if name.endswith(".json") and not landed:                   # the run file is written; a put lands before the root that proves the read
+                landed["r"] = other.put([self.file_spec("z.txt", b"zeta")])
+            return out
+
+        self.hk.writer.write_named = write_then_a_put_lands            # type: ignore[method-assign]
+        report = self.hk.report()
+        self.assertTrue(landed["r"].stored)
+        self.assertTrue(report.decided, report.refused)
+        self.assertEqual(report.tombstoned, [h], "the due object is still quarantined: the put did not name it")
+
+    def test_an_object_the_landing_put_names_is_not_decided_due(self):
+        h = self.put_and_delete()
+        self.due_time()
+        other = op.OverlayWriter(self.store, "m2", ttl=100, now=self.now)
+        real = self.hk.writer.write_named
+
+        def write_then_a_put_of_the_same_bytes(folder, name, data):
+            out = real(folder, name, data)
+            if name.endswith(".json"):
+                other.put([self.file_spec("again.txt", b"alpha")])        # the same bytes as the deleted file: layer 2 names the object
+            return out
+
+        self.hk.writer.write_named = write_then_a_put_of_the_same_bytes  # type: ignore[method-assign]
+        report = self.hk.report()
+        self.assertTrue(report.decided, report.refused)
+        self.assertNotIn(h, report.due, "the held read includes the landed layer, which names the object")
+        self.assertEqual(self.names_in(h), [h])
+
+    def file_spec(self, name: str, data: bytes) -> "op.FileSpec":
+        p = self.work / name
+        p.write_bytes(data)
+        return op.FileSpec(f"docs/{name}", p, 1)
 
 
 class TheRowsAndTheRunFiles(_Slice2):
