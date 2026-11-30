@@ -278,6 +278,10 @@ class Store:
         """The same answer as ``keep_set`` by a **deliberately dumb second route** (round 15's gate, round 17 DeepSeek: shipped code, not a test): no trie, no index, no cache,
         every rule written out per entry.  Housekeeping frees only what **both routes** call a candidate and refuses, naming the object, when they disagree."""
         live = [u for u in self.undos if u.mtime <= u.obj["expires"]]
+        by_path: dict[str, list[Rec]] = {}                              # the path deletes by their exact path: a plain dict, no trie; an entry looks at its own prefixes (round 20, D90: the scan
+        for d in self.deletes:                                          # of every delete per entry was O(entries x deletes), 36 s at 100k x 1k)
+            if d.obj["path"] is not None:
+                by_path.setdefault(d.obj["path"], []).append(d)
         keep: set[str] = set()
         cand: set[str] = set()
         for layer in self.layers:
@@ -296,11 +300,9 @@ class Store:
                         (cand if any(now >= max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in whole) else keep).add(e[5])
                         continue
                     hiding = []
-                    for d in self.deletes:
-                        p = d.obj["path"]
-                        if p is None or (layer.obj["seq"], layer.id) >= (d.obj["seq"], d.id):
-                            continue
-                        if not (path == p or path.startswith(p + "/")):
+                    parts = path.split("/")
+                    for d in (x for k in range(1, len(parts) + 1) for x in by_path.get("/".join(parts[:k]), ())):
+                        if (layer.obj["seq"], layer.id) >= (d.obj["seq"], d.id):
                             continue
                         if any(u.obj["cancels"] == d.id and (u.obj["paths"] == "all" or any(path == r or path.startswith(r + "/") for r in u.obj["paths"])) for u in live):
                             continue

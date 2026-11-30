@@ -11,7 +11,6 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_put_r19 import _Base  # noqa: E402
 
-from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 
 
 class TheReadsOfAPut(_Base):

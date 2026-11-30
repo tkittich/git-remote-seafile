@@ -21,6 +21,15 @@ class TheDates(_WithAStore):
         p.write_bytes(data)
         return op.FileSpec(f"docs/{name}", p, 1)
 
+    def test_the_space_comes_back_a_grace_after_the_bytes_may_go(self):
+        """Round 20 (Gemini, GLM): ``bytes_may_go`` is when the object may be *tombstoned*; a rename frees no quota (F10), the delete comes a grace later."""
+        from git_remote_seafile.blob import overlay_hk as hk
+        self.writer.put([self.spec])
+        self.delete("docs/a.txt")
+        row = self.hk.report().dates[0]
+        self.assertEqual(row["space_back"], row["bytes_may_go"] + hk.GRACE)
+        self.assertGreaterEqual(row["space_back"], row["undo_until"] + ov.DRIFT + hk.GRACE)
+
     def test_a_record_that_hides_nothing_does_not_give_the_path_its_undo_date(self):
         """DeepSeek DS19-1: the first delete came *before* the put that now owns the path, so it hides nothing; the second one does."""
         self.delete("docs/a.txt", wait=100, nonce="a" * 16)

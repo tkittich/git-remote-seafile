@@ -213,6 +213,8 @@ class Housekeeper:
             dates = [t for t, h in r["hidden"] if h not in visible]
             out.append({"record": min(r["records"], key=lambda i: (r["records"][i], i)), "path": r["path"], "layer": r["layer"], "undo_until": undo_until,
                         "bytes_may_go": min(dates, default=undo_until + ov.DRIFT), "last_bytes_may_go": max(dates, default=undo_until + ov.DRIFT),
+                        "space_back": min(dates, default=undo_until + ov.DRIFT) + GRACE,            # a rename frees no quota (F10): the bytes go a grace after they are quarantined (round 20, D92)
+                        "last_space_back": max(dates, default=undo_until + ov.DRIFT) + GRACE,
                         "objects": len(freed), "bytes": sum(sizes.get(h, 0) for h in freed)})
         return out
 
