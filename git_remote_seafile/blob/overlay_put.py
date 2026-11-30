@@ -54,9 +54,9 @@ def setting_refusal(name: str, value: object) -> str:
     """Why ``config NAME VALUE`` must refuse, or ``""``.  The format keeps ``ttl`` up to 30 days (frozen); a **setting** above the grace would break the undo's re-list (round 18,
     Gemini M1; D43)."""
     if name == "pending-expiry" and isinstance(value, int) and not isinstance(value, bool) and value > GRACE:
-        return f"pending-expiry {value} s is longer than the grace ({GRACE} s): a put or an undo that long could outlive the window the keep set protects it for"
+        return "pending-expiry can be at most 7 days: a put that runs longer could be collected while it is still running (try: sfblob config pending-expiry 6h)"
     if name == "wait" and isinstance(value, int) and not isinstance(value, bool) and value < ov.DRIFT:
-        return f"wait {value} s is shorter than the drift allowance ({ov.DRIFT} s): an entry would be freeable before a pending file that protects it can be judged expired (round 19, D64)"
+        return "wait must be at least 1 hour: with a shorter wait a file could be freed while the put that stored it is still running (try: sfblob config wait 7d)"
     return ""
 
 

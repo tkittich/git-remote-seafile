@@ -149,7 +149,7 @@ class Housekeeper:
             raise freshness.NotFresh("the run file written a moment ago is not in the proved gc/runs listing: nothing is decided from it")
         stale = self.writer.stale_reads(st, root, folders=fmt.READ_ORDER, all_shards=True)
         if stale:
-            report.refused = f"the read of the store was stale (it did not see {len(stale)} file(s), e.g. {stale[0]}): nothing is decided from it"
+            report.refused = f"another machine stored something while this run was reading ({len(stale)} new file(s), e.g. {stale[0]}), so this run did nothing and runs again by itself"
             return
         verdict, why = st.verdict(now, local_now=int(self.local_now()))
         if verdict == "refuse":
@@ -159,7 +159,7 @@ class Housekeeper:
         _, cand_slow = st.keep_set_slow(now)
         if cand != cand_slow:                           # report-only prints the disagreement and goes on (nothing is freed); a run that frees refuses (round 18, DS-r18-12)
             report.disagreement = sorted(cand ^ cand_slow)
-            report.notes.append(f"the two routes to the candidates disagree on {len(report.disagreement)} object(s), e.g. {report.disagreement[0][:12]}: a run that frees refuses")
+            report.notes.append(f"this run found a disagreement in its own bookkeeping ({len(report.disagreement)} object(s), e.g. {report.disagreement[0][:12]}) and frees nothing; nothing was lost, please report this line")
         report.due = sorted(cand)
         report.bytes_due = self._bytes(report.due, root)
         expired = {h for pf in st.pending if pf.obj["for"] == "put" and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}

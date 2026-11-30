@@ -328,7 +328,8 @@ class Store:
             return "refuse", "a record of a later format is present (" + ", ".join(sorted(self.too_new_in)) + "): upgrade before freeing"
         bad = {k: v for k, v in self.invalid.items() if v}
         if bad:
-            return "refuse", "files that are not valid records: " + ", ".join(f"{v} in {k}/" for k, v in sorted(bad.items()))
+            first = f"; e.g. {self.invalid_files[0][0]} ({self.invalid_files[0][1]} bytes)" if self.invalid_files else ""
+            return "refuse", "files that are not valid records, so nothing is freed: " + ", ".join(f"{v} in {k}/" for k, v in sorted(bad.items())) + first
         valid, late = len(self.valid_layers()), len(self.late_layers())
         if valid < cache_valid_layers:
             return "refuse", f"{valid} valid layers listed, {cache_valid_layers} known before"

@@ -57,7 +57,7 @@ def _child(store: "Store", parent: Listing, name: str, what: str) -> Listing:
         raise NotFresh(f"the server sent no oid header with the listing of {path}: it cannot be proved fresh, so nothing is decided from it")
     if listing.oid != wanted:
         raise NotFresh(f"the listing of {path} is not the folder {parent.path} named (its oid {listing.oid} is not {wanted}): "
-                       "a cache or a lagging replica answered from before a change; nothing is decided from it")
+                       "something changed this folder while it was being read, or a cache or a lagging replica answered from before a change; nothing is decided from it")
     return listing
 
 

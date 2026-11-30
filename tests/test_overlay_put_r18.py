@@ -188,10 +188,10 @@ class PendingExpiryBelowTheGrace(_Base):
     """D43: ``config pending-expiry`` refuses above the grace; the writer never uses more (the undo's re-list rests on it)."""
 
     def test_the_setting_is_refused_above_the_grace_and_allowed_at_it(self):
-        self.assertIn("grace", op.setting_refusal("pending-expiry", op.GRACE + 1))
+        self.assertIn("7 days", op.setting_refusal("pending-expiry", op.GRACE + 1))
         self.assertEqual(op.setting_refusal("pending-expiry", op.GRACE), "")
         self.assertEqual(op.setting_refusal("wait", 10 ** 9), "")
-        self.assertIn("drift", op.setting_refusal("wait", 0))                                  # round 19, D64: a wait below the drift makes the chain false
+        self.assertIn("1 hour", op.setting_refusal("wait", 0))                                  # round 19, D64: a wait below the drift makes the chain false
         self.assertEqual(op.setting_refusal("wait", 3600), "")
 
     def test_a_put_uses_the_grace_when_the_store_holds_a_longer_setting(self):
