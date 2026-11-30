@@ -66,6 +66,8 @@ class Outcome:
     left: "dict[str, list[str]]" = field(default_factory=dict)  # fan-out folder -> the shas whose tombstone this run leaves (the body of the done file); the batch's folders are always keys
     deleted: "list[str]" = field(default_factory=list)          # slice 3a: tombstone names deleted this run (a finished run's, a grace old, whose object no reading names)
     freed_bytes: int = 0
+    removed_runs: "list[str]" = field(default_factory=list)     # slice 3b: finished runs whose two files were removed (a full inventory showed no ``*.gc-<run>`` left)
+    pending_deleted: "list[str]" = field(default_factory=list)  # slice 3b: pending files past ``expires + drift + grace``, deleted by name
     closed: "list[str]" = field(default_factory=list)           # dead runs whose tombstones this run adopted to the last one (named in the done body)
     notes: "list[str]" = field(default_factory=list)
 
@@ -91,6 +93,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     # ---- slice 3a: the delete of what a finished run quarantined a grace ago -------------------------------------------------------------------------------
     if report.mode == "auto" and not report.blocked and not report.disagreement:
         _delete_old(hk, report, out, now)
+        _delete_expired_pending(hk, st, out, now)
     elif report.mode == "auto":
         out.notes.append("this run frees nothing: " + ("the library's history is too short for the wait (see the note above)" if report.blocked else "the two routes of the keep set disagree"))
 
@@ -254,8 +257,7 @@ def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> 
     (taken from the ``gc/runs`` listing the decision was proved through: D75).  Its tombstones are the names ``<sha>.gc-<run>`` (or ``<sha> (n).gc-<run>``) in the folders its done body lists.
     **The audit, locally, before any request:** a tombstone whose object the proved keep set holds (a visible entry of a valid layer, or an unexpired pending file) is left; so is one that is
     not a file.  At most 20 objects and 20 MiB a run.  Safe with an unproved inventory because **a finished run's tombstone names are never created again** (only run R makes ``*.gc-R`` names,
-    in its own steps, before its ``.done``): the set only shrinks, so a stale listing can only miss a name or meet a 404.  The run's two files stay (3b: after a full inventory shows no
-    ``*.gc-<run>``)."""
+    in its own steps, before its ``.done``): the set only shrinks, so a stale listing can only miss a name or meet a 404.  Slice 3b then removes the run's two files when a full inventory shows no ``*.gc-<run>`` left."""
     store, client = hk.store, hk.client
     try:
         deletable = runs_mod.deletable_in(report.runs_entries, report.run, GRACE)
@@ -275,25 +277,57 @@ def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> 
     if not deletable or not folders:
         return
     freed = 0
-    for xx, names in sorted(_inventory(hk, None if folders == set(_ALL) else sorted(folders)).items()):
+    inventory, complete = _inventory_whole(hk, None if folders == set(_ALL) else sorted(folders))      # whole: the blobs listing was had and every folder it shows was listed (a folder it no longer shows holds no name)
+    holding: set[str] = set()                                           # finished runs that still have a name in the inventory after this pass
+    for xx, names in sorted(inventory.items()):
         for n in sorted(names):
             m = recover.TOMBSTONE.match(n)
             entry = names[n]
-            if m is None or m.group(3) not in deletable or entry.get("type") == "dir":
+            if m is None or m.group(3) not in deletable:
                 continue
+            run = m.group(3)
             sha = m.group(1)
             size = int(entry.get("size") or 0)
-            if sha in report.keep:
-                continue                                                # the audit: a reading names it (a duplicate beside a present object, or a rescue not made yet): left
+            if entry.get("type") == "dir" or sha in report.keep:
+                holding.add(run)                                        # the audit: a reading names it (a duplicate beside a present object, or a rescue not made yet): left
+                continue
             if len(out.deleted) >= BATCH_OBJECTS or (out.deleted and freed + size > BATCH_BYTES):
-                return
+                holding.add(run)                                        # the limit stopped the pass: the name is still here
+                continue
             try:
                 client.delete_file_checked(store.repo_id, f"{store.root}/blobs/{xx}/{n}")
             except SeafileAPIError:
-                continue                                                # a 404, or a request that failed: the next run finds it (the delete is idempotent by name)
+                holding.add(run)                                        # a 404, or a request that failed: the next run finds it (the delete is idempotent by name)
+                continue
             out.deleted.append(n)
             out.freed_bytes += size
             freed += size
+    if not complete:
+        return
+    # slice 3b: a finished run with no name left in a full inventory has nothing more to delete: its two files go (the done file first, so the run file alone is never left to look dead)
+    for run in sorted(deletable - holding):
+        try:
+            for leaf in sorted(runs_mod.files_of(store, run), key=lambda x: 0 if ".done" in x else 1):
+                client.delete_file_checked(store.repo_id, f"{store.root}/gc/runs/{leaf}")
+        except (SeafileAPIError, StoreError):
+            continue
+        out.removed_runs.append(run)
+
+
+def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int) -> None:
+    """**Slice 3b (D38): delete by exact name the pending files of puts that ended long ago** (``expires + drift + grace`` past the file's listed time).  A pending file past its expiry plus
+    the drift protects nothing, and every later put reads it; the grace is the margin for a put that was still unlisted when it ended.  At most 20 a run."""
+    store = hk.store
+    for pf in sorted(st.pending, key=lambda r: r.mtime):
+        if len(out.pending_deleted) >= BATCH_OBJECTS:
+            return
+        if pf.obj.get("for") != "put" or now <= pf.mtime + int(pf.obj["ttl"]) + ov.DRIFT + GRACE:
+            continue
+        try:
+            hk.client.delete_file_checked(store.repo_id, f"{store.root}/{pf.path}")
+        except SeafileAPIError:
+            continue
+        out.pending_deleted.append(pf.path)
 
 
 _ALL = tuple(f"{i:02x}" for i in range(256))
@@ -437,21 +471,28 @@ def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str
 
 
 def _inventory(hk: "Housekeeper", folders: "list[str] | None") -> "dict[str, dict[str, dict[str, Any]]]":
+    return _inventory_whole(hk, folders)[0]
+
+
+def _inventory_whole(hk: "Housekeeper", folders: "list[str] | None") -> "tuple[dict[str, dict[str, dict[str, Any]]], bool]":
     """The names listed in these fan-out folders (``None``: every one), by a fresh listing of ``blobs/`` and then each folder.  **Not proved**: it only drives the rescue and the adoption;
     a folder whose id no longer matches is listed once more, and none of it can free a byte."""
     store = hk.store
     blobs = store._listing(f"{store.root}/blobs", fresh=True)
     if blobs is None:
-        return {}
+        return {}, False
     present = {str(e["name"]): e for e in blobs.entries if e.get("type") == "dir" and _FOLDER.match(str(e.get("name", "")))}
     out: "dict[str, dict[str, dict[str, Any]]]" = {}
+    whole = True
     for xx in (sorted(present) if folders is None else [f for f in folders if f in present]):
         listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
         if listing is not None and listing.oid != present[xx].get("id"):
             listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
         if listing is not None:
             out[xx] = {str(e.get("name")): e for e in listing.entries}
-    return out
+        else:
+            whole = False                                               # a folder the blobs listing shows but its own listing refused: not whole
+    return out, whole
 
 
 def _group(shas: "list[str]") -> "dict[str, list[str]]":

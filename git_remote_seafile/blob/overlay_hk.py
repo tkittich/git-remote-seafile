@@ -55,6 +55,8 @@ class Report:
     runs_entries: "list[dict[str, Any]]" = field(default_factory=list)   # the proved ``gc/runs`` listing the decision was made through (slice 3a deletes from it: D75)
     deleted: "list[str]" = field(default_factory=list)      # slice 3a: the tombstones of finished runs a grace old that this run deleted, by name
     freed_bytes: int = 0
+    removed_runs: "list[str]" = field(default_factory=list)  # slice 3b: finished runs whose files this run removed
+    pending_deleted: "list[str]" = field(default_factory=list)   # slice 3b: expired pending files this run deleted
     keep: "frozenset[str]" = frozenset()                    # the objects the proved keep set holds (the audit of slice 3a drops a tombstone whose object is in it)
     tombstoned: "list[str]" = field(default_factory=list)   # slice 2: objects renamed to ``<sha>.gc-<run>`` this run (before the rescue)
     rescued: "list[str]" = field(default_factory=list)      # ... and renamed back because a reading names them
@@ -70,6 +72,7 @@ class Report:
     def as_json(self) -> "dict[str, Any]":
         return {"schema": 1, "mode": self.mode, "run": self.run, "refused": self.refused, "now": self.now, "candidates": len(self.due), "bytes": self.bytes_due,
                 "tombstoned": len(self.tombstoned), "rescued": len(self.rescued), "adopted": len(self.adopted), "deleted": len(self.deleted), "freed_bytes": self.freed_bytes,
+                "removed_runs": len(self.removed_runs), "pending_deleted": len(self.pending_deleted),
                 "disagreement": self.disagreement, "dates": self.dates, "from_puts_that_never_finished": len(self.dead_puts), "notes": self.notes}
 
 
@@ -197,6 +200,7 @@ class Housekeeper:
         out = overlay_gc.quarantine(self, report, st, report.sizes, now)
         report.tombstoned, report.rescued, report.adopted = out.tombstoned, out.rescued, out.adopted
         report.deleted, report.freed_bytes = out.deleted, out.freed_bytes
+        report.removed_runs, report.pending_deleted = out.removed_runs, out.pending_deleted
         report.notes.extend(out.notes)
         return out.left, out.closed
 
