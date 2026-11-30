@@ -19,6 +19,7 @@ import re
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from .. import numbering
 from ..client import NotAFileError, SeafileAPIError
 from . import pins
 from .store import StoreError, _failure
@@ -111,7 +112,7 @@ def _rename_back(store: "Store", folder: str, name: str, sha: str, entry: "dict"
         return
     # a rename that landed as ``<sha> (N)`` left a copy beside it: ours to remove if its id is the tombstone's (never a folder)
     for other, other_entry in names.items():
-        if other.startswith(f"{sha} (") and other_entry.get("id") == entry.get("id") and other_entry.get("type") != "dir":
+        if other != name and numbering.is_numbered_copy(sha, other) and other_entry.get("id") == entry.get("id") and other_entry.get("type") != "dir":      # never the tombstone being renamed (round 23)
             try:
                 store.client.delete_file_checked(store.repo_id, f"{folder}/{other}")
             except SeafileAPIError:

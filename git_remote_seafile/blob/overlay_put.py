@@ -669,7 +669,12 @@ class OverlayWriter:
         files = list(st.files)
         have = {f[0] for f in files}
         for rel, entry in self._missing.items():
-            got = self._read(rel, entry) if rel not in have else None
+            if rel in have:
+                continue
+            if entry.get("type") == "dir":                              # a folder inside a shard is counted as an invalid file, as ``read_store`` does (round 23, Gemini 1.3.3)
+                files.append((rel, int(entry.get("mtime") or 0), b""))
+                continue
+            got = self._read(rel, entry)
             if got is not None:
                 files.append(got)
         out = ov.load(files)

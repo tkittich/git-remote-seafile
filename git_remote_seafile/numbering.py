@@ -16,7 +16,7 @@ def numbered(leaf: str, n: int = 1) -> str:
 def copy_pattern(leaf: str, *, with_original: bool = True) -> "re.Pattern[str]":
     """A pattern for *leaf* and for every number the server may have given it (``with_original`` False: the numbered ones only)."""
     stem, dot, ext = leaf.rpartition(".")
-    mark = r" \(\d+\)" if not with_original else r"(?: \(\d+\))?"
+    mark = r" \([1-9][0-9]*\)" if not with_original else r"(?: \([1-9][0-9]*\))?"      # the server counts from 1 (one rule with ``format_v1._COPY``, round 23)
     return re.compile(f"^{re.escape(stem)}{mark}{re.escape(dot + ext)}$" if dot else f"^{re.escape(leaf)}{mark}$")
 
 

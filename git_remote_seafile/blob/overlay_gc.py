@@ -296,8 +296,8 @@ def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> 
             if entry.get("type") == "dir" or sha in report.keep:
                 holding.add(run)                                        # the audit: a reading names it (a duplicate beside a present object, or a rescue not made yet): left
                 continue
-            if len(out.deleted) >= BATCH_OBJECTS or (out.deleted and freed + size > BATCH_BYTES):
-                holding.add(run)                                        # the limit stopped the pass: the name is still here
+            if len(out.deleted) >= BATCH_OBJECTS or (out.deleted and freed + size > BATCH_BYTES) or hk.local_now() - report.started > BUDGET:
+                holding.add(run)                                        # the limit or the time budget stopped the pass: the name is still here
                 continue
             try:
                 client.delete_file_checked(store.repo_id, f"{store.root}/blobs/{xx}/{n}")
@@ -309,10 +309,10 @@ def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> 
             freed += size
     if not complete:
         return
-    # slice 3b: a finished run with no name left in a full inventory has nothing more to delete: its two files go (the done file first, so the run file alone is never left to look dead)
+    # slice 3b: a finished run with no name left in a full inventory has nothing more to delete: its two files go (the run file first: a run file alone looks dead, a done file alone does not)
     for run in sorted(deletable - holding):
         try:
-            for leaf in sorted(runs_mod.files_of(store, run), key=lambda x: 0 if ".done" in x else 1):
+            for leaf in runs_mod.files_of(store, run):                  # the run file first (``files_of``)
                 client.delete_file_checked(store.repo_id, f"{store.root}/gc/runs/{leaf}")
         except (SeafileAPIError, StoreError):
             continue

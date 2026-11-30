@@ -66,7 +66,7 @@ def finish(store: "Store", run: str) -> None:
         raise StoreError(f"the done file for {run} was written but is not listed: this run is not finished")
 
 
-_RUN_FILE = re.compile(r"^(?P<run>.+?)(?: \(\d+\))?\.(?P<kind>json|done)$")
+_RUN_FILE = re.compile(r"^(?P<run>[^ /()]+?)(?: \(\d+\))?\.(?P<kind>json|done)$")
 
 
 def _mtime(store: "Store", name: str) -> "int | None":
@@ -139,10 +139,11 @@ def adoptable(store: "Store", this_run: str, min_age: int) -> "set[str]":
 
 
 def files_of(store: "Store", run: str) -> "list[str]":
-    """The exact names ``gc/runs/`` lists for *run* (its run file, its done file, and any ` (n)` copy of either), from one fresh listing."""
+    """The exact names ``gc/runs/`` lists for *run* (its run file, its done file, and any ` (n)` copy of either), from one fresh listing, **run file first**: the files are removed in this order,
+    because a run file with no done file looks dead (a later run lists every folder for it) while a done file alone is only deletable (round 23, Opus F-C, Gemini 1.3.5)."""
     out = []
     for entry in store._list(_folder(store), fresh=True):
         m = _RUN_FILE.match(str(entry.get("name", "")))
         if m is not None and m.group("run") == run and entry.get("type") != "dir":
-            out.append(str(entry["name"]))
-    return sorted(out)
+            out.append((m.group("kind") != "json", str(entry["name"])))
+    return [name for _, name in sorted(out)]

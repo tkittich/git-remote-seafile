@@ -96,6 +96,33 @@ class Housekeeper:
         self.writer = writer or OverlayWriter(store, machine, now=local_now, actor=actor)
         self.client = store.client
         self.repo = store.repo_id
+        self.held: "ov.Store | None" = None                             # the store the last attempt decided from when it had to take in records its root showed (D122)
+
+    def _judge(self, st: ov.Store, report: Report) -> bool:
+        """The mode the store's newest ``housekeeping`` setting names; True when the run must stop (and ``report.refused`` says why).  It runs on the first read and again on the
+        held one: a setting that lands between the two is honoured (round 23, Gemini 1.3.3)."""
+        setting = st.setting("housekeeping")
+        mode = str(setting.obj["value"]) if setting is not None else "report-only"
+        if mode == "off":
+            report.refused = "housekeeping is off for this store (`config housekeeping report-only` turns it on)"
+            return True
+        if mode not in ("report-only", "tombstone", "auto"):               # fail closed: an unknown value is not a mode (round 18, Gemini H3)
+            report.refused = f"the housekeeping setting is {mode!r}, which this version does not know: nothing is decided"
+            return True
+        report.mode = mode
+        return False
+
+    def _history(self, st: ov.Store, report: Report) -> None:
+        """The history guard for the live waits of *st* (and the store's own wait); on the held read again, so a longer wait that landed between the reads is checked."""
+        undos = st._undos_by_record()
+        live = [d for d in st.deletes if (not st._cancelled(undos, d, d.obj["path"]) if d.obj["path"] is not None
+                                          else not any(u.obj["paths"] == "all" for u in undos.get(d.id, ())))]
+        wait_setting = st.setting("wait")                           # the store's own wait is what the next ``delete`` will write: the library must keep history for it too (round 19, D70)
+        waits = [d.obj["wait"] for d in live] + [int(wait_setting.obj["value"]) if wait_setting is not None and isinstance(wait_setting.obj["value"], int) else DEFAULT_WAIT]
+        ok, why = history_allows(self.client.get_history_limit(self.repo), max(waits))
+        report.blocked = not ok
+        if not ok and why not in report.notes:
+            report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
 
     # ---- step 0 ----------------------------------------------------------------------------------------------------------------------------------
     def _pre(self, report: Report) -> "ov.Store | None":
@@ -113,28 +140,13 @@ class Housekeeper:
                 report.refused = "this is not an overlay store (`layers/` and `pending/` are not listed): nothing is decided (`sfblob init`, or `migrate`)"
                 return None
             st = self.writer.read_store(dirs=False)                      # the housekeeper decides to free: it lists every folder itself (bodies may come from the cache)
-            setting = st.setting("housekeeping")
-            mode = str(setting.obj["value"]) if setting is not None else "report-only"
-            if mode == "off":
-                report.refused = "housekeeping is off for this store (`config housekeeping report-only` turns it on)"
+            verdict, why = st.verdict(None, layers_seen=st.layers_seen)       # the mode comes first, as it did: a store that is off or in an unknown mode says so before anything else
+            if self._judge(st, report):
                 return None
-            if mode not in ("report-only", "tombstone", "auto"):               # fail closed: an unknown value is not a mode (round 18, Gemini H3)
-                report.refused = f"the housekeeping setting is {mode!r}, which this version does not know: nothing is decided"
-                return None
-            report.mode = mode
-            verdict, why = st.verdict(None, layers_seen=st.layers_seen)
             if verdict == "refuse":
                 report.refused = why
                 return None
-            undos = st._undos_by_record()
-            live = [d for d in st.deletes if (not st._cancelled(undos, d, d.obj["path"]) if d.obj["path"] is not None
-                                              else not any(u.obj["paths"] == "all" for u in undos.get(d.id, ())))]
-            wait_setting = st.setting("wait")                           # the store's own wait is what the next ``delete`` will write: the library must keep history for it too (round 19, D70)
-            waits = [d.obj["wait"] for d in live] + [int(wait_setting.obj["value"]) if wait_setting is not None and isinstance(wait_setting.obj["value"], int) else DEFAULT_WAIT]
-            ok, why = history_allows(self.client.get_history_limit(self.repo), max(waits))
-            if not ok:
-                report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
-                report.blocked = True
+            self._history(st, report)
         except (StoreError, SeafileAPIError) as exc:
             report.refused = str(exc)
             return None
@@ -163,7 +175,7 @@ class Housekeeper:
         try:
             self._decide(st, report, run_file, now)                     # an exception leaves **no** done file: the run died and its tombstones are adopted (round 18, DS-r18-2)
             if report.decided and report.mode in ("tombstone", "auto"):
-                left, closed = self._quarantine(st, report, now)
+                left, closed = self._quarantine(self.held or st, report, now)
         except overlay_gc.DeadRun as exc:                               # after the first tombstone an exception is a dead run: no done file, a later run adopts what it made
             report.refused, report.dead = str(exc), True
             return report
@@ -211,7 +223,7 @@ class Housekeeper:
             info = json.loads(body.decode("utf-8")) if body else None
         except ValueError:
             return False
-        return (isinstance(info, dict) and isinstance(info.get("tombstones"), dict) and not any(info["tombstones"].values()) and not info.get("adopted"))
+        return isinstance(info, dict) and isinstance(info.get("tombstones"), dict) and not any(info["tombstones"].values())      # a run that adopted a dead run holds nothing too: that run's files went with its done file (round 23, Gemini 1.3.5)
 
     def _prune(self, report: Report, run: str) -> None:
         """Remove the files of every earlier **report-only** run a grace old (round 21, GLM F2: ``gc/runs/`` takes two files per run and nothing removed them; a flat folder past
@@ -253,6 +265,7 @@ class Housekeeper:
         raise last
 
     def _attempt(self, st: ov.Store, report: Report, run_file: Any, now: int) -> "dict[str, Any]":
+        self.held = None
         root = self.writer.fresh_root()                 # the one root listing: the run file is proved in it and every later read descends from it (D33)
         gc = freshness._child(self.store, root, "gc", "the gc folder")
         runs = freshness._child(self.store, gc, "runs", "gc/runs")
@@ -272,6 +285,10 @@ class Housekeeper:
             verdict, why = st.verdict(None, layers_seen=st.layers_seen)      # structure only: a record newer than the run file is not a clock that stepped back
             if verdict == "refuse":
                 return {"refused": why}
+            if self._judge(st, report):                                 # a setting or a longer wait that landed between the two reads (round 23, Gemini 1.3.3)
+                return {"refused": report.refused}
+            self._history(st, report)
+            self.held = st                                              # the quarantine and the pending-file delete use the store this run decided from
         keep, cand = st.keep_set(now)
         _, cand_slow = st.keep_set_slow(now)
         notes: list[str] = []

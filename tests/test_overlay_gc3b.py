@@ -85,7 +85,7 @@ class TheRunFiles(_Auto):
         self.assertEqual((second.deleted, second.removed_runs), ([], []))
         self.assertEqual(len(self.run_files(first.run)), 2)
 
-    def test_the_two_files_go_the_done_file_first(self):
+    def test_the_two_files_go_the_run_file_first(self):
         h, first = self.first_run()
         self.after_a_grace()
         order = []
@@ -98,7 +98,7 @@ class TheRunFiles(_Auto):
         self.hk.client.delete_file_checked = watching                     # type: ignore[method-assign]
         self.hk.report()
         mine = [n for n in order if n.startswith(first.run)]
-        self.assertEqual(mine, [f"{first.run}.done", f"{first.run}.json"])
+        self.assertEqual(mine, [f"{first.run}.json", f"{first.run}.done"], "a run file alone looks dead; a done file alone does not")
 
 
 class TheExpiredPendingFiles(_Auto):
@@ -195,6 +195,87 @@ class TheRound23Fixes(_Auto):
             self.stub.lag.clear()
         self.assertNotIn(first.run, second.removed_runs)
         self.assertIn(first.run, runs.runs(self.store))
+
+    def test_a_run_that_only_closed_a_dead_run_holds_nothing(self):
+        """Gemini 1.3.5 (2): such a run's two files were never removed."""
+        name = "e" * 16
+        self.stub.files[self.rid][f"{self.store.root}/gc/runs/{name}.done"] = b'{"adopted": ["dddddddddddddddd"], "tombstones": {}}'
+        self.assertTrue(self.hk._left_nothing(name))
+        self.stub.files[self.rid][f"{self.store.root}/gc/runs/{name}.done"] = b'{"adopted": [], "tombstones": {"8e": ["' + b"a" * 64 + b'"]}}'
+        self.assertFalse(self.hk._left_nothing(name))
+
+    def test_a_run_file_name_with_spaces_or_brackets_is_not_a_run(self):
+        """Gemini 1.3.2: ``a (1) (2).json`` was read as the run ``a (1)``."""
+        self.assertIsNone(runs._RUN_FILE.match("a (1) (2).json"))
+        m = runs._RUN_FILE.match("0123456789abcdef (1).done")
+        self.assertEqual((m.group("run"), m.group("kind")), ("0123456789abcdef", "done"))
+
+    def test_the_delete_pass_stops_at_the_time_budget(self):
+        h, first = self.first_run()
+        self.after_a_grace()
+        real = gc.BUDGET
+        gc.BUDGET = -1                                                   # already over budget when the delete loop starts
+        try:
+            second = self.hk.report()
+        finally:
+            gc.BUDGET = real
+        self.assertEqual(second.deleted, [])
+        self.assertEqual(second.removed_runs, [])
+
+
+class TheHeldReadChecksAgain(_Auto):
+    """Round 23 (Gemini 1.3.3): what a record that lands between the housekeeper's first read and its root changes is checked again."""
+
+    def other(self):
+        return op.OverlayWriter(self.store, "m2", ttl=100, now=lambda: float(self.stub.clock or 0))
+
+    def inject_when_the_run_file_is_written(self, act) -> None:
+        real = self.hk.writer.write_named
+        done = {"n": 0}
+
+        def wrapped(folder, name, data):
+            if name.endswith(".json") and not done["n"]:
+                done["n"] = 1
+                self.stub.clock += 5
+                act()
+            return real(folder, name, data)
+
+        self.hk.writer.write_named = wrapped                              # type: ignore[method-assign]
+
+    def test_a_housekeeping_off_that_lands_after_the_first_read_stops_the_run(self):
+        h = self.put_and_delete()
+        self.due_time()
+        self.inject_when_the_run_file_is_written(lambda: self.other().write_record(
+            "setting", {"v": 1, "kind": "setting", "nonce": "9" * 16, "name": "housekeeping", "value": "off", "machine": "m2"}))
+        report = self.hk.report()
+        self.assertFalse(report.decided)
+        self.assertIn("off", report.refused)
+        self.assertEqual(self.names_in(h), [h], "nothing was renamed")
+
+    def test_a_longer_wait_that_lands_after_the_first_read_blocks_the_free(self):
+        self.stub.faults["keep_days"] = 15
+        self.put_and_delete()
+        self.due_time()
+
+        def long_wait():
+            o = self.other()
+            seq = o.read_store().next_seq()
+            o.write_record("delete", {"v": 1, "kind": "delete", "nonce": "8" * 16, "seq": seq, "wait": 30 * 86400, "machine": "m2", "path": "docs/other", "layer": None})
+
+        self.inject_when_the_run_file_is_written(long_wait)
+        report = self.hk.report()
+        self.assertTrue(report.blocked, report.notes)
+
+    def test_a_folder_inside_a_shard_is_counted_as_an_invalid_file_by_the_held_read(self):
+        self.put_and_delete()
+        st1 = self.writer.read_store()
+        self.stub.dirs.setdefault(self.rid, set()).add(f"{self.store.root}/layers/0/bogusdir")
+        self.stub.touch(self.rid, f"{self.store.root}/layers/0/bogusdir")
+        root = self.writer.fresh_root()
+        missed = self.writer.stale_reads(st1, root, all_shards=True)
+        self.assertIn("layers/0/bogusdir", missed)
+        held = self.writer._with_missing(st1)
+        self.assertEqual(held.invalid.get("layers"), 1, held.invalid)
 
 
 if __name__ == "__main__":

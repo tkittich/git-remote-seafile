@@ -34,6 +34,20 @@ class RecoverTests(StoreCase):
     def files(self) -> "set[str]":
         return {k for k in self.stub.files[self.rid] if k.startswith(FOLDER)}
 
+    def test_a_rescue_that_does_not_land_never_deletes_the_numbered_tombstone_it_was_renaming(self):
+        """Round 23 (Gemini 1.3.1): the clean-up of a ``<sha> (N)`` copy matched the tombstone itself when that was numbered, and deleted the only copy of the object."""
+        name = f"{SHA} (1).gc-a1b2c3"
+        self.stub.files[self.rid][f"{FOLDER}/{name}"] = self.stub.files[self.rid].pop(f"{FOLDER}/{SHA}")
+        self.stub.birth[(self.rid, f"{FOLDER}/{name}")] = 1000
+        self.stub.faults["rename_lost"] = SHA[:8]                    # the answer comes, the rename does not happen
+        listing = self.store._listing(FOLDER, fresh=True)
+        entry = next(e for e in listing.entries if e["name"] == name)
+        rec = recover.Recovery()
+        recover._rename_back(self.store, FOLDER, name, SHA, entry, rec)
+        self.assertEqual(rec.failed, [name])
+        self.assertEqual(self.files(), {f"{FOLDER}/{name}"}, "the bytes are still there, under the name they had")
+        self.assertEqual(self.stub.files[self.rid][f"{FOLDER}/{name}"], DATA)
+
     def test_a_pinned_tombstone_whose_object_is_absent_is_renamed_back(self):
         pins.write(self.store, "keep", [REF])
         self.tombstone()
