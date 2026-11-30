@@ -104,12 +104,21 @@ def unreadable(pend):
     return any(not ok for _, _, ok, _ in pend)
 
 
+def _norm(x):
+    """A value with every frozenset (at any depth) turned into a sorted tuple, so its ``repr`` is a function of content (round 19, Gemini: a frozenset inside a tuple kept its build order)."""
+    if isinstance(x, frozenset):
+        return ("fs", tuple(sorted((_norm(y) for y in x), key=repr)))
+    if isinstance(x, tuple):
+        return tuple(_norm(y) for y in x)
+    return x
+
+
 def _key(h):
     """A content key for a housekeeper snapshot.  ``repr`` of a frozenset depends on how it was built, not on its content, so two equal states got two canonical forms (a pair
-    and its swap): round 18, GLM G1.  A string, because sorting a set of tuples can meet ``None`` beside an int (a tombstone's ``done``)."""
+    and its swap): round 18, GLM G1; round 19: also a frozenset inside a tuple.  A string, because sorting a set of tuples can meet ``None`` beside an int (a tombstone's ``done``)."""
     if h is None:
         return "0"
-    return "1" + repr(tuple(tuple(sorted(x, key=repr)) if isinstance(x, frozenset) else x for x in h))
+    return "1" + repr(_norm(h))
 
 
 def steps(s, scn, v):
@@ -613,7 +622,7 @@ EDITS = {
     "renewal_trusted_after_the_old_expiry": ([("git_remote_seafile/blob/overlay_put.py", "lapsed = new.listed > expires", "lapsed = False")], ["tests.test_overlay_replay.TheRenewalRow"]),
     "housekeeper_with_a_clock_of_its_own": ([("git_remote_seafile/blob/overlay_hk.py", "now = run_file.listed", "now = int(self.local_now())")], ["tests.test_overlay_hk"]),
     "a_tombstone_aged_from_its_run_file": ([("git_remote_seafile/blob/runs.py", "run.finished is not None and me.started - run.finished >= grace_seconds",
-                                             "run.started is not None and me.started - run.started >= grace_seconds")], ["tests.test_blob_runs"]),
+                                             "run.finished is not None and me.started - run.started >= grace_seconds")], ["tests.test_blob_runs"]),
     "layer_counts_even_if_listed_late": ([("git_remote_seafile/blob/overlay_put.py", "if layer.listed > expires:", "if False:"),
                                           ("git_remote_seafile/blob/overlay.py", "return sorted((x for x in self.layers if x.mtime <= x.obj[\"expires\"]), key=lambda x: x.key)",
                                            "return sorted(self.layers, key=lambda x: x.key)")], ["tests.test_overlay_put", "tests.test_blob_overlay"]),

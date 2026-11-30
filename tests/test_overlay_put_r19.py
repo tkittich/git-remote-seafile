@@ -86,6 +86,28 @@ class HonestWriters(_Base):
             self.writer().put([spec])
 
 
+class TheFanOutFolderIsProvedToo(_Base):
+    def test_a_stale_shard_listing_beside_a_fresh_blobs_listing_is_not_believed(self):
+        """Round 19 (Gemini, ``stale_model`` B3): only ``blobs/<xx>`` lags and a sibling keeps the shard in ``blobs/``, so ``blobs`` is fresh and the shard's own listing is the
+        only thing that can be caught.  A mutant listing the shard without the id chain survived every test (the shipped row lagged both)."""
+        spec = self.file("x.bin", b"x" * 1000)
+        self.store.put(spec.source)
+        digest = op.sha256_file(spec.source)[0]
+        shard = digest[:2]
+        root = self.store.root
+        self.stub.files[self.rid][f"{root}/blobs/{shard}/{'f' * 64}"] = b"sibling"     # keeps ``blobs/<xx>`` listed once h is gone
+        snap = self.stub.snapshot()
+        for k in [k for k in self.stub.files[self.rid] if k.endswith("/" + digest)]:
+            self.stub.files[self.rid].pop(k)                           # housekeeping freed it
+        self.stub.lagging_replica(snap, lambda p, a: p == f"{root}/blobs/{shard}")
+        try:
+            r = self.writer().put([spec])
+        except StoreError:
+            return                                                     # refused: nothing was decided from the replica
+        self.assertTrue(r.stored, r.why)
+        self.assertTrue(any(k.endswith("/" + digest) for k in self.stub.files[self.rid]), "stored, and no copy of the object exists")
+
+
 class ProgressRenewal(_Base):
     """D56: the upload swallows what its progress callback raises; the outcome is recorded once and raised when the object is stored."""
 
@@ -157,6 +179,25 @@ class ProgressRenewal(_Base):
         with self.assertRaises(StoreError):
             w.put([self.file("a.txt", b"alpha")])
         self.assertEqual(self.pending_files(), [], "a pending file that raised LostWrite was never deleted")
+
+
+class TheNewestFileDecides(_Base):
+    def test_the_layer_records_the_newest_pending_files_expires_even_when_it_is_earlier(self):
+        """Round 19 (Gemini): a mutant that kept the older ``expires`` survived 41 tests.  A renewal stamped earlier than the first file (a server clock that stepped back) has the
+        earlier ``expires``; the layer must record *that* one: the housekeeper judges the put by the file the put still holds."""
+        w = self.writer()
+        real = self.store.put
+
+        def wrapped(path, progress=None, pin=None, presence=None):
+            self.stub.clock = 1060                                       # a renewal is due ...
+            self.stub.faults["stamp_skew"] = ("/pending/", -61)          # ... and the server stamps it before the first file: listed 999, expires 1099 (the first: 1100)
+            progress(1, 2)
+            return real(path, progress=progress, pin=pin, presence=presence)
+
+        self.store.put = wrapped                                         # type: ignore[method-assign]
+        r = w.put([self.file("a.txt", b"alpha")])
+        self.assertTrue(r.stored, r.why)
+        self.assertEqual([x.obj["expires"] for x in w.read_store().layers], [1099])
 
 
 class AfterRead(_Base):

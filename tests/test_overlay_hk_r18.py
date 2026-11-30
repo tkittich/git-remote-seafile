@@ -23,7 +23,7 @@ class TheReadOrder(_WithAStore):
         self.writer.read_store()
         listed = [p.split("p=")[1].split("&")[0].rsplit("/", 1)[-1] for m, p in self.stub.log if m == "GET" and "/dir/?p=" in p]
         tops = [t for t in listed if t in fmt.READ_ORDER]
-        self.assertEqual(tops, list(fmt.READ_ORDER))
+        self.assertEqual(tops, ["pending", "layers", "deletes", "settings"])        # a literal: comparing with READ_ORDER passed with the order reversed (round 19, Gemini)
 
     def test_a_folder_inside_a_shard_is_an_invalid_file(self):
         self.writer.put([self.spec])

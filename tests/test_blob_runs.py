@@ -70,6 +70,8 @@ class RunFileTests(StoreCase):
         self.assertEqual(runs.deletable(self.store, "soon"), set())
         self.make_run("later", T0 + 10 + DAY)                     # exactly the grace after old's done file
         self.assertEqual(runs.deletable(self.store, "later"), {"old"})
+        self.make_run("edge", T0 + DAY + 5)                       # past a day from old's *start*, short of a day from its done file (round 19, Gemini: a mutant aged from the start survived)
+        self.assertEqual(runs.deletable(self.store, "edge"), set())
 
     def test_a_run_with_no_done_file_is_adopted_and_never_deletable_however_old(self):
         self.make_run("died", T0)                                  # no done file

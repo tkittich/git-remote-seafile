@@ -71,10 +71,12 @@ class TheCorpusEdits(unittest.TestCase):
                     current[name] = text.replace(old, new)
                     self.assertIn(rule, self.pm.RULES)
 
-    def test_the_renewal_rows_edit_is_killed_by_its_replay(self):
-        edits, tests = self.pm.EDITS["renewal_trusted_after_the_old_expiry"]
-        argv = [arg for e in edits for arg in ("--edit", *e)] + tests
-        self.assertEqual(mc.main(argv), 0, "the replay must go red when the renewal is trusted")
+    def test_every_edit_is_killed_by_its_tests(self):
+        """Round 19 (Gemini): only the renewal row was ever run, and two of the four shipped rows survived their own tests."""
+        for rule, (edits, tests) in self.pm.EDITS.items():
+            with self.subTest(rule):
+                argv = [arg for e in edits for arg in ("--edit", *e)] + tests
+                self.assertEqual(mc.main(argv), 0, f"{rule}: the tests must go red when the rule is removed")
 
 
 if __name__ == "__main__":

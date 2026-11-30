@@ -258,8 +258,30 @@ class CanonIsAFunctionOfContent(unittest.TestCase):
         return x
 
     def test_canon_does_not_depend_on_how_a_set_was_built_or_which_housekeeper_is_first(self):
+        for flags in (pm.F11A | {"two-hk", "stop-unreadable"}, pm.F11S | {"two-hk"}):     # round 19: the split read keeps a frozenset inside a tuple
+            with self.subTest(flags=sorted(flags)):
+                self.one(frozenset(flags))
+
+    def test_a_frozenset_inside_a_tuple_has_one_key_whatever_its_build_order(self):
+        """Round 19 (Gemini): ``_key`` was not recursive; the split read keeps ``(k, c, ex)`` with a frozenset inside.  These two sets are equal and print differently."""
+        p1, p2 = ("P", 0, True, 1), ("P", 17, True, 1)
+        a, b = frozenset([p1, p2]), frozenset([p2, p1])
+        self.assertEqual(a, b)
+        self.assertNotEqual(repr(a), repr(b), "the example no longer collides: find another")
+        self.assertEqual(pm._key((None, None, (1, 2, a))), pm._key((None, None, (1, 2, b))))
+
+    def test_stale_models_window_history_has_one_form_for_one_content(self):
+        spec = importlib.util.spec_from_file_location("stale_model", pm.__file__.replace("pending_model.py", "stale_model.py"))
+        sm = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(sm)
+        t1, t2 = (0, 0), (1, 5)
+        a, b = frozenset([t1, t2]), frozenset([t2, t1])
+        hh_a = sm.hchg(sm.hchg(((False, ()),), (False, a)), (False, frozenset([t1])))
+        hh_b = sm.hchg(sm.hchg(((False, ()),), (False, b)), (False, frozenset([t1])))
+        self.assertEqual(hh_a, hh_b)
+
+    def one(self, v):
         from collections import deque
-        v = frozenset(pm.F11A | {"two-hk", "stop-unreadable"})
         start = pm.init("old")
         seen, q, n, checked = {start}, deque([start]), 0, 0
         while q and n < 20000:

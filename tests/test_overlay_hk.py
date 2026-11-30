@@ -58,6 +58,17 @@ class TheReport(_WithAStore):
         self.assertEqual(after.bytes_due, 5)
         self.assertEqual(after.disagreement, [])
 
+    def test_the_run_is_judged_at_its_run_files_listed_time_not_this_machines_clock(self):
+        """Round 19 (Gemini): every test's local clock *was* the stub's, so a housekeeper with a clock of its own survived all of them."""
+        r = self.writer.put([self.spec])
+        digest = r.objects[0]
+        self.delete("docs/a.txt")
+        hk_ahead = hk.Housekeeper(self.store, "m1", local_now=lambda: self.now() + 5000)       # inside the clock sanity bound, past the object's date
+        self.stub.clock = 1000 + 100 + ov.DRIFT - 200
+        report = hk_ahead.report()
+        self.assertTrue(report.decided, report.refused)
+        self.assertNotIn(digest, report.due, "the run was judged by this machine's clock")
+
     def test_it_writes_only_under_gc_runs_and_renames_and_deletes_nothing(self):
         self.writer.put([self.spec])
         self.delete("docs/a.txt")

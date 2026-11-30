@@ -68,10 +68,19 @@ def init():
             (((True, EMPTY), ((True, EMPTY),)),) if w else None, "start", 0, "idle", 0, False, EMPTY, EMPTY, False, EMPTY, 0, None)
 
 
+def _norm(x):
+    """frozensets at any depth as sorted tuples, so ``repr`` depends on content only (round 19)."""
+    if isinstance(x, frozenset):
+        return ("fs", tuple(sorted((_norm(y) for y in x), key=repr)))
+    if isinstance(x, tuple):
+        return tuple(_norm(y) for y in x)
+    return x
+
+
 def hchg(hh, v):
     """window: the folder's content became ``v`` during the current tick: the tick's set of contents grows (sorted, so equal histories are equal)."""
     s, vals = hh[-1]
-    return hh[:-1] + ((s, vals if v in vals else tuple(sorted(vals + (v,), key=repr))),)
+    return hh[:-1] + ((s, vals if v in vals else tuple(sorted(vals + (v,), key=lambda x: repr(_norm(x))))),)
 
 
 def htick(hh, cur, lag):
