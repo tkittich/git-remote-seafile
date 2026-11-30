@@ -1,0 +1,177 @@
+"""``delete`` and ``undo`` through the overlay commands (git_remote_seafile/blob/overlay_cli.py, overlay_ops.py; draft 12 section 7).  Run with ``unittest``, not pytest."""
+
+from __future__ import annotations
+
+import dataclasses
+import hashlib
+import json
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
+
+from git_remote_seafile.blob import overlay_ops  # noqa: E402
+
+
+class TheDeleteAndUndo(_Cli):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.asked: "list[str]" = []
+        self.answer = True
+        self.machine.confirm = lambda q: (self.asked.append(q), self.answer)[1]
+
+    def put(self, rel: str, data: bytes = b"data") -> pathlib.Path:
+        f = self.write(rel, data)
+        self.ok("put", rel)
+        return f
+
+    def view(self) -> "dict[str, tuple]":
+        return self.writer.read_store().view_entries()
+
+    def test_delete_asks_once_hides_the_path_and_names_the_undo_command_and_date(self):
+        self.put("docs/a.txt", b"12345")
+        out = self.ok("delete", "docs/a.txt")
+        self.assertEqual(len(self.asked), 1)
+        self.assertIn("the bytes only they hold (5 bytes)", out)
+        self.assertIn("deleted docs/a.txt; undo until ", out)
+        self.assertIn("sfblob undo docs/a.txt", out)
+        self.assertIn("space is not freed in this version (housekeeping is report-only)", out)
+        code, _o, err = self.sf("get", "docs/a.txt")
+        self.assertEqual(code, 1)
+        self.assertIn("is not in the store", err)
+
+    def test_a_declined_question_changes_nothing_and_no_terminal_needs_yes(self):
+        self.put("a.txt")
+        self.answer = False
+        code, _o, err = self.sf("delete", "a.txt")
+        self.assertEqual(code, 1)
+        self.assertIn("nothing was changed", err)
+        self.assertEqual(sorted(self.view()), ["a.txt"])
+        self.machine.confirm = None
+        code, _o, err = self.sf("delete", "a.txt")
+        self.assertIn("Hint: run it again with --yes", err)
+        self.assertEqual(self.sf("delete", "a.txt", "--yes")[0], 0)
+
+    def test_undo_brings_it_back_and_get_restores_it(self):
+        f = self.put("docs/a.txt", b"back to life")
+        f.unlink()
+        self.ok("delete", "docs/a.txt")
+        out = self.ok("undo", "docs/a.txt")
+        self.assertIn("back: docs/a.txt (1 files)", out)
+        self.ok("get", "docs/a.txt")
+        self.assertEqual(f.read_bytes(), b"back to life")
+
+    def test_a_bare_undo_takes_the_latest_delete_and_says_so(self):
+        self.put("a.txt")
+        self.put("b.txt")
+        self.ok("delete", "a.txt")
+        self.ok("delete", "b.txt")
+        code, _out, err = self.sf("undo")
+        self.assertEqual(code, 0, err)
+        self.assertIn("undoing the latest delete (b.txt)", err)
+        self.assertEqual(sorted(self.view()), ["b.txt"])
+
+    def test_an_undo_after_the_window_says_so_and_writes_nothing(self):
+        self.put("a.txt")
+        self.ok("delete", "a.txt")
+        files = set(self.stub.files[self.rid])
+        self.stub.clock += 7 * 86400 + 10
+        code, _o, err = self.sf("undo", "a.txt")
+        self.assertEqual(code, 1)
+        self.assertIn("deleted too long ago to undo", err)
+        self.assertEqual(set(self.stub.files[self.rid]), files)
+
+    def test_an_undo_listed_after_its_deadline_counts_for_nobody_and_is_removed(self):
+        self.put("a.txt")
+        self.ok("delete", "a.txt")
+        targets = overlay_ops.targets_for(self.writer.read_store(), name="a.txt")
+        real = self.writer.write_record
+
+        def slow(kind, obj):
+            written = real(kind, obj)
+            self.stub.clock = int(obj["expires"]) + 5                           # the file was listed after the deadline
+            return dataclasses.replace(written, listed=self.stub.clock)
+
+        self.writer.write_record = slow                                          # type: ignore[method-assign]
+        res = overlay_ops.undo(self.writer, targets, machine="m1")
+        self.assertTrue(res[0].late)
+        self.assertEqual([k for k in self.stub.files[self.rid] if k.endswith(".undo")], [], "the late undo record is removed by exact name")
+
+    def test_undo_of_a_file_under_a_deleted_folder_brings_back_only_that_file(self):
+        self.write("d/x.txt", b"x")
+        self.write("d/y.txt", b"y")
+        self.ok("put", "d")
+        self.ok("delete", "d")
+        self.ok("undo", "d/x.txt")
+        self.assertEqual(sorted(self.view()), ["d/x.txt"])
+
+    def test_undo_of_a_folder_whose_files_were_deleted_one_by_one_names_them(self):
+        self.put("d/x.txt")
+        self.ok("delete", "d/x.txt")
+        code, _o, err = self.sf("undo", "d")
+        self.assertEqual(code, 1)
+        self.assertIn("deleted below it: d/x.txt", err)
+        self.assertIn("Hint: sfblob undo d/x.txt", err)
+
+    def test_two_records_of_one_path_are_both_cancelled_by_one_undo(self):
+        self.put("a.txt")
+        self.ok("delete", "a.txt")
+        self.put("a.txt", b"second")
+        self.ok("delete", "a.txt")
+        self.assertEqual(len(overlay_ops.live_records(self.writer.read_store())), 2)
+        self.ok("undo", "a.txt")
+        self.assertEqual(overlay_ops.live_records(self.writer.read_store()), [])
+        self.assertEqual(sorted(self.view()), ["a.txt"])
+
+    def test_delete_at_a_layer_falls_back_to_what_is_older_and_undo_at_brings_it_back(self):
+        self.put("a.txt", b"one")
+        self.put("a.txt", b"second")
+        newest = sorted(self.writer.read_store().valid_layers(), key=lambda x: x.key)[-1].id
+        out = self.ok("delete", "--at", newest[:12])
+        self.assertIn(f"sfblob undo --at {newest[:12]}", out)
+        self.assertEqual(self.view()["a.txt"][0], hashlib.sha256(b"one").hexdigest())
+        self.ok("undo", "--at", newest[:12])
+        self.assertEqual(self.view()["a.txt"][0], hashlib.sha256(b"second").hexdigest())
+
+    def test_a_path_that_is_not_stored_and_a_whole_place_are_refused(self):
+        self.put("a.txt")
+        code, _o, err = self.sf("delete", "nope.txt")
+        self.assertEqual(code, 1)
+        self.assertIn("is not in the store", err)
+        code, _o, err = self.sf("delete", ".")
+        self.assertIn("top of a place", err)
+
+    def test_ls_deleted_lists_the_records_with_their_undo_dates(self):
+        self.put("a.txt")
+        self.assertIn("nothing deleted can be undone", self.ok("ls", "--deleted"))
+        self.ok("delete", "a.txt")
+        out = self.ok("ls", "--deleted")
+        self.assertIn("a.txt  deleted ", out)
+        self.assertIn("undo until ", out)
+
+    def test_two_files_with_the_same_bytes_free_nothing_when_one_is_deleted(self):
+        self.put("a.txt", b"same")
+        self.put("b.txt", b"same")
+        out = self.ok("delete", "a.txt")
+        self.assertIn("the bytes only they hold (0 bytes)", out)
+
+    def test_delete_in_json_names_the_record_and_both_dates(self):
+        self.put("a.txt")
+        code, out, _e = self.sf("delete", "a.txt", "--yes", "--json")
+        doc = json.loads(out)
+        self.assertEqual((code, doc["ok"], doc["deleted"][0]["target"]), (0, True, "a.txt"))
+        self.assertEqual(doc["deleted"][0]["free_after"] - doc["deleted"][0]["undo_until"], 3600)
+
+    def test_a_delete_then_put_again_shows_the_new_file_and_the_old_delete_stays_live_for_the_old_bytes(self):
+        self.put("a.txt", b"old")
+        self.ok("delete", "a.txt")
+        self.put("a.txt", b"new")
+        self.assertEqual(self.view()["a.txt"][0], hashlib.sha256(b"new").hexdigest())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -24,7 +24,8 @@ from pathlib import Path, PurePath
 from typing import Any, TextIO
 
 from ..client import SeafileAPIError
-from . import names, recover, refs
+from . import names, overlay_ops, recover, refs
+from . import overlay as ov
 from .names import Flavor, NamesError
 from .overlay_put import FileSpec, OverlayWriter
 from .store import Store, StoreError
@@ -84,6 +85,7 @@ class Machine:
     account: "Callable[[Store], str] | None" = None               # the Seafile account of the token, for a shared store's handle
     now: "Callable[[], float] | None" = None
     wsl_mounts: "dict[str, str] | None" = None
+    confirm: "Callable[[str], bool] | None" = None                # asks one yes/no question; ``None``: no terminal, so ``--yes`` is required
 
     @property
     def roots(self) -> "names.Roots":
@@ -497,10 +499,174 @@ def _pure(flavor: Flavor) -> "type[PurePath]":
     return names._pure(flavor)
 
 
+# ---- delete and undo ----------------------------------------------------------------------------------------------------------------------------------
+def _candidates(m: Machine, entry: "dict[str, Any]", typed: str) -> "list[str]":
+    """The stored names a typed word may mean, the path reading first (``delete`` and ``undo`` look for records, not for files, so they cannot tell by what is on disk)."""
+    trimmed = typed.rstrip("/\\")
+    out: "list[str]" = []
+    try:
+        out.append(names.name_of(m.realpath(os.path.join(m.cwd(), typed)), flavor=m.flavor, home=m.realpath(m.home), user=_user(entry), wsl_mounts=m.wsl_mounts))
+    except NamesError:
+        pass
+    nm = trimmed.replace("\\", "/")
+    if entry.get("shared") and not nm.startswith("+") and nm:
+        nm = f"+u/{entry['user']}/{nm}"
+    if nm and nm not in out:
+        out.append(nm)
+    return out
+
+
+def _ask(m: Machine, question: str, yes: bool) -> None:
+    if yes:
+        return
+    if m.confirm is None:
+        raise Refusal("needs-yes", "this asks a question and there is no terminal to answer it", "run it again with --yes")
+    if not m.confirm(question):
+        raise Refusal("declined", "nothing was changed")
+
+
+def _size(n: int) -> str:
+    value = float(n)
+    for unit in ("bytes", "KiB", "MiB", "GiB", "TiB"):
+        if value < 1024 or unit == "TiB":
+            return f"{int(value)} bytes" if unit == "bytes" else f"{value:.1f} {unit}"
+        value /= 1024
+    return f"{n} bytes"
+
+
+def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    name, entry, store = pick_store(m, args.store)
+    writer = _writer(m, store)
+    st = writer.read_store()
+    view = st.view_entries()
+    paths: "list[str]" = []
+    layers: "list[str]" = []
+    if args.at and args.paths:
+        raise Refusal("usage", "--at takes a layer id and no path", "sfblob delete --at ID")
+    for typed in args.paths:
+        tgt = _resolve(m, entry, view, typed)
+        if tgt.name == "" or _is_place(tgt.name):
+            raise Refusal("whole-place", f"{typed} is the top of a place: name what to delete", "sfblob ls   (lists what is stored)")
+        paths.append(tgt.name)
+    if args.at:
+        try:
+            layers.append(overlay_ops.resolve_layer(st, args.at))
+        except overlay_ops.OpsRefusal as exc:
+            raise Refusal(exc.code, exc.reason, exc.hint) from None
+    if not paths and not layers:
+        raise Refusal("usage", "delete needs a path, or --at ID", "sfblob delete PATH")
+    wait = overlay_ops.store_wait(st)
+    freed = overlay_ops.unique_bytes(view, paths)
+    count = sum(1 for x in view if any(x == t or x.startswith(t + "/") for t in paths))
+    what_all = ", ".join([*paths, *[f"layer {i[:12]}" for i in layers]])
+    plan = f"delete {what_all}: {count} files visible now; the bytes only they hold ({_size(freed)}) may be freed after {wait // 86400} days"
+    p.line(f"store {name}: {plan}")
+    if args.dry_run:
+        p.result({"store": name, "paths": paths, "layers": layers, "dry_run": True, "freed_bytes": freed})
+        return 0
+    _ask(m, plan + "?", bool(args.yes))
+    try:
+        done = overlay_ops.delete(writer, paths=paths, layers=layers, machine=m.label)
+    except overlay_ops.OpsRefusal as exc:
+        raise Refusal(exc.code, exc.reason, exc.hint) from None
+    mode = st.setting("housekeeping")
+    mode_name = str(mode.obj["value"]) if mode is not None else "report-only"
+    out_docs = []
+    for d in done:
+        what = f"layer {d.target[:12]}" if d.layer else d.target
+        cmd = f"sfblob undo --at {d.target[:12]}" if d.layer else f"sfblob undo {d.target}"
+        p.line(f"deleted {what}; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
+        out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after)})
+    if mode_name == "auto":
+        p.line(f"the bytes only these held may be freed from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT)} at the earliest, and the library's own history expiry decides when quota returns")
+    else:
+        p.line(f"space is not freed in this version (housekeeping is {mode_name}): the files are hidden and `undo` brings them back until the dates above")
+    p.result({"store": name, "deleted": out_docs, "housekeeping": mode_name})
+    return 0
+
+
+def _what(rec: Any) -> str:
+    return rec.obj["path"] if rec.obj["path"] is not None else "layer " + str(rec.obj["layer"])[:12]
+
+
+def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    name, entry, store = pick_store(m, args.store)
+    writer = _writer(m, store)
+    st = writer.read_store()
+    live = overlay_ops.live_records(st)
+    targets: "list[tuple[Any, Any]]" = []
+    if args.at:
+        hits: "list[tuple[Any, Any]]" = []
+        if overlay_ops.ID_PREFIX.match(args.at):
+            hits = overlay_ops.targets_for(st, record_id=args.at)
+            if not hits:
+                try:
+                    hits = overlay_ops.targets_for(st, layer=overlay_ops.resolve_layer(st, args.at))
+                except overlay_ops.OpsRefusal:
+                    hits = []
+        if not hits:
+            raise Refusal("nothing", f"no delete record or layer {args.at} can be undone", "sfblob ls --deleted")
+        targets = hits
+    elif not args.paths:
+        if not live:
+            raise Refusal("nothing", "there is nothing to undo", "sfblob ls --deleted")
+        latest = live[-1]
+        targets = [(latest, "all")]
+        more = f"; {len(live) - 1} more are listed by `sfblob ls --deleted`" if len(live) > 1 else ""
+        p.note(f"Note: undoing the latest delete ({_what(latest)}){more}")
+    else:
+        for typed in args.paths:
+            found: "list[tuple[Any, Any]]" = []
+            cands = _candidates(m, entry, typed)
+            for cand in cands:
+                found = overlay_ops.targets_for(st, name=cand)
+                if found:
+                    break
+            if not found:
+                under = [x for cand in cands for x in overlay_ops.below(st, cand)]
+                if under:
+                    raise Refusal("nothing", f"nothing was deleted at {typed} itself; deleted below it: {', '.join(under[:5])}", f"sfblob undo {under[0]}")
+                raise Refusal("nothing", f"no delete can be undone for {typed}", "sfblob ls --deleted")
+            targets.extend(found)
+    if args.dry_run:
+        for rec, _paths in targets:
+            p.line(f"would undo the delete of {_what(rec)} (until {overlay_ops.iso(rec.mtime + rec.obj['wait'] - ov.DRIFT)})")
+        p.result({"store": name, "dry_run": True, "records": [r.id for r, _ in targets]})
+        return 0
+    try:
+        results = overlay_ops.undo(writer, targets, machine=m.label)
+    except overlay_ops.OpsRefusal as exc:
+        raise Refusal(exc.code, exc.reason, exc.hint) from None
+    bad = 0
+    docs = []
+    for r in results:
+        if r.late or not r.back:
+            bad += 1
+            p.note(f"Skipped: {r.note or 'nothing came back for ' + r.target}")
+        else:
+            p.line(f"back: {r.target} ({len(r.back)} files)")
+        docs.append({"target": r.target, "record": r.record_id, "back": r.back, "late": r.late})
+    p.result({"store": name, "undone": docs})
+    if bad and bad == len(results):
+        return EXIT_REFUSED
+    return EXIT_PARTIAL if bad else 0
+
+
 # ---- ls -----------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
-    view = _writer(m, store).read_store().view_entries()
+    st = _writer(m, store).read_store()
+    if args.deleted:
+        rows = []
+        for d in overlay_ops.live_records(st):
+            until = d.mtime + d.obj["wait"] - ov.DRIFT
+            p.line(f"{d.id[:12]}  {_what(d)}  deleted {overlay_ops.iso(d.mtime)}  undo until {overlay_ops.iso(until)}")
+            rows.append({"id": d.id, "target": _what(d), "deleted": d.mtime, "undo_until": until})
+        if not rows:
+            p.line("nothing deleted can be undone")
+        p.result({"store": name, "deleted": rows})
+        return 0
+    view = st.view_entries()
     typed = args.path or "."
     if typed in ("/", "\\"):
         base = ""
@@ -556,12 +722,20 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("paths", nargs="+")
     a.add_argument("-o", "--output", metavar="DIR", default=None)
     a.add_argument("--overwrite", action="store_true")
+    a = sub.add_parser("delete", parents=[common], help="hide paths now and free their bytes after the wait")
+    a.add_argument("paths", nargs="*")
+    a.add_argument("--at", metavar="ID", default=None)
+    a.add_argument("--yes", action="store_true")
+    a = sub.add_parser("undo", parents=[common], help="bring back what delete hid, until its undo date")
+    a.add_argument("paths", nargs="*")
+    a.add_argument("--at", metavar="ID", default=None)
     a = sub.add_parser("ls", parents=[common], help="list what is stored")
     a.add_argument("path", nargs="?")
+    a.add_argument("--deleted", action="store_true")
     return ap
 
 
-VERBS = {"init": cmd_init, "root": cmd_root, "put": cmd_put, "get": cmd_get, "ls": cmd_ls}
+VERBS = {"init": cmd_init, "root": cmd_root, "put": cmd_put, "get": cmd_get, "delete": cmd_delete, "undo": cmd_undo, "ls": cmd_ls}
 
 
 def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO | None" = None) -> int:

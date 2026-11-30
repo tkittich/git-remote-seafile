@@ -1,0 +1,204 @@
+"""``delete`` and ``undo`` as operations on an overlay store (BLOB_FOR_A_PERSON.md section 7; format records ``delete`` and ``undo``).  The commands (``overlay_cli``) resolve what the person typed and print;
+this module writes the records and says what happened, so the rules are tested without a command line.
+
+* **A delete is one write-once record per target** (a path or a layer id): it hides the path in every layer older than itself; its ``free-after`` is **its own listed time plus its ``wait``**.  Nothing is
+  freed here: housekeeping frees, after ``free-after``, what nothing else names.
+* **An undo is one more write-once record per delete record it cancels, and no pending file** (round 21, D102): it counts only if it is **listed at or before the record's deadline**,
+  ``D(R) = R.listed + R.wait - drift`` (the record's ``free-after`` a drift earlier).  The undo is written, then listed, and it says "back" only after a fresh read shows the path in the view; one that
+  was listed late counts for nobody and is deleted by exact name.  What an undo is told is judged by listed times; the local clock only decides whether to try."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass, field
+
+from . import overlay as ov
+from .overlay import Rec
+from .overlay_put import OverlayWriter, Written
+from .settings import DEFAULT_WAIT
+from .store import StoreError
+
+ID_PREFIX = re.compile(r"^[0-9a-f]{6,64}$")
+
+
+class OpsRefusal(StoreError):
+    """A refusal with a short code the command prints with its hint."""
+
+    def __init__(self, code: str, reason: str, hint: str = "") -> None:
+        super().__init__(reason)
+        self.code, self.reason, self.hint = code, reason, hint
+
+
+@dataclass
+class Deleted:
+    target: str                     # the path, or the layer id
+    layer: bool
+    record: Written
+    wait: int
+    free_after: int                 # the record's own listed time plus its wait
+    undo_until: int                 # a drift earlier: the last instant an undo record may be listed
+    freed_bytes: int = 0            # what only the target held (a visible entry elsewhere keeps the rest)
+
+
+@dataclass
+class Undone:
+    record_id: str
+    target: str
+    back: "list[str]" = field(default_factory=list)
+    late: bool = False
+    note: str = ""
+
+
+def _gate(writer: OverlayWriter) -> None:
+    writer.store.check_root(create=False)
+    writer.store.require_writable()
+    risk = writer.client.hidden_history_risk(writer.repo, "objects") if hasattr(writer.client, "hidden_history_risk") else None
+    if risk:
+        raise OpsRefusal("risk", risk)
+
+
+def store_wait(st: ov.Store) -> int:
+    setting = st.setting("wait")
+    return int(setting.obj["value"]) if setting is not None and isinstance(setting.obj["value"], int) else DEFAULT_WAIT
+
+
+def unique_bytes(view: "dict[str, tuple[str, int, int, bool]]", targets: "list[str]") -> int:
+    """The bytes only the targets hold: an object that a visible path outside them also names is not freed by deleting them."""
+    def inside(path: str) -> bool:
+        return any(path == t or path.startswith(t + "/") for t in targets)
+
+    held_elsewhere = {h for p, (h, _s, _m, _x) in view.items() if not inside(p)}
+    seen: "dict[str, int]" = {}
+    for p, (h, size, _m, _x) in view.items():
+        if inside(p) and h not in held_elsewhere:
+            seen[h] = size
+    return sum(seen.values())
+
+
+def live_records(st: ov.Store) -> "list[Rec]":
+    """The delete records that still hide something: not cancelled for everything they name."""
+    undos = st._undos_by_record()
+    out = []
+    for d in st.deletes:
+        if d.obj["path"] is None:
+            if not any(u.obj["paths"] == "all" for u in undos.get(d.id, ())):
+                out.append(d)
+        elif not st._cancelled(undos, d, d.obj["path"]):
+            out.append(d)
+    return sorted(out, key=lambda r: r.key)
+
+
+def resolve_layer(st: ov.Store, given: str) -> str:
+    """A layer id from a prefix (6 hex digits or more)."""
+    if not ID_PREFIX.match(given):
+        raise OpsRefusal("bad-id", f"{given!r} is not a layer id (6 or more hex digits)", "sfblob ls --history PATH   shows the ids")
+    hits = sorted({x.id for x in st.valid_layers() if x.id.startswith(given)})
+    if not hits:
+        raise OpsRefusal("no-layer", f"no layer starts with {given}", "sfblob ls --history PATH")
+    if len(hits) > 1:
+        raise OpsRefusal("ambiguous-id", f"{given} starts {len(hits)} layers: " + ", ".join(h[:12] for h in hits[:5]), "type more of the id")
+    return hits[0]
+
+
+# ---- delete -------------------------------------------------------------------------------------------------------------------------------------------
+def delete(writer: OverlayWriter, *, paths: "list[str]", layers: "list[str]", machine: str, wait: "int | None" = None) -> "list[Deleted]":
+    """Write one delete record per path or layer, each with a fresh ``seq`` above everything listed.  The caller has resolved and confirmed the targets."""
+    _gate(writer)
+    st = writer.read_store()
+    view = st.view_entries()
+    wait = store_wait(st) if wait is None else wait
+    seq = st.next_seq()
+    out: "list[Deleted]" = []
+    for target, is_layer in [*((p, False) for p in paths), *((i, True) for i in layers)]:
+        rec = {"v": 1, "kind": "delete", "nonce": writer.token(), "seq": seq, "wait": wait, "machine": machine,
+               "path": None if is_layer else target, "layer": target if is_layer else None}
+        seq += 1
+        written = writer.write_record("delete", rec)
+        freed = 0 if is_layer else unique_bytes(view, [target])
+        out.append(Deleted(target, is_layer, written, wait, written.listed + wait, written.listed + wait - ov.DRIFT, freed))
+    return out
+
+
+# ---- undo ---------------------------------------------------------------------------------------------------------------------------------------------
+def targets_for(st: ov.Store, *, name: "str | None" = None, record_id: "str | None" = None, layer: "str | None" = None) -> "list[tuple[Rec, list[str] | str]]":
+    """The live delete records an undo cancels and, for each, the ``paths`` of the undo record (``"all"`` or the paths below the record's path).
+
+    * a **name**: the records that name it or a folder above it (above: for the files under the name only);
+    * a **record id** (a prefix of 6 or more hex digits): that record, ``all``;
+    * a **layer id**: every live record that removes it (cancelling one of two leaves it gone, so all of them)."""
+    live = live_records(st)
+    out: "list[tuple[Rec, list[str] | str]]" = []
+    if name is not None:
+        for d in live:
+            p = d.obj["path"]
+            if p is None:
+                continue
+            if name == p or name.startswith(p + "/") or p == "":
+                out.append((d, "all" if name == p else [name]))
+    elif record_id is not None:
+        hits = [d for d in live if d.id.startswith(record_id)]
+        if len(hits) > 1:
+            raise OpsRefusal("ambiguous-id", f"{record_id} starts {len(hits)} delete records", "type more of the id")
+        out = [(d, "all") for d in hits]
+    elif layer is not None:
+        out = [(d, "all") for d in live if d.obj["layer"] == layer]
+    return out
+
+
+def below(st: ov.Store, name: str) -> "list[str]":
+    """Paths of live records under *name*: a message for an ``undo`` of a folder whose files were deleted one by one."""
+    return sorted({d.obj["path"] for d in live_records(st) if d.obj["path"] is not None and d.obj["path"].startswith(name + "/")})
+
+
+def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *, machine: str, now: "float | None" = None) -> "list[Undone]":
+    """One undo record per target still in time; each listed, and the ones that landed late removed.  Then a fresh read decides what is back."""
+    _gate(writer)
+    clock = writer.now() if now is None else now
+    results: "list[Undone]" = []
+    written: "list[tuple[Undone, Written, Rec]]" = []
+    st = writer.read_store()
+    seq = st.next_seq()
+    for rec, paths in targets:
+        deadline = rec.mtime + rec.obj["wait"] - ov.DRIFT
+        label = rec.obj["path"] if rec.obj["path"] is not None else f"layer {rec.obj['layer'][:12]}"
+        res = Undone(rec.id, label)
+        results.append(res)
+        if clock > deadline:
+            res.late = True
+            res.note = f"{label} was deleted too long ago to undo (the undo window ended {_iso(deadline)}): put the files again"
+            continue
+        obj = {"v": 1, "kind": "undo", "nonce": writer.token(), "seq": seq, "cancels": rec.id, "paths": paths, "expires": deadline, "machine": machine}
+        seq += 1
+        w = writer.write_record("undo", obj)
+        if w.listed > deadline:                               # listed late: it counts for nobody (every reader ignores it); remove it by exact name
+            writer.delete_copies(w)
+            res.late = True
+            res.note = f"the undo of {label} was listed after its deadline and counts for nobody: put the files again"
+            continue
+        written.append((res, w, rec))
+    if written:
+        fresh = writer.read_store()
+        view = fresh.view_entries()
+        for res, _w, rec in written:
+            p = rec.obj["path"]
+            if p is None:
+                res.back = [res.target]
+            else:
+                res.back = sorted(x for x in view if x == p or x.startswith(p + "/"))
+            if not res.back:
+                res.note = f"the undo of {res.target} is written, but nothing of it shows in the view yet"
+    return results
+
+
+def _iso(ts: float) -> str:
+    """A local ISO time to the minute; a time the platform cannot convert (the stub's listed times are tiny numbers) is shown in UTC."""
+    from datetime import datetime, timezone
+    try:
+        return datetime.fromtimestamp(ts).astimezone().isoformat(timespec="minutes")
+    except (OSError, OverflowError, ValueError):
+        return datetime.fromtimestamp(ts, tz=timezone.utc).isoformat(timespec="minutes")
+
+
+def iso(ts: float) -> str:
+    return _iso(ts)
+
