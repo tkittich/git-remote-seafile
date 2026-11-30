@@ -278,10 +278,7 @@ class Housekeeper:
         if stale:
             # Round 22 (D122, GLM F4; D72): beside a writer every refusal was a stale read (45 of 45) and 37 to 40 % of runs decided.  The put decides from the read plus the records the
             # proved root showed (D78); so does the housekeeper: a record that lands after the root is concurrent with this run and the re-read of slice 2 rescues what it forbids.
-            st = self.writer._with_missing(st)
-            again = self.writer.stale_reads(st, root, folders=fmt.READ_ORDER, all_shards=True)
-            if again:                                                   # a second stale read through the same root: the run refuses, as it did
-                return {"refused": f"another machine stored something while this run was reading ({len(again)} new file(s), e.g. {again[0]}), so this run did nothing and runs again by itself"}
+            st = self.writer.read_proved(root)                          # round 23, B3: one read through the root replaces the held read; a folder that is not the one its parent named is a ``NotFresh``, which ``_decide`` retries
             verdict, why = st.verdict(None, layers_seen=st.layers_seen)      # structure only: a record newer than the run file is not a clock that stepped back
             if verdict == "refuse":
                 return {"refused": why}

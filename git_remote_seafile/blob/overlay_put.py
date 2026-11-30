@@ -663,6 +663,43 @@ class OverlayWriter:
         kind, seq, _id, _copy = parsed
         return kind in ("layer", "setting") or seq is None or seq >= claim
 
+    def read_proved(self, root: "freshness.Listing") -> ov.Store:
+        """Every record under the four folders, read **through** *root*: each folder listed is the very folder its parent named (the ``oid`` chain of ``freshness._child``), so a listing a
+        lagging replica or a cache served from before a change is a ``NotFresh``, never a store with a record missing.  The housekeeper decides from this when its first read was stale (round 23,
+        B3: both reviewers asked for one proved read; it replaces the held read, ``_with_missing``, and the second ``stale_reads`` check).  Costs one request per folder and shard, and bodies come
+        from the cache by file id."""
+        files: "list[tuple[str, int, bytes]]" = []
+        ids: "dict[str, str | None]" = {}
+        seen_before = frozenset(self.cache.seen_layers()[1]) if self.cache is not None else frozenset()
+        for top in fmt.READ_ORDER:
+            if root.entry(top) is None:
+                ids[top] = None
+                continue
+            listing = freshness._child(self.store, root, top, f"the {top} folder")
+            ids[top] = listing.oid
+            for e in listing.entries:
+                name = str(e["name"])
+                if e.get("type") == "dir":
+                    inner = freshness._child(self.store, listing, name, f"{top}/{name}")
+                    ids[f"{top}/{name}"] = inner.oid
+                    for f in inner.entries:
+                        rel = f"{top}/{name}/{f['name']}"
+                        if f.get("type") == "dir":
+                            files.append((rel, int(f.get("mtime") or 0), b""))     # a folder inside a shard counts as an invalid file (round 18, DS-r18-6)
+                        else:
+                            got = self._read(rel, f)
+                            if got is not None:
+                                files.append(got)
+                else:
+                    got = self._read(f"{top}/{name}", e)
+                    if got is not None:
+                        files.append(got)
+        st = ov.load(files)
+        st.files, st.folder_ids, st.layers_seen = files, ids, seen_before
+        if self.cache is not None:
+            self.cache.note_layers({x.id for x in st.valid_layers()})
+        return st
+
     def _with_missing(self, st: ov.Store) -> ov.Store:
         """*st* plus the records of the names the newest ``stale_reads`` found it had missed (their bodies read once; a file that vanished meanwhile is left out).  It keeps the folder ids
         of *st*, so a later revalidation lists whatever changed after the read this started from."""

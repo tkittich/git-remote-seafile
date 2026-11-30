@@ -277,6 +277,26 @@ class TheHeldReadChecksAgain(_Auto):
         held = self.writer._with_missing(st1)
         self.assertEqual(held.invalid.get("layers"), 1, held.invalid)
 
+    def test_a_proved_read_has_every_record_and_a_lagging_folder_is_not_fresh(self):
+        """Round 23, B3: ``read_proved`` reads through the root; a folder served from before a change is a ``NotFresh``, never a store with a record missing."""
+        from git_remote_seafile.blob import freshness
+        self.put_and_delete()
+        st = self.writer.read_store()
+        root = self.writer.fresh_root()
+        proved = self.writer.read_proved(root)
+        self.assertEqual(sorted(x.id for x in proved.layers), sorted(x.id for x in st.layers))
+        self.assertEqual(sorted(x.id for x in proved.deletes), sorted(x.id for x in st.deletes))
+        self.assertEqual(proved.setting("housekeeping").obj["value"], "auto")
+        before = self.stub.snapshot()
+        self.put_and_delete("b.txt", b"beta")
+        folder = f"{self.store.root}/layers/0"
+        self.stub.lagging_replica(before, lambda path, actor: path == folder)
+        try:
+            with self.assertRaises(freshness.NotFresh):
+                self.writer.read_proved(self.writer.fresh_root())
+        finally:
+            self.stub.lag.clear()
+
 
 if __name__ == "__main__":
     unittest.main()
