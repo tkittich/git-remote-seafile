@@ -31,6 +31,7 @@ from .store import Store, StoreError
 
 GRACE = 7 * 86400                    # the tombstone grace (D15); the history guard needs ``wait + GRACE``
 DAY = 86400
+DEFAULT_WAIT = 7 * DAY                 # the store setting ``wait`` when none was written (draft section 3)
 
 
 @dataclass
@@ -107,8 +108,10 @@ class Housekeeper:
                 report.refused = why
                 return None
             undos = st._undos_by_record()
-            live = [d for d in st.deletes if not any(u.obj["paths"] == "all" for u in undos.get(d.id, ()))]
-            waits = [d.obj["wait"] for d in live] or [0]
+            live = [d for d in st.deletes if (not st._cancelled(undos, d, d.obj["path"]) if d.obj["path"] is not None
+                                              else not any(u.obj["paths"] == "all" for u in undos.get(d.id, ())))]
+            wait_setting = st.setting("wait")                           # the store's own wait is what the next ``delete`` will write: the library must keep history for it too (round 19, D70)
+            waits = [d.obj["wait"] for d in live] + [int(wait_setting.obj["value"]) if wait_setting is not None and isinstance(wait_setting.obj["value"], int) else DEFAULT_WAIT]
             ok, why = history_allows(self.client.get_history_limit(self.repo), max(waits))
             if not ok:
                 report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
@@ -130,7 +133,10 @@ class Housekeeper:
         report.wrote.append(run_file.path)
         now = run_file.listed
         report.now = now
-        self._decide(st, report, run_file, now)                         # an exception leaves **no** done file: the run died and its tombstones are adopted (round 18, DS-r18-2)
+        try:
+            self._decide(st, report, run_file, now)                     # an exception leaves **no** done file: the run died and its tombstones are adopted (round 18, DS-r18-2)
+        except (StoreError, SeafileAPIError) as exc:                    # a failed or unproved request before any tombstone is a refusal with its reason, and the run is closed (round 19, D71;
+            report.refused = str(exc)                                   # slice 2 narrows this to *before the first tombstone is attempted*: after it, an exception is a dead run)
         done = self.writer.write_named("gc/runs", f"{run}.done", b"done\n")   # only on a normal exit: decided, or refused past the run file
         report.wrote.append(done.path)
         return report
@@ -139,7 +145,7 @@ class Housekeeper:
         root = self.writer.fresh_root()                 # the one root listing: the run file is proved in it and every later read descends from it (D33)
         gc = freshness._child(self.store, root, "gc", "the gc folder")
         runs = freshness._child(self.store, gc, "runs", "gc/runs")
-        if run_file.copies[0].rpartition("/")[2] not in runs.names():
+        if not any(c.rpartition("/")[2] in runs.names() for c in run_file.copies):
             raise freshness.NotFresh("the run file written a moment ago is not in the proved gc/runs listing: nothing is decided from it")
         stale = self.writer.stale_reads(st, root, folders=fmt.READ_ORDER, all_shards=True)
         if stale:
@@ -158,7 +164,7 @@ class Housekeeper:
         report.bytes_due = self._bytes(report.due, root)
         expired = {h for pf in st.pending if pf.obj["for"] == "put" and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
         report.dead_puts = sorted(set(report.due) & expired)
-        report.dates = self._dates(st, lambda hashes: self._bytes(hashes, root))
+        report.dates = self._dates(st, lambda hashes: self.writer.proved_presence(hashes, root), now)
 
     def _bytes(self, hashes: "list[str]", root: "freshness.Listing") -> int:
         """The listed sizes of these objects from proved fan-out listings (an object not listed counts 0: it is already gone)."""
@@ -166,36 +172,49 @@ class Housekeeper:
         return sum(sizes.get(h, 0) for h in hashes)
 
     @staticmethod
-    def _dates(st: ov.Store, bytes_of: "Callable[[list[str]], int]") -> "list[dict[str, Any]]":
-        """One row per path (or layer) with a live delete record, the **earliest** record's dates: the undo date a person is told, the date the first bytes may go and the
-        date the last may (an entry that landed after its record has its own window, ``max(record, layer) + wait + drift``), how many objects and bytes the record hides.
-        A record cancelled for all it hides (``"all"``, or a list-form undo covering its path) is not printed."""
-        undos = st._undos_by_record()
+    def _dates(st: ov.Store, sizes_of: "Callable[[list[str]], dict[str, int]]", now: int = 0) -> "list[dict[str, Any]]":
+        """One row per path (or layer) that a live delete record hides something under (round 19, D69).  The row is built from **the entries its records hide**, not from the
+        records: the undo date is the earliest ``free-after`` among the records that hide at least one entry (a record that hides nothing does not hide the path), the first and
+        the last date bytes may go come from the entries (an entry that landed after its record has its own window, ``max(record, layer) + wait + drift``), and ``objects`` and
+        ``bytes`` count what would actually be freed: an object some **visible** entry or an unexpired pending file still names is not counted (the same bytes under a second
+        name stay).  A layer a ``delete --at`` removed is governed by that delete alone (``keep_set`` gives it precedence), and a record cancelled for everything it hides
+        prints nothing."""
+        undos, index = st._undos_by_record(), st._path_deletes()
+        gone = st.gone_layers()
         layers = {x.id: x for x in st.valid_layers()}
-        rows: dict[str, dict[str, Any]] = {}
-        for d in sorted(st.deletes, key=lambda x: x.key):
-            if any(u.obj["paths"] == "all" for u in undos.get(d.id, ())):
+        visible = {h for pf in st.pending if now <= pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
+        rows: dict[str, dict[str, Any]] = {}                          # key -> {"records": {id: free_after}, "hidden": [(date, hash)], "path", "layer", "first"}
+
+        def row(key: str, path: "str | None", layer: "str | None") -> "dict[str, Any]":
+            return rows.setdefault(key, {"records": {}, "hidden": [], "path": path, "layer": layer})
+
+        for layer in layers.values():
+            if layer.id in gone:
+                for d in gone[layer.id]:
+                    r = row(f"layer:{layer.id}", None, layer.id)
+                    r["records"][d.id] = st.free_after(d)
+                    r["hidden"].extend((max(d.mtime, layer.mtime) + d.obj["wait"] + ov.DRIFT, h) for h in ov.files_of(layer).values())
                 continue
-            path = d.obj["path"]
-            if path is not None and st._cancelled(undos, d, path):
-                continue
-            hidden: list[tuple[int, str]] = []                          # (the date this entry's bytes may go, its object)
-            if path is not None:
-                for layer in layers.values():
-                    for p, h in ov.files_of(layer).items():
-                        if ov.under(p, path) and d in st.hiding(layer, p, _undos=undos):
-                            hidden.append((max(d.mtime, layer.mtime) + d.obj["wait"] + ov.DRIFT, h))
-            elif d.obj["layer"] in layers:
-                layer = layers[d.obj["layer"]]
-                hidden = [(max(d.mtime, layer.mtime) + d.obj["wait"] + ov.DRIFT, h) for h in ov.files_of(layer).values()]
-            undo_until = st.free_after(d)
-            row = {"record": d.id, "path": path, "layer": d.obj["layer"], "undo_until": undo_until,
-                   "bytes_may_go": min([t for t, _ in hidden], default=undo_until + ov.DRIFT), "last_bytes_may_go": max([t for t, _ in hidden], default=undo_until + ov.DRIFT),
-                   "objects": len({h for _, h in hidden}), "bytes": bytes_of(sorted({h for _, h in hidden}))}
-            key = path if path is not None else f"layer:{d.obj['layer']}"
-            if key not in rows or row["undo_until"] < rows[key]["undo_until"]:
-                rows[key] = row                                         # two records for one path print one row: the earliest undo date (section 7)
-        return [rows[k] for k in sorted(rows)]
+            for p, h in ov.files_of(layer).items():
+                hiding = st.hiding(layer, p, _undos=undos, _index=index)
+                if not hiding:
+                    visible.add(h)
+                for d in hiding:
+                    r = row(d.obj["path"], d.obj["path"], None)
+                    r["records"][d.id] = st.free_after(d)
+                    r["hidden"].append((max(d.mtime, layer.mtime) + d.obj["wait"] + ov.DRIFT, h))
+        out = []
+        shown = [k for k in sorted(rows) if rows[k]["hidden"]]       # a record that hides nothing is not a row (a folder delete fully cancelled by a list-form undo)
+        sizes = sizes_of(sorted({h for k in shown for _, h in rows[k]["hidden"]} - visible))       # one proved presence check for the whole report (round 19, DS19-9)
+        for key in shown:
+            r = rows[key]
+            undo_until = min(r["records"].values())
+            freed = sorted({h for _, h in r["hidden"]} - visible)
+            dates = [t for t, h in r["hidden"] if h not in visible]
+            out.append({"record": min(r["records"], key=lambda i: (r["records"][i], i)), "path": r["path"], "layer": r["layer"], "undo_until": undo_until,
+                        "bytes_may_go": min(dates, default=undo_until + ov.DRIFT), "last_bytes_may_go": max(dates, default=undo_until + ov.DRIFT),
+                        "objects": len(freed), "bytes": sum(sizes.get(h, 0) for h in freed)})
+        return out
 
     def raise_if_refused(self, report: Report) -> None:
         if report.refused:

@@ -55,6 +55,23 @@ class RecoverTests(StoreCase):
         self.assertTrue(recover.TOMBSTONE.match(numbered) and gcreport._NEWER_TOMBSTONE.fullmatch(numbered))
         self.assertEqual(report.renamed_back + report.failed, [SHA] if report.renamed_back else [numbered])
 
+    def test_two_tombstones_of_one_object_are_one_rename_and_one_duplicate_not_a_failure(self):
+        """Round 19 (Gemini): ``by_name`` was built once, so the second tombstone was renamed onto a name the first had just taken and recorded as failed."""
+        pins.write(self.store, "keep", [REF])
+        name = self.tombstone("a1b2c3")
+        numbered = f"{SHA} (1).gc-a1b2c3"
+        self.stub.files[self.rid][f"{FOLDER}/{numbered}"] = self.stub.files[self.rid][f"{FOLDER}/{name}"]
+        report = recover.recover(self.store)
+        self.assertEqual(report.failed, [], report)
+        self.assertEqual(report.renamed_back, [SHA])
+        self.assertEqual(self.files(), {f"{FOLDER}/{SHA}"})
+
+    def test_the_soak_reads_a_tombstones_object_with_the_one_parser(self):
+        """Round 19 (DeepSeek): ``name.partition(".gc-")`` read ``<sha> (1).gc-<run>`` as the object ``<sha> (1)``, so the soak deleted a pinned object's numbered tombstone."""
+        text = (pathlib.Path(__file__).resolve().parent.parent / "tools" / "soak_blob.py").read_text(encoding="utf-8")
+        self.assertNotIn('.partition(".gc-")', text)
+        self.assertIn("recover.TOMBSTONE", text)
+
     def test_an_unpinned_tombstone_is_left_to_the_quarantine(self):
         pins.write(self.store, "other", [refs.full("sha256:" + "ab" * 32)])
         name = self.tombstone()

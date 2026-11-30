@@ -73,10 +73,15 @@ def recover(store: "Store", witness: "str | None" = None) -> Recovery:
             if present is not None:
                 if present.get("type") != "dir" and present.get("id") and present.get("id") == entry.get("id"):
                     _delete_duplicate(store, folder, name, report)
+                    by_name.pop(name, None)
                 else:
                     report.differs.append(name)
                 continue
+            done = len(report.renamed_back)
             _rename_back(store, folder, name, sha, entry, report)
+            if len(report.renamed_back) > done:                          # ``<sha>`` is taken now: a second tombstone of the same object is a duplicate, not a rename onto it (round 19, Gemini)
+                by_name.pop(name, None)
+                by_name[sha] = entry
     return report
 
 

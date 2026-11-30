@@ -255,7 +255,10 @@ class Soak:
         pinned = {r.hex for wanted in pins.read_all_verified(store, witness).values() for r in wanted}
         deletable, adoptable = runs.deletable(store, run, self.args.grace_seconds), runs.adoptable(store, run)
         for folder, name in self._tombstones(store):
-            shaname, _, other = name.partition(".gc-")
+            match = recover.TOMBSTONE.match(name)                   # ``<sha> (n).gc-<run>`` too: the object is the sha, never ``<sha> (n)`` (round 19, DeepSeek)
+            if match is None:
+                continue
+            shaname, other = match.group(1), match.group(3)
             if shaname in pinned:
                 continue                             # recover renames it back; nothing deletes a pinned object's tombstone
             if other in deletable:

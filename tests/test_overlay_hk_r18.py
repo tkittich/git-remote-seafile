@@ -45,14 +45,27 @@ class TheRunFile(_WithAStore):
         self.writer.put([self.spec])
 
         def boom(*a, **k):
-            raise freshness.NotFresh("a lagging replica")
+            raise RuntimeError("a bug")
 
         self.hk.writer.stale_reads = boom                              # type: ignore[method-assign]
-        with self.assertRaises(freshness.NotFresh):
+        with self.assertRaises(RuntimeError):
             self.hk.report()
         names = [k for k in self.stub.files[self.rid] if "/gc/runs/" in k]
         self.assertEqual([n for n in names if n.endswith(".json")].__len__(), 1)
         self.assertEqual([n for n in names if n.endswith(".done")], [], "a run with no done file died: its tombstones are adopted, not aged from a done time")
+
+    def test_a_listing_that_cannot_be_proved_is_a_refusal_and_the_run_is_closed(self):
+        """Round 19 (DeepSeek, Gemini, GLM): another writer between the root and a folder is a refusal with a done file, not a traceback and a dead run."""
+        self.writer.put([self.spec])
+
+        def not_fresh(*a, **k):
+            raise freshness.NotFresh("the listing of /x/layers is not the folder /x named")
+
+        self.hk.writer.stale_reads = not_fresh                         # type: ignore[method-assign]
+        report = self.hk.report()
+        self.assertIn("not the folder", report.refused)
+        names = [k for k in self.stub.files[self.rid] if "/gc/runs/" in k]
+        self.assertEqual(len([n for n in names if n.endswith(".done")]), 1)
 
     def test_a_fresh_store_is_not_an_overlay_store_and_gets_no_run_file(self):
         before = set(self.stub.files.get(self.rid, {}))
