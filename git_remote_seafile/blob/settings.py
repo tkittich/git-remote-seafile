@@ -27,7 +27,7 @@ def refusal(name: str, value: Any) -> str:
     if name == "pending-expiry":
         return "pending-expiry is not a setting any more: a put's lease is fixed at 6 hours and a long put renews it"
     if name == "wait" and _is_int(value) and value < 2 * DRIFT:
-        return "wait must be at least 2 hours: an undo has to finish a drift before its delete can be freed, and a shorter wait leaves no time (try: sfblob config wait 7d)"
+        return "wait must be at least 2 hours: an undo window is the wait less an hour, and a shorter wait leaves no time (try: sfblob config wait 7d)"
     if name == "housekeeping" and value not in HOUSEKEEPING_MODES:
         return f"housekeeping can be one of {', '.join(HOUSEKEEPING_MODES)} (try: sfblob config housekeeping report-only)"
     return ""
