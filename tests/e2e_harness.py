@@ -161,7 +161,27 @@ class _Handler(BaseHTTPRequestHandler):
         return json.dumps(f"http://127.0.0.1:{self.stub.port}/seafhttp/files/uuid/{quote(leaf, safe='')}").encode("utf-8")
 
     def do_GET(self):
-        self._drain()
+        """A directory listing a ``lagging_replica`` picks is answered from that replica's snapshot: ids, listings, times and sizes all from the snapshot, consistent
+        with each other (PROTOCOL F16: a lagging replica passes the ``oid`` chain; only a witness in the same listing catches it)."""
+        stub = self.stub
+        if stub.lag and urlparse(self.path).path.startswith("/api2/repos/") and urlparse(self.path).path.endswith("/dir/"):
+            self._drain()
+            p = self._query_p()
+            actor = self.headers.get("X-GRS-Actor")
+            for snap, pred in stub.lag:
+                if pred(p, actor):
+                    with stub.lag_lock:
+                        saved = (stub.files, stub.mtimes, stub.birth)
+                        stub.files, stub.mtimes, stub.birth = snap["files"], snap["mtimes"], snap["birth"]
+                        try:
+                            return self._do_get(drained=True)
+                        finally:
+                            stub.files, stub.mtimes, stub.birth = saved
+        return self._do_get()
+
+    def _do_get(self, drained: bool = False):
+        if not drained:
+            self._drain()
         path = urlparse(self.path).path
         for pred, fn in list(getattr(self.stub, "get_hooks", [])):
             if pred(self.path):
@@ -639,6 +659,9 @@ class SeafileStub:
         #: Writes (POST, DELETE) seen since the last reset (``fail_write_n`` counts them).
         self.write_calls = 0
         self.dir_lock = threading.Lock()
+        #: Lagging replicas: ``(snapshot, predicate(path, actor))``; a listing the predicate picks is served from the snapshot (``lagging_replica``).
+        self.lag: "list[tuple[dict, Any]]" = []
+        self.lag_lock = threading.RLock()
         #: A substring of an uploaded path that makes the upload leave a ``(SFConflict ...)``
         #: copy beside it, and the copies left (ROADMAP Z33, X7).
         self.conflict_copy_for = ""
@@ -658,6 +681,16 @@ class SeafileStub:
         self.port = 0
         self._httpd = None
         self._thread = None
+
+    def snapshot(self) -> "dict[str, Any]":
+        """A consistent copy of the library as it is now (files, times, births): what a lagging replica holds."""
+        import copy
+        return {"files": copy.deepcopy(self.files), "mtimes": copy.deepcopy(self.mtimes), "birth": copy.deepcopy(self.birth)}
+
+    def lagging_replica(self, snapshot: "dict[str, Any]", predicate: "Any" = lambda path, actor: True) -> None:
+        """From now on every directory listing whose ``predicate(path, actor)`` is true is answered from ``snapshot`` (a replica that has not seen the later writes).
+        The snapshot is consistent, so ids and listings agree and the ``oid`` chain passes: only a witness in the same root listing catches it (F16, I9)."""
+        self.lag.append((snapshot, predicate))
 
     # -- lifecycle --------------------------------------------------------
     def start(self) -> "SeafileStub":
@@ -682,6 +715,7 @@ class SeafileStub:
         return f"http://127.0.0.1:{self.port}"
 
     def reset(self) -> None:
+        self.lag.clear()
         self.files.clear()
         self.faults.clear()
         self.listing_cache.clear()

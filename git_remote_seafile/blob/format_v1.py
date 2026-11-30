@@ -33,6 +33,9 @@ MACHINE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 SETTING_NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
 KNOWN_NEEDS: set = set()                 # feature names this version understands (``needs`` in a record); empty in v1
 OUR_FOLDERS = ("layers", "pending", "deletes", "settings")
+#: The order a reader lists them in (draft section 4 rule 5): ``pending/`` first, so a put that finishes between two listings is seen as a pending file or as a layer,
+#: never as neither.  ``OUR_FOLDERS`` is the layout list and is not an order of reading.
+READ_ORDER = ("pending", "layers", "deletes", "settings")
 
 
 class FormatError(ValueError):

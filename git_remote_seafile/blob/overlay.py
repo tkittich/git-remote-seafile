@@ -116,6 +116,7 @@ class Store:
     undos: "list[Rec]" = field(default_factory=list)
     settings: "list[Rec]" = field(default_factory=list)
     invalid: "dict[str, int]" = field(default_factory=dict)    # files under layers/, pending/, deletes/, settings/ that are not valid records, by folder
+    invalid_files: "list[tuple[str, int, int]]" = field(default_factory=list)   # (path, size, listed time) of each of those files: ``status`` names them (round 18, W6)
     too_new: bool = False                                       # a later format was met: read-only, frees nothing
     too_new_in: "set[str]" = field(default_factory=set)
     name_seq: int = 0                                           # the largest ``seq`` in the name of any file under the four folders, valid or not
@@ -350,6 +351,7 @@ def load(files: "Iterable[tuple[str, int, bytes]]") -> Store:
         if parsed is None:
             folder = path.split("/", 1)[0]
             st.invalid[folder] = st.invalid.get(folder, 0) + 1
+            st.invalid_files.append((path, len(data), mtime))
             continue
         if parsed[1] is not None:
             st.name_seq = max(st.name_seq, parsed[1])
@@ -375,6 +377,7 @@ def load(files: "Iterable[tuple[str, int, bytes]]") -> Store:
             if not newer:
                 folder = _FOLDER[kind]
                 st.invalid[folder] = st.invalid.get(folder, 0) + 1
+                st.invalid_files.extend((path, len(data), mtime) for path, mtime, data in copies)
             continue
         bucket[kind].append(ok)
     return st

@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
 from .overlay_put import OverlayWriter
@@ -119,12 +120,12 @@ class Housekeeper:
         return report
 
     def _decide(self, st: ov.Store, report: Report, run_file: Any, now: int) -> None:
-        root = freshness._root(self.store)
+        root = self.writer.fresh_root()                 # the one root listing: the run file is proved in it and every later read descends from it (D33)
         gc = freshness._child(self.store, root, "gc", "the gc folder")
         runs = freshness._child(self.store, gc, "runs", "gc/runs")
         if run_file.copies[0].rpartition("/")[2] not in runs.names():
             raise freshness.NotFresh("the run file written a moment ago is not in the proved gc/runs listing: nothing is decided from it")
-        stale = self.writer.stale_reads(st, folders=("layers", "pending", "deletes", "settings"), all_shards=True)
+        stale = self.writer.stale_reads(st, root, folders=fmt.READ_ORDER, all_shards=True)
         if stale:
             report.refused = f"the read of the store was stale (it did not see {len(stale)} file(s), e.g. {stale[0]}): nothing is decided from it"
             return
@@ -139,14 +140,14 @@ class Housekeeper:
             report.refused = f"the two routes to the candidates disagree on {len(report.disagreement)} object(s), e.g. {report.disagreement[0][:12]}: nothing is decided"
             return
         report.due = sorted(cand)
-        report.bytes_due = self._bytes(report.due)
+        report.bytes_due = self._bytes(report.due, root)
         expired = {h for pf in st.pending if now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
         report.dead_puts = sorted(set(report.due) & expired)
         report.dates = self._dates(st)
 
-    def _bytes(self, hashes: "list[str]") -> int:
+    def _bytes(self, hashes: "list[str]", root: "freshness.Listing") -> int:
         """The listed sizes of these objects from proved fan-out listings (an object not listed counts 0: it is already gone)."""
-        sizes = self.writer.proved_presence(hashes)
+        sizes = self.writer.proved_presence(hashes, root)
         return sum(sizes.get(h, 0) for h in hashes)
 
     @staticmethod

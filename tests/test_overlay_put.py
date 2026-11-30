@@ -268,15 +268,16 @@ class TheClaim(_WithAWriter):
         self.assertGreater(r.seq, 9999)
         self.assertTrue(any("pending/" in n for n in r.notes))
 
-    def test_a_put_beside_an_unreadable_layer_refuses_and_writes_nothing(self):
+    def test_a_put_beside_an_unreadable_layer_goes_on_with_a_note_and_freeing_stays_closed(self):
+        """D37 (round 18, Opus): a file that does not decode counts for no reader and orders nothing anyone can read; the put notes it and goes on, ``verdict`` is the gate."""
         self.writer.put([self.spec])
         name = f"{self.store.root}/layers/0/0000000001-{'b' * 64}"
         self.stub.files[self.rid][name] = b"junk"
-        before = len(self.files())
-        with self.assertRaises(StoreError) as caught:
-            self.writer.put([self.second()])
-        self.assertIn("layers/", str(caught.exception))
-        self.assertEqual(len(self.files()), before)
+        r = self.writer.put([self.second()])
+        self.assertTrue(r.stored, r.why)
+        self.assertTrue(any("layers/" in n and "clear-invalid" in n for n in r.notes), r.notes)
+        self.assertGreater(r.seq, 1)                                       # the claim counted the bad name too
+        self.assertEqual(self.writer.read_store().verdict(None)[0], "refuse")
 
     def test_a_stale_read_of_deletes_makes_the_put_start_again_with_a_higher_claim(self):
         first = self.writer.put([self.spec])
