@@ -118,7 +118,7 @@ class OneProvedRoot(_Base):
 
 
 class OutcomesAndCleanup(_Base):
-    def test_a_layer_over_the_cap_only_with_its_real_parents_is_refused_before_the_flag_and_keeps_no_pending_file(self):
+    def test_a_layer_over_the_cap_only_with_its_real_parents_is_refused_before_the_flag(self):
         w = self.writer()
         for i in range(40):
             w.write_record("layer", {"v": 1, "kind": "layer", "seq": i + 1, "parents": [], "expires": 10 ** 9, "machine": f"m{i}", "complete": [],
@@ -135,7 +135,7 @@ class OutcomesAndCleanup(_Base):
                 w.put([spec])
         finally:
             fmt.MAX_COMPRESSED = old
-        self.assertEqual(len(w.read_store().pending), 0, "no layer could have landed: no pending file is kept")
+        self.assertEqual(len(w.read_store().pending), 1, "no layer landed, but the object was uploaded: the newest pending file names it until it expires (round 19, D60)")
 
     def test_an_api_error_around_the_layer_write_is_unknown_not_a_traceback(self):
         w = self.writer()
@@ -157,7 +157,7 @@ class OutcomesAndCleanup(_Base):
         r = w.put([self.file("a.txt", b"alpha")])
         self.assertEqual(r.outcome, "not stored")
         st = w.read_store()
-        self.assertEqual((len(st.late_layers()), st.pending), (0, []))
+        self.assertEqual((len(st.late_layers()), len(st.pending)), (0, 1))     # no late layer; the newest pending file stays for the uploaded object (round 19, D60)
         self.assertNotEqual(st.verdict(None)[0], "refuse")
 
     def test_a_failing_look_for_hiding_deletes_is_a_note_not_a_failed_put(self):

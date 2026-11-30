@@ -270,6 +270,8 @@ class Store:
                     keep.add(h)
         for pf in self.pending:
             (cand if now > pf.mtime + pf.obj["ttl"] + drift else keep).update(pf.obj["objects"])
+        for late in self.late_layers():                                 # a late layer names nothing, so what only it names is a candidate: no reading returns it (round 19, D60)
+            cand.update(files_of(late).values())
         return keep, cand - keep
 
     def keep_set_slow(self, now: int, *, drift: int = DRIFT) -> "tuple[set[str], set[str]]":
@@ -280,6 +282,8 @@ class Store:
         cand: set[str] = set()
         for layer in self.layers:
             if layer.mtime > layer.obj["expires"]:
+                for node in layer.obj["tree"].values():                 # a late layer: what only it names is a candidate (round 19, D60)
+                    cand.update(e[5] for e in node["entries"] if e[1] == "f")
                 continue
             whole = [d for d in self.deletes if d.obj["layer"] == layer.id
                      and not any(u.obj["cancels"] == d.id and u.obj["paths"] == "all" for u in live)]

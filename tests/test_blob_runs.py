@@ -67,23 +67,30 @@ class RunFileTests(StoreCase):
     def test_a_run_deletes_only_after_the_grace_between_the_run_files_not_before(self):
         self.make_run("old", T0, T0 + 10)
         self.make_run("soon", T0 + DAY - 5)                       # starts a few seconds short of a day after old ended... minus ten
-        self.assertEqual(runs.deletable(self.store, "soon"), set())
+        self.assertEqual(runs.deletable(self.store, "soon", DAY), set())
         self.make_run("later", T0 + 10 + DAY)                     # exactly the grace after old's done file
-        self.assertEqual(runs.deletable(self.store, "later"), {"old"})
+        self.assertEqual(runs.deletable(self.store, "later", DAY), {"old"})
         self.make_run("edge", T0 + DAY + 5)                       # past a day from old's *start*, short of a day from its done file (round 19, Gemini: a mutant aged from the start survived)
-        self.assertEqual(runs.deletable(self.store, "edge"), set())
+        self.assertEqual(runs.deletable(self.store, "edge", DAY), set())
+
+    def test_the_grace_has_no_default(self):
+        """Round 19 (DeepSeek): the default was one day, and a housekeeper that forgot the argument would delete after a day when the draft promises seven."""
+        self.make_run("old", T0, T0 + 10)
+        self.make_run("later", T0 + 10 + DAY)
+        with self.assertRaises(TypeError):
+            runs.deletable(self.store, "later")                    # type: ignore[call-arg]
 
     def test_a_run_with_no_done_file_is_adopted_and_never_deletable_however_old(self):
         self.make_run("died", T0)                                  # no done file
         self.make_run("now", T0 + 30 * DAY)
-        self.assertEqual(runs.deletable(self.store, "now"), set())
+        self.assertEqual(runs.deletable(self.store, "now", DAY), set())
         self.assertEqual(runs.adoptable(self.store, "now"), {"died"})
 
     def test_a_run_is_never_in_its_own_set_and_needs_its_own_file(self):
         self.make_run("me", T0, T0 + 5)
-        self.assertNotIn("me", runs.deletable(self.store, "me"))
+        self.assertNotIn("me", runs.deletable(self.store, "me", DAY))
         with self.assertRaises(store.StoreError):
-            runs.deletable(self.store, "no-such-run")
+            runs.deletable(self.store, "no-such-run", DAY)
 
     def test_the_clock_is_the_servers_listed_mtime_not_the_local_one(self):
         # A local clock a year fast changes nothing: only the stored mtimes decide.
@@ -91,7 +98,7 @@ class RunFileTests(StoreCase):
         self.make_run("new", T0 + 20)
         import time
         with unittest.mock.patch.object(time, "time", return_value=T0 + 400 * DAY):
-            self.assertEqual(runs.deletable(self.store, "new"), set())
+            self.assertEqual(runs.deletable(self.store, "new", DAY), set())
 
 
 if __name__ == "__main__":

@@ -95,7 +95,7 @@ def runs(store: "Store") -> "dict[str, Run]":
     return {r: Run(r, started.get(r), finished.get(r)) for r in sorted(set(started) | set(finished))}
 
 
-def deletable(store: "Store", this_run: str, grace_seconds: int = DAY) -> "set[str]":
+def deletable(store: "Store", this_run: str, grace_seconds: int) -> "set[str]":
     """The earlier runs whose tombstones *this_run* may delete: a done file, and this run's file written at least the grace after it.
 
     Measured between two run files' listed mtimes.  A run with no done file is never in the set (it is adopted, not deleted)."""

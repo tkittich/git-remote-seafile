@@ -170,6 +170,7 @@ class OverlayWriter:
         self.margin = margin
         self.last_root: "freshness.Listing | None" = None      # the root listing that showed this writer's newest witnessed pending file
         self.last_pending: "Written | None" = None             # ... and that file
+        self.uploaded = False                                  # this put uploaded at least one object (round 19, D60: then its pending file is not deleted on a failure)
         self.client = store.client
         self.repo = store.repo_id
         if actor:
@@ -431,6 +432,8 @@ class OverlayWriter:
                     except Exception as exc:                  # noqa: BLE001 - recorded, raised below
                         mid["error"] = exc
 
+                if digest not in presence:
+                    self.uploaded = True
                 stored = self.store.put(spec.source, progress=progress if tick is not None else None, presence=presence)
                 if stored.ref.hex != digest:
                     raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
@@ -477,9 +480,11 @@ class OverlayWriter:
         except fmt.FormatError as exc:
             raise StoreError(f"{exc}; the largest folders are {_largest_folders(hashed)}") from None
         result = PutResult(objects=objects)
+        self.uploaded = False
         written: list[Written] = []                              # every pending file this put wrote
         late: list[Written] = []
         keep_pending = False
+        keep_newest = False
         previous: "Written | None" = None
         try:
             for attempt in range(1, attempts + 1):
@@ -566,8 +571,11 @@ class OverlayWriter:
                     result.notes.append("could not check whether a delete made during the put hides it: run `sfblob status`")
                 return result
             result.why = "the layer was not listed in time after every try: " + ", ".join(result.restarts)
+            keep_newest = self.uploaded
             return result
         except (StoreError, SeafileAPIError) as exc:
+            if self.uploaded and not keep_pending:
+                keep_newest = True                               # a put that died after an upload leaves its newest pending file (it names the objects until it expires), never nothing (D60)
             if keep_pending:                                     # the layer's answer is unknown: it may land later; its pending file expires on its own
                 result.outcome, result.why = "unknown", str(exc)
                 return result
@@ -576,7 +584,7 @@ class OverlayWriter:
             for lw in late:                                      # a late layer counts for no reader and its listed time is fixed: it goes on **every** exit (round 18, E3)
                 self.delete_copies(lw)
             if not keep_pending:
-                for w in list(written):
+                for w in list(written[:-1] if keep_newest and written else written):      # the newest pending file stays when objects were uploaded and no layer names them
                     self.delete_copies(w, written)
 
     @staticmethod

@@ -133,7 +133,7 @@ class ProgressRenewal(_Base):
             w.put([self.file("a.txt", b"alpha")])
         self.assertIn("renewal could not be written", str(ctx.exception))
         self.assertEqual(calls["n"], 1, "a failed renewal was tried again on every block")
-        self.assertEqual(self.pending_files(), [], "pending files were left behind")
+        self.assertEqual(len(self.pending_files()), 1, "the object was uploaded: exactly the newest pending file stays (D60), no more")
 
     def _lapse(self, where: str):
         a, b = self.file("a.txt", b"alpha"), self.file("b.txt", b"beta")
@@ -198,6 +198,49 @@ class TheNewestFileDecides(_Base):
         r = w.put([self.file("a.txt", b"alpha")])
         self.assertTrue(r.stored, r.why)
         self.assertEqual([x.obj["expires"] for x in w.read_store().layers], [1099])
+
+
+class TheObjectsOfAPutThatDied(_Base):
+    """D60 (DeepSeek DS19-3, GLM G1/G3): objects uploaded by a put that failed were named by nothing, so no rule could ever free them."""
+
+    def test_a_put_that_fails_after_uploading_leaves_its_newest_pending_file_and_the_object_is_a_dead_puts_after_the_expiry(self):
+        from git_remote_seafile.blob import overlay_hk as hk
+        w = self.writer()
+        w._renew = lambda *a, **k: (_ for _ in ()).throw(StoreError("the renewal could not be written"))    # type: ignore[method-assign]
+        real = self.store.put
+
+        def wrapped(path, progress=None, pin=None, presence=None):
+            self.stub.clock = 1060
+            progress(1, 2)
+            return real(path, progress=progress, pin=pin, presence=presence)
+
+        self.store.put = wrapped                                         # type: ignore[method-assign]
+        spec = self.file("a.txt", b"alpha")
+        with self.assertRaises(StoreError):
+            w.put([spec])
+        digest = op.sha256_file(spec.source)[0]
+        st = w.read_store()
+        self.assertEqual([pf.obj["for"] for pf in st.pending], ["put"])
+        self.store.put = real                                            # type: ignore[method-assign]
+        self.stub.clock = 1060 + 100 + 3600 + 10                         # past the file's expires and the drift
+        report = hk.Housekeeper(self.store, "m1", local_now=lambda: float(self.stub.clock or 0)).report()
+        self.assertTrue(report.decided, report.refused)
+        self.assertIn(digest, report.due)
+        self.assertIn(digest, report.dead_puts)
+
+    def test_an_object_only_a_late_layer_names_is_a_candidate_in_both_routes(self):
+        spec = self.file("a.txt", b"alpha")
+        digest, size = op.sha256_file(spec.source)
+        w = self.writer()
+        tree = op.tree_of([(spec, digest, size)], [])
+        self.store.put(spec.source)
+        self.stub.clock = 1500
+        w.write_record("layer", w.layer_obj(1, [], 1100, [], tree))      # listed at 1500, after its expires 1100: late
+        valid = w.read_store()
+        self.assertEqual(len(valid.late_layers()), 1)
+        keep, cand = valid.keep_set(1600)
+        _, slow = valid.keep_set_slow(1600)
+        self.assertEqual((digest in cand, digest in slow, digest in keep), (True, True, False))
 
 
 class AfterRead(_Base):
