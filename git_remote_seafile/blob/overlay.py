@@ -69,6 +69,16 @@ def files_of(layer: Rec) -> "dict[str, str]":
     return out
 
 
+def entries_of(layer: Rec) -> "dict[str, tuple[str, int, int, bool]]":
+    """Every file of a layer's tree with what a restore needs: store path -> (hash, size, mtime_ns, executable)."""
+    out: dict[str, tuple[str, int, int, bool]] = {}
+    for folder, node in layer.obj["tree"].items():
+        for e in node["entries"]:
+            if e[1] == "f":
+                out[f"{folder}/{e[0]}" if folder else e[0]] = (e[5], int(e[2]), int(e[3]), bool(e[4]))
+    return out
+
+
 class _Trie:
     """The view as a trie: a file at a node, children by name.  A file at ``q`` removes the files above and everything below ``q``; a complete folder drops its
     subtree (section 5, rules 4 and 7)."""
@@ -89,7 +99,7 @@ class _Trie:
                 return
         node[1].pop(parts[-1], None)
 
-    def set(self, path: str, value: str) -> None:
+    def set(self, path: str, value: Any) -> None:
         node = self.root
         node[0] = None
         for part in path.split("/"):
@@ -98,8 +108,8 @@ class _Trie:
         node[1] = {}                                       # a file shadows everything below it
         node[0] = value
 
-    def items(self) -> "dict[str, str]":
-        out: dict[str, str] = {}
+    def items(self) -> "dict[str, Any]":
+        out: dict[str, Any] = {}
         stack = [("", self.root)]
         while stack:
             prefix, node = stack.pop()
@@ -188,6 +198,10 @@ class Store:
         return max((x for x in self.settings if x.obj["name"] == name), key=lambda x: (x.mtime, x.id), default=None)
 
     # ---- the view ------------------------------------------------------------------------------------------------------------------------------------
+    def view_entries(self, *, at_date: "int | None" = None, upto: "str | None" = None) -> "dict[str, tuple[str, int, int, bool]]":
+        """The same reading as ``view`` with what a restore needs: path -> (hash, size, mtime_ns, executable)."""
+        return self._view(at_date, upto, True)
+
     def view(self, *, at_date: "int | None" = None, upto: "str | None" = None) -> "dict[str, str]":
         """The files a reading returns: path -> hash.
 
@@ -196,6 +210,9 @@ class Store:
         hides a path in layers older than itself; a complete folder clears what older layers stored under it; a newer file at ``p`` shadows everything under ``p/``
         and a newer entry at ``p/c`` shadows an older file at ``p`` (the view is always a tree).
         """
+        return self._view(at_date, upto, False)
+
+    def _view(self, at_date: "int | None", upto: "str | None", detail: bool) -> "dict[str, Any]":
         gone = self.gone_layers()
         keep_ids = self.ancestors(upto) if upto is not None else None
         undos, index = self._undos_by_record(), self._path_deletes()
@@ -205,7 +222,7 @@ class Store:
                 continue
             for c in layer.obj["complete"]:
                 trie.clear(c)
-            for p, h in files_of(layer).items():
+            for p, h in (entries_of(layer) if detail else files_of(layer)).items():
                 if not (index and self.hiding(layer, p, _undos=undos, _index=index)):
                     trie.set(p, h)
         return trie.items()
