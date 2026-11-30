@@ -1,0 +1,349 @@
+"""Names: how a stored name is made from a path, and where a stored name may be restored (BLOB_NAMES.md; decision D129 revised, round 23).
+
+Four forms, **disjoint by their first component** (so no name can shadow another, and there is no mapping to configure):
+
+* inside ``$HOME`` and under no marker: the path relative to home, ``docs/a.txt`` (a top-level folder starting with ``+`` is refused);
+* below a folder that holds a ``.sfblob`` marker (``root: work``): ``+work/<path inside that folder>`` (the nearest marker above the path wins);
+* outside home, under no marker: ``+abs/<drive or first component>/...`` (``+abs/e/work/x.bin``, ``+abs/srv/data/y``, ``+abs/unc/host/share/f``; a WSL ``drvfs`` mount reads as its drive);
+* in a shared store, a person's home: ``+u/<user>/<path inside home>``.
+
+Everything here is a pure function of strings and a few callbacks, so the rules of Windows and of POSIX are both tested on any host (``flavor`` is ``"windows"`` or ``"posix"``).  What this module
+does **not** do: it reads no store, makes no request and writes nothing but a marker and this machine's list of roots.  **A marker is information, not authority**: it names a root, never a store,
+a library or a destination.  ``get`` writes only where the person typed (``-o DIR``, a typed path) or into this machine's own place for the name (``own_place``), and every component it writes
+passes ``check_component`` and stays under the destination (``restore_path``)."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import tempfile
+import unicodedata
+from collections.abc import Callable, Mapping
+from pathlib import Path, PurePath, PurePosixPath, PureWindowsPath
+from typing import Literal
+
+Flavor = Literal["windows", "posix"]
+
+MARKER = ".sfblob"
+MARKER_HEAD = "# sfblob root v1"
+FIXED = ("abs", "u")                                      # first components the tool gives a meaning: not root names
+ROOT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_DEVICE = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.IGNORECASE)
+_WIN_BAD = set('<>:"|?*')
+_MOUNT_SOURCE = re.compile(r"^([A-Za-z]):")
+
+
+class NamesError(ValueError):
+    """A refusal with its fix: ``str(exc)`` says what is wrong, ``exc.hint`` the command or rename that works (the surface prints both)."""
+
+    def __init__(self, reason: str, hint: str = "") -> None:
+        super().__init__(reason)
+        self.hint = hint
+
+
+def _pure(flavor: Flavor) -> "type[PurePath]":
+    return PureWindowsPath if flavor == "windows" else PurePosixPath
+
+
+# ---- one component ----------------------------------------------------------------------------------------------------------------------------------
+def check_storable(component: str) -> None:
+    """The rule of ``BLOB_FORMAT_V1.md`` for one name: not empty, not ``.`` or ``..``, no ``/`` or ``\\``, no control character."""
+    if component in ("", ".", "..") or "/" in component or "\\" in component:
+        raise NamesError(f"{component!r} cannot be a stored name")
+    for ch in component:
+        o = ord(ch)
+        if o < 32 or o == 127 or 0xD800 <= o <= 0xDFFF:
+            raise NamesError(f"a control character in {component!r} cannot be stored")
+
+
+def check_component(component: str, flavor: Flavor) -> "str | None":
+    """Why *component* cannot be written on this OS (``None``: it can).  On Windows: no ``:`` (a drive, or an NTFS alternate data stream: ``dest / 'd:' / 'x'`` is ``d:x``, outside ``dest``),
+    none of ``<>"|?*``, no device name (``CON``, ``NUL``, ``COM1``... with any extension), no trailing dot or space, at most 255 characters; on every OS no ``.``, ``..``, empty or NUL."""
+    if component in ("", ".", ".."):
+        return "an empty, '.' or '..' name"
+    if "\x00" in component or "/" in component:
+        return "a NUL or '/' in a name"
+    if len(component) > 255:
+        return "a name longer than 255 characters"
+    if flavor == "windows":
+        if any(ch in _WIN_BAD or ord(ch) < 32 for ch in component) or "\\" in component:
+            return "a character Windows does not allow in a name (one of <>:\"|?* or a control character)"
+        if _DEVICE.match(component):
+            return "a device name on Windows (CON, NUL, COM1, ...)"
+        if component[-1] in ". ":
+            return "a name ending in a dot or a space on Windows"
+    return None
+
+
+# ---- the marker and this machine's roots -------------------------------------------------------------------------------------------------------------
+def check_root_name(name: str) -> None:
+    if name in FIXED:
+        raise NamesError(f'"{name}" is a built-in name', "choose another: sfblob root work FOLDER")
+    if not ROOT_NAME.match(name):
+        raise NamesError(f"{name!r} is not a root name (letters, digits, '.', '_', '-'; at most 64)", "choose another: sfblob root work FOLDER")
+
+
+def parse_marker(text: str) -> str:
+    """The root name a marker file says.  A marker that is not ours is an error (it would silently change names), never ignored."""
+    lines = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not lines or lines[0] != MARKER_HEAD:
+        raise NamesError(f"{MARKER} is not an sfblob root marker (it must start with {MARKER_HEAD!r})")
+    names = [ln[5:].strip() for ln in lines[1:] if ln.startswith("root:")]
+    if len(names) != 1:
+        raise NamesError(f"{MARKER} must name exactly one root (a line 'root: NAME')")
+    check_root_name(names[0])
+    return names[0]
+
+
+def marker_text(name: str) -> str:
+    check_root_name(name)
+    return f"{MARKER_HEAD}\nroot: {name}\n"
+
+
+def default_reader(folder: "PurePath") -> "str | None":
+    """The text of ``folder/.sfblob`` on this machine, or ``None`` (no such file, or not readable): the only place a name reads the disk."""
+    try:
+        return (Path(str(folder)) / MARKER).read_text(encoding="utf-8")
+    except (OSError, UnicodeError):
+        return None
+
+
+def write_marker(folder: str, name: str) -> Path:
+    """Write ``folder/.sfblob`` (the folder must exist).  A marker that names the same root is left as it is; one that names another root is refused."""
+    path = Path(folder) / MARKER
+    try:
+        have = parse_marker(path.read_text(encoding="utf-8"))
+    except OSError:
+        have = None
+    if have is not None and have != name:
+        raise NamesError(f"{folder} is already the root {have!r}", f"remove {path} first, or use: sfblob root {have} {folder}")
+    if have is None:
+        path.write_text(marker_text(name), encoding="utf-8", newline="\n")
+    return path
+
+
+class Roots:
+    """This machine's list of roots (name -> folder): a convenience for ``get +work/...``, never consulted to make a name.  One name is one folder here: a second folder with the same name is refused
+    (the name would stand for two places: round 23, the DFS rule 'refuse at creation')."""
+
+    def __init__(self, path: "str | os.PathLike[str] | None" = None) -> None:
+        self.path = Path(path) if path is not None else default_registry_path()
+
+    def load(self) -> "dict[str, str]":
+        try:
+            data = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            return {}
+        roots = data.get("roots") if isinstance(data, dict) else None
+        return {str(k): str(v) for k, v in roots.items()} if isinstance(roots, dict) else {}
+
+    def add(self, name: str, folder: str) -> None:
+        check_root_name(name)
+        roots = self.load()
+        old = roots.get(name)
+        if old is not None and os.path.normcase(os.path.realpath(old)) != os.path.normcase(os.path.realpath(folder)):
+            raise NamesError(f'"{name}" is already the root of {old} on this machine', f"choose another name: sfblob root {name}2 {folder}")
+        roots[name] = os.path.realpath(folder)
+        self._save(roots)
+
+    def remove(self, name: str) -> None:
+        roots = self.load()
+        if roots.pop(name, None) is not None:
+            self._save(roots)
+
+    def _save(self, roots: "dict[str, str]") -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd, tmp = tempfile.mkstemp(dir=str(self.path.parent), prefix=".roots-")
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8", newline="\n") as f:
+                json.dump({"v": 1, "roots": roots}, f, sort_keys=True, indent=1)
+            os.replace(tmp, self.path)
+        except BaseException:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+            raise
+
+
+def default_registry_path() -> Path:
+    if os.name == "nt":
+        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
+    else:
+        base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
+    return Path(base) / "sfblob" / "roots.json"
+
+
+def make_root(folder: str, name: str, registry: "Roots") -> Path:
+    """``sfblob root NAME FOLDER``: refuse a name that is built in or already another folder's here, then write the marker and record the folder."""
+    check_root_name(name)
+    if not os.path.isdir(folder):
+        raise NamesError(f"{folder} is not a folder", f"create it first, or: sfblob root {name} an-existing-folder")
+    registry.add(name, folder)                      # before the marker: a refusal leaves nothing behind
+    return write_marker(folder, name)
+
+
+# ---- a path's name -----------------------------------------------------------------------------------------------------------------------------------
+def _under(path: PurePath, base: PurePath, flavor: Flavor) -> "list[str] | None":
+    """The parts of *path* below *base*, or ``None`` when it is not below it (a Windows comparison ignores case, as the volume does)."""
+    pp, bp = list(path.parts), list(base.parts)
+    if len(pp) < len(bp):
+        return None
+    if flavor == "windows":
+        same = [a.casefold() for a in pp[: len(bp)]] == [b.casefold() for b in bp]
+    else:
+        same = pp[: len(bp)] == bp
+    return pp[len(bp):] if same else None
+
+
+def root_of(path: str, *, flavor: Flavor, read_marker: "Callable[[PurePath], str | None]" = default_reader) -> "tuple[str, PurePath] | None":
+    """``(root name, the folder that holds the marker)`` of the nearest marker at or above *path*, or ``None``.  The path is a real path (the caller applied ``realpath``)."""
+    p = _pure(flavor)(path)
+    for folder in (p, *p.parents):
+        text = read_marker(folder)
+        if text is not None:
+            return parse_marker(text), folder
+    return None
+
+
+def parse_wsl_mounts(proc_mounts: str) -> "dict[str, str]":
+    """Mount point -> drive letter for the Windows drives WSL mounts (``drvfs``, or ``9p`` with a drive as its source), read once from ``/proc/mounts``."""
+    out: "dict[str, str]" = {}
+    for line in proc_mounts.splitlines():
+        f = line.split()
+        if len(f) < 4:
+            continue
+        m = _MOUNT_SOURCE.match(f[0])
+        if f[2] == "drvfs" or (f[2] == "9p" and (m is not None or "aname=drvfs" in f[3])):
+            if m is not None:
+                out[f[1].rstrip("/") or "/"] = m.group(1).lower()
+    return out
+
+
+def _abs_parts(p: PurePath, flavor: Flavor, wsl_mounts: "Mapping[str, str] | None") -> "list[str]":
+    if flavor == "windows":
+        w = PureWindowsPath(p)
+        drive = w.drive
+        if drive.startswith("\\\\"):                                         # \\host\share
+            host, _, share = drive[2:].partition("\\")
+            return ["unc", host.lower(), share.lower(), *w.parts[1:]]
+        if len(drive) == 2 and drive[1] == ":":
+            return [drive[0].lower(), *w.parts[1:]]
+        raise NamesError(f"{p} has no drive: give the full path", "use a path that starts with a drive letter")
+    parts = list(p.parts[1:])
+    if wsl_mounts:
+        best = max((m for m in wsl_mounts if m != "/" and (str(p) == m or str(p).startswith(m + "/"))), key=len, default=None)
+        if best is not None:
+            return [wsl_mounts[best], *str(p)[len(best):].split("/")[1:]]
+    return parts
+
+
+def name_of(path: str, *, flavor: Flavor, home: str, user: "str | None" = None, read_marker: "Callable[[PurePath], str | None]" = default_reader,
+            wsl_mounts: "Mapping[str, str] | None" = None) -> str:
+    """The stored name of *path* (a real, absolute path).  *user* is ``None`` in a store you own alone and the person's handle in a shared store (their home is then ``+u/<user>/...``)."""
+    pure = _pure(flavor)
+    p = pure(path)
+    if not p.is_absolute():
+        raise NamesError(f"{path} is not an absolute path")
+    found = root_of(path, flavor=flavor, read_marker=read_marker)
+    if found is not None:
+        name, folder = found
+        rel = _under(p, folder, flavor) or []
+        parts = [f"+{name}", *rel]
+    else:
+        rel_home = _under(p, pure(home), flavor)
+        if rel_home is not None:
+            if rel_home and rel_home[0].startswith("+"):
+                raise NamesError(f"a folder directly under home cannot start with '+': {rel_home[0]}", f"rename it: {pure(home) / rel_home[0]}")
+            parts = [*(["+u", user] if user else []), *rel_home]
+        else:
+            parts = ["+abs", *_abs_parts(p, flavor, wsl_mounts)]
+    out = [unicodedata.normalize("NFC", c) for c in parts]
+    for c in out:
+        check_storable(c)
+    return "/".join(out)
+
+
+# ---- where a stored name may be restored -------------------------------------------------------------------------------------------------------------
+def anchor_length(parts: "list[str]") -> int:
+    """How many leading components of a name are the *place* and not the thing: ``+abs/e`` 2, ``+abs/unc/h/s`` 4, ``+u/alice`` 2, ``+work`` 1, a bare name 0."""
+    if not parts or not parts[0].startswith("+"):
+        return 0
+    if parts[0] == "+abs":
+        return 4 if len(parts) > 1 and parts[1] == "unc" else min(2, len(parts))
+    if parts[0] == "+u":
+        return min(2, len(parts))
+    return 1
+
+
+def own_place(name: str, *, flavor: Flavor, home: str, user: "str | None" = None, roots: "Mapping[str, str] | None" = None) -> "PurePath | None":
+    """Where this machine restores *name* by itself: a bare name into home, ``+u/<me>/...`` into home, ``+root/...`` into the folder this machine knows for the root.  ``None`` for anything else
+    (``+abs/...``, another person's ``+u/...``, a root this machine does not know): the person says where with ``-o DIR``.  A component this OS cannot write raises ``NamesError``."""
+    parts = name.split("/")
+    for c in parts:
+        check_storable(c)
+    pure = _pure(flavor)
+    if parts[0] == "+abs":
+        return None
+    if parts[0] == "+u":
+        if len(parts) < 2 or user is None or parts[1] != user:
+            return None
+        base, rest = pure(home), parts[2:]
+    elif parts[0].startswith("+"):
+        folder = (roots or {}).get(parts[0][1:])
+        if folder is None:
+            return None
+        base, rest = pure(folder), parts[1:]
+    else:
+        base, rest = pure(home), parts
+    return restore_path(rest, str(base), flavor)
+
+
+def relative_to_leaf(stored: str, requested: str, *, contents: bool = False) -> "list[str]":
+    """The parts of the stored path *stored* below what ``-o DIR`` keeps of *requested*: **the leaf**, never the chain above it (``get +abs/e/work/photos -o D:\\back`` writes ``D:\\back\\photos\\...``);
+    with *contents* (a trailing ``/`` on the name) the folder's contents go straight into DIR.  The place a name starts with (``+abs/e``, ``+u/alice``, ``+work``) is never kept."""
+    want, got = requested.rstrip("/").split("/"), stored.split("/")
+    if got[: len(want)] != want:
+        raise NamesError(f"{stored} is not under {requested}")
+    keep = max(len(want) if contents else len(want) - 1, anchor_length(want))
+    return got[keep:]
+
+
+def restore_path(rel: "list[str]", dest: str, flavor: Flavor) -> PurePath:
+    """``dest / rel``, after every component passes ``check_component`` and the join is checked to stay under *dest* (the writer still resolves links before it writes).  Raises ``NamesError`` naming the
+    component; ``get`` reports that name, skips it and restores the rest (exit 4)."""
+    pure = _pure(flavor)
+    for c in rel:
+        why = check_component(c, flavor)
+        if why:
+            raise NamesError(f"{'/'.join(rel)} cannot be restored on this system: {why} ({c!r})", "restore it under another name: sfblob get NAME -o FILE")
+    base = pure(dest)
+    target = base.joinpath(*rel)
+    if _under(target, base, flavor) is None or len(target.parts) != len(base.parts) + len(rel):
+        raise NamesError(f"{'/'.join(rel)} would leave the destination {dest}")
+    return target
+
+
+def ensure_contained(dest: str, target: str) -> None:
+    """The check at write time: the real path of *target* is under the real path of *dest* (a link in between would say otherwise)."""
+    d, t = os.path.normcase(os.path.realpath(dest)), os.path.normcase(os.path.realpath(target))
+    if os.path.commonpath([d, t]) != d:
+        raise NamesError(f"{target} resolves outside the destination {dest}")
+
+
+# ---- a person in a shared store ----------------------------------------------------------------------------------------------------------------------
+def user_handle(account: str, taken: "frozenset[str] | set[str]" = frozenset()) -> str:
+    """The handle of a Seafile account (``alice@example.com``): its local part in ``[a-z0-9._-]``, with the domain added when that handle is already another person's."""
+    local, _, domain = account.strip().lower().partition("@")
+    clean = re.sub(r"[^a-z0-9._-]+", "-", local).strip("-.") or "user"
+    if clean not in taken:
+        return clean
+    dom = re.sub(r"[^a-z0-9._-]+", "-", domain).strip("-.")
+    more = f"{clean}-{dom}" if dom else clean
+    i = 2
+    out = more
+    while out in taken or out in FIXED:
+        out = f"{more}-{i}"
+        i += 1
+    return out
