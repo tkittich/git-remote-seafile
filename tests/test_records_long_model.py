@@ -52,6 +52,26 @@ def split(cmds, relist):
     return set(rl.run("never", "exact", "anc", cmds, "entry", "entry", relist, True, True)[1]) & {"LOSS", "EARLY", "NOWINDOW"}
 
 
+class TheUndosDeadline(unittest.TestCase):
+    """Round 20 (Opus, Part A, reproduced here): the undo record counts only if listed at or before its pending file's ``expires``.  With time passing between the re-list and the
+    record (``STALL``), the re-list alone does not close the hole; a deadline **below** ``WAIT`` does, even with no re-list at all.  The real rule: ``ttl = min(pending-expiry,
+    wait - drift)`` and ``wait`` at least twice the drift (``config wait`` refuses less)."""
+
+    def lost(self, udl, relist, cmds=LONG_PUT):
+        _, found = rl.run("never", "exact", "anc", cmds, "entry", "entry", RELIST=relist, SPLIT=True, LAZY=True, UDL=udl, STALL=True)
+        return {k for k in found if k in ("LOSS", "EARLY", "NOWINDOW")}
+
+    def test_a_deadline_below_the_wait_is_safe_with_no_relist_at_all(self):
+        for cmds in (LONG_PUT, UNDER_FOLDER, NESTED):
+            for relist in (False, "freed", "strict"):
+                with self.subTest(cmds=cmds, relist=relist):
+                    self.assertEqual(self.lost(rl.WAIT - 1, relist, cmds), set())
+
+    def test_a_deadline_at_the_wait_loses_even_with_the_strict_relist(self):
+        self.assertTrue(self.lost(rl.WAIT, "strict"))
+        self.assertTrue(self.lost(None, "strict"))                   # no deadline at all: what the shipped model assumed it did not need
+
+
 class TheRelistIsTwoRequests(unittest.TestCase):
     """D29's re-list is sound only while it is atomic with the undo record.  As two requests the shipped rule loses in every set; ``strict`` (a file whose hidden layer was
     not in the undo's step-1 listing is named and not brought back, decided by identity) does not.  Both reviewers found it by different routes."""

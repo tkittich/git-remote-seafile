@@ -55,8 +55,8 @@ def setting_refusal(name: str, value: object) -> str:
     Gemini M1; D43)."""
     if name == "pending-expiry" and isinstance(value, int) and not isinstance(value, bool) and value > GRACE:
         return "pending-expiry can be at most 7 days: a put that runs longer could be collected while it is still running (try: sfblob config pending-expiry 6h)"
-    if name == "wait" and isinstance(value, int) and not isinstance(value, bool) and value < ov.DRIFT:
-        return "wait must be at least 1 hour: with a shorter wait a file could be freed while the put that stored it is still running (try: sfblob config wait 7d)"
+    if name == "wait" and isinstance(value, int) and not isinstance(value, bool) and value < 2 * ov.DRIFT:
+        return "wait must be at least 2 hours: an undo has to finish a drift before its delete can be freed, and a shorter wait leaves no time (try: sfblob config wait 7d)"
     return ""
 
 

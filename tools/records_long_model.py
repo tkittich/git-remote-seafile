@@ -52,7 +52,7 @@ def anc(rpath, p):          # a record naming rpath hides path p (a file name x 
     return rpath == "d" or rpath == p
 
 
-def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDOW="record", RELIST=False, SPLIT=False, LAZY=False):
+def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDOW="record", RELIST=False, SPLIT=False, LAZY=False, UDL=None, STALL=False):
     """``RELIST``: False, True or "freed" (the undo skips a file whose hidden object is freed at the re-list: D29 as shipped), "strict" (also a file whose hidden layer was not in
     the undo's step-1 listing, decided by **identity**: round 18, GLM G2).  ``SPLIT``: the re-list and the record are two steps in one instant (no tick between), as the
     requests are.  ``LAZY``: housekeeping is a move of its own, not eager after every step."""
@@ -167,7 +167,7 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                     if promised is not None and now < promised and last and nm:      # round 18: a second undo of a path the first brought back has nothing to undo: not BROKEN
                         f.add("BROKEN")
                     return (now, recs, l2, freed, busy, done | {who}, prom, ev, frozenset(f), kept)
-                snap = ("u", tuple(r[0] for r in nm), objs - freed, gone_files if OBJS == "entry" else frozenset(), frozenset(e[1] for e in layers(recs, l2)))
+                snap = ("u", tuple(r[0] for r in nm), objs - freed, gone_files if OBJS == "entry" else frozenset(), frozenset(e[1] for e in layers(recs, l2)), now)
                 kept = kept | objs
             return (now, recs, l2, freed, tuple(sorted(busy + ((who, snap),))), done, prom, ev, flags, kept)
         snap = busyd[who]
@@ -185,14 +185,20 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                 date = undo_date(path, nrecs)
             mx = max([0, l2[0] if l2 is not None and l2[1] is not None else 0])
             return (now, nrecs, l2, freed, rest, done | {who}, prom + ((who, date, removed, False, mx),), ev, flags, kept)
-        _, rids, objs, skip, seen_layers = snap   # step 2 of an undo: one undo record per named record (for the files whose bytes it proved)
+        _, rids, objs, skip, seen_layers, t1 = snap
+        if UDL is not None and now > t1 + UDL:   # listed after the undo's expires: the record counts for nobody and the undo ends (R20 Opus)
+            nk = frozenset()
+            for c, sn in rest:
+                if sn[0] in ("u", "u2"):
+                    nk |= sn[2]
+            return (now, recs, l2, freed, rest, done | {who}, prom, ev, flags, nk)   # step 2 of an undo: one undo record per named record (for the files whose bytes it proved)
 
         def relist(skip_):                    # D29 (round 17, Gemini): the undo lists ``layers/`` again and rechecks every object its records hide, including layers landed since
             return skip_ | frozenset(e[2] for r in recs if r[0] in rids for e in layers(recs, l2)
                                      if r in hidden(e, recs) and (e[3] in freed or (RELIST == "strict" and e[1] not in seen_layers)))
 
         if snap[0] == "u" and RELIST and SPLIT:   # the re-list is a step of its own, the record the next one, in one instant (no tick between them)
-            return (now, recs, l2, freed, tuple(sorted(rest + ((who, ("u2", rids, objs, relist(skip), seen_layers)),))), done, prom, ev, flags, kept)
+            return (now, recs, l2, freed, tuple(sorted(rest + ((who, ("u2", rids, objs, relist(skip), seen_layers, t1)),))), done, prom, ev, flags, kept)
         if snap[0] == "u" and RELIST:
             skip = relist(skip)
         nrecs = tuple((r[0], r[1], r[2], r[3], r[4] | (frozenset(PATH[r[1]]) - skip)) if r[0] in rids else r for r in recs)
@@ -232,7 +238,7 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                 found[k] = trail[::-1]
         now, recs, l2, freed, busy, done, prom, ev, flags, kept = st
         moves = []
-        if now < T and not any(sn[0] == "u2" for _, sn in busy):
+        if now < T and (STALL or not any(sn[0] == "u2" for _, sn in busy)):
             moves.append("tick")
         if LAZY:
             moves.append("hk")
