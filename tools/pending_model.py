@@ -49,6 +49,10 @@ Flags (a configuration is a frozenset of them):
   hkclock        the housekeeper's now runs HK seconds ahead (the hazard; with hkrun: the run file stamped ahead of the layers)
   tomb-first     tombstone, then re-read, then rename back (atomic read only)
   tb-run         (hazard) a tombstone is aged from its run file's listed time, not from the done file: the run that acts late deletes it at once
+  dies           (round 23, B4) a housekeeper may die after it tombstoned (an exception, a kill): its tombstones stay with no done file, an orphan for the next run to adopt
+  tb-orphan      (hazard, round 23, B4) a run deletes at once a tombstone it did not make and whose run has no done file (its files are gone, or the run is still going): instead of adopting
+                 it (rename to its own suffix, re-read, rescue what a reading names, age it from its own done file).  The state of an orphan and of a dead run's tombstone is the same
+                 here (no done file), so the final's rule is already the adoption: this flag is the hazard that skips it
   skew           (hazard) a layer's listed time may be SKEWK seconds earlier than its commit (a server clock step back, two Pro nodes)
   margin         housekeeping judges a pending file expired only after expires + MARGIN (the drift allowance)
   rmargin        a delete record frees its bytes at rec + WAIT + MARGIN (the code's record-side drift; SAFE_ALONE only: the finals do not carry it, round 18)
@@ -307,6 +311,8 @@ def steps(s, scn, v):
             continue
         if snap[0] == "RR":
             _, rt, k, c, seen, ex, t0, made = snap
+            if "dies" in v and made:
+                yield f"{name} dies after tombstoning: no done file", put_snap(None)
             if unreadable(pend):
                 if "stop-unreadable" in v:
                     yield f"{name} stops: an unreadable pending file (its tombstones stay)", put_snap(None)
@@ -317,7 +323,7 @@ def steps(s, scn, v):
         if snap[0] == "A":
             _, rt, k, c, seen, ex, t0, made = snap
             mine = seen & tombs
-            old = {t for t in mine if ((rt - t[0] >= G) if "tb-run" in v else (t[3] is not None and rt - t[3] >= G))}   # 0.11: a done file a grace old
+            old = {t for t in mine if ((rt - t[0] >= G) if "tb-run" in v else ((t[3] is not None and rt - t[3] >= G) or ("tb-orphan" in v and t[3] is None and t not in made)))}   # 0.11: a done file a grace old
             def closed(tb):                                   # this run's done file: what it made or adopted and leaves is dated now
                 return frozenset((t[0], t[1], t[2], now) if (t in mine and t[3] is None) else t for t in tb)
             if k:
@@ -575,6 +581,7 @@ ABLATIONS = {                         # name -> (with the rule, without it, scen
     "no_readback_of_the_undo_record_with_a_lost_write": (_U | {"undo-record", "lost-undo", "undo-rb"}, _U | {"undo-record", "lost-undo"}, ("r1",), 3),
     "no_drift_allowance_against_a_clock_step": (_L | {"skew", "margin"}, _L | {"skew"}, ("old",), 4),
     "a_tombstone_aged_from_its_run_file": (_T | {"hkrun"}, _T | {"hkrun", "tb-run"}, ("old",), 3),
+    "an_orphan_tombstone_is_adopted_not_deleted": (_T | {"hkrun", "dies"}, _T | {"hkrun", "dies", "tb-orphan"}, ("old",), 4),
     "the_put_keeps_the_latest_expires_it_wrote": (_L | {"ttl2"}, _L | {"ttl2", "ttlmax"}, ("old",), 4, {"E": 3, "E2": 1, "G": 4, "WAIT": 5}),
     "undo_writes_a_pending_file_when_it_may_start_after_free_after": (_U | {"late-undo"}, (_U - {"undo-pend"}) | {"late-undo"}, ("r1",), 3),
 }
@@ -603,6 +610,7 @@ RULES = {
     "layers_first_and_no_reread": ("F11S", set(), {"lf", "no-reread"}, "old", 3, {}, []),
     "housekeeper_with_a_clock_of_its_own": ("F11A", set(), {"hkclock"}, "old", 3, {}, []),
     "a_tombstone_aged_from_its_run_file": ("F11A", set(), {"tb-run"}, "old", 3, {}, []),
+    "an_orphan_tombstone_is_adopted_not_deleted": ("F11A", set(), {"dies", "tb-orphan"}, "old", 4, {}, []),
     "no_readback_of_the_layer": ("F11A", {"layer-rb"}, set(), "old", 3, {}, []),
     "no_readback_of_the_undo_record": ("F11A", {"undo-rb"}, set(), "r1", 3, {}, []),
     "undo_removes_the_record_after_a_stall": ("F11A", {"undo-record"}, set(), "new", 5, {}, []),
@@ -637,6 +645,7 @@ MUTATIONS = {
     "layers_first_and_no_reread": "housekeeper: read ``layers/`` and ``deletes/`` before ``pending/`` and skip the re-read before the delete",
     "housekeeper_with_a_clock_of_its_own": "housekeeper: ``now`` is ``time.time()``, not the listed time of its run file",
     "a_tombstone_aged_from_its_run_file": "housekeeper / ``runs.deletable``: a tombstone's age is measured from its run file's listed time, not from the ``.done`` file of the run that made it",
+    "an_orphan_tombstone_is_adopted_not_deleted": "housekeeper (B4, not built): a tombstone whose run has no file in ``gc/runs`` is deleted at once by the run that finds it instead of being renamed to the run's own suffix, re-read and aged from its done file",
     "no_readback_of_the_layer": "writer (replayed): ``write_record`` for a layer believes the answer and does not list the folder (two mutants: the local clock as its time; the size check dropped)",
     "no_readback_of_the_undo_record": "undo writer: the undo record is not listed before the command says back",
     "undo_removes_the_record_after_a_stall": "undo writer: no undo record; the delete record is removed or the undo is not judged by its ``expires``",
