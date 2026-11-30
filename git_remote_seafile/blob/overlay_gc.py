@@ -322,7 +322,8 @@ def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> 
     freed = 0
     inventory, complete = _inventory_whole(hk, None if folders == set(_ALL) else sorted(folders))      # whole: the blobs listing was had and every folder it shows was listed (a folder it no longer shows holds no name)
     holding: set[str] = set()                                           # finished runs that still have a name in the inventory after this pass
-    proved: "dict[str, dict[str, dict[str, Any]] | None]" = {}          # fan-out folder -> its files listed through the decision root (slice 3c), loaded when a tombstone's object is named
+    proved: "dict[str, dict[str, dict[str, Any]] | None]" = {}          # fan-out folder -> its files listed through the decision root (slice 3c)
+    _prove_twins(hk, report, inventory, deletable, proved)             # **before the first delete**: our own delete changes ``blobs/`` and the root no longer proves it (real server, round 23 drill)
     for xx, names in sorted(inventory.items()):
         for n in sorted(names):
             m = recover.TOMBSTONE.match(n)
@@ -372,18 +373,27 @@ def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> 
 
 def _duplicate(hk: "Housekeeper", report: "Report", xx: str, sha: str, entry: "dict[str, Any]", proved: "dict[str, dict[str, dict[str, Any]] | None]") -> bool:
     """Is the object ``sha`` listed under its own name with the tombstone's file id, in a listing proved through this run's root?"""
-    if report.root is None or not entry.get("id"):
-        return False
-    if xx not in proved:
-        try:
-            proved[xx] = hk.writer.proved_entries(report.root, xx)
-        except freshness.NotFresh:
-            proved[xx] = None
-    files = proved[xx]
-    if files is None:
+    files = proved.get(xx)
+    if files is None or not entry.get("id"):
         return False
     twin = files.get(sha)
     return twin is not None and twin.get("id") == entry.get("id")
+
+
+def _prove_twins(hk: "Housekeeper", report: "Report", inventory: "dict[str, dict[str, dict[str, Any]]]", deletable: "set[str]",
+                 proved: "dict[str, dict[str, dict[str, Any]] | None]") -> None:
+    """The proved listing of every fan-out folder that holds a tombstone whose object a reading names, taken before this pass deletes anything.  A folder that cannot be proved is ``None``
+    (its tombstones stay)."""
+    if report.root is None:
+        return
+    for xx, names in sorted(inventory.items()):
+        for n, e in names.items():
+            m = recover.TOMBSTONE.match(n)
+            if m is not None and m.group(3) in deletable and m.group(1) in report.keep and e.get("type") != "dir" and xx not in proved:
+                try:
+                    proved[xx] = hk.writer.proved_entries(report.root, xx)
+                except freshness.NotFresh:
+                    proved[xx] = None
 
 
 def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int) -> None:

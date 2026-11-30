@@ -212,6 +212,56 @@ print("\nG. run files before=%d after=%d; removed_runs=%s" % (len(before_runs), 
 print("   pending files before=%s after=%s; pending_deleted=%s notes=%s" % (before_pending, pending_files(), [len(g1.pending_deleted), len(g2.pending_deleted)], g1.notes + g2.notes))
 print("   tombstones left:", sorted(n for n in blobs() if ".gc-" in n), "| runs left:", run_files())
 
+# --- H: slice 3d (B4): a tombstone whose run left no file is adopted by the next sweep ----------------------------------------------------------------------------
+time.sleep(gc.GRACE + 2)                                                         # the sweeps of the runs above are a grace old
+h_orphan = put("orphan.txt", b"orphan-bytes")
+delete("docs/orphan.txt", "c" * 16)
+time.sleep(2)
+r_o = housekeeper.report()
+for leaf in (f"{r_o.run}.json", f"{r_o.run}.done"):                              # the run's two files are lost (what F-A and F-B did)
+    client.delete_file_checked(rid, f"{ROOT}/gc/runs/{leaf}")
+lost_name = next(n for n in blobs() if r_o.run in n)
+time.sleep(gc.GRACE + 2)
+r_s = housekeeper.report()
+print("\nH. orphan: tombstoned=%d (run %s), files lost; sweep run: decided=%s orphans_adopted=%d refused=%s notes=%s" % (len(r_o.tombstoned), r_o.run[:8], r_s.decided, len(r_s.orphans_adopted), r_s.refused, r_s.notes))
+print("   tombstone before:", lost_name.split("/")[1][-26:], "| after:", [n.split("/")[1][-26:] for n in blobs() if h_orphan[:12] in n])
+print("   done body:", json.loads(client.get_file_bytes(rid, f"{ROOT}/gc/runs/{r_s.run}.done")))
+
+# --- I: the commands on a real server: put, rm, get, delete, undo, status --verify, config -------------------------------------------------------------------
+import io  # noqa: E402
+
+from git_remote_seafile.blob import overlay_cli  # noqa: E402
+
+cli_home = pathlib.Path(os.path.realpath(tempfile.mkdtemp(prefix="grs-cli-home-")))
+cli_cfg = pathlib.Path(tempfile.mkdtemp(prefix="grs-cli-cfg-"))
+state = {"cwd": str(cli_home)}
+machine = overlay_cli.Machine(home=str(cli_home), config_dir=cli_cfg, cwd=lambda: state["cwd"], env={}, label="drill", open_store=lambda address: st, now=time.time,
+                              confirm=lambda q: True)
+
+
+def sf(*argv):
+    out, err = io.StringIO(), io.StringIO()
+    code = overlay_cli.run(list(argv), machine, out, err)
+    return code, out.getvalue().strip(), err.getvalue().strip()
+
+
+(cli_home / "docs").mkdir()
+(cli_home / "docs" / "a.txt").write_bytes(b"cli bytes")
+print("\nI. init:", sf("init", "seafile://drill/store")[:2])
+print("   put:", sf("put", "docs/a.txt")[0], "|", sf("put", "docs/a.txt")[1].splitlines()[0])
+(cli_home / "docs" / "a.txt").unlink()
+code, out, err = sf("get", "docs/a.txt")
+print("   get after rm:", code, "| restored:", (cli_home / "docs" / "a.txt").read_bytes() if (cli_home / "docs" / "a.txt").exists() else None, "|", out.splitlines()[-1])
+code, out, err = sf("delete", "docs/a.txt", "--yes")
+print("   delete:", code, "|", out.splitlines()[1] if len(out.splitlines()) > 1 else out)
+code, out, err = sf("undo", "docs/a.txt")
+print("   undo:", code, "|", out, err)
+code, out, err = sf("status", "--verify")
+print("   status --verify:", code)
+for line in out.splitlines():
+    print("     ", line)
+print("   config:", sf("config")[1].replace(chr(10), " | "))
+
 print("\nrequests by kind in the last run:", {k: sum(1 for m, _ in log if m == k) for k in ("GET", "POST", "DELETE")})
 client.rename_entry_result = real_rename
 requests.delete(f"{ci._server()}/api2/repos/{rid}/", headers={"Authorization": f"Token {token}"}, timeout=30)

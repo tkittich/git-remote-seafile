@@ -84,6 +84,22 @@ class TheDelete(_Auto):
         self.assertEqual(self.names_in(h), [h], "the bytes stay under the object's own name")
         self.assertEqual(self.stub.files[self.rid][self.blob(h)], b"alpha")
 
+    def test_a_duplicate_is_proved_before_the_first_delete_of_the_pass(self):
+        """Real server, round 23 drill: deleting one tombstone changes ``blobs/``, so a proof taken after it through the same root failed and the duplicate stayed for a run."""
+        ha = self.put_and_delete("a.txt", b"alpha")                     # its folder (8e) sorts first and its tombstone goes first
+        hb = self.put_and_delete("b.txt", b"beta")
+        self.due_time()
+        first = self.hk.report()
+        self.assertEqual(sorted(first.tombstoned), sorted([ha, hb]), (first.refused, first.notes))
+        self.after_a_grace()
+        again = self.work / "again.txt"
+        again.write_bytes(b"beta")
+        self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # beta is named and listed again
+        second = self.hk.report()
+        self.assertEqual(sorted(second.deleted), sorted([f"{ha}.gc-{first.run}", f"{hb}.gc-{first.run}"]), second.notes)
+        self.assertEqual(second.duplicates_deleted, [f"{hb}.gc-{first.run}"])
+        self.assertEqual(self.names_in(hb), [hb])
+
     def test_a_twin_with_another_file_id_is_not_a_duplicate(self):
         h, first = self.first_run()
         self.after_a_grace()

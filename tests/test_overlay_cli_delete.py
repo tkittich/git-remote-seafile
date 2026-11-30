@@ -166,6 +166,21 @@ class TheDeleteAndUndo(_Cli):
         self.assertEqual((code, doc["ok"], doc["deleted"][0]["target"]), (0, True, "a.txt"))
         self.assertEqual(doc["deleted"][0]["free_after"] - doc["deleted"][0]["undo_until"], 3600)
 
+    def test_an_older_delete_past_its_window_does_not_fail_an_undo_that_worked(self):
+        """Real server drill, round 23: the path had been deleted long ago too; the new delete is undone and the old record is only a note."""
+        self.put("a.txt", b"first")
+        self.ok("delete", "a.txt")
+        self.stub.clock += 7 * 86400 + 10
+        self.put("a.txt", b"second")
+        self.ok("delete", "a.txt")
+        listing = self.ok("ls", "--deleted")
+        self.assertIn("undo window ended", listing)
+        self.assertIn("undo until", listing)
+        code, out, err = self.sf("undo", "a.txt")
+        self.assertEqual(code, 0, err)
+        self.assertIn("back: a.txt", out)
+        self.assertIn("an older delete of a.txt was past its undo window", err)
+
     def test_a_delete_then_put_again_shows_the_new_file_and_the_old_delete_stays_live_for_the_old_bytes(self):
         self.put("a.txt", b"old")
         self.ok("delete", "a.txt")

@@ -17,6 +17,7 @@ import os
 import re
 import socket
 import stat
+import time
 import sys
 import unicodedata
 from collections.abc import Callable
@@ -182,8 +183,7 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     stores[name] = entry
     _save(m, data)
     home = m.realpath(m.home)
-    named = f"+u/{entry['user']}/..." if entry.get("shared") else "their own path"
-    p.line(f"store {name}: files under {home} are named from there ({named})" if not entry.get("shared") else f"store {name} (shared): your files are named +u/{entry['user']}/...")
+    p.line(f"store {name}: files under {home} are named from there" if not entry.get("shared") else f"store {name} (shared): your files are named +u/{entry['user']}/...")
     p.result({"store": name, "created": True, "shared": bool(entry["shared"]), "user": entry.get("user")})
     return 0
 
@@ -642,8 +642,11 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
     bad = 0
     docs = []
+    returned = {r.target for r in results if not r.late and r.back}      # a path that came back through one record is not failed by an older record past its deadline
     for r in results:
-        if r.late or not r.back:
+        if r.late and r.target in returned:
+            p.note(f"Note: an older delete of {r.target} was past its undo window; what is stored now is back")
+        elif r.late or not r.back:
             bad += 1
             p.note(f"Skipped: {r.note or 'nothing came back for ' + r.target}")
         else:
@@ -844,9 +847,13 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         shared = f", shared as +u/{doc['user']}" if doc["shared"] else ""
         p.line(f"store {name} ({doc['address']}{shared})")
         p.line(f"  {doc['files']} files, {_size(doc['bytes'])} in {doc['layers']} layers" + (f"; largest: {', '.join(f'{k} {_size(v)}' for k, v in doc['largest'])}" if doc["largest"] else ""))
+        now_ts = (m.now or time.time)()
         for r in doc["deleted"]:
             space = f"; quota back after {overlay_ops.iso(r['space_back'])} at the earliest" if r["space_back"] else ""
-            p.line(f"  deleted: {r['target']} (undo until {overlay_ops.iso(r['undo_until'])}{space}): sfblob undo {r['target']}")
+            if r["undo_until"] < now_ts:
+                p.line(f"  deleted: {r['target']} (the undo window ended {overlay_ops.iso(r['undo_until'])}{space})")
+            else:
+                p.line(f"  deleted: {r['target']} (undo until {overlay_ops.iso(r['undo_until'])}{space}): sfblob undo {r['target']}")
         last = overlay_ops.iso(doc["last_run"]) if doc["last_run"] else "never"
         p.line(f"  housekeeping: {doc['housekeeping']} (last run {last}); wait {_show_wait(doc['wait'])}; the library keeps history for "
                + ("all time" if doc["history_days"] == -1 else ("an unknown time" if doc["history_days"] is None else f"{doc['history_days']} days")))
@@ -888,7 +895,8 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         rows = []
         for d in overlay_ops.live_records(st):
             until = d.mtime + d.obj["wait"] - ov.DRIFT
-            p.line(f"{d.id[:12]}  {_what(d)}  deleted {overlay_ops.iso(d.mtime)}  undo until {overlay_ops.iso(until)}")
+            window = f"undo until {overlay_ops.iso(until)}" if until >= (m.now or time.time)() else f"undo window ended {overlay_ops.iso(until)}"
+            p.line(f"{d.id[:12]}  {_what(d)}  deleted {overlay_ops.iso(d.mtime)}  {window}")
             rows.append({"id": d.id, "target": _what(d), "deleted": d.mtime, "undo_until": until})
         if not rows:
             p.line("nothing deleted can be undone")
