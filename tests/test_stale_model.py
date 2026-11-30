@@ -59,6 +59,25 @@ class TheFinalWithBothProofs(unittest.TestCase):
         self.assertGreater(st["gone"], 0)
 
 
+class TheInventoryIsNotInTheChain(unittest.TestCase):
+    """Round 21 (D108, GLM): slice 2's re-read is atomic over the record folders and the batch's folders, and the **inventory of the tombstones** is outside it.  The model's housekeeper
+    lists ``blobs/<xx>/`` (the tombstones it saw) with a **plain** listing in every row, a lagging one included: the worst that does is UNAVAILABLE (a rescue that comes a run later,
+    ``get`` and ``verify`` rescue meanwhile), never LOSS."""
+
+    def test_a_plain_inventory_costs_availability_never_bytes(self):
+        for r in ("A0", "A1", "A2", "A3", "A4"):
+            with self.subTest(r):
+                name, flags, grace, lag, mode = row(r)
+                old = sm.TMAX
+                sm.TMAX = 2
+                try:
+                    _, found = sm.search(flags, lag=lag, grace=grace, want=("LOSS", "UNAVAILABLE"), mode=mode)
+                finally:
+                    sm.TMAX = old
+                self.assertNotIn("LOSS", found)
+                self.assertIn("UNAVAILABLE", found, "the row is not vacuous: a plain inventory can leave a tombstone unrescued for a while")
+
+
 class WithoutTheProofs(unittest.TestCase):
     def test_draft_10_as_written_loses_when_a_listing_is_older_than_the_grace(self):
         # B3: the witness did not cover blobs/<xx>/; window, lag 3 > grace 2: LOSS in 17 steps (GLM E1)

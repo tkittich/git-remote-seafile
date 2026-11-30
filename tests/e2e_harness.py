@@ -544,6 +544,7 @@ class _Handler(BaseHTTPRequestHandler):
                 filedata = filedata + b"\r"          # every upload to a matching name is stored one byte long, every attempt
             if self.stub.faults.pop("store_plus_one", None):
                 filedata = filedata + b"\r"          # the server's parser stored one byte too many (measured on CE 13.0)
+            original_size = len(filedata)        # what the reply names: the size the server **stored** (the client checks it); a cut a proxy makes after the reply (``corrupt_upload``) is not in it
             if self.stub.faults.pop("upload_400_once", None):
                 return self._send(400, b'{"error": "Bad request.\\n"}')
             dropped = self.stub.faults.get("drop_upload") and (self.stub.faults["drop_upload"] in target or self.stub.faults["drop_upload"] in asked)
