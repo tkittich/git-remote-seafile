@@ -172,6 +172,8 @@ class OverlayWriter:
         self.margin = margin
         self.last_root: "freshness.Listing | None" = None      # the root listing that showed this writer's newest witnessed pending file
         self.last_pending: "Written | None" = None             # ... and that file
+        self._bodies: "dict[tuple[str, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new (D77)
+        self._pending_listing: "freshness.Listing | None" = None   # the ``pending/`` listing the witness proved through ``last_root`` (reused by the stale-read check, D77)
         self.uploaded = False                                  # this put uploaded at least one object (round 19, D60: then its pending file is not deleted on a failure)
         self.client = store.client
         self.repo = store.repo_id
@@ -196,15 +198,29 @@ class OverlayWriter:
                 if e.get("type") == "dir":
                     for f in self._entries(f"{top}/{e['name']}"):
                         if f.get("type") != "dir":
-                            files.append(self._read(f"{top}/{e['name']}/{f['name']}", f))
+                            got = self._read(f"{top}/{e['name']}/{f['name']}", f)
+                            if got is not None:
+                                files.append(got)
                         else:                                            # files only: a folder inside a shard is counted as an invalid file (round 18, DS-r18-6)
                             files.append((f"{top}/{e['name']}/{f['name']}", int(f.get("mtime") or 0), b""))
                 else:
-                    files.append(self._read(f"{top}/{e['name']}", e))
+                    got = self._read(f"{top}/{e['name']}", e)
+                    if got is not None:
+                        files.append(got)
         return ov.load(files)
 
-    def _read(self, rel: str, entry: "dict[str, Any]") -> "tuple[str, int, bytes]":
-        data = self.client.get_file_bytes(self.repo, self._folder(rel)) or b""
+    def _read(self, rel: str, entry: "dict[str, Any]") -> "tuple[str, int, bytes] | None":
+        """The file as listed, or ``None`` when it is gone (its writer deleted it between the listing and this read): a vanished file is not a corrupt one, so it is left out of
+        the read, and the stale-read check sees it again if the proved root still shows it (round 20, D79; DeepSeek)."""
+        size = entry.get("size")
+        key = (rel, size)
+        data = self._bodies.get(key) if isinstance(size, int) else None
+        if data is None:
+            data = self.client.get_file_bytes(self.repo, self._folder(rel))
+            if data is None:
+                return None
+            if isinstance(size, int) and len(data) == size:
+                self._bodies[key] = data                    # a record is write-once and named by its own hash: the same name at the same size is the same bytes (D77)
         return rel, int(entry.get("mtime") or 0), data
 
     # ---- one write-once record ------------------------------------------------------------------------------------------------------------------
@@ -341,7 +357,7 @@ class OverlayWriter:
             except freshness.NotFresh as exc:                  # another writer changed the folder between the two requests, or a replica lags: take the root again
                 last = exc
                 continue
-            self.last_root, self.last_pending = root, w
+            self.last_root, self.last_pending, self._pending_listing = root, w, folder
             return root
         assert last is not None
         raise last
@@ -374,7 +390,10 @@ class OverlayWriter:
         for top in folders:
             if root.entry(top) is None:
                 continue
-            listing = freshness._child(self.store, root, top, f"the {top} folder")
+            if top == "pending" and root is self.last_root and self._pending_listing is not None:
+                listing = self._pending_listing                       # the witness already proved it through this very root: no second request (round 20, D77)
+            else:
+                listing = freshness._child(self.store, root, top, f"the {top} folder")
             shards = sorted((str(e["name"]) for e in listing.entries if e.get("type") == "dir" and str(e["name"]).isdigit()), key=int)
             for shard in (shards if all_shards else shards[-2:]):
                 inner = freshness._child(self.store, listing, shard, f"{top}/{shard}")
