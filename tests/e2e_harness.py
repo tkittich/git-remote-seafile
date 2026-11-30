@@ -268,6 +268,8 @@ class _Handler(BaseHTTPRequestHandler):
                     listed, oid = self.stub.listing_cache[key]
                 else:
                     self.stub.listing_cache[key] = (listed, oid)
+            if f.get("oid_drop_nth") == this_call:
+                oid = None                                      # the n-th listing comes without its ``oid`` header (a proxy that strips it): the client must refuse to decide from it
             return self._send(200, json.dumps(listed).encode("utf-8"), headers={"oid": oid} if oid else None)
 
         if path.startswith("/api2/repos/") and path.endswith("/file/"):
@@ -391,6 +393,10 @@ class _Handler(BaseHTTPRequestHandler):
                 rid, p = self._rid(), _norm(self._query_p())
                 files = self.stub.files.setdefault(rid, {})
                 new = _norm(p.rsplit("/", 1)[0] + "/" + form.get("newname", [""])[0])
+                lost = self.stub.faults.get("rename_lost")
+                if lost and lost in p and p in files:
+                    self.stub.faults.pop("rename_lost")                   # answered with the success shape and moved nothing (F6: the answer is made before the rename)
+                    return self._rename_ok(rid, new)
                 if p not in files:
                     twin = self.stub.recent_rename.get((rid, p)) if self.stub.faults.get("rename_both_win") else None
                     if twin is not None:
@@ -399,7 +405,7 @@ class _Handler(BaseHTTPRequestHandler):
                         files[new] = twin
                         return self._rename_ok(rid, new)
                     # The real server answers 520 for a rename of a missing source (PROTOCOL.md F6).
-                    return self._send(520 if self.stub.faults.get("rename_missing_520") else 404, b'{"error":"not found"}')
+                    return self._send(404 if self.stub.faults.get("rename_missing_404") else 520, b'{"error":"not found"}')
                 if new in files:
                     # Measured on CE 13.0.28: the rename onto a taken name
                     # answers success and creates "<name> (1)" beside the
@@ -418,12 +424,27 @@ class _Handler(BaseHTTPRequestHandler):
                         n += 1
                         dup = f"{parent}{slash}{stem} ({n}){suffix}"
                     files[dup] = files.pop(p)
+                    self.stub.touch(rid, p, dup)
                     self.stub.move_stamp(rid, p, dup)
                     self.stub.recent_rename[(rid, p)] = files[dup]
                     return self._rename_ok(rid, dup)
+                copy = self.stub.faults.get("rename_lands_copy")
+                if copy and copy in p:
+                    self.stub.faults.pop("rename_lands_copy")             # a competing writer took the name between the answer and the move: it lands numbered (F3), the answer names the asked name
+                    parent, slash, leaf = new.rpartition("/")
+                    stem, dot, ext = leaf.rpartition(".")
+                    landed = f"{parent}{slash}{stem} (1){dot}{ext}" if dot else f"{parent}{slash}{leaf} (1)"
+                    files[landed] = files.pop(p)
+                    self.stub.touch(rid, p, landed)
+                    self.stub.move_stamp(rid, p, landed)
+                    return self._rename_ok(rid, new)
                 files[new] = files.pop(p)
+                self.stub.touch(rid, p, new)
                 self.stub.move_stamp(rid, p, new)
                 self.stub.recent_rename[(rid, p)] = files[new]
+                if self.stub.faults.get("rename_answer_lost") and self.stub.faults["rename_answer_lost"] in p:
+                    self.stub.faults.pop("rename_answer_lost")            # moved, and the answer never came
+                    return self._send(500, b"injected: reply lost")
                 return self._rename_ok(rid, new)
         if path == "/api/v2.1/repos/sync-batch-copy-item/":
             req = json.loads(body.decode("utf-8") or "{}")
@@ -527,6 +548,7 @@ class _Handler(BaseHTTPRequestHandler):
                         self.stub.faults.pop("corrupt_upload")
                         whole = whole[: max(1, len(whole) // 2)]
                     self.stub.files.setdefault(rid, {})[target] = whole
+                    self.stub.touch(rid, target)
                     if self.stub.clock is not None:
                         self.stub.birth[(rid, target)] = self.stub.stamp_for(target)
                 if lose:
@@ -561,6 +583,7 @@ class _Handler(BaseHTTPRequestHandler):
                     self.stub.faults.pop("corrupt_upload")
                     filedata = filedata[: max(1, len(filedata) // 2)]  # a body cut by a proxy after the server's reply: listed at the wrong size, answered at the right one
                 self.stub.files.setdefault(rid, {})[target] = filedata
+                self.stub.touch(rid, target)
                 if self.stub.clock is not None:
                     self.stub.birth[(rid, target)] = self.stub.stamp_for(target)
             if self.stub.faults.get("upload_lost_answer") and self.stub.faults["upload_lost_answer"] in target:
@@ -609,15 +632,16 @@ class _Handler(BaseHTTPRequestHandler):
                 self.stub.faults.pop("delete_keeps_copy")                    # answered 200 and deleted nothing (round 18: "deletes every copy" has a red test)
                 return self._send(200, b'{"success":true}')
             del files[p]
+            self.stub.touch(rid, p)
             self.stub.birth.pop((rid, p), None)                              # a name that is gone keeps no listed time (F15): a later upload is stamped when it lands
             self.stub.mtimes.pop((rid, p), None)
             return self._send(200, b'{"success":true}')
-        if self.stub.faults.get("delete_dir_via_file") and any(k.startswith(p + "/") for k in files):
+        if not self.stub.faults.get("delete_dir_404") and any(k.startswith(p + "/") for k in files):
             # ``DELETE`` through ``/file/`` of a folder removes the tree and answers 200 (measured on CE 13.0.29, PROTOCOL.md F5).
             for k in [k for k in files if k.startswith(p + "/")]:
                 del files[k]
             return self._send(200, b'{"success":true}')
-        if self.stub.faults.get("delete_missing_ok"):
+        if not self.stub.faults.get("delete_missing_404"):
             return self._send(200, b'{"success":true}')          # a missing name answers 200 too (PROTOCOL.md F5)
         return self._send(404, b"{}")
 
@@ -665,10 +689,15 @@ class SeafileStub:
     mtimes = _viewed("mtimes")
     birth = _viewed("birth")
     dirs = _viewed("dirs")
+    touched = _viewed("touched")
 
     def __init__(self):
         self._tl = threading.local()
         self.files: dict[str, dict[str, bytes]] = {}
+        #: ``(repo, folder) -> serial`` of the last write under it, **including one that was undone**: a folder's id changes on every write (PROTOCOL F7), so a root taken before a
+        #: rename and one taken after its reverse differ (round 20, GLM run F: the content-only id came back to its old value and let a stale root pass on the stub).
+        self.touched: dict = {}
+        self.serial = 0
         self.faults: dict[str, int] = {}
         #: Listings a caching proxy would hold (``listing_cache`` fault); cleared by ``reset``.
         self.listing_cache: dict = {}
@@ -716,7 +745,7 @@ class SeafileStub:
     def snapshot(self) -> "dict[str, Any]":
         """A consistent copy of the library as it is now (files, times, births): what a lagging replica holds."""
         import copy
-        return {"files": copy.deepcopy(self.files), "mtimes": copy.deepcopy(self.mtimes), "birth": copy.deepcopy(self.birth), "dirs": copy.deepcopy(self.dirs)}
+        return {"files": copy.deepcopy(self.files), "mtimes": copy.deepcopy(self.mtimes), "birth": copy.deepcopy(self.birth), "dirs": copy.deepcopy(self.dirs), "touched": copy.deepcopy(self.touched)}
 
     def lagging_replica(self, snapshot: "dict[str, Any]", predicate: "Any" = lambda path, actor: True) -> None:
         """From now on every directory listing whose ``predicate(path, actor)`` is true is answered from ``snapshot`` (a replica that has not seen the later writes).
@@ -766,6 +795,8 @@ class SeafileStub:
         self.partial.clear()
         self.explicit_dirs = False
         self.dirs.clear()
+        self.touched.clear()
+        self.serial = 0
 
     # -- interleavings ----------------------------------------------------
     def pause(self, method: str, contains: str, *, once: bool = True, actor: "str | None" = None) -> Pause:
@@ -797,14 +828,24 @@ class SeafileStub:
         self.request_hooks.append((method, lambda path: contains in path, hook))
 
     # -- store helpers ----------------------------------------------------
+    def touch(self, rid: str, *paths: str) -> None:
+        """Note a write at each of *paths*: every folder above it gets a new serial (so its id changes)."""
+        self.serial += 1
+        for path in paths:
+            parts = _norm(path).strip("/").split("/")
+            for k in range(1, len(parts)):
+                self.touched[(rid, "/" + "/".join(parts[:k]))] = self.serial
+        self.touched[(rid, "/")] = self.serial
+
     def dir_id(self, repo_id: str, path: str) -> str:
         """A directory id that changes only when something under it changes (PROTOCOL.md F7), from the files' content ids."""
         prefix = _norm(path).rstrip("/") + "/"
+        stamp = self.touched.get((repo_id, _norm(path).rstrip("/") or "/"), 0)
         if self.clock is not None:
-            rows = sorted((k, self.file_id(v), self.birth.setdefault((repo_id, k), self.clock), self.mtimes.get((repo_id, k))) for k, v in list(self.files.get(repo_id, {}).items())
+            rows = sorted((k[len(prefix):], stamp, self.file_id(v), self.birth.setdefault((repo_id, k), self.clock), self.mtimes.get((repo_id, k))) for k, v in list(self.files.get(repo_id, {}).items())
                           if k.startswith(prefix))            # a file seeded straight into ``files`` is stamped the first time anything looks, so listing it does not change its folder's id (round 19, Opus O6)
         else:
-            rows = sorted((k, self.file_id(v)) for k, v in list(self.files.get(repo_id, {}).items()) if k.startswith(prefix))
+            rows = sorted((k[len(prefix):], stamp, self.file_id(v)) for k, v in list(self.files.get(repo_id, {}).items()) if k.startswith(prefix))
         return hashlib.sha1(repr(rows).encode("utf-8")).hexdigest()
 
     @staticmethod

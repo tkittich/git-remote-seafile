@@ -51,24 +51,70 @@ class Base(unittest.TestCase):
 
 
 class DeleteAndRenameTests(Base):
-    def test_delete_of_a_missing_name_is_404_by_default_and_200_with_the_fault(self):
-        self.assertEqual(self.http.delete(self.url("file", "/nope")).status_code, 404)
-        self.stub.faults["delete_missing_ok"] = 1
+    def test_delete_of_a_missing_name_is_200_by_default_as_measured_and_404_with_the_fault(self):
+        """Round 20 (GLM): F5 measured 200; the lenient 404 is the fault now (a delete of a renamed-away tombstone must be harmless by answer)."""
         self.assertEqual(self.http.delete(self.url("file", "/nope")).status_code, 200)
+        self.stub.faults["delete_missing_404"] = 1
+        self.assertEqual(self.http.delete(self.url("file", "/nope")).status_code, 404)
 
-    def test_delete_of_a_folder_through_the_file_endpoint_removes_the_tree_with_the_fault(self):
+    def test_delete_of_a_folder_through_the_file_endpoint_removes_the_tree_by_default_as_measured(self):
+        """F5, measured on CE 13.0.29: a ``DELETE`` through ``/file/`` of a folder removes the tree and answers 200 (round 20: the default, as the real server does)."""
         self.files["/d/a.txt"] = b"a"
         self.files["/d/sub/b.txt"] = b"b"
-        self.assertEqual(self.http.delete(self.url("file", "/d")).status_code, 404)
-        self.stub.faults["delete_dir_via_file"] = 1
         self.assertEqual(self.http.delete(self.url("file", "/d")).status_code, 200)
         self.assertEqual(self.files, {})
+        self.files["/d/a.txt"] = b"a"
+        self.stub.faults["delete_dir_404"] = 1
+        self.assertEqual(self.http.delete(self.url("file", "/d")).status_code, 200)
+        self.assertEqual(sorted(self.files), ["/d/a.txt"], "the lenient stub leaves the folder alone")
 
-    def test_a_rename_of_a_missing_source_is_520_with_the_fault(self):
+    def test_a_rename_of_a_missing_source_is_520_by_default_as_measured(self):
         form = {"operation": "rename", "newname": "b"}
-        self.assertEqual(self.http.post(self.url("file", "/a"), data=form).status_code, 404)
-        self.stub.faults["rename_missing_520"] = 1
         self.assertEqual(self.http.post(self.url("file", "/a"), data=form).status_code, 520)
+        self.stub.faults["rename_missing_404"] = 1
+        self.assertEqual(self.http.post(self.url("file", "/a"), data=form).status_code, 404)
+
+    def test_rename_lost_answers_success_and_moves_nothing(self):
+        self.files["/a.txt"] = b"x"
+        self.stub.faults["rename_lost"] = "a.txt"
+        response = self.http.post(self.url("file", "/a.txt"), data={"operation": "rename", "newname": "b.txt"}, allow_redirects=False)
+        self.assertEqual(response.status_code, 301)
+        self.assertEqual(sorted(self.files), ["/a.txt"])
+
+    def test_rename_answer_lost_moves_and_answers_an_error(self):
+        self.files["/a.txt"] = b"x"
+        self.stub.faults["rename_answer_lost"] = "a.txt"
+        self.assertEqual(self.http.post(self.url("file", "/a.txt"), data={"operation": "rename", "newname": "b.txt"}, allow_redirects=False).status_code, 500)
+        self.assertEqual(sorted(self.files), ["/b.txt"])
+
+    def test_rename_lands_copy_answers_the_asked_name_and_stores_a_numbered_one(self):
+        self.files["/a.txt"] = b"x"
+        self.stub.faults["rename_lands_copy"] = "a.txt"
+        response = self.http.post(self.url("file", "/a.txt"), data={"operation": "rename", "newname": "b.txt"}, allow_redirects=False)
+        self.assertIn("b.txt", response.headers["Location"])
+        self.assertEqual(sorted(self.files), ["/b (1).txt"])
+
+    def test_a_folders_id_changes_on_every_write_even_one_that_is_undone(self):
+        """Round 20 (GLM run F, F7): the content-only id came back to its old value after a rename and its reverse."""
+        self.stub.faults["listing_ids"] = 1
+        self.client.upload_file(self.rid, "/d", "a.txt", b"x")
+        before = self.stub.dir_id(self.rid, "/d")
+        self.client.rename_entry_result(self.rid, "/d/a.txt", "b.txt")
+        self.client.rename_entry_result(self.rid, "/d/b.txt", "a.txt")
+        self.assertNotEqual(self.stub.dir_id(self.rid, "/d"), before)
+        self.assertEqual(self.stub.dir_id(self.rid, "/d"), self.stub.dir_id(self.rid, "/d"))
+
+    def test_a_folder_with_one_subfolder_does_not_share_its_childs_id(self):
+        """Round 20 (Gemini): ``layers/`` holding only ``0/`` hashed to the same id as ``layers/0/``."""
+        self.client.upload_file(self.rid, "/d/0", "a.txt", b"x")
+        self.assertNotEqual(self.stub.dir_id(self.rid, "/d"), self.stub.dir_id(self.rid, "/d/0"))
+
+    def test_oid_drop_nth_answers_one_listing_without_its_header(self):
+        self.stub.faults["listing_ids"] = 1
+        self.client.upload_file(self.rid, "/d", "a.txt", b"x")
+        self.stub.faults["oid_drop_nth"] = self.stub.dir_calls + 1
+        listing = self.client.list_dir_checked(self.rid, "/d", fresh=True)
+        self.assertIsNotNone(listing)
 
     def test_a_rename_is_by_default_a_301_with_the_landing_in_location_and_the_client_reads_it(self):
         self.files["/a.txt"] = b"x"
@@ -97,7 +143,7 @@ class DeleteAndRenameTests(Base):
         self.files["/o"] = b"object"
         form = {"operation": "rename"}
         self.assertEqual(self.http.post(self.url("file", "/o"), data={**form, "newname": "x"}).status_code, 200)
-        self.assertEqual(self.http.post(self.url("file", "/o"), data={**form, "newname": "y"}).status_code, 404)
+        self.assertEqual(self.http.post(self.url("file", "/o"), data={**form, "newname": "y"}).status_code, 520)
 
 
 class UploadAndListingTests(Base):
