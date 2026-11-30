@@ -55,6 +55,8 @@ def setting_refusal(name: str, value: object) -> str:
     Gemini M1; D43)."""
     if name == "pending-expiry" and isinstance(value, int) and not isinstance(value, bool) and value > GRACE:
         return f"pending-expiry {value} s is longer than the grace ({GRACE} s): a put or an undo that long could outlive the window the keep set protects it for"
+    if name == "wait" and isinstance(value, int) and not isinstance(value, bool) and value < ov.DRIFT:
+        return f"wait {value} s is shorter than the drift allowance ({ov.DRIFT} s): an entry would be freeable before a pending file that protects it can be judged expired (round 19, D64)"
     return ""
 
 

@@ -191,6 +191,8 @@ class PendingExpiryBelowTheGrace(_Base):
         self.assertIn("grace", op.setting_refusal("pending-expiry", op.GRACE + 1))
         self.assertEqual(op.setting_refusal("pending-expiry", op.GRACE), "")
         self.assertEqual(op.setting_refusal("wait", 10 ** 9), "")
+        self.assertIn("drift", op.setting_refusal("wait", 0))                                  # round 19, D64: a wait below the drift makes the chain false
+        self.assertEqual(op.setting_refusal("wait", 3600), "")
 
     def test_a_put_uses_the_grace_when_the_store_holds_a_longer_setting(self):
         w = op.OverlayWriter(self.store, "m1", now=lambda: float(self.stub.clock or 0))
