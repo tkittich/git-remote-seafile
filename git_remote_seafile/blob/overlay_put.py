@@ -46,6 +46,15 @@ from . import overlay as ov
 from .store import Store, StoreError
 
 DEFAULT_TTL = 6 * 3600
+GRACE = 7 * 86400                    # the tombstone grace (draft section 9); ``pending-expiry`` stays below it (D43: an undo's re-list rests on it)
+
+
+def setting_refusal(name: str, value: object) -> str:
+    """Why ``config NAME VALUE`` must refuse, or ``""``.  The format keeps ``ttl`` up to 30 days (frozen); a **setting** above the grace would break the undo's re-list (round 18,
+    Gemini M1; D43)."""
+    if name == "pending-expiry" and isinstance(value, int) and not isinstance(value, bool) and value > GRACE:
+        return f"pending-expiry {value} s is longer than the grace ({GRACE} s): a put or an undo that long could outlive the window the keep set protects it for"
+    return ""
 
 
 class LostWrite(StoreError):
@@ -442,6 +451,9 @@ class OverlayWriter:
                                 for k, v in sorted(st.invalid.items()) if v]
                 setting = st.setting("pending-expiry")
                 ttl = self.ttl if self.ttl is not None else (int(setting.obj["value"]) if setting is not None and isinstance(setting.obj["value"], int) else DEFAULT_TTL)
+                if setting_refusal("pending-expiry", ttl):
+                    ttl = GRACE                                  # a setting written by something that did not refuse it: used at the grace, never above (D43)
+                    result.notes.append("pending-expiry is longer than the grace: used at the grace")
                 seq, parents = st.next_seq(), st.tips()
                 pending, expires = self.write_pending(seq, objects, ttl, written=written)
                 self.delete_copies(previous, written)            # only now: the new file is read back

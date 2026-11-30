@@ -51,5 +51,31 @@ class SeveralEdits(unittest.TestCase):
         self.assertEqual(self.a.read_text(), "VALUE = 1\n")
 
 
+class TheCorpusEdits(unittest.TestCase):
+    """``EDITS`` of ``tools/pending_model.py``: the corpus rows whose rule is removed by a text edit of shipped code.  An edit that no longer applies is a mutation that rotted."""
+
+    def setUp(self) -> None:
+        spec = importlib.util.spec_from_file_location("pending_model", mc.ROOT / "tools" / "pending_model.py")
+        self.pm = importlib.util.module_from_spec(spec)
+        sys.modules.setdefault("pending_model", self.pm)
+        spec.loader.exec_module(self.pm)
+
+    def test_every_edit_still_applies_exactly_once(self):
+        for rule, (edits, tests) in self.pm.EDITS.items():
+            with self.subTest(rule):
+                self.assertTrue(tests)
+                current: "dict[str, str]" = {}
+                for name, old, new in edits:
+                    text = current.setdefault(name, (mc.ROOT / name).read_text(encoding="utf-8"))
+                    self.assertEqual(text.count(old), 1, f"{rule}: {old!r} in {name}")
+                    current[name] = text.replace(old, new)
+                    self.assertIn(rule, self.pm.RULES)
+
+    def test_the_renewal_rows_edit_is_killed_by_its_replay(self):
+        edits, tests = self.pm.EDITS["renewal_trusted_after_the_old_expiry"]
+        argv = [arg for e in edits for arg in ("--edit", *e)] + tests
+        self.assertEqual(mc.main(argv), 0, "the replay must go red when the renewal is trusted")
+
+
 if __name__ == "__main__":
     unittest.main()

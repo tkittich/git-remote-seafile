@@ -51,6 +51,7 @@ Flags (a configuration is a frozenset of them):
   tb-run         (hazard) a tombstone is aged from its run file's listed time, not from the done file: the run that acts late deletes it at once
   skew           (hazard) a layer's listed time may be SKEWK seconds earlier than its commit (a server clock step back, two Pro nodes)
   margin         housekeeping judges a pending file expired only after expires + MARGIN (the drift allowance)
+  rmargin        a delete record frees its bytes at rec + WAIT + MARGIN (the code's record-side drift; SAFE_ALONE only: the finals do not carry it, round 18)
   budget         (with tomb-first) a run over BUDGET seconds by a local monotonic clock renames back its own tombstones and stops
   ttl2, ttlmax   a pending file stores its own ttl (the setting changed between two writes); ttlmax: the put keeps the LATEST expires it wrote
   rm-unreadable  the put deletes its own unreadable pending file by exact name before writing again
@@ -605,6 +606,20 @@ RULES = {
 }
 
 
+#: The same changes as ``tools/mutate_check.py --edit FILE OLD NEW`` edits (round 18, Gemini; D51), for the rows whose removal is a text edit of shipped code: ``rule`` -> a list
+#: of ``(file, old, new)`` (each ``old`` occurs once in its file, after the earlier edits of that file), and the tests that must go red.  A row with no entry is removed by a test
+#: subclass (the replay) or needs the housekeeper's later slices; ``tests/test_pending_model.py`` checks that every ``old`` still occurs once, so a mutation cannot rot.
+EDITS = {
+    "renewal_trusted_after_the_old_expiry": ([("git_remote_seafile/blob/overlay_put.py", "lapsed = new.listed > expires", "lapsed = False")], ["tests.test_overlay_replay.TheRenewalRow"]),
+    "housekeeper_with_a_clock_of_its_own": ([("git_remote_seafile/blob/overlay_hk.py", "now = run_file.listed", "now = int(self.local_now())")], ["tests.test_overlay_hk"]),
+    "a_tombstone_aged_from_its_run_file": ([("git_remote_seafile/blob/runs.py", "run.finished is not None and me.started - run.finished >= grace_seconds",
+                                             "run.started is not None and me.started - run.started >= grace_seconds")], ["tests.test_blob_runs"]),
+    "layer_counts_even_if_listed_late": ([("git_remote_seafile/blob/overlay_put.py", "if layer.listed > expires:", "if False:"),
+                                          ("git_remote_seafile/blob/overlay.py", "return sorted((x for x in self.layers if x.mtime <= x.obj[\"expires\"]), key=lambda x: x.key)",
+                                           "return sorted(self.layers, key=lambda x: x.key)")], ["tests.test_overlay_put", "tests.test_blob_overlay"]),
+}
+
+
 #: The change to the code that removes each rule (D24: a rule is removed by mutation, never by a switch in shipped code).  ``writer``: ``git_remote_seafile/blob/overlay_put.py``
 #: (a test subclass in ``tests/test_overlay_replay.py`` for the rows replayed there); ``housekeeper``: not built yet, the text is the specification it is written to.
 MUTATIONS = {
@@ -648,7 +663,8 @@ def trails():
                 actor = next((a for pre, a in _ACTORS if step.startswith(pre)), "?")
                 rows.append([t, actor, step])
             out.append({"rule": name, "base": base, "remove": sorted(remove), "add": sorted(add), "scenario": scn, "tmax": tmax, "constants": dict(consts),
-                        "ends_in": kind, "steps": rows, "masked_by": masked, "mutation": MUTATIONS[name]})
+                        "ends_in": kind, "steps": rows, "masked_by": masked, "mutation": MUTATIONS[name],
+                        **({"edits": [list(e) for e in EDITS[name][0]], "red_in": EDITS[name][1]} if name in EDITS else {})})
     return out
 
 

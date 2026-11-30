@@ -3,9 +3,25 @@
   "add": [],
   "base": "F11A",
   "constants": {},
+  "edits": [
+   [
+    "git_remote_seafile/blob/overlay_put.py",
+    "if layer.listed > expires:",
+    "if False:"
+   ],
+   [
+    "git_remote_seafile/blob/overlay.py",
+    "return sorted((x for x in self.layers if x.mtime <= x.obj[\"expires\"]), key=lambda x: x.key)",
+    "return sorted(self.layers, key=lambda x: x.key)"
+   ]
+  ],
   "ends_in": "LOSS",
   "masked_by": [],
   "mutation": "writer: drop the ``layer.listed > expires`` test after the layer is listed (a late layer is taken as stored); core: ``valid_layers`` counts a late layer",
+  "red_in": [
+   "tests.test_overlay_put",
+   "tests.test_blob_overlay"
+  ],
   "remove": [
    "layer-valid"
   ],
@@ -217,9 +233,19 @@
   ],
   "base": "F11A",
   "constants": {},
+  "edits": [
+   [
+    "git_remote_seafile/blob/overlay_put.py",
+    "lapsed = new.listed > expires",
+    "lapsed = False"
+   ]
+  ],
   "ends_in": "LOSS",
   "masked_by": [],
   "mutation": "writer (replayed): ``_renew`` returns ``lapsed=False`` always (the renewal is trusted: no witness, no presence recheck)",
+  "red_in": [
+   "tests.test_overlay_replay.TheRenewalRow"
+  ],
   "remove": [],
   "rule": "renewal_trusted_after_the_old_expiry",
   "scenario": "old",
@@ -531,9 +557,19 @@
   ],
   "base": "F11A",
   "constants": {},
+  "edits": [
+   [
+    "git_remote_seafile/blob/overlay_hk.py",
+    "now = run_file.listed",
+    "now = int(self.local_now())"
+   ]
+  ],
   "ends_in": "SHORTGRACE",
   "masked_by": [],
   "mutation": "housekeeper: ``now`` is ``time.time()``, not the listed time of its run file",
+  "red_in": [
+   "tests.test_overlay_hk"
+  ],
   "remove": [],
   "rule": "housekeeper_with_a_clock_of_its_own",
   "scenario": "old",
@@ -602,9 +638,19 @@
   ],
   "base": "F11A",
   "constants": {},
+  "edits": [
+   [
+    "git_remote_seafile/blob/runs.py",
+    "run.finished is not None and me.started - run.finished >= grace_seconds",
+    "run.started is not None and me.started - run.started >= grace_seconds"
+   ]
+  ],
   "ends_in": "SHORTGRACE",
   "masked_by": [],
   "mutation": "housekeeper / ``runs.deletable``: a tombstone's age is measured from its run file's listed time, not from the ``.done`` file of the run that made it",
+  "red_in": [
+   "tests.test_blob_runs"
+  ],
   "remove": [],
   "rule": "a_tombstone_aged_from_its_run_file",
   "scenario": "old",
@@ -1179,6 +1225,249 @@
     4,
     "housekeeper 1",
     "H1 deletes 1 old tombstone(s)"
+   ]
+  ],
+  "tmax": 4
+ },
+ {
+  "add": [],
+  "base": "F11S",
+  "constants": {},
+  "ends_in": "LOSS",
+  "masked_by": [],
+  "mutation": "core: ``keep_set`` drops ``drift`` from the pending expiry, with a housekeeper that reads ``pending/`` before it tombstones and ``layers/`` after (no ``rescue-now`` change)",
+  "remove": [
+   "margin"
+  ],
+  "rule": "no_drift_allowance_in_the_split_read",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "housekeeper 1",
+    "H1 writes its run file (its now: 0)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads pending/"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads layers/+deletes/ (keep=False, cand=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads the first listing"
+   ],
+   [
+    0,
+    "put",
+    "P writes pending"
+   ],
+   [
+    0,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    0,
+    "put",
+    "P checks its deadline: ok"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads the second listing"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 writes its run file (its now: 2)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads pending/"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads layers/+deletes/ (keep=False, cand=True)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads the first listing"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads the second listing"
+   ],
+   [
+    2,
+    "put",
+    "P writes layer (listed in time, STAMPED BACK)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
+   ]
+  ],
+  "tmax": 5
+ },
+ {
+  "add": [
+   "ttl2",
+   "ttlmax"
+  ],
+  "base": "F11S",
+  "constants": {
+   "E": 3,
+   "E2": 1,
+   "G": 4,
+   "WAIT": 5
+  },
+  "ends_in": "LOSS",
+  "masked_by": [],
+  "mutation": "writer: after a renewal the layer records the **first** pending file's ``expires`` (``max`` of the two) instead of the newest's, with the split-read housekeeper",
+  "remove": [],
+  "rule": "the_put_keeps_the_latest_expires_it_wrote_in_the_split_read",
+  "scenario": "old",
+  "steps": [
+   [
+    0,
+    "housekeeper 1",
+    "H1 writes its run file (its now: 0)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads pending/"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 reads layers/+deletes/ (keep=False, cand=True)"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads the first listing"
+   ],
+   [
+    0,
+    "put",
+    "P writes pending ttl=3"
+   ],
+   [
+    0,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    0,
+    "put",
+    "P renews"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 re-reads the second listing"
+   ],
+   [
+    0,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    1,
+    "put",
+    "P writes pending ttl=1"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    3,
+    "clock",
+    "tick"
+   ],
+   [
+    3,
+    "put",
+    "P renewal read back"
+   ],
+   [
+    3,
+    "put",
+    "P checks its deadline: ok"
+   ],
+   [
+    4,
+    "clock",
+    "tick"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 writes its run file (its now: 4)"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 reads pending/"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 reads layers/+deletes/ (keep=False, cand=True)"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 re-reads the first listing"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 re-reads the second listing"
+   ],
+   [
+    4,
+    "put",
+    "P writes layer (listed in time, STAMPED BACK)"
+   ],
+   [
+    4,
+    "housekeeper 1",
+    "H1 acts (deletes a tombstone)"
    ]
   ],
   "tmax": 4

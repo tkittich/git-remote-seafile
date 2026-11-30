@@ -7,7 +7,7 @@ Serialisation: the record is a JSON object, **canonical** (keys sorted, separato
 trailing newline).  ``id`` = SHA-256 (lowercase hex) of those bytes.  A ``layer``, a ``pending`` file and an ``undo`` record are stored as **one gzip member with
 ``mtime`` 0** (``gzip -dc`` reads it); a ``delete`` record and a ``setting`` as the canonical bytes themselves.  The id never covers the compression.
 
-**Identity.**  ``pending``, ``undo`` and ``delete`` carry a per-write ``nonce``: a renewal, a re-pend, a second put on one machine and a re-used ``seq`` are separate
+**Identity.**  ``pending``, ``undo``, ``delete`` and ``setting`` carry a per-write ``nonce``: a renewal, a re-pend, a second put on one machine and a re-used ``seq`` are separate
 records, while a retried upload of the *same* write (same bytes) is one record whose listed time is the earliest of its copies (PROTOCOL F28).
 """
 
