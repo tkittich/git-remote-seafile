@@ -355,13 +355,14 @@ class TheCleanupAndThePlan(_WithAWriter):
         self.writer.witness = real                                         # type: ignore[method-assign]
         self.assertEqual(self.under("pending"), [])
 
-    def test_a_pending_expiry_setting_is_read_from_the_store(self):
+    def test_a_pending_expiry_setting_an_older_version_wrote_is_ignored(self):
+        """Round 21, D111: the lease is fixed at six hours; a record ``pending-expiry`` is not read."""
         st_writer = op.OverlayWriter(self.store, "m1", now=lambda: float(self.stub.clock or 0))
         st_writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "e" * 16, "name": "pending-expiry", "value": 777, "machine": "m1"})
         r = st_writer.put([self.spec])
         self.assertTrue(r.stored)
         layer = ov.load([(p.split(self.store.root + "/", 1)[1], 1, d) for p, d in self.files().items() if "/layers/" in p]).layers[0]
-        self.assertEqual(layer.obj["expires"], 1000 + 777)
+        self.assertEqual(layer.obj["expires"], 1000 + 6 * 3600)
 
 
 class TheLandedHiddenMessage(_WithAWriter):

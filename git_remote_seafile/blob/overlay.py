@@ -19,10 +19,11 @@ from dataclasses import dataclass, field
 from typing import Any, Iterable
 
 from . import format_v1 as fmt
+from . import settings
 
 #: Housekeeping judges a pending file expired only after ``expires + DRIFT`` seconds, and a delete record's ``free-after`` is honoured only ``DRIFT`` later
 #: (design section 4 (4); PROTOCOL F25, F29): an allowance against a server clock that steps back and against two nodes whose clocks differ.
-DRIFT = 3600
+DRIFT = settings.DRIFT                # one definition (round 21, D107)
 #: A run file listed this far from the local clock stops freeing (a gross clock error: a VM resume, a dead RTC battery).
 CLOCK_SANITY = 6 * 3600
 _FOLDER = {"layer": "layers", "pending": "pending", "delete": "deletes", "undo": "deletes", "setting": "settings"}

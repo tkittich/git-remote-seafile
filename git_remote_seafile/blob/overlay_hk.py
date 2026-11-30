@@ -26,14 +26,14 @@ from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
 from . import runs as runs_mod
+from . import settings
+from .settings import DEFAULT_WAIT, GRACE
 from .overlay_put import ROOT_TRIES, OverlayWriter
 from ..client import SeafileAPIError
 from .store import Store, StoreError
 
 FREEING = frozenset[str]()           # the modes in which a run frees bytes (slice 3 adds one): until then a report-only run prints no date for when space comes back (round 21, GLM F4)
-GRACE = 7 * 86400                    # the tombstone grace (D15); the history guard needs ``wait + GRACE``
-DAY = 86400
-DEFAULT_WAIT = 7 * DAY                 # the store setting ``wait`` when none was written (draft section 3)
+DAY = settings.DAY
 
 
 @dataclass

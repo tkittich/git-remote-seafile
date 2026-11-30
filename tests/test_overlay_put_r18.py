@@ -181,18 +181,20 @@ class OutcomesAndCleanup(_Base):
         self.assertLessEqual(len(listings), 6, listings)         # 7 before round 18: the cleanup listed a deleted file again; the stale check reuses the witness's pending listing (round 20, D77)
 
 
-class PendingExpiryBelowTheGrace(_Base):
-    """D43: ``config pending-expiry`` refuses above the grace; the writer never uses more (the undo's re-list rests on it)."""
+class TheSettings(_Base):
+    """D107 and D111 (round 21): one table of settings; ``pending-expiry`` is not one any more, and a record an older version wrote is ignored (the lease never exceeds the grace)."""
 
-    def test_the_setting_is_refused_above_the_grace_and_allowed_at_it(self):
-        self.assertIn("7 days", op.setting_refusal("pending-expiry", op.GRACE + 1))
-        self.assertEqual(op.setting_refusal("pending-expiry", op.GRACE), "")
-        self.assertEqual(op.setting_refusal("wait", 10 ** 9), "")
-        self.assertIn("2 hours", op.setting_refusal("wait", 0))                                  # round 19, D64: a wait below the drift makes the chain false
-        self.assertIn("2 hours", op.setting_refusal("wait", 3600))
-        self.assertEqual(op.setting_refusal("wait", 7200), "")
+    def test_the_refusals(self):
+        from git_remote_seafile.blob import settings
+        self.assertIn("not a setting any more", settings.refusal("pending-expiry", 6 * 3600))
+        self.assertEqual(settings.refusal("wait", 10 ** 9), "")
+        self.assertIn("2 hours", settings.refusal("wait", 0))                                  # round 19, D64: a wait below the drift makes the chain false
+        self.assertIn("2 hours", settings.refusal("wait", 3600))
+        self.assertEqual(settings.refusal("wait", 7200), "")
+        self.assertIn("report-only", settings.refusal("housekeeping", "free"))
+        self.assertEqual(settings.refusal("housekeeping", "off"), "")
 
-    def test_a_put_uses_the_grace_when_the_store_holds_a_longer_setting(self):
+    def test_a_put_uses_the_fixed_lease_whatever_an_older_setting_says(self):
         w = op.OverlayWriter(self.store, "m1", now=lambda: float(self.stub.clock or 0))
         w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "4" * 16, "name": "pending-expiry", "value": 30 * 86400, "machine": "m1"})
         seen = []
@@ -205,8 +207,8 @@ class PendingExpiryBelowTheGrace(_Base):
         w.write_pending = spy                                          # type: ignore[method-assign]
         r = w.put([self.file("a.txt", b"alpha")])
         self.assertTrue(r.stored, r.why)
-        self.assertEqual(seen, [op.GRACE])
-        self.assertTrue(any("grace" in n for n in r.notes))
+        self.assertEqual(seen, [6 * 3600])
+        self.assertEqual(r.notes, [])
 
 
 class RenewalCost(_Base):

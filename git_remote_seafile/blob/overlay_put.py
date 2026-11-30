@@ -44,27 +44,42 @@ from ..listing import Listing
 from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
+from .settings import GRACE, LEASE
 from .store import Store, StoreError
 
-DEFAULT_TTL = 6 * 3600
-GRACE = 7 * 86400                                              # the tombstone grace (draft section 9); ``pending-expiry`` stays below it (D43: an undo's re-list rests on it)
+DEFAULT_TTL = LEASE                                             # a pending file's ``ttl`` (``settings.LEASE``: not a setting any more, D111)
 ROOT_TRIES = 3                                                  # how often a decision's root is taken again when another actor changed a folder under it (D55)
-
-
-def setting_refusal(name: str, value: object) -> str:
-    """Why ``config NAME VALUE`` must refuse, or ``""``.  The format keeps ``ttl`` up to 30 days (frozen); a **setting** above the grace would break the undo's re-list (round 18,
-    Gemini M1; D43)."""
-    if name == "pending-expiry" and isinstance(value, int) and not isinstance(value, bool) and value > GRACE:
-        return "pending-expiry can be at most 7 days: a put that runs longer could be collected while it is still running (try: sfblob config pending-expiry 6h)"
-    if name == "wait" and isinstance(value, int) and not isinstance(value, bool) and value < 2 * ov.DRIFT:
-        return "wait must be at least 2 hours: an undo has to finish a drift before its delete can be freed, and a shorter wait leaves no time (try: sfblob config wait 7d)"
-    return ""
 
 
 class LostWrite(StoreError):
     """A write was answered and is not in the listing (or is listed at another size): it did not land."""
 
     written: "Written | None" = None                  # what was written, so a cleanup can delete it by exact name though it was never listed
+
+
+class _Ledger:
+    """Every write this put made that it may have to remove, and the one fact that decides what stays (round 21, D113: five flags, set in six places, met in P4).
+
+    ``pending``: every pending file written, including the placeholder (``listed`` 0) of a write that was answered and never listed; ``late``: layers listed after their ``expires``
+    (ignored by every reader, removed on every exit); ``in_flight``: a layer write is under way, its answer not yet known.  ``settle`` is the **one exit rule**."""
+
+    def __init__(self) -> None:
+        self.pending: list[Written] = []
+        self.late: list[Written] = []
+        self.in_flight = False
+
+    def settle(self, writer: "OverlayWriter", outcome: str, uploaded: bool) -> None:
+        """Remove what must go; keep what must stay.  A late layer always goes.  When the layer's answer is **unknown** every pending file stays (the layer may land; they expire on
+        their own).  When the put **stored**, the pending files go.  Otherwise (not stored) they go too, except that when objects were uploaded the newest **listed** pending file stays:
+        it names them until it expires (D60), and a placeholder of a lost write is not a lease (P4)."""
+        for lw in self.late:
+            writer.delete_copies(lw)
+        if outcome == "unknown" or self.in_flight:
+            return
+        keep = next((w for w in reversed(self.pending) if w.listed > 0), None) if outcome != "stored" and uploaded else None
+        for w in list(self.pending):
+            if w is not keep:
+                writer.delete_copies(w, self.pending)
 
 
 class _Restart(Exception):
@@ -164,7 +179,7 @@ def _largest_folders(specs: "list[tuple[FileSpec, str, int]]", n: int = 3) -> st
 
 class OverlayWriter:
     """Writes one overlay ``put`` through a ``Store``'s client.  ``machine`` is the label of this machine (format section 2, rule 7); ``ttl`` the setting
-    ``pending-expiry`` (``None``: read it from ``settings/``, else six hours); ``now`` the local clock (renewal only); ``actor`` a header the test stub reads to hold one
+    ``ttl`` the pending file's lease (``None``: six hours, ``settings.LEASE``); ``now`` the local clock (renewal only); ``actor`` a header the test stub reads to hold one
     actor's request; ``margin`` how many seconds before ``expires`` the writer renews instead of writing the layer."""
 
     def __init__(self, store: Store, machine: str, *, ttl: "int | None" = None, now: "Callable[[], float]" = time.time, actor: "str | None" = None,
@@ -538,10 +553,8 @@ class OverlayWriter:
             raise StoreError(f"{exc}; the largest folders are {_largest_folders(hashed)}") from None
         result = PutResult(objects=objects)
         self.uploaded = False
-        written: list[Written] = []                              # every pending file this put wrote
-        late: list[Written] = []
-        keep_pending = False
-        keep_newest = False
+        ledger = _Ledger()
+        written, late = ledger.pending, ledger.late             # every pending file this put wrote; the late layers to remove
         previous: "Written | None" = None
         held: "ov.Store | None" = None                          # D78: after a stale restart, the first read plus the records the witness root showed and it had missed
         try:
@@ -558,11 +571,9 @@ class OverlayWriter:
                 # version's): ``config clear-invalid`` names only v1-named files whose content does not decode.
                 result.notes = [f"{v} file(s) under {k}/ are not valid records: nothing is freed until they are removed (`sfblob config clear-invalid`)"
                                 for k, v in sorted(st.invalid.items()) if v]
-                setting = st.setting("pending-expiry")
-                ttl = self.ttl if self.ttl is not None else (int(setting.obj["value"]) if setting is not None and isinstance(setting.obj["value"], int) else DEFAULT_TTL)
-                if setting_refusal("pending-expiry", ttl):
-                    ttl = GRACE                                  # a setting written by something that did not refuse it: used at the grace, never above (D43)
-                    result.notes.append("pending-expiry is longer than the grace: used at the grace")
+                ttl = self.ttl if self.ttl is not None else DEFAULT_TTL          # the lease is fixed (D111): a ``pending-expiry`` setting an older version wrote is ignored
+                if ttl > GRACE:
+                    ttl = GRACE                                  # a test's or caller's ttl is never above the grace (D43)
                 try:
                     seq, parents = st.next_seq(), st.tips()
                 except ValueError as exc:
@@ -607,15 +618,15 @@ class OverlayWriter:
                         fmt.encode("layer", layer_obj)
                     except fmt.FormatError as exc:
                         raise StoreError(f"{exc}; the largest folders are {_largest_folders(hashed)}") from None
-                    keep_pending = True                          # a layer may land from here: unless it is proved absent the pending file stays
+                    ledger.in_flight = True                      # a layer may land from here: unless it is proved absent the pending file stays
                     layer = self.write_record("layer", layer_obj)
-                    keep_pending = False
+                    ledger.in_flight = False
                 except _Restart as why:
                     result.restarts.append(str(why))
                     previous = pending
                     continue
                 except LostWrite:
-                    keep_pending = False
+                    ledger.in_flight = False
                     result.restarts.append("lost")
                     previous = pending
                     continue
@@ -638,25 +649,14 @@ class OverlayWriter:
                      "renewal lapsed": "the lease ran out during an upload"}
             causes = ", ".join(dict.fromkeys(words.get(r, r) for r in result.restarts))
             result.why = f"every try had to start again ({causes}): run it again (nothing was stored)"
-            keep_newest = self.uploaded
             return result
         except (StoreError, SeafileAPIError) as exc:
-            if self.uploaded and not keep_pending:
-                keep_newest = True                               # a put that died after an upload leaves its newest pending file (it names the objects until it expires), never nothing (D60)
-            if keep_pending:                                     # the layer's answer is unknown: it may land later; its pending file expires on its own
+            if ledger.in_flight:                                 # the layer's answer is unknown: it may land later; its pending file expires on its own
                 result.outcome, result.why = "unknown", str(exc)
                 return result
             raise
         finally:
-            for lw in late:                                      # a late layer counts for no reader and its listed time is fixed: it goes on **every** exit (round 18, E3)
-                self.delete_copies(lw)
-            if not keep_pending:
-                # The newest **listed** pending file stays when objects were uploaded and no layer names them; a write that never landed is a placeholder (listed 0), not a lease
-                # (round 21, Opus P4: with the last three renewals lost the placeholder was "the newest" and the real lease was deleted).
-                keep = next((w for w in reversed(written) if w.listed > 0), None) if keep_newest else None
-                for w in list(written):
-                    if w is not keep:
-                        self.delete_copies(w, written)
+            ledger.settle(self, result.outcome, self.uploaded)
 
     @staticmethod
     def _stale_matters(name: str, claim: int) -> bool:

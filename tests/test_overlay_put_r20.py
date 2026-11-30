@@ -239,6 +239,34 @@ class TheReadIsRevalidatedByFolderId(_Base):
         self.assertLessEqual(len(dirs), 21, f"{len(dirs)} listings at 10 layers (26 before D95)")
 
 
+class TheLedgerExitRule(_Base):
+    """D113 (round 21, Opus Cut 3.5): five flags became one ledger and one exit rule."""
+
+    def run_settle(self, outcome: str, uploaded: bool, in_flight: bool = False) -> "list[str]":
+        w = self.writer()
+        ledger = op._Ledger()
+        ledger.pending = [op.Written("pending/0/a", "a", 5, ("pending/0/a",), 1), op.Written("pending/0/b", "b", 6, ("pending/0/b",), 1), op.Written("pending/0/c", "c", 0, ("pending/0/c",), 1)]
+        ledger.late = [op.Written("layers/0/late", "l", 9, ("layers/0/late",), 1)]
+        ledger.in_flight = in_flight
+        gone: list[str] = []
+        w.delete_copies = lambda x, written=None: (gone.append(x.id), written.remove(x) if written is not None and x in written else None)   # type: ignore[method-assign,assignment]
+        ledger.settle(w, outcome, uploaded)
+        return gone
+
+    def test_stored_removes_every_pending_file_and_the_late_layers(self):
+        self.assertEqual(sorted(self.run_settle("stored", True)), ["a", "b", "c", "l"])
+
+    def test_not_stored_after_an_upload_keeps_the_newest_listed_pending_file(self):
+        self.assertEqual(sorted(self.run_settle("not stored", True)), ["a", "c", "l"], "b is the newest that landed; c is the placeholder of a lost write")
+
+    def test_not_stored_before_any_upload_removes_everything(self):
+        self.assertEqual(sorted(self.run_settle("not stored", False)), ["a", "b", "c", "l"])
+
+    def test_an_unknown_layer_keeps_every_pending_file_but_not_the_late_layers(self):
+        self.assertEqual(self.run_settle("unknown", True), ["l"])
+        self.assertEqual(self.run_settle("not stored", True, in_flight=True), ["l"])
+
+
 class AVanishedFile(_Base):
     def test_a_file_deleted_between_the_listing_and_the_read_is_not_an_invalid_record(self):
         """DeepSeek: a pending file its put deleted a moment ago read back as ``b""`` and made ``verdict`` refuse the run for 'a file that is not a valid record'."""
