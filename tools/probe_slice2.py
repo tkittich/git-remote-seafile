@@ -171,6 +171,29 @@ print("   after the budget: adopted=%d, rescued=%d, done body %s" % (len(r5.adop
 r6 = housekeeper.report()
 print("   next run: adopted=%d (expected 0: the dead run is closed)" % len(r6.adopted))
 
+# --- F: slice 3a, mode auto: a tombstone of a finished run a grace old is deleted by name; one whose object is named again is left --------------------------------------
+from git_remote_seafile.blob import settings as settings_mod  # noqa: E402
+
+time.sleep(2)                                                                    # the newer setting wins by listed time
+w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "7" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
+gc.GRACE = hk.GRACE = settings_mod.GRACE = 3
+f1, f2 = put("f1.txt", b"foxtrot-one"), put("f2.txt", b"foxtrot-two")
+delete("docs/f1.txt", "a" * 16)
+delete("docs/f2.txt", "b" * 16)
+time.sleep(2)
+q = housekeeper.report()
+print("\nF. auto, first run: decided=%s tombstoned=%d deleted=%d refused=%s notes=%s" % (q.decided, len(q.tombstoned), len(q.deleted), q.refused, q.notes))
+f2_again = work / "f2again.txt"
+f2_again.write_bytes(b"foxtrot-two")
+w.put([op.FileSpec("docs/f2again.txt", f2_again, 1)])                           # f2's bytes are named again by a visible entry
+time.sleep(gc.GRACE + 3)
+q2 = housekeeper.report()
+left = sorted(n for n in blobs() if ".gc-" in n)
+print("   after the grace: decided=%s deleted=%d freed=%d refused=%s notes=%s" % (q2.decided, len(q2.deleted), q2.freed_bytes, q2.refused, q2.notes))
+print("   deleted:", q2.deleted)
+print("   tombstones left on the server:", left)
+print("   f1 names:", [n for n in blobs() if n.split("/")[1].startswith(f1)], "| f2 names:", [n for n in blobs() if n.split("/")[1].startswith(f2)])
+
 print("\nrequests by kind in the last run:", {k: sum(1 for m, _ in log if m == k) for k in ("GET", "POST", "DELETE")})
 client.rename_entry_result = real_rename
 requests.delete(f"{ci._server()}/api2/repos/{rid}/", headers={"Authorization": f"Token {token}"}, timeout=30)
