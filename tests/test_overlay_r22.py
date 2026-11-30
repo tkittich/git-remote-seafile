@@ -13,6 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_gc import _Slice2  # noqa: E402
 
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
+from git_remote_seafile.blob import overlay_hk as gc_mod  # noqa: E402
 from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 from git_remote_seafile.blob import runs  # noqa: E402
@@ -117,7 +118,7 @@ class F3_ADeadRunIsAdoptedEveryRunForever(_Slice2):
             self.assertTrue(r.decided, r.refused)
             counts.append(sum(1 for m, p in self.stub.log if m == "GET" and "/dir/" in p and f"p={self.store.root}/blobs" in p))
             self.stub.clock += 3600
-        self.assertIn(dead, runs.adoptable(self.store, r.run, 0), "the dead run is still adoptable after three runs")
+        self.assertNotIn(dead, runs.runs(self.store), "the dead run was closed and its files removed by the first run that adopted it")
         self.assertLessEqual(counts[-1], 6, "blobs/ and the one folder an earlier done body names, twice at most; ")
         self.assertLess(counts[-1], 20, f"FINDING F3: listings of blobs/ per run with one dead run and nothing due: {counts} (31 fan-out folders); "
                                         "they never go down: no rule retires a dead run")
@@ -223,6 +224,48 @@ class TheReReadIsNotAClockCheck(_Slice2):
         self.assertEqual(report.rescued, [h], "only the object a reading names goes back")
         self.assertFalse(any("re-read refused" in n for n in report.notes), report.notes)
         self.assertEqual(len(self.tombstones_of(k)), 1, "the other tombstone stays")
+
+
+class TheRowsAndTheRunFiles(_Slice2):
+    """D121 (round 22, GLM F1, F2, F3)."""
+
+    def test_the_undo_date_is_a_drift_before_the_records_free_after(self):
+        h = self.put_and_delete()
+        self.due_time()
+        row = self.hk.report().dates[0]
+        self.assertEqual(row["undo_until"], 1000 + 100 - ov.DRIFT, "an undo record counts only if listed a drift before free-after (D102)")
+        self.assertIsNotNone(h)
+
+    def test_a_row_that_frees_nothing_prints_no_date(self):
+        a = self.work / "a.txt"
+        a.write_bytes(b"alpha")
+        twin = self.work / "b.txt"
+        twin.write_bytes(b"alpha")
+        self.writer.put([op.FileSpec("docs/a.txt", a, 1), op.FileSpec("docs/b.txt", twin, 1)])
+        self.delete("docs/a.txt")                                       # b.txt still holds the same bytes
+        self.due_time()
+        row = self.hk.report().dates[0]
+        self.assertEqual((row["objects"], row["bytes"]), (0, 0))
+        for k in ("bytes_may_go", "last_bytes_may_go", "space_back", "last_space_back"):
+            self.assertIsNone(row[k], k)
+
+    def test_a_tombstone_run_that_left_nothing_is_pruned_a_grace_later(self):
+        self.writer.put([self.spec])
+        first = self.hk.report()                                        # nothing due: a body of no tombstones
+        self.assertEqual(done_body(self, first.run), {"tombstones": {}, "adopted": []})
+        self.stub.clock += gc_mod.GRACE + 100
+        second = self.hk.report()
+        self.assertTrue(second.decided, second.refused)
+        self.assertNotIn(first.run, runs.runs(self.store))
+
+    def test_a_tombstone_run_that_left_a_tombstone_keeps_its_files(self):
+        h = self.put_and_delete()
+        self.due_time()
+        first = self.hk.report()
+        self.assertEqual(first.tombstoned, [h])
+        self.stub.clock += 7 * 86400 + 100
+        self.hk.report()
+        self.assertIn(first.run, runs.runs(self.store), "its tombstone needs its run file until slice 3 deletes it")
 
 
 class TheDeadRunsAreClosed(_Slice2):

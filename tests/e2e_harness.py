@@ -35,6 +35,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 from urllib.parse import quote, urlparse, parse_qs
+from git_remote_seafile import numbering
 
 REPO_ID = "testlib-id"
 REPO_NAME = "testlib"
@@ -403,7 +404,9 @@ class _Handler(BaseHTTPRequestHandler):
                     if twin is not None:
                         # Two simultaneous renames of one source to two names both answer 200 and both names exist
                         # (7 of 10 trials on CE 13.0.29; PROTOCOL.md F4): the second one finds the bytes the first moved.
-                        files[new] = twin
+                        landed_twin = _numbered(new, files) if new in files else new       # a taken target is numbered, never overwritten (F3, round 22, Gemini S3)
+                        files[landed_twin] = twin
+                        new = landed_twin
                         for table, stamps in ((self.stub.birth, self.stub.recent_stamp), (self.stub.mtimes, self.stub.recent_mstamp)):
                             if stamps.get((rid, p)) is not None:
                                 table[(rid, new)] = stamps[(rid, p)]            # a rename keeps the file's listed time (F15): the twin's too
@@ -519,6 +522,7 @@ class _Handler(BaseHTTPRequestHandler):
                 if end + 1 < total:
                     return self._send(500, b"injected: reply lost") if lose else self._send(200, b'{"success": true}')
                 whole = bytes(self.stub.partial.pop((rid, target)))
+                stored_size = len(whole)                                    # what the reply names: the size the server stored (a cut a proxy makes after the reply is not in it; round 22, Gemini S5)
                 if self.stub.faults.get("drop_upload") and self.stub.faults["drop_upload"] in target:
                     self.stub.faults.pop("drop_upload")
                 else:
@@ -531,7 +535,7 @@ class _Handler(BaseHTTPRequestHandler):
                         self.stub.birth[(rid, target)] = self.stub.stamp_for(target)
                 if lose:
                     return self._send(500, b"injected: reply lost")
-                body = '[{"id":"uploaded","name":"%s","size":%d}]' % (filename, total)
+                body = '[{"id":"uploaded","name":"%s","size":%d}]' % (filename, stored_size)
                 return self._send(200, body.encode())
             asked = target                           # the name the client asked for: a fault armed on it still matches when the server stores a numbered copy
             if (fields.get("replace") == "0"
@@ -660,9 +664,8 @@ def _numbered(path: str, taken: "Any", n: int = 1) -> str:
     """The name a taken *path* is stored under: the number goes **before the last dot** of the leaf, and again while that name is taken too (PROTOCOL F2, F19, F28):
     ``a.txt`` -> ``a (1).txt``, ``.seafile-store`` -> `` (1).seafile-store``, ``a`` -> ``a (1)``.  One rule for a rename, a copy, an upload and a mkdir (round 21, Gemini S7)."""
     parent, slash, leaf = path.rpartition("/")
-    stem, dot, ext = leaf.rpartition(".")
     while True:
-        cand = f"{parent}{slash}{stem} ({n}){dot}{ext}" if dot else f"{parent}{slash}{leaf} ({n})"
+        cand = f"{parent}{slash}{numbering.numbered(leaf, n)}"            # the one definition the client and the writer use (round 22, D120)
         if cand not in taken:
             return cand
         n += 1

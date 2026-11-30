@@ -175,14 +175,34 @@ class Housekeeper:
             report.notes.append(f"the run could not write its done file ({exc}): the next run may call it dead, and it made nothing to adopt")
             return report
         report.wrote.append(done.path)
+        self._remove_closed(report, closed)
         self._prune(report, run)
         return report
+
+    def _remove_closed(self, report: Report, closed: "list[str]") -> None:
+        """After this run's ``.done`` is written: the files of the dead runs it adopted to their last tombstone (their tombstones carry this run's suffix and this run's body lists them; if this
+        run had died before its done file the files would stay and the next run would adopt again).  Round 22, GLM F2: nothing removed a dead run's file."""
+        try:
+            for name in closed:
+                for leaf in runs_mod.files_of(self.store, name):
+                    self.client.delete_file_checked(self.repo, self.writer._folder(f"gc/runs/{leaf}"))
+        except (StoreError, SeafileAPIError) as exc:
+            report.notes.append(f"a closed run's files were not removed: {exc}")
 
     def _quarantine(self, st: ov.Store, report: Report, now: int) -> "tuple[dict[str, list[str]], list[str]]":
         out = overlay_gc.quarantine(self, report, st, report.sizes, now)
         report.tombstoned, report.rescued, report.adopted = out.tombstoned, out.rescued, out.adopted
         report.notes.extend(out.notes)
         return out.left, out.closed
+
+    def _left_nothing(self, name: str) -> bool:
+        """A ``tombstone`` run whose done body lists no tombstone and adopted no run holds nothing: its two files go with the report-only ones, a grace later."""
+        body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.done"))
+        try:
+            info = json.loads(body.decode("utf-8")) if body else None
+        except ValueError:
+            return False
+        return (isinstance(info, dict) and isinstance(info.get("tombstones"), dict) and not any(info["tombstones"].values()) and not info.get("adopted"))
 
     def _prune(self, report: Report, run: str) -> None:
         """Remove the files of every earlier **report-only** run a grace old (round 21, GLM F2: ``gc/runs/`` takes two files per run and nothing removed them; a flat folder past
@@ -195,7 +215,7 @@ class Housekeeper:
                     info = json.loads(body.decode("utf-8")) if body else None
                 except ValueError:
                     info = None
-                if not (isinstance(info, dict) and info.get("mode") == "report-only" and info.get("due") == []):
+                if not (isinstance(info, dict) and info.get("due") == [] and (info.get("mode") == "report-only" or self._left_nothing(name))):
                     continue
                 for leaf in runs_mod.files_of(self.store, name):
                     self.client.delete_file_checked(self.repo, self.writer._folder(f"gc/runs/{leaf}"))
@@ -305,14 +325,15 @@ class Housekeeper:
         out = []
         for key in sorted(rows):
             r = rows[key]
-            undo_until = min(r["records"].values())
+            undo_until = min(r["records"].values()) - ov.DRIFT         # an undo record counts only if listed a drift before the record's free-after (D102: the window is the wait less a drift)
             dates = [int(fates[h]) for h in under.get(key, ()) if fates.get(h, float("inf")) != float("inf")]
-            first, last = min(dates, default=undo_until + ov.DRIFT), max(dates, default=undo_until + ov.DRIFT)
+            first: "int | None" = min(dates) if dates else None        # a row that frees nothing (another path or a pending file holds the bytes) has no date a keep set backs (round 22, GLM F3)
+            last: "int | None" = max(dates) if dates else None
             listed = [h for h in mine[key] if h in sizes]
             out.append({"record": min(r["records"], key=lambda i: (r["records"][i], i)), "path": r["path"], "layer": r["layer"], "undo_until": undo_until,
                         "bytes_may_go": first, "last_bytes_may_go": last,
-                        "space_back": first + GRACE if space else None,           # a rename frees no quota (F10): the bytes go a grace after they are quarantined (round 20, D92)
-                        "last_space_back": last + GRACE if space else None,
+                        "space_back": first + GRACE if space and first is not None else None,           # a rename frees no quota (F10): the bytes go a grace after they are quarantined (round 20, D92)
+                        "last_space_back": last + GRACE if space and last is not None else None,
                         "objects": len(listed), "bytes": sum(sizes[h] for h in listed)})
         return out
 

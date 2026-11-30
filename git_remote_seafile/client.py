@@ -25,6 +25,7 @@ from urllib3.util.retry import Retry
 from . import gitcred
 from .git_util import get_git_config_bool
 from .listing import Listing
+from .numbering import is_numbered_copy
 from .seafile_paths import get_candidate_db_paths
 from .url import is_loopback_host, normalize_netloc
 
@@ -98,17 +99,11 @@ def _is_seafile_copy_of(name: str, candidate: str) -> bool:
     """True when *candidate* is how Seafile names a second ``mkdir`` of *name*.
 
     The number goes before the last extension: ``.git-lock.d`` -> ``.git-lock (1).d``
-    (measured, Pro 13.0.29), ``pack`` -> ``pack (1)``.  Both shapes are accepted, so a
-    deployment that appends the number instead is caught too.
+    (measured, Pro 13.0.29), ``pack`` -> ``pack (1)``, ``.seafile-store`` -> `` (1).seafile-store``
+    (``numbering``).  The shape that appends the number is accepted too, so a deployment that
+    appends it is caught.
     """
-    shapes = [(name, "")]
-    stem, dot, ext = name.rpartition(".")
-    if dot and stem:
-        shapes.append((stem, "." + ext))
-    return any(
-        re.fullmatch(re.escape(s) + r" \(\d+\)" + re.escape(e), candidate) is not None
-        for s, e in shapes
-    )
+    return is_numbered_copy(name, candidate) or re.fullmatch(re.escape(name) + r" \(\d+\)", candidate) is not None
 from .sqlite_read import open_live_sqlite_ro
 
 
@@ -389,14 +384,8 @@ def _with_ret_json(url: str) -> str:
 
 
 def _is_our_landing(landed: str, filename: str) -> bool:
-    """Whether *landed*, the name an upload reply gives, is the file this upload wrote: ``name`` or ``name (N)``."""
-    if not landed:
-        return False
-    if landed == filename:
-        return True
-    stem, dot, ext = filename.rpartition(".")             # the server numbers before the last dot: ``x.undo`` lands as ``x (1).undo`` (PROTOCOL F2); round 21, Gemini
-    pattern = re.escape(stem) + r" \(\d+\)" + re.escape(dot + ext) if dot else re.escape(filename) + r" \(\d+\)"
-    return re.fullmatch(pattern, landed) is not None
+    """Whether *landed*, the name an upload reply gives, is the file this upload wrote: ``name`` or ``name (N)`` (numbered before the last dot: ``numbering``)."""
+    return bool(landed) and (landed == filename or is_numbered_copy(filename, landed))
 
 
 #: The upload endpoint refuses a body whose last network read is only the final CRLF; a body this residue modulo this number can

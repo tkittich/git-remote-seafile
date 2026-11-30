@@ -222,7 +222,7 @@ class TheAdoption(_Slice2):
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(report.adopted, [h])
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{report.run}"])
-        self.assertIn(dead, runs.runs(self.store), "the dead run's file stays: slice 3 removes it after its tombstones")
+        self.assertNotIn(dead, runs.runs(self.store), "round 22: adopted to its last tombstone, the dead run is closed and its files are removed after this run's done file")
 
 
 class TheDeadRun(_Slice2):

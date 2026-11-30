@@ -278,6 +278,52 @@ class Round21StubTests(Base):
         self.assertEqual(times["o.gc-2"], 1000)
 
 
+class Round22StubTests(Base):
+    """Round 22 (Gemini S1, S3, S5): the numbering is one definition, a twin rename never overwrites a taken name, a chunked upload's reply names the size stored."""
+
+    def test_the_numbering_is_one_definition_for_every_shape_of_name(self):
+        from git_remote_seafile import numbering
+        from git_remote_seafile.client import _is_our_landing, _is_seafile_copy_of
+        self.assertEqual(numbering.numbered("x.undo"), "x (1).undo")
+        self.assertEqual(numbering.numbered(".seafile-store"), " (1).seafile-store")
+        self.assertEqual(numbering.numbered("plain", 2), "plain (2)")
+        for leaf in ("x.undo", ".seafile-store", "plain", "a.b.c"):
+            with self.subTest(leaf):
+                self.assertTrue(numbering.is_numbered_copy(leaf, numbering.numbered(leaf, 3)))
+                self.assertTrue(_is_our_landing(numbering.numbered(leaf), leaf))
+                self.assertTrue(_is_seafile_copy_of(leaf, numbering.numbered(leaf)))
+                self.assertFalse(numbering.is_numbered_copy(leaf, leaf))
+        self.assertFalse(numbering.is_numbered_copy("x.undo", "y (1).undo"))
+
+    def test_a_name_with_no_dot_that_the_server_numbered_is_found_by_write_named(self):
+        from git_remote_seafile.blob import overlay_put as op
+        from git_remote_seafile.blob import store as store_mod
+        client = SeafileClient(server_url=self.stub.base_url, token="t")
+        st = store_mod.Store(client, self.rid, ROOT, cache_mod.Cache(pathlib.Path(tempfile.mkdtemp()) / "c"))
+        w = op.OverlayWriter(st, "m1")
+        w.write_named("gc/runs", "plain", b"abc")                               # the name is taken at another size ...
+        got = w.write_named("gc/runs", "plain", b"abcdef")                      # ... so the server numbers this one ``plain (1)``
+        self.assertEqual(got.copies, ("gc/runs/plain (1)",))
+
+    def test_two_renames_of_one_source_never_overwrite_a_taken_name(self):
+        self.files["/d/o"] = b"object"
+        self.files["/d/taken"] = b"precious"
+        self.stub.faults["rename_both_win"] = 1
+        form = {"operation": "rename"}
+        self.assertEqual(self.http.post(self.url("file", "/d/o"), data={**form, "newname": "o.gc-1"}, allow_redirects=False).status_code, 301)
+        self.http.post(self.url("file", "/d/o"), data={**form, "newname": "taken"}, allow_redirects=False)
+        self.assertEqual(self.files["/d/taken"], b"precious")
+        self.assertEqual(self.files["/d/taken (1)"], b"object")
+
+    def test_a_chunked_uploads_reply_names_the_size_stored(self):
+        self.stub.faults["chunk_plus_one_at"] = 0
+        url = f"{self.stub.base_url}/upload/{self.rid}?t=1&ret-json=1"
+        response = self.http.post(url, files={"file": ("c.bin", b"12345")}, data={"parent_dir": "/d", "replace": "0"},
+                                  headers={"Content-Range": "bytes 0-4/5"})
+        self.assertEqual(response.json()[0]["size"], len(self.files["/d/c.bin"]), response.text)
+        self.assertEqual(len(self.files["/d/c.bin"]), 6)
+
+
 class UploadAndListingTests(Base):
     def _upload(self, parent: str):
         return self.http.post(f"{self.stub.base_url}/upload/{self.rid}/tok", data={"parent_dir": parent},

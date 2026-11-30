@@ -32,7 +32,6 @@ from __future__ import annotations
 
 import hashlib
 import os
-import re
 import time
 import unicodedata
 from dataclasses import dataclass, field, replace
@@ -40,6 +39,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from ..client import SeafileAPIError
+from ..numbering import copy_pattern
 from ..listing import Listing
 from . import format_v1 as fmt
 from . import freshness
@@ -337,8 +337,7 @@ class OverlayWriter:
             error: "SeafileAPIError | None" = exc
         else:
             error = None
-        stem, dot, ext = name.rpartition(".")
-        copy = re.compile(rf"^{re.escape(stem)}(?: \(\d+\))?{re.escape(dot + ext)}$")
+        copy = copy_pattern(name)                                          # the name or a copy the server numbered (``numbering``: a dotfile or a name with no dot too)
         copies, listed = [], []
         for e in self._entries(folder):
             if e.get("type") != "dir" and copy.match(str(e.get("name", ""))) and e.get("size") == len(data):

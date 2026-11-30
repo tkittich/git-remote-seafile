@@ -106,7 +106,7 @@ class TheDates(_WithAStore):
         report = self.hk.report()
         self.assertTrue(report.decided, report.refused)
         row = report.dates[0]
-        self.assertEqual(row["undo_until"], 1100)
+        self.assertEqual(row["undo_until"], 1100 - ov.DRIFT)
         self.assertEqual(row["bytes_may_go"], 1200 + 100 + ov.DRIFT)    # not 1000 + 100 + drift: a put that lands hidden is not freed the instant it lands
         self.assertEqual(row["objects"], 1)
 
@@ -126,7 +126,7 @@ class TheDates(_WithAStore):
         self.delete("docs/a.txt", wait=100, nonce="b" * 16)
         report = self.hk.report()
         self.assertEqual([r["path"] for r in report.dates], ["docs/a.txt"])
-        self.assertEqual(report.dates[0]["undo_until"], 1000 + 100)
+        self.assertEqual(report.dates[0]["undo_until"], 1000 + 100 - ov.DRIFT)
 
     def test_an_undos_pending_file_is_not_a_put_that_never_finished(self):
         self.writer.put([self.spec])

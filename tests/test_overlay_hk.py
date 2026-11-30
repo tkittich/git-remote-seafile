@@ -50,8 +50,8 @@ class TheReport(_WithAStore):
         self.assertEqual(before.due, [])
         self.assertEqual(len(before.dates), 1)
         undo_until = before.dates[0]["undo_until"]
-        self.assertEqual(before.dates[0]["bytes_may_go"], undo_until + ov.DRIFT)
-        self.stub.clock = undo_until + ov.DRIFT + 5
+        self.assertEqual(before.dates[0]["bytes_may_go"], undo_until + 2 * ov.DRIFT)      # the undo date is a drift before the record's free-after
+        self.stub.clock = undo_until + 2 * ov.DRIFT + 5
         after = self.hk.report()
         self.assertTrue(after.decided, after.refused)
         self.assertEqual(after.due, [digest])

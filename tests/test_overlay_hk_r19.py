@@ -29,7 +29,7 @@ class TheDates(_WithAStore):
         st = self.writer.read_store()
         row = hk.Housekeeper._dates(st, lambda hashes: {}, 0)[0]
         self.assertEqual(row["space_back"], row["bytes_may_go"] + hk.GRACE)
-        self.assertGreaterEqual(row["space_back"], row["undo_until"] + ov.DRIFT + hk.GRACE)
+        self.assertGreaterEqual(row["space_back"], row["undo_until"] + 2 * ov.DRIFT + hk.GRACE)
 
     def test_a_run_that_frees_nothing_prints_no_date_for_space_coming_back(self):
         """Round 21 (GLM F4, D85): a report-only run does not free, so it does not promise when space comes back; the undo date and the date the bytes may go are still true."""
@@ -53,7 +53,7 @@ class TheDates(_WithAStore):
         later = 1400 + 100 + ov.DRIFT
         self.assertEqual(rows["docs/a.txt"]["bytes_may_go"], later, "the object stays until the second name is freeable too")
         self.assertEqual(rows["docs/b.txt"]["bytes_may_go"], later)
-        self.assertEqual(rows["docs/a.txt"]["undo_until"], 1100)             # the undo date is the record's own
+        self.assertEqual(rows["docs/a.txt"]["undo_until"], 1100 - ov.DRIFT)             # the undo date is the record's own
         self.assertEqual(sum(r["bytes"] for r in report.dates), 5, "five bytes, counted once")
         self.assertEqual(sum(r["objects"] for r in report.dates), 1)
 
@@ -66,7 +66,7 @@ class TheDates(_WithAStore):
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(len(report.dates), 1)
         row = report.dates[0]
-        self.assertEqual(row["undo_until"], 1000 + 500)
+        self.assertEqual(row["undo_until"], 1000 + 500 - ov.DRIFT)
         self.assertEqual(row["objects"], 1)
         self.assertEqual(row["bytes"], 5)
 
@@ -91,7 +91,7 @@ class TheDates(_WithAStore):
         report = self.hk.report()
         self.assertEqual(len(report.dates), 1)
         self.assertEqual(report.dates[0]["objects"], 2)
-        self.assertEqual(report.dates[0]["undo_until"], 1000 + 100)
+        self.assertEqual(report.dates[0]["undo_until"], 1000 + 100 - ov.DRIFT)
         self.assertEqual(report.dates[0]["last_bytes_may_go"], 1000 + 300 + ov.DRIFT)
 
     def test_a_path_delete_on_a_layer_a_layer_delete_removed_is_the_layer_deletes_row_alone(self):
@@ -102,7 +102,7 @@ class TheDates(_WithAStore):
         self.delete("docs/a.txt", wait=900, nonce="f" * 16)
         report = self.hk.report()
         self.assertEqual([(x["path"], x["layer"]) for x in report.dates], [(None, r.layer.id)])
-        self.assertEqual(report.dates[0]["undo_until"], 1000 + 100)
+        self.assertEqual(report.dates[0]["undo_until"], 1000 + 100 - ov.DRIFT)
 
     def test_a_folder_delete_fully_cancelled_by_a_list_form_undo_prints_no_row(self):
         """Gemini: the undo covers the only file under ``docs``; the record hides nothing and used to leave a ghost row with ``objects: 0``."""

@@ -60,7 +60,8 @@ def gen(rng):
     def add(kind, obj, late_copy=False):
         nonlocal t
         path, data, rid = fmt.encode(kind, obj)
-        t += rng.randint(0, 20)
+        t += rng.choice([*range(21), -3, -1])                                # a listed time may be earlier than the one before it: a server clock that stepped back (F25; round 22, GLM)
+        t = max(t, 1)
         files.append((path, t, data))
         if late_copy:
             files.append((path + " (1)", t + rng.randint(1, 5), data))
@@ -72,8 +73,11 @@ def gen(rng):
         obj = layer_obj(seq, chosen, [], 0, rng)
         obj["expires"] = t + rng.choice([1000] * 6 + [-1])                 # one in seven is listed after its deadline: a late layer
         obj["complete"] = ["d"] if "d" in obj["tree"] and rng.random() < 0.3 else []      # the format refuses a complete top (section 5, rule 2)
-        rid, at = add("layer", obj, rng.random() < 0.1)
-        layers.append((rid, seq, at, obj))
+        layer_obj_, layer_seq = obj, seq
+        hold = rng.random() < 0.35                                           # the claim is taken now and the layer is **listed after** what is written next: a layer that lands hidden by a delete made meanwhile
+        if not hold:
+            rid, at = add("layer", obj, rng.random() < 0.1)
+            layers.append((rid, seq, at, obj))
         for _ in range(rng.randint(0, 2)):
             seq += 1
             if rng.random() < 0.25 and layers:
@@ -94,6 +98,9 @@ def gen(rng):
                 obj = {"v": 1, "kind": "undo", "nonce": nonce(rng), "seq": seq, "cancels": rid, "paths": paths,
                        "expires": t + rng.choice([10 ** 9] * 5 + [-1]), "machine": "m"}      # one in six is a late undo
                 add("undo", obj, rng.random() < 0.1)
+        if hold:
+            rid, at = add("layer", layer_obj_, rng.random() < 0.1)
+            layers.append((rid, layer_seq, at, layer_obj_))
     for _ in range(rng.randint(0, 2)):
         seq += 1
         obj = {"v": 1, "kind": "pending", "nonce": nonce(rng), "seq": seq, "ttl": rng.choice([100, 1000]), "for": rng.choice(["put", "undo"]),
@@ -242,7 +249,7 @@ def main(n_stores: int) -> "Counter[str]":
                     seen[h] += 1
             for tg in tags:
                 tally[tg] += 1
-                first.setdefault(tg, (s, now, files, r if "E" in tg or "CAND" in tg else None))
+                first.setdefault(tg, (s, now, files, None))
     print(f"stores {n_stores}, instants {nows_total}")
     for k, v in sorted(tally.items()):
         print(f"{v:8d}  {k}")
