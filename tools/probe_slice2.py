@@ -194,6 +194,24 @@ print("   deleted:", q2.deleted)
 print("   tombstones left on the server:", left)
 print("   f1 names:", [n for n in blobs() if n.split("/")[1].startswith(f1)], "| f2 names:", [n for n in blobs() if n.split("/")[1].startswith(f2)])
 
+# --- G: slice 3b: the files of finished runs with nothing left go; an expired pending file is deleted by name ------------------------------------------------
+def run_files():
+    return sorted(e["name"] for e in client.list_dir_checked(rid, f"{ROOT}/gc/runs", fresh=True) or [])
+
+
+def pending_files():
+    return sorted(e["name"] for e in client.list_dir_checked(rid, f"{ROOT}/pending", fresh=True) or [])
+
+
+w.write_pending(9999, ["c" * 64], 1)                                              # a put that never finished: ttl 1 s
+before_runs, before_pending = run_files(), pending_files()
+time.sleep(gc.GRACE + ov.DRIFT + 4)
+g1 = housekeeper.report()
+g2 = housekeeper.report()
+print("\nG. run files before=%d after=%d; removed_runs=%s" % (len(before_runs), len(run_files()), [len(g1.removed_runs), len(g2.removed_runs)]))
+print("   pending files before=%s after=%s; pending_deleted=%s notes=%s" % (before_pending, pending_files(), [len(g1.pending_deleted), len(g2.pending_deleted)], g1.notes + g2.notes))
+print("   tombstones left:", sorted(n for n in blobs() if ".gc-" in n), "| runs left:", run_files())
+
 print("\nrequests by kind in the last run:", {k: sum(1 for m, _ in log if m == k) for k in ("GET", "POST", "DELETE")})
 client.rename_entry_result = real_rename
 requests.delete(f"{ci._server()}/api2/repos/{rid}/", headers={"Authorization": f"Token {token}"}, timeout=30)
