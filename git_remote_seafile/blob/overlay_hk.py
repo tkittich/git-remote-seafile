@@ -56,6 +56,8 @@ class Report:
     rescued: "list[str]" = field(default_factory=list)      # ... and renamed back because a reading names them
     adopted: "list[str]" = field(default_factory=list)      # ... tombstones of a provably dead run taken over
     dead: bool = False                                      # the run made a tombstone and could not prove its re-read: no done file
+    renamed: bool = False                                   # the run has made (or tried) its first rename: from here an exception ends it dead (round 22, F1)
+    started: float = 0.0                                    # the local time the run file was written: the budget runs from here
 
     @property
     def decided(self) -> bool:
@@ -146,19 +148,27 @@ class Housekeeper:
             report.refused = f"could not start a run: {exc}"
             return report
         report.wrote.append(run_file.path)
+        report.started = self.local_now()
         now = run_file.listed
         report.now = now
         left: "dict[str, list[str]]" = {}
+        closed: "list[str]" = []
         try:
             self._decide(st, report, run_file, now)                     # an exception leaves **no** done file: the run died and its tombstones are adopted (round 18, DS-r18-2)
             if report.decided and report.mode == "tombstone":
-                left = self._quarantine(st, report, now)
+                left, closed = self._quarantine(st, report, now)
         except overlay_gc.DeadRun as exc:                               # after the first tombstone an exception is a dead run: no done file, a later run adopts what it made
             report.refused, report.dead = str(exc), True
             return report
         except (StoreError, SeafileAPIError) as exc:                    # a failed or unproved request before any tombstone is a refusal with its reason, and the run is closed (round 19, D71)
+            if report.renamed:                                          # ... but after the first rename it is a dead run: no done file, a later run adopts what it made (round 22, F1)
+                report.refused, report.dead = f"{exc} (after the first rename: this run ends here and a later run adopts its tombstones)", True
+                return report
             report.refused = str(exc)
-        body = json.dumps({"tombstones": left}, sort_keys=True).encode("utf-8")      # the tombstones this run leaves, by folder: the next run's inventory (a 0.11 done file has no body)
+        if report.renamed and report.started and self.local_now() - report.started > overlay_gc.BUDGET:
+            report.refused, report.dead = "this run is past its time budget: it ends here and a later run adopts its tombstones", True
+            return report
+        body = json.dumps({"tombstones": left, "adopted": sorted(closed)}, sort_keys=True).encode("utf-8")      # the tombstones this run leaves, by folder: the next run's inventory (a 0.11 done file has no body)
         try:
             done = self.writer.write_named("gc/runs", f"{run}.done", body)   # only on a normal exit: decided, or refused past the run file
         except (StoreError, SeafileAPIError) as exc:
@@ -168,11 +178,11 @@ class Housekeeper:
         self._prune(report, run)
         return report
 
-    def _quarantine(self, st: ov.Store, report: Report, now: int) -> "dict[str, list[str]]":
+    def _quarantine(self, st: ov.Store, report: Report, now: int) -> "tuple[dict[str, list[str]], list[str]]":
         out = overlay_gc.quarantine(self, report, st, report.sizes, now)
         report.tombstoned, report.rescued, report.adopted = out.tombstoned, out.rescued, out.adopted
         report.notes.extend(out.notes)
-        return out.left
+        return out.left, out.closed
 
     def _prune(self, report: Report, run: str) -> None:
         """Remove the files of every earlier **report-only** run a grace old (round 21, GLM F2: ``gc/runs/`` takes two files per run and nothing removed them; a flat folder past

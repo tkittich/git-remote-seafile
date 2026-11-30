@@ -1,0 +1,288 @@
+"""Round 22 repairs of housekeeping slice 2 and the folder-id read (DESIGN_REVIEW_TRIAGE_R22.md; Opus's probes F1 to F4b, ported).  Each test asserts what the design promises; the
+first four were red on a7394fe.  Run with ``unittest``, not pytest."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_overlay_gc import _Slice2  # noqa: E402
+
+from git_remote_seafile.blob import overlay as ov  # noqa: E402
+from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
+from git_remote_seafile.blob import overlay_put as op  # noqa: E402
+from git_remote_seafile.blob import runs  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError  # noqa: E402
+
+
+def done_body(case, run):
+    raw = case.stub.files[case.rid].get(f"{case.store.root}/gc/runs/{run}.done")
+    return None if raw is None else json.loads(raw)
+
+
+class F1_AFailureAfterTheFirstTombstoneWritesADoneFile(_Slice2):
+    """Module text: 'a run that cannot prove its re-read is dead (no .done)'.  report() catches StoreError/SeafileAPIError
+    from _quarantine like a refusal *before* any tombstone and writes the done file with an EMPTY body."""
+
+    def test_a_network_error_on_the_settle_root(self):
+        h = self.put_and_delete()
+        self.due_time()
+        real = self.hk.writer.fresh_root
+        state = {"renamed": False}
+        real_rename = self.hk.client.rename_entry_result
+
+        def rename(repo, old, new, *a, **k):
+            out = real_rename(repo, old, new, *a, **k)
+            if ".gc-" in new:
+                state["renamed"] = True
+            return out
+
+        def root():
+            if state["renamed"]:
+                raise SeafileAPIError("connection reset (one blip after the renames)")
+            return real()
+
+        self.hk.client.rename_entry_result = rename          # type: ignore[method-assign]
+        self.hk.writer.fresh_root = root                     # type: ignore[method-assign]
+        report = self.hk.report()
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{report.run}"], "precondition: the tombstone exists")
+        body = done_body(self, report.run)
+        self.assertIsNone(body, f"FINDING F1: a run that made a tombstone and never re-read wrote a done file {body!r}; "
+                                f"report.dead={report.dead}, refused={report.refused!r}.  It is now neither adoptable (it has a done file) "
+                                "nor in any done body (later inventories skip its folder)")
+
+
+class F2_TheOwnRescueTrustsAnUnprovedListing(_Slice2):
+    """The rescue of THIS run's tombstones goes through _inventory and store._listing(fresh=True), neither proved; a lagging
+    replica that still shows the object under its own name makes the rescue skip it with no note and no 'unrescued'."""
+
+    def test_a_lagging_fanout_listing_during_the_rescue(self):
+        h = self.put_and_delete()
+        self.due_time()
+        other = op.OverlayWriter(self.store, "m2", ttl=100, now=self.now)
+        real_rename = self.hk.client.rename_entry_result
+        snap = {}
+
+        def rename(repo, old, new, *a, **k):
+            if h in old and ".gc-" in new and not snap:
+                snap["s"] = self.stub.snapshot()                    # the replica's state: the object under its own name
+            out = real_rename(repo, old, new, *a, **k)
+            if h in old and ".gc-" in new:
+                other.write_pending(7, [h], 100)                    # a put names it after the tombstone (the classic rescue case)
+            return out
+
+        real_read = gc._read_through
+
+        def read_then_lag(hk, root):
+            st = real_read(hk, root)                                # the proved re-read sees the pending file ...
+            folder = f"{self.store.root}/blobs/{h[:2]}"
+            self.stub.lagging_replica(snap["s"], lambda p, a: p == folder)   # ... and the rescue's unproved listing of the folder lags
+            return st
+
+        self.hk.client.rename_entry_result = rename           # type: ignore[method-assign]
+        gc._read_through = read_then_lag                      # type: ignore[assignment]
+        try:
+            report = self.hk.report()
+        finally:
+            gc._read_through = real_read                      # type: ignore[assignment]
+            self.stub.lag.clear()
+        self.assertTrue(report.decided, report.refused)
+        named = [n for n in report.notes if "could not be brought back" in n]
+        self.assertTrue(h in report.rescued or named,
+                        f"FINDING F2: an object a proved reading names stays a tombstone ({self.tombstones_of(h)}), rescued={report.rescued}, "
+                        f"no 'could not be brought back' note: notes={report.notes}; done body={done_body(self, report.run)}")
+
+
+class F3_ADeadRunIsAdoptedEveryRunForever(_Slice2):
+    """A dead run keeps its run file and never gets a done file: every later run lists it as adoptable, so _folders_to_list returns
+    None (every fan-out folder) and the adoption inventory lists every folder again: two full inventories per run, for ever."""
+
+    def test_the_cost_of_one_dead_run(self):
+        self.put_and_delete()
+        self.due_time()
+        dead = "d" * 16
+        self.stub.files[self.rid][f"{self.store.root}/gc/runs/{dead}.json"] = b'{"run":"dddddddddddddddd","due":[],"mode":"tombstone"}'
+        self.stub.birth[(self.rid, f"{self.store.root}/gc/runs/{dead}.json")] = 1000
+        for i in range(30):                                        # 30 more fan-out folders with an object each (nothing due in them)
+            self.stub.files[self.rid][f"{self.store.root}/blobs/{i:02x}/{i:02x}" + "0" * 62] = b"x"
+        self.stub.clock += gc.BUDGET + ov.DRIFT + 10
+        counts = []
+        for _ in range(3):
+            self.stub.log.clear()
+            r = self.hk.report()
+            self.assertTrue(r.decided, r.refused)
+            counts.append(sum(1 for m, p in self.stub.log if m == "GET" and "/dir/" in p and f"p={self.store.root}/blobs" in p))
+            self.stub.clock += 3600
+        self.assertIn(dead, runs.adoptable(self.store, r.run, 0), "the dead run is still adoptable after three runs")
+        self.assertLessEqual(counts[-1], 6, "blobs/ and the one folder an earlier done body names, twice at most; ")
+        self.assertLess(counts[-1], 20, f"FINDING F3: listings of blobs/ per run with one dead run and nothing due: {counts} (31 fan-out folders); "
+                                        "they never go down: no rule retires a dead run")
+
+
+class F4_D95_AnEqualTopIdHidesAStaleShard(_Slice2):
+    """read_store records each folder's OWN oid; stale_reads skips a top folder whose id equals the root's entry.  When the top
+    listing is new and one shard's listing came from a lagging replica, the top id matches and the stale shard is never re-checked."""
+
+    def test_a_layer_missed_through_a_lagging_shard(self):
+        a = self.work / "a.txt"
+        a.write_bytes(b"alpha")
+        first = self.writer.put([op.FileSpec("docs/a.txt", a, 1)])
+        self.assertTrue(first.stored)
+        snap = self.stub.snapshot()
+        b = self.work / "b.txt"
+        b.write_bytes(b"beta")
+        second = op.OverlayWriter(self.store, "m2", ttl=100, now=self.now).put([op.FileSpec("docs/b.txt", b, 1)])
+        self.assertTrue(second.stored)
+        shard = second.layer.path.split("/")[1]
+        self.assertEqual(first.layer.path.split("/")[1], shard, "precondition: both layers in one shard")
+        folder = f"{self.store.root}/layers/{shard}"
+        w = op.OverlayWriter(self.store, "m3", ttl=100, now=self.now)
+        real = w._listing
+
+        def listing(rel):                                     # the read's listing of the shard alone is served by a lagging replica
+            if rel == f"layers/{shard}":
+                self.stub.lagging_replica(snap, lambda p, a: p == folder)
+                try:
+                    return real(rel)
+                finally:
+                    self.stub.lag.clear()
+            return real(rel)
+
+        w._listing = listing                                  # type: ignore[method-assign]
+        st = w.read_store()
+        seen = {x.id for x in st.valid_layers()}
+        self.assertNotIn(second.layer.id, seen, "precondition: the read missed the second layer")
+        root = w.fresh_root()
+        missed = w.stale_reads(st, root, all_shards=True)
+        self.assertTrue(missed, f"FINDING F4: stale_reads found nothing although the read missed {second.layer.path}: "
+                                f"ids={ {k: v for k, v in st.folder_ids.items() if k.startswith('layers')} }, root's layers id={root.entry('layers').get('id')}")
+
+
+class F4b_TheHousekeeperDecidesFromTheSameHole(_Slice2):
+    """The same hole in the housekeeper: its read (dirs=False) lists a shard from a lagging replica, _attempt's stale_reads skips layers/
+    (equal id), and an object a valid layer names is DUE.  In tombstone mode it is renamed; the proved re-read then rescues it."""
+
+    def test_an_object_a_layer_names_is_due(self):
+        h = self.put_and_delete()                              # layer 1 names docs/a.txt; the delete hides it
+        snap = self.stub.snapshot()
+        c = self.work / "c.txt"
+        c.write_bytes(b"alpha")                                # the same bytes under another path: layer 2 names h
+        r2 = op.OverlayWriter(self.store, "m2", ttl=100, now=self.now).put([op.FileSpec("docs/c.txt", c, 1)])
+        self.assertTrue(r2.stored, r2.why)
+        shard = r2.layer.path.split("/")[1]
+        folder = f"{self.store.root}/layers/{shard}"
+        self.due_time()
+        w = self.hk.writer
+        real = w._listing
+        lagged = {"n": 0}
+
+        def listing(rel):
+            if rel == f"layers/{shard}" and lagged["n"] == 0:  # only the first read (step 0) lags; every proved listing is live
+                lagged["n"] += 1
+                self.stub.lagging_replica(snap, lambda p, a: p == folder)
+                try:
+                    return real(rel)
+                finally:
+                    self.stub.lag.clear()
+            return real(rel)
+
+        w._listing = listing                                   # type: ignore[method-assign]
+        report = self.hk.report()
+        self.assertNotIn(h, report.due, "FINDING F4b: an object a valid layer names was decided due (the read missed layer 2 and the proved root did not catch it)")
+        self.assertFalse(report.decided)
+        self.assertIn("another machine stored something", report.refused)
+        self.assertEqual(report.tombstoned, [], "nothing was renamed on a read that missed a layer")
+        self.assertEqual(self.names_in(h), [h])
+
+
+class TheDeadRunsAreClosed(_Slice2):
+    """F3: a run that adopted a dead run to its last tombstone names it in its done body, and is not adopted again."""
+
+    def dead_with(self, n: int, listed: int = 1000) -> "tuple[str, list[str]]":
+        dead = "d" * 16
+        hashes = []
+        for i in range(n):
+            h = self.put_and_delete(f"f{i}.txt", f"data {i}".encode())
+            hashes.append(h)
+        self.due_time()
+        self.stub.files[self.rid][f"{self.store.root}/gc/runs/{dead}.json"] = b'{"run":"dddddddddddddddd","due":[],"mode":"tombstone"}'
+        self.stub.birth[(self.rid, f"{self.store.root}/gc/runs/{dead}.json")] = listed
+        for h in hashes:
+            self.stub.files[self.rid][self.blob(h) + f".gc-{dead}"] = self.stub.files[self.rid].pop(self.blob(h))
+            self.stub.birth[(self.rid, self.blob(h) + f".gc-{dead}")] = listed
+        self.stub.clock += gc.BUDGET + ov.DRIFT + 10
+        return dead, hashes
+
+    def test_adopted_to_the_last_tombstone_it_is_named_and_never_adopted_again(self):
+        dead, hashes = self.dead_with(2)
+        first = self.hk.report()
+        self.assertEqual(sorted(first.adopted), sorted(hashes))
+        self.assertEqual(done_body(self, first.run)["adopted"], [dead])
+        self.stub.clock += 60
+        self.stub.log.clear()
+        second = self.hk.report()
+        self.assertTrue(second.decided, second.refused)
+        self.assertEqual(second.adopted, [], "the dead run is closed")
+        folders = {p.split(f"p={self.store.root}/blobs/")[1].split("&")[0] for m, p in self.stub.log if m == "GET" and "/dir/" in p and f"p={self.store.root}/blobs/" in p}
+        self.assertLessEqual(len(folders), 2, f"only the folders the earlier done body names, not every one: {sorted(folders)}")
+
+    def test_a_dead_run_with_more_than_a_batch_is_not_closed_until_the_last_one(self):
+        dead, hashes = self.dead_with(gc.BATCH_OBJECTS + 3)
+        first = self.hk.report()
+        self.assertEqual(len(first.adopted), gc.BATCH_OBJECTS)
+        self.assertEqual(done_body(self, first.run)["adopted"], [], "three tombstones are left under the dead run's suffix")
+        self.stub.clock += 60
+        second = self.hk.report()
+        self.assertEqual(len(second.adopted), 3)
+        self.assertEqual(done_body(self, second.run)["adopted"], [dead])
+
+
+class TheLimitsAndTheBudget(_Slice2):
+    def test_an_object_over_the_byte_limit_is_skipped_not_taken_alone(self):
+        h = self.put_and_delete()
+        self.due_time()
+        real = gc.BATCH_BYTES
+        gc.BATCH_BYTES = 3                                            # "alpha" is 5 bytes
+        try:
+            report = self.hk.report()
+        finally:
+            gc.BATCH_BYTES = real
+        self.assertEqual(report.tombstoned, [])
+        self.assertEqual(self.names_in(h), [h])
+
+    def test_a_run_past_its_budget_before_the_rescue_is_dead(self):
+        h = self.put_and_delete()
+        self.due_time()
+        other = op.OverlayWriter(self.store, "m2", ttl=100, now=self.now)
+        clock = {"t": 0.0}
+        self.hk.local_now = lambda: float(self.stub.clock or 0) + clock["t"]
+        real = self.hk.client.rename_entry_result
+
+        def rename_then_late(repo, old, new, *a, **k):
+            out = real(repo, old, new, *a, **k)
+            if h in old and ".gc-" in new:
+                other.write_pending(7, [h], 100)                      # a reading names it: the rescue is due
+                clock["t"] = gc.BUDGET + 30                           # and the run has used its time
+            return out
+
+        self.hk.client.rename_entry_result = rename_then_late         # type: ignore[method-assign]
+        report = self.hk.report()
+        self.assertTrue(report.dead, report.refused)
+        self.assertFalse(any(p.endswith(".done") for p in report.wrote))
+        self.assertEqual(len(self.tombstones_of(h)), 1, "a later run adopts it")
+
+    def test_the_batchs_folder_stays_in_the_done_body_when_a_rename_lands_late(self):
+        h = self.put_and_delete()
+        self.due_time()
+        self.stub.faults["rename_lost"] = h[:8]
+        self.stub.faults["rename_lost_twice"] = 1
+        report = self.hk.report()
+        self.assertIn(h[:2], done_body(self, report.run)["tombstones"])
+
+
+if __name__ == "__main__":
+    unittest.main()

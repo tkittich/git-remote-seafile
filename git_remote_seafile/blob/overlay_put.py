@@ -244,6 +244,8 @@ class OverlayWriter:
             for e in top_entries:
                 if e.get("type") == "dir":
                     inner_entries = self._folder_entries(f"{top}/{e['name']}", e.get("id"), ids, use_cache)
+                    if ids.get(f"{top}/{e['name']}") != e.get("id"):
+                        ids[top] = None                                  # the shard's listing is not the folder its parent named (a replica that lags, or a write between the two requests): the parent's id proves nothing about it (round 22, Opus F4)
                     for f in inner_entries:
                         if f.get("type") != "dir":
                             got = self._read(f"{top}/{e['name']}/{f['name']}", f)
@@ -397,7 +399,7 @@ class OverlayWriter:
                 broken.append(w)
                 continue
             for b in broken:
-                self.delete_copies(b)
+                self.delete_copies(b, written)                       # a file that did not read back is not a lease: it leaves the ledger too (round 22, Opus)
             return w, w.listed + ttl
         raise StoreError("the pending file would not land after three tries")
 

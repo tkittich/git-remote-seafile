@@ -17,6 +17,11 @@ is undone by renaming back.  The steps, in the order the requests are made:
    renamed to this run's suffix and quarantined again (the grace restarts), and take part in the re-read and the rescue like the batch.
 
 A run that cannot prove its re-read (a chain that does not match three roots in a row) **is dead**: no ``.done``, its tombstones are adopted by a later run.  That is ``DeadRun``.
+**A run is dead from its first rename on** (round 22, Opus F1): any exception after it, a network error included, ends it with no ``.done`` (``report.renamed`` is set before the first
+rename); a ``.done`` written after a tombstone without its re-read would make the run neither adoptable nor listed in any inventory.  The run's own tombstones are rescued from the **proved**
+settle state (F2); the inventory (unproved) serves the earlier runs' tombstones and the adoption.  A run that adopted **all** the tombstones of a dead run names it in its ``.done`` body
+(``"adopted"``): that run is closed, so it is not adopted again and does not make every later run inventory every folder (F3).  Nothing is deleted, **but a duplicate with the
+tombstone's file id** (``recover._rename_back`` removes the ``<sha> (n)`` a rename landed as: F8).
 """
 
 from __future__ import annotations
@@ -56,7 +61,8 @@ class Outcome:
     dropped: "list[str]" = field(default_factory=list)          # listed neither under their name nor as a tombstone: dropped from the batch
     adopted: "list[str]" = field(default_factory=list)          # tombstones of a provably dead run, renamed to this run's suffix
     unrescued: "list[str]" = field(default_factory=list)        # named by a reading and not brought back (the rename did not settle)
-    left: "dict[str, list[str]]" = field(default_factory=dict)  # fan-out folder -> the shas whose tombstone this run leaves (the body of the done file)
+    left: "dict[str, list[str]]" = field(default_factory=dict)  # fan-out folder -> the shas whose tombstone this run leaves (the body of the done file); the batch's folders are always keys
+    closed: "list[str]" = field(default_factory=list)           # dead runs whose tombstones this run adopted to the last one (named in the done body)
     notes: "list[str]" = field(default_factory=list)
 
 
@@ -72,7 +78,7 @@ def _tombs(names: "dict[str, dict[str, Any]]", sha: str, run: "str | None" = Non
 def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[str, int]", now: int) -> Outcome:
     out = Outcome()
     run, store, client = report.run, hk.store, hk.client
-    started = hk.local_now()
+    started = report.started or hk.local_now()                          # the budget runs from the run file (round 22, Opus F5), not from here
     root_path = store.root
 
     def over_budget() -> bool:
@@ -84,39 +90,53 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     total = 0
     for h in order:
         size = sizes.get(h, 0)
-        if batch and (len(batch) >= BATCH_OBJECTS or total + size > BATCH_BYTES):
-            break
-        if len(batch) >= BATCH_OBJECTS:
+        if size > BATCH_BYTES:
+            continue                                                    # an object over the limit waits until the limits are raised (a limit one object may exceed is no limit)
+        if len(batch) >= BATCH_OBJECTS or total + size > BATCH_BYTES:
             break
         batch.append(h)
         total += size
 
+    # ---- what the earlier runs left, and which of them are closed -------------------------------------------------------------------------------------
+    folders, closed = _earlier(hk, run, batch)                          # ``folders``: where tombstones may be (``None``: anywhere); ``closed``: runs a finished run adopted to the last tombstone
+
     # ---- (8) the adoption of a provably dead run's tombstones -----------------------------------------------------------------------------------
-    dead = sorted(runs_mod.adoptable(store, run, BUDGET + ov.DRIFT))
+    dead = sorted(r for r in runs_mod.adoptable(store, run, BUDGET + ov.DRIFT) if r not in closed)
     adopted: list[tuple[str, str]] = []                                # (fan-out folder, sha)
     if dead:
+        left_of_dead: "dict[str, int]" = {}
         for xx, names in _inventory(hk, None).items():
             for n in sorted(names):
                 m = recover.TOMBSTONE.match(n)
-                if m and m.group(3) in dead and len(adopted) < BATCH_OBJECTS and not over_budget():
+                if not (m and m.group(3) in dead):
+                    continue
+                if len(adopted) < BATCH_OBJECTS and not over_budget():
+                    report.renamed = True                               # from here on an exception ends the run dead
                     try:
                         client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{xx}/{n}", f"{m.group(1)}.gc-{run}")
                     except SeafileAPIError:
                         pass                                            # the answer is a hint: the listing below decides
                     adopted.append((xx, m.group(1)))
+                else:
+                    left_of_dead[m.group(3)] = left_of_dead.get(m.group(3), 0) + 1
+        out.closed = [r for r in dead if not left_of_dead.get(r)]       # adopted to the last tombstone (or it had none): never adopted again
+        if folders is not None:
+            folders = None                                              # a dead run's tombstones may be anywhere: this run lists every folder once
 
     # ---- (5) rename, settle, send again ------------------------------------------------------------------------------------------------------------
     wanted = sorted(set(batch) | {s for _, s in adopted})
-    folders = _folders_to_list(hk, run, wanted)                         # where tombstones may be: this run's folders and those the earlier runs' done files name (``None``: anywhere)
+    if folders is not None:
+        folders = sorted(set(folders) | {h[:2] for h in wanted})
     if not wanted and folders == []:
         return out                                                      # nothing to make and nothing earlier left: no re-read
     root = hk.writer.fresh_root()
-    state: "dict[str, tuple[list[str], bool]]" = {}
+    state: "dict[str, Seen]" = {}
     todo = list(batch)
     for _ in range(SEND_AGAIN):
         for h in todo:
             if over_budget():
                 break
+            report.renamed = True                                       # from here on an exception ends the run dead
             try:
                 client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{h[:2]}/{h}", f"{h}.gc-{run}")
             except SeafileAPIError:
@@ -124,30 +144,27 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         if not wanted:
             break
         root, state = _settle(hk, wanted, run)
-        todo = [h for h in batch if not state[h][0] and state[h][1]]    # no tombstone and still under its own name: the rename did not land
+        todo = [h for h in batch if not state[h].tombs and state[h].own]    # no tombstone and still under its own name: the rename did not land
         if not todo:
             break
-    out.dropped = [h for h in batch if not state[h][0] and not state[h][1]]
+    out.dropped = [h for h in batch if not state[h].tombs and not state[h].own]
     if out.dropped:
         out.notes.append(f"{len(out.dropped)} object(s) were neither under their name nor quarantined (an earlier run freed them, or they were never uploaded): left out, e.g. {out.dropped[0][:12]}")
-    out.tombstoned = [h for h in batch if state[h][0]]
-    out.adopted = [s for _, s in adopted if state[s][0]]
+    out.tombstoned = [h for h in batch if state[h].tombs]
+    out.adopted = [s for _, s in adopted if state[s].tombs]
 
     # ---- (6) the re-read through the settle root, and the rescue ---------------------------------------------------------------------------------
-    def attempt(r: "freshness.Listing") -> ov.Store:
-        return _read_through(hk, r)
-
     st2: "ov.Store | None" = None
     wanted_all = sorted(set(out.tombstoned) | set(out.adopted))
     for i in range(ROOT_TRIES):
         try:
-            st2 = attempt(root)
+            st2 = _read_through(hk, root)
             break
         except freshness.NotFresh as exc:
             if i == ROOT_TRIES - 1:
                 raise DeadRun(f"the re-read could not be proved after {ROOT_TRIES} roots ({exc}): this run ends here and a later run adopts its tombstones") from None
             root, state = _settle(hk, wanted_all, run)                  # another actor wrote between two requests: a new root, which must show the tombstones again
-            if any(not state[h][0] for h in wanted_all):
+            if any(not state[h].tombs for h in wanted_all):
                 raise DeadRun("the tombstones this run made are not all shown by a later root: this run ends here and a later run adopts them") from None
     assert st2 is not None
     verdict, why = st2.verdict(now, cache_valid_layers=st.layers_known, local_now=int(hk.local_now()))
@@ -155,38 +172,55 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     everything = verdict == "refuse"                                    # a re-read that cannot be trusted names nothing it can free: every tombstone of this run goes back
     if everything:
         out.notes.append(f"the re-read refused ({why}): this run's tombstones go back")
-    rescue_names: list[tuple[str, str, str]] = []                       # (folder, tombstone name, sha)
+    rec = recover.Recovery()
+    renamed: "set[tuple[str, str]]" = set()
+
+    def back(xx: str, name: str, sha: str, entry: "dict[str, Any]") -> None:
+        if over_budget():
+            raise DeadRun("this run is past its time budget before every rescue was made: it ends here and a later run adopts its tombstones")
+        recover._rename_back(store, f"{root_path}/blobs/{xx}", name, sha, entry, rec)
+        renamed.add((xx, sha))
+
+    # this run's own tombstones: from the **proved** settle state, never from an unproved listing (round 22, Opus F2)
+    for h in wanted_all:
+        if (h in keep or everything) and not state[h].own and state[h].tombs:
+            name = state[h].tombs[0]
+            back(h[:2], name, h, state[h].entries[name])
+    # the earlier runs' tombstones: the inventory is outside the chain (it only drives this; behind, it postpones a rescue)
+    own = set(wanted_all)
     for xx, names in _inventory(hk, folders).items():
         for n in sorted(names):
             m = recover.TOMBSTONE.match(n)
-            if m is None:
+            if m is None or m.group(1) in own or (xx, m.group(1)) in renamed:
                 continue
             sha = m.group(1)
-            if (sha in keep or (everything and m.group(3) == run)) and sha not in names:
-                rescue_names.append((xx, n, sha))
-    rec = recover.Recovery()
-    renamed: "set[tuple[str, str]]" = set()
-    for xx, n, sha in rescue_names:
-        if (xx, sha) in renamed:
-            continue                                                    # another tombstone of the same object was renamed back first
-        folder = f"{root_path}/blobs/{xx}"
-        listing = store._listing(folder, fresh=True)
-        if listing is None:
-            continue
-        by_name = {str(e.get("name")): e for e in listing.entries}
-        if sha in by_name or n not in by_name:
-            continue
-        recover._rename_back(store, folder, n, sha, by_name[n], rec)
-        renamed.add((xx, sha))
+            if sha in keep and sha not in names:
+                back(xx, n, sha, names[n])
+                names[sha] = names[n]                                   # the object is under its own name now: a second tombstone of it is a duplicate, not a rename onto it
     out.rescued = list(rec.renamed_back)
-    out.unrescued = [n for n in rec.failed]
-    if out.unrescued:
-        out.notes.append(f"{len(out.unrescued)} object(s) a reading names could not be brought back this run (the next run's inventory sees them; `get` and `verify` rescue meanwhile)")
-    out.left = _group([s for s in wanted_all if s not in set(out.rescued)])
+    out.unrescued = list(rec.failed)
+    named_and_gone = [h for h in wanted_all if (h in keep or everything) and not state[h].own and h not in set(out.rescued)]
+    if out.unrescued or named_and_gone:
+        out.notes.append(f"{len(set(out.unrescued)) + len(named_and_gone)} object(s) a reading names could not be brought back this run (the next run's inventory sees them; `get` and `verify` rescue meanwhile)")
+    # the body of the done file: the tombstones this run leaves, **as the settle root listed them**, and every folder it worked in (a rename that lands late is then found next time)
+    left = [h for h in wanted_all if h not in set(out.rescued)]
+    out.left = _group(left)
+    for h in batch:
+        out.left.setdefault(h[:2], [])
+    out.left = dict(sorted(out.left.items()))
     return out
 
 
-def _settle(hk: "Housekeeper", hashes: "list[str]", run: str) -> "tuple[freshness.Listing, dict[str, tuple[list[str], bool]]]":
+@dataclass
+class Seen:
+    """What the settle root lists for one object: this run's tombstones of it (their entries by name), and whether its own name is listed."""
+
+    tombs: "list[str]" = field(default_factory=list)
+    own: bool = False
+    entries: "dict[str, dict[str, Any]]" = field(default_factory=dict)
+
+
+def _settle(hk: "Housekeeper", hashes: "list[str]", run: str) -> "tuple[freshness.Listing, dict[str, Seen]]":
     """One new root, and through it ``blobs/`` and each fan-out folder holding one of these objects: for each object its tombstones of this run and whether its own name is listed.  A folder
     that no longer matches the id its parent gave means another actor wrote between the two requests: the root is taken again (``ROOT_TRIES``)."""
     store, writer = hk.store, hk.writer
@@ -195,15 +229,16 @@ def _settle(hk: "Housekeeper", hashes: "list[str]", run: str) -> "tuple[freshnes
         try:
             root = writer.fresh_root()
             if root.entry("blobs") is None:
-                return root, {h: ([], False) for h in hashes}
+                return root, {h: Seen() for h in hashes}
             blobs = freshness._child(store, root, "blobs", "the blobs folder")
-            state: "dict[str, tuple[list[str], bool]]" = {}
+            state: "dict[str, Seen]" = {}
             for xx in sorted({h[:2] for h in hashes}):
                 names: "dict[str, dict[str, Any]]" = {}
                 if blobs.entry(xx) is not None:
                     names = {str(e.get("name")): e for e in freshness._child(store, blobs, xx, f"the fan-out folder {xx}").entries}
                 for h in (x for x in hashes if x[:2] == xx):
-                    state[h] = (_tombs(names, h, run), h in names)
+                    tombs = _tombs(names, h, run)
+                    state[h] = Seen(tombs, h in names, {t: names[t] for t in tombs})
             return root, state
         except freshness.NotFresh as exc:
             last = exc
@@ -237,25 +272,51 @@ def _read_through(hk: "Housekeeper", root: "freshness.Listing") -> ov.Store:
     return ov.load(files)
 
 
-def _folders_to_list(hk: "Housekeeper", run: str, hashes: "list[str]") -> "list[str] | None":
-    """The fan-out folders the inventory lists: this run's, and those the earlier runs' done files name; ``None`` (every folder) when an earlier run's done file has no body (a 0.11 run)
-    or an earlier run has no done file."""
-    folders = {h[:2] for h in hashes}
-    store = hk.store
-    for name, r in runs_mod.runs(store).items():
-        if name == run:
+def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str] | None, set[str]]":
+    """What the earlier runs left: the fan-out folders the inventory lists (this batch's, and those the earlier runs' done files name; ``None``, every folder, when a run has no done file
+    or its done file has no body: a dead run, a 0.11 run) and the runs a finished run **adopted to the last tombstone** (``"adopted"`` in its done body): closed, so they are not adopted
+    again and do not widen the inventory.  The bodies are write-once: they come from the cache when it has them."""
+    store, writer = hk.store, hk.writer
+    folders: "set[str] | None" = {h[:2] for h in batch}
+    closed: set[str] = set()
+    entries = store._list(f"{store.root}/gc/runs", fresh=True)
+    bodies: "dict[str, dict[str, Any] | None]" = {}
+    finished: set[str] = set()
+    started: set[str] = set()
+    for e in entries:
+        m = runs_mod._RUN_FILE.match(str(e.get("name", "")))
+        if m is None or e.get("type") == "dir":
             continue
-        if r.finished is None:
-            return None
-        body = hk.client.get_file_bytes(hk.repo, hk.writer._folder(f"gc/runs/{name}.done"))
+        name = m.group("run")
+        if m.group("kind") == "json":
+            started.add(name)
+            continue
+        finished.add(name)
+        if name in bodies:
+            continue
+        data = writer.cache.body(e.get("id"), e.get("size")) if writer.cache is not None else None
+        if data is None:
+            data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"))
+            if data is not None and writer.cache is not None:
+                writer.cache.put_body(e.get("id"), e.get("size"), data)
         try:
-            info = json.loads(body.decode("utf-8")) if body else None
+            info = json.loads(data.decode("utf-8")) if data else None
         except ValueError:
             info = None
-        if not (isinstance(info, dict) and isinstance(info.get("tombstones"), dict)):
-            return None
-        folders |= set(info["tombstones"])
-    return sorted(folders)
+        bodies[name] = info if isinstance(info, dict) and isinstance(info.get("tombstones"), dict) else None
+    for name, info in bodies.items():
+        if name == run:
+            continue
+        if info is None:
+            folders = None
+        elif folders is not None:
+            folders |= set(info["tombstones"])
+        if info is not None:
+            closed |= set(info.get("adopted") or ())
+    for name in started - finished - {run}:
+        if name not in closed:
+            folders = None                                              # a run with no done file: its tombstones may be anywhere (until a run adopts it to the last one)
+    return (None if folders is None else sorted(folders)), closed
 
 
 def _inventory(hk: "Housekeeper", folders: "list[str] | None") -> "dict[str, dict[str, dict[str, Any]]]":
