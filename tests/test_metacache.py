@@ -13,6 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_put_r19 import _Base  # noqa: E402
 
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
+from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 from git_remote_seafile.blob.metacache import MetaCache  # noqa: E402
 from git_remote_seafile.blob.store import StoreError  # noqa: E402
 
@@ -20,14 +21,14 @@ from git_remote_seafile.blob.store import StoreError  # noqa: E402
 class TheRules(unittest.TestCase):
     def test_a_listing_is_found_only_by_the_id_its_parent_gave(self):
         c = MetaCache(":memory:", "s1")
-        c.put_dir("/store/layers", "oid1", [{"name": "0", "type": "dir", "id": "x"}])
-        self.assertEqual(c.dir("/store/layers", "oid1"), [{"name": "0", "type": "dir", "id": "x"}])
-        self.assertIsNone(c.dir("/store/layers", "oid2"), "another id is another folder")
-        self.assertIsNone(c.dir("/store/layers", None))
+        c.put_dir("layers", "oid1", [{"name": "0", "type": "dir", "id": "x"}])
+        self.assertEqual(c.dir("layers", "oid1"), [{"name": "0", "type": "dir", "id": "x"}])
+        self.assertIsNone(c.dir("layers", "oid2"), "another id is another folder")
+        self.assertIsNone(c.dir("layers", None))
 
     def test_blobs_and_gc_are_never_held(self):
         c = MetaCache(":memory:", "s1")
-        for path in ("/store/blobs", "/store/blobs/ab", "/store/gc/runs"):
+        for path in ("blobs", "blobs/ab", "gc/runs"):
             c.put_dir(path, "o", [{"name": "x"}])
             self.assertIsNone(c.dir(path, "o"), path)
 
@@ -49,10 +50,10 @@ class TheRules(unittest.TestCase):
 
     def test_a_row_whose_checksum_fails_is_not_served(self):
         c = MetaCache(":memory:", "s")
-        c.put_dir("/store/layers", "o", [{"name": "0"}])
+        c.put_dir("layers", "o", [{"name": "0"}])
         assert c.db is not None
         c.db.execute("UPDATE dirs SET entries='[{\"name\":\"evil\"}]'")
-        self.assertIsNone(c.dir("/store/layers", "o"))
+        self.assertIsNone(c.dir("layers", "o"))
 
     def test_a_corrupt_database_is_deleted_and_made_again(self):
         with tempfile.TemporaryDirectory() as d:
@@ -160,6 +161,171 @@ class TheWriterWithACache(_Base):
         a = self.cached()
         self.many_puts(a, 3)
         self.assertEqual(sorted(x.id for x in a.read_store().layers), sorted(x.id for x in self.writer().read_store().layers))
+
+
+class TheRound22CacheRepairs(_Base):
+    """D119 (round 22, Gemini C1 to C6; each was red on a7394fe)."""
+
+    def cached(self, path: str = ":memory:", key: str = "store", root: "str | None" = None):
+        st = self.store if root is None else self.make(root)
+        w = op.OverlayWriter(st, "m1", ttl=100, now=lambda: float(self.stub.clock or 0))
+        w.cache = MetaCache(path, key)
+        return w
+
+    def puts(self, w, n: int) -> list:
+        return [w.put([self.file(f"f{i}.txt", f"data {i}".encode())]) for i in range(n)]
+
+    def test_a_store_rooted_at_blobs_still_caches_its_folders(self):
+        w = self.cached(root="/blobs")
+        w.store.check_root(create=True)
+        self.puts(w, 3)
+        w.read_store()
+        rows = w.cache._run("SELECT path FROM dirs WHERE store=?", ("store",))
+        self.assertTrue(rows, "the rule is about the place in the store, not the library path (C1)")
+        self.assertTrue(all(not r[0].startswith(("blobs", "gc")) for r in rows))
+
+    def test_a_flipped_byte_in_a_cached_body_is_evicted_and_fetched_again(self):
+        w = self.cached()
+        self.puts(w, 3)
+        w.read_store()
+        c = w.cache
+        row = c._run("SELECT sf_id, size, data FROM bodies LIMIT 1")[0]
+        flipped = bytearray(row[2])
+        flipped[len(flipped) // 2] ^= 1
+        c._run("UPDATE bodies SET data=? WHERE sf_id=? AND size=?", (bytes(flipped), row[0], row[1]))
+        self.assertIsNone(c.body(row[0], row[1]), "the checksum fails: nothing is served")
+        self.assertEqual(c._run("SELECT COUNT(*) FROM bodies WHERE sf_id=?", (row[0],))[0][0], 0, "and the row is gone")
+        w2 = self.writer()
+        w2.cache = c
+        self.assertEqual(sorted(x.id for x in w2.read_store().layers), sorted(x.id for x in self.writer().read_store().layers))
+
+    def test_a_locked_database_is_skipped_not_rebuilt(self):
+        """``OperationalError`` is a ``DatabaseError``: a lock met at open used to delete the other process's live file (C3)."""
+        import sqlite3
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as d:
+            path = os.path.join(d, "meta.sqlite")
+            first = MetaCache(path, "s")
+            first.put_body("f", 1, b"x")
+            first.close()
+            real = sqlite3.connect
+
+            def locked(*a, **k):
+                conn = real(*a, **k)
+
+                class Wrapper:
+                    def execute(self, sql, *args):
+                        if sql.startswith("PRAGMA user_version"):
+                            raise sqlite3.OperationalError("database is locked")
+                        return conn.execute(sql, *args)
+
+                    def close(self):
+                        conn.close()
+
+                return Wrapper()
+
+            with mock.patch("sqlite3.connect", locked):
+                second = MetaCache(path, "s")
+            self.assertIsNone(second.db, "a lock: this run goes without the cache")
+            self.assertTrue(os.path.exists(path), "the other process's live file was not deleted")
+            third = MetaCache(path, "s")
+            self.assertEqual(third.body("f", 1), b"x", "and it is intact")
+            third.close()
+
+    def test_the_parent_folder_is_made_and_a_hit_writes_nothing(self):
+        with tempfile.TemporaryDirectory() as d:
+            c = MetaCache(os.path.join(d, "a", "b", "meta.sqlite"), "s")
+            self.assertIsNotNone(c.db)
+            c.put_dir("layers", "o1", [{"name": "0"}])
+            before = c._run("SELECT written FROM dirs")
+            c.dir("layers", "o1")
+            self.assertEqual(c._run("SELECT written FROM dirs"), before, "a read is not a write (C3)")
+            c.close()
+
+    def test_two_processes_noting_layers_lose_none(self):
+        a, b = MetaCache(":memory:", "s"), MetaCache(":memory:", "s")
+        a.note_layers({"x", "y"})
+        a.note_layers({"z"})
+        self.assertEqual(a.seen_layers()[1], {"x", "y", "z"})
+        b.close()
+
+    def test_a_library_that_lost_a_layer_refuses_even_when_the_count_is_back(self):
+        w = self.cached()
+        r1, _r2 = self.puts(w, 2)
+        w.read_store()
+        w.cache.note_layers({"f" * 64})                          # a layer this machine saw and the library no longer lists ...
+        extra = self.writer(machine="m2")
+        extra.put([self.file("g.txt", b"g")])                    # ... and another machine added one: the count is the same as before
+        with self.assertRaises(StoreError) as ctx:
+            w.put([self.file("x.txt", b"x")])
+        self.assertIn("reverted", str(ctx.exception))
+        self.assertIsNotNone(r1)
+
+    def test_a_lagging_replica_is_not_called_a_revert(self):
+        w = self.cached()
+        self.puts(w, 3)
+        w.read_store()
+        snap = self.stub.snapshot()                              # a replica from before the fourth layer
+        self.writer(machine="m2").put([self.file("h.txt", b"h")])
+        real = w.read_store
+
+        def lagging_read(*a, **k):                               # only the put's first read comes from the replica; the proofs after it are live
+            self.stub.lagging_replica(snap, lambda p, act: p.startswith(f"{self.store.root}/layers"))
+            try:
+                return real(*a, **k)
+            finally:
+                self.stub.lag.clear()
+
+        w.read_store = lagging_read                              # type: ignore[method-assign]
+        r = w.put([self.file("y.txt", b"y")])
+        self.assertTrue(r.stored, r.why)
+        self.assertIn("stale", r.restarts, "the proved root showed what the read missed: a restart, never a revert refusal")
+
+    def test_a_pro_non_owner_does_not_cache_directory_listings(self):
+        self.puts(self.writer(), 2)
+        self.stub.faults["pro_server"] = 1
+        self.stub.faults["owner"] = "alice@example.com"
+        w = self.cached()
+        w.read_store()
+        self.assertTrue(w._risk)
+        self.assertEqual(w.cache._run("SELECT COUNT(*) FROM dirs")[0][0], 0)
+
+    def test_our_own_layer_is_in_the_cache_for_the_next_command(self):
+        w = self.cached()
+        r = w.put([self.file("a.txt", b"alpha")])
+        self.assertTrue(r.stored, r.why)
+        self.assertIsNotNone(w.cache.body(r.layer.sf_id, r.layer.size), "the layer just written is admitted")
+
+
+class TheFreshProcessGate(_Base):
+    """D119 (round 22, Gemini C6): the gate of at most 40 requests is for a **fresh process** (a new client, store and cache handle on the file), not a warm object: 41 before D119, 39 after."""
+
+    def test_a_fresh_process_warm_put_costs_at_most_forty_requests_at_ten_layers(self):
+        from git_remote_seafile.blob import cache as cache_mod
+        from git_remote_seafile.blob import store as store_mod
+        from git_remote_seafile.client import SeafileClient
+        w0 = self.writer()
+        for i in range(10):
+            self.assertTrue(w0.put([self.file(f"f{i}.txt", f"d{i}".encode())]).stored)
+        path = str(self.work / "meta.sqlite")
+
+        def fresh() -> "op.OverlayWriter":
+            client = SeafileClient(server_url=self.stub.base_url, token="t")
+            st = store_mod.Store(client, self.rid, self.store.root, cache_mod.Cache(self.work / "cache"))
+            w = op.OverlayWriter(st, "m1", ttl=100, now=lambda: float(self.stub.clock or 0))
+            w.cache = MetaCache(path, "k")
+            return w
+
+        warm = fresh()
+        warm.read_store()                                              # a first command fills the cache
+        warm.cache.close()
+        self.stub.log.clear()
+        w = fresh()
+        r = w.put([self.file("n.txt", b"new")])
+        w.cache.close()
+        self.assertTrue(r.stored, r.why)
+        http = [x for x in self.stub.log if x[0] != "UPLOAD"]
+        self.assertLessEqual(len(http), 40, f"{len(http)} requests in a fresh process (41 before D119)")
 
 
 if __name__ == "__main__":

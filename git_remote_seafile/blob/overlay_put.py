@@ -94,6 +94,7 @@ class Written:
     listed: int                 # the earliest listed time of the record's valid copies
     copies: "tuple[str, ...]"   # every name the record is listed under (the original and any ` (n)` copy)
     size: int
+    sf_id: str = ""             # the server's id of the file (equal ids are equal bytes: F8), for the cache
 
 
 @dataclass(frozen=True)
@@ -186,6 +187,7 @@ class OverlayWriter:
     def __init__(self, store: Store, machine: str, *, ttl: "int | None" = None, now: "Callable[[], float]" = time.time, actor: "str | None" = None,
                  renew_after: float = 0.5, margin: "float | None" = None, token: "Callable[[], str]" = lambda: os.urandom(8).hex(), cache: "MetaCache | None" = None) -> None:
         self.store, self.machine, self.ttl, self.now, self.renew_after, self.token = store, machine, ttl, now, renew_after, token
+        self._risk: "bool | None" = None
         self.cache = cache                                      # record bodies by file id, folder listings by id (D104, stage 1): a convenience, every decision is re-proved
         self.margin = margin
         self.last_root: "freshness.Listing | None" = None      # the root listing that showed this writer's newest witnessed pending file
@@ -213,11 +215,17 @@ class OverlayWriter:
         listing = self._listing(folder)
         return [] if listing is None else list(listing.entries)
 
+    def _hidden_risk(self) -> bool:
+        """Whether this account may not see the whole library (a Pro non-owner: F24); asked once per writer."""
+        if self._risk is None:
+            self._risk = bool(self.client.hidden_history_risk(self.repo, "objects")) if hasattr(self.client, "hidden_history_risk") else False
+        return self._risk
+
     def _folder_entries(self, rel: str, wanted: "str | None", ids: "dict[str, str | None]", use_cache: bool) -> "list[dict[str, Any]]":
         """The entries of ``<root>/<rel>`` and, in *ids*, the id they carry.  With the cache: the id the **parent's entry gave** (*wanted*) finds a stored listing and costs no request; a
         listing fetched is stored only when its own ``oid`` header equals *wanted* (the chain proved it).  A folder the cache may not hold (``blobs/``, ``gc/``) is always fetched."""
         if use_cache and self.cache is not None and wanted:
-            hit = self.cache.dir(f"{self.store.root}/{rel}", wanted)
+            hit = self.cache.dir(rel, wanted)
             if hit is not None:
                 ids[rel] = wanted
                 return hit
@@ -225,7 +233,7 @@ class OverlayWriter:
         ids[rel] = listing.oid if listing is not None else None
         entries = [] if listing is None else list(listing.entries)
         if use_cache and self.cache is not None and listing is not None and wanted and listing.oid == wanted:
-            self.cache.put_dir(f"{self.store.root}/{rel}", wanted, entries)
+            self.cache.put_dir(rel, wanted, entries)
         return entries
 
     def read_store(self, *, dirs: bool = True) -> ov.Store:
@@ -233,13 +241,16 @@ class OverlayWriter:
         taken from it when stored, and record bodies come from it by file id.  *dirs* ``False`` (the housekeeper, which decides to free) lists every folder."""
         files: list[tuple[str, int, bytes]] = []
         ids: "dict[str, str | None]" = {}                                # the id of every folder this read listed: the witness root is compared with them (D95)
-        use_cache = dirs and self.cache is not None
+        use_cache = dirs and self.cache is not None and not self._hidden_risk()        # a Pro non-owner's stripped listing carries the owner's id (F24): never cached (round 22, Gemini C4)
         root_entries: "dict[str, dict[str, Any]]" = {}
         if use_cache:
             root = self.client.list_dir_listing(self.repo, self.store.root, fresh=True)
             root_entries = {str(e.get("name")): e for e in (root.entries if root is not None else ())}
-        known_before = self.cache.seen_layers()[0] if self.cache is not None else 0
+        seen_before = frozenset(self.cache.seen_layers()[1]) if self.cache is not None else frozenset()
         for top in fmt.READ_ORDER:
+            if use_cache and top not in root_entries:
+                ids[top] = None                                          # the root does not list it: no request for a folder that is not there (round 22, Gemini C6)
+                continue
             top_entries = self._folder_entries(top, (root_entries.get(top) or {}).get("id"), ids, use_cache)
             for e in top_entries:
                 if e.get("type") == "dir":
@@ -258,7 +269,7 @@ class OverlayWriter:
                     if got is not None:
                         files.append(got)
         st = ov.load(files)
-        st.files, st.folder_ids, st.layers_known = files, ids, known_before
+        st.files, st.folder_ids, st.layers_seen = files, ids, seen_before
         if self.cache is not None:
             self.cache.note_layers({x.id for x in st.valid_layers()})
         return st
@@ -303,6 +314,7 @@ class OverlayWriter:
         except SeafileAPIError as exc:
             error = exc
         copies, listed, cut = [], [], []
+        sf_id = ""
         for e in self._entries(folder):
             if e.get("type") == "dir":
                 continue
@@ -312,6 +324,7 @@ class OverlayWriter:
             if e.get("size") == len(data):
                 copies.append(f"{folder}/{e['name']}")
                 listed.append(int(e.get("mtime") or 0))
+                sf_id = sf_id or str(e.get("id") or "")
             else:
                 cut.append(f"{folder}/{e['name']}")
         for c in cut:                                   # our own record, cut by a proxy: it is invalid for every reader and it stops freeing
@@ -325,7 +338,9 @@ class OverlayWriter:
             lost = LostWrite(f"{path} was written and is not listed at {len(data)} bytes: it did not land")
             lost.written = Written(path, rid, 0, (path,), len(data))
             raise lost
-        return Written(path, rid, min(listed), tuple(copies), len(data))
+        if self.cache is not None and kind in ("layer", "delete", "undo", "setting"):
+            self.cache.put_body(sf_id, len(data), data)              # our own record: the next command on this machine does not download it (round 22, Gemini C6)
+        return Written(path, rid, min(listed), tuple(copies), len(data), sf_id)
 
     def write_named(self, folder: str, name: str, data: bytes) -> Written:
         """Write a file that is not a v1 record (a run file, a done file) the way a record is written: upload with ``replace=0``, **list the folder** and require the name (or a
@@ -601,9 +616,6 @@ class OverlayWriter:
                     st, from_held, held = held, True, None
                 else:
                     st, from_held = self.read_store(), False
-                if len(st.valid_layers()) < st.layers_known:
-                    raise StoreError(f"{len(st.valid_layers())} valid layers are listed and this machine has seen {st.layers_known}: the library may have been reverted; "
-                                     "if it was on purpose, clear this machine's cache (`sfblob raw cache --clear`) and run again")
                 if st.too_new:                                   # a later format: read-only (an unreadable file under pending/ or settings/ only stops *freeing*)
                     raise StoreError("this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade before writing")
                 # D37 (round 18, Opus): a file that does not decode counts for no reader and orders nothing anyone can read (a later version's record is ``too_new``, refused above), so
@@ -632,6 +644,10 @@ class OverlayWriter:
                         if any(self._stale_matters(n, seq) or self._too_new(n, self._missing.get(n)) for n in names):
                             held = self._with_missing(st)
                             raise _Restart("stale")
+                    gone = st.layers_seen - {x.id for x in st.valid_layers()}
+                    if gone:                                     # proved: the witness root showed no layer this read missed (a lagging replica restarts above), so the library lost layers this machine saw
+                        raise StoreError(f"{len(gone)} layer(s) this machine saw are no longer listed: the library may have been reverted; if it was on purpose, accept it "
+                                         "(this machine forgets the layers it has seen) and run again")
                     margin = self.margin if self.margin is not None else ttl * 0.1
                     lease: "dict[str, Any]" = {"pending": pending, "expires": expires, "started": self.now()}
 
@@ -718,7 +734,7 @@ class OverlayWriter:
             if got is not None:
                 files.append(got)
         out = ov.load(files)
-        out.files, out.folder_ids, out.layers_known = files, st.folder_ids, st.layers_known      # the guard of the cache survives the hold (round 22, Gemini C5)
+        out.files, out.folder_ids, out.layers_seen = files, st.folder_ids, st.layers_seen      # the guard of the cache survives the hold (round 22, Gemini C5)
         return out
 
     def _read_after(self, st: ov.Store, layer: Written) -> ov.Store:

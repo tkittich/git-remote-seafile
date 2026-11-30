@@ -187,7 +187,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     assert st2 is not None
     # The re-read is structural only: ``verdict(None)`` skips the clock checks (round 22, the first run on a real server: a put that wrote a file a second after the run file made
     # ``now < newest`` read as "the server's clock stepped back" and sent every tombstone back).  Those checks were made at step (3), on the read the decision came from.
-    verdict, why = st2.verdict(None, cache_valid_layers=st.layers_known)
+    verdict, why = st2.verdict(None, layers_seen=st.layers_seen)
     keep, _cand = st2.keep_set(now)
     everything = verdict == "refuse"                                    # a re-read that cannot be trusted names nothing it can free: every tombstone of this run goes back
     if everything:

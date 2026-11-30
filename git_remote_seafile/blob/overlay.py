@@ -124,7 +124,8 @@ class Store:
     name_seq: int = 0                                           # the largest ``seq`` in the name of any file under the four folders, valid or not
     files: "list[tuple[str, int, bytes]]" = field(default_factory=list, repr=False, compare=False)   # what it was loaded from (a restart and the after-read start from it, D95)
     folder_ids: "dict[str, str | None] | None" = field(default=None, repr=False, compare=False)       # the id (``oid``) of every folder the read listed, by path under the store root
-    layers_known: int = field(default=0, repr=False, compare=False)       # the valid layers this machine's cache had seen before this read (0 without a cache): fewer now means the library moved back
+    layers_seen: "frozenset[str]" = field(default_factory=frozenset, repr=False, compare=False)       # the ids of the valid layers this machine's cache had seen before this read (empty without a cache)
+    _unused_layers_known: int = field(default=0, repr=False, compare=False)       # the valid layers this machine's cache had seen before this read (0 without a cache): fewer now means the library moved back
 
     def invalid_total(self) -> int:
         return sum(self.invalid.values())
@@ -336,7 +337,7 @@ class Store:
         return keep, cand - keep
 
     # ---- may housekeeping free at all? ------------------------------------------------------------------------------------------------------------
-    def verdict(self, now: "int | None", *, cache_valid_layers: int = 0, local_now: "int | None" = None) -> "tuple[str, str]":
+    def verdict(self, now: "int | None", *, cache_valid_layers: int = 0, layers_seen: "Iterable[str]" = (), local_now: "int | None" = None) -> "tuple[str, str]":
         """``("free", "")`` or ``("refuse", reason)``: the fail-closed rules in the one function every caller shares (round 16).
 
         Refuses on: a later format; **any file under ``layers/``, ``pending/``, ``deletes/`` or ``settings/`` that is not a valid record** (named per folder: an
@@ -353,6 +354,9 @@ class Store:
         valid, late = len(self.valid_layers()), len(self.late_layers())
         if valid < cache_valid_layers:
             return "refuse", f"{valid} valid layers listed, {cache_valid_layers} known before"
+        gone = set(layers_seen) - {x.id for x in self.valid_layers()}          # the ids, not the count: a revert followed by a new put keeps the count (round 22, Gemini C5)
+        if gone:
+            return "refuse", f"{len(gone)} layer(s) this machine saw are no longer listed (a library reverted?); nothing is freed until that is accepted"
         if late and (valid == 0 or late > max(5, (valid + late) // 20)):
             return "refuse", f"{late} of {valid + late} layers are listed after their expires (a store copied by upload or sync loses its timestamps)"
         if now is None:                                 # the checks that need no run file yet (a housekeeper asks before it writes one)
