@@ -25,6 +25,7 @@ from typing import Any, Callable
 from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
+from . import overlay_gc
 from . import runs as runs_mod
 from . import settings
 from .settings import DEFAULT_WAIT, GRACE
@@ -49,7 +50,12 @@ class Report:
     dead_puts: "list[str]" = field(default_factory=list)    # objects of puts that never finished (expired pending files) among the candidates
     blocked: bool = False                    # the history guard refused to free: no space date is printed
     notes: "list[str]" = field(default_factory=list)
-    wrote: "list[str]" = field(default_factory=list)        # every file this run wrote (the gate: only gc/runs/)
+    wrote: "list[str]" = field(default_factory=list)        # every file this run wrote (the gate: only gc/runs/; the renames of slice 2 are not files)
+    sizes: "dict[str, int]" = field(default_factory=dict)   # the listed size of every due object
+    tombstoned: "list[str]" = field(default_factory=list)   # slice 2: objects renamed to ``<sha>.gc-<run>`` this run (before the rescue)
+    rescued: "list[str]" = field(default_factory=list)      # ... and renamed back because a reading names them
+    adopted: "list[str]" = field(default_factory=list)      # ... tombstones of a provably dead run taken over
+    dead: bool = False                                      # the run made a tombstone and could not prove its re-read: no done file
 
     @property
     def decided(self) -> bool:
@@ -57,6 +63,7 @@ class Report:
 
     def as_json(self) -> "dict[str, Any]":
         return {"schema": 1, "mode": self.mode, "run": self.run, "refused": self.refused, "now": self.now, "candidates": len(self.due), "bytes": self.bytes_due,
+                "tombstoned": len(self.tombstoned), "rescued": len(self.rescued), "adopted": len(self.adopted),
                 "disagreement": self.disagreement, "dates": self.dates, "from_puts_that_never_finished": len(self.dead_puts), "notes": self.notes}
 
 
@@ -102,7 +109,7 @@ class Housekeeper:
             if mode == "off":
                 report.refused = "housekeeping is off for this store (`config housekeeping report-only` turns it on)"
                 return None
-            if mode != "report-only":                                   # fail closed: an unknown value is not a mode (round 18, Gemini H3)
+            if mode not in ("report-only", "tombstone"):               # fail closed: an unknown value is not a mode (round 18, Gemini H3)
                 report.refused = f"the housekeeping setting is {mode!r}, which this version does not know: nothing is decided"
                 return None
             report.mode = mode
@@ -141,18 +148,31 @@ class Housekeeper:
         report.wrote.append(run_file.path)
         now = run_file.listed
         report.now = now
+        left: "dict[str, list[str]]" = {}
         try:
             self._decide(st, report, run_file, now)                     # an exception leaves **no** done file: the run died and its tombstones are adopted (round 18, DS-r18-2)
-        except (StoreError, SeafileAPIError) as exc:                    # a failed or unproved request before any tombstone is a refusal with its reason, and the run is closed (round 19, D71;
-            report.refused = str(exc)                                   # slice 2 narrows this to *before the first tombstone is attempted*: after it, an exception is a dead run)
+            if report.decided and report.mode == "tombstone":
+                left = self._quarantine(st, report, now)
+        except overlay_gc.DeadRun as exc:                               # after the first tombstone an exception is a dead run: no done file, a later run adopts what it made
+            report.refused, report.dead = str(exc), True
+            return report
+        except (StoreError, SeafileAPIError) as exc:                    # a failed or unproved request before any tombstone is a refusal with its reason, and the run is closed (round 19, D71)
+            report.refused = str(exc)
+        body = json.dumps({"tombstones": left}, sort_keys=True).encode("utf-8")      # the tombstones this run leaves, by folder: the next run's inventory (a 0.11 done file has no body)
         try:
-            done = self.writer.write_named("gc/runs", f"{run}.done", b"done\n")   # only on a normal exit: decided, or refused past the run file
+            done = self.writer.write_named("gc/runs", f"{run}.done", body)   # only on a normal exit: decided, or refused past the run file
         except (StoreError, SeafileAPIError) as exc:
             report.notes.append(f"the run could not write its done file ({exc}): the next run may call it dead, and it made nothing to adopt")
             return report
         report.wrote.append(done.path)
         self._prune(report, run)
         return report
+
+    def _quarantine(self, st: ov.Store, report: Report, now: int) -> "dict[str, list[str]]":
+        out = overlay_gc.quarantine(self, report, st, report.sizes, now)
+        report.tombstoned, report.rescued, report.adopted = out.tombstoned, out.rescued, out.adopted
+        report.notes.extend(out.notes)
+        return out.left
 
     def _prune(self, report: Report, run: str) -> None:
         """Remove the files of every earlier **report-only** run a grace old (round 21, GLM F2: ``gc/runs/`` takes two files per run and nothing removed them; a flat folder past
@@ -165,7 +185,7 @@ class Housekeeper:
                     info = json.loads(body.decode("utf-8")) if body else None
                 except ValueError:
                     info = None
-                if not (isinstance(info, dict) and "mode" in info and info.get("due") == []):
+                if not (isinstance(info, dict) and info.get("mode") == "report-only" and info.get("due") == []):
                     continue
                 for leaf in runs_mod.files_of(self.store, name):
                     self.client.delete_file_checked(self.repo, self.writer._folder(f"gc/runs/{leaf}"))
@@ -186,6 +206,7 @@ class Housekeeper:
             report.refused = out.get("refused", "")
             if "due" in out:
                 report.due, report.bytes_due, report.dead_puts, report.dates = out["due"], out["bytes_due"], out["dead_puts"], out["dates"]
+                report.sizes = out["sizes"]
                 report.disagreement = out["disagreement"]
                 report.notes.extend(out["notes"])
             return
@@ -220,7 +241,7 @@ class Housekeeper:
         due = [h for h in sorted(cand) if h in sizes]   # an object the store does not list is not due: there is nothing to rename or to count (GLM F7)
         expired = {h for pf in st.pending if pf.obj["for"] == "put" and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
         dates = self._dates(st, sizes_of, now, space=report.mode in FREEING and not report.blocked)
-        return {"due": due, "bytes_due": sum(sizes[h] for h in due), "dead_puts": sorted(set(due) & expired), "dates": dates, "disagreement": disagreement, "notes": notes}
+        return {"due": due, "sizes": {h: sizes[h] for h in due}, "bytes_due": sum(sizes[h] for h in due), "dead_puts": sorted(set(due) & expired), "dates": dates, "disagreement": disagreement, "notes": notes}
 
     @staticmethod
     def _dates(st: ov.Store, sizes_of: "Callable[[list[str]], dict[str, int]]", now: int = 0, *, space: bool = True) -> "list[dict[str, Any]]":

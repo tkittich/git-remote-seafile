@@ -15,7 +15,7 @@ DRIFT = 3600                          # the allowance for a server clock that st
 LEASE = 6 * 3600                      # a pending file's ``ttl``: fixed; a long put renews it (round 21, D111: removed as a setting, the renewals stay)
 GRACE = 7 * DAY                       # the tombstone grace (draft section 9); the history guard needs ``wait + GRACE``
 DEFAULT_WAIT = 7 * DAY                # ``wait`` when the store has none (draft section 3)
-HOUSEKEEPING_MODES = ("off", "report-only")
+HOUSEKEEPING_MODES = ("off", "report-only", "tombstone")       # "tombstone" (slice 2): rename due objects to a quarantine name, delete nothing
 
 
 def _is_int(value: object) -> bool:
