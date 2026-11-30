@@ -66,6 +66,7 @@ class Outcome:
     left: "dict[str, list[str]]" = field(default_factory=dict)  # fan-out folder -> the shas whose tombstone this run leaves (the body of the done file); the batch's folders are always keys
     deleted: "list[str]" = field(default_factory=list)          # slice 3a: tombstone names deleted this run (a finished run's, a grace old, whose object no reading names)
     freed_bytes: int = 0
+    duplicates: "list[str]" = field(default_factory=list)       # slice 3c: tombstone names deleted because the object is listed beside them with the same file id
     removed_runs: "list[str]" = field(default_factory=list)     # slice 3b: finished runs whose two files were removed (a full inventory showed no ``*.gc-<run>`` left)
     pending_deleted: "list[str]" = field(default_factory=list)  # slice 3b: pending files past ``expires + drift + grace``, deleted by name
     closed: "list[str]" = field(default_factory=list)           # dead runs whose tombstones this run adopted to the last one (named in the done body)
@@ -284,6 +285,7 @@ def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> 
     freed = 0
     inventory, complete = _inventory_whole(hk, None if folders == set(_ALL) else sorted(folders))      # whole: the blobs listing was had and every folder it shows was listed (a folder it no longer shows holds no name)
     holding: set[str] = set()                                           # finished runs that still have a name in the inventory after this pass
+    proved: "dict[str, dict[str, dict[str, Any]] | None]" = {}          # fan-out folder -> its files listed through the decision root (slice 3c), loaded when a tombstone's object is named
     for xx, names in sorted(inventory.items()):
         for n in sorted(names):
             m = recover.TOMBSTONE.match(n)
@@ -293,9 +295,19 @@ def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> 
             run = m.group(3)
             sha = m.group(1)
             size = int(entry.get("size") or 0)
-            if entry.get("type") == "dir" or sha in report.keep:
-                holding.add(run)                                        # the audit: a reading names it (a duplicate beside a present object, or a rescue not made yet): left
+            if entry.get("type") == "dir":
+                holding.add(run)
                 continue
+            if sha in report.keep:
+                # slice 3c, the duplicate rule: a reading names the object.  If the object itself is listed beside the tombstone **through the proved root** with the same file id (F8: equal ids are
+                # equal bytes), the tombstone is a duplicate and goes; objects are only ever renamed, never deleted under their own name, so the bytes stay.  Otherwise (the rescue is not made
+                # yet, or the listing is not proved) it is left, as in 3a.
+                if not _duplicate(hk, report, xx, sha, entry, proved):
+                    holding.add(run)
+                    continue
+                dup = True
+            else:
+                dup = False
             if len(out.deleted) >= BATCH_OBJECTS or (out.deleted and freed + size > BATCH_BYTES) or hk.local_now() - report.started > BUDGET:
                 holding.add(run)                                        # the limit or the time budget stopped the pass: the name is still here
                 continue
@@ -305,6 +317,8 @@ def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> 
                 holding.add(run)                                        # a 404, or a request that failed: the next run finds it (the delete is idempotent by name)
                 continue
             out.deleted.append(n)
+            if dup:
+                out.duplicates.append(n)
             out.freed_bytes += size
             freed += size
     if not complete:
@@ -317,6 +331,22 @@ def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> 
         except (SeafileAPIError, StoreError):
             continue
         out.removed_runs.append(run)
+
+
+def _duplicate(hk: "Housekeeper", report: "Report", xx: str, sha: str, entry: "dict[str, Any]", proved: "dict[str, dict[str, dict[str, Any]] | None]") -> bool:
+    """Is the object ``sha`` listed under its own name with the tombstone's file id, in a listing proved through this run's root?"""
+    if report.root is None or not entry.get("id"):
+        return False
+    if xx not in proved:
+        try:
+            proved[xx] = hk.writer.proved_entries(report.root, xx)
+        except freshness.NotFresh:
+            proved[xx] = None
+    files = proved[xx]
+    if files is None:
+        return False
+    twin = files.get(sha)
+    return twin is not None and twin.get("id") == entry.get("id")
 
 
 def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int) -> None:

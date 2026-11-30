@@ -56,6 +56,8 @@ class Report:
     deleted: "list[str]" = field(default_factory=list)      # slice 3a: the tombstones of finished runs a grace old that this run deleted, by name
     freed_bytes: int = 0
     removed_runs: "list[str]" = field(default_factory=list)  # slice 3b: finished runs whose files this run removed
+    duplicates_deleted: "list[str]" = field(default_factory=list)   # slice 3c: tombstones deleted because the object itself is listed beside them (a proved listing, the same file id)
+    root: Any = None                                        # the proved root listing the decision was made through (slice 3c lists a fan-out folder through it)
     pending_deleted: "list[str]" = field(default_factory=list)   # slice 3b: expired pending files this run deleted
     keep: "frozenset[str]" = frozenset()                    # the objects the proved keep set holds (the audit of slice 3a drops a tombstone whose object is in it)
     tombstoned: "list[str]" = field(default_factory=list)   # slice 2: objects renamed to ``<sha>.gc-<run>`` this run (before the rescue)
@@ -72,7 +74,7 @@ class Report:
     def as_json(self) -> "dict[str, Any]":
         return {"schema": 1, "mode": self.mode, "run": self.run, "refused": self.refused, "now": self.now, "candidates": len(self.due), "bytes": self.bytes_due,
                 "tombstoned": len(self.tombstoned), "rescued": len(self.rescued), "adopted": len(self.adopted), "deleted": len(self.deleted), "freed_bytes": self.freed_bytes,
-                "removed_runs": len(self.removed_runs), "pending_deleted": len(self.pending_deleted),
+                "removed_runs": len(self.removed_runs), "pending_deleted": len(self.pending_deleted), "duplicates_deleted": len(self.duplicates_deleted),
                 "disagreement": self.disagreement, "dates": self.dates, "from_puts_that_never_finished": len(self.dead_puts), "notes": self.notes}
 
 
@@ -213,6 +215,7 @@ class Housekeeper:
         report.tombstoned, report.rescued, report.adopted = out.tombstoned, out.rescued, out.adopted
         report.deleted, report.freed_bytes = out.deleted, out.freed_bytes
         report.removed_runs, report.pending_deleted = out.removed_runs, out.pending_deleted
+        report.duplicates_deleted = out.duplicates
         report.notes.extend(out.notes)
         return out.left, out.closed
 
@@ -267,6 +270,7 @@ class Housekeeper:
     def _attempt(self, st: ov.Store, report: Report, run_file: Any, now: int) -> "dict[str, Any]":
         self.held = None
         root = self.writer.fresh_root()                 # the one root listing: the run file is proved in it and every later read descends from it (D33)
+        report.root = root
         gc = freshness._child(self.store, root, "gc", "the gc folder")
         runs = freshness._child(self.store, gc, "runs", "gc/runs")
         if not any(c.rpartition("/")[2] in runs.names() for c in run_file.copies):

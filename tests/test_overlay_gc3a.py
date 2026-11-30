@@ -60,17 +60,40 @@ class TheDelete(_Auto):
         r = self.hk.report()
         self.assertEqual((r.tombstoned, r.deleted), ([h], []))
 
-    def test_a_tombstone_whose_object_a_reading_names_is_left(self):
-        """The audit: a duplicate beside a present object, or a rescue not made yet, is never deleted."""
+    def test_a_tombstone_whose_object_a_reading_names_and_is_not_listed_is_left(self):
+        """The audit: a rescue not made yet (a reading names the object and only the tombstone holds it) is never deleted."""
+        h, first = self.first_run()
+        self.after_a_grace()
+        self.writer.write_pending(99, [h], 100)                         # an unexpired pending file names the object: it is in the keep set
+        second = self.hk.report()
+        self.assertTrue(second.decided, second.refused)
+        self.assertEqual(second.deleted, [])
+        self.assertEqual(self.names_in(h), [h], "nothing was deleted: the run's own rescue brought the object back under its name")
+
+    def test_a_tombstone_beside_its_object_with_the_same_file_id_is_a_duplicate_and_goes(self):
+        """Slice 3c (round 23, B5): the same bytes put again land under the object's own name; the tombstone beside it is deleted and the bytes stay."""
         h, first = self.first_run()
         self.after_a_grace()
         again = self.work / "again.txt"
         again.write_bytes(b"alpha")
-        self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # the same bytes are put again: the object is named by a visible entry
+        self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # the object is named by a visible entry and listed under its own name again
         second = self.hk.report()
         self.assertTrue(second.decided, second.refused)
+        self.assertEqual(second.deleted, [f"{h}.gc-{first.run}"])
+        self.assertEqual(second.duplicates_deleted, [f"{h}.gc-{first.run}"])
+        self.assertEqual(self.names_in(h), [h], "the bytes stay under the object's own name")
+        self.assertEqual(self.stub.files[self.rid][self.blob(h)], b"alpha")
+
+    def test_a_twin_with_another_file_id_is_not_a_duplicate(self):
+        h, first = self.first_run()
+        self.after_a_grace()
+        again = self.work / "again.txt"
+        again.write_bytes(b"alpha")
+        self.writer.put([op.FileSpec("docs/again.txt", again, 1)])
+        self.stub.files[self.rid][self.blob(h)] = b"alphX"             # the listed twin is other bytes (another file id): nothing proves it is the tombstone's copy
+        second = self.hk.report()
         self.assertEqual(second.deleted, [])
-        self.assertTrue(any(n.startswith(h) for n in self.names_in(h)))
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
 
     def test_a_run_inside_its_grace_of_the_done_file_is_not_deletable(self):
         h, first = self.first_run()

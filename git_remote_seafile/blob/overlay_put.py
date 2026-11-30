@@ -528,6 +528,15 @@ class OverlayWriter:
             out.update(sizes)
         return out
 
+    def proved_entries(self, root: "freshness.Listing", xx: str) -> "dict[str, dict[str, Any]]":
+        """The files of ``blobs/<xx>`` as listed **through the root** (entries with their file ids), for the duplicate rule of slice 3c; a folder that is not there holds nothing.  Raises ``NotFresh``."""
+        if root.entry("blobs") is None:
+            return {}
+        blobs = freshness._child(self.store, root, "blobs", "the blobs folder")
+        if blobs.entry(xx) is None:
+            return {}
+        return {str(e["name"]): e for e in freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries if e.get("type") != "dir"}
+
     def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", root: "freshness.Listing | None" = None) -> None:
         """Every object present on a proved listing, uploaded if absent (0.11's ``Store.put``: upload, commit, read-back).  The pending file already protects them.  There is **no renewal**
         (round 22: GLM measured that a put longer than its lease restarts once and stores): an upload that outlasts the lease lists its layer late, and the put starts again and finds every

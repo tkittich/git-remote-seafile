@@ -42,12 +42,21 @@ class TheRunFiles(_Auto):
     def test_a_run_that_still_has_a_tombstone_keeps_its_files(self):
         h, first = self.first_run()
         self.after_a_grace()
-        again = self.work / "again.txt"
-        again.write_bytes(b"alpha")
-        self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # a reading names the object again: the audit leaves the tombstone
+        self.writer.write_pending(99, [h], 100)                         # a reading names the object and only the tombstone holds it: the audit leaves the tombstone
         second = self.hk.report()
         self.assertEqual((second.deleted, second.removed_runs), ([], []))
         self.assertEqual(len(self.run_files(first.run)), 2)
+
+    def test_a_duplicate_does_not_pin_its_runs_files(self):
+        """Opus F-D (round 23): a duplicate tombstone beside a present object kept its run's files for ever; slice 3c deletes it, so the run's files go too."""
+        h, first = self.first_run()
+        self.after_a_grace()
+        again = self.work / "again.txt"
+        again.write_bytes(b"alpha")
+        self.writer.put([op.FileSpec("docs/again.txt", again, 1)])
+        second = self.hk.report()
+        self.assertEqual(second.removed_runs, [first.run])
+        self.assertEqual(self.run_files(first.run), [])
 
     def test_a_pass_stopped_by_the_limit_removes_no_run_file(self):
         for i in range(3):
