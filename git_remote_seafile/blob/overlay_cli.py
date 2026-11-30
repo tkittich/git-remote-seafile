@@ -16,6 +16,7 @@ import json
 import os
 import re
 import socket
+import sqlite3
 import stat
 import time
 import sys
@@ -31,6 +32,7 @@ from . import names, overlay_hk as hk_mod, overlay_ops, recover, refs, settings 
 from . import overlay as ov
 from . import runs as runs_mod
 from .names import Flavor, NamesError
+from .metacache import SCHEMA, MetaCache, store_key
 from .overlay_put import FileSpec, OverlayWriter
 from .store import Store, StoreError
 from .tree import is_link_or_junction
@@ -89,6 +91,7 @@ class Machine:
     account: "Callable[[Store], str] | None" = None               # the Seafile account of the token, for a shared store's handle
     now: "Callable[[], float] | None" = None
     wsl_mounts: "dict[str, str] | None" = None
+    open_caches: "list[MetaCache]" = field(default_factory=list)  # the record caches a command opened: closed when it ends (a locked file on Windows otherwise)
     confirm: "Callable[[str], bool] | None" = None                # asks one yes/no question; ``None``: no terminal, so ``--yes`` is required
 
     @property
@@ -137,11 +140,26 @@ def pick_store(m: Machine, given: "str | None") -> "tuple[str, dict[str, Any], S
     return name, stores[name], _open(m, stores[name]["address"])
 
 
-def _writer(m: Machine, store: Store) -> OverlayWriter:
+def _cache(m: Machine, store: Store, entry: "dict[str, Any] | None" = None) -> "MetaCache | None":
+    """The machine's record cache for this store (round 22, D104/D119): one file per schema (``meta-v2.sqlite``: two installed versions never rebuild each other's), keyed by server,
+    library, folder and account.  A convenience: missing, locked or wrong costs requests and never correctness.  ``None`` when the machine names no cache folder."""
+    if m.cache_dir is None:
+        return None
+    try:
+        m.cache_dir.mkdir(parents=True, exist_ok=True)
+        key = store_key(str(getattr(store.client, "server_url", "") or ""), store.repo_id, store.root, "", str((entry or {}).get("user") or ""))
+        cache = MetaCache(str(m.cache_dir / f"meta-v{SCHEMA}.sqlite"), key)
+        m.open_caches.append(cache)
+        return cache
+    except (OSError, sqlite3.Error):
+        return None
+
+
+def _writer(m: Machine, store: Store, entry: "dict[str, Any] | None" = None) -> OverlayWriter:
     kw: "dict[str, Any]" = {}
     if m.now is not None:
         kw["now"] = m.now
-    return OverlayWriter(store, m.label, **kw)
+    return OverlayWriter(store, m.label, cache=_cache(m, store, entry), **kw)
 
 
 def _user(entry: "dict[str, Any]") -> "str | None":
@@ -313,7 +331,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if not plan.specs and not plan.complete:
         raise Refusal("nothing", "there is nothing to put", "name a file or a folder with files in it")
     try:
-        result = _writer(m, store).put(plan.specs, complete=tuple(sorted(set(plan.complete))))
+        result = _writer(m, store, entry).put(plan.specs, complete=tuple(sorted(set(plan.complete))))
     except (StoreError, SeafileAPIError) as exc:
         raise Refusal("put", str(exc)) from None
     if not result.stored:
@@ -403,7 +421,7 @@ def _rescue(store: Store, sha: str) -> bool:
 
 def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
-    st = _writer(m, store).read_store()
+    st = _writer(m, store, entry).read_store()
     view = st.view_entries()
     flavor = m.flavor
     home = m.realpath(m.home)
@@ -539,7 +557,7 @@ def _size(n: int) -> str:
 
 def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
-    writer = _writer(m, store)
+    writer = _writer(m, store, entry)
     st = writer.read_store()
     view = st.view_entries()
     paths: "list[str]" = []
@@ -594,7 +612,7 @@ def _what(rec: Any) -> str:
 
 def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
-    writer = _writer(m, store)
+    writer = _writer(m, store, entry)
     st = writer.read_store()
     live = overlay_ops.live_records(st)
     targets: "list[tuple[Any, Any]]" = []
@@ -683,8 +701,8 @@ def _setting_now(st: Any, name: str) -> "tuple[Any, bool]":
 
 
 def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    name, _entry, store = pick_store(m, args.store)
-    writer = _writer(m, store)
+    name, entry, store = pick_store(m, args.store)
+    writer = _writer(m, store, entry)
     st = writer.read_store()
     if not args.name:
         docs = {}
@@ -730,7 +748,7 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 # ---- status -------------------------------------------------------------------------------------------------------------------------------------------
 def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, Any]":
     store = _open(m, entry["address"])
-    writer = _writer(m, store)
+    writer = _writer(m, store, entry)
     st = writer.read_store()
     view = st.view_entries()
     unique = {h: size for h, size, _m, _x in view.values()}
@@ -871,6 +889,14 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             for x in bad[:5]:
                 p.line(f"  unreadable file: {x['path']} ({x['size']} bytes, listed {overlay_ops.iso(x['listed'])})")
             p.line("  next: sfblob status --repair   (deletes the unreadable files that are ours, by name, after a yes)")
+        if args.accept_revert:
+            cache = doc["_writer"].cache
+            if cache is None:
+                p.line("  this machine keeps no memory of the layers it has seen: there is nothing to forget")
+            else:
+                _ask(m, f"forget the layers this machine has seen of store {name}? (use it only when the library was reverted on purpose)", bool(args.yes))
+                cache.forget_layers()
+                p.line("  this machine forgot the layers it has seen: the next put takes the library as it is")
         if args.verify:
             problems = _verify(m, p, doc, bool(args.deep))
             for pr in problems:
@@ -890,7 +916,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 # ---- ls -----------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
-    st = _writer(m, store).read_store()
+    st = _writer(m, store, entry).read_store()
     if args.deleted:
         rows = []
         for d in overlay_ops.live_records(st):
@@ -972,6 +998,7 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--verify", action="store_true")
     a.add_argument("--deep", action="store_true")
     a.add_argument("--repair", action="store_true")
+    a.add_argument("--accept-revert", action="store_true")
     a.add_argument("--yes", action="store_true")
     a = sub.add_parser("ls", parents=[common], help="list what is stored")
     a.add_argument("path", nargs="?")
@@ -997,6 +1024,9 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
     except (StoreError, SeafileAPIError) as exc:
         p.refusal(Refusal("store", str(exc)))
         return EXIT_REFUSED
+    finally:
+        while m.open_caches:
+            m.open_caches.pop().close()
 
 
 def main(argv: "list[str] | None" = None) -> int:

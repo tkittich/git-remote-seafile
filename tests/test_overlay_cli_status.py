@@ -188,5 +188,37 @@ class TheVerify(_Cli):
         self.assertIn("does not read back right", out)
 
 
+class TheRevertGuard(_Cli):
+    """B8 (round 23): the refusal after a reverted library names a command that works, and the machine's cache is one file per schema."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.machine.cache_dir = self.work / "meta"
+        self.ok("init", ADDRESS)
+
+    def test_a_reverted_library_is_refused_with_the_command_and_accepting_it_lets_the_put_go_on(self):
+        self.write("a.txt", b"a")
+        self.write("b.txt", b"b")
+        self.ok("put", "a.txt")
+        self.ok("put", "b.txt")
+        self.assertTrue((self.work / "meta" / "meta-v2.sqlite").exists())
+        layers = sorted(k for k in self.stub.files[self.rid] if "/layers/" in k)
+        del self.stub.files[self.rid][layers[0]]                          # the library lost a layer this machine saw
+        self.write("c.txt", b"c")
+        code, _o, err = self.sf("put", "c.txt")
+        self.assertEqual(code, 1)
+        self.assertIn("sfblob status --accept-revert", err)
+        self.assertIn("layer(s) this machine saw are no longer listed", err)
+        code, out, err = self.sf("status", "--accept-revert", "--yes")
+        self.assertEqual(code, 0, err)
+        self.assertIn("this machine forgot the layers it has seen", out)
+        self.assertEqual(self.sf("put", "c.txt")[0], 0)
+
+    def test_without_a_cache_there_is_nothing_to_forget(self):
+        self.machine.cache_dir = None
+        out = self.ok("status", "--accept-revert")
+        self.assertIn("this machine keeps no memory of the layers it has seen", out)
+
+
 if __name__ == "__main__":
     unittest.main()

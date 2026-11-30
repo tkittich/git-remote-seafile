@@ -615,8 +615,8 @@ class OverlayWriter:
                             raise _Restart("stale")
                     gone = st.layers_seen - {x.id for x in st.valid_layers()}
                     if gone:                                     # proved: the witness root showed no layer this read missed (a lagging replica restarts above), so the library lost layers this machine saw
-                        raise StoreError(f"{len(gone)} layer(s) this machine saw are no longer listed: the library may have been reverted; if it was on purpose, accept it "
-                                         "(this machine forgets the layers it has seen) and run again")
+                        raise StoreError(f"{len(gone)} layer(s) this machine saw are no longer listed: the library may have been reverted; if it was on purpose, run "
+                                         "`sfblob status --accept-revert` (this machine forgets the layers it has seen) and put again")
                     self._ensure_objects(hashed, root)
                     layer_obj = self.layer_obj(seq, parents, expires, comp, tree)
                     try:                                         # the real layer (its parents, seq and expires), before the flag: a layer that cannot be encoded was never written

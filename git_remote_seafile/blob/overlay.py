@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass, field
+from collections.abc import Iterator
 from typing import Any, Iterable
 
 from . import format_v1 as fmt
@@ -264,30 +265,28 @@ class Store:
         """The undo date a person is told: the record's own listed time plus its ``wait``."""
         return d.mtime + d.obj["wait"]
 
-    def entry_dates(self, *, drift: int = DRIFT) -> "list[tuple[str, str, str | None, float]]":
+    def entry_dates(self, *, drift: int = DRIFT) -> "Iterator[tuple[str, str, str | None, float]]":
         """Every counted naming of an object, as ``(object, kind, key, date)`` with the **date from which that naming no longer keeps the object**: ``math.inf`` while a reading can
         still return it (a visible entry; a pending file until ``expires + drift``).  ``kind`` is ``entry`` (``key`` is the entry's path), ``layer`` (a layer a ``delete --at`` removed;
         ``key`` its id), ``pending`` or ``late``.  An entry hidden by several records is freeable as soon as **one** is past ``max(record's listed time, the entry's layer's listed time) +
         wait + drift`` (the earliest rule, the date ``delete`` prints; an entry that landed after its hiding record has its own window, so a put that lands hidden still has an undo
         window).  Taken over entries ``(layer, path)``: the same bytes under two names survive the delete of one."""
-        out: "list[tuple[str, str, str | None, float]]" = []
         gone = self.gone_layers()
         undos, index = self._undos_by_record(), self._path_deletes()
         for layer in self.valid_layers():
             recs = gone.get(layer.id)
             if recs is not None:
                 t = min(max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in recs)
-                out.extend((h, "layer", layer.id, t) for h in files_of(layer).values())
+                yield from ((h, "layer", layer.id, t) for h in files_of(layer).values())
                 continue
             for p, h in files_of(layer).items():
                 hiding = self.hiding(layer, p, _undos=undos, _index=index) if index else []
                 t = min((max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in hiding), default=math.inf)
-                out.append((h, "entry", p, t))
+                yield (h, "entry", p, t)
         for pf in self.pending:
-            out.extend((h, "pending", None, pf.mtime + pf.obj["ttl"] + drift + 1) for h in pf.obj["objects"])      # freeable when ``now > mtime + ttl + drift``
+            yield from ((h, "pending", None, pf.mtime + pf.obj["ttl"] + drift + 1) for h in pf.obj["objects"])      # freeable when ``now > mtime + ttl + drift``
         for late in self.late_layers():                                 # a late layer names nothing, so what only it names is a candidate: no reading returns it (round 19, D60)
-            out.extend((h, "late", late.id, -math.inf) for h in files_of(late).values())
-        return out
+            yield from ((h, "late", late.id, -math.inf) for h in files_of(late).values())
 
     def fates(self, *, drift: int = DRIFT) -> "dict[str, float]":
         """**The free date of every object** (round 21, D100): the latest date among all its namings (``entry_dates``), ``math.inf`` while any naming still keeps it.  An object is a
