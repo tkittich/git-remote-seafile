@@ -199,6 +199,32 @@ class F4b_TheHousekeeperDecidesFromTheSameHole(_Slice2):
         self.assertEqual(self.names_in(h), [h])
 
 
+class TheReReadIsNotAClockCheck(_Slice2):
+    """The first run on a real server (a throwaway CE 13.0.29 container): the re-read refused because a put had written a file a second after the run file, and sent every tombstone
+    back.  A newer file is not a clock that stepped back; the keep set decides, and only what a reading names goes back."""
+
+    def test_a_put_that_lands_after_the_run_file_does_not_send_every_tombstone_back(self):
+        h = self.put_and_delete()
+        k = self.put_and_delete("k.txt", b"kappa")                    # a second due object the put does not name
+        self.due_time()
+        other = op.OverlayWriter(self.store, "m2", ttl=100, now=self.now)
+        real = self.hk.client.rename_entry_result
+
+        def rename_then_a_later_put(repo, old, new, *a, **kw):
+            out = real(repo, old, new, *a, **kw)
+            if h in old and ".gc-" in new:
+                self.stub.clock = (self.stub.clock or 0) + 1          # a file listed after the run file
+                other.write_pending(7, [h], 100)
+            return out
+
+        self.hk.client.rename_entry_result = rename_then_a_later_put  # type: ignore[method-assign]
+        report = self.hk.report()
+        self.assertTrue(report.decided, report.refused)
+        self.assertEqual(report.rescued, [h], "only the object a reading names goes back")
+        self.assertFalse(any("re-read refused" in n for n in report.notes), report.notes)
+        self.assertEqual(len(self.tombstones_of(k)), 1, "the other tombstone stays")
+
+
 class TheDeadRunsAreClosed(_Slice2):
     """F3: a run that adopted a dead run to its last tombstone names it in its done body, and is not adopted again."""
 

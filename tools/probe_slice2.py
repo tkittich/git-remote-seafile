@@ -1,0 +1,177 @@
+"""A drill of housekeeping slice 2 against a **throwaway** Seafile container (127.0.0.1; the project's CI compose file, see ``tools/realserver_ci.py``).  Round 22: its first run found
+that the re-read's clock check sent every tombstone back when a put landed a second after the run file.  It creates a scratch library, runs five scenarios (one run; the rescue; how the server
+numbers a rename onto a taken name; a second run; a dead run adopted only once provably dead), prints what it saw and deletes the library.  Time is compressed (a delete record's wait is 0,
+the drift is 0 in the fates, the budget is 3 s), so it needs no hours.  Never point it at a real server: ``GRS_CI_SEAFILE_SERVER`` and the admin account are the CI container's."""
+import json
+import os
+import pathlib
+import sys
+import tempfile
+import time
+
+_HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE.parent))
+sys.path.insert(0, str(_HERE))
+
+import requests  # noqa: E402
+import realserver_ci as ci  # noqa: E402
+
+from git_remote_seafile.blob import cache as cache_mod  # noqa: E402
+from git_remote_seafile.blob import overlay as ov  # noqa: E402
+from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
+from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
+from git_remote_seafile.blob import overlay_put as op  # noqa: E402
+from git_remote_seafile.blob import recover, store  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+os.environ.setdefault("NO_PROXY", "127.0.0.1")
+session = requests.Session()
+session.trust_env = False
+token = ci.auth_token(session)
+rid = ci.create_library(session, token, f"grs-slice2-{int(time.time())}")
+client = SeafileClient(server_url=ci._server(), token=token)
+print("server:", ci.describe_server(session.get(f"{ci._server()}/api2/server-info/", timeout=10).json()))
+print("library:", rid)
+
+# one request log over the client's session
+log: list = []
+real_request = client.session.request
+
+
+def logged(method, url, **kw):
+    log.append((method, url))
+    return real_request(method, url, **kw)
+
+
+client.session.request = logged
+
+work = pathlib.Path(tempfile.mkdtemp(prefix="grs-slice2-"))
+cache = cache_mod.Cache(work / "cache")
+ROOT = "/grs-slice2"
+st = store.Store(client, rid, ROOT, cache)
+st.check_root(create=True)
+
+# time compression: the drill cannot wait wait+drift (hours); the fates are asked with no drift and a delete record's wait is 0
+_fates = ov.Store.fates
+ov.Store.fates = lambda self, drift=0: _fates(self, drift=0)                   # type: ignore[method-assign,assignment]
+_slow = ov.Store.keep_set_slow
+ov.Store.keep_set_slow = lambda self, now, drift=0: _slow(self, now, drift=0)  # type: ignore[method-assign,assignment]
+ov.DRIFT = 1
+gc.BUDGET = 3
+
+now = lambda: time.time()  # noqa: E731
+w = op.OverlayWriter(st, "drill", now=now)
+w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "5" * 16, "name": "housekeeping", "value": "tombstone", "machine": "drill"})
+
+
+def put(name, data):
+    p = work / name
+    p.write_bytes(data)
+    r = w.put([op.FileSpec(f"docs/{name}", p, 1)])
+    assert r.stored, r.why
+    return r.objects[0]
+
+
+def delete(path, nonce):
+    seq = w.read_store().next_seq()
+    w.write_record("delete", {"v": 1, "kind": "delete", "nonce": nonce, "seq": seq, "wait": 0, "machine": "drill", "path": path, "layer": None})
+
+
+def blobs():
+    out = {}
+    for e in client.list_dir_checked(rid, f"{ROOT}/blobs", fresh=True) or []:
+        if e.get("type") == "dir":
+            for f in client.list_dir_checked(rid, f"{ROOT}/blobs/{e['name']}", fresh=True) or []:
+                out[f"{e['name']}/{f['name']}"] = f
+    return out
+
+
+h1, h2, h3 = put("a.txt", b"alpha"), put("b.txt", b"beta"), put("c.txt", b"gamma")
+delete("docs/a.txt", "1" * 16)
+delete("docs/b.txt", "2" * 16)
+time.sleep(2)
+
+# --- A: one run ------------------------------------------------------------------------------------------------------------------------------
+renames = []
+real_rename = client.rename_entry_result
+
+
+def spy(repo, old, new, *a, **k):
+    out = real_rename(repo, old, new, *a, **k)
+    renames.append((old.rsplit("/", 1)[1][:12], new[-24:], out))
+    return out
+
+
+client.rename_entry_result = spy
+housekeeper = hk.Housekeeper(st, "drill", local_now=now, writer=w)
+log.clear()
+r = housekeeper.report()
+print("\nA. one run: decided=%s refused=%r due=%d tombstoned=%d rescued=%d adopted=%d dead=%s" % (r.decided, r.refused, len(r.due), len(r.tombstoned), len(r.rescued), len(r.adopted), r.dead))
+print("   requests:", len(log), "notes:", r.notes)
+for item in renames:
+    print("   rename:", item)
+names = blobs()
+tomb = [n for n in names if recover.TOMBSTONE.match(n.split("/")[1])]
+print("   blobs:", sorted(n.split("/")[1][:12] + ("..." + n.split("/")[1][64:] if len(n.split("/")[1]) > 64 else "") for n in names))
+print("   tombstones:", len(tomb), "sizes kept:", {n.split("/")[1][:8]: names[n].get("size") for n in tomb})
+done = client.get_file_bytes(rid, f"{ROOT}/gc/runs/{r.run}.done")
+print("   done body:", json.loads(done))
+assert set(r.tombstoned) == {h1, h2} and len(tomb) == 2 and h3 in {n.split("/")[1] for n in names}, "A failed"
+
+# --- B: the rescue: a put names one of them after its tombstone ------------------------------------------------------------------------------------
+h4 = put("d.txt", b"delta")
+delete("docs/d.txt", "3" * 16)
+time.sleep(2)
+other = op.OverlayWriter(st, "other", now=now)
+renames.clear()
+
+
+def rename_then_put_names_it(repo, old, new, *a, **k):
+    out = real_rename(repo, old, new, *a, **k)
+    if h4 in old and ".gc-" in new:
+        other.write_pending(9, [h4], 600)
+    return out
+
+
+client.rename_entry_result = rename_then_put_names_it
+log.clear()
+r2 = housekeeper.report()
+client.rename_entry_result = spy
+print("\nB. rescue: decided=%s tombstoned=%d rescued=%d requests=%d notes=%s" % (r2.decided, len(r2.tombstoned), len(r2.rescued), len(log), r2.notes))
+names = blobs()
+print("   d.txt object under its own name again:", f"{h4[:2]}/{h4}" in names, "| tombstones left:", [n for n in names if recover.TOMBSTONE.match(n.split("/")[1]) and h4 in n])
+assert r2.rescued == [h4] and f"{h4[:2]}/{h4}" in names, "B failed"
+
+# --- C: how the real server numbers a rename onto a taken name ------------------------------------------------------------------------------------
+client.upload_file(rid, f"{ROOT}/scratch", "x.gc-run1", b"one", replace=False)
+client.upload_file(rid, f"{ROOT}/scratch", "y", b"two", replace=False)
+status, landed = real_rename(rid, f"{ROOT}/scratch/y", "x.gc-run1")
+listing = sorted(e["name"] for e in client.list_dir_checked(rid, f"{ROOT}/scratch", fresh=True) or [])
+print("\nC. rename onto a taken <sha>.gc-<run>-like name: answer", (status, landed), "listing", listing)
+print("   TOMBSTONE parses the numbered name:", [bool(recover.TOMBSTONE.match(("a" * 64) + n[1:])) for n in listing if " (" in n])
+
+# --- D: a second run: nothing due, nothing adopted ---------------------------------------------------------------------------------------------------
+log.clear()
+r3 = housekeeper.report()
+print("\nD. second run: decided=%s due=%d tombstoned=%d rescued=%d adopted=%d requests=%d" % (r3.decided, len(r3.due), len(r3.tombstoned), len(r3.rescued), len(r3.adopted), len(log)))
+print("   done body:", json.loads(client.get_file_bytes(rid, f"{ROOT}/gc/runs/{r3.run}.done")))
+
+# --- E: a dead run (no done file) is adopted only when provably dead -----------------------------------------------------------------------------------
+tomb_name = next(n for n in blobs() if recover.TOMBSTONE.match(n.split("/")[1]))
+xx, leaf = tomb_name.split("/")
+sha = leaf[:64]
+dead = "d" * 16
+client.upload_file(rid, f"{ROOT}/gc/runs", f"{dead}.json", b'{"run":"dddddddddddddddd","due":[],"mode":"tombstone"}', replace=False)
+real_rename(rid, f"{ROOT}/blobs/{xx}/{leaf}", f"{sha}.gc-{dead}")
+r4 = housekeeper.report()
+print("\nE. dead run, run file just listed: adopted=%d (expected 0 inside the budget)" % len(r4.adopted))
+time.sleep(gc.BUDGET + ov.DRIFT + 2)
+r5 = housekeeper.report()
+print("   after the budget: adopted=%d, rescued=%d, done body %s" % (len(r5.adopted), len(r5.rescued), json.loads(client.get_file_bytes(rid, f"{ROOT}/gc/runs/{r5.run}.done"))))
+r6 = housekeeper.report()
+print("   next run: adopted=%d (expected 0: the dead run is closed)" % len(r6.adopted))
+
+print("\nrequests by kind in the last run:", {k: sum(1 for m, _ in log if m == k) for k in ("GET", "POST", "DELETE")})
+client.rename_entry_result = real_rename
+requests.delete(f"{ci._server()}/api2/repos/{rid}/", headers={"Authorization": f"Token {token}"}, timeout=30)
+print("scratch library deleted")

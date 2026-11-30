@@ -167,7 +167,9 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
             if any(not state[h].tombs for h in wanted_all):
                 raise DeadRun("the tombstones this run made are not all shown by a later root: this run ends here and a later run adopts them") from None
     assert st2 is not None
-    verdict, why = st2.verdict(now, cache_valid_layers=st.layers_known, local_now=int(hk.local_now()))
+    # The re-read is structural only: ``verdict(None)`` skips the clock checks (round 22, the first run on a real server: a put that wrote a file a second after the run file made
+    # ``now < newest`` read as "the server's clock stepped back" and sent every tombstone back).  Those checks were made at step (3), on the read the decision came from.
+    verdict, why = st2.verdict(None, cache_valid_layers=st.layers_known)
     keep, _cand = st2.keep_set(now)
     everything = verdict == "refuse"                                    # a re-read that cannot be trusted names nothing it can free: every tombstone of this run goes back
     if everything:
