@@ -100,13 +100,21 @@ def unreadable(pend):
     return any(not ok for _, _, ok, _ in pend)
 
 
+def _key(h):
+    """A content key for a housekeeper snapshot.  ``repr`` of a frozenset depends on how it was built, not on its content, so two equal states got two canonical forms (a pair
+    and its swap): round 18, GLM G1.  A string, because sorting a set of tuples can meet ``None`` beside an int (a tombstone's ``done``)."""
+    if h is None:
+        return "0"
+    return "1" + repr(tuple(tuple(sorted(x, key=repr)) if isinstance(x, frozenset) else x for x in h))
+
+
 def steps(s, scn, v):
     now, present, tombs, rec, pend, ph, dl, lay, h1, h2, u, tc, sg = s
 
     def S(**k):
         d = dict(now=now, present=present, tombs=tombs, rec=rec, pend=pend, ph=ph, dl=dl, lay=lay, h1=h1, h2=h2, u=u, tc=tc, sg=sg)
         d.update(k)
-        if "two-hk" in v and "nosym" not in v and repr(d["h1"]) > repr(d["h2"]):
+        if "two-hk" in v and "nosym" not in v and _key(d["h1"]) > _key(d["h2"]):
             d["h1"], d["h2"] = d["h2"], d["h1"]
         return (d["now"], d["present"], d["tombs"], d["rec"], d["pend"], d["ph"], d["dl"], d["lay"], d["h1"], d["h2"], d["u"], d["tc"], d["sg"])
 
@@ -426,7 +434,7 @@ def canon(s, v, collapse_blocked=False):
 
     tombs = frozenset(tomb(x) for x in tombs)
     h1, h2 = snap(h1), snap(h2)
-    if "two-hk" in v and "nosym" not in v and repr(h1) > repr(h2):
+    if "two-hk" in v and "nosym" not in v and _key(h1) > _key(h2):
         h1, h2 = h2, h1
     return (now, present, tombs, rec, pend, ph, dl, lay, h1, h2, u, len(live), sg)
 

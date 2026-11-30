@@ -44,5 +44,32 @@ class TheUndoListsAgain(unittest.TestCase):
         self.assertTrue(kinds(NESTED, "entry", True) <= {"HOLLOW-RACE", "HOLLOW-ANC"})
 
 
+TWO_UNDOS = ("dA:d", "uA:d", "uB:d", "put1:x", "put2:x")
+
+
+def split(cmds, relist):
+    """Housekeeping a move of its own, the re-list and the record two steps in one instant (round 18, GLM G2 and Gemini M1)."""
+    return set(rl.run("never", "exact", "anc", cmds, "entry", "entry", relist, True, True)[1]) & {"LOSS", "EARLY", "NOWINDOW"}
+
+
+class TheRelistIsTwoRequests(unittest.TestCase):
+    """D29's re-list is sound only while it is atomic with the undo record.  As two requests the shipped rule loses in every set; ``strict`` (a file whose hidden layer was
+    not in the undo's step-1 listing is named and not brought back, decided by identity) does not.  Both reviewers found it by different routes."""
+
+    def test_the_shipped_relist_loses_when_housekeeping_runs_between_the_relist_and_the_record(self):
+        for cmds in (LONG_PUT, UNDER_FOLDER, NESTED, TWO_UNDOS):
+            with self.subTest(cmds):
+                self.assertIn("LOSS", split(cmds, "freed"))
+                self.assertIn("LOSS", split(cmds, False))
+
+    def test_strict_is_safe_in_every_set(self):
+        for cmds in (LONG_PUT, UNDER_FOLDER, NESTED, TWO_UNDOS):
+            with self.subTest(cmds):
+                self.assertEqual(split(cmds, "strict"), set())
+
+    def test_a_second_undo_of_a_path_the_first_brought_back_is_not_broken(self):
+        self.assertNotIn("BROKEN", rl.run("never", "exact", "anc", TWO_UNDOS, "entry", "entry", "strict", True, True)[1])
+
+
 if __name__ == "__main__":
     unittest.main()

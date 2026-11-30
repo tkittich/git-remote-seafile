@@ -138,7 +138,31 @@ class TheRefusals(_WithAStore):
 
 
 class TheTwoRoutesAgree(unittest.TestCase):
-    """The deliberately dumb second route against the fast one, on random stores (round 15's gate, shipped)."""
+    """The deliberately dumb second route against the fast one, on random stores (round 15's gate, shipped).  **What the pair proves**: it is one rulebook written twice (the same
+    ``any``, ``max``, ``+ drift``, ``(seq, id)`` order), so it catches a mistake in the fast route's machinery (the path index, ``prefixes``, ``hiding``, ``gone_layers``) and can
+    never catch a wrong rule; the model is the rule's proof (round 18, GLM G3 and DeepSeek).  The family makes layer deletes and late layers, which 7 of 15 one-point mutations of
+    the fast route needed to be killed.  (A delete record whose path is ``""`` would hide everything in the fast route and nothing in the slow one; ``encode`` refuses it.)"""
+
+    def _store(self, layer_listed, layer_expires, record_listed, wait=5, by_layer=False):
+        tree = {"": {"mtime_ns": 0, "entries": [["x", "f", 1, 0, 0, "a" * 64]]}}
+        lobj = {"v": 1, "kind": "layer", "seq": 1, "parents": [], "expires": layer_expires, "machine": "m", "complete": [], "links": {"skipped": [], "followed": []}, "tree": tree}
+        lp, ld, lrid = fmt.encode("layer", lobj)
+        dobj = {"v": 1, "kind": "delete", "nonce": "1" * 16, "seq": 2, "wait": wait, "machine": "m", "path": None if by_layer else "x", "layer": lrid if by_layer else None}
+        dp, dd, _ = fmt.encode("delete", dobj)
+        return ov.load([(lp, layer_listed, ld), (dp, record_listed, dd)])
+
+    def test_a_layer_listed_after_the_record_that_deletes_it_counts_from_the_layer(self):
+        """K13's line: the deleted-layer branch frees from ``max(record, layer) + wait + drift``, not from the record alone."""
+        st = self._store(layer_listed=100, layer_expires=10**6, record_listed=20, by_layer=True)
+        self.assertNotIn("a" * 64, st.keep_set(104, drift=0)[1])        # 20 + 5 = 25 would say yes; 100 + 5 = 105 says not yet at 104
+        self.assertIn("a" * 64, st.keep_set(105, drift=0)[1])
+        self.assertEqual(st.keep_set(105, drift=0), st.keep_set_slow(105, drift=0))
+
+    def test_a_late_layer_names_nothing(self):
+        st = self._store(layer_listed=50, layer_expires=10, record_listed=20)
+        self.assertEqual(st.valid_layers(), [])
+        self.assertNotIn("a" * 64, st.keep_set(1000, drift=0)[0])       # a late layer names nothing: its object is not kept by it (a mutation that kept it only leaked)
+        self.assertEqual(st.keep_set(1000, drift=0), st.keep_set_slow(1000, drift=0))
 
     def test_on_random_stores_the_candidates_are_the_same(self):
         rnd = random.Random(2)
@@ -165,7 +189,8 @@ class TheTwoRoutesAgree(unittest.TestCase):
                             tree[up]["entries"].append([folder.rpartition("/")[2], "d"])
                 for node in tree.values():
                     node["entries"].sort(key=lambda e: e[0].encode())
-                obj = {"v": 1, "kind": "layer", "seq": seq, "parents": [], "expires": 10**6, "machine": "m", "complete": [], "links": {"skipped": [], "followed": []}, "tree": tree}
+                expires = 10**6 if rnd.random() < 0.8 else rnd.randrange(1, 20)          # a late layer: listed after its expires (round 18, GLM G3)
+                obj = {"v": 1, "kind": "layer", "seq": seq, "parents": [], "expires": expires, "machine": "m", "complete": [], "links": {"skipped": [], "followed": []}, "tree": tree}
                 files.append(("layer", obj, rnd.randrange(1, 50)))
                 seq += 1
             for j in range(rnd.randrange(0, 3)):
@@ -179,6 +204,13 @@ class TheTwoRoutesAgree(unittest.TestCase):
             for kind, obj, t in files:
                 path, data, rid = fmt.encode(kind, obj)
                 enc.append((kind, rid, path, data, t))
+            layer_ids = [rid for kind, rid, *_ in enc if kind == "layer"]
+            for j in range(rnd.randrange(0, 2)):                       # a layer delete, older or newer than its layer (the deleted-layer branch: K13's line)
+                if layer_ids:
+                    obj = {"v": 1, "kind": "delete", "nonce": f"{trial:04x}{j + 8:012x}", "seq": seq + 100 + j, "wait": rnd.randrange(1, 30), "machine": "m", "path": None,
+                           "layer": rnd.choice(layer_ids)}
+                    lp, ld, lrid = fmt.encode("delete", obj)
+                    enc.append(("delete", lrid, lp, ld, rnd.randrange(1, 80)))
             for k, (kind, rid, *_rest) in enumerate(list(enc)):
                 if kind == "delete" and rnd.random() < 0.4:
                     obj = {"v": 1, "kind": "undo", "nonce": f"{trial:04x}{k:012x}", "seq": 500 + k, "cancels": rid, "paths": rnd.choice(["all", ["d"], ["d/x"]]), "expires": 90,
@@ -191,11 +223,8 @@ class TheTwoRoutesAgree(unittest.TestCase):
                 enc.append(("pending", "", pp, pd, rnd.randrange(1, 60)))
             st = ov.load([(path, t, data) for _, _, path, data, t in enc])
             for now in (10, 40, 90, 200):
-                fast, slow = st.keep_set(now, drift=rnd.choice([0, 5])), None
-                drift = 0 if fast == st.keep_set(now, drift=0) else 5
-                fast = st.keep_set(now, drift=drift)
-                slow = st.keep_set_slow(now, drift=drift)
-                self.assertEqual(fast, slow, f"trial {trial} now {now}")
+                for drift in (0, 5):
+                    self.assertEqual(st.keep_set(now, drift=drift), st.keep_set_slow(now, drift=drift), f"trial {trial} now {now} drift {drift}")
 
 
 if __name__ == "__main__":

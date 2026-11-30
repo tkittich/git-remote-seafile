@@ -243,6 +243,44 @@ class CanonCommutesWithTheSteps(unittest.TestCase):
                 self.check(flags, scn, 3, 150000)
 
 
+class CanonIsAFunctionOfContent(unittest.TestCase):
+    """Round 18, GLM G1: two housekeepers were ordered by ``repr`` of a frozenset, which depends on how the set was built, so two equal states got two canonical forms and
+    the commutation check failed at state 275,567.  The guard that does not need to know the sites: rebuild every frozenset of a reachable state in another order, and swap
+    the housekeepers; ``canon`` must not change.  **A weak guard in the fast run** (the defect first shows at unreduced state 275,567; ``PENDING_MODEL_DEEP`` runs the
+    commutation check to 400,000): honest about that rather than claiming a red it does not have."""
+
+    @staticmethod
+    def rebuilt(x):
+        if isinstance(x, frozenset):
+            return frozenset(sorted((CanonIsAFunctionOfContent.rebuilt(y) for y in x), key=repr, reverse=True))
+        if isinstance(x, tuple):
+            return tuple(CanonIsAFunctionOfContent.rebuilt(y) for y in x)
+        return x
+
+    def test_canon_does_not_depend_on_how_a_set_was_built_or_which_housekeeper_is_first(self):
+        from collections import deque
+        v = frozenset(pm.F11A | {"two-hk", "stop-unreadable"})
+        start = pm.init("old")
+        seen, q, n, checked = {start}, deque([start]), 0, 0
+        while q and n < 20000:
+            s = q.popleft()
+            n += 1
+            c = pm.canon(s, v)
+            t = list(s)
+            t[8], t[9] = s[9], s[8]
+            self.assertEqual(pm.canon(tuple(t), v), c, "swapping the housekeepers changes canon")
+            self.assertEqual(pm.canon(self.rebuilt(s), v), c, "rebuilding a set in another order changes canon")
+            checked += 1
+            for _, x in pm.steps(s, "old", v):
+                if x not in seen:
+                    seen.add(x)
+                    q.append(x)
+        self.assertGreater(checked, 5000)
+
+    def test_two_housekeepers_over_the_first_states_are_simulated_by_canon(self):
+        self.assertGreater(CanonCommutesWithTheSteps().check(pm.F11A | {"two-hk"}, "old", 3, 400000 if DEEP else 20000), 5000)
+
+
 class TheTrailCorpus(unittest.TestCase):
     """``tools/pending_trails.json``: one losing trail per rule **of the final** (the final with that rule removed), for the code's replay (``SeafileStub.pause``).
     The model must still accept every row, and every rule of ``pm.RULES`` has one."""

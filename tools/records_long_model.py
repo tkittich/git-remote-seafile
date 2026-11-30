@@ -52,7 +52,10 @@ def anc(rpath, p):          # a record naming rpath hides path p (a file name x 
     return rpath == "d" or rpath == p
 
 
-def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDOW="record", RELIST=False):
+def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDOW="record", RELIST=False, SPLIT=False, LAZY=False):
+    """``RELIST``: False, True or "freed" (the undo skips a file whose hidden object is freed at the re-list: D29 as shipped), "strict" (also a file whose hidden layer was not in
+    the undo's step-1 listing, decided by **identity**: round 18, GLM G2).  ``SPLIT``: the re-list and the record are two steps in one instant (no tick between), as the
+    requests are.  ``LAZY``: housekeeping is a move of its own, not eager after every step."""
     cmds = cmds or tuple(MACHINE)
     # state: now, recs (tuple of (rid, path, seq, t, cancelled)), l2 (seq or None), freed (frozenset), busy (tuple of (cmd, snap) per running
     #        command), done (frozenset of cmds), promises (tuple of (cmd, date, frozenset of objects removed, t_done)), events (tuple of
@@ -123,6 +126,8 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
         busyd = dict(busy)
         if who == "tick":
             return (now + 1, recs, l2, freed, busy, done, prom, ev, flags, kept)
+        if who == "hk":
+            return hk(st)
         if who == "put1:x":                 # claim: the pending file lists the seq, so every later record is newer than the layer
             seq = max([r[2] for r in recs] + [0, l2[0] if l2 is not None else 0]) + 1
             return (now, recs, (seq, None), freed, busy, done | {who}, prom, ev, flags, kept)
@@ -159,10 +164,10 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                     refuse = "gone"
                 if refuse:
                     f = set(flags)
-                    if promised is not None and now < promised and last:
+                    if promised is not None and now < promised and last and nm:      # round 18: a second undo of a path the first brought back has nothing to undo: not BROKEN
                         f.add("BROKEN")
                     return (now, recs, l2, freed, busy, done | {who}, prom, ev, frozenset(f), kept)
-                snap = ("u", tuple(r[0] for r in nm), objs - freed, gone_files if OBJS == "entry" else frozenset())
+                snap = ("u", tuple(r[0] for r in nm), objs - freed, gone_files if OBJS == "entry" else frozenset(), frozenset(e[1] for e in layers(recs, l2)))
                 kept = kept | objs
             return (now, recs, l2, freed, tuple(sorted(busy + ((who, snap),))), done, prom, ev, flags, kept)
         snap = busyd[who]
@@ -180,9 +185,16 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                 date = undo_date(path, nrecs)
             mx = max([0, l2[0] if l2 is not None and l2[1] is not None else 0])
             return (now, nrecs, l2, freed, rest, done | {who}, prom + ((who, date, removed, False, mx),), ev, flags, kept)
-        _, rids, objs, skip = snap            # step 2 of an undo: one undo record per named record (for the files whose bytes it proved)
-        if RELIST:                            # D29 (round 17, Gemini): the undo lists ``layers/`` again right before its record and rechecks every object its records hide,
-            skip = skip | frozenset(e[2] for r in recs if r[0] in rids for e in layers(recs, l2) if r in hidden(e, recs) and e[3] in freed)    # including layers landed since
+        _, rids, objs, skip, seen_layers = snap   # step 2 of an undo: one undo record per named record (for the files whose bytes it proved)
+
+        def relist(skip_):                    # D29 (round 17, Gemini): the undo lists ``layers/`` again and rechecks every object its records hide, including layers landed since
+            return skip_ | frozenset(e[2] for r in recs if r[0] in rids for e in layers(recs, l2)
+                                     if r in hidden(e, recs) and (e[3] in freed or (RELIST == "strict" and e[1] not in seen_layers)))
+
+        if snap[0] == "u" and RELIST and SPLIT:   # the re-list is a step of its own, the record the next one, in one instant (no tick between them)
+            return (now, recs, l2, freed, tuple(sorted(rest + ((who, ("u2", rids, objs, relist(skip), seen_layers)),))), done, prom, ev, flags, kept)
+        if snap[0] == "u" and RELIST:
+            skip = relist(skip)
         nrecs = tuple((r[0], r[1], r[2], r[3], r[4] | (frozenset(PATH[r[1]]) - skip)) if r[0] in rids else r for r in recs)
         f = set(flags)
         pf = PATH[path]
@@ -203,7 +215,7 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                 f.add("REVIVE")
         nkept = frozenset()                   # its pending file is deleted (another undo in flight keeps its own: rebuilt below)
         for c, sn in rest:
-            if sn[0] == "u":
+            if sn[0] in ("u", "u2"):
                 nkept |= sn[2]
         return (now, nrecs, l2, freed, rest, done | {who}, prom, ev, frozenset(f), nkept)
 
@@ -220,8 +232,10 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                 found[k] = trail[::-1]
         now, recs, l2, freed, busy, done, prom, ev, flags, kept = st
         moves = []
-        if now < T:
+        if now < T and not any(sn[0] == "u2" for _, sn in busy):
             moves.append("tick")
+        if LAZY:
+            moves.append("hk")
         running = {MACHINE[c] for c, _ in busy}
         for c in cmds:
             if c in done or (c == "put2:x" and (l2 is None or l2[1] is not None)) or (c == "put1:x" and l2 is not None):
@@ -232,7 +246,7 @@ def run(NOTHING="any", NAMES="exact", DATE="anc", cmds=None, OBJS="delta", WINDO
                 moves.append(c)
         for mv in moves:
             n = step(st, mv)
-            if mv != "tick":
+            if mv not in ("tick", "hk") and not LAZY:
                 n = hk(n)
             if n not in seen:
                 seen[n] = (st, mv)
@@ -251,6 +265,7 @@ LONG = {                                     # the shipped sets with a two-step 
     "long put: put1 x, A deletes d/x, A undoes d/x, put2 x": ("put1:x", "dA:x", "uA:x", "put2:x"),
     "long put under a folder delete: put1 x, B deletes d, put2 x, A undoes d": ("put1:x", "dB:d", "put2:x", "uA:d"),
     "nested with a two-step put": ("dA:d", "dA:x", "uB:d", "put1:x", "put2:x"),
+    "two undos of one path": ("dA:d", "uA:d", "uB:d", "put1:x", "put2:x"),
 }
 
 
@@ -269,6 +284,13 @@ def main(argv):
             for window in ("record", "entry"):
                 if k in res[window][1]:
                     print(f"   {k} under WINDOW={window}: {' | '.join(res[window][1][k])}")
+    print("== the undo's re-list as two requests (round 18, GLM G2): housekeeping lazy, re-list and record two steps in one instant, WINDOW=entry")
+    for label0, cmds in LONG.items():
+        row = {}
+        for relist in (False, "freed", "strict"):
+            n, f = run("never", "exact", "anc", cmds, "entry", "entry", RELIST=relist, SPLIT=True, LAZY=True)
+            row[relist] = sorted(k for k in f if k in ("LOSS", "EARLY", "NOWINDOW")) or ["SAFE"]
+        print(f"   {label0}: RELIST off {row[False]} | freed {row['freed']} | strict {row['strict']}")
     return 0
 
 
