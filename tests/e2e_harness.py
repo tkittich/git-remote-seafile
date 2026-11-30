@@ -171,13 +171,11 @@ class _Handler(BaseHTTPRequestHandler):
             actor = self.headers.get("X-GRS-Actor")
             for snap, pred in stub.lag:
                 if pred(p, actor):
-                    with stub.lag_lock:
-                        saved = (stub.files, stub.mtimes, stub.birth)
-                        stub.files, stub.mtimes, stub.birth = snap["files"], snap["mtimes"], snap["birth"]
-                        try:
-                            return self._do_get(drained=True)
-                        finally:
-                            stub.files, stub.mtimes, stub.birth = saved
+                    stub._tl.view = snap                              # this request's thread alone reads the snapshot
+                    try:
+                        return self._do_get(drained=True)
+                    finally:
+                        stub._tl.view = None
         return self._do_get()
 
     def _do_get(self, drained: bool = False):
@@ -536,7 +534,7 @@ class _Handler(BaseHTTPRequestHandler):
                 body = '[{"id":"uploaded","name":"%s","size":%d}]' % (filename, total)
                 return self._send(200, body.encode())
             asked = target                           # the name the client asked for: a fault armed on it still matches when the server stores a numbered copy
-            if (self.stub.faults.get("replace_copies") and fields.get("replace") == "0"
+            if (fields.get("replace") == "0"
                     and target in self.stub.files.get(rid, {})):
                 # ``replace=0`` onto a taken name: the server keeps the old file and stores this one as ``<stem> (1).<ext>``
                 # (the number goes before the last dot; measured on CE 13.0.29), answering with that name.
@@ -647,10 +645,29 @@ class Pause:
         self._go.set()
 
 
+def _viewed(name: str):
+    """A table of the library that a lagging replica's request sees *its own* copy of: the request's thread reads the snapshot, every other thread the live table (round 19,
+    Opus O5 and Gemini: swapping the shared attribute lost another thread's write after a 200 answer)."""
+    def get(self):
+        view = getattr(self._tl, "view", None)
+        return view[name] if view is not None and name in view else self.__dict__["_real_" + name]
+
+    def put(self, value):
+        self.__dict__["_real_" + name] = value
+
+    return property(get, put)
+
+
 class SeafileStub:
     """In-memory Seafile Web API v2.1 stand-in."""
 
+    files = _viewed("files")
+    mtimes = _viewed("mtimes")
+    birth = _viewed("birth")
+    dirs = _viewed("dirs")
+
     def __init__(self):
+        self._tl = threading.local()
         self.files: dict[str, dict[str, bytes]] = {}
         self.faults: dict[str, int] = {}
         #: Listings a caching proxy would hold (``listing_cache`` fault); cleared by ``reset``.
@@ -699,7 +716,7 @@ class SeafileStub:
     def snapshot(self) -> "dict[str, Any]":
         """A consistent copy of the library as it is now (files, times, births): what a lagging replica holds."""
         import copy
-        return {"files": copy.deepcopy(self.files), "mtimes": copy.deepcopy(self.mtimes), "birth": copy.deepcopy(self.birth)}
+        return {"files": copy.deepcopy(self.files), "mtimes": copy.deepcopy(self.mtimes), "birth": copy.deepcopy(self.birth), "dirs": copy.deepcopy(self.dirs)}
 
     def lagging_replica(self, snapshot: "dict[str, Any]", predicate: "Any" = lambda path, actor: True) -> None:
         """From now on every directory listing whose ``predicate(path, actor)`` is true is answered from ``snapshot`` (a replica that has not seen the later writes).
@@ -784,8 +801,8 @@ class SeafileStub:
         """A directory id that changes only when something under it changes (PROTOCOL.md F7), from the files' content ids."""
         prefix = _norm(path).rstrip("/") + "/"
         if self.clock is not None:
-            rows = sorted((k, self.file_id(v), self.birth.get((repo_id, k)), self.mtimes.get((repo_id, k))) for k, v in list(self.files.get(repo_id, {}).items())
-                          if k.startswith(prefix))
+            rows = sorted((k, self.file_id(v), self.birth.setdefault((repo_id, k), self.clock), self.mtimes.get((repo_id, k))) for k, v in list(self.files.get(repo_id, {}).items())
+                          if k.startswith(prefix))            # a file seeded straight into ``files`` is stamped the first time anything looks, so listing it does not change its folder's id (round 19, Opus O6)
         else:
             rows = sorted((k, self.file_id(v)) for k, v in list(self.files.get(repo_id, {}).items()) if k.startswith(prefix))
         return hashlib.sha1(repr(rows).encode("utf-8")).hexdigest()
@@ -826,7 +843,7 @@ class SeafileStub:
         for key, data in sorted(self.files.get(repo_id, {}).items()):
             if key.startswith(prefix):
                 parent, _, leaf = key.rpartition("/")
-                out.append({"type": "file", "name": leaf, "parent_dir": parent + "/", "mtime": self.mtimes.get((repo_id, key)) or self.birth.get((repo_id, key), now_ts), "size": len(data),
+                out.append({"type": "file", "name": leaf, "parent_dir": parent + "/", "mtime": self._mtime(repo_id, key, now_ts, stamp=False), "size": len(data),
                             "id": self.file_id(data)})
         return out
 
@@ -853,7 +870,7 @@ class SeafileStub:
                     out.append(entry)
             else:
                 file_bytes = self.files.get(repo_id, {}).get(key, b"")
-                entry = {"type": "file", "name": rest, "mtime": self.mtimes.get((repo_id, key)) or self.birth.setdefault((repo_id, key), now_ts), "size": len(file_bytes)}
+                entry = {"type": "file", "name": rest, "mtime": self._mtime(repo_id, key, now_ts, stamp=True), "size": len(file_bytes)}
                 if self.faults.get("listing_ids"):
                     entry["id"] = self.file_id(file_bytes)
                 out.append(entry)
@@ -862,8 +879,18 @@ class SeafileStub:
                 name = d[len(prefix):].split("/")[0]
                 if name and name not in seen:
                     seen.add(name)
-                    out.append({"type": "dir", "name": name, "mtime": now_ts})
+                    entry = {"type": "dir", "name": name, "mtime": now_ts}
+                    if self.faults.get("listing_ids"):
+                        entry["id"] = self.dir_id(repo_id, prefix + name)      # an explicit empty folder has an id too: without it ``listing_ids`` gave a false NotFresh (round 19)
+                    out.append(entry)
         return out
+
+    def _mtime(self, repo_id: str, key: str, now_ts: int, *, stamp: bool) -> int:
+        """A file's listed time: the one a test set (a stored 0 is a time, not 'none'), else the first time it was listed."""
+        stored = self.mtimes.get((repo_id, key))
+        if stored is not None:
+            return stored
+        return self.birth.setdefault((repo_id, key), now_ts) if stamp else self.birth.get((repo_id, key), now_ts)
 
     def packs(self, repo_path: str, repo_id: str = REPO_ID) -> list[str]:
         d = _norm(repo_path + "/objects/pack")

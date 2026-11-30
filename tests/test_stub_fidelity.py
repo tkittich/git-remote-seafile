@@ -181,6 +181,59 @@ class StampsAndCopiesTests(Base):
         self.assertEqual(sorted(names), ["x (1).undo", "x (2).undo", "x.undo"])
         self.assertEqual([names[n]["mtime"] for n in ("x.undo", "x (1).undo", "x (2).undo")], [1000, 1010, 1020])          # the second copy is not restamped (F19, F28)
 
+    def test_replace_0_onto_a_taken_name_keeps_both_with_no_fault_armed(self):
+        """Round 19 (Opus): the numbering was behind the ``replace_copies`` fault, so the default stub overwrote, the opposite of F19."""
+        self.stub.clock = 1000
+        self.upload("y.undo", b"one")
+        self.upload("y.undo", b"two")
+        names = self.listing()
+        self.assertEqual(sorted(names), ["y (1).undo", "y.undo"])
+
+    def test_a_stored_time_of_zero_is_a_time(self):
+        self.stub.clock = 1000
+        self.upload("z.txt", b"z")
+        self.stub.mtimes[(self.rid, "/d/z.txt")] = 0
+        self.assertEqual(self.listing()["z.txt"]["mtime"], 0)
+
+    def test_listing_a_seeded_file_does_not_change_its_folders_id(self):
+        """Round 19 (Opus O6): with a clock set, the id covers the files' birth times, and a seeded file had none until it was first listed."""
+        self.stub.clock = 1000
+        self.stub.faults["listing_ids"] = 1
+        self.stub.files[self.rid]["/d/seed.txt"] = b"seed"
+        before = self.stub.dir_id(self.rid, "/d")
+        self.listing()
+        self.assertEqual(self.stub.dir_id(self.rid, "/d"), before)
+
+    def test_a_lagged_listing_does_not_hide_another_threads_write(self):
+        """Round 19 (Opus O5, Gemini): the replica's view was a swap of the shared tables, so a write made while a lagged listing was served vanished after it."""
+        import threading
+        self.stub.clock = 1000
+        self.upload("a.txt", b"a")
+        snap = self.stub.snapshot()
+        self.stub.lagging_replica(snap, lambda p, a: p == "/d")
+        seen = {}
+        gate, resumed = threading.Event(), threading.Event()
+        real = self.stub.list_dir
+
+        def slow(repo_id, path):
+            out = real(repo_id, path)
+            if path == "/d" and not gate.is_set():
+                gate.set()
+                resumed.wait(5)                                   # hold the lagged listing open while another thread writes
+            return out
+
+        self.stub.list_dir = slow                                 # type: ignore[method-assign]
+        t = threading.Thread(target=lambda: seen.update(names=sorted(self.listing())))
+        t.start()
+        gate.wait(5)
+        self.client.upload_file(self.rid, "/d", "b.txt", b"b", replace=False)
+        resumed.set()
+        t.join(10)
+        self.stub.list_dir = real                                 # type: ignore[method-assign]
+        self.stub.lag.clear()
+        self.assertEqual(seen["names"], ["a.txt"])
+        self.assertEqual(sorted(self.listing()), ["a.txt", "b.txt"], "the write made during the lagged listing is gone")
+
     def test_a_fault_armed_on_a_name_still_matches_when_the_server_stored_a_numbered_copy(self):
         self.stub.clock = 1000
         self.stub.faults["replace_copies"] = 1
