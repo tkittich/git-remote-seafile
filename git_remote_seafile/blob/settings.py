@@ -13,7 +13,15 @@ from typing import Any
 DAY = 86400
 DRIFT = 3600                          # the allowance for a server clock that steps (``overlay.DRIFT`` is this)
 LEASE = 24 * 3600                     # a pending file's ``ttl``: fixed, never renewed (round 22: the renewals are cut; a put longer than a day restarts and finds every object it uploaded)
-GRACE = 7 * DAY                       # the tombstone grace (draft section 9); the history guard needs ``wait + GRACE``
+# Round 26 (Opus, ONE): ``GRACE`` was one number with seven jobs, and the tombstone age was the only one that went (an ``auto`` run deletes what it adopts at once; the server's trash is the
+# week).  Each remaining job has its own name; all are still a week, and none is a tombstone age.
+TRASH_FLOOR = 7 * DAY                 # the history guard needs ``wait + TRASH_FLOOR``: the library's history is the week D12 promises (the deleted tombstone sits in its trash)
+RESTORE_QUIET = 7 * DAY               # nothing is freed for this long after the library was restored to an older state (``last_revert``)
+SWEEP_EVERY = 7 * DAY                 # the orphan sweep lists every folder this often
+PENDING_MARGIN = 7 * DAY              # an expired pending file is removed only this long after expiry + drift
+PRUNE_AFTER = 7 * DAY                 # a report-only (or empty) run's two files are removed this long after its done file
+MAX_TTL = 7 * DAY                     # no put's pending lease is longer (D43)
+GRACE = 7 * DAY                       # the old shared name: kept for tests and readers of older notes; no code uses it as a tombstone age
 MAX_WAIT = 3650 * DAY                 # the format's bound on a delete record's ``wait`` (``format_v1.MAX_WAIT``: a larger one is not a record)
 DEFAULT_WAIT = 7 * DAY                # ``wait`` when the store has none (draft section 3)
 HOUSEKEEPING_MODES = ("off", "report-only", "tombstone", "auto")       # "tombstone" (slice 2): rename due objects to a quarantine name, delete nothing; "auto" (slice 3a): also delete the tombstones of finished runs a grace old

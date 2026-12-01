@@ -45,7 +45,7 @@ from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
 from .metacache import MetaCache
-from .settings import GRACE, LEASE
+from .settings import LEASE, MAX_TTL
 from .store import Store, StoreError
 
 DEFAULT_TTL = LEASE                                             # a pending file's ``ttl`` (``settings.LEASE``: not a setting any more, D111)
@@ -605,8 +605,8 @@ class OverlayWriter:
                 result.notes = [f"{v} file(s) under {k}/ are not valid records: nothing is freed until they are removed (`sfblob status --repair`)"
                                 for k, v in sorted(st.invalid.items()) if v]
                 ttl = self.ttl if self.ttl is not None else DEFAULT_TTL          # the lease is fixed (D111): a ``pending-expiry`` setting an older version wrote is ignored
-                if ttl > GRACE:
-                    ttl = GRACE                                  # a test's or caller's ttl is never above the grace (D43)
+                if ttl > MAX_TTL:
+                    ttl = MAX_TTL                                 # a test's or caller's ttl is never above the grace (D43)
                 try:
                     seq, parents = st.next_seq(), st.tips()
                 except ValueError as exc:

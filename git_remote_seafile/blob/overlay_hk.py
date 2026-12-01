@@ -28,7 +28,7 @@ from . import overlay as ov
 from . import overlay_gc
 from . import runs as runs_mod
 from . import settings
-from .settings import DEFAULT_WAIT, GRACE
+from .settings import DEFAULT_WAIT, GRACE, PRUNE_AFTER, RESTORE_QUIET, TRASH_FLOOR  # noqa: F401  (GRACE: the old shared name, still read by tests)
 from .overlay_put import ROOT_TRIES, OverlayWriter
 from ..client import SeafileAPIError
 from .store import Store, StoreError
@@ -130,7 +130,7 @@ def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
         return False, "the library's history length is unknown: bytes are not freed until it is known (`doctor --set-history` says how)"
     if days == -1:
         return True, ""
-    need = -(-(wait_seconds + GRACE) // DAY)
+    need = -(-(wait_seconds + TRASH_FLOOR) // DAY)
     if days < need:
         return False, f"the library keeps {days} day(s) of history and a delete's wait plus the grace is {need}: bytes are not freed (`doctor --set-history`)"
     return True, ""
@@ -174,14 +174,14 @@ class Housekeeper:
             report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
         newest = max((x.mtime for x in (*st.layers, *st.pending, *st.deletes, *st.undos, *st.settings)), default=0)
         try:
-            reverted = last_revert(self.client, self.repo, since=newest - GRACE)
+            reverted = last_revert(self.client, self.repo, since=newest - RESTORE_QUIET)
         except HistoryUnanswered as exc:
             report.blocked = True                                   # fail closed: no answer is not "no restore"
             note = f"{exc}: nothing is freed until it does"
             if note not in report.notes:
                 report.notes.append(note)
             return
-        if reverted is not None and newest - reverted < GRACE:
+        if reverted is not None and newest - reverted < RESTORE_QUIET:
             report.blocked = True                                   # a library restore is recent: records and objects may have gone back in time; nothing is freed until a grace has passed
             note = f"the library was restored to an older state on {reverted}: nothing is freed until a grace (7 days) has passed, so what changed can be seen"
             if note not in report.notes:
@@ -298,7 +298,7 @@ class Housekeeper:
         5,000 entries stops listing whole).  Only a run whose run file says it made no tombstone (``mode`` present and ``due`` empty: a 0.11 run file has no ``mode``) is touched, so
         a tombstone never loses its run file; slice 2 removes the files of every run a grace past its done file **after** deleting that run's tombstones."""
         try:
-            for name in sorted(runs_mod.deletable(self.store, run, GRACE)):
+            for name in sorted(runs_mod.deletable(self.store, run, PRUNE_AFTER)):
                 body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.json"))
                 try:
                     info = json.loads(body.decode("utf-8")) if body else None

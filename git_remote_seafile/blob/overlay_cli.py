@@ -1125,10 +1125,10 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     except Exception:  # noqa: BLE001 - informational
         quota = None
     try:
-        reverted = hk_mod.last_revert(store.client, store.repo_id, since=overlay_ops.server_floor(st) - settings_mod.GRACE)
+        reverted = hk_mod.last_revert(store.client, store.repo_id, since=overlay_ops.server_floor(st) - settings_mod.RESTORE_QUIET)
     except hk_mod.HistoryUnanswered:
         reverted = None                                                 # status is information; the housekeeper's run is the one that fails closed
-    if reverted is not None and reverted < overlay_ops.server_floor(st) - settings_mod.GRACE:
+    if reverted is not None and reverted < overlay_ops.server_floor(st) - settings_mod.RESTORE_QUIET:
         reverted = None                                                 # old news: only a restore inside the grace is said
     return {"store": name, "address": entry["address"], "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
             "quota": quota, "reverted": reverted, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,

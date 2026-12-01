@@ -40,7 +40,7 @@ from . import overlay as ov
 from . import recover
 from . import runs as runs_mod
 from .overlay_put import ROOT_TRIES
-from .settings import GRACE
+from .settings import PENDING_MARGIN, SWEEP_EVERY
 from .store import StoreError
 
 if TYPE_CHECKING:
@@ -336,7 +336,7 @@ def _sweep_due(hk: "Housekeeper", report: "Report", now: int) -> bool:
         if m is None or m.group("kind") != "done" or m.group("run") == report.run:
             continue
         mtime = e.get("mtime")
-        if not isinstance(mtime, int) or now - mtime >= GRACE:
+        if not isinstance(mtime, int) or now - mtime >= SWEEP_EVERY:
             continue
         info = _body(hk, e)
         if info is not None and info.get("swept") is True:
@@ -353,7 +353,7 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
     for pf in sorted(st.pending, key=lambda r: r.mtime):
         if len(out.pending_deleted) >= BATCH_OBJECTS:
             return
-        if pf.obj.get("for") != "put" or now <= pf.mtime + int(pf.obj["ttl"]) + ov.DRIFT + GRACE:
+        if pf.obj.get("for") != "put" or now <= pf.mtime + int(pf.obj["ttl"]) + ov.DRIFT + PENDING_MARGIN:
             continue
         if due.intersection(pf.obj["objects"]):
             continue                                                    # some of its objects are still waiting for a run to quarantine them
