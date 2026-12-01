@@ -232,7 +232,7 @@ class TheClaim(_WithAWriter):
         self.stub.files[self.rid][name] = b"junk"
         r = self.writer.put([self.second()])
         self.assertTrue(r.stored, r.why)
-        self.assertTrue(any("layers/" in n and "clear-invalid" in n for n in r.notes), r.notes)
+        self.assertTrue(any("layers/" in n and "status --repair" in n for n in r.notes), r.notes)
         self.assertGreater(r.seq, 1)                                       # the claim counted the bad name too
         self.assertEqual(self.writer.read_store().verdict(None)[0], "refuse")
 

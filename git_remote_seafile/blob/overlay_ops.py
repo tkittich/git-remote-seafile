@@ -5,7 +5,7 @@ this module writes the records and says what happened, so the rules are tested w
   freed here: housekeeping frees, after ``free-after``, what nothing else names.
 * **An undo is one more write-once record per delete record it cancels, and no pending file** (round 21, D102): it counts only if it is **listed at or before the record's deadline**,
   ``D(R) = R.listed + R.wait - drift`` (the record's ``free-after`` a drift earlier).  The undo is written, then listed, and it says "back" only after a fresh read shows the path in the view; one that
-  was listed late counts for nobody and is deleted by exact name.  What an undo is told is judged by listed times; the local clock only decides whether to try."""
+  was listed late counts for nobody and is deleted by exact name.  What an undo is told is judged by listed times; the newest listed time of what it read (never a client clock) only decides whether to try."""
 
 from __future__ import annotations
 
@@ -88,13 +88,38 @@ def live_records(st: ov.Store) -> "list[Rec]":
     return sorted(out, key=lambda r: r.key)
 
 
+def server_floor(st: ov.Store) -> int:
+    """The newest listed time of any record this read saw: a lower bound of the server's time that comes from the server (no client clock).  A record whose deadline is below it is past."""
+    return max((x.mtime for x in (*st.layers, *st.pending, *st.deletes, *st.undos, *st.settings)), default=0)
+
+
+def restorable(st: ov.Store) -> "list[Rec]":
+    """The live delete records whose undo window is not over (by the server's own listed times): what ``ls --deleted`` and a bare ``undo`` show."""
+    floor = server_floor(st)
+    return [d for d in live_records(st) if d.mtime + d.obj["wait"] - ov.DRIFT >= floor]
+
+
+def freed_by(st: ov.Store, paths: "list[str]", layers: "list[str]", wait: int) -> int:
+    """The bytes **only** these targets hold: the objects whose free date is infinite now and finite once a delete record for the targets exists (one function, ``Store.fates``, answers: the
+    history, a pending file and a second name for the same bytes all count)."""
+    from dataclasses import replace
+    before = st.fates()
+    sizes = {h: size for layer in st.valid_layers() for h, size, _m, _x in ov.entries_of(layer).values()}
+    seq = st.next_seq()
+    floor = server_floor(st)
+    extra = [Rec("delete", "f" * 64, {"v": 1, "kind": "delete", "nonce": "0" * 16, "seq": seq + i, "wait": wait, "machine": "x", "path": None if is_layer else t, "layer": t if is_layer else None}, floor, "")
+             for i, (t, is_layer) in enumerate([*((p, False) for p in paths), *((i, True) for i in layers)])]
+    after = replace(st, deletes=[*st.deletes, *extra]).fates()
+    return sum(sizes.get(h, 0) for h, t in after.items() if before.get(h, float("inf")) == float("inf") and t != float("inf"))
+
+
 def resolve_layer(st: ov.Store, given: str) -> str:
     """A layer id from a prefix (6 hex digits or more)."""
     if not ID_PREFIX.match(given):
-        raise OpsRefusal("bad-id", f"{given!r} is not a layer id (6 or more hex digits)", "sfblob ls --history PATH   shows the ids")
+        raise OpsRefusal("bad-id", f"{given!r} is not a layer id (6 or more hex digits)", "use the id that put printed after the word layer")
     hits = sorted({x.id for x in st.valid_layers() if x.id.startswith(given)})
     if not hits:
-        raise OpsRefusal("no-layer", f"no layer starts with {given}", "sfblob ls --history PATH")
+        raise OpsRefusal("no-layer", f"no layer starts with {given}", "use the id that put printed after the word layer")
     if len(hits) > 1:
         raise OpsRefusal("ambiguous-id", f"{given} starts {len(hits)} layers: " + ", ".join(h[:12] for h in hits[:5]), "type more of the id")
     return hits[0]
@@ -153,19 +178,24 @@ def below(st: ov.Store, name: str) -> "list[str]":
 def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *, machine: str, now: "float | None" = None) -> "list[Undone]":
     """One undo record per target still in time; each listed, and the ones that landed late removed.  Then a fresh read decides what is back."""
     _gate(writer)
-    clock = writer.now() if now is None else now
     results: "list[Undone]" = []
-    written: "list[tuple[Undone, Written, Rec]]" = []
+    written: "list[tuple[Undone, Written, Rec, list[str]]]" = []
     st = writer.read_store()
+    floor = server_floor(st)
     seq = st.next_seq()
     for rec, paths in targets:
         deadline = rec.mtime + rec.obj["wait"] - ov.DRIFT
         label = rec.obj["path"] if rec.obj["path"] is not None else f"layer {rec.obj['layer'][:12]}"
-        res = Undone(rec.id, label)
+        wanted = [rec.obj["path"]] if paths == "all" and rec.obj["path"] is not None else (list(paths) if isinstance(paths, list) else [])
+        res = Undone(rec.id, wanted[0] if len(wanted) == 1 else label)
         results.append(res)
-        if clock > deadline:
+        too_late = f"{res.target} was deleted too long ago to undo (the undo window ended {_iso(deadline)}): put the files again"
+        if floor > deadline:                                  # the server's own newest listed time is already past the deadline (no client clock is compared)
             res.late = True
-            res.note = f"{label} was deleted too long ago to undo (the undo window ended {_iso(deadline)}): put the files again"
+            res.note = too_late
+            continue
+        if wanted and not _stored_under(st, rec, wanted):
+            res.note = f"nothing is stored at {res.target} under that delete: there is nothing to bring back"
             continue
         obj = {"v": 1, "kind": "undo", "nonce": writer.token(), "seq": seq, "cancels": rec.id, "paths": paths, "expires": deadline, "machine": machine}
         seq += 1
@@ -173,21 +203,31 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
         if w.listed > deadline:                               # listed late: it counts for nobody (every reader ignores it); remove it by exact name
             writer.delete_copies(w)
             res.late = True
-            res.note = f"the undo of {label} was listed after its deadline and counts for nobody: put the files again"
+            res.note = too_late
             continue
-        written.append((res, w, rec))
+        written.append((res, w, rec, wanted))
     if written:
         fresh = writer.read_store()
         view = fresh.view_entries()
-        for res, _w, rec in written:
-            p = rec.obj["path"]
-            if p is None:
+        for res, _w, rec, wanted in written:
+            if rec.obj["path"] is None:
                 res.back = [res.target]
             else:
-                res.back = sorted(x for x in view if x == p or x.startswith(p + "/"))
+                res.back = sorted({x for want in wanted for x in view if x == want or x.startswith(want + "/")})
             if not res.back:
                 res.note = f"the undo of {res.target} is written, but nothing of it shows in the view yet"
     return results
+
+
+def _stored_under(st: ov.Store, rec: Rec, wanted: "list[str]") -> bool:
+    """Does a layer older than the record hold a file at or under one of the paths asked for (the thing an undo brings back)?"""
+    for layer in st.valid_layers():
+        if layer.key >= rec.key:
+            continue
+        for p in ov.files_of(layer):
+            if any(p == w or p.startswith(w + "/") for w in wanted):
+                return True
+    return False
 
 
 def _iso(ts: float) -> str:

@@ -552,13 +552,14 @@ class OverlayWriter:
             presence[digest] = size
 
     # ---- one put ---------------------------------------------------------------------------------------------------------------------------------
-    def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3) -> PutResult:
+    def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3, skipped: "tuple[str, ...]" = ()) -> PutResult:
         """Plan, claim, protect, store the objects, write the layer, list it in time, release the pending file (the module docstring has the steps)."""
         self.store.check_root(create=True)
         self.store.require_writable()
         risk = self.client.hidden_history_risk(self.repo, "objects") if hasattr(self.client, "hidden_history_risk") else None
         if risk:
             raise StoreError(risk)
+        self._skipped = sorted({unicodedata.normalize("NFC", x) for x in skipped})          # the layer remembers what a folder put skipped (draft 12 section 3)
         specs = [replace(f, path=unicodedata.normalize("NFC", f.path)) for f in files]
         comp = sorted(unicodedata.normalize("NFC", c) for c in complete)
         hashed = []
@@ -569,7 +570,7 @@ class OverlayWriter:
         tree = tree_of(hashed, comp)
         try:                                                    # the cap is found before anything is written
             fmt.encode("layer", {"v": 1, "kind": "layer", "seq": 0, "parents": [], "expires": 0, "machine": self.machine, "complete": comp,
-                                 "links": {"skipped": [], "followed": []}, "tree": tree})
+                                 "links": {"skipped": self._skipped, "followed": []}, "tree": tree})
         except fmt.FormatError as exc:
             raise StoreError(f"{exc}; the largest folders are {_largest_folders(hashed)}") from None
         result = PutResult(objects=objects)
@@ -589,8 +590,8 @@ class OverlayWriter:
                     raise StoreError("this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade before writing")
                 # D37 (round 18, Opus): a file that does not decode counts for no reader and orders nothing anyone can read (a later version's record is ``too_new``, refused above), so
                 # the put goes on with a note; ``verdict`` stays the gate that stops freeing.  The note never advises removing a file whose *name* does not parse (it may be a later
-                # version's): ``config clear-invalid`` names only v1-named files whose content does not decode.
-                result.notes = [f"{v} file(s) under {k}/ are not valid records: nothing is freed until they are removed (`sfblob config clear-invalid`)"
+                # version's): ``status --repair`` names only v1-named files whose content does not decode.
+                result.notes = [f"{v} file(s) under {k}/ are not valid records: nothing is freed until they are removed (`sfblob status --repair`)"
                                 for k, v in sorted(st.invalid.items()) if v]
                 ttl = self.ttl if self.ttl is not None else DEFAULT_TTL          # the lease is fixed (D111): a ``pending-expiry`` setting an older version wrote is ignored
                 if ttl > GRACE:
@@ -768,7 +769,7 @@ class OverlayWriter:
 
     def layer_obj(self, seq: int, parents: "list[str]", expires: int, complete: "list[str]", tree: "dict[str, Any]") -> "dict[str, Any]":
         return {"v": 1, "kind": "layer", "seq": seq, "parents": sorted(parents), "expires": expires, "machine": self.machine,
-                "complete": sorted(complete), "links": {"skipped": [], "followed": []}, "tree": tree}
+                "complete": sorted(complete), "links": {"skipped": list(getattr(self, "_skipped", [])), "followed": []}, "tree": tree}
 
     def write_layer(self, seq: int, parents: "list[str]", expires: int, complete: "list[str]", tree: "dict[str, Any]") -> Written:
         return self.write_record("layer", self.layer_obj(seq, parents, expires, complete, tree))

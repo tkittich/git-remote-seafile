@@ -254,7 +254,7 @@ def name_of(path: str, *, flavor: Flavor, home: str, user: "str | None" = None, 
     else:
         rel_home = _under(p, pure(home), flavor)
         if rel_home is not None:
-            if rel_home and rel_home[0].startswith("+"):
+            if not user and rel_home and rel_home[0].startswith("+"):          # in a shared store a home is ``+u/<user>/...``: a ``+x`` folder in it is an ordinary name
                 raise NamesError(f"a folder directly under home cannot start with '+': {rel_home[0]}", f"rename it: {pure(home) / rel_home[0]}")
             parts = [*(["+u", user] if user else []), *rel_home]
         else:
@@ -277,9 +277,9 @@ def anchor_length(parts: "list[str]") -> int:
     return 1
 
 
-def own_place(name: str, *, flavor: Flavor, home: str, user: "str | None" = None, roots: "Mapping[str, str] | None" = None) -> "PurePath | None":
-    """Where this machine restores *name* by itself: a bare name into home, ``+u/<me>/...`` into home, ``+root/...`` into the folder this machine knows for the root.  ``None`` for anything else
-    (``+abs/...``, another person's ``+u/...``, a root this machine does not know): the person says where with ``-o DIR``.  A component this OS cannot write raises ``NamesError``."""
+def own_base(name: str, *, flavor: Flavor, home: str, user: "str | None" = None, roots: "Mapping[str, str] | None" = None) -> "tuple[PurePath, list[str]] | None":
+    """The folder this machine restores *name* under by itself and the parts of the name below it (the safe root and the rest): home for a bare name or your own ``+u/<me>/...``, the folder
+    this machine knows for a ``+root/...``.  ``None`` for anything else (``+abs/...``, another person's ``+u/...``, an unknown root): the person says where with ``-o DIR``."""
     parts = name.split("/")
     for c in parts:
         check_storable(c)
@@ -289,14 +289,49 @@ def own_place(name: str, *, flavor: Flavor, home: str, user: "str | None" = None
     if parts[0] == "+u":
         if len(parts) < 2 or user is None or parts[1] != user:
             return None
-        base, rest = pure(home), parts[2:]
-    elif parts[0].startswith("+"):
+        return pure(home), parts[2:]
+    if parts[0].startswith("+"):
         folder = (roots or {}).get(parts[0][1:])
-        if folder is None:
-            return None
-        base, rest = pure(folder), parts[1:]
-    else:
-        base, rest = pure(home), parts
+        return None if folder is None else (pure(folder), parts[1:])
+    return pure(home), parts
+
+
+def check_leaf(component: str, flavor: Flavor) -> None:
+    """``check_component`` as a ``NamesError``: for the one name a person types as ``-o FILE`` or a typed path."""
+    why = check_component(component, flavor)
+    if why:
+        raise NamesError(f"{component!r} cannot be written on this system: {why}", "restore it under another name: sfblob get NAME -o FILE")
+
+
+def make_dirs_under(root: str, directory: "str | os.PathLike[str]") -> None:
+    """Create *directory* below *root* **one level at a time**, refusing a link or a junction at any level (a symlinked folder would send the write elsewhere: round 24, N5), and never
+    creating anything above *root* but *root* itself."""
+    from .tree import is_link_or_junction
+    base = Path(root)
+    base.mkdir(parents=True, exist_ok=True)
+    try:
+        rel = Path(directory).relative_to(base)
+    except ValueError:
+        raise NamesError(f"{directory} is not under {root}") from None
+    here = base
+    for part in rel.parts:
+        here = here / part
+        if os.path.lexists(here):
+            if is_link_or_junction(here):
+                raise NamesError(f"{here} is a link: nothing is written through it", "restore it somewhere else: sfblob get NAME -o DIR")
+            if not here.is_dir():
+                raise NamesError(f"{here} is a file where a folder is needed", "restore it somewhere else: sfblob get NAME -o DIR")
+        else:
+            here.mkdir()
+
+
+def own_place(name: str, *, flavor: Flavor, home: str, user: "str | None" = None, roots: "Mapping[str, str] | None" = None) -> "PurePath | None":
+    """Where this machine restores *name* by itself: a bare name into home, ``+u/<me>/...`` into home, ``+root/...`` into the folder this machine knows for the root.  ``None`` for anything else
+    (``+abs/...``, another person's ``+u/...``, a root this machine does not know): the person says where with ``-o DIR``.  A component this OS cannot write raises ``NamesError``."""
+    found = own_base(name, flavor=flavor, home=home, user=user, roots=roots)
+    if found is None:
+        return None
+    base, rest = found
     return restore_path(rest, str(base), flavor)
 
 
@@ -328,7 +363,11 @@ def restore_path(rel: "list[str]", dest: str, flavor: Flavor) -> PurePath:
 def ensure_contained(dest: str, target: str) -> None:
     """The check at write time: the real path of *target* is under the real path of *dest* (a link in between would say otherwise)."""
     d, t = os.path.normcase(os.path.realpath(dest)), os.path.normcase(os.path.realpath(target))
-    if os.path.commonpath([d, t]) != d:
+    try:
+        inside = os.path.commonpath([d, t]) == d
+    except ValueError:                                      # another drive on Windows
+        inside = False
+    if not inside:
         raise NamesError(f"{target} resolves outside the destination {dest}")
 
 

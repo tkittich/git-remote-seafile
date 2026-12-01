@@ -187,7 +187,8 @@ class TheSettings(_Base):
     def test_the_refusals(self):
         from git_remote_seafile.blob import settings
         self.assertIn("not a setting any more", settings.refusal("pending-expiry", 6 * 3600))
-        self.assertEqual(settings.refusal("wait", 10 ** 9), "")
+        self.assertEqual(settings.refusal("wait", 10 ** 8), "")                                 # about 3 years: inside the format's bound
+        self.assertIn("at most 3650 days", settings.refusal("wait", 10 ** 9))                    # round 24: a wait the format cannot hold would make every delete fail
         self.assertIn("2 hours", settings.refusal("wait", 0))                                  # round 19, D64: a wait below the drift makes the chain false
         self.assertIn("2 hours", settings.refusal("wait", 3600))
         self.assertEqual(settings.refusal("wait", 7200), "")

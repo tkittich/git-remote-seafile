@@ -39,7 +39,7 @@ class TheDeleteAndUndo(_Cli):
         self.assertIn("the bytes only they hold (5 bytes)", out)
         self.assertIn("deleted docs/a.txt; undo until ", out)
         self.assertIn("sfblob undo docs/a.txt", out)
-        self.assertIn("space is not freed in this version (housekeeping is report-only)", out)
+        self.assertIn("housekeeping is report-only: nothing is freed until `sfblob config housekeeping auto`", out)
         code, _o, err = self.sf("get", "docs/a.txt")
         self.assertEqual(code, 1)
         self.assertIn("is not in the store", err)
@@ -174,7 +174,7 @@ class TheDeleteAndUndo(_Cli):
         self.put("a.txt", b"second")
         self.ok("delete", "a.txt")
         listing = self.ok("ls", "--deleted")
-        self.assertIn("undo window ended", listing)
+        self.assertNotIn("undo window ended", listing)                      # a delete whose window is over is not restorable: it is not listed
         self.assertIn("undo until", listing)
         code, out, err = self.sf("undo", "a.txt")
         self.assertEqual(code, 0, err)
