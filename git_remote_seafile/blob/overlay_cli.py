@@ -16,7 +16,6 @@ import json
 import os
 import re
 import socket
-import sqlite3
 import stat
 import time
 import sys
@@ -32,21 +31,14 @@ from . import names, overlay_hk as hk_mod, overlay_ops, recover, refs, settings 
 from . import overlay as ov
 from . import runs as runs_mod
 from .names import Flavor, NamesError
-from .metacache import SCHEMA, MetaCache, store_key
+from .metacache import MetaCache
 from .overlay_put import FileSpec, OverlayWriter
+from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
+                              require_write, session_of)
 from .store import Store, StoreError, StoreTransportError
 from .tree import is_link_or_junction
 
-CONFIG_FILE = "overlay.json"
-EXIT_REFUSED, EXIT_USAGE, EXIT_TRANSPORT, EXIT_PARTIAL = 1, 2, 3, 4
-
-
-class Refusal(Exception):
-    """Something this command will not do, with the command that works.  ``code`` is a short stable word for scripts."""
-
-    def __init__(self, code: str, reason: str, hint: str = "", exit_code: int = EXIT_REFUSED) -> None:
-        super().__init__(reason)
-        self.code, self.reason, self.hint, self.exit_code = code, reason, hint, exit_code
+EXIT_USAGE, EXIT_TRANSPORT, EXIT_PARTIAL = 2, 3, 4
 
 
 class Printer:
@@ -97,81 +89,6 @@ def account_of(store: Store) -> str:
     if not isinstance(email, str) or not email:
         raise Refusal("no-account", "the server did not say which account this is", "check the login, or: sfblob init ADDRESS")
     return email
-
-
-@dataclass
-class Access:
-    """What the server says about this account and the library (round 24, B10): the owner, whether this account owns it, its permission (``rw`` or ``r``) and who else it is shared with.
-    Nothing is configured here: sharing is Seafile's own, done in its web UI.  Unknown (a server that did not answer) is "no restriction": the server still refuses what it refuses."""
-
-    owner: "str | None" = None
-    mine: bool = True
-    permission: "str | None" = None
-    shared_with: int = 0                  # other accounts the library is shared with
-    shared_groups: int = 0                # groups it is shared with
-    group_owned: bool = False             # a department library: the group owns it
-
-    def notes(self, store: Store, address: str) -> "list[str]":
-        out = []
-        base = address.rsplit("/", 1)[0]
-        if not self.mine and self.owner:
-            out.append(f"this library belongs to {self.owner} and is shared with you ({'read-only' if self.permission == 'r' else 'read-write'}); a name such as docs/a.txt is common to everyone who "
-                       f"uses this store; to keep yours apart use a folder of your own: sfblob init {base}/YOURFOLDER")
-        elif self.shared_with or self.shared_groups:
-            who = " and ".join(x for x in (_n(self.shared_with, "other account") if self.shared_with else "", _n(self.shared_groups, "group") if self.shared_groups else "") if x)
-            out.append(f"this library is shared with {who}; a name such as docs/a.txt is common to everyone who uses this store; "
-                       f"to keep yours apart use a folder of your own: sfblob init {base}/YOURFOLDER")
-        return out
-
-
-def library_access(store: Store) -> Access:
-    """What the server says about this library and this account: asked **once per command** (the answer is kept on the store handle), not once per check (round 25)."""
-    kept = getattr(store, "_sfblob_access", None)
-    if isinstance(kept, Access):
-        return kept
-    ask = getattr(store.client, "_json_or_none", None)
-    if ask is None:
-        return Access()
-    basic = ask(f"/api2/repos/{store.repo_id}/")
-    detail = ask(f"/api/v2.1/repos/{store.repo_id}/")
-    owner_raw = (detail.get("owner_email") if isinstance(detail, dict) else None) or (basic.get("owner") if isinstance(basic, dict) else None)
-    group_owned = isinstance(owner_raw, str) and ("seafile_group" in owner_raw or "@seafile_group" in str((basic or {}).get("owner", "") if isinstance(basic, dict) else ""))
-    mine = not (isinstance(basic, dict) and basic.get("owner") == "share") and not group_owned
-    name = detail.get("owner_name") if isinstance(detail, dict) else None
-    owner = name if isinstance(name, str) and name else (owner_raw if isinstance(owner_raw, str) else None)      # Seafile 13's owner_email is an opaque id: say the name
-    perm = detail.get("permission") if isinstance(detail, dict) else (basic.get("permission") if isinstance(basic, dict) else None)
-    users = groups = 0
-    if mine:
-        for kind in ("user", "group"):
-            rows = ask(f"/api2/repos/{store.repo_id}/dir/shared_items/?p=/&share_type={kind}")
-            n = len(rows) if isinstance(rows, list) else 0
-            users, groups = (users + n, groups) if kind == "user" else (users, groups + n)
-    acc = Access(owner, mine, perm if isinstance(perm, str) else None, users, groups, group_owned)
-    try:
-        store._sfblob_access = acc                                      # type: ignore[attr-defined]
-    except AttributeError:
-        pass
-    return acc
-
-
-def require_write(store: Store) -> Access:
-    """Every refusal a write deserves, **before** any prompt, dry run or request that writes: a read-only share (the server would refuse with a 403 later) and, on Seafile Professional, a
-    non-owner whose view of the library may be cut by a folder permission (the pins/objects guard).  Round 25: one place for both, so ``--dry-run`` and a question to the person never
-    predict a success the real run refuses."""
-    acc = library_access(store)
-    if acc.permission == "r":
-        raise Refusal("read-only", f"this library is shared with you read-only{f' by {acc.owner}' if acc.owner else ''}", "ask its owner for read-write, or use a library of your own: sfblob init seafile://LIBRARY/FOLDER")
-    risk = store.client.hidden_history_risk(store.repo_id, "objects") if hasattr(store.client, "hidden_history_risk") else None
-    if risk:
-        raise Refusal("risk", risk, "put into a library of your own: sfblob init seafile://LIBRARY/FOLDER")
-    return acc
-
-
-def read_warning(store: Store, p: "Printer") -> None:
-    """A Pro non-owner may be shown a library with parts left out (folder permissions): a read still works, but the person is told that what it shows may be incomplete."""
-    risk = store.client.hidden_history_risk(store.repo_id, "objects") if hasattr(store.client, "hidden_history_risk") else None
-    if risk:
-        p.note(f"Warning: {risk}; what is listed or restored here may be incomplete")
 
 
 def _quota_full(store: Store) -> "str | None":
@@ -276,74 +193,11 @@ class Machine:
 
 
 # ---- the machine's list of stores ---------------------------------------------------------------------------------------------------------------------
-def _load(m: Machine) -> "dict[str, Any]":
-    try:
-        data = json.loads((m.config_dir / CONFIG_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {"v": 1, "stores": {}}
-    return data if isinstance(data, dict) and isinstance(data.get("stores"), dict) else {"v": 1, "stores": {}}
-
-
 def _save(m: Machine, data: "dict[str, Any]") -> None:
     m.config_dir.mkdir(parents=True, exist_ok=True)
     tmp = m.config_dir / (CONFIG_FILE + ".tmp")
     tmp.write_text(json.dumps(data, sort_keys=True, indent=1), encoding="utf-8", newline="\n")
     os.replace(tmp, m.config_dir / CONFIG_FILE)
-
-
-def _open(m: Machine, address: str) -> Store:
-    if m.open_store is not None:
-        return m.open_store(address)
-    from . import cli
-    try:
-        return cli.open_store(address, str(m.cache_dir) if m.cache_dir else None)
-    except cli.UsageError as exc:
-        raise Refusal("bad-address", str(exc), "sfblob init seafile://LIBRARY/FOLDER") from None
-
-
-def pick_store(m: Machine, given: "str | None") -> "tuple[str, dict[str, Any], Store]":
-    stores = _load(m)["stores"]
-    name = given or m.env.get("SFBLOB_STORE") or (next(iter(stores)) if len(stores) == 1 else None)
-    if name is None:
-        if not stores:
-            raise Refusal("no-store", "no store is set up on this machine", "sfblob init seafile://LIBRARY/FOLDER")
-        raise Refusal("which-store", "which store?", " or ".join(f"--store {n}" for n in sorted(stores)))
-    if name not in stores:
-        raise Refusal("unknown-store", f"no store named {name!r} on this machine", "sfblob init seafile://LIBRARY/FOLDER" if not stores else "use one of: " + ", ".join(sorted(stores)))
-    store = _open(m, stores[name]["address"])
-    try:
-        store._sfblob_access = None                                     # type: ignore[attr-defined]  # what the server says is asked once per command, never kept between two
-    except AttributeError:
-        pass
-    return name, stores[name], store
-
-
-def _cache(m: Machine, store: Store, entry: "dict[str, Any] | None" = None) -> "MetaCache | None":
-    """The machine's record cache for this store (round 22, D104/D119): one file per schema (``meta-v2.sqlite``: two installed versions never rebuild each other's), keyed by server,
-    library, folder and account.  A convenience: missing, locked or wrong costs requests and never correctness.  ``None`` when the machine names no cache folder."""
-    if m.cache_dir is None:
-        return None
-    try:
-        m.cache_dir.mkdir(parents=True, exist_ok=True)
-        if getattr(store, "marker", None) is None:
-            try:
-                store.check_root(create=False)                          # every verb keys the cache by the store's marker id: status read it first and put did not, and the two never met (round 25)
-            except (StoreError, SeafileAPIError):
-                pass
-        marker = getattr(store, "marker", None)
-        key = store_key(str(getattr(store.client, "server_url", "") or ""), store.repo_id, store.root, str(marker.get("id", "")) if isinstance(marker, dict) else "", str((entry or {}).get("user") or ""))
-        cache = MetaCache(str(m.cache_dir / f"meta-v{SCHEMA}.sqlite"), key)
-        m.open_caches.append(cache)
-        return cache
-    except (OSError, sqlite3.Error):
-        return None
-
-
-def _writer(m: Machine, store: Store, entry: "dict[str, Any] | None" = None) -> OverlayWriter:
-    kw: "dict[str, Any]" = {}
-    if m.now is not None:
-        kw["now"] = m.now
-    return OverlayWriter(store, m.label, cache=_cache(m, store, entry), **kw)
 
 
 def _name_of(m: Machine, entry: "dict[str, Any]", real: str) -> str:
@@ -370,9 +224,9 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         parsed = parse_seafile_url(args.address)
     except ValueError as exc:
         raise Refusal("bad-address", f"not a seafile:// address: {exc}", "sfblob init seafile://LIBRARY/FOLDER") from None
-    store = _open(m, args.address)
+    store = open_address(m, args.address)
     store.check_root(create=True)
-    data = _load(m)
+    data = load_config(m)
     stores = data["stores"]
     for n, e in stores.items():
         if e["address"] == args.address:
@@ -583,12 +437,12 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
     return plan
 
 
-def _housekeep_daily(m: Machine, p: Printer, entry: "dict[str, Any]", store: Store) -> "dict[str, Any] | None":
+def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] | None":
     """Round 25 (A8): the housekeeper runs by itself, **at most once a day, at the end of a put or a delete**, and only when the store's setting is ``tombstone`` or ``auto`` (the default,
     ``report-only``, and ``off`` run nothing).  "A day" is by the store's own listed times (the newest finished run against the newest record), never this machine's clock.  A failure is a
     note, never a failure of the command that was asked for."""
     try:
-        writer = _writer(m, store, entry)
+        store, writer = sess.store, sess.writer
         st = writer.read_store()
         mode = _setting_now(st, "housekeeping")[0]
         if mode not in ("tombstone", "auto"):
@@ -613,7 +467,8 @@ def _housekeep_daily(m: Machine, p: Printer, entry: "dict[str, Any]", store: Sto
 
 
 def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    name, entry, store = pick_store(m, args.store)
+    sess = open_session(m, args.store)
+    name, entry, store = sess.name, sess.entry, sess.store
     plan = _plan_put(m, entry, args.paths, args.exclude)
     for n in plan.nested:
         p.note(f"Note: {n}")
@@ -632,7 +487,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         return 0
     if not plan.specs and not plan.complete:
         raise Refusal("nothing", "there is nothing to put", "name a file or a folder with files in it")
-    writer = _writer(m, store, entry)
+    writer = sess.writer
     if acc.mine:
         from . import cli as blob_cli
         warning = blob_cli.quota_warning(store.client, plan.bytes)       # the quota that counts is the owner's: 0.11's own check, reused
@@ -676,7 +531,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.note(f"Warning: the layer is stored, but a delete made while this put ran hides {_n(len(result.hidden_by), 'record')} of it: sfblob undo brings it back")
     layer = result.layer.id if result.layer else ""
     p.line(f"layer {layer[:12]}   (the id of this put)")
-    hk_done = _housekeep_daily(m, p, entry, store)
+    hk_done = _housekeep_daily(m, p, sess)
     p.result({"store": name, "files": len(plan.specs), "bytes": total, "layer": layer, "skipped": plan.skipped, "names": [s.path for s in plan.specs], **({"housekeeping": hk_done} if hk_done else {})})
     return 0
 
@@ -810,9 +665,10 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
 
 
 def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    name, entry, store = pick_store(m, args.store)
+    sess = open_session(m, args.store)
+    name, entry, store = sess.name, sess.entry, sess.store
     read_warning(store, p)
-    st = _writer(m, store, entry).read_store()
+    st = sess.writer.read_store()
     view = _view_at(st, args.at)
     flavor = m.flavor
     home = m.realpath(m.home)
@@ -943,10 +799,6 @@ def _ask(m: Machine, question: str, yes: bool) -> None:
         raise Refusal("declined", "nothing was changed")
 
 
-def _n(count: int, noun: str) -> str:
-    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
-
-
 def _size(n: int) -> str:
     value = float(n)
     for unit in ("bytes", "KiB", "MiB", "GiB", "TiB"):
@@ -957,9 +809,10 @@ def _size(n: int) -> str:
 
 
 def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    name, entry, store = pick_store(m, args.store)
+    sess = open_session(m, args.store)
+    name, entry, store = sess.name, sess.entry, sess.store
     require_write(store)
-    writer = _writer(m, store, entry)
+    writer = sess.writer
     st = writer.read_store()
     view = st.view_entries()
     paths: "list[str]" = []
@@ -1005,7 +858,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT + settings_mod.GRACE)} at the earliest (the library's own history expiry decides when quota returns)")
     else:
         p.line(f"housekeeping is {mode_name}: nothing is freed until `sfblob config housekeeping auto`; the files are hidden and `undo` brings them back until the date above")
-    hk_done = _housekeep_daily(m, p, entry, store)
+    hk_done = _housekeep_daily(m, p, sess)
     p.result({"store": name, "deleted": out_docs, "housekeeping": mode_name, **({"ran": hk_done} if hk_done else {})})
     return 0
 
@@ -1041,9 +894,10 @@ def _what(rec: Any) -> str:
 
 
 def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    name, entry, store = pick_store(m, args.store)
+    sess = open_session(m, args.store)
+    name, entry, store = sess.name, sess.entry, sess.store
     require_write(store)
-    writer = _writer(m, store, entry)
+    writer = sess.writer
     st = writer.read_store()
     live = overlay_ops.restorable(st)
     targets: "list[tuple[Any, Any]]" = []
@@ -1135,8 +989,9 @@ def _setting_now(st: Any, name: str) -> "tuple[Any, bool]":
 
 
 def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    name, entry, store = pick_store(m, args.store)
-    writer = _writer(m, store, entry)
+    sess = open_session(m, args.store)
+    name, store = sess.name, sess.store
+    writer = sess.writer
     st = writer.read_store()
     if not args.name:
         docs = {}
@@ -1183,9 +1038,10 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 
 # ---- status -------------------------------------------------------------------------------------------------------------------------------------------
 def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, Any]":
-    store = _open(m, entry["address"])
+    sess = session_of(m, name, entry)
+    store = sess.store
     store.check_root(create=False)                                              # a store that is not there is an error, not "0 files"
-    writer = _writer(m, store, entry)
+    writer = sess.writer
     st = writer.read_store()
     view = st.view_entries()
     unique = {h: size for h, size, _m, _x in view.values()}
@@ -1304,7 +1160,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
 
 
 def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    stores = _load(m)["stores"]
+    stores = load_config(m)["stores"]
     if args.store and args.store not in stores:
         raise Refusal("unknown-store", f"no store named {args.store!r} on this machine", "use one of: " + ", ".join(sorted(stores)) if stores else "sfblob init seafile://LIBRARY/FOLDER")
     chosen = [args.store] if args.store else sorted(stores)
@@ -1382,9 +1238,10 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 
 # ---- ls -----------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    name, entry, store = pick_store(m, args.store)
+    sess = open_session(m, args.store)
+    name, entry, store = sess.name, sess.entry, sess.store
     read_warning(store, p)
-    st = _writer(m, store, entry).read_store()
+    st = sess.writer.read_store()
     if args.deleted:
         rows = []
         for d in overlay_ops.restorable(st):

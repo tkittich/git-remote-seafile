@@ -15,6 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_hk import _WithAStore  # noqa: E402
 
 from git_remote_seafile.blob import names, overlay_cli  # noqa: E402
+from git_remote_seafile.blob import overlay_session
 
 ADDRESS = "seafile://lib/store"
 
@@ -53,7 +54,7 @@ class TheStores(_Cli):
         out = self.ok("init", ADDRESS)
         self.assertIn("store lib:", out)
         self.assertIn("is already set up", self.ok("init", ADDRESS))
-        self.assertEqual(list(overlay_cli._load(self.machine)["stores"]), ["lib"])
+        self.assertEqual(list(overlay_session.load_config(self.machine)["stores"]), ["lib"])
 
     def test_init_without_an_address_refuses_with_the_command(self):
         code, out, err = self.sf("init")

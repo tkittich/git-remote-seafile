@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import overlay_cli  # noqa: E402
+from git_remote_seafile.blob import overlay_session
 
 
 class TheReadings(_Cli):
@@ -155,18 +156,18 @@ class TheOpener(_Cli):
         self.ok("put", "a.txt")
         self.machine.cache_dir = self.work / "meta"
         keys = []
-        real = overlay_cli.store_key
+        real = overlay_session.store_key
 
         def spy(*a):
             keys.append(a)
             return real(*a)
 
-        overlay_cli.store_key = spy                                                 # type: ignore[assignment]
+        overlay_session.store_key = spy                                                 # type: ignore[assignment]
         try:
             self.ok("status")
             self.ok("put", "a.txt")
         finally:
-            overlay_cli.store_key = real                                            # type: ignore[assignment]
+            overlay_session.store_key = real                                            # type: ignore[assignment]
         self.assertEqual(len({k[3] for k in keys}), 1, "every verb keys the cache by the same marker id")
         self.assertNotEqual(keys[0][3], "")
 
