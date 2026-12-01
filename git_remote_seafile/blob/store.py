@@ -537,7 +537,7 @@ class Store:
             found = self.client.download_file_to(self.repo_id, self.blob_path(ref), os.devnull, max_bytes=size, hasher=seen)
         except SeafileAPIError as exc:
             raise _failure(f"could not read {ref} back to prove it ({exc}); the object was left as it is: "
-                           f"run `sfblob verify --deep {ref}`", exc) from None
+                           f"run `sfblob raw verify --deep {ref}`", exc) from None
         if not found:
             raise StoreError(f"{ref} was not there to read back; run again")
         if seen.size < size:
@@ -545,7 +545,7 @@ class Store:
             # closed cleanly, a proxy that cut the response): the object under the name may be another writer's, already
             # verified, so nothing is deleted (round 9, Opus P5).  ``put`` and ``verify --deep`` can be run again.
             raise StoreError(f"only {seen.size} of {size} bytes of {ref} came back to prove it; the object was left as it is: "
-                             f"run `sfblob verify --deep {ref}`")
+                             f"run `sfblob raw verify --deep {ref}`")
         if seen.size != size or seen.hexdigest() != ref.hex:
             raise ReadBackMismatch(f"{ref} did not read back as the bytes that were sent; run again")
 

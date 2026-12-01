@@ -57,6 +57,21 @@ class TheDispatcher(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("Hint: sfblob --help", err)
 
+    def test_a_bare_gc_gets_the_same_refusal_and_version_goes_to_011(self):
+        class Base:
+            root = "/s"
+
+            def _list(self, root):
+                return [{"name": "layers"}]
+
+        with mock.patch.object(cli, "store_url", return_value="seafile://lib/s"), mock.patch.object(cli, "open_store", return_value=Base()),                 mock.patch.object(cli, "main", return_value=0) as old:
+            code, _o, err = run("gc")
+            self.assertEqual(code, 1)
+            self.assertIn("nothing frees space yet", err)
+            old.assert_not_called()
+            self.assertEqual(run("--version")[0], 0)
+        old.assert_called_once_with(["--version"])
+
     def test_raw_gc_refuses_on_an_overlay_store_and_goes_on_for_a_011_store(self):
         class Base:
             root = "/s"

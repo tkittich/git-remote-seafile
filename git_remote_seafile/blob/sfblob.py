@@ -50,7 +50,7 @@ def _overlay_store_refusal(args: "list[str]") -> "str | None":
         return None
     if "layers" in names or "pending" in names:
         return ("this store is an overlay store: 0.11's gc would call every object a layer names unused. "
-                "Housekeeping frees what a delete made free-able: `sfblob config housekeeping auto`, then `sfblob status`")
+                "nothing frees space yet in this release: a deleted file's bytes stay until a housekeeping run exists (`sfblob status` shows what is waiting)")
     return None
 
 
@@ -60,12 +60,15 @@ def main(argv: "list[str] | None" = None) -> int:
         sys.stdout.write(HELP) if args else sys.stderr.write(HELP)
         return 0 if args else 2
     verb = args[0]
+    if verb == "--version":
+        return cli.main(args)
+    rest = args[1:] if verb == "raw" else args                        # a bare ``gc`` is a 0.11 verb typed without ``raw``: the same refusal applies
+    if rest and rest[0] == "gc":
+        why = _overlay_store_refusal(rest[1:])
+        if why:
+            sys.stderr.write(f"Error: {why}\n")
+            return 1
     if verb == "raw":
-        if len(args) > 1 and args[1] == "gc":
-            why = _overlay_store_refusal(args[2:])
-            if why:
-                sys.stderr.write(f"Error: {why}\n")
-                return 1
         return cli.main(args[1:])
     if verb in NEW_VERBS:
         return overlay_cli.main(args)
