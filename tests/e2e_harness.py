@@ -190,6 +190,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._drain()
         if urlparse(self.path).path.endswith("/history-limit/"):
             return self._json({"keep_days": self.stub.faults.get("keep_days", -1)})          # the library's history length (F23, F34): -1 is full history
+        if urlparse(self.path).path.startswith("/api/v2.1/repos/") and urlparse(self.path).path.endswith("/history/"):
+            return self._json({"data": self.stub.faults.get("history", []), "more": False})  # the library's commit history (a real server answers; round 25: no answer blocks freeing)
         path = urlparse(self.path).path
         f = self.stub.faults
 

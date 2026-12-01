@@ -107,7 +107,9 @@ class Access:
     owner: "str | None" = None
     mine: bool = True
     permission: "str | None" = None
-    shared_with: int = 0
+    shared_with: int = 0                  # other accounts the library is shared with
+    shared_groups: int = 0                # groups it is shared with
+    group_owned: bool = False             # a department library: the group owns it
 
     def notes(self, store: Store, address: str) -> "list[str]":
         out = []
@@ -115,35 +117,61 @@ class Access:
         if not self.mine and self.owner:
             out.append(f"this library belongs to {self.owner} and is shared with you ({'read-only' if self.permission == 'r' else 'read-write'}); a name such as docs/a.txt is common to everyone who "
                        f"uses this store; to keep yours apart use a folder of your own: sfblob init {base}/YOURFOLDER")
-        elif self.shared_with:
-            out.append(f"this library is shared with {_n(self.shared_with, 'other account')}; a name such as docs/a.txt is common to everyone who uses this store; "
+        elif self.shared_with or self.shared_groups:
+            who = " and ".join(x for x in (_n(self.shared_with, "other account") if self.shared_with else "", _n(self.shared_groups, "group") if self.shared_groups else "") if x)
+            out.append(f"this library is shared with {who}; a name such as docs/a.txt is common to everyone who uses this store; "
                        f"to keep yours apart use a folder of your own: sfblob init {base}/YOURFOLDER")
         return out
 
 
 def library_access(store: Store) -> Access:
+    """What the server says about this library and this account: asked **once per command** (the answer is kept on the store handle), not once per check (round 25)."""
+    kept = getattr(store, "_sfblob_access", None)
+    if isinstance(kept, Access):
+        return kept
     ask = getattr(store.client, "_json_or_none", None)
     if ask is None:
         return Access()
     basic = ask(f"/api2/repos/{store.repo_id}/")
     detail = ask(f"/api/v2.1/repos/{store.repo_id}/")
-    mine = not (isinstance(basic, dict) and basic.get("owner") == "share")
-    owner = detail.get("owner_email") if isinstance(detail, dict) else None
+    owner_raw = (detail.get("owner_email") if isinstance(detail, dict) else None) or (basic.get("owner") if isinstance(basic, dict) else None)
+    group_owned = isinstance(owner_raw, str) and ("seafile_group" in owner_raw or "@seafile_group" in str((basic or {}).get("owner", "") if isinstance(basic, dict) else ""))
+    mine = not (isinstance(basic, dict) and basic.get("owner") == "share") and not group_owned
+    name = detail.get("owner_name") if isinstance(detail, dict) else None
+    owner = name if isinstance(name, str) and name else (owner_raw if isinstance(owner_raw, str) else None)      # Seafile 13's owner_email is an opaque id: say the name
     perm = detail.get("permission") if isinstance(detail, dict) else (basic.get("permission") if isinstance(basic, dict) else None)
-    shared = 0
+    users = groups = 0
     if mine:
         for kind in ("user", "group"):
             rows = ask(f"/api2/repos/{store.repo_id}/dir/shared_items/?p=/&share_type={kind}")
-            shared += len(rows) if isinstance(rows, list) else 0
-    return Access(owner if isinstance(owner, str) else None, mine, perm if isinstance(perm, str) else None, shared)
+            n = len(rows) if isinstance(rows, list) else 0
+            users, groups = (users + n, groups) if kind == "user" else (users, groups + n)
+    acc = Access(owner, mine, perm if isinstance(perm, str) else None, users, groups, group_owned)
+    try:
+        store._sfblob_access = acc                                      # type: ignore[attr-defined]
+    except AttributeError:
+        pass
+    return acc
 
 
 def require_write(store: Store) -> Access:
-    """The refusal a read-only share deserves, before any request is made to write (the server would refuse with a 403 later)."""
+    """Every refusal a write deserves, **before** any prompt, dry run or request that writes: a read-only share (the server would refuse with a 403 later) and, on Seafile Professional, a
+    non-owner whose view of the library may be cut by a folder permission (the pins/objects guard).  Round 25: one place for both, so ``--dry-run`` and a question to the person never
+    predict a success the real run refuses."""
     acc = library_access(store)
     if acc.permission == "r":
         raise Refusal("read-only", f"this library is shared with you read-only{f' by {acc.owner}' if acc.owner else ''}", "ask its owner for read-write, or use a library of your own: sfblob init seafile://LIBRARY/FOLDER")
+    risk = store.client.hidden_history_risk(store.repo_id, "objects") if hasattr(store.client, "hidden_history_risk") else None
+    if risk:
+        raise Refusal("risk", risk, "put into a library of your own: sfblob init seafile://LIBRARY/FOLDER")
     return acc
+
+
+def read_warning(store: Store, p: "Printer") -> None:
+    """A Pro non-owner may be shown a library with parts left out (folder permissions): a read still works, but the person is told that what it shows may be incomplete."""
+    risk = store.client.hidden_history_risk(store.repo_id, "objects") if hasattr(store.client, "hidden_history_risk") else None
+    if risk:
+        p.note(f"Warning: {risk}; what is listed or restored here may be incomplete")
 
 
 def _quota_full(store: Store) -> "str | None":
@@ -172,23 +200,35 @@ def _modifier_of(store: Store, layer: Any) -> "tuple[str, str, int] | None":
 
 
 def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str | None", limit: int = 5) -> "list[str]":
-    """Warnings for the paths this put replaces whose newest stored version another account wrote (a shared library is one namespace: told, not blocked; history keeps both)."""
+    """Warnings for the paths this put replaces whose newest stored version another account wrote (a shared library is one namespace: told, not blocked; history keeps both).
+    Round 25: the layer that gave each path its current version is found in **one pass** over the layers, and the server is asked once per such layer, never once per path."""
     if me is None:
         return []
     view = st.view_entries()
-    out: "list[str]" = []
-    layers = sorted(st.valid_layers(), key=lambda x: x.key, reverse=True)
+    changed: "dict[str, str]" = {}                                      # path -> the hash the view shows now
     for spec in specs:
         old = view.get(spec.path)
-        if old is None:
-            continue
-        size = spec.source.stat().st_size
-        if old[1] == size and old[2] == spec.mtime_ns:
-            continue                                                    # the same file again (size and time): nothing is replaced
-        newest = next((x for x in layers if spec.path in ov.files_of(x)), None)
-        who = _modifier_of(store, newest) if newest is not None else None
+        if old is None or (old[1] == spec.source.stat().st_size and old[2] == spec.mtime_ns):
+            continue                                                    # new, or the same file again (size and time): nothing is replaced
+        changed[spec.path] = old[0]
+    if not changed:
+        return []
+    source: "dict[str, Any]" = {}                                       # path -> the newest layer that holds the version the view shows
+    for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
+        for pth, ent in ov.entries_of(layer).items():
+            if pth in changed and pth not in source and ent[0] == changed[pth]:
+                source[pth] = layer
+        if len(source) == len(changed):
+            break
+    who_of: "dict[str, tuple[str, str, int] | None]" = {}
+    out: "list[str]" = []
+    for pth in sorted(source):
+        layer = source[pth]
+        if layer.id not in who_of:
+            who_of[layer.id] = _modifier_of(store, layer)
+        who = who_of[layer.id]
         if who is not None and who[0] != me:
-            out.append(f"{spec.path}: this put replaces the newest version, written by {who[1]} ({overlay_ops.iso(who[2])}); the older version stays in the history")
+            out.append(f"{pth}: this put replaces the newest version, written by {who[1]} ({overlay_ops.iso(who[2])}); the older version stays in the history")
         if len(out) >= limit:
             break
     return out
@@ -259,7 +299,12 @@ def pick_store(m: Machine, given: "str | None") -> "tuple[str, dict[str, Any], S
         raise Refusal("which-store", "which store?", " or ".join(f"--store {n}" for n in sorted(stores)))
     if name not in stores:
         raise Refusal("unknown-store", f"no store named {name!r} on this machine", "sfblob init seafile://LIBRARY/FOLDER" if not stores else "use one of: " + ", ".join(sorted(stores)))
-    return name, stores[name], _open(m, stores[name]["address"])
+    store = _open(m, stores[name]["address"])
+    try:
+        store._sfblob_access = None                                     # type: ignore[attr-defined]  # what the server says is asked once per command, never kept between two
+    except AttributeError:
+        pass
+    return name, stores[name], store
 
 
 def _cache(m: Machine, store: Store, entry: "dict[str, Any] | None" = None) -> "MetaCache | None":
@@ -269,6 +314,11 @@ def _cache(m: Machine, store: Store, entry: "dict[str, Any] | None" = None) -> "
         return None
     try:
         m.cache_dir.mkdir(parents=True, exist_ok=True)
+        if getattr(store, "marker", None) is None:
+            try:
+                store.check_root(create=False)                          # every verb keys the cache by the store's marker id: status read it first and put did not, and the two never met (round 25)
+            except (StoreError, SeafileAPIError):
+                pass
         marker = getattr(store, "marker", None)
         key = store_key(str(getattr(store.client, "server_url", "") or ""), store.repo_id, store.root, str(marker.get("id", "")) if isinstance(marker, dict) else "", str((entry or {}).get("user") or ""))
         cache = MetaCache(str(m.cache_dir / f"meta-v{SCHEMA}.sqlite"), key)
@@ -531,6 +581,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if outside:
         p.note("Note: some paths are in no root, so their names depend on this machine's layout (" + ", ".join("+abs/" + o for o in outside[:3]) + "); "
                "`sfblob root NAME FOLDER` names a folder the same on every machine")
+    acc = require_write(store)                                          # before a dry run too: it must not predict a success the real run refuses
     if args.dry_run:
         p.line(f"store {name}: would put {len(plan.specs)} files")
         for ln in plan.lines:
@@ -539,11 +590,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         return 0
     if not plan.specs and not plan.complete:
         raise Refusal("nothing", "there is nothing to put", "name a file or a folder with files in it")
-    acc = require_write(store)
     writer = _writer(m, store, entry)
-    risk = store.client.hidden_history_risk(store.repo_id, "objects") if hasattr(store.client, "hidden_history_risk") else None
-    if risk:                                                            # the refusal comes before any warning about what the put would have done
-        raise Refusal("risk", risk, "put into a library of your own: sfblob init seafile://LIBRARY/FOLDER")
     if acc.mine:
         from . import cli as blob_cli
         warning = blob_cli.quota_warning(store.client, plan.bytes)       # the quota that counts is the owner's: 0.11's own check, reused
@@ -561,12 +608,11 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             return 0
         for w in _hides(view0, plan):
             p.note(f"Warning: {w}")
-        if not acc.mine or acc.shared_with:                             # a shared library is one namespace: say whose version this put replaces (told, not blocked)
-            try:
-                for w in replaced_versions(store, st0, plan.specs, _me(store)):
-                    p.note(f"Warning: {w}")
-            except (StoreError, SeafileAPIError):
-                pass
+        try:                                                            # say whose version this put replaces (told, not blocked): two machines of one account stay silent, another account is named
+            for w in replaced_versions(store, st0, plan.specs, _me(store)):
+                p.note(f"Warning: {w}")
+        except (StoreError, SeafileAPIError):
+            pass
     try:
         result = writer.put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped))
     except (SeafileConnectionError, StoreTransportError):
@@ -722,6 +768,7 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
 
 def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
+    read_warning(store, p)
     st = _writer(m, store, entry).read_store()
     view = _view_at(st, args.at)
     flavor = m.flavor
@@ -863,8 +910,7 @@ def _size(n: int) -> str:
 
 def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
-    if not args.dry_run:
-        require_write(store)
+    require_write(store)
     writer = _writer(m, store, entry)
     st = writer.read_store()
     view = st.view_entries()
@@ -947,8 +993,7 @@ def _what(rec: Any) -> str:
 
 def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
-    if not args.dry_run:
-        require_write(store)
+    require_write(store)
     writer = _writer(m, store, entry)
     st = writer.read_store()
     live = overlay_ops.restorable(st)
@@ -1056,7 +1101,7 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if args.name not in STORE_SETTINGS:
         why = settings_mod.refusal(args.name, args.value)
         raise Refusal("unknown-setting", why or f"{args.name!r} is not a setting of a store", "sfblob config   (lists the settings)")
-    if args.value is not None and not args.dry_run:
+    if args.value is not None:
         require_write(store)
     if args.value is None:
         value, set_ = _setting_now(st, args.name)
@@ -1290,6 +1335,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 # ---- ls -----------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
+    read_warning(store, p)
     st = _writer(m, store, entry).read_store()
     if args.deleted:
         rows = []

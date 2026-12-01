@@ -317,7 +317,7 @@ class TheLibrarysOwnSharing(_Cli):
             self.assertIn("this library is shared with you read-only by ci@grs.invalid", err)
             self.assertIn("ask its owner for read-write", err)
         self.assertEqual(self.sf("ls")[0], 0, "reading is allowed")
-        self.assertEqual(self.sf("put", "a.txt", "--dry-run")[0], 0, "a dry run writes nothing")
+        self.assertEqual(self.sf("put", "a.txt", "--dry-run")[0], 1, "a dry run must not predict a success the real run refuses")
 
     def test_init_in_a_library_that_belongs_to_someone_else_says_what_that_means_once(self):
         self.serve(mine=False, owner="ci@grs.invalid")

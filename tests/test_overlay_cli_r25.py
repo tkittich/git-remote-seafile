@@ -93,5 +93,83 @@ class TheRepeats(_Cli):
         self.assertIn("sfblob init seafile://LIBRARY/FOLDER", out)
 
 
+class TheOpener(_Cli):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+
+    def test_a_put_of_many_replaced_files_asks_the_server_once_per_layer_not_once_per_path(self):
+        for i in range(30):
+            self.write(f"d/f{i}.txt", b"one")
+        self.ok("put", "d")
+        for i in range(30):
+            self.write(f"d/f{i}.txt", b"changed!")
+        calls: "list[str]" = []
+        real = self.store._listing
+
+        def counting(path, **k):
+            calls.append(path)
+            return real(path, **k)
+
+        self.store._listing = counting                                              # type: ignore[method-assign]
+        real_me = overlay_cli._me
+        overlay_cli._me = lambda store: "bob@auth.local"                            # type: ignore[assignment]
+        try:
+            code, _o, err = self.sf("put", "d")
+        finally:
+            overlay_cli._me = real_me                                               # type: ignore[assignment]
+            self.store._listing = real                                              # type: ignore[method-assign]
+        self.assertEqual(code, 0, err)
+        self.assertLess(sum(1 for c in calls if "/layers" in c), 6, calls)
+
+    def test_a_department_library_is_not_mine_and_is_called_by_its_name(self):
+        def answer(path: str):
+            if path.startswith("/api2/server-info"):
+                return {"features": []}
+            if path.startswith("/api/v2.1/repos/"):
+                return {"owner_email": "7@seafile_group", "owner_name": "Research", "permission": "rw"}
+            if path.startswith("/api2/repos/"):
+                return {"owner": "7@seafile_group", "permission": "rw"}
+            return []
+
+        self.store.client._json_or_none = answer                                    # type: ignore[method-assign]
+        self.store._sfblob_access = None                                            # type: ignore[attr-defined]
+        acc = overlay_cli.library_access(self.store)
+        self.assertFalse(acc.mine)
+        self.assertTrue(acc.group_owned)
+        self.assertEqual(acc.owner, "Research")
+
+    def test_a_pro_non_owner_is_told_that_a_listing_may_be_incomplete(self):
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        self.store.client.hidden_history_risk = lambda repo, noun="refs": "this account is not the owner and a folder permission may hide part of it"      # type: ignore[method-assign]
+        code, _o, err = self.sf("ls")
+        self.assertEqual(code, 0, err)
+        self.assertIn("what is listed or restored here may be incomplete", err)
+        code, _o, err = self.sf("put", "a.txt", "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("folder permission", err)
+
+    def test_accept_revert_reaches_the_cache_the_next_put_reads(self):
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        self.machine.cache_dir = self.work / "meta"
+        keys = []
+        real = overlay_cli.store_key
+
+        def spy(*a):
+            keys.append(a)
+            return real(*a)
+
+        overlay_cli.store_key = spy                                                 # type: ignore[assignment]
+        try:
+            self.ok("status")
+            self.ok("put", "a.txt")
+        finally:
+            overlay_cli.store_key = real                                            # type: ignore[assignment]
+        self.assertEqual(len({k[3] for k in keys}), 1, "every verb keys the cache by the same marker id")
+        self.assertNotEqual(keys[0][3], "")
+
+
 if __name__ == "__main__":
     unittest.main()
