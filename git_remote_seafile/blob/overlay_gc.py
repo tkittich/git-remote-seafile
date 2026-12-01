@@ -1,8 +1,9 @@
-"""Housekeeping of the overlay store, **slice 2: tombstone, re-read, rescue; no delete** (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) steps (5) to (8); DESIGN_REVIEW_TRIAGE_R21.md D108).
+"""Housekeeping of the overlay store: **tombstone, re-read, rescue, and in ``auto`` the run's own delete** (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) steps (5) to (8); DESIGN_REVIEW_TRIAGE_R21.md D108; since round 26 (ONE) there is no grace between a tombstone and its delete).
 
-``quarantine`` runs after the report has decided (step (4): the candidates by both routes, their sizes from proved fan-out listings) and only in the mode ``tombstone``.  It
-*renames* a batch of due objects to ``<sha>.gc-<run>`` beside where they were and **deletes nothing**: a rename frees no quota (F10), keeps the bytes and the listed time (F15), and
-is undone by renaming back.  The steps, in the order the requests are made:
+``quarantine`` runs after the report has decided (step (4): the candidates, their sizes from proved fan-out listings) and in the modes ``tombstone`` and ``auto``.  It
+*renames* a batch of due objects to ``<sha>.gc-<run>`` beside where they were: a rename frees no quota (F10), keeps the bytes and the listed time (F15), and is undone by renaming back.
+``tombstone`` stops there; ``auto`` then **deletes, by exact name, the tombstones this run made or adopted** once its re-read and rescue are done (``_delete_own``: the library's trash holds
+them; a duplicate, the object listed beside the tombstone with the same file id, goes whatever the keep set says).  The steps, in the order the requests are made:
 
 5. rename every object of the batch, one request each, back to back (an answer is a hint: F6); then **one new root listing after the last rename**, through which ``blobs/`` and each
    fan-out folder holding a batch object are listed, and **every tombstone this run made must be shown** (the tombstones are the run's witness: a replica that shows them is at least
@@ -13,16 +14,16 @@ is undone by renaming back.  The steps, in the order the requests are made:
    (the folders the earlier runs' ``.done`` bodies list, and every folder when one has no body) is **outside** the chain: it only drives the rescue and the adoption, and a stale one
    postpones a rescue (``get`` and ``verify`` rescue meanwhile), never loses bytes.
 7. the ``.done``, written by the caller, **only after the re-read and the rescue**; its body lists the tombstones the run leaves, by folder.
-8. adoption (no delete): a run with a run file and no done file whose run file was listed at least the budget plus a drift before this run's is **provably dead**; its tombstones are
-   renamed to this run's suffix and quarantined again (the grace restarts), and take part in the re-read and the rescue like the batch.
+8. adoption: a run with a run file and no done file whose run file was listed at least the budget plus a drift before this run's is **provably dead**, and (``auto``, round 26) a finished run whose
+   done body lists a tombstone, or cannot be read, left something: their tombstones are renamed to this run's suffix and take part in the re-read, the rescue and the delete like the batch.
 
 A run that cannot prove its re-read (a chain that does not match three roots in a row) **gives its tombstones back and ends normally** (round 22, D123, GLM Cut 3.5): renaming back is always
 safe (it only un-quarantines), so a busy writer makes a run that does nothing, never a dead run; whatever it could not find stays in the folders of its ``.done`` body for the next run.
 **A run is dead from its first rename on** (round 22, Opus F1): any exception after it, a network error included, ends it with no ``.done`` (``report.renamed`` is set before the first
 rename); a ``.done`` written after a tombstone without its re-read would make the run neither adoptable nor listed in any inventory.  The run's own tombstones are rescued from the **proved**
 settle state (F2); the inventory (unproved) serves the earlier runs' tombstones and the adoption.  A run that adopted **all** the tombstones of a dead run names it in its ``.done`` body
-(``"adopted"``): that run is closed, so it is not adopted again and does not make every later run inventory every folder (F3).  Nothing is deleted, **but a duplicate with the
-tombstone's file id** (``recover._rename_back`` removes the ``<sha> (n)`` a rename landed as: F8).
+(``"adopted"``): that run is closed, so it is not adopted again and does not make every later run inventory every folder (F3).  A duplicate with the
+tombstone's file id goes (``_delete_own``; ``recover._rename_back`` removes the ``<sha> (n)`` a rename landed as: F8).
 """
 
 from __future__ import annotations
@@ -68,7 +69,6 @@ class Outcome:
     deleted: "list[str]" = field(default_factory=list)          # slice 3a: tombstone names deleted this run (a finished run's, a grace old, whose object no reading names)
     freed_bytes: int = 0
     duplicates: "list[str]" = field(default_factory=list)       # slice 3c: tombstone names deleted because the object is listed beside them with the same file id
-    removed_runs: "list[str]" = field(default_factory=list)     # slice 3b: finished runs whose two files were removed (a full inventory showed no ``*.gc-<run>`` left)
     pending_deleted: "list[str]" = field(default_factory=list)  # slice 3b: pending files past ``expires + drift + grace``, deleted by name
     closed: "list[str]" = field(default_factory=list)           # dead runs whose tombstones this run adopted to the last one (named in the done body)
     orphans: "list[str]" = field(default_factory=list)          # slice 3d (B4): tombstone names whose run has no file in ``gc/runs``, adopted by this run's sweep

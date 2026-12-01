@@ -286,7 +286,7 @@ class Housekeeper:
         out = overlay_gc.quarantine(self, report, st, report.sizes, now)
         report.tombstoned, report.rescued, report.adopted = out.tombstoned, out.rescued, out.adopted
         report.deleted, report.freed_bytes = out.deleted, out.freed_bytes
-        report.removed_runs, report.pending_deleted = out.removed_runs, out.pending_deleted
+        report.pending_deleted = out.pending_deleted
         report.duplicates_deleted = out.duplicates
         report.orphans_adopted = out.orphans
         self.swept = out.swept

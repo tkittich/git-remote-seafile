@@ -18,7 +18,10 @@ After **every** step (not only every day) it asserts:
      measured from the file names instead of the records);
   A5 the view is readable end to end: `get / -o DIR` restores every path and the bytes match the
      layer's hash;
-  A6 `status --verify` exits 0.
+  A6 `status --verify` exits 0;
+  A7 the code's own free dates (`Store.fates`) agree with the re-derivation of A1 to A3 (an object the record bodies keep is an object `fates` keeps).
+  (A4 is A3 measured from the file names; it is not a separate check.)  The real-clock variant (a 2-hour wait) refuses most of this soak's undos as too late: it proves the freeing path and the
+  late-undo refusal, not the undo (round 27, DeepSeek 6.3); the undo is pinned by `tests/test_overlay_cli_delete.py`.
 """
 
 from __future__ import annotations
@@ -274,8 +277,8 @@ class Soak(_WithAStore):
             print("  " + f)
         print(f"\nrequests: {len(self.stub.raw_hits)}; files left: {len(self.blobs())}")
         left = sorted(n for names in self.named().values() for n in names if TOMB.match(n))
-        print(f"tombstones left at the end: {len(left)}; bytes the explicit runs freed: {self.freed}")
-        print(f"objects ever stored: {len(self.ever)}; still stored: {len(self.named())}; freed by the runs: {len(self.ever) - len(self.named())}; tombstones ever seen between steps: {len(self.tombs_seen)}")
+        print(f"tombstones left at the end: {len(left)}; bytes freed by the explicit housekeeper runs: {self.freed} (in an auto soak the daily hook of put and delete frees almost everything, so this is usually 0)")
+        print(f"objects ever stored: {len(self.ever)}; still stored: {len(self.named())}; gone from the store by the end: {len(self.ever) - len(self.named())}; tombstones ever seen between steps: {len(self.tombs_seen)}")
         if KILL:
             print(f"housekeeper runs killed: {self.kills}")
             if left:
