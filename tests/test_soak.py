@@ -18,5 +18,14 @@ class TheSoak(soak.Soak):
     pass
 
 
+class TheAutoOnlySoak(soak.Soak):
+    """Housekeeping ``auto`` from day 0: B1 means no tombstone is ever visible between two steps, and bytes are freed all the same."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        soak.AUTO_ONLY = True
+        self.addCleanup(setattr, soak, "AUTO_ONLY", False)
+
+
 if __name__ == "__main__":
     unittest.main()

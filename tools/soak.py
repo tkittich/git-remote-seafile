@@ -41,6 +41,7 @@ from git_remote_seafile.blob import overlay_cli, overlay_hk  # noqa: E402
 
 ADDRESS = "seafile://lib/store"
 DAY = 86400
+AUTO_ONLY = bool(os.environ.get("SOAK_AUTO"))                 # housekeeping is ``auto`` from day 0: no tombstone phase, so none may be left (the evidence for removing adoption, the duplicate rule and the sweep)
 DAYS = int(os.environ.get("SOAK_DAYS") or (sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].isdigit() else 32))     # the tests cap it (tests/test_soak.py)
 TOMB = re.compile(r"^([0-9a-f]{64})(?: \((\d+)\))?\.gc-([0-9a-f]+)$")
 
@@ -169,10 +170,13 @@ class Soak(_WithAStore):
         self.sf(self.m_a, "config", "wait", "2d")                      # a short wait, so the soak frees bytes: with the default 7 days nothing was ever due
         for d in range(days):
             self.day = d
-            if d == 4:
+            if d == 0 and AUTO_ONLY:
+                mode = "auto"
+                self.sf(self.m_a, "config", "housekeeping", "auto")
+            if d == 4 and not AUTO_ONLY:
                 mode = "tombstone"
                 self.sf(self.m_a, "config", "housekeeping", "tombstone")
-            if d == 12:
+            if d == 12 and not AUTO_ONLY:
                 mode = "auto"
                 self.sf(self.m_a, "config", "housekeeping", "auto")
             # two machines, a few operations a day; only paths that exist are named
@@ -219,6 +223,10 @@ class Soak(_WithAStore):
         left = sorted(n for names in self.named().values() for n in names if TOMB.match(n))
         print(f"tombstones left at the end: {len(left)}; bytes the explicit runs freed: {self.freed}")
         print(f"objects ever stored: {len(self.ever)}; still stored: {len(self.named())}; freed by the runs: {len(self.ever) - len(self.named())}; tombstones ever seen between steps: {len(self.tombs_seen)}")
+        if AUTO_ONLY and self.tombs_seen:
+            self.failures.append(f"auto only: {len(self.tombs_seen)} tombstone(s) were visible between two steps: {sorted(self.tombs_seen)[:3]}")
+        if AUTO_ONLY and len(self.ever) == len(self.named()):
+            self.failures.append("auto only: nothing was freed, so the soak proves nothing")
         self.assertEqual(self.failures, [])
 
 
