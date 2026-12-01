@@ -25,7 +25,7 @@ from typing import Any, Callable
 from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
-from . import overlay_gc
+from . import overlay_gc, recover
 from . import runs as runs_mod
 from . import settings
 from .settings import DEFAULT_WAIT, GRACE, PRUNE_AFTER, RESTORE_QUIET, TRASH_FLOOR  # noqa: F401  (GRACE: the old shared name, still read by tests)
@@ -169,6 +169,8 @@ class Housekeeper:
         wait_setting = st.setting("wait")                           # the store's own wait is what the next ``delete`` will write: the library must keep history for it too (round 19, D70)
         waits = [d.obj["wait"] for d in live] + [int(wait_setting.obj["value"]) if wait_setting is not None and isinstance(wait_setting.obj["value"], int) else DEFAULT_WAIT]
         ok, why = history_allows(self.client.get_history_limit(self.repo), max(waits))
+        if ok and report.mode == "auto" and not recover.trash_answers(self.store):
+            ok, why = False, "the library's trash did not answer: it is the safety net of every delete, so bytes are not freed until it does (D12)"
         report.blocked = not ok
         if not ok and why not in report.notes:
             report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report

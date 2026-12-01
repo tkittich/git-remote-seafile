@@ -91,3 +91,27 @@ class TheDuplicateRuleIsPartOfTheRunsOwnDelete(_Auto):
         self.assertEqual(self.tombstones_of(h), [], (report.deleted, report.notes))
         self.assertEqual(self.names_in(h), [h])
         self.assertEqual(self.stub.files[self.rid][self.blob(h)], data)
+
+
+class TheTrashIsTheSafetyNet(_Auto):
+    def test_a_library_whose_trash_does_not_answer_frees_nothing_and_renames_nothing(self):
+        """Round 26 (Opus, D12): the delete of a tombstone is safe because the library's trash holds it; with no answer from the trash route the run is blocked, like a history that is too short."""
+        h = self.put_and_delete()
+        self.due_time()
+        self.stub.faults["trash"] = "unanswered"
+        report = self.hk.report()
+        self.assertTrue(report.blocked)
+        self.assertTrue(any("the library's trash did not answer" in n for n in report.notes), report.notes)
+        self.assertEqual((report.tombstoned, report.deleted), ([], []))
+        self.assertEqual(self.names_in(h), [h])
+        self.stub.faults.pop("trash")
+        again = self.hk.report()
+        self.assertEqual(again.deleted, [f"{h}.gc-{again.run}"], "when the trash answers again the same run frees it")
+
+    def test_report_only_does_not_ask_the_trash(self):
+        self.mode("report-only")
+        self.put_and_delete()
+        self.due_time()
+        self.stub.faults["trash"] = "unanswered"
+        report = self.hk.report()
+        self.assertFalse(report.blocked, report.notes)

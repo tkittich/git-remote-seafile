@@ -98,6 +98,17 @@ def _delete_duplicate(store: "Store", folder: str, name: str, report: Recovery) 
     report.duplicates_deleted.append(name)
 
 
+def trash_answers(store: "Store") -> bool:
+    """Does the library's trash answer for this account?  The trash is the safety net of every delete a housekeeper makes (D12): a library whose trash route does not answer (another edition, a
+    non-owner, a server that dropped the route) must not be freed from, so the history guard asks once per run and fails closed (round 26, Opus).  One request, the smallest page."""
+    from urllib.parse import quote
+    ask = getattr(store.client, "_json_or_none", None)
+    if ask is None:
+        return True                                                     # a client with no such route (a test double) is not a refusal here
+    data = ask(f"/api/v2.1/repos/{store.repo_id}/trash/?path={quote(store.root + '/blobs')}&per_page=1")
+    return isinstance(data, dict) and isinstance(data.get("data"), list)
+
+
 def restore_from_trash(store: "Store", sha: str) -> bool:
     """Bring an object back from the library's own **trash** when nothing else holds it (a tombstone is the first way; this is the second: the server keeps a deleted file until its history
     expires, and ``file/revert`` puts it back: measured on CE and Pro 13.0.29, tools/probe_reuse.py).
