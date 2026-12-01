@@ -1088,14 +1088,7 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         else:
             p.line(f"back: {r.target} ({len(r.back)} files)")
         docs.append({"target": r.target, "record": r.record_id, "back": r.back, "late": r.late})
-    try:                                                                # "back" is what the view shows now: another delete record may still hide a path (round 25)
-        view_now = writer.read_store().view_entries()
-        still = sorted({pth for r in results if not r.late for pth in r.back if pth not in view_now})
-    except (StoreError, SeafileAPIError):
-        still = []
-    if still:
-        p.note(f"Note: {_n(len(still), 'path')} still hidden by another delete ({', '.join(still[:3])}{' ...' if len(still) > 3 else ''}): sfblob ls --deleted lists what can still be undone")
-    p.result({"store": name, "undone": docs, **({"still_hidden": still} if still else {})})
+    p.result({"store": name, "undone": docs})
     if bad and bad == len(results):
         return EXIT_REFUSED
     return EXIT_PARTIAL if bad else 0
