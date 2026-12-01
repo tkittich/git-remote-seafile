@@ -52,7 +52,7 @@ class TheReadsOfAPut(_Base):
 
 
 class ARestartedPut(_Base):
-    """D78 (Opus, DeepSeek; ``claims_model.restarts``): the second attempt of a put whose stale check restarted starts from its first read plus the records the witness root showed,
+    """D78 (Opus, DeepSeek; the archived ``claims_model.restarts``): the second attempt of a put whose stale check restarted starts from its first read plus the records the witness root showed,
     and does not read the store again; a record that lands after the first pending file is concurrent with it and does not restart the put again."""
 
     def put_beside_a_landing(self, land_on_call: int):

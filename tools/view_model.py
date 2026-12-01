@@ -33,9 +33,9 @@ Rules (``Cfg``); the defaults are draft 11:
 Checks: ``now`` (the view equals the replay of what the person did, in hashing order), ``at`` (the same at every listed second),
 ``tree`` (no path under a file), ``atid`` (without deletes, ``--at ID`` read when ID landed equals ``--at ID`` read at the end),
 ``atsep`` (two ``--at DATE`` readings with no layer landing between them agree: delete records apply to every reading, ``dall``).
-Two machines (overlapping claims; ``--at ID`` stable) and "already there" with a put in flight are in tools/claims_model.py.
+Two machines (overlapping claims; ``--at ID`` stable) and "already there" with a put in flight are in the archived claims_model (grs-specs/archive-models).
 **``front`` and the parents of draft 11 are the same on one machine** (a layer pending at a claim is in ``front``, a landed one is a parent), so this
-model's ``atid`` is right for one machine; ``--at ID`` with two machines, deletes and undos is tools/parents_model.py.  The undo record is not here:
+model's ``atid`` is right for one machine; ``--at ID`` with two machines, deletes and undos is the archived parents_model (grs-specs/archive-models).  The undo record is not here:
 ``undo`` removes the record (equivalent for one machine; a cancelled record applies to no reading).
 ``hidden`` is information, not a violation: a put that landed already hidden by a delete made during it (the put says so).
 
