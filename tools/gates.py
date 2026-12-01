@@ -67,7 +67,7 @@ STEPS: list[tuple[str, list[str]]] = [
 
 #: ``--quick``: what a commit of overlay work needs between full runs (the names are substrings of a test target).  Left out on purpose: the soak (about a minute), the snapshot and
 #: git-remote tests, the real-server tests.
-QUICK_SUITE = ["test_overlay", "test_blob_overlay", "test_blob_runs", "test_hk_model", "test_pending_model", "test_stale_model", "test_view_model",
+QUICK_SUITE = ["test_overlay", "test_blob_overlay", "test_blob_runs", "test_blob_sfblob", "test_dates_property", "test_hk_model", "test_pending_model", "test_stale_model", "test_view_model",
                "test_names", "test_entry_points", "test_gates", "test_suite_shape", "test_message_style", "test_message_coverage"]
 
 

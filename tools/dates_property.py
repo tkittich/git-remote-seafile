@@ -171,7 +171,7 @@ def naive(st, now):
         undo_until = min(r["records"].values())
         out.append({"record": min(r["records"], key=lambda i: (r["records"][i], i)), "path": r["path"], "layer": r["layer"], "undo_until": undo_until,
                     "bytes_may_go": min(dates, default=undo_until + D), "last_bytes_may_go": max(dates, default=undo_until + D),
-                    "space_back": min(dates, default=undo_until + D) + hk.GRACE, "last_space_back": max(dates, default=undo_until + D) + hk.GRACE,
+                    "space_back": min(dates, default=undo_until + D) + hk.DAY, "last_space_back": max(dates, default=undo_until + D) + hk.DAY,
                     "objects": len(freed), "bytes": sum(BIT[h] for h in freed), "_freed": freed, "_all": sorted({h for _, h in r["hidden"]})})
     return keep, cand - keep, out, visible
 
@@ -224,7 +224,7 @@ def main(n_stores: int) -> "Counter[str]":
                 before = st.keep_set(r["bytes_may_go"] - 1)[1]
                 if {h for h in objs if h in before} - late - expired_now:
                     tags.append("ROW2: an object a row counts is already a candidate before the row's first date")
-                if r["bytes_may_go"] > r["last_bytes_may_go"] or r["space_back"] != r["bytes_may_go"] + hk.GRACE:
+                if r["bytes_may_go"] > r["last_bytes_may_go"] or r["space_back"] != r["bytes_may_go"] + hk.DAY:
                     tags.append("ROW3: the row's dates disagree with one another")
             if any(v > 1 for v in counted.values()):
                 tags.append("ROW4: an object is counted by two rows")

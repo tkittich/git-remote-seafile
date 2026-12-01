@@ -45,8 +45,10 @@ class TheDispatcher(unittest.TestCase):
         code, out, _e = run("--help")
         self.assertEqual(code, 0)
         self.assertLessEqual(len(out.strip().splitlines()), 17)
-        for verb in sfblob.NEW_VERBS:
+        for verb in sfblob.NEW_VERBS - {"migrate"}:
             self.assertRegex(out, rf"(?m)^  {verb} ")
+        self.assertNotIn("migrate", out, "migrate appears only next to a 0.11 store (`init` prints the line), not in --help (the guide, section 3)")
+        self.assertIn("migrate", sfblob.NEW_VERBS, "but it is a verb of the new commands, not a 0.11 one run under `raw`")
         self.assertIn("sfblob raw", out)
         code, _o, err = run()
         self.assertEqual(code, 2)
