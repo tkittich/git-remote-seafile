@@ -52,6 +52,18 @@ show("GET shared_items as the second account", s.get(f"{srv}/api2/repos/{rid}/di
 print("-- can the second account write a file?")
 up = s.get(f"{srv}/api2/repos/{rid}/upload-link/", params={"p": "/"}, headers=H(bob), timeout=30)
 print("  upload-link as the second account: HTTP", up.status_code)
+print("-- what the library client says to each account (hidden_history_risk) and who wrote a file")
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+owner_client = SeafileClient(server_url=srv, token=admin)
+bob_client = SeafileClient(server_url=srv, token=bob)
+owner_client.mkdir_p(rid, "/t")
+owner_client.upload_file(rid, "/t", "f.txt", b"written by the owner", replace=False)
+bob_client.upload_file(rid, "/t", "g.txt", b"written by the second account", replace=False)
+print("  owner  hidden_history_risk:", owner_client.hidden_history_risk(rid, "objects"))
+print("  shared hidden_history_risk:", bob_client.hidden_history_risk(rid, "objects"))
+for e in bob_client.list_dir_checked(rid, "/t", fresh=True) or []:
+    print("  entry", e.get("name"), "modifier_email:", e.get("modifier_email"), "| modifier_name:", e.get("modifier_name"), "| permission:", e.get("permission"))
 print("-- a group")
 g = s.post(f"{srv}/api/v2.1/groups/", headers=H(admin), data={"name": f"grs-grp-{int(time.time())}"}, timeout=30)
 print("  create group: HTTP", g.status_code, g.text[:160])

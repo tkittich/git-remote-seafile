@@ -29,7 +29,7 @@ class _Cli(_WithAStore):
         self.elsewhere.mkdir()
         self.cwd = str(self.home)
         self.machine = overlay_cli.Machine(home=str(self.home), config_dir=self.cfg, cwd=lambda: self.cwd, env={}, label="m1", open_store=lambda address: self.store,
-                                           account=lambda store: "alice@example.com", now=self.now)
+                                           now=self.now)
 
     def sf(self, *argv: str, machine: "overlay_cli.Machine | None" = None) -> "tuple[int, str, str]":
         out, err = io.StringIO(), io.StringIO()
@@ -288,28 +288,87 @@ class TheRoots(_Cli):
         self.assertIn("already the root", err)
 
 
-class TheSharedStore(_Cli):
-    def test_a_shared_store_names_each_home_by_its_person_and_get_restores_your_own(self):
-        out = self.ok("init", ADDRESS, "--shared")
-        self.assertIn("+u/alice/", out)
-        f = self.write("docs/a.txt", b"mine")
-        self.ok("put", "docs/a.txt")
-        self.assertEqual(sorted(self.writer.read_store().view_entries()), ["+u/alice/docs/a.txt"])
-        f.unlink()
-        self.ok("get", "docs/a.txt")
-        self.assertEqual(f.read_bytes(), b"mine")
+class TheLibrarysOwnSharing(_Cli):
+    """Round 24, B10 (measured on CE and Pro, tools/probe_sharing.py): nobody is named in the store; the server's permission and the writer it records are used."""
 
-    def test_another_persons_name_never_lands_in_your_home(self):
-        self.ok("init", ADDRESS, "--shared")
-        self.write("docs/a.txt", b"alice")
-        self.ok("put", "docs/a.txt")
-        data = overlay_cli._load(self.machine)
-        data["stores"]["lib"]["user"] = "bob"
-        overlay_cli._save(self.machine, data)
-        code, _out, err = self.sf("get", "+u/alice/docs/a.txt")
-        self.assertEqual(code, 1)
-        self.assertIn("-o DIR", err)
+    def serve(self, *, mine: bool = True, permission: str = "rw", shared_with: int = 0, owner: str = "ci@grs.invalid") -> None:
+        def answer(path: str):
+            if path.startswith("/api2/server-info"):
+                return {"features": []}                                              # Community Edition: the non-owner guard of Pro does not apply
+            if path.endswith("/dir/shared_items/?p=/&share_type=user"):
+                return [{"share_type": "user"}] * shared_with
+            if path.endswith("/dir/shared_items/?p=/&share_type=group"):
+                return []
+            if path.startswith("/api/v2.1/repos/"):
+                return {"owner_email": owner, "permission": permission}
+            if path.startswith("/api2/repos/"):
+                return {"owner": "self" if mine else "share", "permission": permission}
+            return None
 
+        self.store.client._json_or_none = answer                                    # type: ignore[method-assign]
+
+    def test_a_read_only_share_refuses_every_write_with_the_reason_before_anything_is_sent(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt")
+        self.serve(mine=False, permission="r", owner="ci@grs.invalid")
+        for argv in (("put", "a.txt"), ("delete", "a.txt", "--yes"), ("undo", "a.txt"), ("config", "wait", "3d")):
+            code, _o, err = self.sf(*argv)
+            self.assertEqual(code, 1, argv)
+            self.assertIn("this library is shared with you read-only by ci@grs.invalid", err)
+            self.assertIn("ask its owner for read-write", err)
+        self.assertEqual(self.sf("ls")[0], 0, "reading is allowed")
+        self.assertEqual(self.sf("put", "a.txt", "--dry-run")[0], 0, "a dry run writes nothing")
+
+    def test_init_in_a_library_that_belongs_to_someone_else_says_what_that_means_once(self):
+        self.serve(mine=False, owner="ci@grs.invalid")
+        code, out, err = self.sf("init", ADDRESS)
+        self.assertEqual(code, 0, err)
+        self.assertIn("this library belongs to ci@grs.invalid and is shared with you (read-write)", err)
+        self.assertIn("common to everyone who uses this store", err)
+        self.assertIn("sfblob init seafile://lib/YOURFOLDER", err)
+
+    def test_init_in_a_library_the_owner_has_shared_says_so(self):
+        self.serve(mine=True, shared_with=2)
+        code, _o, err = self.sf("init", ADDRESS)
+        self.assertIn("this library is shared with 2 other accounts", err)
+
+    def test_a_library_nobody_else_uses_says_nothing(self):
+        self.serve(mine=True, shared_with=0)
+        code, _o, err = self.sf("init", ADDRESS)
+        self.assertEqual(err, "")
+
+    def test_a_put_that_replaces_another_accounts_newest_version_says_who_wrote_it(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        self.serve(mine=False, owner="ci@grs.invalid")
+        real = self.store._listing
+
+        def with_modifier(path, **k):
+            listing = real(path, **k)
+            if listing is not None and "/layers/" in path:
+                for e in listing.entries:
+                    e["modifier_email"], e["modifier_name"] = "alice-id@auth.local", "Alice"
+            return listing
+
+        self.store._listing = with_modifier                                            # type: ignore[method-assign]
+        real_me = overlay_cli._me
+        overlay_cli._me = lambda store: "bob-id@auth.local"                            # type: ignore[assignment]
+        try:
+            self.write("a.txt", b"changed")
+            code, _o, err = self.sf("put", "a.txt")
+        finally:
+            overlay_cli._me = real_me                                                  # type: ignore[assignment]
+            self.store._listing = real                                                 # type: ignore[method-assign]
+        self.assertEqual(code, 0, err)
+        self.assertIn("a.txt: this put replaces the newest version, written by Alice", err)
+
+    def test_no_name_in_the_store_ever_carries_a_person(self):
+        self.ok("init", ADDRESS)
+        self.write("docs/a.txt")
+        self.ok("put", "docs/a.txt")
+        self.assertEqual(sorted(self.writer.read_store().view_entries()), ["docs/a.txt"])
+        self.assertNotIn("--shared", self.sf("init", "--help")[1] + self.sf("--help")[2])
 
 if __name__ == "__main__":
     unittest.main()

@@ -80,11 +80,6 @@ class TheFourForms(unittest.TestCase):
         self.assertIn("rename it", ctx.exception.hint)
         self.assertEqual(win(r"C:\Users\me\proj\+notes\a.txt"), "proj/+notes/a.txt")    # only the first component is read
 
-    def test_a_shared_store_names_a_home_by_its_person(self):                           # S6
-        self.assertEqual(win(r"C:\Users\me\docs\a.txt", user="alice"), "+u/alice/docs/a.txt")
-        self.assertEqual(posix("/home/me/docs/a.txt", user="bob"), "+u/bob/docs/a.txt")
-        self.assertEqual(win(r"E:\work\x", user="alice", read_marker=markers({r"E:\work": "work"})), "+work/x")      # a root is shared
-
     def test_names_are_nfc_and_must_be_storable(self):
         self.assertEqual(posix("/home/me/cafe\u0301.txt"), "caf\u00e9.txt")
         with self.assertRaises(NamesError):
@@ -101,7 +96,7 @@ class TheMarker(unittest.TestCase):
     def test_a_marker_names_one_root_and_nothing_else(self):
         self.assertEqual(names.parse_marker(names.marker_text("work")), "work")
         for bad in ("", "root: work\n", f"{names.MARKER_HEAD}\n", f"{names.MARKER_HEAD}\nroot: a\nroot: b\n", f"{names.MARKER_HEAD}\nroot: abs\n",
-                    f"{names.MARKER_HEAD}\nroot: u\n", f"{names.MARKER_HEAD}\nroot: a/b\n", f"{names.MARKER_HEAD}\nroot: ../x\n"):
+                    f"{names.MARKER_HEAD}\nroot: a/b\n", f"{names.MARKER_HEAD}\nroot: ../x\n"):
             with self.assertRaises(NamesError, msg=bad):
                 names.parse_marker(bad)
 
@@ -151,7 +146,7 @@ class TheRoots(unittest.TestCase):
 
     def test_built_in_names_and_missing_folders_are_refused(self):
         a = self.folder("a")
-        for bad in ("abs", "u", "", "a b", "+x"):
+        for bad in ("abs", "", "a b", "+x"):
             with self.assertRaises(NamesError, msg=bad):
                 names.make_root(a, bad, self.reg)
         with self.assertRaises(NamesError):
@@ -171,11 +166,10 @@ class TheRestoreRules(unittest.TestCase):
         self.assertEqual(str(names.own_place("docs/a.txt", flavor="posix", home="/home/me")), "/home/me/docs/a.txt")
         self.assertEqual(str(names.own_place("docs/a.txt", flavor="windows", home=WIN_HOME)), r"C:\Users\me\docs\a.txt")
         self.assertEqual(str(names.own_place("+work/photos/a.jpg", flavor="posix", home="/home/me", roots={"work": "/srv/work"})), "/srv/work/photos/a.jpg")
-        self.assertEqual(str(names.own_place("+u/bob/docs/a.txt", flavor="posix", home="/home/bob", user="bob")), "/home/bob/docs/a.txt")
 
     def test_everything_else_needs_a_destination_from_the_person(self):                 # S7
-        for name, user in (("+abs/e/work/x.bin", None), ("+u/alice/docs/a.txt", "bob"), ("+work/x", None), ("+u", "bob")):
-            self.assertIsNone(names.own_place(name, flavor="posix", home="/home/bob", user=user, roots={}), name)
+        for name in ("+abs/e/work/x.bin", "+work/x"):
+            self.assertIsNone(names.own_place(name, flavor="posix", home="/home/bob", roots={}), name)
 
     def test_a_dash_o_keeps_the_leaf_never_the_chain(self):
         rel = names.relative_to_leaf
@@ -183,7 +177,6 @@ class TheRestoreRules(unittest.TestCase):
         self.assertEqual(rel("+abs/e/work/x.bin", "+abs/e/work/x.bin"), ["x.bin"])
         self.assertEqual(rel("+abs/e/work/photos/a.jpg", "+abs/e/work/photos", contents=True), ["a.jpg"])
         self.assertEqual(rel("+work/photos/a.jpg", "+work"), ["photos", "a.jpg"], "a whole root goes straight into DIR: the place is never kept")
-        self.assertEqual(rel("+u/alice/docs/a.txt", "+u/alice/docs"), ["docs", "a.txt"])
         self.assertEqual(rel("docs/a.txt", "docs"), ["docs", "a.txt"])
         self.assertEqual(rel("+abs/unc/nas/share/d/f", "+abs/unc/nas/share/d"), ["d", "f"])
         with self.assertRaises(NamesError):
@@ -225,15 +218,6 @@ class TheRestoreRules(unittest.TestCase):
                 self.skipTest("symlinks need privileges here")
             with self.assertRaises(NamesError):
                 names.ensure_contained(str(dest), str(dest / "link" / "x"))
-
-
-class ThePeople(unittest.TestCase):
-    def test_a_handle_is_the_local_part_made_unique_with_the_domain(self):
-        self.assertEqual(names.user_handle("Alice@Example.com"), "alice")
-        self.assertEqual(names.user_handle("alice@other.org", {"alice"}), "alice-other.org")
-        self.assertEqual(names.user_handle("alice@other.org", {"alice", "alice-other.org"}), "alice-other.org-2")
-        self.assertEqual(names.user_handle("j.o'brien+x@e.com"), "j.o-brien-x")
-        self.assertEqual(names.user_handle("@e.com"), "user")
 
 
 class TheForms(unittest.TestCase):

@@ -1,11 +1,10 @@
 """Names: how a stored name is made from a path, and where a stored name may be restored (BLOB_NAMES.md; decision D129 revised, round 23).
 
-Four forms, **disjoint by their first component** (so no name can shadow another, and there is no mapping to configure):
+Three forms, **disjoint by their first component** (so no name can shadow another, and there is no mapping to configure):
 
 * inside ``$HOME`` and under no marker: the path relative to home, ``docs/a.txt`` (a top-level folder starting with ``+`` is refused);
 * below a folder that holds a ``.sfblob`` marker (``root: work``): ``+work/<path inside that folder>`` (the nearest marker above the path wins);
 * outside home, under no marker: ``+abs/<drive or first component>/...`` (``+abs/e/work/x.bin``, ``+abs/srv/data/y``, ``+abs/unc/host/share/f``; a WSL ``drvfs`` mount reads as its drive);
-* in a shared store, a person's home: ``+u/<user>/<path inside home>``.
 
 Everything here is a pure function of strings and a few callbacks, so the rules of Windows and of POSIX are both tested on any host (``flavor`` is ``"windows"`` or ``"posix"``).  What this module
 does **not** do: it reads no store, makes no request and writes nothing but a marker and this machine's list of roots.  **A marker is information, not authority**: it names a root, never a store,
@@ -27,7 +26,7 @@ Flavor = Literal["windows", "posix"]
 
 MARKER = ".sfblob"
 MARKER_HEAD = "# sfblob root v1"
-FIXED = ("abs", "u")                                      # first components the tool gives a meaning: not root names
+FIXED = ("abs",)                                      # first components the tool gives a meaning: not root names
 ROOT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 _DEVICE = re.compile(r"^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])\s*(\..*)?$", re.IGNORECASE)      # Win32 strips spaces before the dot: ``CON .txt`` is the console
 _WIN_BAD = set('<>:"|?*')
@@ -272,9 +271,9 @@ def _abs_parts(p: PurePath, flavor: Flavor, wsl_mounts: "Mapping[str, str] | Non
     return parts
 
 
-def name_of(path: str, *, flavor: Flavor, home: str, user: "str | None" = None, read_marker: "Callable[[PurePath], str | None]" = default_reader,
+def name_of(path: str, *, flavor: Flavor, home: str, read_marker: "Callable[[PurePath], str | None]" = default_reader,
             wsl_mounts: "Mapping[str, str] | None" = None) -> str:
-    """The stored name of *path* (a real, absolute path).  *user* is ``None`` in a store you own alone and the person's handle in a shared store (their home is then ``+u/<user>/...``)."""
+    """The stored name of *path* (a real, absolute path).  Nobody is named in the store: a shared library is one namespace, and who wrote what is the server's record (``modifier_*``)."""
     pure = _pure(flavor)
     path = strip_extended(path, flavor)
     p = pure(path)
@@ -288,9 +287,9 @@ def name_of(path: str, *, flavor: Flavor, home: str, user: "str | None" = None, 
     else:
         rel_home = _under(p, pure(home), flavor)
         if rel_home is not None:
-            if not user and rel_home and rel_home[0].startswith("+"):          # in a shared store a home is ``+u/<user>/...``: a ``+x`` folder in it is an ordinary name
+            if rel_home and rel_home[0].startswith("+"):
                 raise NamesError(f"a folder directly under home cannot start with '+': {rel_home[0]}", f"rename it: {pure(home) / rel_home[0]}")
-            parts = [*(["+u", user] if user else []), *rel_home]
+            parts = list(rel_home)
         else:
             parts = ["+abs", *_abs_parts(p, flavor, wsl_mounts)]
     out = [unicodedata.normalize("NFC", c) for c in parts]
@@ -301,29 +300,23 @@ def name_of(path: str, *, flavor: Flavor, home: str, user: "str | None" = None, 
 
 # ---- where a stored name may be restored -------------------------------------------------------------------------------------------------------------
 def anchor_length(parts: "list[str]") -> int:
-    """How many leading components of a name are the *place* and not the thing: ``+abs/e`` 2, ``+abs/unc/h/s`` 4, ``+u/alice`` 2, ``+work`` 1, a bare name 0."""
+    """How many leading components of a name are the *place* and not the thing: ``+abs/e`` 2, ``+abs/unc/h/s`` 4, ``+work`` 1, a bare name 0."""
     if not parts or not parts[0].startswith("+"):
         return 0
     if parts[0] == "+abs":
         return 4 if len(parts) > 1 and parts[1] == "unc" else min(2, len(parts))
-    if parts[0] == "+u":
-        return min(2, len(parts))
     return 1
 
 
-def own_base(name: str, *, flavor: Flavor, home: str, user: "str | None" = None, roots: "Mapping[str, str] | None" = None) -> "tuple[PurePath, list[str]] | None":
-    """The folder this machine restores *name* under by itself and the parts of the name below it (the safe root and the rest): home for a bare name or your own ``+u/<me>/...``, the folder
-    this machine knows for a ``+root/...``.  ``None`` for anything else (``+abs/...``, another person's ``+u/...``, an unknown root): the person says where with ``-o DIR``."""
+def own_base(name: str, *, flavor: Flavor, home: str, roots: "Mapping[str, str] | None" = None) -> "tuple[PurePath, list[str]] | None":
+    """The folder this machine restores *name* under by itself and the parts of the name below it (the safe root and the rest): home for a bare name, the folder
+    this machine knows for a ``+root/...``.  ``None`` for anything else (``+abs/...``, an unknown root): the person says where with ``-o DIR``."""
     parts = name.split("/")
     for c in parts:
         check_storable(c)
     pure = _pure(flavor)
     if parts[0] == "+abs":
         return None
-    if parts[0] == "+u":
-        if len(parts) < 2 or user is None or parts[1] != user:
-            return None
-        return pure(home), parts[2:]
     if parts[0].startswith("+"):
         folder = (roots or {}).get(parts[0][1:])
         return None if folder is None else (pure(folder), parts[1:])
@@ -359,10 +352,10 @@ def make_dirs_under(root: str, directory: "str | os.PathLike[str]") -> None:
             here.mkdir()
 
 
-def own_place(name: str, *, flavor: Flavor, home: str, user: "str | None" = None, roots: "Mapping[str, str] | None" = None) -> "PurePath | None":
-    """Where this machine restores *name* by itself: a bare name into home, ``+u/<me>/...`` into home, ``+root/...`` into the folder this machine knows for the root.  ``None`` for anything else
-    (``+abs/...``, another person's ``+u/...``, a root this machine does not know): the person says where with ``-o DIR``.  A component this OS cannot write raises ``NamesError``."""
-    found = own_base(name, flavor=flavor, home=home, user=user, roots=roots)
+def own_place(name: str, *, flavor: Flavor, home: str, roots: "Mapping[str, str] | None" = None) -> "PurePath | None":
+    """Where this machine restores *name* by itself: a bare name into home, ``+root/...`` into the folder this machine knows for the root.  ``None`` for anything else
+    (``+abs/...``, a root this machine does not know): the person says where with ``-o DIR``.  A component this OS cannot write raises ``NamesError``."""
+    found = own_base(name, flavor=flavor, home=home, roots=roots)
     if found is None:
         return None
     base, rest = found
@@ -403,20 +396,3 @@ def ensure_contained(dest: str, target: str) -> None:
         inside = False
     if not inside:
         raise NamesError(f"{target} resolves outside the destination {dest}")
-
-
-# ---- a person in a shared store ----------------------------------------------------------------------------------------------------------------------
-def user_handle(account: str, taken: "frozenset[str] | set[str]" = frozenset()) -> str:
-    """The handle of a Seafile account (``alice@example.com``): its local part in ``[a-z0-9._-]``, with the domain added when that handle is already another person's."""
-    local, _, domain = account.strip().lower().partition("@")
-    clean = re.sub(r"[^a-z0-9._-]+", "-", local).strip("-.") or "user"
-    if clean not in taken:
-        return clean
-    dom = re.sub(r"[^a-z0-9._-]+", "-", domain).strip("-.")
-    more = f"{clean}-{dom}" if dom else clean
-    i = 2
-    out = more
-    while out in taken or out in FIXED:
-        out = f"{more}-{i}"
-        i += 1
-    return out

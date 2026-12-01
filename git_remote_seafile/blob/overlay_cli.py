@@ -82,6 +82,14 @@ def default_label() -> str:
     return clean or "machine"
 
 
+def _me(store: Store) -> "str | None":
+    """The token's account, or ``None`` when the server does not say (then no warning about another account's version is made)."""
+    try:
+        return account_of(store)
+    except Refusal:
+        return None
+
+
 def account_of(store: Store) -> str:
     """The Seafile account of the token (``/api2/account/info/``): the server vouches for it."""
     info = store.client._json_or_none("/api2/account/info/") if hasattr(store.client, "_json_or_none") else None
@@ -89,6 +97,89 @@ def account_of(store: Store) -> str:
     if not isinstance(email, str) or not email:
         raise Refusal("no-account", "the server did not say which account this is", "check the login, or: sfblob init ADDRESS (without --shared)")
     return email
+
+
+@dataclass
+class Access:
+    """What the server says about this account and the library (round 24, B10): the owner, whether this account owns it, its permission (``rw`` or ``r``) and who else it is shared with.
+    Nothing is configured here: sharing is Seafile's own, done in its web UI.  Unknown (a server that did not answer) is "no restriction": the server still refuses what it refuses."""
+
+    owner: "str | None" = None
+    mine: bool = True
+    permission: "str | None" = None
+    shared_with: int = 0
+
+    def notes(self, store: Store, address: str) -> "list[str]":
+        out = []
+        base = address.rsplit("/", 1)[0]
+        if not self.mine and self.owner:
+            out.append(f"this library belongs to {self.owner} and is shared with you ({'read-only' if self.permission == 'r' else 'read-write'}); a name such as docs/a.txt is common to everyone who "
+                       f"uses this store; to keep yours apart use a folder of your own: sfblob init {base}/YOURFOLDER")
+        elif self.shared_with:
+            out.append(f"this library is shared with {_n(self.shared_with, 'other account')}; a name such as docs/a.txt is common to everyone who uses this store; "
+                       f"to keep yours apart use a folder of your own: sfblob init {base}/YOURFOLDER")
+        return out
+
+
+def library_access(store: Store) -> Access:
+    ask = getattr(store.client, "_json_or_none", None)
+    if ask is None:
+        return Access()
+    basic = ask(f"/api2/repos/{store.repo_id}/")
+    detail = ask(f"/api/v2.1/repos/{store.repo_id}/")
+    mine = not (isinstance(basic, dict) and basic.get("owner") == "share")
+    owner = detail.get("owner_email") if isinstance(detail, dict) else None
+    perm = detail.get("permission") if isinstance(detail, dict) else (basic.get("permission") if isinstance(basic, dict) else None)
+    shared = 0
+    if mine:
+        for kind in ("user", "group"):
+            rows = ask(f"/api2/repos/{store.repo_id}/dir/shared_items/?p=/&share_type={kind}")
+            shared += len(rows) if isinstance(rows, list) else 0
+    return Access(owner if isinstance(owner, str) else None, mine, perm if isinstance(perm, str) else None, shared)
+
+
+def require_write(store: Store) -> Access:
+    """The refusal a read-only share deserves, before any request is made to write (the server would refuse with a 403 later)."""
+    acc = library_access(store)
+    if acc.permission == "r":
+        raise Refusal("read-only", f"this library is shared with you read-only{f' by {acc.owner}' if acc.owner else ''}", "ask its owner for read-write, or use a library of your own: sfblob init seafile://LIBRARY/FOLDER")
+    return acc
+
+
+def _modifier_of(store: Store, layer: Any) -> "tuple[str, str, int] | None":
+    """Who the server says wrote this layer's file: ``(account, name, listed time)`` from the entry of the layer in its folder (every directory entry carries ``modifier_*``)."""
+    folder, _, leaf = layer.path.rpartition("/")
+    try:
+        listing = store._listing(f"{store.root}/{folder}", fresh=True)
+    except (StoreError, SeafileAPIError):
+        return None
+    for e in (listing.entries if listing is not None else []):
+        if e.get("name") == leaf and e.get("modifier_email"):
+            return str(e["modifier_email"]), str(e.get("modifier_name") or e["modifier_email"]), int(e.get("mtime") or 0)
+    return None
+
+
+def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str | None", limit: int = 5) -> "list[str]":
+    """Warnings for the paths this put replaces whose newest stored version another account wrote (a shared library is one namespace: told, not blocked; history keeps both)."""
+    if me is None:
+        return []
+    view = st.view_entries()
+    out: "list[str]" = []
+    layers = sorted(st.valid_layers(), key=lambda x: x.key, reverse=True)
+    for spec in specs:
+        old = view.get(spec.path)
+        if old is None:
+            continue
+        size = spec.source.stat().st_size
+        if old[1] == size and old[2] == spec.mtime_ns:
+            continue                                                    # the same file again (size and time): nothing is replaced
+        newest = next((x for x in layers if spec.path in ov.files_of(x)), None)
+        who = _modifier_of(store, newest) if newest is not None else None
+        if who is not None and who[0] != me:
+            out.append(f"{spec.path}: this put replaces the newest version, written by {who[1]} ({overlay_ops.iso(who[2])}); the older version stays in the history")
+        if len(out) >= limit:
+            break
+    return out
 
 
 def _ask_on_a_terminal(question: str) -> bool:
@@ -107,7 +198,6 @@ class Machine:
     env: "dict[str, str]" = field(default_factory=lambda: dict(os.environ))
     label: str = field(default_factory=default_label)
     open_store: "Callable[[str], Store] | None" = None            # address -> Store; ``None``: the 0.11 opener (a real server)
-    account: "Callable[[Store], str] | None" = None               # the Seafile account of the token, for a shared store's handle
     now: "Callable[[], float] | None" = None
     wsl_mounts: "dict[str, str] | None" = None
     open_caches: "list[MetaCache]" = field(default_factory=list)  # the record caches a command opened: closed when it ends (a locked file on Windows otherwise)
@@ -182,13 +272,9 @@ def _writer(m: Machine, store: Store, entry: "dict[str, Any] | None" = None) -> 
     return OverlayWriter(store, m.label, cache=_cache(m, store, entry), **kw)
 
 
-def _user(entry: "dict[str, Any]") -> "str | None":
-    return entry.get("user") if entry.get("shared") else None
-
-
 def _name_of(m: Machine, entry: "dict[str, Any]", real: str) -> str:
     try:
-        return names.name_of(real, flavor=m.flavor, home=m.realpath(m.home), user=_user(entry), wsl_mounts=m.wsl_mounts)
+        return names.name_of(real, flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
     except NamesError as exc:
         raise Refusal("name", str(exc), exc.hint) from None
 
@@ -213,17 +299,16 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             return 0
     base = parsed.library_name
     name = base if base not in stores else f"{base}-{parsed.repo_path.strip('/').replace('/', '-') or 'store'}"
-    entry: "dict[str, Any]" = {"address": args.address, "shared": bool(args.shared)}
-    if args.shared:
-        if m.account is None:
-            raise Refusal("no-account", "cannot tell which Seafile account this is", "sfblob init ADDRESS (without --shared) for a store you own alone")
-        entry["user"] = names.user_handle(m.account(store), {e.get("user") for e in stores.values() if e.get("user")})
+    entry: "dict[str, Any]" = {"address": args.address}
     stores[name] = entry
     _save(m, data)
     home = m.realpath(m.home)
-    p.line(f"store {name}: files under {home} are named from there" if not entry.get("shared") else f"store {name} (shared): your files are named +u/{entry['user']}/...")
+    p.line(f"store {name}: files under {home} are named from there")
+    acc = library_access(store)
+    for note in acc.notes(store, args.address):
+        p.note(f"Note: {note}")
     p.line("next: sfblob put PATH   (stores files and folders)   or   sfblob ls")
-    p.result({"store": name, "created": True, "shared": bool(entry["shared"]), "user": entry.get("user")})
+    p.result({"store": name, "created": True, "owner": acc.owner, "mine": acc.mine, "permission": acc.permission, "shared_with": acc.shared_with})
     return 0
 
 
@@ -261,7 +346,7 @@ class _Plan:
 
 
 def _is_place(name: str) -> bool:
-    """A name that is a place (home, a root, ``+abs/e``, ``+u/alice``): its own folder is never complete (draft 12 section 5, rule 2)."""
+    """A name that is a place (home, a root, ``+abs/e``): its own folder is never complete (draft 12 section 5, rule 2)."""
     parts = name.split("/") if name else []
     return not parts or (parts[0].startswith("+") and anchor_len(parts) == len(parts))
 
@@ -287,7 +372,7 @@ def _check_child(m: Machine, entry: "dict[str, Any]", here: str, component: str,
         names.check_storable(component)
     except NamesError as exc:
         raise Refusal("name", f"{full}: {exc}", "rename it; nothing was uploaded") from None
-    if here == "" and not _user(entry) and component.startswith("+"):
+    if here == "" and component.startswith("+"):
         raise Refusal("name", f"a folder directly under home cannot start with '+': {component}", f"rename it: {_quote(full)}")
 
 
@@ -405,8 +490,16 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         return 0
     if not plan.specs and not plan.complete:
         raise Refusal("nothing", "there is nothing to put", "name a file or a folder with files in it")
+    acc = require_write(store)
+    writer = _writer(m, store, entry)
+    if not acc.mine or acc.shared_with:                                 # a shared library is one namespace: say whose version this put replaces (told, not blocked)
+        try:
+            for w in replaced_versions(store, writer.read_store(), plan.specs, _me(store)):
+                p.note(f"Warning: {w}")
+        except (StoreError, SeafileAPIError):
+            pass
     try:
-        result = _writer(m, store, entry).put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped))
+        result = writer.put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped))
     except (StoreError, SeafileAPIError) as exc:
         raise Refusal("put", str(exc)) from None
     if not result.stored:
@@ -447,14 +540,12 @@ def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed:
     trimmed = typed.rstrip("/\\") if typed not in ("/", "\\") else ""
     absolute = m.realpath(os.path.join(m.cwd(), typed))
     try:
-        as_path = names.name_of(absolute, flavor=m.flavor, home=m.realpath(m.home), user=_user(entry), wsl_mounts=m.wsl_mounts)
+        as_path = names.name_of(absolute, flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
     except NamesError:
         as_path = None
     if as_path is not None and typed not in ("/",) and _under(view, as_path) and not (typed.startswith("+") and not os.path.exists(absolute)):
         return _Target(typed, as_path, "path", absolute, contents)
     nm = trimmed.replace("\\", "/")
-    if entry.get("shared") and not nm.startswith("+") and nm:
-        nm = f"+u/{entry['user']}/{nm}"
     if nm == "" and typed in ("/", "\\"):
         return _Target(typed, "", "name", None, True, True)
     if _under(view, nm):
@@ -570,12 +661,12 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if tgt.top:
                 raise Refusal("needs-output", "the whole store is not written anywhere by itself", "sfblob get / -o DIR")
             try:
-                own = names.own_base(tgt.name, flavor=flavor, home=home, user=_user(entry), roots=m.roots.load())
+                own = names.own_base(tgt.name, flavor=flavor, home=home, roots=m.roots.load())
             except NamesError as exc:
                 raise Refusal("name", str(exc), exc.hint) from None
             if own is None:
                 first = tgt.name.split("/")[0]
-                if first.startswith("+") and first not in ("+abs", "+u"):
+                if first.startswith("+") and first != "+abs":
                     raise Refusal("unknown-root", f"this machine has no folder for {first}", f"sfblob root {first[1:]} FOLDER   or   sfblob get {tgt.typed} -o DIR")
                 raise Refusal("needs-output", f"{tgt.name} is a name from outside your own place: it is not written anywhere by itself", f"sfblob get {tgt.typed} -o DIR")
         matched = _under(view, tgt.name, home=not tgt.top)
@@ -658,12 +749,10 @@ def _candidates(m: Machine, entry: "dict[str, Any]", typed: str) -> "list[str]":
     trimmed = typed.rstrip("/\\")
     out: "list[str]" = []
     try:
-        out.append(names.name_of(m.realpath(os.path.join(m.cwd(), typed)), flavor=m.flavor, home=m.realpath(m.home), user=_user(entry), wsl_mounts=m.wsl_mounts))
+        out.append(names.name_of(m.realpath(os.path.join(m.cwd(), typed)), flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts))
     except NamesError:
         pass
     nm = trimmed.replace("\\", "/")
-    if entry.get("shared") and not nm.startswith("+") and nm:
-        nm = f"+u/{entry['user']}/{nm}"
     if nm and nm not in out:
         out.append(nm)
     return out
@@ -693,6 +782,8 @@ def _size(n: int) -> str:
 
 def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
+    if not args.dry_run:
+        require_write(store)
     writer = _writer(m, store, entry)
     st = writer.read_store()
     view = st.view_entries()
@@ -749,6 +840,8 @@ def _what(rec: Any) -> str:
 
 def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
+    if not args.dry_run:
+        require_write(store)
     writer = _writer(m, store, entry)
     st = writer.read_store()
     live = overlay_ops.restorable(st)
@@ -856,6 +949,8 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if args.name not in STORE_SETTINGS:
         why = settings_mod.refusal(args.name, args.value)
         raise Refusal("unknown-setting", why or f"{args.name!r} is not a setting of a store", "sfblob config   (lists the settings)")
+    if args.value is not None and not args.dry_run:
+        require_write(store)
     if args.value is None:
         value, set_ = _setting_now(st, args.name)
         p.line(f"{args.name} = " + (_show_wait(value) if args.name == "wait" else str(value)) + ("" if set_ else "  (the default)"))
@@ -917,7 +1012,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
     dead = sum(1 for r in runs.values() if r.finished is None)
     expired = sum(1 for pf in st.pending if now > pf.mtime + pf.obj["ttl"] + ov.DRIFT)
-    return {"store": name, "address": entry["address"], "shared": bool(entry.get("shared")), "user": entry.get("user"), "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
+    return {"store": name, "address": entry["address"], "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
             "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,
             "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
             "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer}
@@ -985,6 +1080,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     if dry_run:
         p.line(f"  would delete {len(ours)} unreadable files by name")
         return 0
+    require_write(doc["_store"])
     try:
         overlay_ops._gate(writer)
     except overlay_ops.OpsRefusal as exc:
@@ -1017,8 +1113,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.line(f"store {name} ({entry['address']}): could not be read: {exc}")
             docs.append({"store": name, "error": str(exc)})
             continue
-        shared = f", shared as +u/{doc['user']}" if doc["shared"] else ""
-        p.line(f"store {name} ({doc['address']}{shared})")
+        p.line(f"store {name} ({doc['address']})")
         p.line(f"  {_n(doc['files'], 'file')}, {_size(doc['bytes'])} in {_n(doc['layers'], 'layer')}" + (f"; largest: {', '.join(f'{k} {_size(v)}' for k, v in doc['largest'])}" if doc["largest"] else ""))
         now_ts = (m.now or time.time)()
         for r in doc["deleted"]:
@@ -1141,7 +1236,6 @@ def _parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="verb", required=True)
     a = sub.add_parser("init", parents=[common], help="set up a store on this machine")
     a.add_argument("address", nargs="?")
-    a.add_argument("--shared", action="store_true")
     a = sub.add_parser("root", parents=[common], help="make a folder a root: one name on every machine")
     a.add_argument("name")
     a.add_argument("folder", nargs="?")
@@ -1215,7 +1309,7 @@ def machine_here() -> Machine:
             mounts = names.parse_wsl_mounts(Path("/proc/mounts").read_text(encoding="utf-8", errors="replace")) or None
         except OSError:
             mounts = None
-    return Machine(home=home, config_dir=cfg, cache_dir=Path(base) / "git-remote-seafile" / "meta", account=account_of, wsl_mounts=mounts,
+    return Machine(home=home, config_dir=cfg, cache_dir=Path(base) / "git-remote-seafile" / "meta", wsl_mounts=mounts,
                    confirm=_ask_on_a_terminal if sys.stdin.isatty() else None)
 
 
