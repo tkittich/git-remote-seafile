@@ -44,8 +44,8 @@ def lost(found):
 
 class TheConstants(unittest.TestCase):
     def test_they_are_in_the_real_order_and_not_equal(self):
-        self.assertLess(pm.E, pm.G)
-        self.assertLess(pm.G, pm.WAIT)
+        self.assertLess(pm.E, pm.WAIT)
+        self.assertEqual(pm.G, 0, "round 26: a tombstone is deleted at once; the library's trash is the week")
 
     def test_equal_constants_hide_the_keep_set_rule(self):
         flags = frozenset({"undo-pend", "undo-server"})
@@ -65,26 +65,29 @@ class TheDraftsRules(unittest.TestCase):
                     st = {}
                     states, found = pm.run(flags, scn, tmax, stats=st)
                     self.assertEqual(found, {}, found)
-                    self.assertGreater(states, 10000, "the search is not exploring")
+                    self.assertGreater(states, 5000, "the search is not exploring")           # 8,963 at G=0 (it was 20,837 with a grace): a tombstone is deleted at once, so fewer states
                     self.assertGreater(st["gone"], 0, f"h is never gone in {scn}: the final run is vacuous for every rule that frees")
 
     def test_a_run_in_new_cannot_free_anything_so_it_is_not_a_final_run(self):
         st = {}
-        pm.run(pm.F10, "new", 3, stats=st)
+        pm.run(pm.F10, "new", 2, stats=st)                              # TMAX 2: with G = 0 (round 26) a second run can free at TMAX 3, the scenario is final only where nothing can
         self.assertEqual(st["gone"], 0)
 
     def test_taking_a_rule_out_of_the_final_loses_where_it_can_fail(self):
         # Round 17 (GLM G1): the model carries the done file and adoption (0.11's ``runs.deletable``: a tombstone is deleted only a grace after the done file of the run that made
         # it, a dead run's are adopted), so a loss needs a later run: the rules below lose at TMAX 5, not 3 (the corpus rows).  The lost-layer read-back and the tomb-run hazard
-        # still lose at TMAX 3.  ``margin`` and the newest-expires rule are masked by ``rescue-now`` (the rows say so: ``masked_by``).
+        # still lose at TMAX 3.  no row is masked since round 26 (the grace is gone: ``masked_by`` is empty everywhere).
         for rule, out, tmax in (("layer-valid", {"layer-valid"}, 5), ("layer-rb", {"layer-rb"}, 3), ("margin", {"margin", "rescue-now"}, 5)):
             with self.subTest(rule):
                 _, found = pm.run(pm.F11A - out, "old", tmax, reduce=True)
                 self.assertTrue(lost(found), f"removing '{rule}' from the final configuration loses nothing")
         _, found = pm.run(pm.F11S | {"lf", "no-reread"}, "old", 3)
         self.assertTrue(lost(found))
-        _, found = pm.run(pm.F11A | {"tb-run"}, "old", 3)
-        self.assertIn("SHORTGRACE", found)
+        # Round 26 (Opus, ONE): with no grace the two grace hazards stop losing: aging a tombstone from its run file and deleting an orphan without adopting it are SAFE at G = 0 (there is no
+        # grace to shorten), so they are checked as SAFE_ALONE rows, not as rules of the final.
+        for hazard in ({"tb-run"}, {"dies", "tb-orphan"}):
+            _, found = pm.run(pm.F11A | hazard, "old", 3)
+            self.assertEqual(found, {}, (hazard, found))
 
     @unittest.skipUnless(DEEP, "set PENDING_MODEL_DEEP=1 (about a minute)")
     def test_the_final_at_r1_tmax_4_is_safe_and_loses_without_the_undo_record(self):
@@ -137,7 +140,7 @@ class EachRuleIsAnAblationPair(unittest.TestCase):
 
     def test_the_docstring_ablation_names_equal_the_ablations(self):
         # Round 14's G17, built in round 15: every pair is named in the draft's list of rules and nothing is listed that is not a pair.
-        self.assertGreaterEqual(len(pm.ABLATIONS), 12)
+        self.assertGreaterEqual(len(pm.ABLATIONS), 10)                  # twelve until round 26 took the renewal and the two grace rows out
         self.assertEqual(len(set(pm.ABLATIONS)), len(pm.ABLATIONS))
 
 
@@ -208,7 +211,7 @@ class CanonCommutesWithTheSteps(unittest.TestCase):
     def check(self, flags, scn, tmax, cap):
         from collections import deque
         v = frozenset(flags)
-        keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
+        keys = ("TMAX", "E", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
         saved = {k: getattr(pm, k) for k in keys}
         pm.TMAX = tmax
         try:
@@ -325,7 +328,7 @@ class TheTrailCorpus(unittest.TestCase):
         for c in corpus:
             with self.subTest(c["rule"], scn=c["scenario"], ends_in=c["ends_in"]):
                 self.assertIsNotNone(c["ends_in"], "a rule of the final has no losing trail even with its maskers removed")
-                keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
+                keys = ("TMAX", "E", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
                 saved = {k: getattr(pm, k) for k in keys}
                 pm.TMAX = c["tmax"]
                 for k, val in c["constants"].items():
@@ -344,7 +347,7 @@ class TheTrailCorpus(unittest.TestCase):
     def test_a_masked_rule_says_so(self):
         import json
         corpus = {c["rule"]: c for c in json.loads(self.PATH.read_text(encoding="utf-8"))}
-        self.assertEqual({k for k, c in corpus.items() if c["masked_by"]}, {"no_drift_allowance_against_a_clock_step", "the_put_keeps_the_latest_expires_it_wrote"})
+        self.assertEqual({k for k, c in corpus.items() if c["masked_by"]}, set())
 
     def test_the_annotations_in_the_file_are_the_models_own(self):
         """The cheap half of the deep test (round 25: the file had drifted from ``pm.MUTATIONS`` and ``pm.EDITS`` and nothing noticed, the deep test being skipped): the rule, the
@@ -370,7 +373,7 @@ class TheFinalWithAMarginBelowTheExpiry(unittest.TestCase):
         for flags, scn in ((pm.F11A, "old"), (pm.F11A, "r1"), (pm.F11S, "old")):
             with self.subTest(scn=scn, split="split-read" in flags):
                 st: dict = {}
-                _, found = pm.run(flags, scn, 8, consts={"E": 3, "G": 4, "WAIT": 5, "MARGIN": 1}, stats=st, reduce=True, cap=3_000_000)
+                _, found = pm.run(flags, scn, 8, consts={"E": 3, "G": 0, "WAIT": 5, "MARGIN": 1}, stats=st, reduce=True, cap=3_000_000)      # G = 0 since round 26: the final deletes its own tombstones at once, so a grace of 4 would be shortened by design
                 self.assertEqual(found, {})
                 self.assertGreater(st["gone"], 0)
 

@@ -139,8 +139,8 @@ class TheLayerReadBackRow(_Base):
 class TheRowsStillToReplay(unittest.TestCase):
     def test_the_rows_that_need_a_housekeeper_an_undo_or_a_person_are_the_expected_ones(self):
         needs = {name for name, c in ROWS.items() if {r[1] for r in c["steps"]} - PUT_SIDE}
-        self.assertEqual(len(ROWS), 16)
-        self.assertEqual(needs, set(ROWS) - {"no_readback_of_the_layer"})          # the renewal row has a housekeeper in it: its put side is replayed above
+        self.assertEqual(len(ROWS), 11)                                           # sixteen until round 26 took the renewal rows and the two grace rows out
+        self.assertEqual(needs, set(ROWS) - {"no_readback_of_the_layer"})          # the other rows have a housekeeper, an undo or a person in them; this one's put side is replayed above
         self.assertTrue(REPLAYED <= set(ROWS))
 
 

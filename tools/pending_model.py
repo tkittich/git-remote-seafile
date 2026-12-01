@@ -2,8 +2,8 @@
 """An exhaustive small model of the pending file, ``undo`` and housekeeping (BLOB_FOR_A_PERSON.md draft 11, sections 4 and 7).
 
 Stdlib only.  Grown from the round 11 to 15 review models: Opus (the split steps, the scenarios ``r1``/``r2``, the lost layer and undo record;
-round 15: ``hkrun``, ``tomb-first``, ``skew``, ``margin``, ``ttl2``/``ttlmax``, ``rm-unreadable``), GLM-5.4 (the housekeeper's clock, UNAVAILABLE),
-Qwen (``tb-run`` and SHORTGRACE), Gemini and Opus (the symmetry reduction), with the constants in the **real order** (expiry < grace < wait) and
+round 15: ``hkrun``, ``tomb-first``, ``skew``, ``margin``, ``rm-unreadable``; the renewal flags ``ttl2``, ``ttlmax`` and ``draft7`` went in round 26), GLM-5.4 (the housekeeper's clock, UNAVAILABLE),
+Qwen (``tb-run`` and SHORTGRACE), Gemini and Opus (the symmetry reduction), with the constants in the **real order** (expiry < wait; the grace is 0 since round 26: an ``auto`` run deletes its own tombstones at once and the server's trash is the week) and
 every check split from the write it guards.  Each *flag* turns one rule on or off (or one hazard in), so that a rule with no ablation that
 loses is a rule nothing checks (the pattern of tools/protocol_model.py and tools/view_model.py).
 
@@ -12,8 +12,8 @@ four scenarios: "old" (R written long ago, past its ``free-after``), "new" (the 
 "r1" / "r2" (R was written before t=0 and is still inside its wait, so that an undo and EARLY can be reached at a short TMAX: in "new"
 nothing can be freed before t=5, and a final configuration run there only is **vacuous**).  A housekeeper has 0.11's shape: write its run
 file (``hkrun``: its "now" is that listed time), read, **tombstone, then re-read, then rename back at once** what a reading names or delete
-the tombstones that a done file proves a grace old (``tomb-first``: the draft's and the code's order), remove expired pending files.  P
-writes its pending file (it may come back unreadable, or be lost), reads it back and checks presence (uploads if absent); it may renew; it
+the tombstones it made (``delete-own``) or that a done file proves a grace old (grace 0: any finished run's) (``tomb-first``: the draft's and the code's order), remove expired pending files.  P
+writes its pending file (it may come back unreadable, or be lost), reads it back and checks presence (uploads if absent); there is no renewal (round 22: a put past its lease starts again); it
 writes its layer (which may be lost, or stamped a second early by a stepping server clock: ``skew``); it lists the layer and deletes its
 pending file.  An unreadable pending file stops a housekeeper (fail closed) until its put deletes it (``rm-unreadable``).  A tombstone has an
 identity (``<sha>.gc-<run>``: an age origin, a serial, the true time it was made).  Times are listed (server) seconds.
@@ -48,6 +48,7 @@ Flags (a configuration is a frozenset of them):
   hkrun          the housekeeper's "now" is the listed time of the run file it writes first (a step of its own, then any stall)
   hkclock        the housekeeper's now runs HK seconds ahead (the hazard; with hkrun: the run file stamped ahead of the layers)
   tomb-first     tombstone, then re-read, then rename back (atomic read only)
+  delete-own     (round 25, B1; round 26) after its re-read a run deletes the tombstones it MADE in the same run (``auto``): the server's trash is the safety net, no grace is waited
   tb-run         (hazard) a tombstone is aged from its run file's listed time, not from the done file: the run that acts late deletes it at once
   dies           (round 23, B4) a housekeeper may die after it tombstoned (an exception, a kill): its tombstones stay with no done file, an orphan for the next run to adopt
   tb-orphan      (hazard, round 23, B4) a run deletes at once a tombstone it did not make and whose run has no done file (its files are gone, or the run is still going): instead of adopting
@@ -57,10 +58,8 @@ Flags (a configuration is a frozenset of them):
   margin         housekeeping judges a pending file expired only after expires + MARGIN (the drift allowance)
   rmargin        a delete record frees its bytes at rec + WAIT + MARGIN (the code's record-side drift; SAFE_ALONE only: the finals do not carry it, round 18)
   budget         (with tomb-first) a run over BUDGET seconds by a local monotonic clock renames back its own tombstones and stops
-  ttl2, ttlmax   a pending file stores its own ttl (the setting changed between two writes); ttlmax: the put keeps the LATEST expires it wrote
   rm-unreadable  the put deletes its own unreadable pending file by exact name before writing again
   lost           a pending write may answer success and never be stored; only a read-back sees it     noRB   no read-back
-  draft7         a renewal listed after the old pending file expired is still trusted (no lapse rule)
   putclock       P judges its deadline by its own clock, SK behind
   no-reread      the re-read left out
   stop-unreadable the run **stops** when it meets an unreadable pending file (the draft's words, section 4 (6); its tombstones stay): without it the housekeeper blocks until the put removes the file (the older model)
@@ -75,7 +74,7 @@ import os
 import sys
 from collections import deque
 
-E, E2, G, WAIT, SK, HK, SKEWK, BUDGET, MARGIN = 1, 2, 2, 3, 3, 1, 1, 0, 1
+E, G, WAIT, SK, HK, SKEWK, BUDGET, MARGIN = 1, 0, 3, 3, 1, 1, 0, 1       # G = 0 since round 26: an auto run deletes its tombstones at once (``delete-own``); the server's trash is the week
 TMAX = 3
 
 
@@ -137,42 +136,30 @@ def steps(s, scn, v):
 
     if now < TMAX:
         yield "tick", S(now=now + 1)
-    ttls = (E, E2) if "ttl2" in v else (E,)
-    # --- the put ---
-    if ph in ("start", "renew"):
-        for ttl in ttls:
-            tl = f" ttl={ttl}" if "ttl2" in v else ""
-            for ok in (True, False):
-                yield f"P writes pending{tl}{'' if ok else ' (unreadable)'}", S(pend=pend | {("P", now, ok, ttl)}, ph=("rb" if ph == "start" else "rrb", now, ok, ttl))
-            if "lost" in v:
-                yield f"P writes pending{tl} (reported ok, LOST)", S(ph=("rb" if ph == "start" else "rrb", now, "lost", ttl))
+    # --- the put (round 26: no renewal; the lease is fixed at ``E`` and a put past it starts again) ---
+    if ph == "start":
+        for ok in (True, False):
+            yield f"P writes pending{'' if ok else ' (unreadable)'}", S(pend=pend | {("P", now, ok, E)}, ph=("rb", now, ok, E))
+        if "lost" in v:
+            yield "P writes pending (reported ok, LOST)", S(ph=("rb", now, "lost", E))
     if isinstance(ph, tuple) and ph[0] != "Lq":
         kind, t, ok, ttl = ph
         lost_but_trusted = False
         if ok == "lost" and "noRB" in v:
             ok, lost_but_trusted = True, True
         if ok == "lost":
-            yield "P reads back: not there, writes again", S(ph="start" if kind == "rb" else "renew")
+            yield "P reads back: not there, writes again", S(ph="start")
         elif not ok:
             if "rm-unreadable" in v:       # the put deletes its own unreadable file by exact name (it protects nothing the put needs)
-                yield "P reads back: unreadable, deletes it, writes again", S(ph="start" if kind == "rb" else "renew", pend=pend - {("P", t, False, ttl)})
+                yield "P reads back: unreadable, deletes it, writes again", S(ph="start", pend=pend - {("P", t, False, ttl)})
             else:
-                yield "P reads back: unreadable, writes again", S(ph="start" if kind == "rb" else "renew")
+                yield "P reads back: unreadable, writes again", S(ph="start")
         else:
             drop = frozenset(x for x in pend if x[0] == "P" and x[1] < t)
-            ndl = t + ttl
-            if "ttlmax" in v and dl is not None:
-                ndl = max(dl, ndl)
-            if lost_but_trusted and kind == "rb":
+            if lost_but_trusted:
                 yield "P trusts its lost pending, checks presence" + ("" if present else ", uploads"), S(present=True, dl=t + ttl, ph="ok")
-            elif lost_but_trusted:
-                yield "P trusts its lost renewal", S(dl=ndl, ph="ok")
-            elif kind == "rb":
-                yield "P reads back, checks presence" + ("" if present else ", uploads"), S(present=True, dl=t + ttl, ph="ok", pend=pend - drop)
-            elif "draft7" in v or t <= dl:
-                yield "P renewal read back", S(dl=ndl, ph="ok", pend=pend - drop)
             else:
-                yield "P renewal late: rechecks" + ("" if present else ", uploads"), S(present=True, dl=t + ttl, ph="ok", pend=pend - drop)
+                yield "P reads back, checks presence" + ("" if present else ", uploads"), S(present=True, dl=t + ttl, ph="ok", pend=pend - drop)
     if ph == "ok":
         clock = now - SK if "putclock" in v else now
         if clock <= dl:
@@ -180,7 +167,6 @@ def steps(s, scn, v):
                 yield "P checks its deadline: ok", S(ph="chk")
             else:
                 yield "P writes layer (before expiry)", S(lay=2, ph="L")
-            yield "P renews", S(ph="renew")
         else:
             yield "P past expiry: a new pending, then a recheck", S(ph="start")
     if ph == "chk":
@@ -324,6 +310,8 @@ def steps(s, scn, v):
             _, rt, k, c, seen, ex, t0, made = snap
             mine = seen & tombs
             old = {t for t in mine if ((rt - t[0] >= G) if "tb-run" in v else ((t[3] is not None and rt - t[3] >= G) or ("tb-orphan" in v and t[3] is None and t not in made)))}   # 0.11: a done file a grace old
+            if "delete-own" in v:
+                old = old | (mine & made)                     # round 25, B1: a run deletes the tombstones it made after its re-read; the server's trash holds them
             def closed(tb):                                   # this run's done file: what it made or adopted and leaves is dated now
                 return frozenset((t[0], t[1], t[2], now) if (t in mine and t[3] is None) else t for t in tb)
             if k:
@@ -512,9 +500,9 @@ def search(v, scn, cap=4_000_000, stats=None, reduce=False):
 
 
 def run(flags, scn, tmax=None, consts=None, stats=None, cap=4_000_000, reduce=False):
-    """``search`` with a TMAX and constants set for the call; ``consts``: a dict of any of E, E2, G, WAIT, SK, HK, SKEWK, BUDGET, MARGIN."""
+    """``search`` with a TMAX and constants set for the call; ``consts``: a dict of any of E, G, WAIT, SK, HK, SKEWK, BUDGET, MARGIN."""
     g = globals()
-    keys = ("TMAX", "E", "E2", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
+    keys = ("TMAX", "E", "G", "WAIT", "SK", "HK", "SKEWK", "BUDGET", "MARGIN")
     old = {k: g[k] for k in keys}
     if tmax is not None:
         g["TMAX"] = tmax
@@ -558,8 +546,8 @@ F10 = frozenset({"split-layer", "layer-valid", "split-undo", "undo-record", "und
                  "lost-layer", "layer-rb", "lost-undo", "undo-rb", "rescue-now"})
 F10A = F10 - {"split-read"}                       # the atomic read (tomb-first is built for it)
 # draft 11: tomb-first (the code's order), the run file's listed time, the drift allowance against a stepping clock, the put's own unreadable file deleted
-F11A = F10A | {"tomb-first", "hkrun", "margin", "rm-unreadable", "skew"}
-F11S = F10 | {"hkrun", "margin", "rm-unreadable", "skew"}       # the split read, in the model's order (tomb-first is built for the atomic read only)
+F11A = F10A | {"tomb-first", "hkrun", "margin", "rm-unreadable", "skew", "delete-own"}
+F11S = F10 | {"hkrun", "margin", "rm-unreadable", "skew", "delete-own"}       # the split read, in the model's order (tomb-first is built for the atomic read only)
 FINAL = {                             # (flags, TMAX, scenarios).  Two housekeepers pass the 4M-state cap with tomb-first or the split read
     "draft 11, atomic read, tomb-first, one housekeeper": (F11A, 3, ("old", "r1")),
     "draft 11, split read, one housekeeper": (F11S, 3, ("old", "r1")),
@@ -575,14 +563,10 @@ ABLATIONS = {                         # name -> (with the rule, without it, scen
     "keep_set_without_a_dead_puts_deleted_layers_objects": (_U, _U - {"keep-deleted"}, ("new",), 4),
     "layers_first_and_no_reread": (frozenset({"split-read", "lf"}), frozenset({"split-read", "lf", "no-reread"}), ("old",), 3),
     "no_readback_of_the_pending_file_with_a_lost_write": (_L | {"lost"}, _L | {"lost", "noRB"}, ("old",), 5),
-    "renewal_trusted_after_the_old_expiry": (_L - {"keep-deleted"}, (_L - {"keep-deleted"}) | {"draft7"}, ("old",), 3),
     "housekeeper_with_a_clock_of_its_own": (_L | {"hkrun"}, _L | {"hkclock"}, ("old",), 3),
     "no_readback_of_the_layer_with_a_lost_write": (_L | {"lost-layer", "layer-rb"}, _L | {"lost-layer"}, ("old",), 3),
     "no_readback_of_the_undo_record_with_a_lost_write": (_U | {"undo-record", "lost-undo", "undo-rb"}, _U | {"undo-record", "lost-undo"}, ("r1",), 3),
     "no_drift_allowance_against_a_clock_step": (_L | {"skew", "margin"}, _L | {"skew"}, ("old",), 4),
-    "a_tombstone_aged_from_its_run_file": (_T | {"hkrun"}, _T | {"hkrun", "tb-run"}, ("old",), 3),
-    "an_orphan_tombstone_is_adopted_not_deleted": (_T | {"hkrun", "dies"}, _T | {"hkrun", "dies", "tb-orphan"}, ("old",), 4),
-    "the_put_keeps_the_latest_expires_it_wrote": (_L | {"ttl2"}, _L | {"ttl2", "ttlmax"}, ("old",), 4, {"E": 3, "E2": 1, "G": 4, "WAIT": 5}),
     "undo_writes_a_pending_file_when_it_may_start_after_free_after": (_U | {"late-undo"}, (_U - {"undo-pend"}) | {"late-undo"}, ("r1",), 3),
 }
 SAFE_ALONE = {                        # not ablations: each rule alone is enough, or the clock does not matter; each must stay SAFE (TMAX 3)
@@ -591,6 +575,8 @@ SAFE_ALONE = {                        # not ablations: each rule alone is enough
     "the_clients_clock_for_a_put (the listed time of the layer judges)": F10 | {"putclock"},
     "undo_server_off (undo's window by a slow clock: not a rule)": F10 - {"undo-server"},
     "record_side_drift (the code's ``free-after + drift``: the model's atomic reads cannot lose without it, round 18 GLM G4)": F11A | {"rmargin"},
+    "a_tombstone_aged_from_its_run_file (a grace hazard: with no grace to shorten it is SAFE, round 26)": F11A | {"tb-run"},
+    "an_orphan_tombstone_deleted_not_adopted (a grace hazard: SAFE at G = 0, round 26; the adoption is kept by the code's tests and the kill soak)": F11A | {"dies", "tb-orphan"},
 }
 SCENARIOS = ("old", "new", "r1", "r2")
 
@@ -605,21 +591,16 @@ BASES = {"F11A": F11A, "F11S": F11S}
 RULES = {
     "layer_counts_even_if_listed_late": ("F11A", {"layer-valid"}, set(), "old", 5, {}, []),
     "keep_set_keeps_a_dead_puts_deleted_layers_objects": ("F11A", {"keep-deleted"}, set(), "new", 5, {}, []),
-    "renewal_trusted_after_the_old_expiry": ("F11A", set(), {"draft7"}, "old", 5, {}, []),
     "pending_file_trusted_after_a_lost_write": ("F11A", set(), {"noRB"}, "old", 5, {}, []),
     "layers_first_and_no_reread": ("F11S", set(), {"lf", "no-reread"}, "old", 3, {}, []),
     "housekeeper_with_a_clock_of_its_own": ("F11A", set(), {"hkclock"}, "old", 3, {}, []),
-    "a_tombstone_aged_from_its_run_file": ("F11A", set(), {"tb-run"}, "old", 3, {}, []),
-    "an_orphan_tombstone_is_adopted_not_deleted": ("F11A", set(), {"dies", "tb-orphan"}, "old", 4, {}, []),
     "no_readback_of_the_layer": ("F11A", {"layer-rb"}, set(), "old", 3, {}, []),
     "no_readback_of_the_undo_record": ("F11A", {"undo-rb"}, set(), "r1", 3, {}, []),
     "undo_removes_the_record_after_a_stall": ("F11A", {"undo-record"}, set(), "new", 5, {}, []),
     "undo_writes_a_pending_file_when_it_may_start_late": ("F11A", {"undo-pend"}, {"late-undo"}, "r1", 3, {}, []),
-    "no_drift_allowance_against_a_clock_step": ("F11A", {"margin", "rescue-now"}, set(), "old", 5, {}, ["rescue-now"]),
-    "the_put_keeps_the_latest_expires_it_wrote": ("F11A", {"rescue-now"}, {"ttl2", "ttlmax"}, "old", 4, {"E": 3, "E2": 1, "G": 4, "WAIT": 5}, ["rescue-now"]),
+    "no_drift_allowance_against_a_clock_step": ("F11A", {"margin"}, set(), "old", 5, {}, []),     # unmasked since round 26: with no grace ``rescue-now`` no longer hides the loss (LOSS in 11); the model cannot see ``rescue-now`` any more, the code's tests pin it
     # the same two rules in the split-read final, where nothing masks them (round 18, GLM G4): rows the replay can check as they stand once a housekeeper exists
     "no_drift_allowance_in_the_split_read": ("F11S", {"margin"}, set(), "old", 5, {}, []),
-    "the_put_keeps_the_latest_expires_it_wrote_in_the_split_read": ("F11S", set(), {"ttl2", "ttlmax"}, "old", 4, {"E": 3, "E2": 1, "G": 4, "WAIT": 5}, []),
 }
 
 
@@ -628,8 +609,6 @@ RULES = {
 #: subclass (the replay) or needs the housekeeper's later slices; ``tests/test_pending_model.py`` checks that every ``old`` still occurs once, so a mutation cannot rot.
 EDITS = {
     "housekeeper_with_a_clock_of_its_own": ([("git_remote_seafile/blob/overlay_hk.py", "now = run_file.listed", "now = int(self.local_now())")], ["tests.test_overlay_hk"]),
-    "a_tombstone_aged_from_its_run_file": ([("git_remote_seafile/blob/runs.py", "run.finished is not None and me.started - run.finished >= grace_seconds",
-                                             "run.finished is not None and me.started - run.started >= grace_seconds")], ["tests.test_blob_runs"]),
     "layer_counts_even_if_listed_late": ([("git_remote_seafile/blob/overlay_put.py", "if layer.listed > expires:", "if False:"),
                                           ("git_remote_seafile/blob/overlay.py", "return sorted((x for x in self.layers if x.mtime <= x.obj[\"expires\"]), key=lambda x: x.key)",
                                            "return sorted(self.layers, key=lambda x: x.key)")], ["tests.test_overlay_put", "tests.test_blob_overlay"]),
@@ -644,17 +623,12 @@ MUTATIONS = {
     "pending_file_trusted_after_a_lost_write": "writer: ``write_pending`` skips ``read_back`` and the listing check (a pending file reported ok is trusted)",
     "layers_first_and_no_reread": "housekeeper: read ``layers/`` and ``deletes/`` before ``pending/`` and skip the re-read before the delete",
     "housekeeper_with_a_clock_of_its_own": "housekeeper: ``now`` is ``time.time()``, not the listed time of its run file",
-    "a_tombstone_aged_from_its_run_file": "housekeeper / ``runs.deletable``: a tombstone's age is measured from its run file's listed time, not from the ``.done`` file of the run that made it",
-    "renewal_trusted_after_the_old_expiry": "retired in round 22 (the renewals were cut: a pending file's lease is fixed at 24 hours); kept as the record of a protocol the code no longer has",
-    "an_orphan_tombstone_is_adopted_not_deleted": "housekeeper (slice 3d, built round 23): a tombstone whose run has no file in ``gc/runs`` is deleted at once by the run that finds it instead of being renamed to the run's own suffix, re-read and aged from its done file",
     "no_readback_of_the_layer": "writer (replayed): ``write_record`` for a layer believes the answer and does not list the folder (two mutants: the local clock as its time; the size check dropped)",
     "no_readback_of_the_undo_record": "undo writer: the undo record is not listed before the command says back",
     "undo_removes_the_record_after_a_stall": "undo writer: no undo record; the delete record is removed or the undo is not judged by its ``expires``",
     "undo_writes_a_pending_file_when_it_may_start_late": "undo writer: no pending file and no presence check before the undo record (a late undo)",
-    "no_drift_allowance_against_a_clock_step": "core: ``keep_set`` drops ``drift`` from the pending expiry (and the housekeeper's ``rescue-now`` is off: the row is masked)",
+    "no_drift_allowance_against_a_clock_step": "core: ``keep_set`` drops ``drift`` from the pending expiry",
     "no_drift_allowance_in_the_split_read": "core: ``keep_set`` drops ``drift`` from the pending expiry, with a housekeeper that reads ``pending/`` before it tombstones and ``layers/`` after (no ``rescue-now`` change)",
-    "the_put_keeps_the_latest_expires_it_wrote_in_the_split_read": "writer: after a renewal the layer records the **first** pending file's ``expires`` (``max`` of the two) instead of the newest's, with the split-read housekeeper",
-    "the_put_keeps_the_latest_expires_it_wrote": "writer: after a renewal the put keeps the older file's ``expires`` (and the housekeeper's ``rescue-now`` is off: the row is masked)",
 }
 
 
@@ -693,8 +667,8 @@ def main(argv) -> int:
     global TMAX, E, G, WAIT
     if len(argv) > 4:
         E, G, WAIT = int(argv[2]), int(argv[3]), int(argv[4])
-    if not E < G < WAIT:
-        print(f"WARNING: E={E} G={G} WAIT={WAIT} are not in the real order (E < G < WAIT): a green run means less than it looks")
+    if not E < WAIT:
+        print(f"WARNING: E={E} WAIT={WAIT} are not in the real order (E < WAIT): a green run means less than it looks")
     if len(argv) > 5:
         flags = frozenset(x for x in argv[5].split(",") if x)
         for scn in SCENARIOS:

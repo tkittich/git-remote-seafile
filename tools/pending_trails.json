@@ -80,46 +80,11 @@
    ],
    [
     3,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
-   ],
-   [
-    4,
-    "clock",
-    "tick"
-   ],
-   [
-    5,
-    "clock",
-    "tick"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 5)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 tombstones nothing"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    5,
     "put",
     "P writes layer (listed LATE: counts)"
    ],
    [
-    5,
+    3,
     "housekeeper 1",
     "H1 deletes 1 old tombstone(s)"
    ]
@@ -187,167 +152,6 @@
    [
     3,
     "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
-   ],
-   [
-    4,
-    "clock",
-    "tick"
-   ],
-   [
-    5,
-    "clock",
-    "tick"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 5)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=False)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 tombstones nothing"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 deletes 1 old tombstone(s)"
-   ]
-  ],
-  "tmax": 5
- },
- {
-  "add": [
-   "draft7"
-  ],
-  "base": "F11A",
-  "constants": {},
-  "ends_in": "LOSS",
-  "masked_by": [],
-  "mutation": "retired in round 22 (the renewals were cut: a pending file's lease is fixed at 24 hours); kept as the record of a protocol the code no longer has",
-  "remove": [],
-  "rule": "renewal_trusted_after_the_old_expiry",
-  "scenario": "old",
-  "steps": [
-   [
-    0,
-    "put",
-    "P writes pending"
-   ],
-   [
-    1,
-    "clock",
-    "tick"
-   ],
-   [
-    1,
-    "put",
-    "P reads back, checks presence"
-   ],
-   [
-    1,
-    "put",
-    "P renews"
-   ],
-   [
-    2,
-    "clock",
-    "tick"
-   ],
-   [
-    3,
-    "clock",
-    "tick"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 3)"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 tombstones h"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
-   ],
-   [
-    4,
-    "clock",
-    "tick"
-   ],
-   [
-    5,
-    "clock",
-    "tick"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 5)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 tombstones nothing"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    5,
-    "put",
-    "P writes pending"
-   ],
-   [
-    5,
-    "put",
-    "P renewal read back"
-   ],
-   [
-    5,
-    "put",
-    "P checks its deadline: ok"
-   ],
-   [
-    5,
-    "put",
-    "P writes layer (listed in time)"
-   ],
-   [
-    5,
-    "housekeeper 1",
     "H1 deletes 1 old tombstone(s)"
    ]
   ],
@@ -403,46 +207,11 @@
    ],
    [
     0,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
-   ],
-   [
-    1,
-    "clock",
-    "tick"
-   ],
-   [
-    2,
-    "clock",
-    "tick"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 2)"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 tombstones nothing"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    2,
     "put",
-    "P writes layer (listed in time, STAMPED BACK)"
+    "P writes layer (listed in time)"
    ],
    [
-    2,
+    0,
     "housekeeper 1",
     "H1 deletes 1 old tombstone(s)"
    ]
@@ -499,42 +268,32 @@
     "H1 acts (tombstones h)"
    ],
    [
-    1,
-    "clock",
-    "tick"
-   ],
-   [
-    2,
-    "clock",
-    "tick"
-   ],
-   [
-    2,
+    0,
     "housekeeper 1",
-    "H1 writes its run file (its now: 2)"
+    "H1 writes its run file (its now: 0)"
    ],
    [
-    2,
+    0,
     "housekeeper 1",
     "H1 reads layers/+deletes/"
    ],
    [
-    2,
+    0,
     "put",
-    "P writes layer (listed in time, STAMPED BACK)"
+    "P writes layer (listed in time)"
    ],
    [
-    2,
+    0,
     "put",
     "P deletes its pending"
    ],
    [
-    2,
+    0,
     "housekeeper 1",
     "H1 reads pending/ (keep=False, cand=True)"
    ],
    [
-    2,
+    0,
     "housekeeper 1",
     "H1 acts (deletes a tombstone)"
    ]
@@ -554,7 +313,7 @@
     "now = int(self.local_now())"
    ]
   ],
-  "ends_in": "SHORTGRACE",
+  "ends_in": "LOSS",
   "masked_by": [],
   "mutation": "housekeeper: ``now`` is ``time.time()``, not the listed time of its run file",
   "red_in": [
@@ -566,28 +325,8 @@
   "steps": [
    [
     0,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 1)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 tombstones h"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
+    "put",
+    "P writes pending"
    ],
    [
     1,
@@ -596,69 +335,23 @@
    ],
    [
     1,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 2)"
+    "put",
+    "P reads back, checks presence"
    ],
    [
     1,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    1,
-    "housekeeper 1",
-    "H1 tombstones nothing"
-   ],
-   [
-    1,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    1,
-    "housekeeper 1",
-    "H1 deletes 1 old tombstone(s)"
-   ]
-  ],
-  "tmax": 3
- },
- {
-  "add": [
-   "tb-run"
-  ],
-  "base": "F11A",
-  "constants": {},
-  "edits": [
-   [
-    "git_remote_seafile/blob/runs.py",
-    "run.finished is not None and me.started - run.finished >= grace_seconds",
-    "run.finished is not None and me.started - run.started >= grace_seconds"
-   ]
-  ],
-  "ends_in": "SHORTGRACE",
-  "masked_by": [],
-  "mutation": "housekeeper / ``runs.deletable``: a tombstone's age is measured from its run file's listed time, not from the ``.done`` file of the run that made it",
-  "red_in": [
-   "tests.test_blob_runs"
-  ],
-  "remove": [],
-  "rule": "a_tombstone_aged_from_its_run_file",
-  "scenario": "old",
-  "steps": [
-   [
-    0,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 0)"
-   ],
-   [
-    1,
-    "clock",
-    "tick"
+    "put",
+    "P checks its deadline: ok"
    ],
    [
     2,
     "clock",
     "tick"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 writes its run file (its now: 3)"
    ],
    [
     2,
@@ -677,28 +370,8 @@
    ],
    [
     2,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 2)"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 tombstones nothing"
-   ],
-   [
-    2,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
+    "put",
+    "P writes layer (listed in time, STAMPED BACK)"
    ],
    [
     2,
@@ -707,68 +380,6 @@
    ]
   ],
   "tmax": 3
- },
- {
-  "add": [
-   "dies",
-   "tb-orphan"
-  ],
-  "base": "F11A",
-  "constants": {},
-  "ends_in": "SHORTGRACE",
-  "masked_by": [],
-  "mutation": "housekeeper (slice 3d, built round 23): a tombstone whose run has no file in ``gc/runs`` is deleted at once by the run that finds it instead of being renamed to the run's own suffix, re-read and aged from its done file",
-  "remove": [],
-  "rule": "an_orphan_tombstone_is_adopted_not_deleted",
-  "scenario": "old",
-  "steps": [
-   [
-    0,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 0)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 tombstones h"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 dies after tombstoning: no done file"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 0)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 tombstones nothing"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 deletes 1 old tombstone(s)"
-   ]
-  ],
-  "tmax": 4
  },
  {
   "add": [],
@@ -917,46 +528,11 @@
    ],
    [
     3,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
-   ],
-   [
-    4,
-    "clock",
-    "tick"
-   ],
-   [
-    5,
-    "clock",
-    "tick"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 5)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 tombstones nothing"
-   ],
-   [
-    5,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    5,
     "undo",
     "undo removes R (LATE)"
    ],
    [
-    5,
+    3,
     "housekeeper 1",
     "H1 deletes 1 old tombstone(s)"
    ]
@@ -1005,46 +581,11 @@
    ],
    [
     1,
-    "housekeeper 1",
-    "H1 deletes 0 old tombstone(s)"
-   ],
-   [
-    2,
-    "clock",
-    "tick"
-   ],
-   [
-    3,
-    "clock",
-    "tick"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 3)"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 tombstones nothing"
-   ],
-   [
-    3,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    3,
     "undo",
     "undo removes R"
    ],
    [
-    3,
+    1,
     "housekeeper 1",
     "H1 deletes 1 old tombstone(s)"
    ]
@@ -1056,61 +597,33 @@
   "base": "F11A",
   "constants": {},
   "ends_in": "LOSS",
-  "masked_by": [
-   "rescue-now"
-  ],
-  "mutation": "core: ``keep_set`` drops ``drift`` from the pending expiry (and the housekeeper's ``rescue-now`` is off: the row is masked)",
+  "masked_by": [],
+  "mutation": "core: ``keep_set`` drops ``drift`` from the pending expiry",
   "remove": [
-   "margin",
-   "rescue-now"
+   "margin"
   ],
   "rule": "no_drift_allowance_against_a_clock_step",
   "scenario": "old",
   "steps": [
    [
     0,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 0)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    0,
     "put",
     "P writes pending"
-   ],
-   [
-    0,
-    "put",
-    "P reads back, checks presence"
-   ],
-   [
-    0,
-    "put",
-    "P checks its deadline: ok"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 tombstones h"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 re-reads (keep=True)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 acts (nothing)"
    ],
    [
     1,
     "clock",
     "tick"
+   ],
+   [
+    1,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    1,
+    "put",
+    "P checks its deadline: ok"
    ],
    [
     2,
@@ -1130,7 +643,7 @@
    [
     2,
     "housekeeper 1",
-    "H1 tombstones nothing"
+    "H1 tombstones h"
    ],
    [
     2,
@@ -1149,137 +662,6 @@
    ]
   ],
   "tmax": 5
- },
- {
-  "add": [
-   "ttl2",
-   "ttlmax"
-  ],
-  "base": "F11A",
-  "constants": {
-   "E": 3,
-   "E2": 1,
-   "G": 4,
-   "WAIT": 5
-  },
-  "ends_in": "LOSS",
-  "masked_by": [
-   "rescue-now"
-  ],
-  "mutation": "writer: after a renewal the put keeps the older file's ``expires`` (and the housekeeper's ``rescue-now`` is off: the row is masked)",
-  "remove": [
-   "rescue-now"
-  ],
-  "rule": "the_put_keeps_the_latest_expires_it_wrote",
-  "scenario": "old",
-  "steps": [
-   [
-    0,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 0)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    0,
-    "put",
-    "P writes pending ttl=3"
-   ],
-   [
-    0,
-    "put",
-    "P reads back, checks presence"
-   ],
-   [
-    0,
-    "put",
-    "P renews"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 tombstones h"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 re-reads (keep=True)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 acts (nothing)"
-   ],
-   [
-    1,
-    "clock",
-    "tick"
-   ],
-   [
-    1,
-    "put",
-    "P writes pending ttl=1"
-   ],
-   [
-    2,
-    "clock",
-    "tick"
-   ],
-   [
-    3,
-    "clock",
-    "tick"
-   ],
-   [
-    3,
-    "put",
-    "P renewal read back"
-   ],
-   [
-    3,
-    "put",
-    "P checks its deadline: ok"
-   ],
-   [
-    4,
-    "clock",
-    "tick"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 4)"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 tombstones nothing"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    4,
-    "put",
-    "P writes layer (listed in time, STAMPED BACK)"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 deletes 1 old tombstone(s)"
-   ]
-  ],
-  "tmax": 4
  },
  {
   "add": [],
@@ -1296,48 +678,8 @@
   "steps": [
    [
     0,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 0)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 reads pending/"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 reads layers/+deletes/ (keep=False, cand=True)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 re-reads the first listing"
-   ],
-   [
-    0,
     "put",
     "P writes pending"
-   ],
-   [
-    0,
-    "put",
-    "P reads back, checks presence"
-   ],
-   [
-    0,
-    "put",
-    "P checks its deadline: ok"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 re-reads the second listing"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 acts (tombstones h)"
    ],
    [
     1,
@@ -1345,9 +687,49 @@
     "tick"
    ],
    [
+    1,
+    "put",
+    "P reads back, checks presence"
+   ],
+   [
+    1,
+    "put",
+    "P checks its deadline: ok"
+   ],
+   [
     2,
     "clock",
     "tick"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 writes its run file (its now: 2)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads pending/"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 reads layers/+deletes/ (keep=False, cand=True)"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads the first listing"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 re-reads the second listing"
+   ],
+   [
+    2,
+    "housekeeper 1",
+    "H1 acts (tombstones h)"
    ],
    [
     2,
@@ -1386,142 +768,5 @@
    ]
   ],
   "tmax": 5
- },
- {
-  "add": [
-   "ttl2",
-   "ttlmax"
-  ],
-  "base": "F11S",
-  "constants": {
-   "E": 3,
-   "E2": 1,
-   "G": 4,
-   "WAIT": 5
-  },
-  "ends_in": "LOSS",
-  "masked_by": [],
-  "mutation": "writer: after a renewal the layer records the **first** pending file's ``expires`` (``max`` of the two) instead of the newest's, with the split-read housekeeper",
-  "remove": [],
-  "rule": "the_put_keeps_the_latest_expires_it_wrote_in_the_split_read",
-  "scenario": "old",
-  "steps": [
-   [
-    0,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 0)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 reads pending/"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 reads layers/+deletes/ (keep=False, cand=True)"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 re-reads the first listing"
-   ],
-   [
-    0,
-    "put",
-    "P writes pending ttl=3"
-   ],
-   [
-    0,
-    "put",
-    "P reads back, checks presence"
-   ],
-   [
-    0,
-    "put",
-    "P renews"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 re-reads the second listing"
-   ],
-   [
-    0,
-    "housekeeper 1",
-    "H1 acts (tombstones h)"
-   ],
-   [
-    1,
-    "clock",
-    "tick"
-   ],
-   [
-    1,
-    "put",
-    "P writes pending ttl=1"
-   ],
-   [
-    2,
-    "clock",
-    "tick"
-   ],
-   [
-    3,
-    "clock",
-    "tick"
-   ],
-   [
-    3,
-    "put",
-    "P renewal read back"
-   ],
-   [
-    3,
-    "put",
-    "P checks its deadline: ok"
-   ],
-   [
-    4,
-    "clock",
-    "tick"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 4)"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 reads pending/"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 reads layers/+deletes/ (keep=False, cand=True)"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 re-reads the first listing"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 re-reads the second listing"
-   ],
-   [
-    4,
-    "put",
-    "P writes layer (listed in time, STAMPED BACK)"
-   ],
-   [
-    4,
-    "housekeeper 1",
-    "H1 acts (deletes a tombstone)"
-   ]
-  ],
-  "tmax": 4
  }
 ]
