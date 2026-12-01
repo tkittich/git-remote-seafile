@@ -1157,7 +1157,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool) -> "list[
     only housekeeping's tombstone holds is renamed back first (section 4 (6))."""
     store: Store = doc["_store"]
     st = doc["_st"]
-    keep, _cand = st.keep_set(int(overlay_ops.server_floor(st)))        # the store's own time, never this machine's clock (round 25: a clock 30 days fast hid a lost object undo still promises)
+    keep, _cand = st.keep_set(int(overlay_ops.server_now(store, st)))   # the server's time (its listed records, its ``Date`` header), never this machine's clock (round 25: a clock 30 days fast hid a lost object undo still promises); round 27 (Gemini C1): not the newest record alone, or an object ``auto`` freed on a quiet store was "still kept" and ``--verify`` pulled it back out of the trash
     where: "dict[str, str]" = {}
     objs: "dict[str, int]" = {}
     for layer in st.valid_layers():

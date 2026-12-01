@@ -25,7 +25,7 @@ from typing import Any, Callable
 from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
-from . import overlay_gc, recover
+from . import overlay_gc, overlay_ops, recover
 from . import runs as runs_mod
 from . import settings
 from .settings import DEFAULT_WAIT, GRACE, PRUNE_AFTER, RESTORE_QUIET, TRASH_FLOOR  # noqa: F401  (GRACE: the old shared name, still read by tests)
@@ -161,7 +161,7 @@ class Housekeeper:
         report.mode = mode
         return False
 
-    def _history(self, st: ov.Store, report: Report) -> None:
+    def _history(self, st: ov.Store, report: Report, now: "int | None" = None) -> None:
         """The history guard for the live waits of *st* (and the store's own wait); on the held read again, so a longer wait that landed between the reads is checked."""
         undos = st._undos_by_record()
         live = [d for d in st.deletes if (not st._cancelled(undos, d, d.obj["path"]) if d.obj["path"] is not None
@@ -174,7 +174,9 @@ class Housekeeper:
         report.blocked = not ok
         if not ok and why not in report.notes:
             report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
-        newest = max((x.mtime for x in (*st.layers, *st.pending, *st.deletes, *st.undos, *st.settings)), default=0)
+        # "Now" for the quiet week after a library restore: the run file's listed time when there is one, else the server's time as far as it is known (round 27, Gemini 6.3: the newest *record*
+        # never moves on a quiet store, so a restore stayed "recent" for ever and ``auto`` was blocked 15 days later).
+        newest = now if now is not None else overlay_ops.server_now(self.store, st)
         try:
             reverted = last_revert(self.client, self.repo, since=newest - RESTORE_QUIET)
         except HistoryUnanswered as exc:
@@ -185,7 +187,7 @@ class Housekeeper:
             return
         if reverted is not None and newest - reverted < RESTORE_QUIET:
             report.blocked = True                                   # a library restore is recent: records and objects may have gone back in time; nothing is freed until a grace has passed
-            note = f"the library was restored to an older state on {reverted}: nothing is freed until a grace (7 days) has passed, so what changed can be seen"
+            note = f"the library was restored to an older state on {overlay_ops.iso(reverted)}: nothing is freed for 7 days after that, so what changed can be seen"
             if note not in report.notes:
                 report.notes.append(note)
 
@@ -355,7 +357,7 @@ class Housekeeper:
                 return {"refused": why}
             if self._judge(st, report):                                 # a setting or a longer wait that landed between the two reads (round 23, Gemini 1.3.3)
                 return {"refused": report.refused}
-            self._history(st, report)
+            self._history(st, report, now)
             self.held = st                                              # the quarantine and the pending-file delete use the store this run decided from
         keep, cand = st.keep_set(now)
         notes: list[str] = []

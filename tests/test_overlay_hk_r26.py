@@ -150,3 +150,29 @@ class AFinishedRunWhoseBodyCannotBeReadIsAdopted(_Auto):
         self.assertEqual(second.removed_runs, [first.run])
         third = self.hk.report()
         self.assertEqual((third.adopted, third.deleted), ([], []))
+
+
+class TheServersTimeIsNotTheNewestRecord(_Auto):
+    def history(self, time_: object) -> None:
+        real = self.store.client._json_or_none
+
+        def answer(path: str):
+            if "/history/" in path:
+                return {"data": [{"commit_id": "c" * 40, "description": "Reverted library to status at 2026-12-01 05:47:00.", "time": time_}, {"commit_id": "b" * 40, "description": 'Added "x".', "time": 1}], "more": False}
+            return real(path)
+
+        self.store.client._json_or_none = answer                                      # type: ignore[method-assign]
+
+    def test_a_library_restore_stops_blocking_when_the_run_is_a_week_past_it_on_a_quiet_store(self):
+        """Round 27 (Gemini 6.3): "recent" was measured from the newest record, which never moves on a store nobody writes to: a restore blocked ``auto`` for ever."""
+        from git_remote_seafile.blob import overlay as ov
+        h = self.put_and_delete()
+        self.due_time()
+        newest = max(x.mtime for x in (*self.writer.read_store().layers, *self.writer.read_store().deletes))
+        self.history(newest - 100)
+        first = self.hk.report()
+        self.assertTrue(first.blocked, "inside the week: blocked")
+        self.stub.clock += 8 * 86400 + ov.DRIFT                                       # eight days later, and nobody wrote anything
+        second = self.hk.report()
+        self.assertFalse(second.blocked, second.notes)
+        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}"])

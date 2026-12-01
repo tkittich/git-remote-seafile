@@ -237,6 +237,15 @@ class TheDailyHousekeeping(_Cli):
         self.assertIn("housekeeping (auto)", out)
         self.assertEqual(self.blob_objects(), [], "the bytes went to the trash from a plain `status`")
 
+    def test_verify_after_the_walk_away_free_does_not_pull_the_object_back_out_of_the_trash(self):
+        """Round 27 (Gemini C1): ``status --verify`` kept the deleted object in its keep set (the newest record never moved), reported it gone, and restored it from the trash: ``auto`` undone."""
+        self.delete_and_walk_away()
+        self.ok("status")
+        self.assertEqual(self.blob_objects(), [])
+        out = self.ok("status", "--verify")
+        self.assertNotIn("PROBLEM", out)
+        self.assertEqual(self.blob_objects(), [], "still freed after the verify")
+
     def test_ls_frees_it_too(self):
         self.delete_and_walk_away()
         self.ok("ls")
