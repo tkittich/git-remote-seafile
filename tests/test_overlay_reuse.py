@@ -37,9 +37,10 @@ class TheRestoreRecord(_Auto):
         r = self.hk.report()
         self.assertTrue(r.blocked)
         self.assertTrue(any("the library was restored to an older state" in n for n in r.notes), r.notes)
-        self.assertEqual(r.deleted, [], "nothing is deleted while a restore is recent (a quarantine is reversible and still goes on)")
+        self.assertEqual(r.deleted, [], "nothing is deleted while a restore is recent")
         self.assertEqual(r.freed_bytes, 0)
-        self.assertEqual(r.tombstoned, [h])
+        self.assertEqual(r.tombstoned, [], "and nothing is renamed either (round 26: a blocked run could not delete what it renamed, so the tombstone would only be a leftover)")
+        self.assertEqual(r.due, [h], "it still says what is due")
 
     def test_an_old_restore_and_a_history_without_one_block_nothing(self):
         h = self.put_and_delete()

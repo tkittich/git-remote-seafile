@@ -855,7 +855,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(f"deleted {what}; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
         out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after)})
     if mode_name == "auto":
-        p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT + settings_mod.GRACE)} at the earliest (the library's own history expiry decides when quota returns)")
+        p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT + hk_mod.DAY)} (housekeeping runs about once a day; the library's own history expiry decides when quota returns)")
     else:
         p.line(f"housekeeping is {mode_name}: nothing is freed until `sfblob config housekeeping auto`; the files are hidden and `undo` brings them back until the date above")
     hk_done = _housekeep_daily(m, p, sess)

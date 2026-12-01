@@ -103,7 +103,9 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         out.notes.append("this run frees nothing: " + ("the library's history is too short for the wait (see the note above)" if report.blocked else "the two routes of the keep set disagree"))
 
     # ---- the batch -------------------------------------------------------------------------------------------------------------------------------
-    order = sorted(report.due, reverse=int(run, 16) % 2 == 1)          # two housekeepers then work from the two ends
+    # Round 26 (Opus, plan step 4): a run that is blocked (the library's history is too short to free anything) or that doubts its own keep set renames nothing: the tombstones it
+    # would make could not be deleted, and in a library with no history they would only be leftovers.  It still reports what is due.
+    order = [] if (report.blocked or report.disagreement) else sorted(report.due, reverse=int(run, 16) % 2 == 1)          # two housekeepers then work from the two ends
     batch: list[str] = []
     total = 0
     for h in order:
@@ -219,6 +221,8 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     # ``now < newest`` read as "the server's clock stepped back" and sent every tombstone back).  Those checks were made at step (3), on the read the decision came from.
     verdict, why = st2.verdict(None, layers_seen=st.layers_seen)
     keep, _cand = st2.keep_set(now)
+    setting2 = st2.setting("housekeeping")
+    still_auto = setting2 is not None and setting2.obj["value"] == "auto"      # round 26 (Opus): a mode that was changed between the decision and this re-read is honoured: the delete below happens in this run
     everything = verdict == "refuse"                                    # a re-read that cannot be trusted names nothing it can free: every tombstone of this run goes back
     if everything:
         out.notes.append(f"the re-read refused ({why}): this run's tombstones go back")
@@ -254,7 +258,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
         out.notes.append(f"{len(set(out.unrescued)) + len(named_and_gone)} object(s) a reading names could not be brought back this run (the next run's inventory sees them; `get` and `verify` rescue meanwhile)")
     # the body of the done file: the tombstones this run leaves, **as the settle root listed them**, and every folder it worked in (a rename that lands late is then found next time)
     left = [h for h in wanted_all if h not in set(out.rescued)]
-    if report.mode == "auto" and not report.blocked and not report.disagreement and not everything:
+    if report.mode == "auto" and still_auto and not report.blocked and not report.disagreement and not everything:
         left = _delete_own(hk, report, out, state, left, keep, over_budget)
     out.left = _group(left)
     for h in batch:
@@ -270,13 +274,14 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
     two housekeepers, grace 0, 1, 2: SAFE), found the week-long quarantine bought nothing the library's own history does not.  A tombstone is left when a reading names its object, when
     the object is listed under its own name too (a duplicate: slice 3c deals with it later), or when it is not a file.  Returns what is left, for the done body."""
     kept: "list[str]" = []
+    mine = 0
     for h in left:
         tomb = state[h].tombs[0] if state[h].tombs else None
         entry = state[h].entries.get(tomb) if tomb else None
         if tomb is None or entry is None or entry.get("type") == "dir" or h in keep or state[h].own or over_budget():
             kept.append(h)
             continue
-        if len(out.deleted) >= BATCH_OBJECTS:
+        if mine >= BATCH_OBJECTS:                                       # round 26 (Opus): this run's own deletes only; what _delete_old deleted earlier does not count against them
             kept.append(h)
             continue
         try:
@@ -284,6 +289,7 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
         except SeafileAPIError:
             kept.append(h)                                              # a 404 or a failed request: the tombstone is still where it was; the next run finds it
             continue
+        mine += 1
         out.deleted.append(tomb)
         out.freed_bytes += int(entry.get("size") or 0)
     return kept
