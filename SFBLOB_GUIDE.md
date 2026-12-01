@@ -15,7 +15,7 @@ It is for people who keep **their own files** (photos, datasets, documents, back
 - [5. Is it all right? `status`](#5-is-it-all-right-status)
 - [6. A library you share](#6-a-library-you-share)
 - [7. Coming from 0.11: `migrate`](#7-coming-from-011-migrate)
-- [8. Scripts](#8-scripts)
+- [8. Scripts, and 0.11's commands](#8-scripts-and-011s-commands)
 - [9. What to know before you rely on it](#9-what-to-know-before-you-rely-on-it)
 - [10. Commands](#10-commands)
 
@@ -38,6 +38,7 @@ sfblob put photos/ notes.txt        # stores what is new; says "already there" w
 sfblob ls                           # what is stored, newest view
 sfblob ls photos                    # one folder
 sfblob get photos/2019 -o restore/  # restores it there; without -o, to where it came from (a file outside your home needs -o)
+sfblob get a.jpg -o copy.jpg        # one file: a path that does not exist yet is the file's new name (end it with / to make a folder)
 sfblob get photos/a.jpg --at 2d     # as it was two days ago (an age, a date or a layer id)
 ```
 
@@ -45,7 +46,7 @@ sfblob get photos/a.jpg --at 2d     # as it was two days ago (an age, a date or 
 - `put FOLDER` stores the folder **as a whole**: a file you removed from the folder since the last put is no longer in the view. The earlier version is still in the history (`get --at`, `ls --history`).
 - `--dry-run` shows what would happen and writes nothing. `--exclude PATTERN` leaves files out of a folder put.
 - `get` never overwrites: a file that differs is reported and left; `--overwrite` replaces it. Every file it writes is checked against its hash before it is handed over.
-- `ls --long` adds the time and what deleting each thing would free; `ls --history PATH` lists the versions of one path; `ls --deleted` lists what a delete hid and until when `undo` works.
+- `ls PATH --long` adds the time of each entry and, for a folder, what deleting it (with its older versions) would free; `ls --history PATH` lists the versions of one path; `ls --deleted` lists what a delete hid and until when `undo` works.
 
 ## 3. Names
 
@@ -80,7 +81,7 @@ sfblob config housekeeping auto      # free the bytes after the wait (see below)
 | `tombstone` | also renames the due objects to `<sha>.gc-<run>` and deletes nothing: a way to watch that nothing needs to be brought back |
 | `auto` | also deletes them |
 
-In `tombstone` and `auto`, a run happens by itself at the end of a `put` or `delete`, and from a plain `status` or `ls`, at most once a day, on any machine that can write. So a delete you walk away from is freed the next time you look at the store. A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. `get` and `status --verify` look in the trash and restore an object that went missing, and check it against its hash first.
+In `tombstone` and `auto`, a run happens by itself at the end of a `put` or `delete`, and from a plain `status` (not `ls`, which only reads), at most once a day, on any machine that can write. So a delete you walk away from is freed the next time you run `status`. A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name (`<sha>.gc-<run>`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that went missing, and check it against its hash first.
 
 For that net to exist, housekeeping frees nothing unless **all** of these hold, and says which does not:
 
@@ -91,7 +92,7 @@ For that net to exist, housekeeping frees nothing unless **all** of these hold, 
 
 The owner of the library can empty the trash or shorten its history later, and the tool cannot see or stop that. Freed space returns to your quota when Seafile expires the history, not when the file is deleted.
 
-**Suggested first use on a store you care about:** leave it on `report-only` for a few days and read what `status` says is due; set `tombstone` for a week and check that `status` reports nothing brought back; then set `auto`.
+**Suggested first use on a store you care about:** leave it on `report-only` for a few days and read the `due to free now` line of `status`; set `tombstone` for a week and watch the `housekeeping` line that `put`, `delete` and `status` print: it says `brought back N` when a run found an object that something still names, and that should stay at nothing; then set `auto`.
 
 ## 5. Is it all right? `status`
 
@@ -121,9 +122,9 @@ sfblob ls migrated
 
 For each pin there is a folder `migrated/<pin>/`, and the objects no pin holds go to `migrated/_unpinned/`, so nothing you stored becomes garbage because of the migration. Names come from a record file you point to, else from this machine's put log, else they are `sha256-<12 hex>`. 0.11 kept neither times nor the executable bit: every migrated file has the time of the migration and is not executable. Pins that name an object the store does not hold (0.11 allowed it) are listed. **It changes nothing and frees nothing:** the pins and the marker are not touched, so a 0.11 client can still `put --pin` into the store. A second run writes nothing unless a pin changed; a file you deleted from `migrated/` comes back if a pin still names it.
 
-## 8. Scripts
+## 8. Scripts, and 0.11's commands
 
-Every command takes `--json` and prints one document with `"schema": 1` and `"ok": true|false`; a refusal has `code`, `reason` and `hint`. Exit codes: `0` done, `1` refused (the hint is a command that works), `2` a usage error, `3` the server or the network failed (run the same command again), `4` part of a `get` could not be restored. A command that cannot be sure does nothing and says why.
+0.11's commands (`path`, `cat`, `exists`, `stat`, `pin`, `unpin`, `gc`, `verify`, `usage`, `log`, `payload-record`, and 0.11's own `put`, `get`, `ls`, `init`, `status`) live under `sfblob raw ...`: `sfblob raw pin ...`. Every command of this guide takes `--json` and prints one document with `"schema": 1` and `"ok": true|false` (false whenever the exit code is not 0); a refusal has `code`, `reason` and `hint`. Exit codes: `0` done, `1` refused (the hint is a command that works), `2` a usage error, `3` the server or the network failed (run the same command again), `4` part of a `get` could not be restored. A command that cannot be sure does nothing and says why.
 
 ## 9. What to know before you rely on it
 

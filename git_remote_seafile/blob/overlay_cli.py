@@ -559,8 +559,9 @@ def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] |
     for n in report.notes:
         p.note(f"Note: {n}")
     done = {"tombstoned": len(report.tombstoned), "rescued": len(report.rescued), "deleted": len(report.deleted), "freed_bytes": report.freed_bytes, "mode": report.mode}
-    if report.tombstoned or report.deleted:
-        p.line(f"housekeeping ({report.mode}): set aside {_n(len(report.tombstoned), 'object')}, deleted {_n(len(report.deleted), 'quarantined object')}, {_size(report.freed_bytes)} freed")
+    if report.tombstoned or report.deleted or report.rescued:
+        p.line(f"housekeeping ({report.mode}): set aside {_n(len(report.tombstoned), 'object')}, deleted {_n(len(report.deleted), 'quarantined object')}, {_size(report.freed_bytes)} freed"
+               + (f", brought back {_n(len(report.rescued), 'object')} that something still names" if report.rescued else ""))
     return done
 
 
