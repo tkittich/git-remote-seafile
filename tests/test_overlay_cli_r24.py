@@ -21,7 +21,8 @@ class _R24(_Cli):
     def setUp(self) -> None:
         super().setUp()
         self.ok("init", ADDRESS)
-        self.machine.confirm = lambda q: True
+        self.asked: "list[str]" = []
+        self.machine.confirm = lambda q: (self.asked.append(q), True)[1]
 
     def view(self) -> "dict[str, tuple]":
         return self.writer.read_store().view_entries()
@@ -270,7 +271,7 @@ class TheSettingsAndTheContract(_R24):
         self.ok("put", "b.txt")
         newest = sorted(self.writer.read_store().valid_layers(), key=lambda x: x.key)[-1].id
         out = self.ok("delete", "--at", newest[:12], "--yes")
-        self.assertIn("1 files; the bytes only they hold (6 bytes)", out)
+        self.assertIn("1 file; the bytes only they hold (6 bytes)", out)       # --yes: the plan is printed, nothing is asked
 
     def test_delete_in_auto_prints_the_quota_date_with_the_grace(self):                                      # A7, D92
         self.stub.clock += 2

@@ -76,6 +76,25 @@ class Printer:
             self.err.write(f"Error: {r.reason}\n" + (f"Hint: {r.hint}\n" if r.hint else ""))
 
 
+def default_label() -> str:
+    """This machine's label for the records: the host name made into what the format accepts (letters, digits, ``.``, ``_``, ``-``; at most 32)."""
+    clean = re.sub(r"[^A-Za-z0-9._-]+", "-", socket.gethostname()).strip("-.")[:32]
+    return clean or "machine"
+
+
+def account_of(store: Store) -> str:
+    """The Seafile account of the token (``/api2/account/info/``): the server vouches for it."""
+    info = store.client._json_or_none("/api2/account/info/") if hasattr(store.client, "_json_or_none") else None
+    email = info.get("email") if isinstance(info, dict) else None
+    if not isinstance(email, str) or not email:
+        raise Refusal("no-account", "the server did not say which account this is", "check the login, or: sfblob init ADDRESS (without --shared)")
+    return email
+
+
+def _ask_on_a_terminal(question: str) -> bool:
+    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+
+
 @dataclass
 class Machine:
     """What the commands need from this machine; the tests build one over temporary folders and the stub."""
@@ -86,7 +105,7 @@ class Machine:
     flavor: Flavor = "windows" if os.name == "nt" else "posix"
     cwd: "Callable[[], str]" = field(default=os.getcwd)
     env: "dict[str, str]" = field(default_factory=lambda: dict(os.environ))
-    label: str = field(default_factory=socket.gethostname)
+    label: str = field(default_factory=default_label)
     open_store: "Callable[[str], Store] | None" = None            # address -> Store; ``None``: the 0.11 opener (a real server)
     account: "Callable[[Store], str] | None" = None               # the Seafile account of the token, for a shared store's handle
     now: "Callable[[], float] | None" = None
@@ -147,7 +166,8 @@ def _cache(m: Machine, store: Store, entry: "dict[str, Any] | None" = None) -> "
         return None
     try:
         m.cache_dir.mkdir(parents=True, exist_ok=True)
-        key = store_key(str(getattr(store.client, "server_url", "") or ""), store.repo_id, store.root, "", str((entry or {}).get("user") or ""))
+        marker = getattr(store, "marker", None)
+        key = store_key(str(getattr(store.client, "server_url", "") or ""), store.repo_id, store.root, str(marker.get("id", "")) if isinstance(marker, dict) else "", str((entry or {}).get("user") or ""))
         cache = MetaCache(str(m.cache_dir / f"meta-v{SCHEMA}.sqlite"), key)
         m.open_caches.append(cache)
         return cache
@@ -202,6 +222,7 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     _save(m, data)
     home = m.realpath(m.home)
     p.line(f"store {name}: files under {home} are named from there" if not entry.get("shared") else f"store {name} (shared): your files are named +u/{entry['user']}/...")
+    p.line("next: sfblob put PATH   (stores files and folders)   or   sfblob ls")
     p.result({"store": name, "created": True, "shared": bool(entry["shared"]), "user": entry.get("user")})
     return 0
 
@@ -346,7 +367,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                     plan.bytes += st.st_size
                     plan.specs.append(FileSpec(sub, Path(full), st.st_mtime_ns, bool(exec_bits and st.st_mode & stat.S_IXUSR)))
                     count += 1
-            plan.lines.append(f"{t}: {top or '(home)'}  ({count} files)")
+            plan.lines.append(f"{t}: {top or '(home)'}  ({_n(count, 'file')})")
         else:
             st = os.stat(real)
             if not stat.S_ISREG(st.st_mode):
@@ -391,13 +412,13 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if not result.stored:
         raise Refusal("put", result.why or "the put was not stored", "run it again")
     total = plan.bytes
-    p.line(f"store {name}: {len(plan.specs)} files, {total} bytes")
+    p.line(f"store {name}: {_n(len(plan.specs), 'file')}, {_size(total)}")
     for ln in plan.lines:
         p.line(ln)
     for sk in plan.skipped[:5]:
         p.note(f"Note: {sk} is a symlink and was skipped")
     layer = result.layer.id if result.layer else ""
-    p.line(f"layer {layer}")
+    p.line(f"layer {layer[:12]}   (the id of this put)")
     p.result({"store": name, "files": len(plan.specs), "bytes": total, "layer": layer, "skipped": plan.skipped, "names": [s.path for s in plan.specs]})
     return 0
 
@@ -438,7 +459,7 @@ def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed:
         return _Target(typed, "", "name", None, True, True)
     if _under(view, nm):
         return _Target(typed, nm, "name", None, contents)
-    raise Refusal("not-found", f"{typed} is not in the store", "sfblob ls   (lists what is stored; `sfblob ls TEXT` searches names)")
+    raise Refusal("not-found", f"{typed} is not in the store", f"sfblob ls {_quote(typed.rstrip('/').rstrip(chr(92)))}   (searches the names for it; `sfblob ls` lists what is stored)")
 
 
 def _restore_rel(stored: str, name: str, contents: bool) -> "list[str]":
@@ -542,7 +563,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     fold = _folds_case(m)
     plans = [(typed, _resolve(m, entry, view, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
     for typed, tgt in plans:
-        p.line(f"{typed}: used as a {'path' if tgt.route == 'path' else 'stored name'} ({tgt.name or 'the whole store'})")
+        if tgt.route == "name":                                                                 # a path needs no comment; a stored name says what it was taken for
+            p.line(f"{typed}: used as a stored name ({tgt.name or 'the whole store'})")
         own: "tuple[PurePath, list[str]] | None" = None
         if tgt.route == "name" and not args.output:
             if tgt.top:
@@ -606,7 +628,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 transport = True
                 break
             except (NamesError, StoreError, OSError, SeafileAPIError) as exc:
-                problems.append(f"{stored}: {exc}")
+                problems.append(f"{stored}: {exc}" + ("   (close the program that is using it, or put the copy elsewhere: -o DIR)" if isinstance(exc, PermissionError) else ""))
                 failed += 1
                 results.append({"path": stored, "to": str(tpath), "status": "failed"})
                 continue
@@ -621,7 +643,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if transport:
         p.note("Hint: check your network connection and run the same command again; what is already there is skipped")
     if not args.dry_run:
-        p.line(f"proved {restored} files, {total} bytes" + (f"; {skipped} already there" if skipped else "") + (f"; {failed} not restored" if failed else ""))
+        p.line(f"proved {_n(restored, 'file')}, {_size(total)}" + (f"; {skipped} already there" if skipped else "") + (f"; {failed} not restored" if failed else ""))
     p.result({"store": name, "restored": restored, "already_there": skipped, "failed": failed, "bytes": total, "files": results})
     return EXIT_TRANSPORT if transport else (EXIT_PARTIAL if failed else 0)
 
@@ -654,6 +676,10 @@ def _ask(m: Machine, question: str, yes: bool) -> None:
         raise Refusal("needs-yes", "this asks a question and there is no terminal to answer it", "run it again with --yes")
     if not m.confirm(question):
         raise Refusal("declined", "nothing was changed")
+
+
+def _n(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
 
 
 def _size(n: int) -> str:
@@ -690,12 +716,13 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     freed = overlay_ops.freed_by(st, paths, layers, wait)
     count = sum(1 for x in view if any(x == t or x.startswith(t + "/") for t in paths)) + sum(len(ov.files_of(x)) for x in st.valid_layers() if x.id in layers)
     what_all = ", ".join([*paths, *[f"layer {i[:12]}" for i in layers]])
-    plan = f"delete {what_all}: {count} files; the bytes only they hold ({_size(freed)}) may be freed after {_show_wait(wait)}"
-    p.line(f"store {name}: {plan}")
+    plan = f"delete {what_all}: {_n(count, 'file')}; the bytes only they hold ({_size(freed)}) may be freed after {_show_wait(wait)}"
+    if args.yes or args.dry_run or m.confirm is None:
+        p.line(f"store {name}: {plan}")                                  # with a question the plan is the question: printed once
     if args.dry_run:
         p.result({"store": name, "paths": paths, "layers": layers, "dry_run": True, "freed_bytes": freed})
         return 0
-    _ask(m, plan + "?", bool(args.yes))
+    _ask(m, f"store {name}: {plan}?", bool(args.yes))
     try:
         done = overlay_ops.delete(writer, paths=paths, layers=layers, machine=m.label)
     except overlay_ops.OpsRefusal as exc:
@@ -992,7 +1019,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             continue
         shared = f", shared as +u/{doc['user']}" if doc["shared"] else ""
         p.line(f"store {name} ({doc['address']}{shared})")
-        p.line(f"  {doc['files']} files, {_size(doc['bytes'])} in {doc['layers']} layers" + (f"; largest: {', '.join(f'{k} {_size(v)}' for k, v in doc['largest'])}" if doc["largest"] else ""))
+        p.line(f"  {_n(doc['files'], 'file')}, {_size(doc['bytes'])} in {_n(doc['layers'], 'layer')}" + (f"; largest: {', '.join(f'{k} {_size(v)}' for k, v in doc['largest'])}" if doc["largest"] else ""))
         now_ts = (m.now or time.time)()
         for r in doc["deleted"]:
             space = f"; quota back after {overlay_ops.iso(r['space_back'])} at the earliest" if r["space_back"] else ""
@@ -1163,6 +1190,12 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
     except Refusal as r:
         p.refusal(r)
         return r.exit_code
+    except (SeafileConnectionError, StoreTransportError) as exc:
+        p.refusal(Refusal("transport", f"the connection failed: {exc}", "check your network connection and run the same command again", EXIT_TRANSPORT))
+        return EXIT_TRANSPORT
+    except fmt.FormatError as exc:
+        p.refusal(Refusal("format", f"this does not fit the store's format: {exc}", "see `sfblob config` for the limits"))
+        return EXIT_REFUSED
     except (StoreError, SeafileAPIError) as exc:
         p.refusal(Refusal("store", str(exc)))
         return EXIT_REFUSED
@@ -1171,10 +1204,23 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
             m.open_caches.pop().close()
 
 
-def main(argv: "list[str] | None" = None) -> int:
+def machine_here() -> Machine:
+    """The real machine: home, the config and cache folders, a terminal to ask on, the account, the WSL mounts."""
     home = str(Path.home())
     cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (os.environ.get("APPDATA") if os.name == "nt" else None) or Path(home) / ".config") / "sfblob"
-    return run(list(sys.argv[1:] if argv is None else argv), Machine(home=home, config_dir=cfg))
+    base = os.environ.get("LOCALAPPDATA") or str(Path(home) / "AppData" / "Local") if os.name == "nt" else (os.environ.get("XDG_CACHE_HOME") or str(Path(home) / ".cache"))
+    mounts: "dict[str, str] | None" = None
+    if os.name != "nt" and Path("/proc/mounts").exists():
+        try:
+            mounts = names.parse_wsl_mounts(Path("/proc/mounts").read_text(encoding="utf-8", errors="replace")) or None
+        except OSError:
+            mounts = None
+    return Machine(home=home, config_dir=cfg, cache_dir=Path(base) / "git-remote-seafile" / "meta", account=account_of, wsl_mounts=mounts,
+                   confirm=_ask_on_a_terminal if sys.stdin.isatty() else None)
+
+
+def main(argv: "list[str] | None" = None) -> int:
+    return run(list(sys.argv[1:] if argv is None else argv), machine_here())
 
 
 if __name__ == "__main__":

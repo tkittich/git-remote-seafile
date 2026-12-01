@@ -36,7 +36,7 @@ class TheDeleteAndUndo(_Cli):
         self.put("docs/a.txt", b"12345")
         out = self.ok("delete", "docs/a.txt")
         self.assertEqual(len(self.asked), 1)
-        self.assertIn("the bytes only they hold (5 bytes)", out)
+        self.assertIn("the bytes only they hold (5 bytes)", self.asked[0], "the plan is the question, printed once")
         self.assertIn("deleted docs/a.txt; undo until ", out)
         self.assertIn("sfblob undo docs/a.txt", out)
         self.assertIn("housekeeping is report-only: nothing is freed until `sfblob config housekeeping auto`", out)
@@ -156,8 +156,8 @@ class TheDeleteAndUndo(_Cli):
     def test_two_files_with_the_same_bytes_free_nothing_when_one_is_deleted(self):
         self.put("a.txt", b"same")
         self.put("b.txt", b"same")
-        out = self.ok("delete", "a.txt")
-        self.assertIn("the bytes only they hold (0 bytes)", out)
+        self.ok("delete", "a.txt")
+        self.assertIn("the bytes only they hold (0 bytes)", self.asked[0])
 
     def test_delete_in_json_names_the_record_and_both_dates(self):
         self.put("a.txt")

@@ -94,10 +94,11 @@ class ThePutAndGet(_Cli):
         self.assertIn("layer ", out)
         f.unlink()
         out = self.ok("get", "docs/a.txt")
-        self.assertIn("used as a path (docs/a.txt)", out)
+        self.assertIn("restoring docs/a.txt", out)
+        self.assertNotIn("used as a", out, "a typed path needs no comment")
         self.assertEqual(f.read_bytes(), b"alpha bytes")
         self.assertEqual(f.stat().st_mtime_ns // 10**9, 1_700_000_000)
-        self.assertIn("proved 1 files, 11 bytes", out)
+        self.assertIn("proved 1 file, 11 bytes", out)
 
     def test_a_stored_name_typed_from_another_folder_restores_into_home(self):
         f = self.write("docs/a.txt", b"x")

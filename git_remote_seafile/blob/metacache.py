@@ -178,8 +178,21 @@ class MetaCache:
     def note_layers(self, valid_ids: "set[str]") -> None:
         """Remember the valid layers seen; the set only grows, and two processes cannot lose each other's ids (one row per layer: a finished put deletes its pending file and a late layer
         is removed: those are not layers)."""
-        for layer_id in valid_ids:
-            self._run("INSERT OR IGNORE INTO layers_seen VALUES (?,?)", (self.key, layer_id))
+        if self.db is None or not valid_ids:
+            return
+        have = {str(r[0]) for r in self._run("SELECT layer_id FROM layers_seen WHERE store=?", (self.key,))}
+        new = [(self.key, i) for i in sorted(valid_ids - have)]
+        if not new:
+            return
+        try:                                                    # one transaction for all of them (a thousand layers were a thousand commits on every command)
+            self.db.execute("BEGIN")
+            self.db.executemany("INSERT OR IGNORE INTO layers_seen VALUES (?,?)", new)
+            self.db.execute("COMMIT")
+        except sqlite3.Error:
+            try:
+                self.db.execute("ROLLBACK")
+            except sqlite3.Error:
+                pass
 
     def forget_layers(self) -> None:
         """After a revert the person accepted: the layers this machine saw are forgotten; the bodies and listings stay (they are content-addressed)."""

@@ -73,7 +73,7 @@ class TheStatus(_Cli):
         self.ok("put", "docs", "photos")
         out = self.ok("status")
         self.assertIn("store lib (seafile://lib/store)", out)
-        self.assertIn("2 files, 15 bytes in 1 layers", out)
+        self.assertIn("2 files, 15 bytes in 1 layer", out)
         self.assertIn("largest: photos 10 bytes, docs 5 bytes", out)
         self.assertIn("housekeeping: report-only (last run never); wait 7 days", out)
         self.assertIn("the library keeps history for", out)

@@ -29,9 +29,10 @@ MARKER = ".sfblob"
 MARKER_HEAD = "# sfblob root v1"
 FIXED = ("abs", "u")                                      # first components the tool gives a meaning: not root names
 ROOT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-_DEVICE = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.IGNORECASE)
+_DEVICE = re.compile(r"^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])\s*(\..*)?$", re.IGNORECASE)      # Win32 strips spaces before the dot: ``CON .txt`` is the console
 _WIN_BAD = set('<>:"|?*')
-_MOUNT_SOURCE = re.compile(r"^([A-Za-z]):")
+_MOUNT_SOURCE = re.compile(r"^([A-Za-z]):(?:\\134|\\)?$")                       # a whole drive: ``C:``, ``C:\``, ``C:\134`` (``/proc/mounts`` writes a backslash as \134)
+_MOUNT_OPTION = re.compile(r"(?:^|[,;])path=([A-Za-z]):(?:\\134|\\)?(?:[,;]|$)")
 
 
 class NamesError(ValueError):
@@ -64,8 +65,11 @@ def check_component(component: str, flavor: Flavor) -> "str | None":
         return "an empty, '.' or '..' name"
     if "\x00" in component or "/" in component:
         return "a NUL or '/' in a name"
-    if len(component) > 255:
-        return "a name longer than 255 characters"
+    if flavor == "windows":
+        if len(component.encode("utf-16-le")) // 2 > 255:
+            return "a name longer than 255 characters"
+    elif len(component.encode("utf-8")) > 255:
+        return "a name longer than 255 bytes"
     if flavor == "windows":
         if any(ch in _WIN_BAD or ord(ch) < 32 for ch in component) or "\\" in component:
             return "a character Windows does not allow in a name (one of <>:\"|?* or a control character)"
@@ -103,17 +107,28 @@ def marker_text(name: str) -> str:
 
 def default_reader(folder: "PurePath") -> "str | None":
     """The text of ``folder/.sfblob`` on this machine, or ``None`` (no such file, or not readable): the only place a name reads the disk."""
+    path = Path(str(folder)) / MARKER
     try:
-        return (Path(str(folder)) / MARKER).read_text(encoding="utf-8")
-    except (OSError, UnicodeError):
+        return path.read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except UnicodeError:
+        raise NamesError(f"{path} is not a UTF-8 text file", f"remove it, or write it again: sfblob root NAME {folder}") from None
+    except OSError:
+        if path.is_dir():
+            raise NamesError(f"{path} is a folder where a root marker file belongs", f"rename or remove that folder, then: sfblob root NAME {folder}") from None
         return None
 
 
 def write_marker(folder: str, name: str) -> Path:
     """Write ``folder/.sfblob`` (the folder must exist).  A marker that names the same root is left as it is; one that names another root is refused."""
     path = Path(folder) / MARKER
+    if path.is_dir():
+        raise NamesError(f"{path} is a folder where a root marker file belongs", f"rename or remove that folder, then: sfblob root {name} {folder}")
     try:
         have = parse_marker(path.read_text(encoding="utf-8"))
+    except UnicodeError:
+        raise NamesError(f"{path} is not a UTF-8 text file", f"remove it, then: sfblob root {name} {folder}") from None
     except OSError:
         have = None
     if have is not None and have != name:
@@ -142,8 +157,8 @@ class Roots:
         check_root_name(name)
         roots = self.load()
         old = roots.get(name)
-        if old is not None and os.path.normcase(os.path.realpath(old)) != os.path.normcase(os.path.realpath(folder)):
-            raise NamesError(f'"{name}" is already the root of {old} on this machine', f"choose another name: sfblob root {name}2 {folder}")
+        if old is not None and os.path.isdir(old) and os.path.normcase(os.path.realpath(old)) != os.path.normcase(os.path.realpath(folder)):
+            raise NamesError(f'"{name}" is already the root of {old} on this machine', f"choose another name: sfblob root {name}2 {folder}   or forget it: sfblob root {name} --remove")
         roots[name] = os.path.realpath(folder)
         self._save(roots)
 
@@ -180,7 +195,16 @@ def make_root(folder: str, name: str, registry: "Roots") -> Path:
     check_root_name(name)
     if not os.path.isdir(folder):
         raise NamesError(f"{folder} is not a folder", f"create it first, or: sfblob root {name} an-existing-folder")
-    registry.add(name, folder)                      # before the marker: a refusal leaves nothing behind
+    marker = Path(folder) / MARKER
+    if marker.is_dir():
+        raise NamesError(f"{marker} is a folder where a root marker file belongs", f"rename or remove that folder, then: sfblob root {name} {folder}")
+    try:
+        have = parse_marker(marker.read_text(encoding="utf-8")) if marker.exists() else None
+    except UnicodeError:
+        raise NamesError(f"{marker} is not a UTF-8 text file", f"remove it, then: sfblob root {name} {folder}") from None
+    if have is not None and have != name:                                       # the folder's own marker first: a refused command leaves the registry as it was
+        raise NamesError(f"{folder} is already the root {have!r}", f"remove {marker} first, or use: sfblob root {have} {folder}")
+    registry.add(name, folder)
     return write_marker(folder, name)
 
 
@@ -197,9 +221,19 @@ def _under(path: PurePath, base: PurePath, flavor: Flavor) -> "list[str] | None"
     return pp[len(bp):] if same else None
 
 
+def strip_extended(path: str, flavor: Flavor) -> str:
+    """``\\\\?\\C:\\x`` is ``C:\\x`` and ``\\\\?\\UNC\\host\\share\\x`` is ``\\\\host\\share\\x``: the extended-length spelling is one more way to write the same path."""
+    if flavor == "windows":
+        if path.startswith("\\\\?\\UNC\\"):
+            return "\\\\" + path[8:]
+        if path.startswith("\\\\?\\") or path.startswith("\\\\.\\"):
+            return path[4:]
+    return path
+
+
 def root_of(path: str, *, flavor: Flavor, read_marker: "Callable[[PurePath], str | None]" = default_reader) -> "tuple[str, PurePath] | None":
     """``(root name, the folder that holds the marker)`` of the nearest marker at or above *path*, or ``None``.  The path is a real path (the caller applied ``realpath``)."""
-    p = _pure(flavor)(path)
+    p = _pure(flavor)(strip_extended(path, flavor))
     for folder in (p, *p.parents):
         text = read_marker(folder)
         if text is not None:
@@ -214,10 +248,9 @@ def parse_wsl_mounts(proc_mounts: str) -> "dict[str, str]":
         f = line.split()
         if len(f) < 4:
             continue
-        m = _MOUNT_SOURCE.match(f[0])
-        if f[2] == "drvfs" or (f[2] == "9p" and (m is not None or "aname=drvfs" in f[3])):
-            if m is not None:
-                out[f[1].rstrip("/") or "/"] = m.group(1).lower()
+        m = _MOUNT_SOURCE.match(f[0]) or (_MOUNT_OPTION.search(f[3]) if "aname=drvfs" in f[3] else None)
+        if m is not None and (f[2] == "drvfs" or f[2] == "9p"):
+            out[f[1].replace("\\040", " ").rstrip("/") or "/"] = m.group(1).lower()
     return out
 
 
@@ -243,6 +276,7 @@ def name_of(path: str, *, flavor: Flavor, home: str, user: "str | None" = None, 
             wsl_mounts: "Mapping[str, str] | None" = None) -> str:
     """The stored name of *path* (a real, absolute path).  *user* is ``None`` in a store you own alone and the person's handle in a shared store (their home is then ``+u/<user>/...``)."""
     pure = _pure(flavor)
+    path = strip_extended(path, flavor)
     p = pure(path)
     if not p.is_absolute():
         raise NamesError(f"{path} is not an absolute path")

@@ -288,5 +288,67 @@ class TheForms(unittest.TestCase):
         self.assertIsNone(names.own_place(posix("/srv/data/y"), flavor="posix", home=POSIX_HOME))
 
 
+
+class TheRound24Edges(unittest.TestCase):
+    """Gemini, round 24 (N1 to N6)."""
+
+    def test_extended_length_windows_paths_are_the_same_path(self):                                   # N1
+        self.assertEqual(win("\\\\?\\C:\\Users\\me\\docs\\a.txt"), "docs/a.txt")
+        self.assertEqual(win("\\\\?\\E:\\work\\x.bin"), "+abs/e/work/x.bin")
+        self.assertEqual(win("\\\\?\\UNC\\nas\\share\\dir\\f"), "+abs/unc/nas/share/dir/f")
+        self.assertEqual(win("\\\\?\\E:\\work\\x", read_marker=markers({"E:\\work": "work"})), "+work/x")
+
+    def test_a_marker_that_is_a_folder_or_not_utf8_is_an_error_never_no_marker(self):                 # N2
+        with tempfile.TemporaryDirectory() as t:
+            d = pathlib.Path(t)
+            (d / names.MARKER).mkdir()
+            with self.assertRaises(NamesError) as ctx:
+                names.default_reader(d)
+            self.assertIn("is a folder where a root marker file belongs", str(ctx.exception))
+            with self.assertRaises(NamesError):
+                names.write_marker(str(d), "work")
+            e = d / "enc"
+            e.mkdir()
+            (e / names.MARKER).write_bytes("# sfblob root v1\nroot: work\n".encode("utf-16"))
+            with self.assertRaises(NamesError) as ctx:
+                names.default_reader(e)
+            self.assertIn("not a UTF-8 text file", str(ctx.exception))
+            self.assertIsNone(names.default_reader(d / "nothing-here"))
+            f = d / "file.txt"
+            f.write_text("x")
+            self.assertIsNone(names.default_reader(f), "a file has no marker inside it")
+
+    def test_wsl2_drvfs_lines_and_whole_drives_only(self):                                              # N3
+        mounts = names.parse_wsl_mounts("drvfs /mnt/c 9p rw,aname=drvfs;path=C:\\134;uid=1000 0 0\n"
+                                        "C:\\134Users\\134me\\134work /mnt/work 9p rw,aname=drvfs 0 0\n"
+                                        "drvfs /mnt/sub 9p rw,aname=drvfs;path=C:\\134Users 0 0\n"
+                                        "E: /mnt/e drvfs rw 0 0\n")
+        self.assertEqual(mounts, {"/mnt/c": "c", "/mnt/e": "e"})
+        self.assertEqual(posix("/mnt/work/a.txt", wsl_mounts=mounts), "+abs/mnt/work/a.txt", "a subpath mount is not a drive")
+
+    def test_device_names_with_a_space_and_names_longer_than_the_limits(self):                           # N4
+        self.assertIsNotNone(names.check_component("CON .txt", "windows"))
+        self.assertIsNotNone(names.check_component("com\u00b9", "windows"))
+        self.assertIsNotNone(names.check_component("\u4e2d" * 100, "posix"), "300 UTF-8 bytes")
+        self.assertIsNone(names.check_component("\u4e2d" * 100, "windows"), "100 UTF-16 units")
+        self.assertIsNotNone(names.check_component("x" * 256, "windows"))
+
+    def test_a_refused_root_leaves_the_registry_as_it_was_and_a_deleted_folder_frees_its_name(self):    # N6
+        with tempfile.TemporaryDirectory() as t:
+            d = pathlib.Path(t)
+            reg = names.Roots(d / "cfg" / "roots.json")
+            a, b = d / "a", d / "b"
+            a.mkdir()
+            b.mkdir()
+            names.make_root(str(a), "one", reg)
+            with self.assertRaises(NamesError):
+                names.make_root(str(a), "two", reg)
+            self.assertEqual(sorted(reg.load()), ["one"], "the refused name was never recorded")
+            import shutil
+            shutil.rmtree(a)
+            names.make_root(str(b), "one", reg)                                                          # the old folder is gone: the name is free
+            self.assertEqual(reg.load()["one"], os.path.realpath(b))
+
+
 if __name__ == "__main__":
     unittest.main()
