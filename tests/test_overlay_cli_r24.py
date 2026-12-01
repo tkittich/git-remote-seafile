@@ -328,7 +328,7 @@ class TheStatusIsHonest(_R24):
     def test_deep_alone_verifies_and_a_missing_store_is_an_error(self):                                       # A8
         self.write("a.txt")
         self.ok("put", "a.txt")
-        self.assertIn("verified 1 objects (their bytes too)", self.ok("status", "--deep"))
+        self.assertIn("verified 1 object (their bytes too)", self.ok("status", "--deep"))
         for key in [k for k in self.stub.files[self.rid] if k.startswith(self.store.root + "/")]:
             del self.stub.files[self.rid][key]
         self.store._marker_checked = False                                         # a new command opens the store afresh and looks for its marker

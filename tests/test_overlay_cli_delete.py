@@ -61,7 +61,7 @@ class TheDeleteAndUndo(_Cli):
         f.unlink()
         self.ok("delete", "docs/a.txt")
         out = self.ok("undo", "docs/a.txt")
-        self.assertIn("back: docs/a.txt (1 files)", out)
+        self.assertIn("back: docs/a.txt (1 file)", out)
         self.ok("get", "docs/a.txt")
         self.assertEqual(f.read_bytes(), b"back to life")
 

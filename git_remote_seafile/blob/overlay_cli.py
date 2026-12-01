@@ -590,7 +590,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                "`sfblob root NAME FOLDER` names a folder the same on every machine")
     acc = require_write(store)                                          # before a dry run too: it must not predict a success the real run refuses
     if args.dry_run:
-        p.line(f"store {name}: would put {len(plan.specs)} files")
+        p.line(f"store {name}: would put {_n(len(plan.specs), 'file')}")
         for ln in plan.lines:
             p.line(ln)
         p.result({"store": name, "files": len(plan.specs), "dry_run": True})
@@ -1071,7 +1071,7 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             bad += 1
             p.note(f"Skipped: {r.note or 'nothing came back for ' + r.target}")
         else:
-            p.line(f"back: {r.target} ({len(r.back)} files)")
+            p.line(f"back: {r.target} ({_n(len(r.back), 'file')})")
         docs.append({"target": r.target, "record": r.record_id, "back": r.back, "late": r.late})
     p.result({"store": name, "undone": docs})
     if bad and bad == len(results):
@@ -1243,10 +1243,10 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool) -> "list[
                 Path(got).unlink(missing_ok=True)
             except (StoreError, SeafileAPIError) as exc:
                 problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}")
-    p.line(f"  verified {len(objs)} objects" + (" (their bytes too)" if deep else "") + (f"; {rescued} brought back from housekeeping's quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))
+    p.line(f"  verified {_n(len(objs), 'object')}" + (" (their bytes too)" if deep else "") + (f"; {rescued} brought back from housekeeping's quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))
     late = doc["late"]
     if late:
-        p.line(f"  {late} late layers (listed after their deadline: no reader counts them)")
+        p.line(f"  {_n(late, 'late layer')} (listed after their deadline: no reader counts them)")
     return problems
 
 
@@ -1270,7 +1270,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
         overlay_ops._gate(writer)
     except overlay_ops.OpsRefusal as exc:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
-    _ask(m, f"delete these {len(ours)} unreadable files by name?", yes)
+    _ask(m, f"delete {_n(len(ours), 'unreadable file')} by name?", yes)
     for x in ours:
         writer.client.delete_file_checked(writer.repo, writer._folder(x["path"]))
         p.line(f"  deleted {x['path']}")
@@ -1320,9 +1320,9 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             how = "" if doc["housekeeping"] == "auto" else ": housekeeping is " + doc["housekeeping"] + ", so they stay; `sfblob config housekeeping auto` frees them"
             p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
         if doc["dead_runs"]:
-            p.line(f"  {doc['dead_runs']} housekeeping runs ended without finishing; a later run takes over what they left")
+            p.line(f"  {_n(doc['dead_runs'], 'housekeeping run')} ended without finishing; a later run takes over what they left")
         if doc["pending_expired"]:
-            p.line(f"  {doc['pending_expired']} puts that never finished (their bytes are freed after the grace)")
+            p.line(f"  {_n(doc['pending_expired'], 'put')} that never finished (their bytes are freed once a week has passed)")
         if doc["too_new"]:
             p.note("Warning: this store was written by a newer version: this one only reads it")
         bad = [x for x in doc["invalid"]]

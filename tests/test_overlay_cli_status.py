@@ -166,8 +166,8 @@ class TheVerify(_Cli):
 
     def test_a_good_store_verifies(self):
         out = self.ok("status", "--verify")
-        self.assertIn("verified 1 objects", out)
-        self.assertIn("verified 1 objects (their bytes too)", self.ok("status", "--verify", "--deep"))
+        self.assertIn("verified 1 object", out)
+        self.assertIn("verified 1 object (their bytes too)", self.ok("status", "--verify", "--deep"))
 
     def test_an_object_a_layer_names_that_is_gone_is_a_problem_with_the_path(self):
         del self.stub.files[self.rid][self.blob]

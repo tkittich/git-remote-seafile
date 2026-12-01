@@ -195,7 +195,7 @@ class ThePutAndGet(_Cli):
     def test_dry_run_changes_nothing(self):
         self.write("a.txt")
         before = set(self.stub.files.get(self.rid, {}))
-        self.assertIn("would put 1 files", self.ok("put", "a.txt", "--dry-run"))
+        self.assertIn("would put 1 file", self.ok("put", "a.txt", "--dry-run"))
         self.assertEqual(set(self.stub.files.get(self.rid, {})), before)
 
 
