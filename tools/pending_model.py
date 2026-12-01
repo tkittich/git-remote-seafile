@@ -36,11 +36,10 @@ Flags (a configuration is a frozenset of them):
   split-layer    P's "is my newest pending unexpired?" check and its layer write are two steps; afterwards it reads the layer's listed time
   layer-valid    a layer counts only if listed at or before the ``expires`` of the pending file it names; a late layer is ignored
   lost-layer, layer-rb   the layer write may be lost; layer-rb: the put lists its layer before deleting its pending file
-  split-undo     undo's check and its removal of R are two steps (kept for the record)
-  undo-record    undo writes a write-once record that cancels R only if listed at or before the undo's ``expires``
+  (undo)         round 26: the undo is what the code does (``overlay_ops.undo``): ONE write-once record that cancels R, **no pending file and no presence check**; its ``expires`` is R's free-after
+                 minus the drift, and a record listed later counts for nobody (the person is told it is too late).  h is kept by the delete's own wait, so an undo inside the window finds it
   lost-undo, undo-rb   the undo record write may be lost; undo-rb: undo lists its record before it says "back"
-  undo-pend      undo is a put: a pending file naming ``h`` (read back), ``h`` present or its tombstone renamed back, else refuse
-  undo-server    undo judges its window by the server's time (without it: a clock SK behind: **not a rule**, SAFE either way)
+  undo-late-counts   (hazard) a record listed after its ``expires`` still cancels R: the undo of a delete whose bytes may already be freed
   split-read     a housekeeper's read and re-read are two listings (``pending/`` then ``layers/`` and ``deletes/``); not with tomb-first
   lf             with split-read: ``layers/`` first (the order rule 5 forbids)
   keep-deleted   the keep set holds L0's object while R is inside its wait
@@ -63,7 +62,6 @@ Flags (a configuration is a frozenset of them):
   putclock       P judges its deadline by its own clock, SK behind
   no-reread      the re-read left out
   stop-unreadable the run **stops** when it meets an unreadable pending file (the draft's words, section 4 (6); its tombstones stay): without it the housekeeper blocks until the put removes the file (the older model)
-  late-undo      the undo may start after the delete record's free-after (the message refuses; the protocol does not: round 16, GLM E3: it makes ``undo-pend`` an ablation)
 
     python tools/pending_model.py [TMAX [E G WAIT [FLAG,FLAG ...]]]       # PM_STATES=1 prints the state after every step of a losing trail
 """
@@ -186,51 +184,22 @@ def steps(s, scn, v):
         yield "P sees its layer late, rechecks h" + ("" if present else ": absent, uploads"), S(present=True, ph="L")
     if ph == "L" and any(o == "P" for o, _, _, _ in pend):
         yield "P deletes its pending", S(pend=frozenset(x for x in pend if x[0] != "P"), ph="done")
-    # --- the person (unchanged; the undo's pending file has ttl E) ---
+    # --- the person (round 26: the undo is the code's: one record, no pending file; ``expires`` = R's free-after minus the drift) ---
     if scn == "new" and rec is None and u is None:
         yield "person deletes L0 (R written)", S(rec=now)
-    uclock = now - SK if ("undo-skew" in v or ("undo-pend" in v and "undo-server" not in v)) else now
-    nou = frozenset(x for x in pend if x[0] != "U")
-    if rec is not None and scn != "old" and u is None and (uclock < rec + WAIT or "late-undo" in v):
-        if "undo-pend" in v:
-            yield "undo writes pending naming h (read back)", S(u=("p", now), pend=pend | {("U", now, True, E)})
+    if rec is not None and scn != "old" and u is None:
+        if now <= rec + WAIT - MARGIN:
+            yield "undo writes its undo record (listed in time: R cancelled)", S(rec=None, u="L")
+            if "lost-undo" in v:
+                yield "undo writes its undo record (reported ok, LOST)", S(u=("uq", now) if "undo-rb" in v else "L")
+        elif "undo-late-counts" in v:
+            yield "undo writes its undo record (listed LATE, but counted: R cancelled)", S(rec=None, u="L")
         else:
-            yield "undo removes R", S(rec=None, u="done")
-    if isinstance(u, tuple) and u[0] == "p":
-        if present:
-            yield "undo: h present", S(u=("ok", u[1]))
-        elif tombs:
-            yield "undo renames h's tombstone back", S(present=True, tombs=tombs - {min(tombs, key=lambda t: t[1])}, u=("ok", u[1]))
-        else:
-            yield "undo refuses: bytes gone", S(u="refused", pend=nou)
-    if isinstance(u, tuple) and u[0] == "ok":
-        if "undo-record" in v:
-            if now <= u[1] + E:
-                yield "undo writes its undo record (listed in time: R cancelled)", S(rec=None, u="L")
-                if "lost-undo" in v:
-                    yield "undo writes its undo record (reported ok, LOST)", S(u=("uq", u[1]) if "undo-rb" in v else "L")
-            else:
-                yield "undo writes its undo record (listed LATE: ignored); new pending", S(u=("p", now), pend=nou | {("U", now, True, E)})
-        elif now <= u[1] + E:
-            if "split-undo" in v:
-                yield "undo checks its pending is unexpired: ok", S(u=("go", u[1]))
-            else:
-                yield "undo removes R (before its pending expires)", S(rec=None, u="L")
-        else:
-            yield "undo past expiry: new pending", S(u=("p", now), pend=nou | {("U", now, True, E)})
+            yield "undo writes its undo record (listed LATE: ignored); the person is told it is too late", S(u="refused")
     if isinstance(u, tuple) and u[0] == "uq":
-        yield "undo lists its record: absent, writes again", S(u=("ok", u[1]))
-    if isinstance(u, tuple) and u[0] == "go":
-        yield "undo removes R" + (" (LATE)" if now > u[1] + E else ""), S(rec=None, u="post")
-    if u == "post":
-        if present:
-            yield "undo rechecks h: present", S(u="L")
-        elif tombs:
-            yield "undo rechecks h: renames its tombstone back", S(present=True, tombs=tombs - {min(tombs, key=lambda t: t[1])}, u="L")
-        else:
-            yield "undo rechecks h: GONE, reports", S(u="L")
+        yield "undo lists its record: absent, writes again", S(u=None)
     if u == "L":
-        yield "undo deletes its pending", S(u="done", pend=nou)
+        yield "undo says back", S(u="done")
     # --- the housekeepers ---
     split = "split-read" in v
     tf = "tomb-first" in v
@@ -542,7 +511,7 @@ def show_states(flags, scn, trail):
 
 
 # ---- the configurations ------------------------------------------------------------------------------------------------------------------
-F10 = frozenset({"split-layer", "layer-valid", "split-undo", "undo-record", "undo-pend", "undo-server", "split-read", "keep-deleted", "lost",
+F10 = frozenset({"split-layer", "layer-valid", "split-read", "keep-deleted", "lost",
                  "lost-layer", "layer-rb", "lost-undo", "undo-rb", "rescue-now"})
 F10A = F10 - {"split-read"}                       # the atomic read (tomb-first is built for it)
 # draft 11: tomb-first (the code's order), the run file's listed time, the drift allowance against a stepping clock, the put's own unreadable file deleted
@@ -555,25 +524,23 @@ FINAL = {                             # (flags, TMAX, scenarios).  Two housekeep
 # An ablation is a pair: the smallest configuration that holds the rule (must be SAFE) and the same without it (must lose: LOSS, EARLY, SILENT,
 # USILENT or SHORTGRACE), in the scenarios and at the TMAX named (and with the constants, if a fifth item is given).
 _L = frozenset({"split-layer", "layer-valid", "keep-deleted"})
-_U = frozenset({"undo-pend", "undo-server", "keep-deleted"})
+_U = frozenset({"keep-deleted"})
 _T = _L | {"tomb-first", "rescue-now"}
 ABLATIONS = {                         # name -> (with the rule, without it, scenarios, TMAX[, consts])
     "layer_counts_even_if_listed_late": (_L, _L - {"layer-valid"}, ("old",), 3),
-    "undo_removes_the_record_after_a_stall": (_U | {"split-undo", "undo-record"}, _U | {"split-undo"}, ("new",), 5),
+    "an_undo_record_listed_after_its_expires_counts_for_nobody": (_U, _U | {"undo-late-counts"}, ("new",), 5),
     "keep_set_without_a_dead_puts_deleted_layers_objects": (_U, _U - {"keep-deleted"}, ("new",), 4),
     "layers_first_and_no_reread": (frozenset({"split-read", "lf"}), frozenset({"split-read", "lf", "no-reread"}), ("old",), 3),
     "no_readback_of_the_pending_file_with_a_lost_write": (_L | {"lost"}, _L | {"lost", "noRB"}, ("old",), 5),
     "housekeeper_with_a_clock_of_its_own": (_L | {"hkrun"}, _L | {"hkclock"}, ("old",), 3),
     "no_readback_of_the_layer_with_a_lost_write": (_L | {"lost-layer", "layer-rb"}, _L | {"lost-layer"}, ("old",), 3),
-    "no_readback_of_the_undo_record_with_a_lost_write": (_U | {"undo-record", "lost-undo", "undo-rb"}, _U | {"undo-record", "lost-undo"}, ("r1",), 3),
+    "no_readback_of_the_undo_record_with_a_lost_write": (_U | {"lost-undo", "undo-rb"}, _U | {"lost-undo"}, ("r1",), 3),
     "no_drift_allowance_against_a_clock_step": (_L | {"skew", "margin"}, _L | {"skew"}, ("old",), 4),
-    "undo_writes_a_pending_file_when_it_may_start_after_free_after": (_U | {"late-undo"}, (_U - {"undo-pend"}) | {"late-undo"}, ("r1",), 3),
 }
 SAFE_ALONE = {                        # not ablations: each rule alone is enough, or the clock does not matter; each must stay SAFE (TMAX 3)
     "layers_first_alone (the re-read saves it)": F10 | {"lf"},
     "no_reread_alone (pending-first saves it)": F10 | {"no-reread"},
     "the_clients_clock_for_a_put (the listed time of the layer judges)": F10 | {"putclock"},
-    "undo_server_off (undo's window by a slow clock: not a rule)": F10 - {"undo-server"},
     "record_side_drift (the code's ``free-after + drift``: the model's atomic reads cannot lose without it, round 18 GLM G4)": F11A | {"rmargin"},
     "a_tombstone_aged_from_its_run_file (a grace hazard: with no grace to shorten it is SAFE, round 26)": F11A | {"tb-run"},
     "an_orphan_tombstone_deleted_not_adopted (a grace hazard: SAFE at G = 0, round 26; the adoption is kept by the code's tests and the kill soak)": F11A | {"dies", "tb-orphan"},
@@ -596,8 +563,7 @@ RULES = {
     "housekeeper_with_a_clock_of_its_own": ("F11A", set(), {"hkclock"}, "old", 3, {}, []),
     "no_readback_of_the_layer": ("F11A", {"layer-rb"}, set(), "old", 3, {}, []),
     "no_readback_of_the_undo_record": ("F11A", {"undo-rb"}, set(), "r1", 3, {}, []),
-    "undo_removes_the_record_after_a_stall": ("F11A", {"undo-record"}, set(), "new", 5, {}, []),
-    "undo_writes_a_pending_file_when_it_may_start_late": ("F11A", {"undo-pend"}, {"late-undo"}, "r1", 3, {}, []),
+    "an_undo_record_listed_after_its_expires_counts_for_nobody": ("F11A", set(), {"undo-late-counts"}, "new", 5, {}, []),
     "no_drift_allowance_against_a_clock_step": ("F11A", {"margin"}, set(), "old", 5, {}, []),     # unmasked since round 26: with no grace ``rescue-now`` no longer hides the loss (LOSS in 11); the model cannot see ``rescue-now`` any more, the code's tests pin it
     # the same two rules in the split-read final, where nothing masks them (round 18, GLM G4): rows the replay can check as they stand once a housekeeper exists
     "no_drift_allowance_in_the_split_read": ("F11S", {"margin"}, set(), "old", 5, {}, []),
@@ -625,8 +591,7 @@ MUTATIONS = {
     "housekeeper_with_a_clock_of_its_own": "housekeeper: ``now`` is ``time.time()``, not the listed time of its run file",
     "no_readback_of_the_layer": "writer (replayed): ``write_record`` for a layer believes the answer and does not list the folder (two mutants: the local clock as its time; the size check dropped)",
     "no_readback_of_the_undo_record": "undo writer: the undo record is not listed before the command says back",
-    "undo_removes_the_record_after_a_stall": "undo writer: no undo record; the delete record is removed or the undo is not judged by its ``expires``",
-    "undo_writes_a_pending_file_when_it_may_start_late": "undo writer: no pending file and no presence check before the undo record (a late undo)",
+    "an_undo_record_listed_after_its_expires_counts_for_nobody": "undo (``overlay_ops.undo``): a record listed after its ``expires`` (R's free-after minus the drift) is kept instead of removed, so a late undo cancels a delete whose bytes may already be freed",
     "no_drift_allowance_against_a_clock_step": "core: ``keep_set`` drops ``drift`` from the pending expiry",
     "no_drift_allowance_in_the_split_read": "core: ``keep_set`` drops ``drift`` from the pending expiry, with a housekeeper that reads ``pending/`` before it tombstones and ``layers/`` after (no ``rescue-now`` change)",
 }

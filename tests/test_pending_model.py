@@ -90,15 +90,16 @@ class TheDraftsRules(unittest.TestCase):
             self.assertEqual(found, {}, (hazard, found))
 
     @unittest.skipUnless(DEEP, "set PENDING_MODEL_DEEP=1 (about a minute)")
-    def test_the_final_at_r1_tmax_4_is_safe_and_loses_without_the_undo_record(self):
+    def test_the_final_at_r1_tmax_4_is_safe_and_loses_when_a_late_undo_record_counts(self):
         # R written before t=0, TMAX 4: Opus's numbers (rounds 14 and 15): SAFE with every rule (atomic read, 2.3M states); LOSS without the undo record.
         # (keep-deleted cannot fire in r1: the earliest `gone` is after that scenario's free-after: its pair lives in `new`, TMAX 4.)
         st = {}
         _, found = pm.run(pm.F11A, "r1", 4, stats=st)
         self.assertEqual(found, {}, found)
         self.assertGreater(st["gone"], 0)
-        # (the drift allowance moves the earliest free past r1's TMAX 4, so the undo record is taken out in `new`, TMAX 5: LOSS in 20 steps, 43 s)
-        _, found = pm.run(pm.F11A - {"undo-record"}, "new", 5)
+        # (the drift allowance moves the earliest free past r1's TMAX 4, so the late undo record is counted in `new`, TMAX 5: LOSS in 10 steps; round 26: the undo is the code's one record,
+        # and the rule is "a record listed after its ``expires`` counts for nobody")
+        _, found = pm.run(pm.F11A | {"undo-late-counts"}, "new", 5)
         self.assertTrue(lost(found))
 
     @unittest.skipUnless(DEEP, "set PENDING_MODEL_DEEP=1 (about a minute)")
@@ -140,7 +141,7 @@ class EachRuleIsAnAblationPair(unittest.TestCase):
 
     def test_the_docstring_ablation_names_equal_the_ablations(self):
         # Round 14's G17, built in round 15: every pair is named in the draft's list of rules and nothing is listed that is not a pair.
-        self.assertGreaterEqual(len(pm.ABLATIONS), 10)                  # twelve until round 26 took the renewal and the two grace rows out
+        self.assertGreaterEqual(len(pm.ABLATIONS), 9)                   # twelve until round 26 took the renewal, the two grace rows and the undo pending file out
         self.assertEqual(len(set(pm.ABLATIONS)), len(pm.ABLATIONS))
 
 

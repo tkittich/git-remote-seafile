@@ -158,6 +158,77 @@
   "tmax": 5
  },
  {
+  "add": [],
+  "base": "F11A",
+  "constants": {},
+  "ends_in": "LOSS",
+  "masked_by": [],
+  "mutation": "core: ``keep_set`` frees a deleted layer's objects before its records' time (the gone-layer branch drops the window)",
+  "remove": [
+   "keep-deleted"
+  ],
+  "rule": "keep_set_keeps_a_dead_puts_deleted_layers_objects",
+  "scenario": "new",
+  "steps": [
+   [
+    0,
+    "put",
+    "P writes pending"
+   ],
+   [
+    1,
+    "clock",
+    "tick"
+   ],
+   [
+    2,
+    "clock",
+    "tick"
+   ],
+   [
+    3,
+    "clock",
+    "tick"
+   ],
+   [
+    3,
+    "person",
+    "person deletes L0 (R written)"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 writes its run file (its now: 3)"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 reads (keep=False, cand=True)"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 tombstones h"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 re-reads (keep=False)"
+   ],
+   [
+    3,
+    "undo",
+    "undo writes its undo record (listed in time: R cancelled)"
+   ],
+   [
+    3,
+    "housekeeper 1",
+    "H1 deletes 1 old tombstone(s)"
+   ]
+  ],
+  "tmax": 5
+ },
+ {
   "add": [
    "noRB"
   ],
@@ -438,37 +509,27 @@
    [
     0,
     "undo",
-    "undo writes pending naming h (read back)"
-   ],
-   [
-    0,
-    "undo",
-    "undo: h present"
-   ],
-   [
-    0,
-    "undo",
     "undo writes its undo record (reported ok, LOST)"
    ],
    [
     0,
     "undo",
-    "undo deletes its pending"
+    "undo says back"
    ]
   ],
   "tmax": 3
  },
  {
-  "add": [],
+  "add": [
+   "undo-late-counts"
+  ],
   "base": "F11A",
   "constants": {},
   "ends_in": "LOSS",
   "masked_by": [],
-  "mutation": "undo writer: no undo record; the delete record is removed or the undo is not judged by its ``expires``",
-  "remove": [
-   "undo-record"
-  ],
-  "rule": "undo_removes_the_record_after_a_stall",
+  "mutation": "undo (``overlay_ops.undo``): a record listed after its ``expires`` (R's free-after minus the drift) is kept instead of removed, so a late undo cancels a delete whose bytes may already be freed",
+  "remove": [],
+  "rule": "an_undo_record_listed_after_its_expires_counts_for_nobody",
   "scenario": "new",
   "steps": [
    [
@@ -477,24 +538,9 @@
     "person deletes L0 (R written)"
    ],
    [
-    0,
-    "undo",
-    "undo writes pending naming h (read back)"
-   ],
-   [
     1,
     "clock",
     "tick"
-   ],
-   [
-    1,
-    "undo",
-    "undo: h present"
-   ],
-   [
-    1,
-    "undo",
-    "undo checks its pending is unexpired: ok"
    ],
    [
     2,
@@ -529,7 +575,7 @@
    [
     3,
     "undo",
-    "undo removes R (LATE)"
+    "undo writes its undo record (listed LATE, but counted: R cancelled)"
    ],
    [
     3,
@@ -538,59 +584,6 @@
    ]
   ],
   "tmax": 5
- },
- {
-  "add": [
-   "late-undo"
-  ],
-  "base": "F11A",
-  "constants": {},
-  "ends_in": "LOSS",
-  "masked_by": [],
-  "mutation": "undo writer: no pending file and no presence check before the undo record (a late undo)",
-  "remove": [
-   "undo-pend"
-  ],
-  "rule": "undo_writes_a_pending_file_when_it_may_start_late",
-  "scenario": "r1",
-  "steps": [
-   [
-    1,
-    "clock",
-    "tick"
-   ],
-   [
-    1,
-    "housekeeper 1",
-    "H1 writes its run file (its now: 1)"
-   ],
-   [
-    1,
-    "housekeeper 1",
-    "H1 reads (keep=False, cand=True)"
-   ],
-   [
-    1,
-    "housekeeper 1",
-    "H1 tombstones h"
-   ],
-   [
-    1,
-    "housekeeper 1",
-    "H1 re-reads (keep=False)"
-   ],
-   [
-    1,
-    "undo",
-    "undo removes R"
-   ],
-   [
-    1,
-    "housekeeper 1",
-    "H1 deletes 1 old tombstone(s)"
-   ]
-  ],
-  "tmax": 3
  },
  {
   "add": [],
