@@ -143,3 +143,50 @@ class TheMigration(_Old):
             self.assertEqual(code, 1, argv)
             self.assertIn("read-only", err)
         self.assertEqual(len(self.writer.read_store().layers), layers)
+
+
+
+class TheRound27Findings(_Old):
+    def record_for(self, name: str, ref: str, size: int = 5) -> pathlib.Path:
+        path = self.work / f"{name.replace('/', '_')}-{ref[:6]}.record"
+        path.write_text(f"{name}\t{size}\tsha256:{ref}\n", encoding="utf-8")
+        return path
+
+    def test_a_second_run_keeps_an_earlier_loose_file_that_lives_in_a_folder(self):
+        """Gemini 4.2.1: the taken names were the last component only, so a second ``sub/a.txt`` replaced the first in the view."""
+        one = self.old_put("one.txt", b"first")
+        self.ok("migrate", "--record", str(self.record_for("sub/a.txt", one)))
+        two = self.old_put("two.txt", b"second")
+        self.ok("migrate", "--record", str(self.record_for("sub/a.txt", two, 6)))
+        self.assertIn("a.txt  5 bytes", self.ok("ls", "migrated/_unpinned/sub", "--long"), "the first file keeps the name it has (it was replaced by the second before)")
+        self.assertIn(f"sha256-{two[:12]}", self.ok("ls", "migrated/_unpinned"), "the second took its hash name")
+
+    def test_a_record_with_a_file_and_a_folder_of_one_name_does_not_abort_the_migration(self):
+        a, b = self.old_put("a.txt", b"alpha"), self.old_put("b.txt", b"bravo")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a), refs.parse("sha256:" + b)])
+        record = self.work / "clash.record"
+        record.write_text(f"foo\t5\tsha256:{a}\nfoo/bar\t5\tsha256:{b}\n", encoding="utf-8")
+        code, out, err = self.sf("migrate", "--record", str(record))
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("1 named from a record", out)
+
+    def test_a_record_file_that_is_not_there_is_refused_and_nothing_is_written(self):
+        a = self.old_put("a.txt", b"alpha")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        layers = len(self.writer.read_store().layers)
+        code, _o, err = self.sf("migrate", "--record", str(self.work / "typo.txt"))
+        self.assertEqual(code, 1)
+        self.assertIn("is not a record file", err)
+        self.assertEqual(len(self.writer.read_store().layers), layers)
+
+    def test_init_says_a_store_with_loose_objects_and_no_pins_is_a_0_11_store(self):
+        self.old_put("a.txt", b"alpha")
+        out = self.ok("init", "seafile://lib/other")
+        self.assertIn("this is a 0.11 store (objects and no pins)", out)
+
+    def test_the_first_put_into_such_a_store_says_what_it_is_doing(self):
+        self.old_put("a.txt", b"alpha")
+        self.write("n.txt", b"new")
+        code, _o, err = self.sf("put", "n.txt")
+        self.assertEqual(code, 0, err)
+        self.assertIn("this store was made by 0.11", err)

@@ -73,6 +73,16 @@ def _names_from(records: "list[Path]", store: Store, notes: "list[str]") -> "dic
     return names
 
 
+def _clash(leaf: str, taken: "set[str]") -> bool:
+    """A name that is taken, or a file where a folder of the same path is (``foo`` beside ``foo/bar``): one put cannot hold both (round 27, Gemini 4.2.2)."""
+    if leaf in taken:
+        return True
+    parts = leaf.split("/")
+    if any("/".join(parts[:i]) in taken for i in range(1, len(parts))):
+        return True
+    return any(t.startswith(leaf + "/") for t in taken)
+
+
 def _short(h: str, taken: "set[str]") -> str:
     for n in range(12, 65):
         name = f"sha256-{h[:n]}"
@@ -99,7 +109,7 @@ def make_plan(store: Store, st: Any, records: "list[Path]") -> Plan:
                 plan.holes.append((name, ref))
                 continue
             leaf = names.get(ref)
-            if leaf is None or leaf in taken:
+            if leaf is None or _clash(leaf, taken):
                 leaf = _short(ref, taken)
             else:
                 plan.named += 1
@@ -114,10 +124,11 @@ def make_plan(store: Store, st: Any, records: "list[Path]") -> Plan:
     earlier = {p: (v[0], v[1]) for p, v in view.items() if p.startswith(f"{PREFIX}/{UNPINNED}/")}      # what an earlier run named: the layer is complete for the folder, so it must name them again
     if loose or earlier:
         files = dict(earlier)
-        taken = {p.rsplit("/", 1)[-1] for p in earlier}
+        prefix = f"{PREFIX}/{UNPINNED}/"
+        taken = {p[len(prefix):] for p in earlier}                      # the whole path below the folder, not its last name (Gemini 4.2.1: ``sub/a.txt`` was not taken by ``sub/a.txt``)
         for ref in loose:
             leaf = names.get(ref)
-            if leaf is None or leaf in taken:
+            if leaf is None or _clash(leaf, taken):
                 leaf = _short(ref, taken)
             else:
                 plan.named += 1

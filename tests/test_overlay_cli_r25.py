@@ -246,10 +246,12 @@ class TheDailyHousekeeping(_Cli):
         self.assertNotIn("PROBLEM", out)
         self.assertEqual(self.blob_objects(), [], "still freed after the verify")
 
-    def test_ls_frees_it_too(self):
+    def test_ls_stays_a_read_only_listing(self):
+        """Round 27 (Gemini, DeepSeek): ``ls`` is often scripted and piped; a read command that deletes writes housekeeping lines into the pipe and drops them from ``--json``.  ``status`` carries the walk-away case."""
         self.delete_and_walk_away()
-        self.ok("ls")
-        self.assertEqual(self.blob_objects(), [])
+        out = self.ok("ls")
+        self.assertNotIn("housekeeping", out)
+        self.assertEqual(len(self.blob_objects()), 1)
 
     def test_a_status_that_checks_or_dry_runs_frees_nothing(self):
         self.delete_and_walk_away()

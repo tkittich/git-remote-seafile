@@ -34,6 +34,23 @@ Common flags: --store NAME  --dry-run  --json  |  sfblob raw ...  runs the 0.11 
 """
 
 
+_OPTIONS_WITH_A_VALUE = ("--store", "--cache-dir", "--jobs")
+
+
+def _first_word(args: "list[str]") -> "str | None":
+    """The command word of a 0.11 command line, past the flags 0.11 allows before it (``--store URL gc``): round 27 (Gemini 4.2.3) the refusal for ``gc`` only looked at the first token."""
+    i = 0
+    while i < len(args):
+        a = args[i]
+        if a in _OPTIONS_WITH_A_VALUE:
+            i += 2
+        elif a.startswith("-"):
+            i += 1
+        else:
+            return a
+    return None
+
+
 def _overlay_store_refusal(args: "list[str]") -> "str | None":
     """For ``raw gc``: the refusal when the store holds an overlay (``layers/`` or ``pending/``), else ``None`` (and 0.11 goes on as ever)."""
     given = None
@@ -50,7 +67,7 @@ def _overlay_store_refusal(args: "list[str]") -> "str | None":
         return None
     if "layers" in names or "pending" in names:
         return ("this store is an overlay store: 0.11's gc would call every object a layer names unused. "
-                "space is freed by the store's own housekeeping, which runs by itself after a put or a delete once `sfblob config housekeeping auto` is set (`sfblob status` shows what is waiting)")
+                "space is freed by the store's own housekeeping, which runs by itself after a put or a delete, and from a plain `sfblob status`, once `sfblob config housekeeping auto` is set (`sfblob status` shows what is waiting)")
     return None
 
 
@@ -63,8 +80,8 @@ def main(argv: "list[str] | None" = None) -> int:
     if verb == "--version":
         return cli.main(args)
     rest = args[1:] if verb == "raw" else args                        # a bare ``gc`` is a 0.11 verb typed without ``raw``: the same refusal applies
-    if rest and rest[0] == "gc":
-        why = _overlay_store_refusal(rest[1:])
+    if _first_word(rest) == "gc":
+        why = _overlay_store_refusal(rest)
         if why:
             sys.stderr.write(f"Error: {why}\n")
             return 1

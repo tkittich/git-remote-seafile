@@ -28,6 +28,7 @@ from typing import Any, TextIO
 from ..client import SeafileAPIError, SeafileConnectionError
 from . import format_v1 as fmt
 from . import names, overlay_hk as hk_mod, overlay_ops, recover, refs, settings as settings_mod
+from . import record as record_mod
 from . import overlay as ov
 from . import runs as runs_mod
 from .names import Flavor, NamesError
@@ -136,8 +137,8 @@ def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str |
     changed: "dict[str, str]" = {}                                      # path -> the hash the view shows now
     for spec in specs:
         old = view.get(spec.path)
-        if old is None or (spec.source is not None and old[1] == spec.source.stat().st_size and old[2] == spec.mtime_ns):
-            continue                                                    # new, or the same file again (size and time): nothing is replaced
+        if old is None or (spec.source is not None and old[1] == spec.source.stat().st_size and old[2] == spec.mtime_ns and _sha256(spec.source) == old[0]):
+            continue                                                    # new, or the same file again (size, time and bytes: round 27, Gemini 6.1, the sibling of A1): nothing is replaced
         changed[spec.path] = old[0]
     if not changed:
         return []
@@ -208,6 +209,23 @@ def _name_of(m: Machine, entry: "dict[str, Any]", real: str) -> str:
 
 
 # ---- init ---------------------------------------------------------------------------------------------------------------------------------------------
+def _store_made_by_011(store: Store) -> "str | None":
+    """Say what a 0.11 store looks like (round 27, DeepSeek 7.7: only a store with pins was recognised, and a bare 0.11 ``put`` writes none): pins, or objects and no ``layers/`` or ``pending/``.
+    Costs one or two listings; ``None`` for an overlay store, an empty store, or when the server does not answer."""
+    try:
+        names_here = {str(e.get("name")) for e in store._list(store.root)}
+        if "layers" in names_here or "pending" in names_here:
+            return None
+        pins_here = [e for e in store._list(f"{store.root}/pins") if e.get("type") == "dir"]
+        if pins_here:
+            return _n(len(pins_here), "pin")
+        if "blobs" in names_here and any(store._list(f"{store.root}/blobs")):
+            return "objects and no pins"
+    except (StoreError, SeafileAPIError):
+        return None
+    return None
+
+
 def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if not args.address:
         libs = m.libraries() if m.libraries is not None else None
@@ -225,7 +243,6 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     except ValueError as exc:
         raise Refusal("bad-address", f"not a seafile:// address: {exc}", "sfblob init seafile://LIBRARY/FOLDER") from None
     store = open_address(m, args.address)
-    store.check_root(create=True)
     data = load_config(m)
     stores = data["stores"]
     for n, e in stores.items():
@@ -234,7 +251,14 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.result({"store": n, "created": False})
             return 0
     base = parsed.library_name
-    name = base if base not in stores else f"{base}-{parsed.repo_path.strip('/').replace('/', '-') or 'store'}"
+    name = args.store or (base if base not in stores else f"{base}-{parsed.repo_path.strip('/').replace('/', '-') or 'store'}")
+    if name in stores:
+        raise Refusal("name-taken", f"a store called {name!r} is already set up here ({stores[name]['address']})", "pick another name: sfblob init ADDRESS --store NAME")
+    if args.dry_run:
+        p.line(f"store {name}: would be set up here ({args.address}); nothing is written")
+        p.result({"store": name, "created": False, "dry_run": True})
+        return 0
+    store.check_root(create=True)
     entry: "dict[str, Any]" = {"address": args.address}
     stores[name] = entry
     _save(m, data)
@@ -243,12 +267,9 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     acc = library_access(store)
     for note in acc.notes(store, args.address):
         p.note(f"Note: {note}")
-    try:                                                                # a 0.11 store has pins: say once how to see them here (it writes nothing)
-        old_pins = [e for e in store._list(f"{store.root}/pins") if e.get("type") == "dir"]
-    except (StoreError, SeafileAPIError):
-        old_pins = []
-    if old_pins:
-        p.line(f"this is a 0.11 store ({_n(len(old_pins), 'pin')}): `sfblob migrate` names what it holds under migrated/ (it changes and frees nothing)")
+    old = _store_made_by_011(store)
+    if old:
+        p.line(f"this is a 0.11 store ({old}): `sfblob migrate` names what it holds under migrated/ (it changes and frees nothing)")
     p.line("next: sfblob put PATH   (stores files and folders)   or   sfblob ls")
     p.result({"store": name, "created": True, "owner": acc.owner, "mine": acc.mine, "permission": acc.permission, "shared_with": acc.shared_with})
     return 0
@@ -263,6 +284,11 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess.require_write()                                                # before a dry run too: it must not predict a success the real run refuses
     store.check_root(create=False)
     st = sess.writer.read_store()
+    for given in args.record:                                           # a flag typed on the command line is checked strictly (round 27, Gemini 4.2.4): a typo must not write sha256- names with exit 0
+        try:
+            record_mod.parse(Path(given).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, record_mod.RecordError) as exc:
+            raise Refusal("bad-record", f"{given} is not a record file ({exc})", "name a record file 0.11 wrote (its `put -r DIR --record FILE`), or leave --record out") from None
     plan = overlay_migrate.make_plan(store, st, [Path(x) for x in args.record])
     for note in plan.notes:
         p.note(f"Note: {note}")
@@ -505,6 +531,8 @@ def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] |
         mode = _setting_now(st, "housekeeping")[0]
         if mode not in ("tombstone", "auto"):
             return None
+        if not st.layers and not st.pending:
+            return None                                                 # round 27 (Gemini 3.2.2): a store with nothing in it has nothing to housekeep, and is "not an overlay store" until its first put
         runs = runs_mod.runs(store)
         last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
         now_hint = overlay_ops.server_now(store, st, local_fallback=True)       # only decides whether to *try*; the run's own decisions use its run file's listed time
@@ -575,8 +603,13 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         view0 = st0.view_entries()
         if _already_there(view0, plan):
             p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
-            p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped})
+            ran = _housekeep_daily(m, p, sess)                          # round 27 (Gemini C8): a cron that puts an unchanged folder every night is a command like any other
+            p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped, **({"housekeeping": ran} if ran else {})})
             return 0
+        if not st0.layers and not st0.pending:
+            old = _store_made_by_011(store)
+            if old:
+                p.note(f"Note: this store was made by 0.11 ({old}): its objects have no names here yet, and this put is the first name; `sfblob migrate` names them (nothing of theirs is lost or changed)")
         for w in _hides(view0, plan):
             p.note(f"Warning: {w}")
         try:                                                            # say whose version this put replaces (told, not blocked): two machines of one account stay silent, another account is named
@@ -1218,10 +1251,10 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     for x in ours:
         p.line(f"  unreadable: {x['path']} ({x['size']} bytes)")
     writer: OverlayWriter = doc["_writer"]
+    require_write(doc["_store"])                                        # before a dry run too (round 27, Gemini 6.3): it must not predict a success the real run refuses
     if dry_run:
-        p.line(f"  would delete {len(ours)} unreadable files by name")
+        p.line(f"  would delete {_n(len(ours), 'unreadable file')} by name")
         return 0
-    require_write(doc["_store"])
     try:
         overlay_ops._gate(writer)
     except overlay_ops.OpsRefusal as exc:
@@ -1288,6 +1321,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             cache = doc["_writer"].cache
             if cache is None:
                 p.line("  this machine keeps no memory of the layers it has seen: there is nothing to forget")
+            elif args.dry_run:
+                p.line("  would forget the layers this machine has seen; nothing is changed")        # round 27 (Gemini C5)
             else:
                 _ask(m, f"forget the layers this machine has seen of store {name}? (use it only when the library was reverted on purpose)", bool(args.yes))
                 cache.forget_layers()
@@ -1316,13 +1351,6 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 
 # ---- ls -----------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    code = _cmd_ls(m, p, args)
-    if code == 0 and not args.dry_run:
-        _housekeep_when_due(m, p, args.store)
-    return code
-
-
-def _cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store
     read_warning(store, p)

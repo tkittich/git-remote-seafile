@@ -322,7 +322,7 @@ class TheStatusIsHonest(_R24):
         self.stub.files[self.rid][f"{self.store.root}/{name}"] = b"not a record"
         self.stub.birth[(self.rid, f"{self.store.root}/{name}")] = 1000
         code, out, _e = self.sf("status", "--repair", "--yes", "--dry-run")
-        self.assertIn("would delete 1 unreadable files by name", out)
+        self.assertIn("would delete 1 unreadable file by name", out)
         self.assertIn(f"{self.store.root}/{name}", self.stub.files[self.rid])
 
     def test_deep_alone_verifies_and_a_missing_store_is_an_error(self):                                       # A8
