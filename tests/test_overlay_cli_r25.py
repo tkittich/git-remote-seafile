@@ -195,6 +195,26 @@ class TheDailyHousekeeping(_Cli):
         self.ok("put", "b.txt")
         self.assertEqual(self.runs(), 1, "one run a day")
 
+    def test_it_runs_again_once_a_day_has_passed_and_that_run_frees_what_came_due(self):
+        """The brief's weak spot: only "not again inside a day" was tested.  A day later the next put runs the housekeeper again, and in ``auto`` it frees what a delete left due."""
+        self.stub.clock += 2
+        self.ok("config", "housekeeping", "auto")
+        self.stub.faults["keep_days"] = -1                                          # full history: the guard passes
+        self.ok("config", "wait", "2h")
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        self.ok("delete", "a.txt", "--yes")
+        first = self.runs()
+        self.write("b.txt")
+        self.ok("put", "b.txt")
+        self.assertEqual(self.runs(), first, "still the same day: no new run")
+        self.stub.clock += 2 * 86400                                                 # the wait and the day pass
+        self.write("c.txt")
+        self.ok("put", "c.txt")
+        self.assertGreater(self.runs(), first, "a day later the next put runs the housekeeper again")
+        names = [n for n in self.stub.files.get(self.rid, {}) if "/blobs/" in n]
+        self.assertFalse([n for n in names if ".gc-" in n], "and nothing is left as a tombstone")
+
     def test_a_failed_run_is_a_note_and_the_put_still_succeeds(self):
         self.ok("config", "housekeeping", "auto")
         self.write("a.txt")
