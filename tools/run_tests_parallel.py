@@ -394,13 +394,16 @@ def _status_of(result: dict) -> str:
     return "ok"
 
 
+DEFAULT_MAX_JOBS = 8
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Run the test suite across processes.",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("-j", "--jobs", type=int, default=0,
-                        help="workers to run (0 = one per CPU, default)")
+                        help="workers to run (0 = one per CPU, at most 8, default)")
     parser.add_argument("-k", dest="filter", action="append", default=None,
                         help="only run targets whose name contains this substring")
     parser.add_argument("--granularity", choices=("auto", "class", "test"), default="auto",
@@ -438,7 +441,7 @@ def main(argv: list[str] | None = None) -> int:
             print(target)
         return 0
 
-    jobs = args.jobs if args.jobs > 0 else (os.cpu_count() or 1)
+    jobs = args.jobs if args.jobs > 0 else min(os.cpu_count() or 1, DEFAULT_MAX_JOBS)      # the curve flattens at 8 (round 25: 24 workers pay 24 imports and are no faster); an explicit -j is honoured
     jobs = max(1, min(jobs, len(targets)))
 
     pending = list(targets)
