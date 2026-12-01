@@ -210,12 +210,14 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
         fresh = writer.read_store()
         view = fresh.view_entries()
         for res, _w, rec, wanted in written:
-            if rec.obj["path"] is None:
-                res.back = [res.target]
+            if rec.obj["path"] is None:                       # a layer delete: what is back is what the view shows of that layer's files now (another delete may still hide them)
+                lid = rec.obj["layer"]
+                layer = next((x for x in fresh.valid_layers() if x.id.startswith(lid) or lid.startswith(x.id)), None)
+                res.back = sorted(pth for pth in (ov.entries_of(layer) if layer is not None else {}) if pth in view)
             else:
                 res.back = sorted({x for want in wanted for x in view if x == want or x.startswith(want + "/")})
             if not res.back:
-                res.note = f"the undo of {res.target} is written, but nothing of it shows in the view yet"
+                res.note = f"the undo of {res.target} is written, but nothing of it shows in the view: another delete may still hide it (sfblob ls --deleted)"
     return results
 
 

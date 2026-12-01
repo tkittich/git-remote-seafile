@@ -211,5 +211,33 @@ class TheDailyHousekeeping(_Cli):
         self.assertIn("housekeeping did not run: the server went away", err)
 
 
+class TheClocks(_Cli):
+    def test_verify_judges_by_the_stores_time_not_this_machines(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"precious")
+        self.ok("put", "a.txt")
+        sha = next(iter(self.writer.read_store().view_entries().values()))[0]
+        self.ok("delete", "a.txt", "--yes")
+        self.stub.files[self.rid].pop(f"{self.store.root}/blobs/{sha[:2]}/{sha}")        # the object is lost while the delete is still inside its wait
+        self.machine.now = lambda: 4_000_000_000                                         # this machine's clock is 30 years fast
+        code, out, err = self.sf("status", "--verify")
+        self.assertNotEqual(code, 0, out + err)
+        self.assertIn("an object a layer names is gone", out + err)
+
+
+class TheUndoAnswer(_Cli):
+    def test_undoing_a_layer_delete_says_when_a_path_delete_still_hides_the_file(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        layer = self.writer.read_store().layers[0].id
+        self.ok("delete", "a.txt", "--yes")
+        self.ok("delete", "--at", layer[:12], "--yes")
+        code, out, err = self.sf("undo", "--at", layer[:12])
+        self.assertNotEqual(code, 0, "nothing came back: it must not say back")
+        self.assertNotIn("back: layer", out)
+        self.assertIn("another delete may still hide it", err + out)
+
+
 if __name__ == "__main__":
     unittest.main()

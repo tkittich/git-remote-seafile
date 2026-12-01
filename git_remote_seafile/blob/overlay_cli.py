@@ -177,6 +177,8 @@ def read_warning(store: Store, p: "Printer") -> None:
 def _quota_full(store: Store) -> "str | None":
     """``"X of Y used"`` when the account's quota is nearly used up (the owner's: the one that counts), else ``None``."""
     from ..snapshot import payload_guards
+    if not library_access(store).mine:
+        return None                                                     # a shared writer's bytes count against the owner's quota, which this account cannot read: say nothing it does not know
     try:
         q = payload_guards._account_quota(store.client)
     except Exception:  # noqa: BLE001 - informational
@@ -1086,7 +1088,14 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         else:
             p.line(f"back: {r.target} ({len(r.back)} files)")
         docs.append({"target": r.target, "record": r.record_id, "back": r.back, "late": r.late})
-    p.result({"store": name, "undone": docs})
+    try:                                                                # "back" is what the view shows now: another delete record may still hide a path (round 25)
+        view_now = writer.read_store().view_entries()
+        still = sorted({pth for r in results if not r.late for pth in r.back if pth not in view_now})
+    except (StoreError, SeafileAPIError):
+        still = []
+    if still:
+        p.note(f"Note: {_n(len(still), 'path')} still hidden by another delete ({', '.join(still[:3])}{' ...' if len(still) > 3 else ''}): sfblob ls --deleted lists what can still be undone")
+    p.result({"store": name, "undone": docs, **({"still_hidden": still} if still else {})})
     if bad and bad == len(results):
         return EXIT_REFUSED
     return EXIT_PARTIAL if bad else 0
@@ -1175,7 +1184,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     for path, (_h, size, _m, _x) in view.items():
         top = path.split("/", 1)[0]
         by_top[top] = by_top.get(top, 0) + size
-    now = writer.now()
+    now = overlay_ops.server_floor(st)
     live = overlay_ops.restorable(st)
     mode, _set = _setting_now(st, "housekeeping")
     wait = overlay_ops.store_wait(st)
@@ -1217,8 +1226,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool) -> "list[
     only housekeeping's tombstone holds is renamed back first (section 4 (6))."""
     store: Store = doc["_store"]
     st = doc["_st"]
-    writer: OverlayWriter = doc["_writer"]
-    keep, _cand = st.keep_set(int(writer.now()))
+    keep, _cand = st.keep_set(int(overlay_ops.server_floor(st)))        # the store's own time, never this machine's clock (round 25: a clock 30 days fast hid a lost object undo still promises)
     where: "dict[str, str]" = {}
     objs: "dict[str, int]" = {}
     for layer in st.valid_layers():
@@ -1309,7 +1317,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             continue
         p.line(f"store {name} ({doc['address']})")
         p.line(f"  {_n(doc['files'], 'file')}, {_size(doc['bytes'])} in {_n(doc['layers'], 'layer')}" + (f"; largest: {', '.join(f'{k} {_size(v)}' for k, v in doc['largest'])}" if doc["largest"] else ""))
-        now_ts = (m.now or time.time)()
+        now_ts = overlay_ops.server_floor(doc["_st"])
         for r in doc["deleted"]:
             space = f"; quota back after {overlay_ops.iso(r['space_back'])} at the earliest" if r["space_back"] else ""
             if r["undo_until"] < now_ts:
@@ -1372,7 +1380,7 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         rows = []
         for d in overlay_ops.restorable(st):
             until = d.mtime + d.obj["wait"] - ov.DRIFT
-            window = f"undo until {overlay_ops.iso(until)}" if until >= (m.now or time.time)() else f"undo window ended {overlay_ops.iso(until)}"
+            window = f"undo until {overlay_ops.iso(until)}" if until >= overlay_ops.server_floor(st) else f"undo window ended {overlay_ops.iso(until)}"
             p.line(f"{d.id[:12]}  {_what(d)}  deleted {overlay_ops.iso(d.mtime)}  {window}")
             rows.append({"id": d.id, "target": _what(d), "deleted": d.mtime, "undo_until": until})
         if not rows:
