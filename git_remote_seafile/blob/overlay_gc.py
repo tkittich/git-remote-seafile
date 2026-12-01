@@ -272,15 +272,20 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
     """**Round 25, B1: in ``auto`` mode a run deletes, by exact name, the tombstones it made (or adopted) once its re-read and rescue are done**; the server's trash then holds them
     (``recover.restore_from_trash`` brings one back, measured on CE and Pro 13.0.29: ``tools/probe_trash.py``).  Three reviewers, and a model run (one housekeeper, grace 0 and 1: SAFE;
     two housekeepers, grace 0, 1, 2: SAFE), found the week-long quarantine bought nothing the library's own history does not.  A tombstone is left when a reading names its object, when
-    the object is listed under its own name too (a duplicate: slice 3c deals with it later), or when it is not a file.  Returns what is left, for the done body."""
+    the object is listed under its own name with another file id, or when it is not a file.  **A duplicate** (the object listed under its own name beside the tombstone with the same file id, in the proved settle listing) goes at once, whatever the keep set says: the bytes stay under the own name (round 26, ONE: the duplicate rule is part of the run's own delete).  Returns what is left, for the done body."""
     kept: "list[str]" = []
     mine = 0
     for h in left:
         tomb = state[h].tombs[0] if state[h].tombs else None
         entry = state[h].entries.get(tomb) if tomb else None
-        if tomb is None or entry is None or entry.get("type") == "dir" or h in keep or state[h].own or over_budget():
+        if tomb is None or entry is None or entry.get("type") == "dir" or over_budget():
             kept.append(h)
             continue
+        twin = state[h].own_entry
+        dup = bool(state[h].own and twin is not None and twin.get("type") != "dir" and entry.get("id") and twin.get("id") == entry.get("id"))
+        if not dup and (h in keep or state[h].own):
+            kept.append(h)                                              # a reading names it and only the tombstone holds it, or the object is listed beside it with another id
+            continue                                                    # (a duplicate, the same file id beside it in the proved settle listing, goes whatever the keep set says: round 26, ONE)
         if mine >= BATCH_OBJECTS:                                       # round 26 (Opus): this run's own deletes only; what _delete_old deleted earlier does not count against them
             kept.append(h)
             continue
@@ -291,6 +296,8 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
             continue
         mine += 1
         out.deleted.append(tomb)
+        if dup:
+            out.duplicates.append(tomb)
         out.freed_bytes += int(entry.get("size") or 0)
     return kept
 
@@ -302,6 +309,7 @@ class Seen:
     tombs: "list[str]" = field(default_factory=list)
     own: bool = False
     entries: "dict[str, dict[str, Any]]" = field(default_factory=dict)
+    own_entry: "dict[str, Any] | None" = None                           # the entry of the object's own name in the same proved listing (round 26: the duplicate rule of ``_delete_own``)
 
 
 def _known_runs(report: "Report") -> "set[str]":
@@ -510,7 +518,7 @@ def _settle(hk: "Housekeeper", hashes: "list[str]", run: str) -> "tuple[freshnes
                     names = {str(e.get("name")): e for e in freshness._child(store, blobs, xx, f"the fan-out folder {xx}").entries}
                 for h in (x for x in hashes if x[:2] == xx):
                     tombs = _tombs(names, h, run)
-                    state[h] = Seen(tombs, h in names, {t: names[t] for t in tombs})
+                    state[h] = Seen(tombs, h in names, {t: names[t] for t in tombs}, names.get(h))
             return root, state
         except freshness.NotFresh as exc:
             last = exc

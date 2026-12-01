@@ -75,3 +75,33 @@ class TheOwnDeleteHonoursTheModeAndHasItsOwnLimit(_Auto):
             gc.BATCH_OBJECTS = real
         self.assertIn(f"{old}.gc-{first.run}", report.deleted, "the old leftover goes (slice 3a)")
         self.assertEqual(self.tombstones_of(new), [], f"and this run's own tombstone is deleted too, not left for a week (deleted={report.deleted})")
+
+
+class TheDuplicateRuleIsPartOfTheRunsOwnDelete(_Auto):
+    def test_a_put_that_uploads_the_object_again_between_the_rename_and_the_settle_leaves_no_tombstone(self):
+        """Round 26, ONE (3c folded into ``_delete_own``): the put found the object absent (a tombstone is not presence) and uploaded it again under its own name; a pending file names
+        it.  This run's own tombstone is then a duplicate (the same file id beside it): it goes at once, the bytes stay, and no tombstone waits for a later run."""
+        h = self.put_and_delete()
+        self.due_time()
+        data = (self.work / "a.txt").read_bytes()
+        client = self.hk.client
+        real = client.rename_entry_result
+        landed = []
+
+        def renamed_then_reuploaded(repo_id, path, new_name):
+            out = real(repo_id, path, new_name)
+            if not landed and path.endswith("/" + h):
+                landed.append(1)
+                self.stub.files[self.rid][self.blob(h)] = data                  # the put's upload lands under the object's own name
+                self.writer.write_pending(99, [h], 100)                         # and its pending file names it: the keep set holds it
+            return out
+
+        client.rename_entry_result = renamed_then_reuploaded                    # type: ignore[method-assign]
+        try:
+            report = self.hk.report()
+        finally:
+            client.rename_entry_result = real                                   # type: ignore[method-assign]
+        self.assertTrue(landed, "the drill ran")
+        self.assertEqual(self.tombstones_of(h), [], (report.deleted, report.notes))
+        self.assertEqual(self.names_in(h), [h])
+        self.assertEqual(self.stub.files[self.rid][self.blob(h)], data)
