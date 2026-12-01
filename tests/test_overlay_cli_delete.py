@@ -190,3 +190,13 @@ class TheDeleteAndUndo(_Cli):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheTopOfAPlace(_Cli):
+    def test_delete_of_a_whole_drive_or_share_is_refused_and_a_posix_file_at_the_top_is_not_a_place(self):
+        """Round 27 (Gemini C2): after the A11 change ``_is_place("+abs/e")`` was False and ``delete +abs/e`` removed every file stored from that drive."""
+        from git_remote_seafile.blob import overlay_cli
+        for name in ("", "+abs", "+abs/e", "+abs/unc", "+abs/unc/host", "+abs/unc/host/share", "+work"):
+            self.assertTrue(overlay_cli._is_place(name), name)
+        for name in ("+abs/foo.txt", "+abs/e/x", "+abs/unc/host/share/x", "+work/x", "docs", "docs/a.txt"):
+            self.assertFalse(overlay_cli._is_place(name), name)

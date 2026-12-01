@@ -334,7 +334,15 @@ class _Plan:
 def _is_place(name: str) -> bool:
     """A name that is a place (home, a root, ``+abs/e``): its own folder is never complete (draft 12 section 5, rule 2)."""
     parts = name.split("/") if name else []
-    return not parts or (parts[0].startswith("+") and anchor_len(parts) == len(parts))
+    if not parts:
+        return True
+    if parts[0] == "+abs":                                              # round 27 (Gemini C2): stated here, not read off ``anchor_length`` (which keeps the leaf of ``+abs/foo.txt``)
+        if len(parts) == 1:
+            return True
+        if parts[1] == "unc":
+            return len(parts) <= 4                                      # +abs/unc, +abs/unc/host, +abs/unc/host/share
+        return len(parts) == 2 and len(parts[1]) == 1 and parts[1].isascii() and parts[1].isalpha()      # +abs/e: a whole drive; +abs/foo.txt is a file
+    return parts[0].startswith("+") and len(parts) == 1                 # +work
 
 
 def anchor_len(parts: "list[str]") -> int:

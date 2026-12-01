@@ -357,3 +357,12 @@ class TheRound25Edges(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheRound27Edges(unittest.TestCase):
+    def test_a_posix_file_called_like_a_drive_is_refused_and_a_non_ascii_folder_is_not(self):
+        """Round 27 (Gemini C3): ``/e`` (a file) shared its stored name ``+abs/e`` with the drive E: and was accepted; ``/é/a.txt`` was refused as if it were a drive."""
+        for bad in ("/e", "/e/a.txt", "/unc", "/unc/h/s/a"):
+            with self.assertRaises(NamesError, msg=bad):
+                names.name_of(bad, flavor="posix", home="/home/x")
+        self.assertEqual(names.name_of("/é/a.txt", flavor="posix", home="/home/x"), "+abs/é/a.txt")
