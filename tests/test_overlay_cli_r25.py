@@ -215,6 +215,57 @@ class TheDailyHousekeeping(_Cli):
         names = [n for n in self.stub.files.get(self.rid, {}) if "/blobs/" in n]
         self.assertFalse([n for n in names if ".gc-" in n], "and nothing is left as a tombstone")
 
+    def delete_and_walk_away(self) -> str:
+        """A person puts and deletes, and does nothing else for days: the run at the end of the delete found nothing due."""
+        self.stub.clock += 2
+        self.ok("config", "housekeeping", "auto")
+        self.stub.faults["keep_days"] = -1
+        self.ok("config", "wait", "2h")
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        self.ok("delete", "a.txt", "--yes")
+        self.stub.clock += 2 * 86400                                                 # the wait and the day pass: nobody runs put or delete
+        return next(h for h in self.blob_objects())
+
+    def blob_objects(self) -> "list[str]":
+        prefix = f"{self.store.root}/blobs/"
+        return [k[len(prefix):].split("/", 1)[1] for k in self.stub.files.get(self.rid, {}) if k.startswith(prefix) and "/" in k[len(prefix):] and ".gc-" not in k]
+
+    def test_status_frees_what_came_due_for_a_person_who_deleted_and_walked_away(self):
+        self.delete_and_walk_away()
+        out = self.ok("status")
+        self.assertIn("housekeeping (auto)", out)
+        self.assertEqual(self.blob_objects(), [], "the bytes went to the trash from a plain `status`")
+
+    def test_ls_frees_it_too(self):
+        self.delete_and_walk_away()
+        self.ok("ls")
+        self.assertEqual(self.blob_objects(), [])
+
+    def test_a_status_that_checks_or_dry_runs_frees_nothing(self):
+        self.delete_and_walk_away()
+        self.ok("status", "--verify")
+        self.sf("status", "--dry-run")
+        self.sf("ls", "--dry-run")
+        self.assertEqual(len(self.blob_objects()), 1)
+
+    def test_a_read_only_share_runs_nothing_from_status(self):
+        self.delete_and_walk_away()
+
+        def answer(path: str):
+            if path.startswith("/api2/server-info"):
+                return {"features": []}
+            if path.startswith("/api/v2.1/repos/"):
+                return {"owner_email": "ci@grs.invalid", "permission": "r"}
+            if path.startswith("/api2/repos/"):
+                return {"owner": "share", "permission": "r"}
+            return None
+
+        self.store.client._json_or_none = answer                                    # type: ignore[method-assign]
+        code, _o, _e = self.sf("status")
+        self.assertEqual(code, 0)
+        self.assertEqual(len(self.blob_objects()), 1, "an account that cannot write frees nothing")
+
     def test_a_failed_run_is_a_note_and_the_put_still_succeeds(self):
         self.ok("config", "housekeeping", "auto")
         self.write("a.txt")

@@ -499,7 +499,11 @@ def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] |
             return None
         runs = runs_mod.runs(store)
         last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
-        if last is not None and overlay_ops.server_floor(st) - last < hk_mod.DAY:
+        now_hint = overlay_ops.server_floor(st)                         # the newest record's listed time ...
+        client = store.client
+        if getattr(client, "server_time_measured", False):              # ... or, when the server has told it (its ``Date`` header), what time it is now: a store nobody writes to has no newer record
+            now_hint = max(now_hint, int(client.get_server_time()))     # (round 26: this only decides whether to *try*; the run's own decisions use its run file's listed time)
+        if last is not None and now_hint - last < hk_mod.DAY:
             return None
         report = hk_mod.Housekeeper(store, m.label, local_now=m.now or time.time, writer=writer).report()
     except (StoreError, SeafileAPIError, SeafileConnectionError, StoreTransportError) as exc:
@@ -514,6 +518,18 @@ def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] |
     if report.tombstoned or report.deleted:
         p.line(f"housekeeping ({report.mode}): set aside {_n(len(report.tombstoned), 'object')}, deleted {_n(len(report.deleted), 'quarantined object')}, {_size(report.freed_bytes)} freed")
     return done
+
+
+def _housekeep_when_due(m: Machine, p: Printer, given: "str | None") -> "dict[str, Any] | None":
+    """Round 26: ``status`` and ``ls`` run the daily housekeeper too (the guide: "from any command when due, but only when the account can write").  A person who deletes and walks away
+    must still get the quota back: the run at the end of the ``delete`` found nothing due (the wait had not passed), so without this nothing would run until the next ``put`` or ``delete``.
+    A read-only share, a store that is not set up, or a failure is silence: the command that was asked for is not this one's to fail."""
+    try:
+        sess = open_session(m, given)
+        sess.require_write()
+    except (Refusal, StoreError, SeafileAPIError, SeafileConnectionError, StoreTransportError):
+        return None
+    return _housekeep_daily(m, p, sess)
 
 
 def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
@@ -1278,6 +1294,10 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))
             if doc["repaired"]:
                 problem = False                                                 # what was unreadable is gone: the run's exit says so
+        if not args.dry_run and not (args.verify or args.deep or args.repair or args.accept_revert):
+            ran = _housekeep_when_due(m, p, name)                                # a plain status: the commands that check or repair are not the ones that free
+            if ran:
+                doc["ran"] = ran
         docs.append({k: v for k, v in doc.items() if not k.startswith("_")})
     roots = m.roots.load()
     if roots:
@@ -1288,6 +1308,13 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 
 # ---- ls -----------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    code = _cmd_ls(m, p, args)
+    if code == 0 and not args.dry_run:
+        _housekeep_when_due(m, p, args.store)
+    return code
+
+
+def _cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store
     read_warning(store, p)
