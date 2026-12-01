@@ -311,6 +311,15 @@ class Store:
             (cand if now >= t else keep).add(h)
         return keep, cand
 
+    def candidates_in_use(self, cand: "set[str]", now: int, *, drift: int = DRIFT) -> "list[str]":
+        """The cheap structural check a production run makes in place of ``keep_set_slow`` (round 25, B2): the candidates that a reading still returns (a hash in ``view_entries``)
+        or that an unexpired pending file names.  Both must be empty; a run that frees refuses and names the object otherwise.  One pass over the view and the pending files."""
+        used = {v[0] for v in self.view_entries().values()}
+        for pf in self.pending:
+            if not now > pf.mtime + pf.obj["ttl"] + drift:
+                used.update(pf.obj["objects"])
+        return sorted(cand & used)
+
     def keep_set_slow(self, now: int, *, drift: int = DRIFT) -> "tuple[set[str], set[str]]":
         """The same answer as ``keep_set`` by a **deliberately dumb second route** (round 15's gate, round 17 DeepSeek: shipped code, not a test): no trie, no index, no cache,
         every rule written out per entry.  Housekeeping frees only what **both routes** call a candidate and refuses, naming the object, when they disagree."""

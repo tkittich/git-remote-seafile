@@ -217,12 +217,12 @@ class TheGuards(_Auto):
     def test_the_two_routes_disagreeing_frees_nothing(self):
         h, first = self.first_run()
         self.after_a_grace()
-        real = ov.Store.keep_set_slow
-        ov.Store.keep_set_slow = lambda self, now, drift=ov.DRIFT: (set(), {"f" * 64})        # type: ignore[method-assign,assignment]
+        real = ov.Store.candidates_in_use
+        ov.Store.candidates_in_use = lambda self, cand, now, drift=ov.DRIFT: ["f" * 64]        # type: ignore[method-assign,assignment]
         try:
             report = self.hk.report()
         finally:
-            ov.Store.keep_set_slow = real                                # type: ignore[method-assign]
+            ov.Store.candidates_in_use = real                                # type: ignore[method-assign]
         self.assertEqual(report.deleted, [])
         self.assertTrue(report.disagreement)
         self.assertEqual(len(self.tombstones_of(h)), 1)

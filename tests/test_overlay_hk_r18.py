@@ -83,12 +83,12 @@ class TheRunFile(_WithAStore):
 
     def test_a_disagreement_between_the_routes_is_printed_and_the_report_goes_on(self):
         self.writer.put([self.spec])
-        real = ov.Store.keep_set_slow
-        ov.Store.keep_set_slow = lambda self, now, drift=ov.DRIFT: (set(), {"e" * 64})        # type: ignore[method-assign]
+        real = ov.Store.candidates_in_use
+        ov.Store.candidates_in_use = lambda self, cand, now, drift=ov.DRIFT: ["e" * 64]        # type: ignore[method-assign]
         try:
             report = self.hk.report()
         finally:
-            ov.Store.keep_set_slow = real                              # type: ignore[method-assign]
+            ov.Store.candidates_in_use = real                              # type: ignore[method-assign]
         self.assertEqual(report.disagreement, ["e" * 64])
         self.assertEqual(report.refused, "")
         self.assertTrue(any(p.endswith(".done") for p in report.wrote))

@@ -54,8 +54,6 @@ st.check_root(create=True)
 # time compression: the drill cannot wait wait+drift (hours); the fates are asked with no drift and a delete record's wait is 0
 _fates = ov.Store.fates
 ov.Store.fates = lambda self, drift=0: _fates(self, drift=0)                   # type: ignore[method-assign,assignment]
-_slow = ov.Store.keep_set_slow
-ov.Store.keep_set_slow = lambda self, now, drift=0: _slow(self, now, drift=0)  # type: ignore[method-assign,assignment]
 ov.DRIFT = 1
 gc.BUDGET = 3
 

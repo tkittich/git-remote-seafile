@@ -1,8 +1,8 @@
 """Housekeeping of the overlay store, **slice 1: read, verdict, report** (BLOB_FOR_A_PERSON.md draft 11 section 4 (6) and section 7; DESIGN_REVIEW_TRIAGE_R17.md K27, K28).
 
 ``Housekeeper.report()`` is *report-only as the only mode*: it writes a run file and a done file under ``gc/runs/`` and **nothing else**; it renames nothing and deletes nothing.
-It answers, with proofs: may this store be freed from at all (``Store.verdict``, the history guard, the owner check, the setting), what would be freed (the candidates by two
-routes: the fast ``keep_set`` and the deliberately dumb ``keep_set_slow``: the run refuses when they disagree and names the object), how many bytes that is, and for every
+It answers, with proofs: may this store be freed from at all (``Store.verdict``, the history guard, the owner check, the setting), what would be freed (the candidates by ``keep_set``,
+checked against what a reading still returns: the run refuses and names the object when a candidate is in use), how many bytes that is, and for every
 pending delete its two dates (the undo date, and the date the bytes may go: ``drift`` later).
 
 The steps are the draft's, in the code's order:
@@ -355,11 +355,9 @@ class Housekeeper:
             self._history(st, report)
             self.held = st                                              # the quarantine and the pending-file delete use the store this run decided from
         keep, cand = st.keep_set(now)
-        _, cand_slow = st.keep_set_slow(now)
         notes: list[str] = []
-        disagreement: list[str] = []
-        if cand != cand_slow:                           # report-only prints the disagreement and goes on (nothing is freed); a run that frees refuses (round 18, DS-r18-12)
-            disagreement = sorted(cand ^ cand_slow)
+        disagreement: list[str] = st.candidates_in_use(cand, now)      # round 25, B2: a cheap structural check; the dumb second route stays as the test oracle only
+        if disagreement:                                # report-only prints the disagreement and goes on (nothing is freed); a run that frees refuses (round 18, DS-r18-12)
             notes.append(f"this run found a disagreement in its own bookkeeping ({len(disagreement)} object(s), e.g. {disagreement[0][:12]}) and frees nothing; nothing was lost, please report this line")
         folders: "dict[str, dict[str, int]]" = {}       # the fan-out folders this root listed: one proof per root, whoever asks (round 21, GLM F6)
 
