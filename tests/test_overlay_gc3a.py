@@ -1,4 +1,4 @@
-"""Housekeeping slice 3a (mode ``auto``; git_remote_seafile/blob/overlay_gc.py ``_delete_old``; DESIGN_REVIEW_TRIAGE_R22.md D124, Opus Cut 2.1): delete by exact name the tombstones of
+"""Housekeeping slice 3a (mode ``auto``; git_remote_seafile/blob/overlay_gc.py (see ``_delete_own`` and the adoption in ``quarantine``); DESIGN_REVIEW_TRIAGE_R22.md D124, Opus Cut 2.1): delete by exact name the tombstones of
 finished runs a grace old, behind the audit and the 20-object / 20 MiB limit.  Run with ``unittest``, not pytest."""
 
 from __future__ import annotations
@@ -17,7 +17,6 @@ from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
-from git_remote_seafile.blob import runs  # noqa: E402
 
 
 class _Auto(_Slice2):
@@ -53,21 +52,22 @@ class _Auto(_Slice2):
 
 
 class TheDelete(_Auto):
-    def test_a_tombstone_of_a_finished_run_a_grace_old_is_deleted_by_name(self):
+    def test_the_tombstone_of_a_finished_run_is_adopted_and_deleted_by_the_next_auto_run_at_once(self):
+        """Round 26, ONE: no grace.  What a ``tombstone`` run left is adopted by the next ``auto`` run (renamed to its own suffix), goes through its re-read, and is deleted by exact name."""
         h, first = self.first_run()
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
-        self.after_a_grace()
         second = self.hk.report()
         self.assertTrue(second.decided, second.refused)
-        self.assertEqual(second.deleted, [f"{h}.gc-{first.run}"])
+        self.assertEqual(second.adopted, [h])
+        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}"])
         self.assertEqual(second.freed_bytes, 5)
         self.assertEqual(self.names_in(h), [], "the bytes are gone: no name of the object is left")
 
-    def test_before_the_grace_nothing_is_deleted(self):
+    def test_a_tombstone_mode_run_does_not_adopt_what_an_earlier_run_left(self):
         h, first = self.first_run()
-        self.stub.clock += hk.GRACE - 100
+        self.mode("tombstone")
         second = self.hk.report()
-        self.assertEqual(second.deleted, [])
+        self.assertEqual((second.adopted, second.deleted), ([], []))
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
 
     def test_the_tombstone_mode_deletes_nothing_and_an_auto_run_deletes_its_own_at_once(self):
@@ -124,8 +124,8 @@ class TheDelete(_Auto):
         self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # the object is named by a visible entry and listed under its own name again
         second = self.hk.report()
         self.assertTrue(second.decided, second.refused)
-        self.assertEqual(second.deleted, [f"{h}.gc-{first.run}"])
-        self.assertEqual(second.duplicates_deleted, [f"{h}.gc-{first.run}"])
+        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}"], "adopted to this run's suffix, then deleted as a duplicate")
+        self.assertEqual(second.duplicates_deleted, [f"{h}.gc-{second.run}"])
         self.assertEqual(self.names_in(h), [h], "the bytes stay under the object's own name")
         self.assertEqual(self.stub.files[self.rid][self.blob(h)], b"alpha")
 
@@ -141,8 +141,8 @@ class TheDelete(_Auto):
         again.write_bytes(b"beta")
         self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # beta is named and listed again
         second = self.hk.report()
-        self.assertEqual(sorted(second.deleted), sorted([f"{ha}.gc-{first.run}", f"{hb}.gc-{first.run}"]), second.notes)
-        self.assertEqual(second.duplicates_deleted, [f"{hb}.gc-{first.run}"])
+        self.assertEqual(sorted(second.deleted), sorted([f"{ha}.gc-{second.run}", f"{hb}.gc-{second.run}"]), second.notes)
+        self.assertEqual(second.duplicates_deleted, [f"{hb}.gc-{second.run}"])
         self.assertEqual(self.names_in(hb), [hb])
 
     def test_a_twin_with_another_file_id_is_not_a_duplicate(self):
@@ -154,14 +154,7 @@ class TheDelete(_Auto):
         self.stub.files[self.rid][self.blob(h)] = b"alphX"             # the listed twin is other bytes (another file id): nothing proves it is the tombstone's copy
         second = self.hk.report()
         self.assertEqual(second.deleted, [])
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
-
-    def test_a_run_inside_its_grace_of_the_done_file_is_not_deletable(self):
-        h, first = self.first_run()
-        self.stub.clock += 3600
-        self.assertEqual(self.hk.report().deleted, [])
-        self.assertIn(first.run, runs.runs(self.store))
-        self.assertEqual(len(self.tombstones_of(h)), 1)
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{second.run}"], "adopted, and left: nothing proves the listed twin is the tombstone's copy")
 
     def test_a_dead_run_is_never_deleted_from(self):
         h = self.put_and_delete()
@@ -194,7 +187,6 @@ class TheLimits(_Auto):
             self.put_and_delete(f"g{i}.txt", f"data {i}".encode())
         self.due_time()
         self.leave()
-        self.after_a_grace()
         real = gc.BATCH_BYTES
         gc.BATCH_BYTES = 6                                              # each tombstone is 6 bytes ("data 0"): the first, then no more
         try:

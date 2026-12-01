@@ -269,6 +269,7 @@ class Housekeeper:
             for name in closed:
                 for leaf in runs_mod.files_of(self.store, name):
                     self.client.delete_file_checked(self.repo, self.writer._folder(f"gc/runs/{leaf}"))
+                report.removed_runs.append(name)
         except (StoreError, SeafileAPIError) as exc:
             report.notes.append(f"a closed run's files were not removed: {exc}")
 

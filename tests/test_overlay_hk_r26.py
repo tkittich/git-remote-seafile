@@ -62,20 +62,6 @@ class TheOwnDeleteHonoursTheModeAndHasItsOwnLimit(_Auto):
         self.assertEqual(report.deleted, [], "the delete happens in this run, so the setting that landed first counts")
         self.assertEqual(len(self.tombstones_of(h)), 1)
 
-    def test_the_old_tombstones_a_run_deletes_do_not_use_up_its_own_limit(self):
-        old, first = self.first_run("old.txt", b"old bytes")             # a leftover of a tombstone-mode run
-        new = self.put_and_delete("new.txt", b"new bytes")
-        self.due_time()
-        self.after_a_grace()
-        real = gc.BATCH_OBJECTS
-        gc.BATCH_OBJECTS = 1
-        try:
-            report = self.hk.report()
-        finally:
-            gc.BATCH_OBJECTS = real
-        self.assertIn(f"{old}.gc-{first.run}", report.deleted, "the old leftover goes (slice 3a)")
-        self.assertEqual(self.tombstones_of(new), [], f"and this run's own tombstone is deleted too, not left for a week (deleted={report.deleted})")
-
 
 class TheDuplicateRuleIsPartOfTheRunsOwnDelete(_Auto):
     def test_a_put_that_uploads_the_object_again_between_the_rename_and_the_settle_leaves_no_tombstone(self):

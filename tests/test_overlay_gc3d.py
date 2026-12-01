@@ -54,8 +54,9 @@ class TheSweep(_Auto):
         self.stub.files[self.rid][path] = json.dumps({"tombstones": {h[:2]: [h]}, "adopted": []}).encode()      # a done body without the mark: a sweep is due
         self.stub.clock += 60
         r = self.hk.report()
-        self.assertEqual(r.orphans_adopted, [])
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
+        self.assertEqual(r.orphans_adopted, [], "its run has files: not an orphan")
+        self.assertEqual(r.adopted, [h], "round 26, ONE: a finished run's leftover is adopted as a dead run's is")
+        self.assertEqual(self.tombstones_of(h), [])
         self.assertEqual(self.done_body(r.run)["swept"], True)
 
     def test_a_named_orphan_is_adopted_then_rescued_by_the_re_read(self):

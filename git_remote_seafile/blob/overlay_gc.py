@@ -95,9 +95,8 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     def over_budget() -> bool:
         return hk.local_now() - started > BUDGET
 
-    # ---- slice 3a: the delete of what a finished run quarantined a grace ago -------------------------------------------------------------------------------
+    # ---- the expired pending files (what a finished run quarantined is adopted below, round 26: there is no grace to wait for any more) -----------------------------------
     if report.mode == "auto" and not report.blocked and not report.disagreement:
-        _delete_old(hk, report, out, now)
         _delete_expired_pending(hk, st, out, now, set(report.due))
     elif report.mode == "auto":
         out.notes.append("this run frees nothing: " + ("the library's history is too short for the wait (see the note above)" if report.blocked else "the two routes of the keep set disagree"))
@@ -118,17 +117,21 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         total += size
 
     # ---- what the earlier runs left, and which of them are closed -------------------------------------------------------------------------------------
-    folders, closed = _earlier(hk, run, batch)                          # ``folders``: where tombstones may be (``None``: anywhere); ``closed``: runs a finished run adopted to the last tombstone
+    folders, closed, leftovers = _earlier(hk, run, batch)               # ``folders``: where tombstones may be (``None``: anywhere); ``closed``: runs a finished run adopted to the last tombstone
 
-    # ---- (8) the adoption of a provably dead run's tombstones -----------------------------------------------------------------------------------
+    # ---- (8) the adoption of a provably dead run's tombstones, and (``auto``) of a finished run's leftovers ---------------------------------------
     dead = sorted(r for r in runs_mod.adoptable(store, run, BUDGET + ov.DRIFT) if r not in closed)
+    dead_only = bool(dead)
+    if report.mode == "auto" and not report.blocked and not report.disagreement:
+        dead = sorted(set(dead) | leftovers)                            # round 26, ONE: one rule, no grace: what a finished run left goes through this run's re-read and its own delete
     adopted: list[tuple[str, str]] = []                                # (fan-out folder, sha)
     known = _known_runs(report)
     sweep = _sweep_due(hk, report, now)                                 # B4: once a grace, every folder is listed for tombstones whose run left no file
     if dead or sweep:
         left_of_dead: "dict[str, int]" = {}
         left_orphans = 0
-        for xx, names in _inventory(hk, None).items():
+        inventory, whole = _inventory_whole(hk, None if (dead_only or sweep) else folders)
+        for xx, names in inventory.items():
             for n in sorted(names):
                 m = recover.TOMBSTONE.match(n)
                 orphan = bool(m and sweep and m.group(3) not in known and m.group(3) != run)
@@ -148,9 +151,9 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                     left_orphans += 1
                 else:
                     left_of_dead[m.group(3)] = left_of_dead.get(m.group(3), 0) + 1
-        out.closed = [r for r in dead if not left_of_dead.get(r)]       # adopted to the last tombstone (or it had none): never adopted again
+        out.closed = [r for r in dead if not left_of_dead.get(r)] if whole else []      # adopted to the last tombstone (or it had none): never adopted again; a folder that disagreed with its parent may hide a name (round 23, F-B)
         out.swept = sweep and left_orphans == 0
-        if folders is not None:
+        if folders is not None and (dead_only or sweep):
             folders = None                                              # a dead run's tombstones may be anywhere: this run lists every folder once
 
     wanted = sorted(set(batch) | {s for _, s in adopted})
@@ -275,6 +278,7 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
     the object is listed under its own name with another file id, or when it is not a file.  **A duplicate** (the object listed under its own name beside the tombstone with the same file id, in the proved settle listing) goes at once, whatever the keep set says: the bytes stay under the own name (round 26, ONE: the duplicate rule is part of the run's own delete).  Returns what is left, for the done body."""
     kept: "list[str]" = []
     mine = 0
+    freed = 0
     for h in left:
         tomb = state[h].tombs[0] if state[h].tombs else None
         entry = state[h].entries.get(tomb) if tomb else None
@@ -286,7 +290,8 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
         if not dup and (h in keep or state[h].own):
             kept.append(h)                                              # a reading names it and only the tombstone holds it, or the object is listed beside it with another id
             continue                                                    # (a duplicate, the same file id beside it in the proved settle listing, goes whatever the keep set says: round 26, ONE)
-        if mine >= BATCH_OBJECTS:                                       # round 26 (Opus): this run's own deletes only; what _delete_old deleted earlier does not count against them
+        size = int(entry.get("size") or 0)
+        if mine >= BATCH_OBJECTS or (mine and freed + size > BATCH_BYTES):      # 20 objects and 20 MiB a run (round 26: adopted leftovers are sized by the settle listing; the first one always goes)
             kept.append(h)
             continue
         try:
@@ -295,10 +300,11 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
             kept.append(h)                                              # a 404 or a failed request: the tombstone is still where it was; the next run finds it
             continue
         mine += 1
+        freed += size
         out.deleted.append(tomb)
         if dup:
             out.duplicates.append(tomb)
-        out.freed_bytes += int(entry.get("size") or 0)
+        out.freed_bytes += size
     return kept
 
 
@@ -336,107 +342,6 @@ def _sweep_due(hk: "Housekeeper", report: "Report", now: int) -> bool:
         if info is not None and info.get("swept") is True:
             return False
     return True
-
-
-def _delete_old(hk: "Housekeeper", report: "Report", out: Outcome, now: int) -> None:
-    """**Slice 3a: delete by exact name the tombstones of finished runs a grace old.**  A run is *deletable* when it has a done file and this run's file was listed at least the grace after it
-    (taken from the ``gc/runs`` listing the decision was proved through: D75).  Its tombstones are the names ``<sha>.gc-<run>`` (or ``<sha> (n).gc-<run>``) in the folders its done body lists.
-    **The audit, locally, before any request:** a tombstone whose object the proved keep set holds (a visible entry of a valid layer, or an unexpired pending file) is left; so is one that is
-    not a file.  At most 20 objects and 20 MiB a run.  Safe with an unproved inventory because **a finished run's tombstone names are never created again** (only run R makes ``*.gc-R`` names,
-    in its own steps, before its ``.done``): the set only shrinks, so a stale listing can only miss a name or meet a 404.  Slice 3b then removes the run's two files when a full inventory shows no ``*.gc-<run>`` left."""
-    store, client = hk.store, hk.client
-    try:
-        deletable = runs_mod.deletable_in(report.runs_entries, report.run, GRACE)
-    except StoreError as exc:
-        out.notes.append(str(exc))
-        return
-    folders: set[str] = set()
-    for e in report.runs_entries:
-        m = runs_mod._RUN_FILE.match(str(e.get("name", "")))
-        if m is None or m.group("kind") != "done" or m.group("run") not in deletable:
-            continue
-        info = _body(hk, e)
-        if info is None:
-            folders = set(_ALL)                                         # a 0.11 or empty body: the folders are unknown, so every one is listed
-            break
-        folders |= set(info["tombstones"])
-    if not deletable or not folders:
-        return
-    freed = 0
-    inventory, complete = _inventory_whole(hk, None if folders == set(_ALL) else sorted(folders))      # whole: the blobs listing was had and every folder it shows was listed (a folder it no longer shows holds no name)
-    holding: set[str] = set()                                           # finished runs that still have a name in the inventory after this pass
-    proved: "dict[str, dict[str, dict[str, Any]] | None]" = {}          # fan-out folder -> its files listed through the decision root (slice 3c)
-    _prove_twins(hk, report, inventory, deletable, proved)             # **before the first delete**: our own delete changes ``blobs/`` and the root no longer proves it (real server, round 23 drill)
-    for xx, names in sorted(inventory.items()):
-        for n in sorted(names):
-            m = recover.TOMBSTONE.match(n)
-            entry = names[n]
-            if m is None or m.group(3) not in deletable:
-                continue
-            run = m.group(3)
-            sha = m.group(1)
-            size = int(entry.get("size") or 0)
-            if entry.get("type") == "dir":
-                holding.add(run)
-                continue
-            if sha in report.keep:
-                # slice 3c, the duplicate rule: a reading names the object.  If the object itself is listed beside the tombstone **through the proved root** with the same file id (F8: equal ids are
-                # equal bytes), the tombstone is a duplicate and goes; objects are only ever renamed, never deleted under their own name, so the bytes stay.  Otherwise (the rescue is not made
-                # yet, or the listing is not proved) it is left, as in 3a.
-                if not _duplicate(hk, report, xx, sha, entry, proved):
-                    holding.add(run)
-                    continue
-                dup = True
-            else:
-                dup = False
-            if len(out.deleted) >= BATCH_OBJECTS or (out.deleted and freed + size > BATCH_BYTES) or hk.local_now() - report.started > BUDGET:
-                holding.add(run)                                        # the limit or the time budget stopped the pass: the name is still here
-                continue
-            try:
-                client.delete_file_checked(store.repo_id, f"{store.root}/blobs/{xx}/{n}")
-            except SeafileAPIError:
-                holding.add(run)                                        # a 404, or a request that failed: the next run finds it (the delete is idempotent by name)
-                continue
-            out.deleted.append(n)
-            if dup:
-                out.duplicates.append(n)
-            out.freed_bytes += size
-            freed += size
-    if not complete:
-        return
-    # slice 3b: a finished run with no name left in a full inventory has nothing more to delete: its two files go (the run file first: a run file alone looks dead, a done file alone does not)
-    for run in sorted(deletable - holding):
-        try:
-            for leaf in runs_mod.files_of(store, run):                  # the run file first (``files_of``)
-                client.delete_file_checked(store.repo_id, f"{store.root}/gc/runs/{leaf}")
-        except (SeafileAPIError, StoreError):
-            continue
-        out.removed_runs.append(run)
-
-
-def _duplicate(hk: "Housekeeper", report: "Report", xx: str, sha: str, entry: "dict[str, Any]", proved: "dict[str, dict[str, dict[str, Any]] | None]") -> bool:
-    """Is the object ``sha`` listed under its own name with the tombstone's file id, in a listing proved through this run's root?"""
-    files = proved.get(xx)
-    if files is None or not entry.get("id"):
-        return False
-    twin = files.get(sha)
-    return twin is not None and twin.get("id") == entry.get("id")
-
-
-def _prove_twins(hk: "Housekeeper", report: "Report", inventory: "dict[str, dict[str, dict[str, Any]]]", deletable: "set[str]",
-                 proved: "dict[str, dict[str, dict[str, Any]] | None]") -> None:
-    """The proved listing of every fan-out folder that holds a tombstone whose object a reading names, taken before this pass deletes anything.  A folder that cannot be proved is ``None``
-    (its tombstones stay)."""
-    if report.root is None:
-        return
-    for xx, names in sorted(inventory.items()):
-        for n, e in names.items():
-            m = recover.TOMBSTONE.match(n)
-            if m is not None and m.group(3) in deletable and m.group(1) in report.keep and e.get("type") != "dir" and xx not in proved:
-                try:
-                    proved[xx] = hk.writer.proved_entries(report.root, xx)
-                except freshness.NotFresh:
-                    proved[xx] = None
 
 
 def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int, due: "set[str]") -> None:
@@ -552,7 +457,7 @@ def _read_through(hk: "Housekeeper", root: "freshness.Listing") -> ov.Store:
     return ov.load(files)
 
 
-def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str] | None, set[str]]":
+def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str] | None, set[str], set[str]]":
     """What the earlier runs left: the fan-out folders the inventory lists (this batch's, and those the earlier runs' done files name; ``None``, every folder, when a run has no done file
     or its done file has no body: a dead run, a 0.11 run) and the runs a finished run **adopted to the last tombstone** (``"adopted"`` in its done body): closed, so they are not adopted
     again and do not widen the inventory.  The bodies are write-once: they come from the cache when it has them."""
@@ -584,6 +489,7 @@ def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str
         except ValueError:
             info = None
         bodies[name] = info if isinstance(info, dict) and isinstance(info.get("tombstones"), dict) else None
+    leftovers: set[str] = set()                                         # finished runs whose done body lists a tombstone: the ``auto`` run adopts them (round 26, ONE)
     for name, info in bodies.items():
         if name == run:
             continue
@@ -593,10 +499,12 @@ def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str
             folders |= set(info["tombstones"])
         if info is not None:
             closed |= set(info.get("adopted") or ())
+            if any(info["tombstones"].values()):
+                leftovers.add(name)
     for name in started - finished - {run}:
         if name not in closed:
             folders = None                                              # a run with no done file: its tombstones may be anywhere (until a run adopts it to the last one)
-    return (None if folders is None else sorted(folders)), closed
+    return (None if folders is None else sorted(folders)), closed, leftovers - closed
 
 
 def _inventory(hk: "Housekeeper", folders: "list[str] | None") -> "dict[str, dict[str, dict[str, Any]]]":

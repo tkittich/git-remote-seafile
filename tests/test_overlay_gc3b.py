@@ -1,5 +1,5 @@
-"""Housekeeping slice 3b (git_remote_seafile/blob/overlay_gc.py ``_delete_old`` tail and ``_delete_expired_pending``; DESIGN_REVIEW_TRIAGE_R18.md D38): remove the two files of a finished run once a
-full inventory shows no ``*.gc-<run>`` left, and delete the pending files of puts that ended a grace ago.  Run with ``unittest``, not pytest."""
+"""Housekeeping slice 3b (git_remote_seafile/blob/overlay_gc.py ``_delete_expired_pending`` and the housekeeper's ``_remove_closed``; DESIGN_REVIEW_TRIAGE_R18.md D38): the two files of a finished run go once
+a later run adopted its last tombstone (round 26, ONE: no grace), and the pending files of puts that ended a grace ago are deleted.  Run with ``unittest``, not pytest."""
 
 from __future__ import annotations
 
@@ -25,27 +25,24 @@ class TheRunFiles(_Auto):
     def test_a_finished_run_whose_tombstones_are_all_deleted_loses_its_two_files(self):
         h, first = self.first_run()
         self.assertEqual(self.run_files(first.run), [f"{first.run}.done", f"{first.run}.json"])
-        self.after_a_grace()
         second = self.hk.report()
-        self.assertEqual(second.deleted, [f"{h}.gc-{first.run}"])
+        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}"])
         self.assertEqual(second.removed_runs, [first.run])
         self.assertEqual(self.run_files(first.run), [])
 
-    def test_the_own_run_and_a_run_inside_its_grace_keep_their_files(self):
+    def test_the_own_run_keeps_its_files_and_the_adopted_run_loses_them(self):
         h, first = self.first_run()
-        self.stub.clock += hk.GRACE - 100
         second = self.hk.report()
-        self.assertEqual(second.removed_runs, [])
-        self.assertEqual(len(self.run_files(first.run)), 2)
+        self.assertEqual(second.removed_runs, [first.run])
         self.assertEqual(len(self.run_files(second.run)), 2)
 
-    def test_a_run_that_still_has_a_tombstone_keeps_its_files(self):
+    def test_a_run_whose_tombstone_a_reading_names_is_adopted_and_the_object_comes_back(self):
         h, first = self.first_run()
-        self.after_a_grace()
-        self.writer.write_pending(99, [h], 100)                         # a reading names the object and only the tombstone holds it: the audit leaves the tombstone
+        self.writer.write_pending(99, [h], 100)                         # a reading names the object and only the tombstone holds it: the rescue brings it back
         second = self.hk.report()
-        self.assertEqual((second.deleted, second.removed_runs), ([], []))
-        self.assertEqual(len(self.run_files(first.run)), 2)
+        self.assertEqual((second.deleted, second.rescued), ([], [h]))
+        self.assertEqual(self.names_in(h), [h])
+        self.assertEqual(self.run_files(first.run), [], "its tombstone is under this run's suffix no more: nothing of it is left to adopt")
 
     def test_a_duplicate_does_not_pin_its_runs_files(self):
         """Opus F-D (round 23): a duplicate tombstone beside a present object kept its run's files for ever; slice 3c deletes it, so the run's files go too."""
@@ -58,29 +55,27 @@ class TheRunFiles(_Auto):
         self.assertEqual(second.removed_runs, [first.run])
         self.assertEqual(self.run_files(first.run), [])
 
-    def test_a_pass_stopped_by_the_limit_removes_no_run_file(self):
+    def test_a_pass_stopped_by_the_limit_leaves_the_rest_for_the_next_run(self):
         for i in range(3):
             self.put_and_delete(f"g{i}.txt", f"data {i}".encode())
         self.due_time()
         first = self.leave()
-        self.after_a_grace()
         real = gc.BATCH_BYTES
         gc.BATCH_BYTES = 6
         try:
             second = self.hk.report()
+            self.assertEqual(len(second.deleted), 1)
+            self.assertEqual(len(second.adopted), 3, "all three were adopted; the byte limit stopped the delete")
+            third = self.hk.report()                                     # the next runs adopt what is left and delete it
+            fourth = self.hk.report()
         finally:
             gc.BATCH_BYTES = real
-        self.assertEqual(len(second.deleted), 1)
-        self.assertEqual(second.removed_runs, [])
-        self.assertEqual(len(self.run_files(first.run)), 2)
-        third = self.hk.report()                                         # the next runs finish the batch and then the run's files go
-        fourth = self.hk.report()
-        self.assertIn(first.run, third.removed_runs + fourth.removed_runs)
+        self.assertEqual(len(second.deleted) + len(third.deleted) + len(fourth.deleted), 3)
         self.assertEqual(self.run_files(first.run), [])
+        self.assertEqual([n for n in self.stub.files[self.rid] if ".gc-" in n.rsplit("/", 1)[-1] and "/blobs/" in n], [])
 
     def test_a_failed_delete_leaves_the_files(self):
         h, first = self.first_run()
-        self.after_a_grace()
         real = self.hk.client.delete_file_checked
         from git_remote_seafile.client import SeafileAPIError
 
@@ -91,12 +86,15 @@ class TheRunFiles(_Auto):
 
         self.hk.client.delete_file_checked = failing                      # type: ignore[method-assign]
         second = self.hk.report()
-        self.assertEqual((second.deleted, second.removed_runs), ([], []))
-        self.assertEqual(len(self.run_files(first.run)), 2)
+        self.assertEqual(second.deleted, [])
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{second.run}"], "adopted by this run, whose done body lists it: the next run finds it")
+        self.hk.client.delete_file_checked = real                         # type: ignore[method-assign]
+        third = self.hk.report()
+        self.assertEqual(third.deleted, [f"{h}.gc-{third.run}"])
+        self.assertEqual(self.tombstones_of(h), [])
 
     def test_the_two_files_go_the_run_file_first(self):
         h, first = self.first_run()
-        self.after_a_grace()
         order = []
         real = self.hk.client.delete_file_checked
 
@@ -211,24 +209,23 @@ class TheRound23Fixes(_Auto):
         before = self.stub.snapshot()                                   # the fan-out folder as it was before the tombstone existed
         first = self.leave()
         self.assertEqual(first.tombstoned, [h])
-        self.after_a_grace()
         folder = f"{self.store.root}/blobs/{h[:2]}"
         window = {"on": False}
         self.stub.lagging_replica(before, lambda p, actor: window["on"] and p == folder)
-        real = gc._delete_old
+        real = gc._inventory_whole
 
-        def wrapped(*a, **k):                                           # the lag sits on the delete pass's inventory of this one folder
+        def wrapped(*a, **k):                                           # the lag sits on the adoption's inventory of this one folder
             window["on"] = True
             try:
                 return real(*a, **k)
             finally:
                 window["on"] = False
 
-        gc._delete_old = wrapped
+        gc._inventory_whole = wrapped
         try:
             second = self.hk.report()
         finally:
-            gc._delete_old = real
+            gc._inventory_whole = real
             self.stub.lag.clear()
         self.assertNotIn(first.run, second.removed_runs)
         self.assertIn(first.run, runs.runs(self.store))
@@ -249,7 +246,6 @@ class TheRound23Fixes(_Auto):
 
     def test_the_delete_pass_stops_at_the_time_budget(self):
         h, first = self.first_run()
-        self.after_a_grace()
         real = gc.BUDGET
         gc.BUDGET = -1                                                   # already over budget when the delete loop starts
         try:
