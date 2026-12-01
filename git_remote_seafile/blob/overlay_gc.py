@@ -99,7 +99,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     if report.mode == "auto" and not report.blocked and not report.disagreement:
         _delete_expired_pending(hk, st, out, now, set(report.due))
     elif report.mode == "auto":
-        out.notes.append("this run frees nothing: " + ("the library's history is too short for the wait (see the note above)" if report.blocked else "the two routes of the keep set disagree"))
+        out.notes.append("this run frees nothing: " + ((report.blocked_why or "see the note above") if report.blocked else "the run's own check of its work found something wrong"))
 
     # ---- the batch -------------------------------------------------------------------------------------------------------------------------------
     # Round 26 (Opus, plan step 4): a run that is blocked (the library's history is too short to free anything) or that doubts its own keep set renames nothing: the tombstones it

@@ -187,6 +187,12 @@ class TestTheChangedMap(unittest.TestCase):
         for module in gates.QUICK_SUITE:
             self.assertIn(f"-k {module}", suite)
 
+    def test_every_module_of_the_quick_set_is_a_test_file(self):
+        """Round 27 (DeepSeek 7.1): ``test_names`` matched no target at all and the names module was never run before a commit."""
+        tests = pathlib.Path(__file__).resolve().parent
+        for module in gates.QUICK_SUITE:
+            self.assertTrue(list(tests.glob(f"{module}*.py")), f"{module} matches no test file")
+
     def test_quick_cannot_be_combined_with_k_or_changed(self):
         for extra in (["-k", "test_url"], ["--changed"]):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:

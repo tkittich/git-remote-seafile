@@ -49,6 +49,7 @@ class Report:
     dates: "list[dict[str, Any]]" = field(default_factory=list)   # one per live delete record: path or layer, the undo date, the date the bytes may go
     dead_puts: "list[str]" = field(default_factory=list)    # objects of puts that never finished (expired pending files) among the candidates
     blocked: bool = False                    # the history guard refused to free: no space date is printed
+    blocked_why: str = ""                    # the reason it said so, for the message of a run that frees nothing (round 27, DeepSeek 6.6, Gemini 3.2.7: it always said "history too short")
     notes: "list[str]" = field(default_factory=list)
     wrote: "list[str]" = field(default_factory=list)        # every file this run wrote (the gate: only gc/runs/; the renames of slice 2 are not files)
     sizes: "dict[str, int]" = field(default_factory=dict)   # the listed size of every due object
@@ -127,12 +128,12 @@ def last_revert(client: Any, repo_id: str, since: "int | None" = None) -> "int |
 def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
     """The history guard (D12; F34): ``-1`` is **full history** and passes; unknown refuses; a finite number must cover ``wait`` plus the grace."""
     if days is None:
-        return False, "the library's history length is unknown: bytes are not freed until it is known (`doctor --set-history` says how)"
+        return False, "the library's history length is unknown: bytes are not freed until it is known (it is a setting of the library in Seafile's own settings)"
     if days == -1:
         return True, ""
     need = -(-(wait_seconds + TRASH_FLOOR) // DAY)
     if days < need:
-        return False, f"the library keeps {days} day(s) of history and a delete's wait plus the grace is {need}: bytes are not freed (`doctor --set-history`)"
+        return False, f"the library keeps {days} day(s) of history and freeing needs {need} (the wait plus a week): bytes are not freed; raise the library's history in Seafile's settings (or `git-remote-seafile doctor SEAFILE-URL --set-history {need}`), or lower `sfblob config wait`"
     return True, ""
 
 
@@ -172,6 +173,8 @@ class Housekeeper:
         if ok and report.mode == "auto" and not recover.trash_answers(self.store):
             ok, why = False, "the library's trash did not answer: it is the safety net of every delete, so bytes are not freed until it does (D12)"
         report.blocked = not ok
+        if not ok:
+            report.blocked_why = why
         if not ok and why not in report.notes:
             report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
         # "Now" for the quiet week after a library restore: the run file's listed time when there is one, else the server's time as far as it is known (round 27, Gemini 6.3: the newest *record*
@@ -181,12 +184,14 @@ class Housekeeper:
             reverted = last_revert(self.client, self.repo, since=newest - RESTORE_QUIET)
         except HistoryUnanswered as exc:
             report.blocked = True                                   # fail closed: no answer is not "no restore"
+            report.blocked_why = f"{exc}"
             note = f"{exc}: nothing is freed until it does"
             if note not in report.notes:
                 report.notes.append(note)
             return
         if reverted is not None and newest - reverted < RESTORE_QUIET:
             report.blocked = True                                   # a library restore is recent: records and objects may have gone back in time; nothing is freed until a grace has passed
+            report.blocked_why = f"the library was restored to an older state on {overlay_ops.iso(reverted)}"
             note = f"the library was restored to an older state on {overlay_ops.iso(reverted)}: nothing is freed for 7 days after that, so what changed can be seen"
             if note not in report.notes:
                 report.notes.append(note)

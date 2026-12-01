@@ -106,3 +106,33 @@ class TheReplacedVersion(_Cli):
             overlay_cli._modifier_of, overlay_cli._me = real_modifier, real_me      # type: ignore[assignment]
         self.assertEqual(code, 0, err)
         self.assertIn("written by Bob", err)
+
+
+class TheDueLine(_Cli):
+    def test_report_only_says_what_is_due_and_how_to_free_it(self):
+        """Round 27 (Gemini Cut 2 #4, Opus 5a): the guide's rollout ("read what ``status`` says is due") had nothing to read."""
+        self.ok("init", ADDRESS)
+        self.stub.faults["keep_days"] = -1
+        self.ok("config", "wait", "2h")
+        self.write("a.txt", b"hello")
+        self.ok("put", "a.txt")
+        self.ok("delete", "a.txt", "--yes")
+        self.assertNotIn("due to free", self.ok("status"), "inside the wait: nothing is due")
+        self.stub.clock += 2 * 86400
+        out = self.ok("status")
+        self.assertIn("due to free now: 1 object (5 bytes): housekeeping is report-only, so they stay", out)
+        self.assertIn("sfblob config housekeeping auto", out)
+
+
+class TheJsonContract(_Cli):
+    def test_ok_is_false_whenever_the_exit_code_is_not_zero(self):
+        """Round 27 (Gemini Cut 2 #5): a script that checks ``.ok`` must not read a failed verify or a partial get as success."""
+        import json
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"hello")
+        code, out, _e = self.sf("put", "a.txt", "--json")
+        self.assertEqual((code, json.loads(out)["ok"]), (0, True))
+        self.stub.files[self.rid][f"{self.store.root}/layers/0/not-a-record"] = b"x"            # an unreadable record: status exits 1
+        code, out, _e = self.sf("status", "--json")
+        self.assertEqual(code, 1)
+        self.assertIs(json.loads(out)["ok"], False)

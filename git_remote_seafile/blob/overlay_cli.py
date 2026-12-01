@@ -60,7 +60,15 @@ class Printer:
 
     def result(self, payload: "dict[str, Any]") -> None:
         if self.json:
-            self.out.write(json.dumps({"schema": 1, "ok": True, **payload}, sort_keys=True) + "\n")
+            self._doc: "dict[str, Any] | None" = payload               # written by ``finish`` once the exit code is known
+
+    def finish(self, code: int) -> None:
+        """The one JSON document of a command that did not refuse: ``ok`` says whether the exit code is 0 (round 27, Gemini Cut 2 #5: ``status --verify`` with a missing object, a partial ``get`` and a
+        failed ``undo`` said ``"ok": true`` beside a non-zero exit)."""
+        doc = getattr(self, "_doc", None)
+        if self.json and doc is not None:
+            self.out.write(json.dumps({"schema": 1, "ok": code == 0, **doc}, sort_keys=True) + "\n")
+            self._doc = None
 
     def refusal(self, r: Refusal) -> None:
         if self.json:
@@ -1160,15 +1168,18 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     live = overlay_ops.restorable(st, now)
     mode, _set = _setting_now(st, "housekeeping")
     wait = overlay_ops.store_wait(st)
-    space = mode == "auto"
+    days = store.client.get_history_limit(store.repo_id) if hasattr(store.client, "get_history_limit") else None
+    ok, why = hk_mod.history_allows(days, max([wait] + [d.obj["wait"] for d in live]))
+    space = mode == "auto" and ok                                       # round 27 (Gemini 3.2.7): no space date while the history guard blocks freeing
     dates = hk_mod.Housekeeper._dates(st, lambda hs: {}, int(now), space=space)
     by_record = {d["record"]: d for d in dates}
     rows = []
     for d in live:
         row = by_record.get(d.id, {})
         rows.append({"id": d.id, "target": _what(d), "cmd": f"sfblob undo --at {d.id[:12]}" if d.obj["path"] is None else f"sfblob undo {_quote(d.obj['path'])}", "deleted": d.mtime, "undo_until": d.mtime + d.obj["wait"] - ov.DRIFT, "space_back": row.get("space_back")})
-    days = store.client.get_history_limit(store.repo_id) if hasattr(store.client, "get_history_limit") else None
-    ok, why = hk_mod.history_allows(days, max([wait] + [d.obj["wait"] for d in live]))
+    keep, due_now = st.keep_set(int(now))                               # round 27 (Gemini Cut 2 #4, Opus 5a): what a run would free now, from the records already read (no request)
+    sizes = {h: size for layer in st.valid_layers() for h, size, _m, _x in ov.entries_of(layer).values()}
+    due = {h: sizes[h] for h in due_now if h in sizes}
     try:
         runs = runs_mod.runs(store)
     except (StoreError, SeafileAPIError):
@@ -1182,13 +1193,13 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     except Exception:  # noqa: BLE001 - informational
         quota = None
     try:
-        reverted = hk_mod.last_revert(store.client, store.repo_id, since=overlay_ops.server_floor(st) - settings_mod.RESTORE_QUIET)
+        reverted = hk_mod.last_revert(store.client, store.repo_id, since=now - settings_mod.RESTORE_QUIET)
     except hk_mod.HistoryUnanswered:
         reverted = None                                                 # status is information; the housekeeper's run is the one that fails closed
-    if reverted is not None and reverted < overlay_ops.server_floor(st) - settings_mod.RESTORE_QUIET:
+    if reverted is not None and reverted < now - settings_mod.RESTORE_QUIET:
         reverted = None                                                 # old news: only a restore inside the grace is said
     return {"store": name, "address": entry["address"], "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
-            "quota": quota, "reverted": reverted, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,
+            "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,
             "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
             "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer}
 
@@ -1305,6 +1316,9 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                + ("all time" if doc["history_days"] == -1 else ("an unknown time" if doc["history_days"] is None else f"{doc['history_days']} days")))
         if doc["history_note"]:
             p.note(f"Note: {doc['history_note']}")
+        if doc["due"]["objects"]:
+            how = "" if doc["housekeeping"] == "auto" else ": housekeeping is " + doc["housekeeping"] + ", so they stay; `sfblob config housekeeping auto` frees them"
+            p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
         if doc["dead_runs"]:
             p.line(f"  {doc['dead_runs']} housekeeping runs ended without finishing; a later run takes over what they left")
         if doc["pending_expired"]:
@@ -1508,7 +1522,9 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
         return EXIT_USAGE if exc.code else 0
     p = Printer(bool(args.json), out, err)
     try:
-        return VERBS[args.verb](m, p, args)
+        code = VERBS[args.verb](m, p, args)
+        p.finish(code)
+        return code
     except Refusal as r:
         p.refusal(r)
         return r.exit_code
