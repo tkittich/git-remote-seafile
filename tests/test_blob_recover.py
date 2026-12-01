@@ -48,6 +48,31 @@ class RecoverTests(StoreCase):
         self.assertEqual(self.files(), {f"{FOLDER}/{name}"}, "the bytes are still there, under the name they had")
         self.assertEqual(self.stub.files[self.rid][f"{FOLDER}/{name}"], DATA)
 
+    def test_a_rescue_onto_a_damaged_object_keeps_the_numbered_copy_that_is_the_only_good_one(self):
+        """Round 24 (Opus): ``<sha>`` is taken by a file with another id when the rename lands, so the good bytes sit under ``<sha> (1)``; they are not a duplicate and are never deleted."""
+        tomb = f"{SHA}.gc-a1b2c3"
+        self.stub.files[self.rid][f"{FOLDER}/{tomb}"] = self.stub.files[self.rid].pop(f"{FOLDER}/{SHA}")
+        self.stub.birth[(self.rid, f"{FOLDER}/{tomb}")] = 1000
+        entry = next(e for e in self.store._listing(FOLDER, fresh=True).entries if e["name"] == tomb)
+        self.stub.files[self.rid][f"{FOLDER}/{SHA}"] = DATA[:-1] + b"X"          # a damaged object appears under the hash name before the rename
+        self.stub.birth[(self.rid, f"{FOLDER}/{SHA}")] = 1001
+        rec = recover.Recovery()
+        recover._rename_back(self.store, FOLDER, tomb, SHA, entry, rec)
+        self.assertEqual(rec.failed, [tomb])
+        self.assertTrue(any(v == DATA for k, v in self.stub.files[self.rid].items() if k.startswith(FOLDER)), "the only good copy of the object was deleted")
+
+    def test_a_rename_that_lands_as_a_numbered_copy_beside_the_same_object_is_cleaned_up(self):
+        """The case the clean-up is for: ``<sha>`` is listed with the tombstone's id, so the numbered copy is a duplicate."""
+        tomb = f"{SHA}.gc-a1b2c3"
+        good = self.stub.files[self.rid][f"{FOLDER}/{SHA}"]
+        self.stub.files[self.rid][f"{FOLDER}/{tomb}"] = good
+        self.stub.birth[(self.rid, f"{FOLDER}/{tomb}")] = 1000
+        entry = next(e for e in self.store._listing(FOLDER, fresh=True).entries if e["name"] == tomb)
+        rec = recover.Recovery()
+        recover._rename_back(self.store, FOLDER, tomb, SHA, entry, rec)           # the object is back under its name already: the rename lands as ``<sha> (1)``
+        left = sorted(k.rsplit("/", 1)[1] for k in self.stub.files[self.rid] if k.startswith(FOLDER))
+        self.assertEqual((left, rec.renamed_back, rec.failed), ([SHA], [SHA], []), "the duplicate numbered copy is removed")
+
     def test_a_pinned_tombstone_whose_object_is_absent_is_renamed_back(self):
         pins.write(self.store, "keep", [REF])
         self.tombstone()

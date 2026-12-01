@@ -127,6 +127,34 @@ class TheExpiredPendingFiles(_Auto):
         self.assertEqual(len(report.pending_deleted), 1)
         self.assertEqual(self.pending_names(), [])
 
+    def test_a_pending_file_stays_while_an_object_it_names_is_still_waiting_to_be_quarantined(self):
+        """Round 24 (Opus): a dead put of more objects than the runs of one grace can quarantine; deleting its pending file first left the rest named by nothing and never freed."""
+        import hashlib
+        from git_remote_seafile.blob import overlay as ov
+        keep = self.work / "keep.txt"
+        keep.write_bytes(b"visible")
+        self.writer.put([op.FileSpec("keep.txt", keep, 1)])
+        shas = []
+        for i in range(45):
+            data = f"dead put object {i}".encode()
+            sha = hashlib.sha256(data).hexdigest()
+            path = f"{self.store.root}/blobs/{sha[:2]}/{sha}"
+            self.stub.files[self.rid][path] = data
+            self.stub.birth[(self.rid, path)] = self.stub.clock or 1000
+            shas.append(sha)
+        self.writer.write_pending(50, shas, 100)
+        self.stub.clock += 100 + ov.DRIFT + 10
+        for k in range(8):
+            self.hk.report()
+            self.stub.clock += hk.GRACE + 100 if k in (0, 2) else 60
+        left = [x for x in shas if any(k.endswith("/" + x) for k in self.stub.files[self.rid])]
+        self.assertEqual(left, [], "every object of the dead put was quarantined and then freed")
+        self.stub.clock += hk.GRACE + 100
+        self.hk.report()
+        self.stub.clock += 60
+        self.hk.report()
+        self.assertEqual(self.pending_names(), [], "the pending file goes once nothing it names is waiting")
+
     def test_before_the_grace_it_stays_and_an_unexpired_one_is_never_touched(self):
         self.dead_put()
         self.stub.clock += 100 + hk.ov.DRIFT + 10                         # expired, the grace not yet over

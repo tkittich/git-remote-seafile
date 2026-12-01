@@ -97,7 +97,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     # ---- slice 3a: the delete of what a finished run quarantined a grace ago -------------------------------------------------------------------------------
     if report.mode == "auto" and not report.blocked and not report.disagreement:
         _delete_old(hk, report, out, now)
-        _delete_expired_pending(hk, st, out, now)
+        _delete_expired_pending(hk, st, out, now, set(report.due))
     elif report.mode == "auto":
         out.notes.append("this run frees nothing: " + ("the library's history is too short for the wait (see the note above)" if report.blocked else "the two routes of the keep set disagree"))
 
@@ -396,15 +396,19 @@ def _prove_twins(hk: "Housekeeper", report: "Report", inventory: "dict[str, dict
                     proved[xx] = None
 
 
-def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int) -> None:
+def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int, due: "set[str]") -> None:
     """**Slice 3b (D38): delete by exact name the pending files of puts that ended long ago** (``expires + drift + grace`` past the file's listed time).  A pending file past its expiry plus
-    the drift protects nothing, and every later put reads it; the grace is the margin for a put that was still unlisted when it ended.  At most 20 a run."""
+    the drift protects nothing, and every later put reads it; the grace is the margin for a put that was still unlisted when it ended.  At most 20 a run.  **A pending file stays while any
+    object it names is still due** (listed under its own name and a candidate, not quarantined yet): it is what makes the object a candidate (nothing else names it), and the 20-object limit
+    quarantines a large dead put over several runs (round 24, Opus: deleting it first left the rest named by nothing and never freed)."""
     store = hk.store
     for pf in sorted(st.pending, key=lambda r: r.mtime):
         if len(out.pending_deleted) >= BATCH_OBJECTS:
             return
         if pf.obj.get("for") != "put" or now <= pf.mtime + int(pf.obj["ttl"]) + ov.DRIFT + GRACE:
             continue
+        if due.intersection(pf.obj["objects"]):
+            continue                                                    # some of its objects are still waiting for a run to quarantine them
         try:
             hk.client.delete_file_checked(store.repo_id, f"{store.root}/{pf.path}")
         except SeafileAPIError:

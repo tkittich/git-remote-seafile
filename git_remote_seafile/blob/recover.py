@@ -107,14 +107,17 @@ def _rename_back(store: "Store", folder: str, name: str, sha: str, entry: "dict"
         raise StoreError(f"{folder} is gone after renaming {name}: nothing more is decided")
     names = {str(e.get("name")): e for e in after.entries}
     back = names.get(sha)
-    if back is not None and back.get("size") == entry.get("size") and back.get("id") == entry.get("id") and name not in names:
+    # ``<sha>`` listed with the tombstone's id means the bytes are under their own name; then a ``<sha> (N)`` with that id (a rename that landed numbered) is a duplicate, ours to remove.
+    # When ``<sha>`` is another file (a damaged or cut object that appeared between the listing and the rename) the numbered copy is the only good one and stays (round 24, Opus).
+    same = back is not None and back.get("id") == entry.get("id") and back.get("type") != "dir"
+    if same:
+        for other, other_entry in names.items():
+            if other != name and numbering.is_numbered_copy(sha, other) and other_entry.get("id") == entry.get("id") and other_entry.get("type") != "dir":      # never the tombstone being renamed (round 23)
+                try:
+                    store.client.delete_file_checked(store.repo_id, f"{folder}/{other}")
+                except SeafileAPIError:
+                    pass
+    if same and back is not None and back.get("size") == entry.get("size") and name not in names:
         report.renamed_back.append(sha)
         return
-    # a rename that landed as ``<sha> (N)`` left a copy beside it: ours to remove if its id is the tombstone's (never a folder)
-    for other, other_entry in names.items():
-        if other != name and numbering.is_numbered_copy(sha, other) and other_entry.get("id") == entry.get("id") and other_entry.get("type") != "dir":      # never the tombstone being renamed (round 23)
-            try:
-                store.client.delete_file_checked(store.repo_id, f"{folder}/{other}")
-            except SeafileAPIError:
-                pass
     report.failed.append(name)
