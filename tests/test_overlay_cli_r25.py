@@ -62,6 +62,19 @@ class TheRepeats(_Cli):
         self.assertIn("already there", out)
         self.assertEqual(len(self.writer.read_store().layers), n)
 
+    def test_same_size_and_time_but_different_bytes_is_not_already_there(self):
+        import os
+        f = self.write("a.txt", b"AAAA")
+        os.utime(f, ns=(1_700_000_000 * 10**9, 1_700_000_000 * 10**9))
+        self.ok("put", "a.txt")
+        f.write_bytes(b"BBBB")
+        os.utime(f, ns=(1_700_000_000 * 10**9, 1_700_000_000 * 10**9))
+        out = self.ok("put", "a.txt")
+        self.assertNotIn("already there", out)
+        (self.home / "a.txt").unlink()
+        self.ok("get", "a.txt")
+        self.assertEqual((self.home / "a.txt").read_bytes(), b"BBBB")
+
     def test_a_folder_put_that_hides_most_of_the_folder_warns(self):
         for i in range(4):
             self.write(f"d/f{i}.txt", b"x" * (i + 1))

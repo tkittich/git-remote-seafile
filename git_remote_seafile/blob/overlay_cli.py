@@ -95,7 +95,7 @@ def account_of(store: Store) -> str:
     info = store.client._json_or_none("/api2/account/info/") if hasattr(store.client, "_json_or_none") else None
     email = info.get("email") if isinstance(info, dict) else None
     if not isinstance(email, str) or not email:
-        raise Refusal("no-account", "the server did not say which account this is", "check the login, or: sfblob init ADDRESS (without --shared)")
+        raise Refusal("no-account", "the server did not say which account this is", "check the login, or: sfblob init ADDRESS")
     return email
 
 
@@ -388,12 +388,14 @@ def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan")
         v = view.get(sp.path)
         if v is None or v[1] != sp.source.stat().st_size or v[2] != sp.mtime_ns or v[3] != sp.executable:
             return False
+        if _sha256(sp.source) != v[0]:                                  # size and time can agree for different bytes (round 25: an in-place edit inside one mtime tick, two machines' exports)
+            return False
     for c in set(plan.complete):
         stored = {x for x in view if x == c or x.startswith(c + "/")}
         mine = {sp.path for sp in plan.specs if sp.path == c or sp.path.startswith(c + "/")}
         if stored != mine:
             return False
-    return bool(plan.specs or plan.complete)
+    return bool(plan.specs)                                             # a new empty folder is something to store
 
 
 def _hides(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> "list[str]":
