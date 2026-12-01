@@ -1,0 +1,146 @@
+"""``sfblob migrate``: a 0.11 store becomes readable by the overlay commands (BLOB_FOR_A_PERSON.md section 11; additive: nothing is edited, nothing is freed, nothing is uploaded again).
+
+0.11 kept objects (``blobs/<xx>/<sha>``) and **pins** (keep-lists of hashes); it kept no names except in a record file a person chose to write, and in a put log on the machine that
+put.  The overlay is a view of names.  So, for each pin, one layer complete for ``migrated/<pin>/`` names the pin's objects, and one layer complete for ``migrated/_unpinned/`` names
+the objects no pin and no overlay record names (a bare 0.11 ``put``), so nothing a person put becomes garbage because of the migration.  A name comes from a record file given with
+``--record``, else from this machine's put log, else it is ``sha256-<first 12 hex>`` (``sfblob`` has no ``mv`` yet: the name is the migration's, not a promise).  0.11 kept neither a
+modification time nor the executable bit: every migrated file has the migration's time and is not executable, and the summary says so.  The marker and ``pins/`` are not touched, so a
+0.11 client can still ``put --pin`` into the store.  Run again, it writes a layer only for a folder whose names would change (the same plan is "already there"); a file a person deleted from ``migrated/`` comes back when a pin still names it."""
+
+from __future__ import annotations
+
+import time
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
+
+from . import gcreport, pins, putlog, record, refs
+from .overlay_put import FileSpec, OverlayWriter
+from .store import Store
+
+UNPINNED = "_unpinned"
+PREFIX = "migrated"
+
+
+@dataclass
+class Layer:
+    """One layer to write: the folder it is complete for and the files in it (``path -> (hash, size)``)."""
+
+    folder: str
+    files: "dict[str, tuple[str, int]]" = field(default_factory=dict)
+    already: bool = False                                    # the view already holds exactly this under the folder
+
+
+@dataclass
+class Plan:
+    layers: "list[Layer]" = field(default_factory=list)
+    holes: "list[tuple[str, str]]" = field(default_factory=list)       # (pin, hash) of a pin that names an object the store does not hold
+    empty_pins: "list[str]" = field(default_factory=list)
+    named: int = 0                                                      # files named from a record file or the put log
+    notes: "list[str]" = field(default_factory=list)
+
+    @property
+    def files(self) -> int:
+        return sum(len(layer.files) for layer in self.layers)
+
+
+def _names_from(records: "list[Path]", store: Store, notes: "list[str]") -> "dict[str, str]":
+    """hash -> a store path, from the record files given and then this machine's put log (a record file wins; later rows of the log win over earlier ones)."""
+    names: "dict[str, str]" = {}
+    for log_row in putlog.search(store.cache, None):
+        ref, where = log_row.get("ref"), log_row.get("path")
+        if not isinstance(ref, str) or not isinstance(where, str):
+            continue
+        try:
+            full = refs.full(ref).hex
+        except (refs.RefError, ValueError):
+            continue
+        leaf = (PureWindowsPath(where) if "\\" in where or (len(where) > 1 and where[1] == ":") else PurePosixPath(where)).as_posix()
+        if leaf.startswith("/") or (len(leaf) > 1 and leaf[1] == ":"):
+            leaf = leaf.rsplit("/", 1)[-1]                           # an absolute path on the machine that put: its file name only
+        try:
+            names[full] = record.normalise_path(leaf)
+        except record.RecordError:
+            continue
+    for path in records:
+        try:
+            entries = record.parse(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, record.RecordError) as exc:
+            notes.append(f"{path}: not used ({exc})")
+            continue
+        for entry in entries:
+            names[entry.ref.hex] = entry.path
+    return names
+
+
+def _short(h: str, taken: "set[str]") -> str:
+    for n in range(12, 65):
+        name = f"sha256-{h[:n]}"
+        if name not in taken:
+            return name
+    return f"sha256-{h}"
+
+
+def make_plan(store: Store, st: Any, records: "list[Path]") -> Plan:
+    """What would be written, from the store as it is now: pins read strictly (a vanished pin stops the plan), object sizes from the whole ``blobs/`` listing, and the view of the overlay
+    to tell what is already named."""
+    plan = Plan()
+    report = gcreport.scan(store)
+    held = pins.read_all(store, strict=True)
+    names = _names_from(records, store, plan.notes)
+    view = st.view_entries()
+    if UNPINNED in held:
+        plan.notes.append(f"a pin is called {UNPINNED!r}, the name the migration uses for objects no pin holds: its objects are migrated under it as any pin's")
+    for name, wanted in sorted(held.items()):
+        files: "dict[str, tuple[str, int]]" = {}
+        taken: "set[str]" = set()
+        for ref in dict.fromkeys(r.hex for r in wanted):
+            if ref not in report.objects:
+                plan.holes.append((name, ref))
+                continue
+            leaf = names.get(ref)
+            if leaf is None or leaf in taken:
+                leaf = _short(ref, taken)
+            else:
+                plan.named += 1
+            taken.add(leaf)
+            files[f"{PREFIX}/{name}/{leaf}"] = (ref, report.objects[ref])
+        if not files:
+            plan.empty_pins.append(name)
+            continue
+        plan.layers.append(Layer(f"{PREFIX}/{name}", files))
+    in_overlay = set(st.fates())                                         # an object an overlay record names (even one hidden by a delete still inside its wait) is not "unpinned"
+    loose = [h for h in report.unused if h not in in_overlay]
+    earlier = {p: (v[0], v[1]) for p, v in view.items() if p.startswith(f"{PREFIX}/{UNPINNED}/")}      # what an earlier run named: the layer is complete for the folder, so it must name them again
+    if loose or earlier:
+        files = dict(earlier)
+        taken = {p.rsplit("/", 1)[-1] for p in earlier}
+        for ref in loose:
+            leaf = names.get(ref)
+            if leaf is None or leaf in taken:
+                leaf = _short(ref, taken)
+            else:
+                plan.named += 1
+            taken.add(leaf)
+            files[f"{PREFIX}/{UNPINNED}/{leaf}"] = (ref, report.objects[ref])
+        merged = [x for x in plan.layers if x.folder == f"{PREFIX}/{UNPINNED}"]
+        if merged:                                                        # a pin named like the folder: one layer for both, whole
+            merged[0].files.update(files)
+        else:
+            plan.layers.append(Layer(f"{PREFIX}/{UNPINNED}", files))
+    for layer in plan.layers:
+        have = {p: v[0] for p, v in view.items() if p.startswith(layer.folder + "/")}
+        layer.already = have == {p: h for p, (h, _s) in layer.files.items()}
+    return plan
+
+
+def write_plan(writer: OverlayWriter, plan: Plan, *, now_ns: "int | None" = None) -> "list[tuple[Layer, Any]]":
+    """One put per layer that is not already there; returns ``(layer, PutResult)`` for each.  The objects are in the store: a spec has a hash and a size and no source."""
+    when = now_ns if now_ns is not None else time.time_ns()
+    out = []
+    for layer in plan.layers:
+        if layer.already:
+            continue
+        specs = [FileSpec(path, None, when, False, digest=h, size=s) for path, (h, s) in sorted(layer.files.items())]
+        out.append((layer, writer.put(specs, complete=(layer.folder,))))
+    return out

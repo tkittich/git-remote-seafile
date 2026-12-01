@@ -102,9 +102,11 @@ class FileSpec:
     """One file of a put: its store path, where its bytes are, and what a tree entry records."""
 
     path: str
-    source: Path
+    source: "Path | None"
     mtime_ns: int
     executable: bool = False
+    digest: "str | None" = None          # an object the store already holds (``migrate``): named by hash and size, nothing to read, hash or upload
+    size: "int | None" = None
 
 
 @dataclass
@@ -544,6 +546,10 @@ class OverlayWriter:
         root = root if root is not None else self.last_root
         presence = self.descend(lambda r: self.proved_presence([d for _, d, _ in hashed], r), root)
         for spec, digest, size in hashed:
+            if spec.source is None:                              # a migrated entry: the object must be there, and it is never uploaded
+                if presence.get(digest) != size:
+                    raise StoreError(f"{spec.path}: the object {digest[:12]} is not in the store (or has another size): nothing was stored")
+                continue
             if digest not in presence:
                 self.uploaded = True
             stored = self.store.put(spec.source, presence=presence)
@@ -564,6 +570,11 @@ class OverlayWriter:
         comp = sorted(unicodedata.normalize("NFC", c) for c in complete)
         hashed = []
         for spec in specs:
+            if spec.source is None:
+                if spec.digest is None or spec.size is None:
+                    raise StoreError(f"{spec.path}: a file without a source needs its hash and size")
+                hashed.append((spec, spec.digest, spec.size))
+                continue
             digest, size = sha256_file(spec.source)
             hashed.append((spec, digest, size))
         objects = [d for _, d, _ in hashed]

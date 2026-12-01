@@ -136,7 +136,7 @@ def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str |
     changed: "dict[str, str]" = {}                                      # path -> the hash the view shows now
     for spec in specs:
         old = view.get(spec.path)
-        if old is None or (old[1] == spec.source.stat().st_size and old[2] == spec.mtime_ns):
+        if old is None or (spec.source is not None and old[1] == spec.source.stat().st_size and old[2] == spec.mtime_ns):
             continue                                                    # new, or the same file again (size and time): nothing is replaced
         changed[spec.path] = old[0]
     if not changed:
@@ -243,9 +243,59 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     acc = library_access(store)
     for note in acc.notes(store, args.address):
         p.note(f"Note: {note}")
+    try:                                                                # a 0.11 store has pins: say once how to see them here (it writes nothing)
+        old_pins = [e for e in store._list(f"{store.root}/pins") if e.get("type") == "dir"]
+    except (StoreError, SeafileAPIError):
+        old_pins = []
+    if old_pins:
+        p.line(f"this is a 0.11 store ({_n(len(old_pins), 'pin')}): `sfblob migrate` names what it holds under migrated/ (it changes and frees nothing)")
     p.line("next: sfblob put PATH   (stores files and folders)   or   sfblob ls")
     p.result({"store": name, "created": True, "owner": acc.owner, "mine": acc.mine, "permission": acc.permission, "shared_with": acc.shared_with})
     return 0
+
+
+# ---- migrate ------------------------------------------------------------------------------------------------------------------------------------------
+def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    """A 0.11 store becomes readable here (BLOB_FOR_A_PERSON.md section 11): one layer per pin, one for what no pin holds; additive, nothing is freed."""
+    from . import overlay_migrate
+    sess = open_session(m, args.store)
+    name, store = sess.name, sess.store
+    sess.require_write()                                                # before a dry run too: it must not predict a success the real run refuses
+    store.check_root(create=False)
+    st = sess.writer.read_store()
+    plan = overlay_migrate.make_plan(store, st, [Path(x) for x in args.record])
+    for note in plan.notes:
+        p.note(f"Note: {note}")
+    todo = [x for x in plan.layers if not x.already]
+    if args.dry_run:
+        for layer in plan.layers:
+            p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))
+        p.line(f"store {name}: would migrate {_n(len(todo), 'folder')}, {_n(sum(len(x.files) for x in todo), 'file')}; nothing is written")
+        p.result({"store": name, "dry_run": True, "folders": len(todo), "files": sum(len(x.files) for x in todo), "holes": len(plan.holes)})
+        return 0
+    written = 0
+    failed: "list[str]" = []
+    for layer, result in overlay_migrate.write_plan(sess.writer, plan):
+        if result.outcome == "stored":
+            written += 1
+            p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}")
+        else:
+            failed.append(layer.folder)
+            p.note(f"Note: {layer.folder}/ was not written: {result.why or result.outcome}")
+    if plan.holes:
+        by_pin: "dict[str, int]" = {}
+        for pin, _h in plan.holes:
+            by_pin[pin] = by_pin.get(pin, 0) + 1
+        p.note("Note: pins that name objects the store does not hold (0.11 allowed it): " + ", ".join(f"{pin} ({_n(k, 'object')})" for pin, k in sorted(by_pin.items())))
+    if plan.empty_pins:
+        p.note("Note: empty pins, nothing to name: " + ", ".join(plan.empty_pins))
+    p.line(f"store {name}: migrated {_n(written, 'folder')}" + (f", {_n(len(plan.layers) - len(todo), 'folder')} already there" if len(plan.layers) != len(todo) else "")
+           + f"; {_n(plan.files, 'file')} in all, {plan.named} named from a record or the put log, the rest sha256-NAME")
+    if todo:
+        p.line("0.11 kept no times: every migrated file has the time of this migration and is not executable; nothing was changed or freed")
+    p.line("next: sfblob ls migrated")
+    p.result({"store": name, "folders": written, "already": len(plan.layers) - len(todo), "files": plan.files, "holes": len(plan.holes), "failed": failed})
+    return 1 if failed else 0
 
 
 # ---- root ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -301,7 +351,7 @@ def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan")
     """The view already holds exactly what this put would store (the same size, time and executable bit for every file, and nothing more under a folder it is complete for): no layer is written."""
     for sp in plan.specs:
         v = view.get(sp.path)
-        if v is None or v[1] != sp.source.stat().st_size or v[2] != sp.mtime_ns or v[3] != sp.executable:
+        if sp.source is None or v is None or v[1] != sp.source.stat().st_size or v[2] != sp.mtime_ns or v[3] != sp.executable:
             return False
         if _sha256(sp.source) != v[0]:                                  # size and time can agree for different bytes (round 25: an in-place edit inside one mtime tick, two machines' exports)
             return False
@@ -1344,6 +1394,8 @@ def _parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="verb", required=True)
     a = sub.add_parser("init", parents=[common], help="set up a store on this machine")
     a.add_argument("address", nargs="?")
+    a = sub.add_parser("migrate", parents=[common], help=argparse.SUPPRESS)
+    a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (``put --record``) that names files")
     a = sub.add_parser("root", parents=[common], help="make a folder a root: one name on every machine")
     a.add_argument("name")
     a.add_argument("folder", nargs="?")
@@ -1381,7 +1433,7 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
-VERBS = {"init": cmd_init, "root": cmd_root, "put": cmd_put, "get": cmd_get, "delete": cmd_delete, "undo": cmd_undo, "config": cmd_config, "status": cmd_status, "ls": cmd_ls}
+VERBS = {"init": cmd_init, "migrate": cmd_migrate, "root": cmd_root, "put": cmd_put, "get": cmd_get, "delete": cmd_delete, "undo": cmd_undo, "config": cmd_config, "status": cmd_status, "ls": cmd_ls}
 
 
 def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO | None" = None) -> int:
