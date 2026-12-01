@@ -1394,7 +1394,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="verb", required=True)
     a = sub.add_parser("init", parents=[common], help="set up a store on this machine")
     a.add_argument("address", nargs="?")
-    a = sub.add_parser("migrate", parents=[common], help=argparse.SUPPRESS)
+    a = sub.add_parser("migrate", parents=[common], help="name what a 0.11 store holds under migrated/ (changes and frees nothing)")
     a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (``put --record``) that names files")
     a = sub.add_parser("root", parents=[common], help="make a folder a root: one name on every machine")
     a.add_argument("name")
