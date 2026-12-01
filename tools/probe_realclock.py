@@ -6,7 +6,7 @@ name>`` uses the desktop client's login and one fresh ``grs-realclock-*`` folder
 
   1. put two files, ``delete`` one: its undo works at once (``undo``, then ``delete`` again would restart the wait, so the check is ``ls --deleted``);
   2. one hour in (inside the wait): a plain ``status`` runs the housekeeper, and the object is still in ``blobs/`` (nothing is freed early: EARLY);
-  3. after ``free-after`` plus the drift: a plain ``status`` runs it again (the walk-away case: nobody put or deleted since): the object is gone from ``blobs/``, no tombstone is left, the other file is
+  3. after ``free-after`` plus the drift: the next daily run (a plain ``status`` runs it once a day; here it is made by hand, three hours after the last): the object is gone from ``blobs/``, no tombstone is left, the other file is
      untouched, ``restore_from_trash`` brings the exact bytes back, and ``undo`` of the deleted file is refused (the window is over).
 
 Run it in the background and read its log: ``python tools/probe_realclock.py > realclock.log 2>&1``."""
@@ -28,6 +28,7 @@ import requests  # noqa: E402
 from git_remote_seafile.blob import cache as cache_mod  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_cli, recover, store  # noqa: E402
+from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 os.environ.setdefault("NO_PROXY", "127.0.0.1")
@@ -112,6 +113,11 @@ try:
     sleep_until(t_free + 120)
     code, out, err = sf("status")
     print(f"{time.strftime('%H:%M:%S')}  status after the wait: exit {code}; {(out + err).strip()[-200:]}", flush=True)
+    # The housekeeper runs at most once a day: the delete's own run (at its end, nothing due yet) was three hours ago, so a plain status does not run it again (the first probe of this kind,
+    # 2026-12-02, expected otherwise and failed on that).  The next daily run is what frees the object; it is made here by hand, as the next day's `put`, `delete` or `status` would.
+    check("a plain status three hours after the last run does not run the housekeeper again (the daily gate)", sha_a in "".join(blobs()))
+    rep = hk.Housekeeper(open_store(""), "realclock", local_now=time.time).report()
+    print(f"{time.strftime('%H:%M:%S')}  the next daily run: decided={rep.decided} tombstoned={len(rep.tombstoned)} deleted={len(rep.deleted)} freed={rep.freed_bytes} refused={rep.refused!r} notes={rep.notes}", flush=True)
     names = blobs()
     check("after free-after plus the drift, the object is gone from blobs/ (the walk-away case)", not any(sha_a in n for n in names), names)
     check("no tombstone is left", not any(".gc-" in n for n in names), names)
