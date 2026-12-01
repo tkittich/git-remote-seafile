@@ -214,6 +214,7 @@ class Machine:
     wsl_mounts: "dict[str, str] | None" = None
     open_caches: "list[MetaCache]" = field(default_factory=list)  # the record caches a command opened: closed when it ends (a locked file on Windows otherwise)
     confirm: "Callable[[str], bool] | None" = None                # asks one yes/no question; ``None``: no terminal, so ``--yes`` is required
+    libraries: "Callable[[], list[str]] | None" = None            # the names of the libraries the login can see (``init`` with no address)
 
     @property
     def roots(self) -> "names.Roots":
@@ -294,6 +295,14 @@ def _name_of(m: Machine, entry: "dict[str, Any]", real: str) -> str:
 # ---- init ---------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if not args.address:
+        libs = m.libraries() if m.libraries is not None else None
+        if libs:
+            p.line("libraries this login can see:")
+            for lib in libs:
+                p.line(f"  {lib}")
+            p.line("next: sfblob init seafile://LIBRARY/FOLDER")
+            p.result({"libraries": libs})
+            return 0
         raise Refusal("no-address", "init needs the store's address", "sfblob init seafile://LIBRARY/FOLDER")
     from ..url import parse_seafile_url
     try:
@@ -371,6 +380,32 @@ def _excluded(patterns: "list[str]", leaf: str, stored: str) -> bool:
     """``put --exclude PATTERN``: a pattern (``*``, ``?``) matches a file or folder by its own name or by its stored path."""
     import fnmatch
     return any(fnmatch.fnmatchcase(leaf, pat) or fnmatch.fnmatchcase(stored, pat) for pat in patterns)
+
+
+def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> bool:
+    """The view already holds exactly what this put would store (the same size, time and executable bit for every file, and nothing more under a folder it is complete for): no layer is written."""
+    for sp in plan.specs:
+        v = view.get(sp.path)
+        if v is None or v[1] != sp.source.stat().st_size or v[2] != sp.mtime_ns or v[3] != sp.executable:
+            return False
+    for c in set(plan.complete):
+        stored = {x for x in view if x == c or x.startswith(c + "/")}
+        mine = {sp.path for sp in plan.specs if sp.path == c or sp.path.startswith(c + "/")}
+        if stored != mine:
+            return False
+    return bool(plan.specs or plan.complete)
+
+
+def _hides(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> "list[str]":
+    """A folder put is complete for its folder: what the view holds there and this put does not is hidden from the view (still shown by ``ls --at``).  Said when it is half or more."""
+    out = []
+    for c in sorted(set(plan.complete)):
+        stored = {x for x in view if x == c or x.startswith(c + "/")}
+        mine = {sp.path for sp in plan.specs if sp.path == c or sp.path.startswith(c + "/")}
+        gone = stored - mine
+        if gone and len(gone) * 2 >= len(stored):
+            out.append(f"{c}: this put hides {len(gone)} of {len(stored)} stored paths of {c} from the view; they are still there: sfblob ls PATH --at 30d")
+    return out
 
 
 def _quote(path: str) -> str:
@@ -512,12 +547,24 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         warning = blob_cli.quota_warning(store.client, plan.bytes)       # the quota that counts is the owner's: 0.11's own check, reused
         if warning:
             p.note(warning)
-    if not acc.mine or acc.shared_with:                                 # a shared library is one namespace: say whose version this put replaces (told, not blocked)
-        try:
-            for w in replaced_versions(store, writer.read_store(), plan.specs, _me(store)):
-                p.note(f"Warning: {w}")
-        except (StoreError, SeafileAPIError):
-            pass
+    try:
+        st0 = writer.read_store()
+    except (StoreError, SeafileAPIError):
+        st0 = None
+    if st0 is not None:
+        view0 = st0.view_entries()
+        if _already_there(view0, plan):
+            p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
+            p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped})
+            return 0
+        for w in _hides(view0, plan):
+            p.note(f"Warning: {w}")
+        if not acc.mine or acc.shared_with:                             # a shared library is one namespace: say whose version this put replaces (told, not blocked)
+            try:
+                for w in replaced_versions(store, st0, plan.specs, _me(store)):
+                    p.note(f"Warning: {w}")
+            except (StoreError, SeafileAPIError):
+                pass
     try:
         result = writer.put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped))
     except (SeafileConnectionError, StoreTransportError):
@@ -535,6 +582,8 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(ln)
     for sk in plan.skipped[:5]:
         p.note(f"Note: {sk} is a symlink and was skipped")
+    if result.hidden_by:
+        p.note(f"Warning: the layer is stored, but a delete made while this put ran hides {_n(len(result.hidden_by), 'record')} of it: sfblob undo brings it back")
     layer = result.layer.id if result.layer else ""
     p.line(f"layer {layer[:12]}   (the id of this put)")
     p.result({"store": name, "files": len(plan.specs), "bytes": total, "layer": layer, "skipped": plan.skipped, "names": [s.path for s in plan.specs]})
@@ -672,7 +721,7 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
 def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
     st = _writer(m, store, entry).read_store()
-    view = st.view_entries()
+    view = _view_at(st, args.at)
     flavor = m.flavor
     home = m.realpath(m.home)
     restored = skipped = failed = 0
@@ -862,6 +911,32 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(f"housekeeping is {mode_name}: nothing is freed until `sfblob config housekeeping auto`; the files are hidden and `undo` brings them back until the date above")
     p.result({"store": name, "deleted": out_docs, "housekeeping": mode_name})
     return 0
+
+
+_AGE = re.compile(r"^(\d{1,4})(d|w|h|min)$")
+
+
+def _view_at(st: Any, text: "str | None") -> "dict[str, tuple[str, int, int, bool]]":
+    """The namespace as ``--at`` says: a **layer id** (6 or more hex digits: that layer and the layers it had seen), an **age** (``30d``, ``2w``, ``6h``, ``90min``: by the server's own newest
+    listed time, never the client's clock) or an **ISO date** (a date alone is the end of that day).  Every delete record applies in every reading (delete removes from history)."""
+    if text is None:
+        return st.view_entries()
+    if overlay_ops.ID_PREFIX.match(text):
+        try:
+            return st.view_entries(upto=overlay_ops.resolve_layer(st, text))
+        except overlay_ops.OpsRefusal as exc:
+            raise Refusal(exc.code, exc.reason, exc.hint) from None
+    age = _AGE.match(text)
+    if age:
+        return st.view_entries(at_date=int(overlay_ops.server_floor(st) - int(age.group(1)) * {"d": 86400, "w": 7 * 86400, "h": 3600, "min": 60}[age.group(2)]))
+    try:
+        from datetime import datetime, time as dtime
+        when = datetime.fromisoformat(text.replace(" ", "T"))
+        if len(text) == 10:
+            when = datetime.combine(when.date(), dtime(23, 59, 59))
+        return st.view_entries(at_date=int(when.timestamp()))
+    except ValueError:
+        raise Refusal("bad-at", f"{text!r} is not a layer id, an age or a date", "an id is 6 or more hex digits (the id put printed); an age is 30d, 2w, 6h or 90min; a date is 2026-11-01 or 2026-11-01T10:30") from None
 
 
 def _what(rec: Any) -> str:
@@ -1222,8 +1297,10 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.line("nothing deleted can be undone")
         p.result({"store": name, "deleted": rows})
         return 0
-    view = st.view_entries()
+    view = _view_at(st, args.at)
     typed = args.path or "."
+    if args.history:
+        return _ls_history(m, p, entry, st, name, args.path)
     top = typed in ("/", "\\")
     if top:
         base = ""
@@ -1250,7 +1327,10 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     pre = base + "/" if base else ""
     if base and base in view:
         h, size, mtime_ns, _x = view[base]
-        p.line(f"{base}  {size} bytes")
+        p.line(f"{base}  {_size(size)}" + (f"  {overlay_ops.iso(mtime_ns / 1e9)}" if args.long else ""))
+        if args.long:
+            freed = overlay_ops.freed_by(st, [base], [], overlay_ops.store_wait(st))
+            p.line(f"deleting it frees {_size(freed)} of the library's quota once its wait is over; the server's disk follows its own history expiry")
         p.result({"store": name, "entries": [base]})
         return 0
     if not view:
@@ -1261,10 +1341,40 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if stored.startswith(pre):
             rest = stored[len(pre):]
             first, _, tail = rest.partition("/")
-            kids[first] = "dir" if tail else f"{view[stored][1]} bytes"
+            kids[first] = "dir" if tail else stored
     for k in sorted(kids):
-        p.line(f"{k}/" if kids[k] == "dir" else f"{k}  {kids[k]}")
+        if kids[k] == "dir":
+            p.line(f"{k}/")
+        elif args.long:
+            _h, size, mtime_ns, _x = view[kids[k]]
+            p.line(f"{k}  {_size(size)}  {overlay_ops.iso(mtime_ns / 1e9)}")
+        else:
+            p.line(f"{k}  {_size(view[kids[k]][1])}")
+    if base and args.long:
+        freed = overlay_ops.freed_by(st, [base], [], overlay_ops.store_wait(st))
+        p.line(f"deleting {base} frees {_size(freed)} of the library's quota once its wait is over; the server's disk follows its own history expiry")
     p.result({"store": name, "entries": sorted(kids)})
+    return 0
+
+
+def _ls_history(m: Machine, p: Printer, entry: "dict[str, Any]", st: Any, name: str, typed: "str | None") -> int:
+    """Every layer that touched a path, newest first, with its id (what ``--at ID`` takes), its listed time and its machine: the order the view uses."""
+    if typed is None:
+        raise Refusal("usage", "ls --history needs a path", "sfblob ls --history PATH")
+    rows = []
+    for cand in _candidates(m, entry, typed):
+        for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
+            hit = {pth: v for pth, v in ov.entries_of(layer).items() if pth == cand or pth.startswith(cand + "/")}
+            if hit:
+                rows.append({"layer": layer.id, "listed": layer.mtime, "machine": layer.obj.get("machine"), "files": len(hit), "bytes": sum(v[1] for v in hit.values())})
+        if rows:
+            break
+    if not rows:
+        raise Refusal("not-found", f"no layer has touched {typed}", f"sfblob ls {_quote(typed)}   (searches the names for it)")
+    for r in rows:
+        p.line(f"{r['layer'][:12]}  {overlay_ops.iso(r['listed'])}  {r['machine']}  {_n(r['files'], 'file')}, {_size(r['bytes'])}")
+    p.line("a version comes back with: sfblob get PATH --at ID")
+    p.result({"store": name, "history": rows})
     return 0
 
 
@@ -1289,6 +1399,7 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("paths", nargs="+")
     a.add_argument("-o", "--output", metavar="DIR", default=None)
     a.add_argument("--overwrite", action="store_true")
+    a.add_argument("--at", metavar="ID|AGE|DATE", default=None)
     a = sub.add_parser("delete", parents=[common], help="hide paths now and free their bytes after the wait")
     a.add_argument("paths", nargs="*")
     a.add_argument("--at", metavar="ID", default=None)
@@ -1308,6 +1419,9 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("ls", parents=[common], help="list what is stored")
     a.add_argument("path", nargs="?")
     a.add_argument("--deleted", action="store_true")
+    a.add_argument("--long", action="store_true")
+    a.add_argument("--history", action="store_true")
+    a.add_argument("--at", metavar="ID|AGE|DATE", default=None)
     return ap
 
 
@@ -1340,6 +1454,18 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
             m.open_caches.pop().close()
 
 
+def _libraries_here() -> "list[str]":
+    """The libraries the stored login can see (``GET /api2/repos/``), by name; empty when there is no login or no answer."""
+    from ..client import SeafileClient
+    try:
+        client = SeafileClient()
+        resp = client.session.get(f"{client.server_url}/api2/repos/", timeout=client.timeout)
+        rows = resp.json() if resp.status_code == 200 else []
+    except Exception:  # noqa: BLE001 - a listing is a convenience
+        return []
+    return sorted(str(r.get("name")) for r in rows if isinstance(r, dict) and r.get("name") and not r.get("encrypted"))
+
+
 def machine_here() -> Machine:
     """The real machine: home, the config and cache folders, a terminal to ask on, the account, the WSL mounts."""
     home = str(Path.home())
@@ -1351,7 +1477,7 @@ def machine_here() -> Machine:
             mounts = names.parse_wsl_mounts(Path("/proc/mounts").read_text(encoding="utf-8", errors="replace")) or None
         except OSError:
             mounts = None
-    return Machine(home=home, config_dir=cfg, cache_dir=Path(base) / "git-remote-seafile" / "meta", wsl_mounts=mounts,
+    return Machine(home=home, config_dir=cfg, cache_dir=Path(base) / "git-remote-seafile" / "meta", wsl_mounts=mounts, libraries=_libraries_here,
                    confirm=_ask_on_a_terminal if sys.stdin.isatty() else None)
 
 
