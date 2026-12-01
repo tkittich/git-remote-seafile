@@ -16,6 +16,7 @@ What the pins say is read through the freshness chain (``pins.read_all_verified`
 from __future__ import annotations
 
 import re
+from pathlib import Path
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -99,25 +100,66 @@ def _delete_duplicate(store: "Store", folder: str, name: str, report: Recovery) 
 
 def restore_from_trash(store: "Store", sha: str) -> bool:
     """Bring an object back from the library's own **trash** when nothing else holds it (a tombstone is the first way; this is the second: the server keeps a deleted file until its history
-    expires, and ``file/revert`` puts it back: measured on CE and Pro 13.0.29, tools/probe_reuse.py).  ``True`` when the object is listed again at its size afterwards."""
+    expires, and ``file/revert`` puts it back: measured on CE and Pro 13.0.29, tools/probe_reuse.py).
+
+    Round 25 (all three reviewers): housekeeping deletes **tombstones** (``<sha>.gc-<run>``), so those are what the trash holds; a trash item named ``<sha>`` itself is an object a put deleted
+    *because it was damaged*, and is never brought back.  The tombstone is reverted **under its own name**, its bytes are streamed and hashed, and only a file whose sha256 is ``sha`` is renamed
+    to ``<sha>`` (the same rename as ``recover``).  ``True`` when ``<sha>`` is listed again afterwards."""
+    import hashlib
+    import os
+    import tempfile
     from urllib.parse import quote
     client = store.client
     ask = getattr(client, "_json_or_none", None)
+    if ask is None:
+        return False
     folder = f"{store.root}/blobs/{sha[:2]}"
-    data = ask(f"/api/v2.1/repos/{store.repo_id}/trash/?path={quote(folder)}&per_page=100") if ask is not None else None
-    items = data.get("data") if isinstance(data, dict) else None
-    hit = next((i for i in (items if isinstance(items, list) else []) if isinstance(i, dict) and i.get("obj_name") == sha and not i.get("is_dir") and i.get("commit_id")), None)
+    hit = None
+    for page in range(1, 11):                                            # the newest first; a long trash is read up to 1,000 items
+        data = ask(f"/api/v2.1/repos/{store.repo_id}/trash/?path={quote(folder)}&per_page=100&page={page}")
+        items = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(items, list):
+            return False                                                 # no answer is not "nothing there": the caller says the bytes are gone only for lack of one
+        for i in items:
+            m = TOMBSTONE.match(str(i.get("obj_name", ""))) if isinstance(i, dict) else None
+            if m and m.group(1) == sha and not i.get("is_dir") and i.get("commit_id"):
+                hit = i
+                break
+        if hit is not None or not (isinstance(data, dict) and data.get("more")):
+            break
     if hit is None:
         return False
+    name = str(hit["obj_name"])
     try:
-        resp = client.session.put(f"{client.server_url}/api2/repos/{store.repo_id}/file/revert/", params={"p": f"{folder}/{sha}"},
-                                  data={"commit_id": hit["commit_id"], "p": f"{folder}/{sha}"}, timeout=client.timeout)
+        resp = client.session.put(f"{client.server_url}/api2/repos/{store.repo_id}/file/revert/", params={"p": f"{folder}/{name}"},
+                                  data={"commit_id": hit["commit_id"], "p": f"{folder}/{name}"}, timeout=client.timeout)
     except Exception:  # noqa: BLE001 - a second chance only: the caller reports "bytes gone"
         return False
     if resp.status_code != 200:
         return False
     listing = store._listing(folder, fresh=True)
-    return listing is not None and any(e.get("name") == sha and e.get("size") == hit.get("size") for e in listing.entries)
+    entry = next((e for e in (listing.entries if listing else ()) if e.get("name") == name and e.get("type") != "dir"), None)
+    if entry is None or listing is None:
+        return False
+    if any(e.get("name") == sha for e in listing.entries):               # something is under the object's own name: not ours to replace
+        return False
+    h = hashlib.sha256()
+    fd, tmp = tempfile.mkstemp(prefix="sfblob-trash-")
+    os.close(fd)
+    try:
+        ok = client.download_file_to(store.repo_id, f"{folder}/{name}", Path(tmp), hasher=h)
+    except Exception:  # noqa: BLE001 - not proved: the tombstone stays where it is
+        ok = False
+    finally:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
+    if not ok or h.hexdigest() != sha:
+        return False
+    report = Recovery()
+    _rename_back(store, folder, name, sha, entry, report)
+    return sha in report.renamed_back
 
 
 def _rename_back(store: "Store", folder: str, name: str, sha: str, entry: "dict", report: Recovery) -> None:

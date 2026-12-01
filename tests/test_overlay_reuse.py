@@ -69,13 +69,16 @@ class TheTrash(_Cli):
         self.blob = f"{self.folder}/{self.sha}"
         self.bytes = self.stub.files[self.rid].pop(self.blob)                         # the object is gone: no tombstone holds it either
 
-    def serve_trash(self, restore: bool = True) -> "list[tuple[str, dict]]":
+    TOMB = "gc-abc123"
+
+    def serve_trash(self, restore: bool = True, name: "str | None" = None, payload: "bytes | None" = None) -> "list[tuple[str, dict]]":
+        name = name or f"{self.sha}.{self.TOMB}"
         calls: "list[tuple[str, dict]]" = []
         real = self.store.client._json_or_none
 
         def answer(path: str):
             if "/trash/" in path:
-                return {"data": [{"obj_name": self.sha, "is_dir": False, "commit_id": "d" * 40, "size": len(self.bytes)}], "more": False}
+                return {"data": [{"obj_name": name, "is_dir": False, "commit_id": "d" * 40, "size": len(self.bytes)}], "more": False}
             return real(path)
 
         class Resp:
@@ -84,8 +87,9 @@ class TheTrash(_Cli):
         def put(url, params=None, data=None, timeout=None):
             calls.append((url, dict(data or {})))
             if restore:
-                self.stub.files[self.rid][self.blob] = self.bytes
-                self.stub.birth[(self.rid, self.blob)] = 1000
+                target = f"{self.folder}/{name}"
+                self.stub.files[self.rid][target] = payload if payload is not None else self.bytes
+                self.stub.birth[(self.rid, target)] = 1000
             return Resp()
 
         self.store.client._json_or_none = answer                                      # type: ignore[method-assign]
@@ -112,6 +116,22 @@ class TheTrash(_Cli):
         self.serve_trash()
         code, out, _e = self.sf("status", "--verify")
         self.assertIn("1 brought back from housekeeping's quarantine", out)
+
+    def test_a_trash_item_under_the_objects_own_name_is_never_brought_back(self):
+        calls = self.serve_trash(name=self.sha)                                       # an object a put deleted because it was damaged
+        self.assertFalse(recover.restore_from_trash(self.store, self.sha))
+        self.assertEqual(calls, [])
+
+    def test_a_tombstone_whose_bytes_do_not_hash_to_the_name_stays_a_tombstone(self):
+        self.serve_trash(payload=b"wrong!!!")
+        self.assertFalse(recover.restore_from_trash(self.store, self.sha))
+        names = {k.rsplit("/", 1)[1] for k in self.stub.files[self.rid] if k.startswith(self.folder)}
+        self.assertNotIn(self.sha, names)
+        self.assertIn(f"{self.sha}.{self.TOMB}", names)
+
+    def test_a_trash_that_does_not_answer_is_false(self):
+        self.store.client._json_or_none = lambda path: None                          # type: ignore[method-assign]
+        self.assertFalse(recover.restore_from_trash(self.store, self.sha))
 
     def test_no_trash_answer_means_false(self):
         self.assertFalse(recover.restore_from_trash(self.store, self.sha))
