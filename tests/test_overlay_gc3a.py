@@ -3,6 +3,8 @@ finished runs a grace old, behind the audit and the 20-object / 20 MiB limit.  R
 
 from __future__ import annotations
 
+import os
+
 import pathlib
 import sys
 import unittest
@@ -28,11 +30,25 @@ class _Auto(_Slice2):
     def after_a_grace(self) -> None:
         self.stub.clock = (self.stub.clock or 0) + hk.GRACE + 100
 
+    def mode(self, value: str) -> None:
+        self.stub.clock = (self.stub.clock or 0) + 2
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": os.urandom(8).hex(), "name": "housekeeping", "value": value, "machine": "m1"})
+
+    def leave(self) -> "hk.Report":
+        """One run in the ``tombstone`` mode (it leaves its tombstones), then ``auto`` again."""
+        self.mode("tombstone")
+        r = self.hk.report()
+        self.mode("auto")
+        return r
+
     def first_run(self, name: str = "a.txt", data: bytes = b"alpha") -> "tuple[str, hk.Report]":
+        """A run that leaves its tombstone (the ``tombstone`` mode: since round 25 (B1) an ``auto`` run deletes its own at once), then ``auto`` again: the leftovers the later slices clean up."""
+        self.mode("tombstone")
         h = self.put_and_delete(name, data)
         self.due_time()
         r = self.hk.report()
         self.assertEqual(r.tombstoned, [h], (r.refused, r.notes))
+        self.mode("auto")
         return h, r
 
 
@@ -54,11 +70,40 @@ class TheDelete(_Auto):
         self.assertEqual(second.deleted, [])
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
 
-    def test_the_own_runs_tombstones_are_never_deleted(self):
+    def test_the_tombstone_mode_deletes_nothing_and_an_auto_run_deletes_its_own_at_once(self):
+        """Round 25, B1: ``tombstone`` leaves its tombstones; ``auto`` deletes, by exact name, the ones it made once its re-read and rescue are done (the server's trash holds them)."""
+        self.mode("tombstone")
         h = self.put_and_delete()
         self.due_time()
         r = self.hk.report()
         self.assertEqual((r.tombstoned, r.deleted), ([h], []))
+
+    def test_an_auto_run_deletes_the_tombstone_it_made_in_the_same_run(self):
+        h = self.put_and_delete()
+        self.due_time()
+        r = self.hk.report()
+        self.assertEqual(r.tombstoned, [h], (r.refused, r.notes))
+        self.assertEqual(r.deleted, [f"{h}.gc-{r.run}"])
+        self.assertEqual(self.names_in(h), [], "its tombstone went to the server's trash in the same run")
+        self.assertEqual(self.done_body_of(r.run)["tombstones"] if hasattr(self, "done_body_of") else {}, {})
+
+    def test_an_object_a_reading_names_is_never_deleted_by_the_run_that_made_its_tombstone(self):
+        h = self.put_and_delete()
+        self.due_time()
+        real = gc._delete_own
+        seen: "list[list[str]]" = []
+
+        def spy(hk_, report, out, state, left, keep, over):
+            seen.append(list(left))
+            return real(hk_, report, out, state, left, keep | {h}, over)               # a reading names it after all
+
+        gc._delete_own = spy
+        try:
+            r = self.hk.report()
+        finally:
+            gc._delete_own = real
+        self.assertEqual(r.deleted, [])
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{r.run}"])
 
     def test_a_tombstone_whose_object_a_reading_names_and_is_not_listed_is_left(self):
         """The audit: a rescue not made yet (a reading names the object and only the tombstone holds it) is never deleted."""
@@ -89,7 +134,7 @@ class TheDelete(_Auto):
         ha = self.put_and_delete("a.txt", b"alpha")                     # its folder (8e) sorts first and its tombstone goes first
         hb = self.put_and_delete("b.txt", b"beta")
         self.due_time()
-        first = self.hk.report()
+        first = self.leave()
         self.assertEqual(sorted(first.tombstoned), sorted([ha, hb]), (first.refused, first.notes))
         self.after_a_grace()
         again = self.work / "again.txt"
@@ -128,7 +173,7 @@ class TheDelete(_Auto):
         self.stub.birth[(self.rid, self.blob(h) + f".gc-{dead}")] = 1000
         self.after_a_grace()
         r = self.hk.report()
-        self.assertEqual(r.deleted, [], "no done file: it is adopted, never deleted")
+        self.assertEqual(r.deleted, [f"{h}.gc-{r.run}"], "no done file: it is adopted to this run's suffix first, then deleted with the run's own after the re-read")
         self.assertEqual(r.adopted, [h])
 
 
@@ -138,7 +183,7 @@ class TheLimits(_Auto):
             self.put_and_delete(f"f{i}.txt", f"data {i}".encode())
         self.due_time()
         for _ in range(2):                                              # two runs quarantine the 25
-            self.hk.report()
+            self.leave()
             self.stub.clock += 60
         self.after_a_grace()
         report = self.hk.report()
@@ -148,7 +193,7 @@ class TheLimits(_Auto):
         for i in range(3):
             self.put_and_delete(f"g{i}.txt", f"data {i}".encode())
         self.due_time()
-        self.hk.report()
+        self.leave()
         self.after_a_grace()
         real = gc.BATCH_BYTES
         gc.BATCH_BYTES = 6                                              # each tombstone is 6 bytes ("data 0"): the first, then no more

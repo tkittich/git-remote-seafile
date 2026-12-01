@@ -30,6 +30,7 @@ from __future__ import annotations
 import json
 import re
 from dataclasses import dataclass, field
+from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from ..client import SeafileAPIError
@@ -253,11 +254,39 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
         out.notes.append(f"{len(set(out.unrescued)) + len(named_and_gone)} object(s) a reading names could not be brought back this run (the next run's inventory sees them; `get` and `verify` rescue meanwhile)")
     # the body of the done file: the tombstones this run leaves, **as the settle root listed them**, and every folder it worked in (a rename that lands late is then found next time)
     left = [h for h in wanted_all if h not in set(out.rescued)]
+    if report.mode == "auto" and not report.blocked and not report.disagreement and not everything:
+        left = _delete_own(hk, report, out, state, left, keep, over_budget)
     out.left = _group(left)
     for h in batch:
         out.left.setdefault(h[:2], [])
     out.left = dict(sorted(out.left.items()))
     return out
+
+
+def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[str, Seen]", left: "list[str]", keep: "frozenset[str] | set[str]",
+                over_budget: "Callable[[], bool]") -> "list[str]":
+    """**Round 25, B1: in ``auto`` mode a run deletes, by exact name, the tombstones it made (or adopted) once its re-read and rescue are done**; the server's trash then holds them
+    (``recover.restore_from_trash`` brings one back, measured on CE and Pro 13.0.29: ``tools/probe_trash.py``).  Three reviewers, and a model run (one housekeeper, grace 0 and 1: SAFE;
+    two housekeepers, grace 0, 1, 2: SAFE), found the week-long quarantine bought nothing the library's own history does not.  A tombstone is left when a reading names its object, when
+    the object is listed under its own name too (a duplicate: slice 3c deals with it later), or when it is not a file.  Returns what is left, for the done body."""
+    kept: "list[str]" = []
+    for h in left:
+        tomb = state[h].tombs[0] if state[h].tombs else None
+        entry = state[h].entries.get(tomb) if tomb else None
+        if tomb is None or entry is None or entry.get("type") == "dir" or h in keep or state[h].own or over_budget():
+            kept.append(h)
+            continue
+        if len(out.deleted) >= BATCH_OBJECTS:
+            kept.append(h)
+            continue
+        try:
+            hk.client.delete_file_checked(hk.store.repo_id, f"{hk.store.root}/blobs/{h[:2]}/{tomb}")
+        except SeafileAPIError:
+            kept.append(h)                                              # a 404 or a failed request: the tombstone is still where it was; the next run finds it
+            continue
+        out.deleted.append(tomb)
+        out.freed_bytes += int(entry.get("size") or 0)
+    return kept
 
 
 @dataclass

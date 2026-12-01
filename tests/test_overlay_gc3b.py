@@ -62,7 +62,7 @@ class TheRunFiles(_Auto):
         for i in range(3):
             self.put_and_delete(f"g{i}.txt", f"data {i}".encode())
         self.due_time()
-        first = self.hk.report()
+        first = self.leave()
         self.after_a_grace()
         real = gc.BATCH_BYTES
         gc.BATCH_BYTES = 6
@@ -209,7 +209,7 @@ class TheRound23Fixes(_Auto):
         h = self.put_and_delete()
         self.due_time()
         before = self.stub.snapshot()                                   # the fan-out folder as it was before the tombstone existed
-        first = self.hk.report()
+        first = self.leave()
         self.assertEqual(first.tombstoned, [h])
         self.after_a_grace()
         folder = f"{self.store.root}/blobs/{h[:2]}"

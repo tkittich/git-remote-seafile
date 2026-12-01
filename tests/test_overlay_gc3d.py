@@ -30,7 +30,7 @@ class TheSweep(_Auto):
         """A tombstone whose run left no file: a run tombstoned, then its two files were lost (F-A, F-B)."""
         h = self.put_and_delete(name, data)
         self.stub.clock += 100 + ov.DRIFT + 10                          # the delete's wait and the drift have passed
-        first = self.hk.report()
+        first = self.leave()
         self.assertEqual(first.tombstoned, [h], (first.refused, first.notes))
         self.lose_the_files_of(first.run)
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
@@ -43,9 +43,10 @@ class TheSweep(_Auto):
         self.assertTrue(r.decided, r.refused)
         self.assertEqual(r.orphans_adopted, [f"{h}.gc-{gone}"])
         self.assertEqual(r.adopted, [h])
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{r.run}"])
+        self.assertEqual(r.deleted, [f"{h}.gc-{r.run}"], "adopted to this run's suffix, then deleted with its own after the re-read (round 25, B1)")
+        self.assertEqual(self.tombstones_of(h), [])
         self.assertEqual(self.done_body(r.run)["swept"], True)
-        self.assertEqual(self.done_body(r.run)["tombstones"], {h[:2]: [h]})
+        self.assertEqual(self.done_body(r.run)["tombstones"], {})
 
     def test_a_tombstone_whose_run_has_its_files_is_not_an_orphan(self):
         h, first = self.first_run()
