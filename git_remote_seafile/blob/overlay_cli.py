@@ -492,6 +492,9 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         raise Refusal("nothing", "there is nothing to put", "name a file or a folder with files in it")
     acc = require_write(store)
     writer = _writer(m, store, entry)
+    risk = store.client.hidden_history_risk(store.repo_id, "objects") if hasattr(store.client, "hidden_history_risk") else None
+    if risk:                                                            # the refusal comes before any warning about what the put would have done
+        raise Refusal("risk", risk, "put into a library of your own: sfblob init seafile://LIBRARY/FOLDER")
     if not acc.mine or acc.shared_with:                                 # a shared library is one namespace: say whose version this put replaces (told, not blocked)
         try:
             for w in replaced_versions(store, writer.read_store(), plan.specs, _me(store)):
