@@ -313,7 +313,7 @@ class Housekeeper:
                     info = json.loads(body.decode("utf-8")) if body else None
                 except ValueError:
                     info = None
-                if not (isinstance(info, dict) and info.get("due") == [] and (info.get("mode") == "report-only" or self._left_nothing(name))):
+                if not (isinstance(info, dict) and info.get("due") == [] and self._left_nothing(name)):             # round 27 (Opus): the run file's mode is the mode at its start; the done body is what the run left
                     continue
                 for leaf in runs_mod.files_of(self.store, name):
                     self.client.delete_file_checked(self.repo, self.writer._folder(f"gc/runs/{leaf}"))

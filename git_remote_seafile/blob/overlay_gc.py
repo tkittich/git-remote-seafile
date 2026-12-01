@@ -102,7 +102,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         out.notes.append("this run frees nothing: " + ((report.blocked_why or "see the note above") if report.blocked else "the run's own check of its work found something wrong"))
 
     # ---- the batch -------------------------------------------------------------------------------------------------------------------------------
-    # Round 26 (Opus, plan step 4): a run that is blocked (the library's history is too short to free anything) or that doubts its own keep set renames nothing: the tombstones it
+    # Round 26 (Opus, plan step 4): a run that is blocked (the library's history is too short to free anything) or that doubts its own keep set renames no *new* object (it still adopts leftovers: Opus 1.4, round 27): the tombstones it
     # would make could not be deleted, and in a library with no history they would only be leftovers.  It still reports what is due.
     order = [] if (report.blocked or report.disagreement) else sorted(report.due, reverse=int(run, 16) % 2 == 1)          # two housekeepers then work from the two ends
     batch: list[str] = []
