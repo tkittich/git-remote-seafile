@@ -27,9 +27,12 @@ import hashlib
 import io
 import os
 import pathlib
+import random
 import re
 import sys
 import time
+
+import requests
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -42,8 +45,13 @@ from git_remote_seafile.blob import overlay_cli, overlay_hk  # noqa: E402
 ADDRESS = "seafile://lib/store"
 DAY = 86400
 AUTO_ONLY = bool(os.environ.get("SOAK_AUTO"))                 # housekeeping is ``auto`` from day 0: no tombstone phase, so none may be left (the evidence for removing adoption, the duplicate rule and the sweep)
+KILL = bool(os.environ.get("SOAK_KILL"))                      # a housekeeper run is killed at a random request in three of five runs (round 26: the evidence for demoting the orphan sweep)
 DAYS = int(os.environ.get("SOAK_DAYS") or (sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].isdigit() else 32))     # the tests cap it (tests/test_soak.py)
 TOMB = re.compile(r"^([0-9a-f]{64})(?: \((\d+)\))?\.gc-([0-9a-f]+)$")
+
+
+class _Killed(BaseException):
+    """A process that died: nothing after the request runs, no ``except Exception`` sees it."""
 
 
 class Soak(_WithAStore):
@@ -61,6 +69,40 @@ class Soak(_WithAStore):
         self.ever: "set[str]" = set()                                   # every object ever seen in the store
         self.tombs_seen: "set[str]" = set()                             # every tombstone name ever seen
         self.day = 0
+        self.kills = 0
+        self.longest = 70                                                # the most requests an unkilled run made so far: kills are drawn up to it, so some land after the first rename
+        self.rng = random.Random(7)
+        self.active = False
+        self.count = 0
+        self.kill_at: "int | None" = None
+        if KILL:
+            real_request = requests.Session.request
+
+            def request(sess, *a, **k):
+                if self.active:
+                    self.count += 1
+                    if self.kill_at == self.count:
+                        self.kill_at = None
+                        raise _Killed()
+                return real_request(sess, *a, **k)
+
+            real_report = overlay_hk.Housekeeper.report
+
+            def report(hk_):
+                self.active, self.count = True, 0
+                self.kill_at = self.rng.randint(1, self.longest) if (self.rng.random() < 0.6 and self.day < DAYS - 6) else None      # the last six days are clean: the leftovers must be gone by then
+                try:
+                    out = real_report(hk_)
+                    if self.kill_at is None:
+                        self.longest = max(self.longest, self.count)
+                    return out
+                finally:
+                    self.active = False
+
+            requests.Session.request = request                            # type: ignore[method-assign,assignment]
+            overlay_hk.Housekeeper.report = report                        # type: ignore[method-assign]
+            self.addCleanup(setattr, requests.Session, "request", real_request)
+            self.addCleanup(setattr, overlay_hk.Housekeeper, "report", real_report)
 
     def machine(self, home, label, store) -> overlay_cli.Machine:
         return overlay_cli.Machine(home=str(home), config_dir=self.work / ("cfg-" + label), cwd=lambda: str(home), env={}, label=label,
@@ -69,7 +111,11 @@ class Soak(_WithAStore):
     # -- driving ----------------------------------------------------------------------------------------------------
     def sf(self, m, *argv):
         out, err = io.StringIO(), io.StringIO()
-        code = overlay_cli.run(list(argv), m, out, err)
+        try:
+            code = overlay_cli.run(list(argv), m, out, err)
+        except _Killed:                                                  # the housekeeper at the end of a put or a delete died: the command's own work was done before it
+            self.kills += 1
+            code = 137
         return code, out.getvalue(), err.getvalue()
 
     def blobs(self) -> "dict[str, bytes]":
@@ -207,7 +253,14 @@ class Soak(_WithAStore):
                 self.step("get", self.m_b, "get", old)
             # the housekeeper: no command runs one, so the soak calls it (Cut 2 item 6)
             hk = overlay_hk.Housekeeper(self.store, "hk", local_now=self.now)
-            rep = hk.report()
+            try:
+                rep = hk.report()
+            except _Killed:
+                self.kills += 1
+                print(f"  d{d:02d} -- the explicit housekeeper run was killed at request {self.count}")
+                self.check("after a killed run")
+                self.stub.clock += DAY
+                continue
             self.freed += rep.freed_bytes
             print(f"  d{d:02d} -- {mode:11s} run {rep.run or '(none)':8s} decided={rep.decided} due={len(rep.due)} "
                   f"tombstoned={len(rep.tombstoned)} deleted={len(rep.deleted)} rescued={len(rep.rescued)} "
@@ -223,7 +276,13 @@ class Soak(_WithAStore):
         left = sorted(n for names in self.named().values() for n in names if TOMB.match(n))
         print(f"tombstones left at the end: {len(left)}; bytes the explicit runs freed: {self.freed}")
         print(f"objects ever stored: {len(self.ever)}; still stored: {len(self.named())}; freed by the runs: {len(self.ever) - len(self.named())}; tombstones ever seen between steps: {len(self.tombs_seen)}")
-        if AUTO_ONLY and self.tombs_seen:
+        if KILL:
+            print(f"housekeeper runs killed: {self.kills}")
+            if left:
+                self.failures.append(f"kill soak: {len(left)} tombstone(s) left after six clean days: {left[:3]}")
+            if self.kills == 0:
+                self.failures.append("kill soak: nothing was killed, so it proves nothing")
+        if AUTO_ONLY and not KILL and self.tombs_seen:
             self.failures.append(f"auto only: {len(self.tombs_seen)} tombstone(s) were visible between two steps: {sorted(self.tombs_seen)[:3]}")
         if AUTO_ONLY and len(self.ever) == len(self.named()):
             self.failures.append("auto only: nothing was freed, so the soak proves nothing")

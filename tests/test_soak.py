@@ -27,5 +27,15 @@ class TheAutoOnlySoak(soak.Soak):
         self.addCleanup(setattr, soak, "AUTO_ONLY", False)
 
 
+class TheKillSoak(soak.Soak):
+    """Housekeeping ``auto`` from day 0 and a housekeeper run killed at a random request in three of five runs (round 26: the evidence the orphan sweep and the adoption of dead runs wait for): the
+    invariants hold after every step, bytes are still freed, and six clean days leave no tombstone."""
+
+    def setUp(self) -> None:
+        soak.AUTO_ONLY, soak.KILL, soak.DAYS = True, True, 18
+        self.addCleanup(lambda: (setattr(soak, "AUTO_ONLY", False), setattr(soak, "KILL", False), setattr(soak, "DAYS", 16)))
+        super().setUp()
+
+
 if __name__ == "__main__":
     unittest.main()
