@@ -97,6 +97,29 @@ def _delete_duplicate(store: "Store", folder: str, name: str, report: Recovery) 
     report.duplicates_deleted.append(name)
 
 
+def restore_from_trash(store: "Store", sha: str) -> bool:
+    """Bring an object back from the library's own **trash** when nothing else holds it (a tombstone is the first way; this is the second: the server keeps a deleted file until its history
+    expires, and ``file/revert`` puts it back: measured on CE and Pro 13.0.29, tools/probe_reuse.py).  ``True`` when the object is listed again at its size afterwards."""
+    from urllib.parse import quote
+    client = store.client
+    ask = getattr(client, "_json_or_none", None)
+    folder = f"{store.root}/blobs/{sha[:2]}"
+    data = ask(f"/api/v2.1/repos/{store.repo_id}/trash/?path={quote(folder)}&per_page=100") if ask is not None else None
+    items = data.get("data") if isinstance(data, dict) else None
+    hit = next((i for i in (items if isinstance(items, list) else []) if isinstance(i, dict) and i.get("obj_name") == sha and not i.get("is_dir") and i.get("commit_id")), None)
+    if hit is None:
+        return False
+    try:
+        resp = client.session.put(f"{client.server_url}/api2/repos/{store.repo_id}/file/revert/", params={"p": f"{folder}/{sha}"},
+                                  data={"commit_id": hit["commit_id"], "p": f"{folder}/{sha}"}, timeout=client.timeout)
+    except Exception:  # noqa: BLE001 - a second chance only: the caller reports "bytes gone"
+        return False
+    if resp.status_code != 200:
+        return False
+    listing = store._listing(folder, fresh=True)
+    return listing is not None and any(e.get("name") == sha and e.get("size") == hit.get("size") for e in listing.entries)
+
+
 def _rename_back(store: "Store", folder: str, name: str, sha: str, entry: "dict", report: Recovery) -> None:
     try:
         store.client.rename_entry_result(store.repo_id, f"{folder}/{name}", sha)

@@ -79,6 +79,31 @@ class Report:
                 "disagreement": self.disagreement, "dates": self.dates, "from_puts_that_never_finished": len(self.dead_puts), "notes": self.notes}
 
 
+REVERT_PREFIX = "Reverted library to status at"          # the description Seafile gives the commit of a library restore (measured on CE and Pro 13.0.29, tools/probe_reuse2.py)
+
+
+def last_revert(client: Any, repo_id: str) -> "int | None":
+    """The time of the newest **library restore** in the library's own commit history (a restore is a new commit named "Reverted library to status at ..."), or ``None``.  The server keeps this, so
+    it is known on a new machine and with no cache (round 24, reuse: it replaces what ``layers_seen`` could only tell a machine that had seen the layers)."""
+    ask = getattr(client, "_json_or_none", None)
+    data = ask(f"/api/v2.1/repos/{repo_id}/history/?page=1&per_page=100") if ask is not None else None
+    commits = data.get("data") if isinstance(data, dict) else None
+    best: "int | None" = None
+    for c in commits if isinstance(commits, list) else []:
+        if not (isinstance(c, dict) and str(c.get("description", "")).startswith(REVERT_PREFIX)):
+            continue
+        t = c.get("time")
+        if isinstance(t, str):
+            try:
+                from datetime import datetime
+                t = int(datetime.fromisoformat(t).timestamp())
+            except ValueError:
+                continue
+        if isinstance(t, int) and not isinstance(t, bool):
+            best = t if best is None else max(best, t)
+    return best
+
+
 def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
     """The history guard (D12; F34): ``-1`` is **full history** and passes; unknown refuses; a finite number must cover ``wait`` plus the grace."""
     if days is None:
@@ -127,6 +152,13 @@ class Housekeeper:
         report.blocked = not ok
         if not ok and why not in report.notes:
             report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
+        reverted = last_revert(self.client, self.repo)
+        newest = max((x.mtime for x in (*st.layers, *st.pending, *st.deletes, *st.undos, *st.settings)), default=0)
+        if reverted is not None and newest - reverted < GRACE:
+            report.blocked = True                                   # a library restore is recent: records and objects may have gone back in time; nothing is freed until a grace has passed
+            note = f"the library was restored to an older state on {reverted}: nothing is freed until a grace (7 days) has passed, so what changed can be seen"
+            if note not in report.notes:
+                report.notes.append(note)
 
     # ---- step 0 ----------------------------------------------------------------------------------------------------------------------------------
     def _pre(self, report: Report) -> "ov.Store | None":

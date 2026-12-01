@@ -146,6 +146,18 @@ def require_write(store: Store) -> Access:
     return acc
 
 
+def _quota_full(store: Store) -> "str | None":
+    """``"X of Y used"`` when the account's quota is nearly used up (the owner's: the one that counts), else ``None``."""
+    from ..snapshot import payload_guards
+    try:
+        q = payload_guards._account_quota(store.client)
+    except Exception:  # noqa: BLE001 - informational
+        return None
+    if q is None or q[0] < q[1] * 0.98:
+        return None
+    return f"{_size(q[0])} of {_size(q[1])} used"
+
+
 def _modifier_of(store: Store, layer: Any) -> "tuple[str, str, int] | None":
     """Who the server says wrote this layer's file: ``(account, name, listed time)`` from the entry of the layer in its folder (every directory entry carries ``modifier_*``)."""
     folder, _, leaf = layer.path.rpartition("/")
@@ -495,6 +507,11 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     risk = store.client.hidden_history_risk(store.repo_id, "objects") if hasattr(store.client, "hidden_history_risk") else None
     if risk:                                                            # the refusal comes before any warning about what the put would have done
         raise Refusal("risk", risk, "put into a library of your own: sfblob init seafile://LIBRARY/FOLDER")
+    if acc.mine:
+        from . import cli as blob_cli
+        warning = blob_cli.quota_warning(store.client, plan.bytes)       # the quota that counts is the owner's: 0.11's own check, reused
+        if warning:
+            p.note(warning)
     if not acc.mine or acc.shared_with:                                 # a shared library is one namespace: say whose version this put replaces (told, not blocked)
         try:
             for w in replaced_versions(store, writer.read_store(), plan.specs, _me(store)):
@@ -503,6 +520,11 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             pass
     try:
         result = writer.put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped))
+    except (SeafileConnectionError, StoreTransportError):
+        full = _quota_full(store)
+        if full:                                                        # a library over its quota cuts the upload: the server aborts the connection (measured), which is not a network fault
+            raise Refusal("quota", f"the upload was cut and the library's quota looks full ({full})", "free space (sfblob delete PATH) or ask for more quota, then run the same command again; what was stored is kept") from None
+        raise
     except (StoreError, SeafileAPIError) as exc:
         raise Refusal("put", str(exc)) from None
     if not result.stored:
@@ -589,6 +611,11 @@ def _rescue(store: Store, sha: str) -> bool:
     return False
 
 
+def _rescue_any(store: Store, sha: str) -> bool:
+    """A tombstone first, then the library's own trash (draft 12 section 4 (6) and round 24)."""
+    return _rescue(store, sha) or recover.restore_from_trash(store, sha)
+
+
 def _folds_case(m: Machine) -> bool:
     return m.flavor == "windows" or sys.platform == "darwin"
 
@@ -627,7 +654,7 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
         try:
             store.get_to(ref, dest)
         except StoreError as exc:
-            if "not in the store" in str(exc) and _rescue(store, h):
+            if "not in the store" in str(exc) and _rescue_any(store, h):
                 p.note(f"Note: {stored}: housekeeping had quarantined the object; it was brought back")
                 store.get_to(ref, dest)
             else:
@@ -1015,8 +1042,16 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
     dead = sum(1 for r in runs.values() if r.finished is None)
     expired = sum(1 for pf in st.pending if now > pf.mtime + pf.obj["ttl"] + ov.DRIFT)
+    from ..snapshot import payload_guards
+    try:
+        quota = payload_guards._account_quota(store.client) if library_access(store).mine else None
+    except Exception:  # noqa: BLE001 - informational
+        quota = None
+    reverted = hk_mod.last_revert(store.client, store.repo_id)
+    if reverted is not None and reverted < overlay_ops.server_floor(st) - settings_mod.GRACE:
+        reverted = None                                                 # old news: only a restore inside the grace is said
     return {"store": name, "address": entry["address"], "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
-            "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,
+            "quota": quota, "reverted": reverted, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,
             "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
             "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer}
 
@@ -1046,7 +1081,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool) -> "list[
     rescued = 0
     for h, size in sorted(objs.items()):
         if h not in present:
-            if _rescue(store, h):
+            if _rescue_any(store, h):
                 rescued += 1
                 continue
             problems.append(f"an object a layer names is gone: {where[h]} ({h[:12]})")
@@ -1125,6 +1160,10 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.line(f"  deleted: {r['target']} (the undo window ended {overlay_ops.iso(r['undo_until'])}{space})")
             else:
                 p.line(f"  deleted: {r['target']} (undo until {overlay_ops.iso(r['undo_until'])}{space}): {r['cmd']}")
+        if doc["quota"] is not None:
+            p.line(f"  quota: {_size(doc['quota'][0])} of {_size(doc['quota'][1])} used")
+        if doc["reverted"] is not None:
+            p.note(f"Note: the library was restored to an older state on {overlay_ops.iso(doc['reverted'])}: housekeeping frees nothing for a grace after that")
         last = overlay_ops.iso(doc["last_run"]) if doc["last_run"] else "never"
         p.line(f"  housekeeping: {doc['housekeeping']} (last run {last}); wait {_show_wait(doc['wait'])}; the library keeps history for "
                + ("all time" if doc["history_days"] == -1 else ("an unknown time" if doc["history_days"] is None else f"{doc['history_days']} days")))

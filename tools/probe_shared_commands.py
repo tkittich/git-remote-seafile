@@ -1,5 +1,6 @@
 """The commands as two accounts of one library (CE and Pro; round 24, B10): the owner puts, the library is shared read-write to a second account that runs ``init``, ``put`` and ``get``;
-then the share becomes read-only.  Run against the CI container only (``tools/realserver_ci.py``).  Prints what each command said."""
+then the share becomes read-only.  ``python tools/probe_shared_commands.py group`` shares to a **group** the second account belongs to instead of to the account itself.  Run against the CI
+container only (``tools/realserver_ci.py``).  Prints what each command said."""
 import io
 import os
 import pathlib
@@ -54,7 +55,24 @@ alice, ahome = machine(admin, "alice")
 (ahome / "docs" / "a.txt").write_bytes(b"alice's version")
 say("alice init", sf(alice, "init", "seafile://lib/shared"))
 say("alice put", sf(alice, "put", "docs/a.txt"))
-s.put(f"{srv}/api2/repos/{rid}/dir/shared_items/", params={"p": "/"}, headers=H(admin), data={"share_type": "user", "username": bob_id, "permission": "rw"}, timeout=30)
+GROUP = len(sys.argv) > 1 and sys.argv[1] == "group"
+group_id = None
+if GROUP:
+    g = s.post(f"{srv}/api/v2.1/groups/", headers=H(admin), data={"name": f"grs-team-{int(time.time())}"}, timeout=30)
+    group_id = g.json().get("id")
+    print("  create group:", g.status_code, "id", group_id)
+    mem = s.post(f"{srv}/api/v2.1/groups/{group_id}/members/", headers=H(admin), data={"email": bob_id}, timeout=30)
+    print("  add the second account to the group:", mem.status_code, mem.text[:120])
+    sh = s.put(f"{srv}/api2/repos/{rid}/dir/shared_items/", params={"p": "/"}, headers=H(admin), data={"share_type": "group", "group_id": group_id, "permission": "rw"}, timeout=30)
+    print("  share the library to the group (rw):", sh.status_code, sh.text[:160])
+    basic = s.get(f"{srv}/api2/repos/{rid}/", headers=H(bob), timeout=30)
+    detail = s.get(f"{srv}/api/v2.1/repos/{rid}/", headers=H(bob), timeout=30)
+    print("  the member sees /api2/repos/<id>/:", basic.status_code, {k: basic.json().get(k) for k in ("type", "owner", "permission")} if basic.status_code == 200 else basic.text[:100])
+    print("  the member sees the v2.1 detail:", detail.status_code, {k: detail.json().get(k) for k in ("owner_email", "permission", "is_admin")} if detail.status_code == 200 else detail.text[:100])
+    rows = [r for r in (s.get(f"{srv}/api2/repos/", headers=H(bob), timeout=30).json() or []) if r.get("id") == rid]
+    print("  the member's repo list row:", {k: rows[0].get(k) for k in ("type", "owner", "permission")} if rows else None)
+else:
+    s.put(f"{srv}/api2/repos/{rid}/dir/shared_items/", params={"p": "/"}, headers=H(admin), data={"share_type": "user", "username": bob_id, "permission": "rw"}, timeout=30)
 time.sleep(2)
 bobm, bhome = machine(bob, "bob")
 say("alice status (the library is shared now)", sf(alice, "status"))
@@ -65,7 +83,11 @@ say("bob put docs/a.txt (replaces alice's)", sf(bobm, "put", "docs/a.txt"))
 (ahome / "docs" / "a.txt").unlink()
 say("alice get docs/a.txt", sf(alice, "get", "docs/a.txt"))
 print("  alice's file now says:", (ahome / "docs" / "a.txt").read_bytes() if (ahome / "docs" / "a.txt").exists() else None)
-print("  set read-only:", s.post(f"{srv}/api2/repos/{rid}/dir/shared_items/", params={"p": "/", "share_type": "user", "username": bob_id}, headers=H(admin), data={"permission": "r"}, timeout=30).status_code)
+if GROUP:
+    ro = s.post(f"{srv}/api2/repos/{rid}/dir/shared_items/", params={"p": "/", "share_type": "group", "group_id": group_id}, headers=H(admin), data={"permission": "r"}, timeout=30)
+else:
+    ro = s.post(f"{srv}/api2/repos/{rid}/dir/shared_items/", params={"p": "/", "share_type": "user", "username": bob_id}, headers=H(admin), data={"permission": "r"}, timeout=30)
+print("  set read-only:", ro.status_code)
 time.sleep(2)
 (bhome / "docs" / "b.txt").write_bytes(b"bob's second file")
 say("bob put after the share became read-only", sf(bobm, "put", "docs/b.txt"))

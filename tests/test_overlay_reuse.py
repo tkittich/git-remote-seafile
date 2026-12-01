@@ -1,0 +1,171 @@
+"""What the blob tool reuses from Seafile (round 24 follow-up; measured on CE and Pro 13.0.29: tools/probe_reuse.py, probe_reuse2.py): the library's own record of a restore, its trash, its quota.
+Run with ``unittest``, not pytest."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+from unittest import mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
+from test_overlay_gc3a import _Auto  # noqa: E402
+
+from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
+from git_remote_seafile.blob import recover  # noqa: E402
+from git_remote_seafile.client import SeafileConnectionError  # noqa: E402
+
+
+class TheRestoreRecord(_Auto):
+    def history(self, time_: object, description: str = "Reverted library to status at 2026-12-01 05:47:00.") -> None:
+        real = self.store.client._json_or_none
+
+        def answer(path: str):
+            if "/history/" in path:
+                return {"data": [{"commit_id": "c" * 40, "description": description, "time": time_}, {"commit_id": "b" * 40, "description": 'Added "x".', "time": 1}], "more": False}
+            return real(path)
+
+        self.store.client._json_or_none = answer                                      # type: ignore[method-assign]
+
+    def test_a_library_restore_inside_the_grace_blocks_freeing_with_the_reason(self):
+        h = self.put_and_delete()
+        self.due_time()
+        newest = max(x.mtime for x in (*self.writer.read_store().layers, *self.writer.read_store().deletes))
+        self.history(newest - 100)
+        r = self.hk.report()
+        self.assertTrue(r.blocked)
+        self.assertTrue(any("the library was restored to an older state" in n for n in r.notes), r.notes)
+        self.assertEqual(r.deleted, [], "nothing is deleted while a restore is recent (a quarantine is reversible and still goes on)")
+        self.assertEqual(r.freed_bytes, 0)
+        self.assertEqual(r.tombstoned, [h])
+
+    def test_an_old_restore_and_a_history_without_one_block_nothing(self):
+        h = self.put_and_delete()
+        self.due_time()
+        newest = max(x.mtime for x in (*self.writer.read_store().layers, *self.writer.read_store().deletes))
+        self.history(newest - hk.GRACE - 1000)
+        r = self.hk.report()
+        self.assertFalse(r.blocked, r.notes)
+        self.assertEqual(r.tombstoned, [h])
+
+    def test_a_commit_time_may_be_an_iso_string_and_a_bad_one_is_ignored(self):
+        client = mock.Mock()
+        client._json_or_none = lambda path: {"data": [{"description": hk.REVERT_PREFIX + " x", "time": "2026-12-01T05:47:00+00:00"}, {"description": hk.REVERT_PREFIX, "time": "garbage"}]}
+        self.assertEqual(hk.last_revert(client, "r"), 1796104020)
+        client._json_or_none = lambda path: None
+        self.assertIsNone(hk.last_revert(client, "r"))
+
+
+class TheTrash(_Cli):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"precious")
+        self.ok("put", "a.txt")
+        self.sha = next(iter(self.writer.read_store().view_entries().values()))[0]
+        self.folder = f"{self.store.root}/blobs/{self.sha[:2]}"
+        self.blob = f"{self.folder}/{self.sha}"
+        self.bytes = self.stub.files[self.rid].pop(self.blob)                         # the object is gone: no tombstone holds it either
+
+    def serve_trash(self, restore: bool = True) -> "list[tuple[str, dict]]":
+        calls: "list[tuple[str, dict]]" = []
+        real = self.store.client._json_or_none
+
+        def answer(path: str):
+            if "/trash/" in path:
+                return {"data": [{"obj_name": self.sha, "is_dir": False, "commit_id": "d" * 40, "size": len(self.bytes)}], "more": False}
+            return real(path)
+
+        class Resp:
+            status_code = 200
+
+        def put(url, params=None, data=None, timeout=None):
+            calls.append((url, dict(data or {})))
+            if restore:
+                self.stub.files[self.rid][self.blob] = self.bytes
+                self.stub.birth[(self.rid, self.blob)] = 1000
+            return Resp()
+
+        self.store.client._json_or_none = answer                                      # type: ignore[method-assign]
+        self.store.client.session.put = put                                           # type: ignore[method-assign]
+        return calls
+
+    def test_an_object_only_the_servers_trash_holds_is_restored_by_get(self):
+        calls = self.serve_trash()
+        (self.home / "a.txt").unlink()
+        code, out, err = self.sf("get", "a.txt")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.home / "a.txt").read_bytes(), b"precious")
+        self.assertEqual(calls[0][1]["commit_id"], "d" * 40)
+        self.assertIn("file/revert", calls[0][0])
+
+    def test_a_trash_that_does_not_give_it_back_is_a_failed_file_not_a_crash(self):
+        self.serve_trash(restore=False)
+        (self.home / "a.txt").unlink()
+        code, _o, err = self.sf("get", "a.txt")
+        self.assertEqual(code, 4)
+        self.assertIn("not in the store", err)
+
+    def test_verify_restores_it_too(self):
+        self.serve_trash()
+        code, out, _e = self.sf("status", "--verify")
+        self.assertIn("1 brought back from housekeeping's quarantine", out)
+
+    def test_no_trash_answer_means_false(self):
+        self.assertFalse(recover.restore_from_trash(self.store, self.sha))
+
+
+class TheQuota(_Cli):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+
+    def test_a_put_that_would_not_fit_the_quota_warns_before_it_uploads(self):
+        self.write("a.txt", b"x" * 5000)
+        with mock.patch("git_remote_seafile.snapshot.payload_guards._account_quota", return_value=(9000, 10000)):
+            code, _o, err = self.sf("put", "a.txt")
+        self.assertEqual(code, 0, err)
+        self.assertIn("these files are up to", err)
+        self.assertIn("of quota left", err)
+
+    def test_an_upload_the_server_cut_on_a_full_quota_is_a_quota_refusal_not_a_network_fault(self):
+        self.write("a.txt", b"x" * 100)
+
+        def cut(*a, **k):
+            raise SeafileConnectionError("Connection aborted.")
+
+        with mock.patch("git_remote_seafile.snapshot.payload_guards._account_quota", return_value=(990, 1000)), mock.patch("git_remote_seafile.blob.overlay_put.OverlayWriter.put", cut):
+            code, _o, err = self.sf("put", "a.txt")
+        self.assertEqual(code, 1)
+        self.assertIn("the library's quota looks full (990 bytes of 1000 bytes used)", err)
+        self.assertIn("free space (sfblob delete PATH) or ask for more quota", err)
+
+    def test_the_same_cut_with_room_left_stays_a_connection_failure_exit_3(self):
+        self.write("a.txt", b"x" * 100)
+
+        def cut(*a, **k):
+            raise SeafileConnectionError("Connection aborted.")
+
+        with mock.patch("git_remote_seafile.snapshot.payload_guards._account_quota", return_value=(10, 1000)), mock.patch("git_remote_seafile.blob.overlay_put.OverlayWriter.put", cut):
+            code, _o, err = self.sf("put", "a.txt")
+        self.assertEqual(code, 3)
+        self.assertIn("check your network connection", err)
+
+    def test_status_shows_the_quota_of_the_owner(self):
+        with mock.patch("git_remote_seafile.snapshot.payload_guards._account_quota", return_value=(3 * 1024 ** 3, 10 * 1024 ** 3)):
+            out = self.ok("status")
+        self.assertIn("quota: 3.0 GiB of 10.0 GiB used", out)
+
+    def test_status_says_when_the_library_was_restored_recently(self):
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        floor = max(x.mtime for x in self.writer.read_store().layers)
+        with mock.patch("git_remote_seafile.blob.overlay_hk.last_revert", return_value=floor - 60):
+            code, out, err = self.sf("status")
+        self.assertIn("the library was restored to an older state on", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
