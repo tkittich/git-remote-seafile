@@ -91,6 +91,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -543,6 +544,10 @@ def main(argv: list[str] | None = None) -> int:
         print(f"skipped: {skipped}")
         for test_id, reason in skips:
             print(f"  skipped: {test_id}" + (f" -- {reason}" if reason else ""))
+        deep = sorted({m for _, reason in skips for m in re.findall(r"[A-Z][A-Z0-9_]*_DEEP=1", reason or "")})
+        if deep:
+            # A test that is skipped unless a switch is set can drift for months unseen (round 25: the trail corpus file did): name the switches, so a green run says what it did not run.
+            print("deep tests NOT run (set the switch to run them): " + ", ".join(deep))
 
     if failures or errors or unexpected:
         print(f"FAILED (failures={len(failures)}, errors={len(errors)})")

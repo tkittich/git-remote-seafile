@@ -2,7 +2,10 @@
 
 Time is compressed as in ``probe_b1.py`` (drift 1 s, a 2 s wait, the daily housekeeper at most every 2 s, so a "day" is about 3 s).  Each round two machines put, one puts a file nobody puts
 again and the next round deletes it, one undoes a delete.  After every round the whole view is restored and hashed and ``status --verify`` must exit 0.  At the end: bytes were freed (the
-one-off files), no tombstone is left under ``blobs/``, and a freed object comes back from the server's trash.  Never point it at a real server."""
+one-off files), no tombstone is left under ``blobs/``, and a freed object comes back from the server's trash.  Never point it at a real server --
+except the scratch library the user named for tests: ``GRS_AUTO_REAL=<library name>`` uses the desktop client's login, works in one fresh ``grs-auto-*`` folder of that library and deletes
+that folder afterwards (the library itself is left alone).  ``GRS_AUTO_HISTORY=<days>`` sets the library's history length for the run and puts the old value back at the end (``-1`` is full history:
+without it the history guard refuses to free anything, as it should in a library that keeps no history)."""
 import hashlib
 import io
 import os
@@ -30,12 +33,22 @@ os.environ.setdefault("NO_PROXY", "127.0.0.1")
 ROUNDS = int(sys.argv[1]) if len(sys.argv) > 1 else 8
 session = requests.Session()
 session.trust_env = False
-token = ci.auth_token(session)
-rid = ci.create_library(session, token, f"grs-auto-{int(time.time())}")
-client = SeafileClient(server_url=ci._server(), token=token)
-print("server:", ci.describe_server(session.get(f"{ci._server()}/api2/server-info/", timeout=10).json()))
+REAL = os.environ.get("GRS_AUTO_REAL")
+if REAL:
+    client = SeafileClient()
+    rid = next(x["id"] for x in client._json_or_none("/api2/repos/") or [] if x.get("name") == REAL)
+    print("server:", client.server_url, (client._json_or_none("/api2/server-info/") or {}).get("version"), "| library", REAL)
+    token = ""
+else:
+    token = ci.auth_token(session)
+    rid = ci.create_library(session, token, f"grs-auto-{int(time.time())}")
+    client = SeafileClient(server_url=ci._server(), token=token)
+    print("server:", ci.describe_server(session.get(f"{ci._server()}/api2/server-info/", timeout=10).json()))
+OLD_HISTORY = client.get_history_limit(rid) if REAL else None
+if REAL and os.environ.get("GRS_AUTO_HISTORY"):
+    print("history", OLD_HISTORY, "->", os.environ["GRS_AUTO_HISTORY"], client.set_history_limit(rid, int(os.environ["GRS_AUTO_HISTORY"])))
 work = pathlib.Path(tempfile.mkdtemp(prefix="grs-auto-"))
-ROOT = "/grs-auto"
+ROOT = f"/grs-auto-{int(time.time())}" if REAL else "/grs-auto"
 _fates = ov.Store.fates
 ov.Store.fates = lambda self, drift=0: _fates(self, drift=0)                   # type: ignore[method-assign,assignment]
 ov.DRIFT = settings_mod.DRIFT = 1
@@ -77,7 +90,7 @@ def blob_names() -> "list[str]":
 
 
 A, B = machine("A"), machine("B")
-address = f"seafile://{rid}/grs-auto"
+address = f"seafile://{rid}{ROOT}"
 st = open_store(address)
 st.check_root(create=True)
 for m in (A, B):
@@ -147,6 +160,11 @@ if freed:
     ok = recover.restore_from_trash(st, freed[0])
     body = client.get_file_bytes(rid, f"{ROOT}/blobs/{freed[0][:2]}/{freed[0]}") or b""
     check("a freed object comes back from the server's trash with its own bytes", bool(ok) and hashlib.sha256(body).hexdigest() == freed[0])
-requests.delete(f"{ci._server()}/api2/repos/{rid}/", headers=ci._headers(token), timeout=30)
-print("scratch library deleted;", "ALL OK" if not bad else f"{bad} FAILED")
+if REAL:
+    client.delete_entry(rid, ROOT)
+    if os.environ.get("GRS_AUTO_HISTORY"):
+        print("history restored to", OLD_HISTORY, client.set_history_limit(rid, OLD_HISTORY if OLD_HISTORY is not None else 0))
+else:
+    requests.delete(f"{ci._server()}/api2/repos/{rid}/", headers=ci._headers(token), timeout=30)
+print("scratch folder deleted;" if REAL else "scratch library deleted;", "ALL OK" if not bad else f"{bad} FAILED")
 sys.exit(1 if bad else 0)

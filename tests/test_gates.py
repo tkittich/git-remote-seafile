@@ -176,6 +176,23 @@ class TestTheChangedMap(unittest.TestCase):
             with self.subTest(stem=stem):
                 self.assertIsNone(gates.suite_for_changes([f"git_remote_seafile/{stem}.py"]))
 
+    def test_quick_narrows_the_suite_to_the_overlay_modules_and_keeps_every_lint_step(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            self.assertEqual(gates.main(["--list", "--quick"]), 0)
+        text = out.getvalue()
+        for label, _ in gates.STEPS[:-1]:
+            self.assertIn(f"# {label}", text)
+        suite = [ln for ln in text.splitlines() if "run_tests_parallel" in ln][0]
+        for module in gates.QUICK_SUITE:
+            self.assertIn(f"-k {module}", suite)
+
+    def test_quick_cannot_be_combined_with_k_or_changed(self):
+        for extra in (["-k", "test_url"], ["--changed"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                gates.main(["--list", "--quick", *extra])
+            self.assertEqual(raised.exception.code, 2)
+
     def test_k_and_changed_together_are_refused(self):
         with contextlib.redirect_stderr(io.StringIO()) as err, \
                 self.assertRaises(SystemExit) as raised:

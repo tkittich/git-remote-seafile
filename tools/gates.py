@@ -32,6 +32,7 @@ Usage::
     python tools/gates.py                           # everything, in order
     python tools/gates.py --changed                 # only the tests the working changes reach
     python tools/gates.py --changed origin/main     # ... the changes since a commit
+    python tools/gates.py --quick                   # lint and types, then the overlay core and its models (about a minute)
     python tools/gates.py -k test_snapshot_payload  # -k reaches the suite step
     python tools/gates.py --list                    # print the commands, run nothing
 """
@@ -62,6 +63,12 @@ STEPS: list[tuple[str, list[str]]] = [
     ("the test suite",
      [_PY, str(_ROOT / "tools" / "run_tests_parallel.py"), "-j", "0"]),
 ]
+
+
+#: ``--quick``: what a commit of overlay work needs between full runs (the names are substrings of a test target).  Left out on purpose: the soak (about a minute), the snapshot and
+#: git-remote tests, the real-server tests.
+QUICK_SUITE = ["test_overlay", "test_blob_overlay", "test_blob_runs", "test_hk_model", "test_pending_model", "test_stale_model", "test_view_model",
+               "test_names", "test_entry_points", "test_gates", "test_suite_shape", "test_message_style", "test_message_coverage"]
 
 
 def _pretty(command: list[str]) -> str:
@@ -331,14 +338,26 @@ def main(argv: list[str] | None = None) -> int:
         help="run the suite only for the test modules the changes since BASE "
              "(default: HEAD, i.e. the working changes) can reach; shared code runs it all",
     )
+    parser.add_argument(
+        "--quick", action="store_true",
+        help="the checks before a commit of overlay work: every lint and docs step, then only the overlay modules and the models "
+             "(QUICK_SUITE); the whole suite still runs before a push or a release",
+    )
     args = parser.parse_args(argv)
+    if args.quick and (args.filter or args.changed is not None):
+        parser.error("--quick cannot be combined with -k or --changed")
     if args.filter and args.changed is not None:
         # Each narrows the suite its own way; quietly keeping one would run a suite
         # the contributor did not ask for.
         parser.error("-k and --changed cannot be combined: pick one way to narrow the suite")
 
     steps = list(STEPS)
-    if args.filter:
+    if args.quick:
+        label, command = steps[-1]
+        for module in QUICK_SUITE:
+            command = command + ["-k", module]
+        steps[-1] = (label + " (quick)", command)
+    elif args.filter:
         label, command = steps[-1]
         steps[-1] = (label, command + ["-k", args.filter])
     elif args.changed is not None:

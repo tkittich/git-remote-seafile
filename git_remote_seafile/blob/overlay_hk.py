@@ -366,6 +366,8 @@ class Housekeeper:
 
         sizes = sizes_of(sorted(cand))
         due = [h for h in sorted(cand) if h in sizes]   # an object the store does not list is not due: there is nothing to rename or to count (GLM F7)
+        if disagreement:
+            due = []                                    # round 26 (Opus, BUG 1): a run that doubts its own keep set renames nothing either: an object the view names must not become a tombstone
         expired = {h for pf in st.pending if pf.obj["for"] == "put" and now > pf.mtime + pf.obj["ttl"] + ov.DRIFT for h in pf.obj["objects"]}
         dates = self._dates(st, sizes_of, now, space=report.mode in FREEING and not report.blocked)
         return {"runs": [dict(e) for e in runs.entries], "keep": frozenset(keep), "due": due, "sizes": {h: sizes[h] for h in due}, "bytes_due": sum(sizes[h] for h in due), "dead_puts": sorted(set(due) & expired), "dates": dates, "disagreement": disagreement, "notes": notes}
