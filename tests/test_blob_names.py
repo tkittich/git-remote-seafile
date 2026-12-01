@@ -334,5 +334,26 @@ class TheRound24Edges(unittest.TestCase):
             self.assertEqual(reg.load()["one"], os.path.realpath(b))
 
 
+class TheRound25Edges(unittest.TestCase):
+    """Gemini and DeepSeek, round 25 (N2, N3)."""
+
+    def test_the_extended_unc_prefix_is_found_in_any_case(self):
+        self.assertEqual(win("\\\\?\\unc\\nas\\share\\dir\\f"), "+abs/unc/nas/share/dir/f")
+
+    def test_a_file_at_the_top_of_a_posix_root_keeps_its_leaf_for_get_dash_o(self):
+        name = posix("/foo.txt")
+        self.assertEqual(name, "+abs/foo.txt")
+        self.assertEqual(names.relative_to_leaf(name, name), ["foo.txt"])
+        self.assertEqual(names.anchor_length(["+abs", "foo.txt"]), 1)
+
+    def test_a_posix_top_level_folder_that_a_windows_drive_would_share_a_name_with_is_refused(self):
+        for bad in ("/e/work/x", "/unc/h/s/x"):
+            with self.assertRaises(NamesError) as ctx:
+                posix(bad)
+            self.assertIn("sfblob root NAME FOLDER", ctx.exception.hint)
+        self.assertEqual(posix("/srv/data/y"), "+abs/srv/data/y")
+        self.assertEqual(posix("/mnt/e/work/x", wsl_mounts={"/mnt/e": "e"}), "+abs/e/work/x", "a WSL drive mount is meant to read as its drive")
+
+
 if __name__ == "__main__":
     unittest.main()

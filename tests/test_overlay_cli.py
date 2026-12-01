@@ -272,7 +272,7 @@ class TheRoots(_Cli):
         code, out, err = self.sf("put", ".")
         self.assertEqual(code, 0, err)
         self.assertIn("inner is its own root +inner: put it separately", err)
-        self.assertEqual(sorted(self.writer.read_store().view_entries()), ["+work/.sfblob", "+work/a.txt"])
+        self.assertEqual(sorted(self.writer.read_store().view_entries()), ["+work/a.txt"])
 
     def test_a_built_in_root_name_and_a_taken_one_are_refused_with_a_hint(self):
         self.cwd = str(self.folder)

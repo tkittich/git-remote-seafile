@@ -239,5 +239,50 @@ class TheUndoAnswer(_Cli):
         self.assertIn("another delete may still hide it", err + out)
 
 
+class TheGetNamesTheWriter(_Cli):
+    def test_a_get_that_leaves_a_different_file_alone_says_who_wrote_the_stored_one(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"stored")
+        self.ok("put", "a.txt")
+        self.write("a.txt", b"my own different bytes")
+        real = self.store._listing
+
+        def with_modifier(path, **k):
+            listing = real(path, **k)
+            if listing is not None and "/layers/" in path:
+                for e in listing.entries:
+                    e["modifier_email"], e["modifier_name"] = "alice-id@auth.local", "Alice"
+            return listing
+
+        self.store._listing = with_modifier                                            # type: ignore[method-assign]
+        try:
+            code, out, err = self.sf("get", "a.txt")
+        finally:
+            self.store._listing = real                                                 # type: ignore[method-assign]
+        self.assertEqual(code, 4)
+        self.assertIn("the stored version was written by Alice", out + err)
+
+
+class TheMarkerStaysHome(_Cli):
+    def test_a_roots_marker_is_never_stored(self):
+        self.ok("init", ADDRESS)
+        self.write("proj/a.txt", b"x")
+        self.ok("root", "work", str(self.home / "proj"))
+        self.ok("put", str(self.home / "proj"))
+        self.assertEqual(sorted(self.writer.read_store().view_entries()), ["+work/a.txt"])
+
+    def test_get_into_a_root_whose_folder_moved_does_not_recreate_the_old_path(self):
+        import shutil
+        self.ok("init", ADDRESS)
+        self.write("proj/a.txt", b"x")
+        self.ok("root", "work", str(self.home / "proj"))
+        self.ok("put", str(self.home / "proj"))
+        shutil.rmtree(self.home / "proj")
+        code, _o, err = self.sf("get", "+work/a.txt")
+        self.assertEqual(code, 1)
+        self.assertIn("is not there", err)
+        self.assertFalse((self.home / "proj").exists())
+
+
 if __name__ == "__main__":
     unittest.main()

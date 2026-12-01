@@ -201,6 +201,15 @@ def _modifier_of(store: Store, layer: Any) -> "tuple[str, str, int] | None":
     return None
 
 
+def _who_wrote(store: Store, st: Any, path: str, h: str) -> "tuple[str, str, int] | None":
+    """Who the server says wrote the newest stored version of *path* (the layer whose entry has hash *h*): ``get`` says it when it leaves a different local file alone (round 25)."""
+    for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
+        ent = ov.entries_of(layer).get(path)
+        if ent is not None and ent[0] == h:
+            return _modifier_of(store, layer)
+    return None
+
+
 def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str | None", limit: int = 5) -> "list[str]":
     """Warnings for the paths this put replaces whose newest stored version another account wrote (a shared library is one namespace: told, not blocked; history keeps both).
     Round 25: the layer that gave each path its current version is found in **one pass** over the layers, and the server is asked once per such layer, never once per path."""
@@ -539,6 +548,8 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                 for f in sorted(filenames):
                     full = os.path.join(dirpath, f)
                     sub = f"{here}/{f}" if here else f
+                    if f == names.MARKER:
+                        continue                                        # a root's marker belongs to this machine's folder: restoring it elsewhere would make that folder a root (round 25)
                     if _excluded(patterns, f, sub):
                         plan.excluded.append(sub)
                         continue
@@ -824,6 +835,9 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 own = names.own_base(tgt.name, flavor=flavor, home=home, roots=m.roots.load())
             except NamesError as exc:
                 raise Refusal("name", str(exc), exc.hint) from None
+            if own is not None and tgt.name.startswith("+") and not os.path.isdir(own[0]):
+                first = tgt.name.split("/")[0]                          # a root whose registered folder is gone (moved or renamed): never recreate the old path (round 25)
+                raise Refusal("root-moved", f"the folder this machine registered for {first} is not there ({own[0]})", f"sfblob root {first[1:]} NEWFOLDER   or   sfblob get {tgt.typed} -o DIR")
             if own is None:
                 first = tgt.name.split("/")[0]
                 if first.startswith("+") and first != "+abs":
@@ -857,7 +871,9 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     results.append({"path": stored, "to": str(tpath), "status": "already there"})
                     continue
                 if not args.overwrite:
-                    problems.append(f"{tpath}: skipped, differs (--overwrite replaces it, -o DIR puts the copy elsewhere)")
+                    who = _who_wrote(store, st, stored, h)
+                    by = f"; the stored version was written by {who[1]} ({overlay_ops.iso(who[2])})" if who is not None else ""
+                    problems.append(f"{tpath}: skipped, differs{by} (--overwrite replaces it, -o DIR puts the copy elsewhere)")
                     failed += 1
                     results.append({"path": stored, "to": str(tpath), "status": "skipped, differs"})
                     continue

@@ -223,7 +223,7 @@ def _under(path: PurePath, base: PurePath, flavor: Flavor) -> "list[str] | None"
 def strip_extended(path: str, flavor: Flavor) -> str:
     """``\\\\?\\C:\\x`` is ``C:\\x`` and ``\\\\?\\UNC\\host\\share\\x`` is ``\\\\host\\share\\x``: the extended-length spelling is one more way to write the same path."""
     if flavor == "windows":
-        if path.startswith("\\\\?\\UNC\\"):
+        if path[:8].upper() == "\\\\?\\UNC\\":
             return "\\\\" + path[8:]
         if path.startswith("\\\\?\\") or path.startswith("\\\\.\\"):
             return path[4:]
@@ -264,6 +264,10 @@ def _abs_parts(p: PurePath, flavor: Flavor, wsl_mounts: "Mapping[str, str] | Non
             return [drive[0].lower(), *w.parts[1:]]
         raise NamesError(f"{p} has no drive: give the full path", "use a path that starts with a drive letter")
     parts = list(p.parts[1:])
+    on_a_mount = bool(wsl_mounts) and any(m != "/" and (str(p) == m or str(p).startswith(m + "/")) for m in (wsl_mounts or {}))
+    if len(parts) > 1 and not on_a_mount and ((len(parts[0]) == 1 and parts[0].isalpha()) or parts[0].lower() == "unc"):
+        raise NamesError(f"{p}: a top-level folder called {parts[0]!r} would share its stored name with a Windows {'drive' if len(parts[0]) == 1 else 'network path'}",
+                         "put it from a root instead: sfblob root NAME FOLDER")
     if wsl_mounts:
         best = max((m for m in wsl_mounts if m != "/" and (str(p) == m or str(p).startswith(m + "/"))), key=len, default=None)
         if best is not None:
@@ -304,7 +308,9 @@ def anchor_length(parts: "list[str]") -> int:
     if not parts or not parts[0].startswith("+"):
         return 0
     if parts[0] == "+abs":
-        return 4 if len(parts) > 1 and parts[1] == "unc" else min(2, len(parts))
+        if len(parts) > 1 and parts[1] == "unc":
+            return 4 if len(parts) > 4 else len(parts) - 1
+        return min(2, max(1, len(parts) - 1))                          # ``+abs/foo.txt`` (a file at the top of a POSIX root) keeps its leaf
     return 1
 
 
