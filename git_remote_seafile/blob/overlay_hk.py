@@ -82,26 +82,46 @@ class Report:
 REVERT_PREFIX = "Reverted library to status at"          # the description Seafile gives the commit of a library restore (measured on CE and Pro 13.0.29, tools/probe_reuse2.py)
 
 
-def last_revert(client: Any, repo_id: str) -> "int | None":
-    """The time of the newest **library restore** in the library's own commit history (a restore is a new commit named "Reverted library to status at ..."), or ``None``.  The server keeps this, so
-    it is known on a new machine and with no cache (round 24, reuse: it replaces what ``layers_seen`` could only tell a machine that had seen the layers)."""
+class HistoryUnanswered(Exception):
+    """The library's commit history gave no answer: that is not "no restore" (round 25, Opus): nothing is freed until it does."""
+
+
+def _commit_time(c: "dict[str, Any]") -> "int | None":
+    t = c.get("time")
+    if isinstance(t, str):
+        try:
+            from datetime import datetime
+            return int(datetime.fromisoformat(t).timestamp())
+        except ValueError:
+            return None
+    return t if isinstance(t, int) and not isinstance(t, bool) else None
+
+
+def last_revert(client: Any, repo_id: str, since: "int | None" = None) -> "int | None":
+    """The time of the newest **library restore** in the library's own commit history (a restore is a new commit named "Reverted library to status at ..."), or ``None`` when the history
+    answered and holds none.  The server keeps this, so it is known on a new machine and with no cache (round 24, reuse).  Round 25: the history is read **page by page** until a commit older
+    than *since* is met (one big put makes more than 100 commits), and a page that does not answer raises ``HistoryUnanswered`` instead of reading as "no restore"."""
     ask = getattr(client, "_json_or_none", None)
-    data = ask(f"/api/v2.1/repos/{repo_id}/history/?page=1&per_page=100") if ask is not None else None
-    commits = data.get("data") if isinstance(data, dict) else None
+    if ask is None:
+        raise HistoryUnanswered("the client cannot read the library's history")
     best: "int | None" = None
-    for c in commits if isinstance(commits, list) else []:
-        if not (isinstance(c, dict) and str(c.get("description", "")).startswith(REVERT_PREFIX)):
-            continue
-        t = c.get("time")
-        if isinstance(t, str):
-            try:
-                from datetime import datetime
-                t = int(datetime.fromisoformat(t).timestamp())
-            except ValueError:
+    for page in range(1, 41):
+        data = ask(f"/api/v2.1/repos/{repo_id}/history/?page={page}&per_page=100")
+        commits = data.get("data") if isinstance(data, dict) else None
+        if not isinstance(commits, list):
+            raise HistoryUnanswered(f"the library's history gave no answer (page {page})")
+        oldest: "int | None" = None
+        for c in commits:
+            if not isinstance(c, dict):
                 continue
-        if isinstance(t, int) and not isinstance(t, bool):
-            best = t if best is None else max(best, t)
-    return best
+            t = _commit_time(c)
+            if t is not None:
+                oldest = t if oldest is None else min(oldest, t)
+            if t is not None and str(c.get("description", "")).startswith(REVERT_PREFIX):
+                best = t if best is None else max(best, t)
+        if not data.get("more") or (since is not None and oldest is not None and oldest < since):
+            return best
+    raise HistoryUnanswered("the library's history is longer than 4,000 commits inside the grace: it cannot be read through")
 
 
 def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
@@ -152,8 +172,15 @@ class Housekeeper:
         report.blocked = not ok
         if not ok and why not in report.notes:
             report.notes.append(why)                                # a report-only run reports; the free path refuses *to free* and still writes its report
-        reverted = last_revert(self.client, self.repo)
         newest = max((x.mtime for x in (*st.layers, *st.pending, *st.deletes, *st.undos, *st.settings)), default=0)
+        try:
+            reverted = last_revert(self.client, self.repo, since=newest - GRACE)
+        except HistoryUnanswered as exc:
+            report.blocked = True                                   # fail closed: no answer is not "no restore"
+            note = f"{exc}: nothing is freed until it does"
+            if note not in report.notes:
+                report.notes.append(note)
+            return
         if reverted is not None and newest - reverted < GRACE:
             report.blocked = True                                   # a library restore is recent: records and objects may have gone back in time; nothing is freed until a grace has passed
             note = f"the library was restored to an older state on {reverted}: nothing is freed until a grace (7 days) has passed, so what changed can be seen"

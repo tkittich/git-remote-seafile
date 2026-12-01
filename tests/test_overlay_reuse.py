@@ -55,7 +55,24 @@ class TheRestoreRecord(_Auto):
         client._json_or_none = lambda path: {"data": [{"description": hk.REVERT_PREFIX + " x", "time": "2026-12-01T05:47:00+00:00"}, {"description": hk.REVERT_PREFIX, "time": "garbage"}]}
         self.assertEqual(hk.last_revert(client, "r"), 1796104020)
         client._json_or_none = lambda path: None
-        self.assertIsNone(hk.last_revert(client, "r"))
+        with self.assertRaises(hk.HistoryUnanswered):
+            hk.last_revert(client, "r")
+
+    def test_a_restore_behind_the_first_page_is_found(self):
+        client = mock.Mock()
+        pages = {1: {"data": [{"description": "x", "time": 5000}] * 100, "more": True}, 2: {"data": [{"description": hk.REVERT_PREFIX, "time": 4000}], "more": False}}
+        client._json_or_none = lambda path: pages[int(path.split("page=")[1].split("&")[0])]
+        self.assertEqual(hk.last_revert(client, "r"), 4000)
+
+    def test_a_history_that_does_not_answer_blocks_freeing_with_the_reason(self):
+        self.put_and_delete()
+        self.due_time()
+        real = self.store.client._json_or_none
+        self.store.client._json_or_none = lambda path: None if "/history/" in path else real(path)      # type: ignore[method-assign]
+        r = self.hk.report()
+        self.assertTrue(r.blocked)
+        self.assertTrue(any("gave no answer" in n for n in r.notes), r.notes)
+        self.assertEqual(r.deleted, [])
 
 
 class TheTrash(_Cli):

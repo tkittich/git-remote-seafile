@@ -1124,7 +1124,10 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
         quota = payload_guards._account_quota(store.client) if library_access(store).mine else None
     except Exception:  # noqa: BLE001 - informational
         quota = None
-    reverted = hk_mod.last_revert(store.client, store.repo_id)
+    try:
+        reverted = hk_mod.last_revert(store.client, store.repo_id, since=overlay_ops.server_floor(st) - settings_mod.GRACE)
+    except hk_mod.HistoryUnanswered:
+        reverted = None                                                 # status is information; the housekeeper's run is the one that fails closed
     if reverted is not None and reverted < overlay_ops.server_floor(st) - settings_mod.GRACE:
         reverted = None                                                 # old news: only a restore inside the grace is said
     return {"store": name, "address": entry["address"], "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
