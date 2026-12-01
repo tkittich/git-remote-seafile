@@ -80,7 +80,7 @@ sfblob config housekeeping auto      # free the bytes after the wait (see below)
 | `tombstone` | also renames the due objects to `<sha>.gc-<run>` and deletes nothing: a way to watch that nothing needs to be brought back |
 | `auto` | also deletes them |
 
-In `tombstone` and `auto`, a run happens by itself at the end of a `put` or `delete`, at most once a day, on any machine that can write. A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. `get` and `status --verify` look in the trash and restore an object that went missing, and check it against its hash first.
+In `tombstone` and `auto`, a run happens by itself at the end of a `put` or `delete`, and from a plain `status` or `ls`, at most once a day, on any machine that can write. So a delete you walk away from is freed the next time you look at the store. A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. `get` and `status --verify` look in the trash and restore an object that went missing, and check it against its hash first.
 
 For that net to exist, housekeeping frees nothing unless **all** of these hold, and says which does not:
 
