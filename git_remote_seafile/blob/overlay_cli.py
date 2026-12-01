@@ -499,11 +499,11 @@ def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] |
             return None
         runs = runs_mod.runs(store)
         last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
-        now_hint = overlay_ops.server_floor(st)                         # the newest record's listed time ...
-        client = store.client
-        if getattr(client, "server_time_measured", False):              # ... or, when the server has told it (its ``Date`` header), what time it is now: a store nobody writes to has no newer record
-            now_hint = max(now_hint, int(client.get_server_time()))     # (round 26: this only decides whether to *try*; the run's own decisions use its run file's listed time)
-        if last is not None and now_hint - last < hk_mod.DAY:
+        now_hint = overlay_ops.server_now(store, st, local_fallback=True)       # only decides whether to *try*; the run's own decisions use its run file's listed time
+        if last is not None and last > now_hint + hk_mod.DAY:
+            p.note("Note: the newest housekeeping run is listed in the future (the server's clock was ahead?): it is ignored")
+            last = None                                                 # round 27 (Opus 2c): a done file stamped ahead would shut the gate until then
+        if last is not None and now_hint - last < hk_mod.DAY - ov.DRIFT:        # a day less the drift: the done file is written seconds after the command started, so "the same time every day" is a day minus those seconds (Opus 2a)
             return None
         report = hk_mod.Housekeeper(store, m.label, local_now=m.now or time.time, writer=writer).report()
     except (StoreError, SeafileAPIError, SeafileConnectionError, StoreTransportError) as exc:
@@ -921,7 +921,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(f"deleted {what}; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
         out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after)})
     if mode_name == "auto":
-        p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT + hk_mod.DAY)} (housekeeping runs about once a day; the library's own history expiry decides when quota returns)")
+        p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT)} at the earliest (the bytes may go from then, at the first housekeeping run after it; the library's own history expiry decides when quota returns)")
     else:
         p.line(f"housekeeping is {mode_name}: nothing is freed until `sfblob config housekeeping auto`; the files are hidden and `undo` brings them back until the date above")
     hk_done = _housekeep_daily(m, p, sess)
@@ -965,7 +965,7 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     require_write(store)
     writer = sess.writer
     st = writer.read_store()
-    live = overlay_ops.restorable(st)
+    live = overlay_ops.restorable(st, overlay_ops.server_now(store, st))
     targets: "list[tuple[Any, Any]]" = []
     if args.at:
         hits: "list[tuple[Any, Any]]" = []
@@ -1115,8 +1115,8 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     for path, (_h, size, _m, _x) in view.items():
         top = path.split("/", 1)[0]
         by_top[top] = by_top.get(top, 0) + size
-    now = overlay_ops.server_floor(st)
-    live = overlay_ops.restorable(st)
+    now = overlay_ops.server_now(store, st)
+    live = overlay_ops.restorable(st, now)
     mode, _set = _setting_now(st, "housekeeping")
     wait = overlay_ops.store_wait(st)
     space = mode == "auto"
@@ -1248,7 +1248,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             continue
         p.line(f"store {name} ({doc['address']})")
         p.line(f"  {_n(doc['files'], 'file')}, {_size(doc['bytes'])} in {_n(doc['layers'], 'layer')}" + (f"; largest: {', '.join(f'{k} {_size(v)}' for k, v in doc['largest'])}" if doc["largest"] else ""))
-        now_ts = overlay_ops.server_floor(doc["_st"])
+        now_ts = overlay_ops.server_now(doc["_store"], doc["_st"])
         for r in doc["deleted"]:
             space = f"; quota back after {overlay_ops.iso(r['space_back'])} at the earliest" if r["space_back"] else ""
             if r["undo_until"] < now_ts:
@@ -1321,9 +1321,10 @@ def _cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     st = sess.writer.read_store()
     if args.deleted:
         rows = []
-        for d in overlay_ops.restorable(st):
+        now_ts = overlay_ops.server_now(store, st)
+        for d in overlay_ops.restorable(st, now_ts):
             until = d.mtime + d.obj["wait"] - ov.DRIFT
-            window = f"undo until {overlay_ops.iso(until)}" if until >= overlay_ops.server_floor(st) else f"undo window ended {overlay_ops.iso(until)}"
+            window = f"undo until {overlay_ops.iso(until)}" if until >= now_ts else f"undo window ended {overlay_ops.iso(until)}"
             p.line(f"{d.id[:12]}  {_what(d)}  deleted {overlay_ops.iso(d.mtime)}  {window}")
             rows.append({"id": d.id, "target": _what(d), "deleted": d.mtime, "undo_until": until})
         if not rows:

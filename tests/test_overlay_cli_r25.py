@@ -266,6 +266,39 @@ class TheDailyHousekeeping(_Cli):
         self.assertEqual(code, 0)
         self.assertEqual(len(self.blob_objects()), 1, "an account that cannot write frees nothing")
 
+    def test_a_status_at_the_same_time_every_day_runs_every_day(self):
+        """Round 27 (Opus 2a): the done file is written seconds after a command starts, so "a day since the last run" is a day minus those seconds for a person who looks at the same hour."""
+        self.delete_and_walk_away()
+        self.ok("status")
+        before = self.runs()
+        self.stub.clock += 86400 - 60
+        self.ok("status")
+        self.assertGreater(self.runs(), before, "a day less a minute is a day for the gate")
+
+    def test_without_a_date_header_the_local_clock_is_a_hint_to_try(self):
+        """Round 27 (Opus 2b): a server or a proxy that sends no ``Date`` header: the newest record is all the gate has, and the object stayed for 30 days."""
+        from git_remote_seafile import client as client_mod
+        real = client_mod.SeafileClient.server_time_measured
+        client_mod.SeafileClient.server_time_measured = property(lambda self: False)          # type: ignore[assignment,misc]
+        self.addCleanup(setattr, client_mod.SeafileClient, "server_time_measured", real)
+        self.delete_and_walk_away()
+        self.ok("status")
+        self.assertEqual(self.blob_objects(), [])
+
+    def test_a_run_listed_in_the_future_does_not_shut_the_gate(self):
+        """Round 27 (Opus 2c): a done file stamped ahead (the server's clock was ahead for a while) silenced the gate until that date."""
+        self.delete_and_walk_away()
+        self.stub.clock += 20 * 86400
+        self.ok("status")                                                           # a run listed 20 days ahead
+        self.stub.clock -= 19 * 86400                                               # the server's clock is right again
+        self.write("b.txt")
+        self.ok("put", "b.txt")
+        before = self.runs()
+        code, _o, err = self.sf("status")
+        self.assertEqual(code, 0, err)
+        self.assertIn("listed in the future", err)
+        self.assertGreater(self.runs(), before)
+
     def test_a_failed_run_is_a_note_and_the_put_still_succeeds(self):
         self.ok("config", "housekeeping", "auto")
         self.write("a.txt")

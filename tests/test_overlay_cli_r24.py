@@ -273,14 +273,14 @@ class TheSettingsAndTheContract(_R24):
         out = self.ok("delete", "--at", newest[:12], "--yes")
         self.assertIn("1 file; the bytes only they hold (6 bytes)", out)       # --yes: the plan is printed, nothing is asked
 
-    def test_delete_in_auto_prints_the_quota_date_a_housekeeping_day_after(self):                                      # A7, D92
+    def test_delete_in_auto_prints_the_quota_date_as_a_lower_bound(self):                                      # A7, D92
         self.stub.clock += 2
         self.ok("config", "housekeeping", "auto")
         self.write("a.txt")
         self.ok("put", "a.txt")
         out = self.ok("delete", "a.txt", "--yes")
         free_after = self.writer.read_store().deletes[0].mtime + 7 * 86400
-        self.assertIn(overlay_ops.iso(free_after + 3600 + 86400), out)                 # round 26: an auto run deletes at once; housekeeping runs about once a day
+        self.assertIn(overlay_ops.iso(free_after + 3600), out)                          # round 27 (Opus): the date is a lower bound: the bytes may go from the record's free-after plus the drift
 
     def test_a_wait_under_a_day_is_not_shown_as_zero_days(self):                                           # A7
         self.stub.clock += 2

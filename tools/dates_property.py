@@ -171,7 +171,7 @@ def naive(st, now):
         undo_until = min(r["records"].values())
         out.append({"record": min(r["records"], key=lambda i: (r["records"][i], i)), "path": r["path"], "layer": r["layer"], "undo_until": undo_until,
                     "bytes_may_go": min(dates, default=undo_until + D), "last_bytes_may_go": max(dates, default=undo_until + D),
-                    "space_back": min(dates, default=undo_until + D) + hk.DAY, "last_space_back": max(dates, default=undo_until + D) + hk.DAY,
+                    "space_back": min(dates, default=undo_until + D), "last_space_back": max(dates, default=undo_until + D),
                     "objects": len(freed), "bytes": sum(BIT[h] for h in freed), "_freed": freed, "_all": sorted({h for _, h in r["hidden"]})})
     return keep, cand - keep, out, visible
 
@@ -224,7 +224,7 @@ def main(n_stores: int) -> "Counter[str]":
                 before = st.keep_set(r["bytes_may_go"] - 1)[1]
                 if {h for h in objs if h in before} - late - expired_now:
                     tags.append("ROW2: an object a row counts is already a candidate before the row's first date")
-                if r["bytes_may_go"] > r["last_bytes_may_go"] or r["space_back"] != r["bytes_may_go"] + hk.DAY:
+                if r["bytes_may_go"] > r["last_bytes_may_go"] or r["space_back"] != r["bytes_may_go"]:
                     tags.append("ROW3: the row's dates disagree with one another")
             if any(v > 1 for v in counted.values()):
                 tags.append("ROW4: an object is counted by two rows")
@@ -268,8 +268,8 @@ def controls(n_stores: int) -> None:
     """Red controls: the same run with one shipped rule undone in memory must print RED (a check that cannot fail proves nothing)."""
     real_dates, real_keep, real_hiding = hk.Housekeeper._dates, ov.Store.keep_set, ov.Store.hiding
 
-    def dates_without_grace(st, sizes_of, now=0, **kw):                 # the round 20 bug: the space date a grace too early
-        return [{**r, "space_back": r["bytes_may_go"]} for r in real_dates(st, sizes_of, now, **kw)]
+    def dates_without_grace(st, sizes_of, now=0, **kw):                 # round 27 (Opus): the space date a day later than the bytes may go is no lower bound (they went an hour before it)
+        return [{**r, "space_back": (r["bytes_may_go"] + 86400) if r["bytes_may_go"] is not None else None} for r in real_dates(st, sizes_of, now, **kw)]
 
     def keep_without_drift(self, now, *, drift=D):                # the drift allowance deleted
         return real_keep(self, now, drift=0)
@@ -278,7 +278,7 @@ def controls(n_stores: int) -> None:
         undos, index = {}, self._path_deletes()
         return real_hiding(self, layer, path, _undos=undos, _index=index)
 
-    for label, patch in (("space_back without the grace (D92 undone)", lambda: setattr(hk.Housekeeper, "_dates", staticmethod(dates_without_grace))),
+    for label, patch in (("space_back later than the bytes may go (not a lower bound)", lambda: setattr(hk.Housekeeper, "_dates", staticmethod(dates_without_grace))),
                          ("keep_set without the drift", lambda: setattr(ov.Store, "keep_set", keep_without_drift)),
                          ("hiding that ignores undo records", lambda: setattr(ov.Store, "hiding", hiding_without_undos))):
         hk.Housekeeper._dates = real_dates  # type: ignore[method-assign]

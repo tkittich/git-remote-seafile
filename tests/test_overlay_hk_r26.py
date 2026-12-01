@@ -134,3 +134,19 @@ class TwoTombstonesOfOneObjectAreBothDeleted(_Auto):
         report = self.hk.report()
         self.assertEqual(len(report.deleted), 2, (report.deleted, report.notes))
         self.assertEqual(self.names_in(h), [], "no tombstone of the object is left, listed or not")
+
+
+class AFinishedRunWhoseBodyCannotBeReadIsAdopted(_Auto):
+    def test_its_tombstones_are_adopted_deleted_and_its_files_removed(self):
+        """Round 27 (Opus, finding 1.2): the done body is unreadable (a cut upload, a format this version does not read): the run's tombstones were never adopted, never deleted, and every
+        later run listed all 256 folders for ever."""
+        h, first = self.first_run()
+        self.stub.files[self.rid][f"{self.store.root}/gc/runs/{first.run}.done"] = b"\x00junk"
+        if self.hk.writer.cache is not None:
+            self.hk.writer.cache = None
+        second = self.hk.report()
+        self.assertEqual(second.adopted, [h], (second.notes, second.refused))
+        self.assertEqual(self.tombstones_of(h), [])
+        self.assertEqual(second.removed_runs, [first.run])
+        third = self.hk.report()
+        self.assertEqual((third.adopted, third.deleted), ([], []))

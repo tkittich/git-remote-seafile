@@ -504,6 +504,7 @@ def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str
             continue
         if info is None:
             folders = None
+            leftovers.add(name)                                         # round 27 (Opus 1.2): a finished run whose body cannot be read may hold tombstones anywhere: the ``auto`` run lists every folder and adopts its names
         elif folders is not None:
             folders |= set(info["tombstones"])
         if info is not None:

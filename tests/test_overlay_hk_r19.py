@@ -21,15 +21,15 @@ class TheDates(_WithAStore):
         p.write_bytes(data)
         return op.FileSpec(f"docs/{name}", p, 1)
 
-    def test_the_space_comes_back_a_housekeeping_day_after_the_bytes_may_go(self):
+    def test_the_space_comes_back_not_before_the_bytes_may_go(self):
         """Round 20 (Gemini, GLM): ``bytes_may_go`` is when the object may be *tombstoned*; a rename frees no quota (F10), the delete comes a grace later."""
         from git_remote_seafile.blob import overlay_hk as hk
         self.writer.put([self.spec])
         self.delete("docs/a.txt")
         st = self.writer.read_store()
         row = hk.Housekeeper._dates(st, lambda hashes: {}, 0)[0]
-        self.assertEqual(row["space_back"], row["bytes_may_go"] + hk.DAY)
-        self.assertGreaterEqual(row["space_back"], row["undo_until"] + 2 * ov.DRIFT + hk.DAY)
+        self.assertEqual(row["space_back"], row["bytes_may_go"])
+        self.assertGreaterEqual(row["space_back"], row["undo_until"] + 2 * ov.DRIFT)
 
     def test_a_run_that_frees_nothing_prints_no_date_for_space_coming_back(self):
         """Round 21 (GLM F4, D85): a report-only run does not free, so it does not promise when space comes back; the undo date and the date the bytes may go are still true."""

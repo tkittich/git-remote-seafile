@@ -434,8 +434,8 @@ class Housekeeper:
             listed = [h for h in mine[key] if h in sizes]
             out.append({"record": min(r["records"], key=lambda i: (r["records"][i], i)), "path": r["path"], "layer": r["layer"], "undo_until": undo_until,
                         "bytes_may_go": first, "last_bytes_may_go": last,
-                        "space_back": first + DAY if space and first is not None else None,           # a rename frees no quota (F10): since round 25 (B1) an auto run deletes at once, and housekeeping runs about once a day, so the bytes go at the first daily run after the date (round 26)
-                        "last_space_back": last + DAY if space and last is not None else None,
+                        "space_back": first if space and first is not None else None,           # a rename frees no quota (F10): since round 25 (B1) an auto run deletes at once, and housekeeping runs about once a day, so the bytes go at the first daily run after the date (round 26)
+                        "last_space_back": last if space and last is not None else None,
                         "objects": len(listed), "bytes": sum(sizes[h] for h in listed)})
         return out
 

@@ -28,10 +28,10 @@ class TheRowsAreHonest(unittest.TestCase):
     def test_the_check_can_fail(self):
         real = dp.hk.Housekeeper._dates
 
-        def no_grace(st, sizes_of, now=0, **kw):
-            return [{**r, "space_back": r["bytes_may_go"]} for r in real(st, sizes_of, now, **kw)]
+        def a_day_late(st, sizes_of, now=0, **kw):
+            return [{**r, "space_back": (r["bytes_may_go"] + 86400) if r["bytes_may_go"] is not None else None} for r in real(st, sizes_of, now, **kw)]
 
-        dp.hk.Housekeeper._dates = staticmethod(no_grace)
+        dp.hk.Housekeeper._dates = staticmethod(a_day_late)
         try:
             self.assertIn("ROW3: the row's dates disagree with one another", run(60))
         finally:

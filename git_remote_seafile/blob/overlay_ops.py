@@ -10,7 +10,9 @@ this module writes the records and says what happened, so the rules are tested w
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, field
+from typing import Any
 
 from . import overlay as ov
 from .overlay import Rec
@@ -93,9 +95,20 @@ def server_floor(st: ov.Store) -> int:
     return max((x.mtime for x in (*st.layers, *st.pending, *st.deletes, *st.undos, *st.settings)), default=0)
 
 
-def restorable(st: ov.Store) -> "list[Rec]":
-    """The live delete records whose undo window is not over (by the server's own listed times): what ``ls --deleted`` and a bare ``undo`` show."""
+def server_now(store: Any, st: ov.Store, *, local_fallback: bool = False) -> int:
+    """What time the server says it is, as well as it is known **without writing**: the newest record's listed time, or the server's own ``Date`` header (a store nobody writes to has no newer
+    record: round 27, Opus 2a/b: a delete you walk away from looked "inside its window" for ever).  With no ``Date`` header the local clock is used only when asked (``local_fallback``): as a
+    hint to *try* a housekeeping run, never to decide one (a run decides from the listed time of its own run file)."""
     floor = server_floor(st)
+    client = getattr(store, "client", None)
+    if client is not None and getattr(client, "server_time_measured", False):
+        return max(floor, int(client.get_server_time()))
+    return max(floor, int(time.time())) if local_fallback else floor
+
+
+def restorable(st: ov.Store, now: "int | None" = None) -> "list[Rec]":
+    """The live delete records whose undo window is not over (by the server's own listed times, or *now* when the caller knows the server's time): what ``ls --deleted`` and a bare ``undo`` show."""
+    floor = server_floor(st) if now is None else now
     return [d for d in live_records(st) if d.mtime + d.obj["wait"] - ov.DRIFT >= floor]
 
 
