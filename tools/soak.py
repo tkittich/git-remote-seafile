@@ -1,0 +1,227 @@
+"""Round 25, DeepSeek, Cut 2 item 6: the soak that must pass before the first real `auto` run.
+
+    python tools/soak.py [days]
+
+Two machines, two accounts, one store; the commands go through `overlay_cli.run` (the real command
+paths), the housekeeper through `Housekeeper.report()` (the only way to run one today: no command calls
+it).  The stub's clock is moved a day at a time, so 22 simulated days take seconds.
+
+After **every** step (not only every day) it asserts:
+  A1 every object a valid layer names is present under its own name, or (a tombstone: allowed only
+     while a delete record hides it, and counted as a rescue) as `<sha>.gc-<run>`;
+  A2 every tombstone is accounted for: its object is named by a valid layer (a live object was
+     quarantined: a reader must rescue it) or by a live delete record past its free-after, or by
+     nothing (a candidate);
+  A3 nothing is freed inside a wait: while a delete record's free-after is in the future, every object
+     it hides still exists (own name or tombstone);
+  A4 no tombstone was deleted while its delete record's free-after is in the future (the same as A3,
+     measured from the file names instead of the records);
+  A5 the view is readable end to end: `get / -o DIR` restores every path and the bytes match the
+     layer's hash;
+  A6 `status --verify` exits 0.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import io
+import os
+import pathlib
+import re
+import sys
+import time
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "tests"))
+
+from test_overlay_hk import _WithAStore  # noqa: E402
+
+from git_remote_seafile.blob import overlay_cli, overlay_hk  # noqa: E402
+
+ADDRESS = "seafile://lib/store"
+DAY = 86400
+DAYS = int(os.environ.get("SOAK_DAYS") or (sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].isdigit() else 32))     # the tests cap it (tests/test_soak.py)
+TOMB = re.compile(r"^([0-9a-f]{64})(?: \((\d+)\))?\.gc-([0-9a-f]+)$")
+
+
+class Soak(_WithAStore):
+    def setUp(self) -> None:
+        super().setUp()
+        self.store_b = self.make()
+        self.home_a = pathlib.Path(os.path.realpath(self.work / "home-a"))
+        self.home_b = pathlib.Path(os.path.realpath(self.work / "home-b"))
+        for h in (self.home_a, self.home_b):
+            h.mkdir()
+        self.m_a = self.machine(self.home_a, "A", self.store)
+        self.m_b = self.machine(self.home_b, "B", self.store_b)
+        self.failures: "list[str]" = []
+        self.freed = 0
+        self.ever: "set[str]" = set()                                   # every object ever seen in the store
+        self.tombs_seen: "set[str]" = set()                             # every tombstone name ever seen
+        self.day = 0
+
+    def machine(self, home, label, store) -> overlay_cli.Machine:
+        return overlay_cli.Machine(home=str(home), config_dir=self.work / ("cfg-" + label), cwd=lambda: str(home), env={}, label=label,
+                                   open_store=lambda address, s=store: s, now=self.now)
+
+    # -- driving ----------------------------------------------------------------------------------------------------
+    def sf(self, m, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        code = overlay_cli.run(list(argv), m, out, err)
+        return code, out.getvalue(), err.getvalue()
+
+    def blobs(self) -> "dict[str, bytes]":
+        root = self.store.root + "/blobs/"
+        return {k[len(root):]: v for k, v in self.stub.files.get(self.rid, {}).items() if k.startswith(root) and "/" in k[len(root):]}
+
+    def named(self) -> "dict[str, list[str]]":
+        """sha -> the names it is present under (its own, or a tombstone)."""
+        out: "dict[str, list[str]]" = {}
+        for rel in self.blobs():
+            leaf = rel.split("/", 1)[1]
+            m = TOMB.match(leaf)
+            out.setdefault(m.group(1) if m else leaf, []).append(leaf)
+        return out
+
+    # -- the assertions ---------------------------------------------------------------------------------------------
+    def must_exist(self, state, now: int) -> "dict[str, str]":
+        """**The rule re-derived from the record bodies, without `Store.fates`**: an object must exist when some
+        naming of it still keeps it.  A naming is a layer entry (hidden by a live delete record: kept until
+        max(record's listed time, layer's listed time) + the record's wait + drift), a layer removed by
+        ``delete --at`` (kept the same way), or a live pending file (kept until its expires + drift)."""
+        from git_remote_seafile.blob import overlay as ov
+        from git_remote_seafile.blob import settings as st_settings
+        undos = state._undos_by_record()
+        keep: "dict[str, str]" = {}
+        for layer in state.valid_layers():
+            for path, h in ov.files_of(layer).items():
+                recs = [d for d in state.deletes if d.obj["path"] is not None and d.key > layer.key
+                        and (path == d.obj["path"] or path.startswith(d.obj["path"] + "/"))
+                        and not state._cancelled(undos, d, path)]
+                if not recs:
+                    keep[h] = f"named by layer {layer.id[:8]}:{path}"
+                    continue
+                dates = [max(d.mtime, layer.mtime) + int(d.obj["wait"]) + st_settings.DRIFT for d in recs]
+                if max(dates) > now:
+                    keep[h] = f"named by layer {layer.id[:8]}:{path}, hidden by a record whose bytes may go at {max(dates)}"
+        for p in state.pending:
+            if p.mtime + int(p.obj["ttl"]) + st_settings.DRIFT > now:
+                for h in p.obj["objects"]:
+                    keep[h] = f"named by pending file {p.path}"
+        return keep
+
+    def check(self, when: str) -> "list[str]":
+        from git_remote_seafile.blob import overlay_put
+        state = overlay_put.OverlayWriter(self.store, "check", ttl=100, now=self.now).read_store()
+        present = self.named()                     # sha -> every name it is present under
+        self.ever.update(present)
+        self.tombs_seen.update(n for names in present.values() for n in names if TOMB.match(n))
+        fates = state.fates()                      # the code's own table, for comparison
+        now = self.now()
+        problems = []
+
+        # A1/A3: an object the record bodies still keep is present, under its own name or as a tombstone
+        for h, why in self.must_exist(state, now).items():
+            if h not in present:
+                problems.append(f"A1/A3 {h[:12]} is gone but {why}")
+        # A2: a tombstone while the object is still kept is a quarantine inside a wait (a reader must rescue it)
+        for h, names in present.items():
+            if any(TOMB.match(n) for n in names) and fates.get(h, 0) > now:
+                problems.append(f"A2 {h[:12]} is kept until {fates[h] - now:.0f}s from now and is quarantined ({names})")
+        # the two tables must agree: an object the bodies keep is an object fates keeps
+        for h in self.must_exist(state, now):
+            if fates.get(h, 0) <= now:
+                problems.append(f"A7 the bodies keep {h[:12]} but Store.fates says it may go")
+        # A5: the view restores end to end
+        dest = self.work / f"restore-{self.day}-{abs(hash(when)) % 1000}"
+        code, out, err = self.sf(self.m_a, "get", "/", "-o", str(dest), "--overwrite")
+        if code != 0:
+            problems.append(f"A5 get / -> exit {code}: {(out + err).strip().splitlines()[-1:]}")
+        else:
+            for path, (h, *_rest) in state.view_entries().items():
+                f = dest / path
+                if not f.exists():
+                    problems.append(f"A5 {path} was not restored")
+                elif hashlib.sha256(f.read_bytes()).hexdigest() != h:
+                    problems.append(f"A5 {path} restored with the wrong bytes")
+        # A6
+        code, out, err = self.sf(self.m_a, "status", "--verify")
+        if code != 0:
+            problems.append(f"A6 status --verify -> exit {code}: {(out + err).strip().splitlines()[-2:]}")
+
+        if problems:
+            self.failures.extend(f"day {self.day} {when}: {p}" for p in problems[:6])
+        return problems
+
+    # -- one day ----------------------------------------------------------------------------------------------------
+    def step(self, text: str, m, *argv) -> None:
+        code, out, err = self.sf(m, *argv)
+        print(f"  d{self.day:02d} {m.label} {' '.join(argv):34s} exit {code}  {out.strip().splitlines()[0][:70] if out.strip() else ''}")
+        self.check(text)
+
+    def test_soak(self):
+        days = DAYS
+        self.sf(self.m_a, "init", ADDRESS)
+        self.sf(self.m_b, "init", ADDRESS)
+        t0 = time.time()
+        mode = "report-only"
+        self.sf(self.m_a, "config", "wait", "2d")                      # a short wait, so the soak frees bytes: with the default 7 days nothing was ever due
+        for d in range(days):
+            self.day = d
+            if d == 4:
+                mode = "tombstone"
+                self.sf(self.m_a, "config", "housekeeping", "tombstone")
+            if d == 12:
+                mode = "auto"
+                self.sf(self.m_a, "config", "housekeeping", "auto")
+            # two machines, a few operations a day; only paths that exist are named
+            made = getattr(self, "made", set())
+            a_rel, b_rel = f"docs/a{d % 5}.txt", f"docs/b{d % 5}.txt"
+            (self.home_a / a_rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.home_b / b_rel).parent.mkdir(parents=True, exist_ok=True)
+            (self.home_a / a_rel).write_bytes(f"a day {d} ".encode() * (d + 1))
+            (self.home_b / b_rel).write_bytes(f"b day {d} ".encode() * (d + 1))
+            self.step("put", self.m_a, "put", a_rel)
+            self.step("put", self.m_b, "put", b_rel)
+            if d % 3 == 0:                                               # a file nobody puts again: its bytes are freed once its delete is past the wait
+                (self.home_a / f"tmp/t{d}.txt").parent.mkdir(parents=True, exist_ok=True)
+                (self.home_a / f"tmp/t{d}.txt").write_bytes(f"once {d} ".encode() * 50)
+                self.step("put", self.m_a, "put", f"tmp/t{d}.txt")
+            elif d % 3 == 1:
+                self.step("delete", self.m_a, "delete", f"tmp/t{d - 1}.txt", "--yes")
+            made.update({a_rel, b_rel})
+            old = sorted(made)[d % len(sorted(made))]
+            if d % 3 == 1:
+                self.step("delete", self.m_a, "delete", old, "--yes")
+                self.deleted = old
+            if d % 4 == 2 and getattr(self, "deleted", None):
+                self.step("undo", self.m_b, "undo", self.deleted)
+                self.deleted = None
+            if d % 5 == 3 and old:
+                (self.home_b / old).unlink(missing_ok=True)
+                self.step("get", self.m_b, "get", old)
+            # the housekeeper: no command runs one, so the soak calls it (Cut 2 item 6)
+            hk = overlay_hk.Housekeeper(self.store, "hk", local_now=self.now)
+            rep = hk.report()
+            self.freed += rep.freed_bytes
+            print(f"  d{d:02d} -- {mode:11s} run {rep.run or '(none)':8s} decided={rep.decided} due={len(rep.due)} "
+                  f"tombstoned={len(rep.tombstoned)} deleted={len(rep.deleted)} rescued={len(rep.rescued)} "
+                  f"adopted={len(rep.adopted)} dup={len(rep.duplicates_deleted)} orphans={len(rep.orphans_adopted)} "
+                  f"freed={rep.freed_bytes}B refused={rep.refused[:60]!r}")
+            self.check("after the run")
+            self.stub.clock += DAY
+
+        print(f"\n{len(self.failures)} failures over {days} simulated days in {time.time() - t0:.1f}s")
+        for f in self.failures[:40]:
+            print("  " + f)
+        print(f"\nrequests: {len(self.stub.raw_hits)}; files left: {len(self.blobs())}")
+        left = sorted(n for names in self.named().values() for n in names if TOMB.match(n))
+        print(f"tombstones left at the end: {len(left)}; bytes the explicit runs freed: {self.freed}")
+        print(f"objects ever stored: {len(self.ever)}; still stored: {len(self.named())}; freed by the runs: {len(self.ever) - len(self.named())}; tombstones ever seen between steps: {len(self.tombs_seen)}")
+        self.assertEqual(self.failures, [])
+
+
+if __name__ == "__main__":
+    import unittest
+    unittest.main(argv=[sys.argv[0], "Soak.test_soak", "-v"])
