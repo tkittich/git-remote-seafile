@@ -346,6 +346,16 @@ class TheTrailCorpus(unittest.TestCase):
         corpus = {c["rule"]: c for c in json.loads(self.PATH.read_text(encoding="utf-8"))}
         self.assertEqual({k for k, c in corpus.items() if c["masked_by"]}, {"no_drift_allowance_against_a_clock_step", "the_put_keeps_the_latest_expires_it_wrote"})
 
+    def test_the_annotations_in_the_file_are_the_models_own(self):
+        """The cheap half of the deep test (round 25: the file had drifted from ``pm.MUTATIONS`` and ``pm.EDITS`` and nothing noticed, the deep test being skipped): the rule, the
+        predicate, the mutation text and the edits of every row are what the model says now; only the trail steps need the minutes-long search."""
+        import json
+        for c in json.loads(self.PATH.read_text(encoding="utf-8")):
+            with self.subTest(c["rule"]):
+                self.assertEqual(c["mutation"], pm.MUTATIONS[c["rule"]])
+                self.assertEqual(c.get("edits"), [list(e) for e in pm.EDITS[c["rule"]][0]] if c["rule"] in pm.EDITS else None)
+                self.assertEqual(c.get("red_in"), pm.EDITS[c["rule"]][1] if c["rule"] in pm.EDITS else None)
+
     @unittest.skipUnless(DEEP, "regenerating the corpus takes minutes: PENDING_MODEL_DEEP=1")
     def test_the_file_is_what_the_model_makes(self):
         import json

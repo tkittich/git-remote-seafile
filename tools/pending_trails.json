@@ -233,19 +233,9 @@
   ],
   "base": "F11A",
   "constants": {},
-  "edits": [
-   [
-    "git_remote_seafile/blob/overlay_put.py",
-    "lapsed = new.listed > expires",
-    "lapsed = False"
-   ]
-  ],
   "ends_in": "LOSS",
   "masked_by": [],
-  "mutation": "writer (replayed): ``_renew`` returns ``lapsed=False`` always (the renewal is trusted: no witness, no presence recheck)",
-  "red_in": [
-   "tests.test_overlay_replay.TheRenewalRow"
-  ],
+  "mutation": "retired in round 22 (the renewals were cut: a pending file's lease is fixed at 24 hours); kept as the record of a protocol the code no longer has",
   "remove": [],
   "rule": "renewal_trusted_after_the_old_expiry",
   "scenario": "old",
@@ -642,7 +632,7 @@
    [
     "git_remote_seafile/blob/runs.py",
     "run.finished is not None and me.started - run.finished >= grace_seconds",
-    "run.started is not None and me.started - run.started >= grace_seconds"
+    "run.finished is not None and me.started - run.started >= grace_seconds"
    ]
   ],
   "ends_in": "SHORTGRACE",
@@ -727,7 +717,7 @@
   "constants": {},
   "ends_in": "SHORTGRACE",
   "masked_by": [],
-  "mutation": "housekeeper (B4, not built): a tombstone whose run has no file in ``gc/runs`` is deleted at once by the run that finds it instead of being renamed to the run's own suffix, re-read and aged from its done file",
+  "mutation": "housekeeper (slice 3d, built round 23): a tombstone whose run has no file in ``gc/runs`` is deleted at once by the run that finds it instead of being renamed to the run's own suffix, re-read and aged from its done file",
   "remove": [],
   "rule": "an_orphan_tombstone_is_adopted_not_deleted",
   "scenario": "old",
