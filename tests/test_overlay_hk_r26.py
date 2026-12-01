@@ -115,3 +115,22 @@ class TheTrashIsTheSafetyNet(_Auto):
         self.stub.faults["trash"] = "unanswered"
         report = self.hk.report()
         self.assertFalse(report.blocked, report.notes)
+
+
+class TwoTombstonesOfOneObjectAreBothDeleted(_Auto):
+    def test_a_dead_runs_tombstone_and_a_reuploaded_object_leave_nothing_behind(self):
+        """Round 27 (Opus, finding 1.1): a run died after renaming h (``h.gc-DEAD``); a put then uploaded h again (a tombstone is not presence) and h is due again.  The next auto run adopts the
+        dead tombstone and renames h: the second lands as ``h (1).gc-RUN``.  The run used to delete the first name only, and the second was neither deleted nor in its done body."""
+        from git_remote_seafile.blob import overlay as ov
+        h = self.put_and_delete()
+        self.due_time()
+        dead = "d" * 16
+        root = self.store.root
+        self.stub.files[self.rid][f"{root}/gc/runs/{dead}.json"] = b'{"run":"dddddddddddddddd","due":[],"mode":"auto"}'
+        self.stub.files[self.rid][self.blob(h) + f".gc-{dead}"] = self.stub.files[self.rid][self.blob(h)]
+        self.stub.birth[(self.rid, f"{root}/gc/runs/{dead}.json")] = 1000
+        self.stub.birth[(self.rid, self.blob(h) + f".gc-{dead}")] = 1000
+        self.stub.clock += gc.BUDGET + ov.DRIFT + 10
+        report = self.hk.report()
+        self.assertEqual(len(report.deleted), 2, (report.deleted, report.notes))
+        self.assertEqual(self.names_in(h), [], "no tombstone of the object is left, listed or not")

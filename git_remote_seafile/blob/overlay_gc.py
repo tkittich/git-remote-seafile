@@ -260,9 +260,12 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     if out.unrescued or named_and_gone:
         out.notes.append(f"{len(set(out.unrescued)) + len(named_and_gone)} object(s) a reading names could not be brought back this run (the next run's inventory sees them; `get` and `verify` rescue meanwhile)")
     # the body of the done file: the tombstones this run leaves, **as the settle root listed them**, and every folder it worked in (a rename that lands late is then found next time)
-    left = [h for h in wanted_all if h not in set(out.rescued)]
+    rescued = set(out.rescued)
+    left = [h for h in wanted_all if h not in rescued]
+    extras = [h for h in wanted_all if h in rescued and len(state[h].tombs) > 1]       # round 27 (Opus): a numbered second tombstone of a rescued object is still there: the body must list it
     if report.mode == "auto" and still_auto and not report.blocked and not report.disagreement and not everything:
         left = _delete_own(hk, report, out, state, left, keep, over_budget)
+    left = left + extras
     out.left = _group(left)
     for h in batch:
         out.left.setdefault(h[:2], [])
@@ -280,31 +283,37 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
     mine = 0
     freed = 0
     for h in left:
-        tomb = state[h].tombs[0] if state[h].tombs else None
-        entry = state[h].entries.get(tomb) if tomb else None
-        if tomb is None or entry is None or entry.get("type") == "dir" or over_budget():
+        if not state[h].tombs or over_budget():
             kept.append(h)
             continue
         twin = state[h].own_entry
-        dup = bool(state[h].own and twin is not None and twin.get("type") != "dir" and entry.get("id") and twin.get("id") == entry.get("id"))
-        if not dup and (h in keep or state[h].own):
-            kept.append(h)                                              # a reading names it and only the tombstone holds it, or the object is listed beside it with another id
-            continue                                                    # (a duplicate, the same file id beside it in the proved settle listing, goes whatever the keep set says: round 26, ONE)
-        size = int(entry.get("size") or 0)
-        if mine >= BATCH_OBJECTS or (mine and freed + size > BATCH_BYTES):      # 20 objects and 20 MiB a run (round 26: adopted leftovers are sized by the settle listing; the first one always goes)
+        stays = False
+        for tomb in state[h].tombs:                                     # every tombstone of this object this run holds (a numbered second one too: round 27, Opus), each judged alone
+            entry = state[h].entries.get(tomb)
+            if entry is None or entry.get("type") == "dir":
+                stays = True
+                continue
+            dup = bool(state[h].own and twin is not None and twin.get("type") != "dir" and entry.get("id") and twin.get("id") == entry.get("id"))
+            if not dup and (h in keep or state[h].own):
+                stays = True                                            # a reading names it and only the tombstone holds it, or the object is listed beside it with another id
+                continue                                                # (a duplicate, the same file id beside it in the proved settle listing, goes whatever the keep set says: round 26, ONE)
+            size = int(entry.get("size") or 0)
+            if mine >= BATCH_OBJECTS or (mine and freed + size > BATCH_BYTES) or over_budget():      # 20 objects and 20 MiB a run (adopted leftovers are sized by the settle listing; the first one always goes)
+                stays = True
+                continue
+            try:
+                hk.client.delete_file_checked(hk.store.repo_id, f"{hk.store.root}/blobs/{h[:2]}/{tomb}")
+            except SeafileAPIError:
+                stays = True                                            # a 404 or a failed request: the tombstone is still where it was; the next run finds it
+                continue
+            mine += 1
+            freed += size
+            out.deleted.append(tomb)
+            if dup:
+                out.duplicates.append(tomb)
+            out.freed_bytes += size
+        if stays:
             kept.append(h)
-            continue
-        try:
-            hk.client.delete_file_checked(hk.store.repo_id, f"{hk.store.root}/blobs/{h[:2]}/{tomb}")
-        except SeafileAPIError:
-            kept.append(h)                                              # a 404 or a failed request: the tombstone is still where it was; the next run finds it
-            continue
-        mine += 1
-        freed += size
-        out.deleted.append(tomb)
-        if dup:
-            out.duplicates.append(tomb)
-        out.freed_bytes += size
     return kept
 
 
