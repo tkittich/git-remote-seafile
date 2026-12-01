@@ -570,6 +570,35 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
     return plan
 
 
+def _housekeep_daily(m: Machine, p: Printer, entry: "dict[str, Any]", store: Store) -> "dict[str, Any] | None":
+    """Round 25 (A8): the housekeeper runs by itself, **at most once a day, at the end of a put or a delete**, and only when the store's setting is ``tombstone`` or ``auto`` (the default,
+    ``report-only``, and ``off`` run nothing).  "A day" is by the store's own listed times (the newest finished run against the newest record), never this machine's clock.  A failure is a
+    note, never a failure of the command that was asked for."""
+    try:
+        writer = _writer(m, store, entry)
+        st = writer.read_store()
+        mode = _setting_now(st, "housekeeping")[0]
+        if mode not in ("tombstone", "auto"):
+            return None
+        runs = runs_mod.runs(store)
+        last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
+        if last is not None and overlay_ops.server_floor(st) - last < hk_mod.DAY:
+            return None
+        report = hk_mod.Housekeeper(store, m.label, local_now=m.now or time.time, writer=writer).report()
+    except (StoreError, SeafileAPIError, SeafileConnectionError, StoreTransportError) as exc:
+        p.note(f"Note: housekeeping did not run: {exc}")
+        return None
+    if report.refused:
+        p.note(f"Note: housekeeping did not run: {report.refused}")
+        return None
+    for n in report.notes:
+        p.note(f"Note: {n}")
+    done = {"tombstoned": len(report.tombstoned), "rescued": len(report.rescued), "deleted": len(report.deleted), "freed_bytes": report.freed_bytes, "mode": report.mode}
+    if report.tombstoned or report.deleted:
+        p.line(f"housekeeping ({report.mode}): set aside {_n(len(report.tombstoned), 'object')}, deleted {_n(len(report.deleted), 'quarantined object')}, {_size(report.freed_bytes)} freed")
+    return done
+
+
 def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = pick_store(m, args.store)
     plan = _plan_put(m, entry, args.paths, args.exclude)
@@ -634,7 +663,8 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.note(f"Warning: the layer is stored, but a delete made while this put ran hides {_n(len(result.hidden_by), 'record')} of it: sfblob undo brings it back")
     layer = result.layer.id if result.layer else ""
     p.line(f"layer {layer[:12]}   (the id of this put)")
-    p.result({"store": name, "files": len(plan.specs), "bytes": total, "layer": layer, "skipped": plan.skipped, "names": [s.path for s in plan.specs]})
+    hk_done = _housekeep_daily(m, p, entry, store)
+    p.result({"store": name, "files": len(plan.specs), "bytes": total, "layer": layer, "skipped": plan.skipped, "names": [s.path for s in plan.specs], **({"housekeeping": hk_done} if hk_done else {})})
     return 0
 
 
@@ -957,7 +987,8 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT + settings_mod.GRACE)} at the earliest (the library's own history expiry decides when quota returns)")
     else:
         p.line(f"housekeeping is {mode_name}: nothing is freed until `sfblob config housekeeping auto`; the files are hidden and `undo` brings them back until the date above")
-    p.result({"store": name, "deleted": out_docs, "housekeeping": mode_name})
+    hk_done = _housekeep_daily(m, p, entry, store)
+    p.result({"store": name, "deleted": out_docs, "housekeeping": mode_name, **({"ran": hk_done} if hk_done else {})})
     return 0
 
 

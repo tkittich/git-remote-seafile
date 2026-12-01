@@ -50,7 +50,7 @@ def _overlay_store_refusal(args: "list[str]") -> "str | None":
         return None
     if "layers" in names or "pending" in names:
         return ("this store is an overlay store: 0.11's gc would call every object a layer names unused. "
-                "nothing frees space yet in this release: a deleted file's bytes stay until a housekeeping run exists (`sfblob status` shows what is waiting)")
+                "space is freed by the store's own housekeeping, which runs by itself after a put or a delete once `sfblob config housekeeping auto` is set (`sfblob status` shows what is waiting)")
     return None
 
 

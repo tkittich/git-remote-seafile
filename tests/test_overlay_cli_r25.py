@@ -171,5 +171,45 @@ class TheOpener(_Cli):
         self.assertNotEqual(keys[0][3], "")
 
 
+class TheDailyHousekeeping(_Cli):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+
+    def runs(self) -> int:
+        from git_remote_seafile.blob import runs as runs_mod
+        return len(runs_mod.runs(self.store))
+
+    def test_report_only_runs_nothing(self):
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        self.assertEqual(self.runs(), 0)
+
+    def test_tombstone_mode_runs_once_after_a_put_and_not_again_inside_a_day(self):
+        self.ok("config", "housekeeping", "tombstone")
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        self.assertEqual(self.runs(), 1)
+        self.write("b.txt")
+        self.ok("put", "b.txt")
+        self.assertEqual(self.runs(), 1, "one run a day")
+
+    def test_a_failed_run_is_a_note_and_the_put_still_succeeds(self):
+        self.ok("config", "housekeeping", "auto")
+        self.write("a.txt")
+        real = overlay_cli.hk_mod.Housekeeper.report
+
+        def boom(self_):
+            raise overlay_cli.StoreError("the server went away")
+
+        overlay_cli.hk_mod.Housekeeper.report = boom                                # type: ignore[method-assign]
+        try:
+            code, _o, err = self.sf("put", "a.txt")
+        finally:
+            overlay_cli.hk_mod.Housekeeper.report = real                            # type: ignore[method-assign]
+        self.assertEqual(code, 0, err)
+        self.assertIn("housekeeping did not run: the server went away", err)
+
+
 if __name__ == "__main__":
     unittest.main()

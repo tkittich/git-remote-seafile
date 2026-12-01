@@ -67,7 +67,7 @@ class TheDispatcher(unittest.TestCase):
         with mock.patch.object(cli, "store_url", return_value="seafile://lib/s"), mock.patch.object(cli, "open_store", return_value=Base()),                 mock.patch.object(cli, "main", return_value=0) as old:
             code, _o, err = run("gc")
             self.assertEqual(code, 1)
-            self.assertIn("nothing frees space yet", err)
+            self.assertIn("space is freed by the store", err)
             old.assert_not_called()
             self.assertEqual(run("--version")[0], 0)
         old.assert_called_once_with(["--version"])
