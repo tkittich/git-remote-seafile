@@ -283,6 +283,61 @@ class TheBudget(_Auto):
                 break
         self.assertEqual(deleted, 12, "renames must start whatever the read before them cost")
 
+    def _many(self, n: int):
+        from git_remote_seafile.blob import overlay_put as op
+        real = gc.BUDGET
+        gc.BUDGET = 30
+        self.addCleanup(setattr, gc, "BUDGET", real)
+        specs = []
+        for i in range(n):
+            p = self.work / f"h{i}.bin"
+            p.write_bytes(f"object h{i}".encode())
+            specs.append(op.FileSpec(f"docs/h{i}.bin", p, 1))
+        self.assertTrue(self.writer.put(specs).stored)
+        self.delete("docs")
+        self.due_time()
+        extra = {"t": 0.0}
+        self.hk.local_now = lambda: float(self.stub.clock or 0) + extra["t"]
+        return extra
+
+    def test_a_run_whose_budget_is_spent_before_its_first_rename_says_so(self):
+        """Round 28 (DeepSeek R28-1, A28-2): it wrote a done file and printed nothing, and `status` went on saying `due to free now`."""
+        extra = self._many(8)
+        real_earlier = gc._earlier
+
+        def slow_earlier(*a, **k):
+            extra["t"] += 31.0                                          # the whole budget goes before the first rename
+            return real_earlier(*a, **k)
+        gc._earlier = slow_earlier
+        self.addCleanup(setattr, gc, "_earlier", real_earlier)
+        rep = self.hk.report()
+        self.assertEqual((rep.tombstoned, rep.deleted), ([], []))
+        self.assertTrue(any("nothing was freed: 8 object(s) are due" in n for n in rep.notes), rep.notes)
+
+    def test_a_run_that_spends_its_renames_share_settles_once_and_names_only_the_folders_it_renamed_in(self):
+        """Round 28 (Gemini 1.1): three settle passes over the whole batch, and a done body naming every folder of the batch."""
+        extra = self._many(40)
+        real_rename = self.hk.client.rename_entry_result
+
+        def slow(*a, **k):
+            extra["t"] += 1.0                                           # 10 renames fit in the share (30 s / 3)
+            return real_rename(*a, **k)
+        self.hk.client.rename_entry_result = slow
+        calls = {"n": 0}
+        real_settle = gc._settle
+
+        def counting(*a, **k):
+            calls["n"] += 1
+            return real_settle(*a, **k)
+        gc._settle = counting
+        self.addCleanup(setattr, gc, "_settle", real_settle)
+        rep = self.hk.report()
+        self.assertLess(len(rep.tombstoned), 40)
+        self.assertEqual(calls["n"], 1, "one settle: the second and third rounds sent nothing")
+        import json
+        body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{rep.run}.done"])
+        self.assertLessEqual(len(body["tombstones"]), len(rep.tombstoned), "only folders that were renamed in")
+
 
 class TheGuards(_Auto):
     def test_a_history_that_is_too_short_frees_nothing(self):

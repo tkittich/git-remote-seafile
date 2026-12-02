@@ -163,7 +163,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                 else:
                     left_of_dead[m.group(3)] = left_of_dead.get(m.group(3), 0) + 1
         out.closed = [r for r in dead if not left_of_dead.get(r)] if whole else []      # adopted to the last tombstone (or it had none): never adopted again; a folder that disagreed with its parent may hide a name (round 23, F-B)
-        out.swept = sweep and left_orphans == 0
+        out.swept = sweep and whole and left_orphans == 0              # round 28 (Gemini 1.2): a sweep whose listings were not whole did not sweep
         if folders is not None and (dead_only or sweep):
             folders = None                                              # a dead run's tombstones may be anywhere: this run lists every folder once
 
@@ -193,7 +193,9 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     root = hk.writer.fresh_root()
     state: "dict[str, Seen]" = {}
     todo = list(batch)
+    attempted: "set[str]" = set()                                      # the objects whose rename was sent: only those are settled again and named in the done body (round 28, Gemini 1.1)
     for _ in range(SEND_AGAIN):
+        sent = 0
         for h in todo:
             first = rename_clock[0]
             if first is None:
@@ -201,12 +203,16 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
             if hk.local_now() - first > BUDGET * RENAME_SHARE or over_budget():
                 break                                                   # what is left under its own name is due again next run (it was never renamed: nothing to give back)
             report.renamed = True                                       # from here on an exception ends the run dead
+            attempted.add(h)
+            sent += 1
             try:
                 client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{h[:2]}/{h}", f"{h}.gc-{run}")
             except SeafileAPIError:
                 pass                                                    # an answer, or the lack of one, is not an outcome (F3, F4, F9)
         if not wanted:
             break
+        if state and sent == 0:
+            break                                                       # nothing was sent this round (the share is spent): a settle would list every folder again to learn nothing new
         root, state = _settle(hk, wanted, run)
         todo = [h for h in batch if not state[h].tombs and state[h].own]    # no tombstone and still under its own name: the rename did not land
         if not todo:
@@ -282,7 +288,8 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     left = left + extras
     out.left = _group(left)
     for h in batch:
-        out.left.setdefault(h[:2], [])
+        if h in attempted:
+            out.left.setdefault(h[:2], [])                              # (an object never renamed has no tombstone anywhere: it is not a folder a later run must look in)
     out.left = dict(sorted(out.left.items()))
     return out
 

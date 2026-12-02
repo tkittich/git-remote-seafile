@@ -264,6 +264,8 @@ class Housekeeper:
                 report.refused, report.dead = f"{exc} (after the first rename: this run ends here and a later run adopts its tombstones)", True
                 return report
             report.refused = str(exc)
+        if report.decided and report.mode in ("tombstone", "auto") and report.due and not report.refused and not report.blocked and not (report.tombstoned or report.deleted or report.rescued or report.adopted):
+            report.notes.append(f"nothing was freed: {len(report.due)} object(s) are due, and this run had spent its share of the time budget before its first rename (a later run goes on)")      # round 28 (DeepSeek R28-1, A28-2): a run must never be silent about that
         if report.renamed and report.started and self.local_now() - report.started > overlay_gc.BUDGET:
             report.notes.append("this run used its whole time budget: what it could not delete is listed in its done file and the next run adopts it")      # round 28 (Opus): it finishes, it does not die:
                                                                         # every phase has returned, and the tombstones left are named in the done body (a dead run would be adopted whole, and the gate would never close)
