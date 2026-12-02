@@ -4,7 +4,9 @@
 ``GRS_ROLLOUT_DIR`` (default ``~/grs-rollout-week-state``); nothing of that is in the repository.  One fresh ``grs-rollout-*`` folder of the library is used.
 
   start    put a small tree, set the wait to its minimum (2 hours), delete a few files; set the library's history to full (``-1``) so the guard does not block, remembering the old value
-  daily    ``status`` (it runs the daily housekeeper in ``report-only``), then one put and one delete so that something is due every day, then ``status --verify`` (the log keeps all of it);
+  daily    ``status`` (it runs the daily housekeeper in ``report-only``), then one put and one delete so that something is due every day, then ``status --verify``, then the **cold-cache
+           measurement** (a fresh cache folder: ``ls`` and ``status``, then ``ls`` again warm: requests and seconds, one line each in ``measure.txt``; the number that decides whether the cache's
+           stage 2, the ``zip-task`` cold fill, is ever built);
            a line that says ``brought back`` is a FAILURE (a run found an object that something still names).  In ``report-only`` nothing runs by itself (the daily run is for ``tombstone`` and ``auto``):
            what the week reads is the ``due to free now`` line that ``status`` computes
   finish   put the library's history back and delete the folder and the local files
@@ -16,7 +18,9 @@ import io
 import json
 import os
 import pathlib
+import shutil
 import sys
+import tempfile
 import time
 
 _HERE = pathlib.Path(__file__).resolve().parent
@@ -48,6 +52,43 @@ def sf(*argv: str) -> "tuple[int, str]":
     text = (out.getvalue() + err.getvalue()).rstrip()
     log(f"$ sfblob {' '.join(argv)}  -> exit {code}\n" + "".join(f"    {line}\n" for line in text.splitlines()).rstrip("\n"))
     return code, text
+
+
+def measure(argv: "list[str]", cache: pathlib.Path) -> "tuple[int, int, float]":
+    """Run one command with *cache* as the record cache and count the HTTP requests it makes and the seconds it takes."""
+    import requests
+    real = requests.Session.request
+    count = [0]
+
+    def counted(self, *a, **k):
+        count[0] += 1
+        return real(self, *a, **k)
+
+    machine = overlay_cli.machine_here()
+    machine.cache_dir = cache
+    requests.Session.request = counted  # type: ignore[method-assign]
+    t0 = time.time()
+    try:
+        code = overlay_cli.run(argv, machine, io.StringIO(), io.StringIO())
+    finally:
+        requests.Session.request = real  # type: ignore[method-assign]
+    return code, count[0], time.time() - t0
+
+
+def cold_cache() -> None:
+    """The cold-cache measurement: how much a machine that has never seen this store pays to look at it, and what the same look costs once it has a cache."""
+    cache = pathlib.Path(tempfile.mkdtemp(prefix="grs-cold-"))
+    try:
+        line = []
+        for label, argv in (("cold ls", ["ls"]), ("cold status", ["status"]), ("warm ls", ["ls"]), ("warm status", ["status"])):
+            code, requests_made, seconds = measure(argv, cache)
+            line.append(f"{label}: {requests_made} requests, {seconds:.1f} s (exit {code})")
+        text = "; ".join(line)
+        log("MEASURE " + text)
+        with (STATE_DIR / "measure.txt").open("a", encoding="utf-8") as f:
+            f.write(f"{time.strftime('%Y-%m-%d')} {text}" + chr(10))
+    finally:
+        shutil.rmtree(cache, ignore_errors=True)
 
 
 def _library_id(client: SeafileClient) -> str:
@@ -115,6 +156,7 @@ def daily() -> int:
     code, text = sf("status", "--verify")
     if code != 0:
         failures.append(f"day {day}: status --verify exit {code}")
+    cold_cache()
     if failures:
         st["failures"] += failures
         STATE.write_text(json.dumps(st), encoding="utf-8")
