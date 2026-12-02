@@ -98,6 +98,13 @@ def _commit_time(c: "dict[str, Any]") -> "int | None":
     return t if isinstance(t, int) and not isinstance(t, bool) else None
 
 
+#: The history is read a page at a time (every upload, delete and copy is one commit: a put of 2,000 files is 2,000 of them).  100 a page and 40 pages (4,000 commits) blocked every library that had had
+#: one big put in the last week, for the whole week (round 28, the 2,000-file probe on CE: 40 runs, 0 freed, "history longer than 4,000 commits").  Seafile honours ``per_page`` up to at least 5,000
+#: (CE 13.0.29: 1,000 commits in 0.5 s); a server that caps it lower says ``more`` and the loop goes on.
+HISTORY_PER_PAGE = 1000
+HISTORY_MAX_PAGES = 100
+
+
 def last_revert(client: Any, repo_id: str, since: "int | None" = None) -> "int | None":
     """The time of the newest **library restore** in the library's own commit history (a restore is a new commit named "Reverted library to status at ..."), or ``None`` when the history
     answered and holds none.  The server keeps this, so it is known on a new machine and with no cache (round 24, reuse).  Round 25: the history is read **page by page** until a commit older
@@ -106,8 +113,8 @@ def last_revert(client: Any, repo_id: str, since: "int | None" = None) -> "int |
     if ask is None:
         raise HistoryUnanswered("the client cannot read the library's history")
     best: "int | None" = None
-    for page in range(1, 41):
-        data = ask(f"/api/v2.1/repos/{repo_id}/history/?page={page}&per_page=100")
+    for page in range(1, HISTORY_MAX_PAGES + 1):
+        data = ask(f"/api/v2.1/repos/{repo_id}/history/?page={page}&per_page={HISTORY_PER_PAGE}")
         commits = data.get("data") if isinstance(data, dict) else None
         if not isinstance(commits, list):
             raise HistoryUnanswered(f"the library's history gave no answer (page {page})")
@@ -122,7 +129,7 @@ def last_revert(client: Any, repo_id: str, since: "int | None" = None) -> "int |
                 best = t if best is None else max(best, t)
         if not data.get("more") or (since is not None and oldest is not None and oldest < since):
             return best
-    raise HistoryUnanswered("the library's history is longer than 4,000 commits inside the wait plus a week: it cannot be read through")
+    raise HistoryUnanswered(f"the library's history is longer than {HISTORY_PER_PAGE * HISTORY_MAX_PAGES:,} commits inside the wait plus a week: it cannot be read through")
 
 
 def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
