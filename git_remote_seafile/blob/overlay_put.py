@@ -32,14 +32,16 @@ from __future__ import annotations
 
 import hashlib
 import os
+import threading
 import time
 import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from ..client import SeafileAPIError
+from ..client import SeafileAPIError, _server_reads
 from ..numbering import copy_pattern
+from ..snapshot import climb
 from ..listing import Listing
 from . import format_v1 as fmt
 from . import freshness
@@ -591,18 +593,23 @@ class OverlayWriter:
             return {}
         blobs = freshness._child(self.store, root, "blobs", "the blobs folder")
         out: dict[str, int] = {}
+        todo: "list[str]" = []
         for xx in sorted({h[:2] for h in objects}):
             if folders is not None and xx in folders:                       # a folder this root already listed (one proof per root, not one per caller)
                 out.update(folders[xx])
-                continue
+            else:
+                todo.append(xx)
+
+        def look(xx: str) -> "tuple[dict[str, Any], ...]":
+            return () if blobs.entry(xx) is None else freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries
+
+        for xx, entries in zip(todo, _server_reads(todo, look), strict=True):          # a few listings at a time, adaptively (BACKLOG 11m)
             sizes: dict[str, int] = {}
-            if blobs.entry(xx) is not None:
-                entries = freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries
-                if listed is not None:
-                    listed[xx] = {str(e.get("name")): e for e in entries if e.get("type") != "dir"}
-                for e in entries:
-                    if e.get("type") != "dir" and isinstance(e.get("size"), int) and isinstance(e.get("name"), str):
-                        sizes[e["name"]] = e["size"]
+            if listed is not None and blobs.entry(xx) is not None:
+                listed[xx] = {str(e.get("name")): e for e in entries if e.get("type") != "dir"}
+            for e in entries:
+                if e.get("type") != "dir" and isinstance(e.get("size"), int) and isinstance(e.get("name"), str):
+                    sizes[e["name"]] = e["size"]
             if folders is not None:
                 folders[xx] = sizes
             out.update(sizes)
@@ -636,7 +643,10 @@ class OverlayWriter:
                 presence = {k: v for k, v in presence.items() if k not in wanted}
                 presence.update({k: v for k, v in seen.items() if k in wanted})
                 batch_put.drop_copies(self, listed, moved)
+        sent = self._upload_large(hashed, presence)
         for spec, digest, size in hashed:
+            if digest in sent:
+                continue
             if spec.source is None:                              # a migrated entry: the object must be there, and it is never uploaded
                 if presence.get(digest) != size:
                     raise StoreError(f"{spec.path}: the object {digest[:12]} is not in the store (or has another size): nothing was stored")
@@ -647,6 +657,43 @@ class OverlayWriter:
             if stored.ref.hex != digest:
                 raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
             presence[digest] = size
+
+    def _upload_large(self, hashed: "list[tuple[FileSpec, str, int]]", presence: "dict[str, int]") -> "set[str]":
+        """Absent objects of ``batch_put.SMALL`` bytes or more go **several at a time**, the count found at run time from the bytes that move (``climb.run_climbing``, as payload uploads; BACKLOG
+        11m), each by ``Store.put`` on a store of its own thread.  Their fan-out folders are made first, together: two threads making one folder would leave a numbered copy.  Returns the digests
+        stored; without a way to make a store for a thread, or with fewer than two, none (the ordinary loop does them)."""
+        todo = {d: (spec, size) for spec, d, size in hashed if spec.source is not None and size >= batch_put.SMALL and presence.get(d) != size}
+        if len(todo) < 2 or getattr(self.store, "_factory", None) is None:
+            return set()
+        self.uploaded = True
+        self.client.mkdir_many(self.repo, f"{self.store.root}/{self.store.OBJECTS}", sorted({d[:2] for d in todo}))
+        meter = climb._ByteMeter()
+        local = threading.local()
+        snapshot = dict(presence)
+        done: "set[str]" = set()
+
+        def one(digest: str) -> None:
+            if not hasattr(local, "store"):
+                local.store = self.store.clone()
+            spec, _size = todo[digest]
+            at = [0]
+
+            def progress(now: int, _total: int) -> None:
+                meter.add(max(now - at[0], 0))
+                at[0] = now
+
+            assert spec.source is not None
+            stored = local.store.put(spec.source, progress=progress, presence=dict(snapshot))
+            if stored.ref.hex != digest:
+                raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
+            done.add(digest)
+
+        count, typed = climb.env_workers("SFBLOB_WORKERS", os.environ.get("SFBLOB_WORKERS", ""), climb._UPLOAD_MAX_JOBS)
+        order = sorted(todo, key=lambda d: -todo[d][1])                  # largest first: the last in flight is small
+        climb.run_climbing(order, one, ceiling=min(count, len(order)), meter=meter, exhausted=lambda _d, _m: None, forced=typed, say=lambda _line: None)
+        for digest in done:
+            presence[digest] = todo[digest][1]
+        return done
 
     # ---- one put ---------------------------------------------------------------------------------------------------------------------------------
     def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3, skipped: "tuple[str, ...]" = ()) -> PutResult:

@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before it writes its layer; `get` and the commands that read the store's records fetch many small files by zip. Anything a batch cannot prove goes one by one as before. `SFBLOB_NO_BATCH=1` and
   `SFBLOB_NO_ZIP=1` turn them off. A housekeeper run in `housekeeping auto` removes a staging folder left by a killed put.
 
+- `put` does not read a file again that cannot have changed (payload mode's rules; `--rehash` reads everything), hashes several files at a time, and uploads files of 1 MiB or more several at a
+  time; the number of requests or uploads in flight is found at run time (`SFBLOB_WORKERS=N` fixes it).
+
 ### Fixed
 - The weekly sweep of `housekeeping auto` collects numbered copies (`<hash> (1)`) in `blobs/`; `status` shows a `staging/` folder and its size, and a run says when it removes one.
 - A record body is cached under its file id only when its folder is unchanged after the read.

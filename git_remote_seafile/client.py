@@ -714,6 +714,15 @@ def _server_writes(items: "list[Any]", work: "Callable[[Any], Any]", ceiling: in
     return climb.run_ramped(items, work, ceiling=count, forced=typed, pushback=throttle_answers)
 
 
+#: Reads may go wider than writes; the search stays where the server stops rewarding it, and a 429 halves it.
+SERVER_READ_CEILING = 8
+
+
+def _server_reads(items: "list[Any]", work: "Callable[[Any], Any]") -> "list[Any]":
+    """*work* over *items* (requests that change nothing), adaptively; ``SFBLOB_WORKERS=N`` runs exactly N."""
+    return _server_writes(items, work, SERVER_READ_CEILING)
+
+
 class _CappedRetry(Retry):
     """``Retry`` that never sleeps longer than ``RETRY_AFTER_CAP_SECONDS`` for ``Retry-After``."""
 

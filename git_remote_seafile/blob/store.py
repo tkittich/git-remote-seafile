@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from ..listing import Listing
-from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError
+from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError, _server_reads
 from . import cache as cache_mod
 from . import refs
 
@@ -672,16 +672,18 @@ class Store:
                 continue
             by_folder.setdefault(self.blob_dir(hex_digest), []).append(hex_digest)
         zipper = transfer.Zip(self.client)
-        admitted = 0
-        for folder, hexes in sorted(by_folder.items()):
+
+        def one_folder(item: "tuple[str, list[str]]") -> int:
+            folder, hexes = item
+            admitted = 0
             if len(hexes) < minimum or not zipper.usable:
-                continue
+                return 0
             try:
                 listed = {str(e.get("name")): e.get("size") for e in self._list(folder, fresh=True) if e.get("type") != "dir"}
                 items = [(h, sz) for h in hexes if isinstance(sz := listed.get(h), int) and sz <= small]
                 got = zipper.fetch(self.repo_id, folder, items)
             except (SeafileAPIError, StoreError, OSError):
-                continue
+                return 0
             for hex_digest, data in got.items():
                 if hashlib.sha256(data).hexdigest() != hex_digest:
                     continue                                              # not the object: the single path reads and judges it
@@ -699,6 +701,10 @@ class Store:
                     pass
                 finally:
                     part.unlink(missing_ok=True)
+            return admitted
+
+        # a few folders at a time, adaptively (reads only; each object is admitted under its own lock; BACKLOG 11m)
+        admitted = sum(_server_reads(sorted(by_folder.items()), one_folder))
         if admitted:
             self.cache.evict()
         return admitted

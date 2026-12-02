@@ -1,0 +1,88 @@
+"""Adaptive parallel fan-out listings, zip folders and large uploads (BACKLOG 11m).  Run with ``unittest``."""
+
+from __future__ import annotations
+
+import hashlib
+import pathlib
+import sys
+import threading
+import unittest
+import unittest.mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
+
+from git_remote_seafile.blob import batch_put, store as store_mod  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
+
+
+class TheLargeUploads(_Cli):
+    N = 6
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.threads: "set[str]" = set()
+        base = self.store
+
+        def factory() -> store_mod.Store:
+            client = SeafileClient(server_url=self.stub.base_url, token="t")
+            return store_mod.Store(client, self.rid, base.root, base.cache, factory=factory)
+
+        base._factory = factory
+        self.bodies = [bytes([65 + i]) * (batch_put.SMALL + i) for i in range(self.N)]
+        for i, body in enumerate(self.bodies):
+            self.write(f"big/f{i}.bin", body)
+        real = store_mod.Store.put
+
+        def seen(this, *a, **k):
+            self.threads.add(threading.current_thread().name)
+            return real(this, *a, **k)
+
+        patcher = unittest.mock.patch.object(store_mod.Store, "put", seen)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def stored(self) -> None:
+        names = {k.rpartition("/")[2] for k in self.stub.files[self.rid] if "/blobs/" in k}
+        self.assertEqual(names, {hashlib.sha256(b).hexdigest() for b in self.bodies})
+        folders = {k.split("/blobs/")[1].split("/")[0] for k in self.stub.files[self.rid] if "/blobs/" in k}
+        self.assertTrue(all("(" not in f for f in folders))
+
+    def test_large_files_are_uploaded_from_worker_threads_and_stored_exactly(self):
+        self.ok("put", "big")
+        self.stored()
+        self.assertTrue(any(t != threading.current_thread().name for t in self.threads), self.threads)
+
+    def test_a_failing_upload_fails_the_put_and_no_layer_is_written(self):
+        real = store_mod.Store.put
+        digest = hashlib.sha256(self.bodies[2]).hexdigest()
+
+        def fail(this, path, *a, **k):
+            if pathlib.Path(path).name == "f2.bin":
+                raise store_mod.StoreError(f"injected for {digest[:8]}")
+            return real(this, path, *a, **k)
+
+        with unittest.mock.patch.object(store_mod.Store, "put", fail):
+            code, out, err = self.sf("put", "big")
+        self.assertNotEqual(code, 0, out)
+        self.assertFalse([k for k in self.stub.files[self.rid] if "/layers/" in k])
+
+
+class TheFanOutListings(_Cli):
+    def test_presence_of_many_folders_is_the_same_listed_a_few_at_a_time(self):
+        self.ok("init", ADDRESS)
+        for i in range(60):
+            self.write(f"tree/f{i}.txt", f"listing {i}".encode())
+        self.ok("put", "tree")
+        digests = [hashlib.sha256(f"listing {i}".encode()).hexdigest() for i in range(60)]
+        root = self.writer.fresh_root()
+        sizes = self.writer.proved_presence(digests, root)
+        self.assertEqual({d: sizes.get(d) for d in digests}, {d: len(f"listing {i}") for i, d in enumerate(digests)})
+
+
+del SeafileAPIError
+
+if __name__ == "__main__":
+    unittest.main()
