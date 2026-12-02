@@ -26,8 +26,8 @@ class TheDispatcher(unittest.TestCase):
         old.assert_called_once_with(["put", "FILE", "--json"])
         new.assert_not_called()
 
-    def test_the_nine_verbs_are_the_overlays(self):
-        for verb in ("init", "root", "put", "get", "ls", "delete", "undo", "status", "config"):
+    def test_the_ten_verbs_are_the_overlays(self):
+        for verb in ("init", "root", "put", "get", "ls", "delete", "undo", "free", "status", "config"):
             with mock.patch.object(overlay_cli, "main", return_value=0) as new, mock.patch.object(cli, "main") as old:
                 run(verb, "x")
             new.assert_called_once_with([verb, "x"])
@@ -41,7 +41,7 @@ class TheDispatcher(unittest.TestCase):
         self.assertIn("`cat` is a 0.11 command; it lives under `sfblob raw cat` now", err)
         old.assert_called_once_with(["cat", "sha256:abc"])
 
-    def test_help_is_the_nine_verbs_in_about_fifteen_lines(self):
+    def test_help_is_the_ten_verbs_in_about_sixteen_lines(self):
         code, out, _e = run("--help")
         self.assertEqual(code, 0)
         self.assertLessEqual(len(out.strip().splitlines()), 17)
@@ -95,7 +95,7 @@ class TheDispatcher(unittest.TestCase):
             self.assertEqual(run("raw", "gc")[0], 0)
         old.assert_called_once_with(["gc"])
 
-    def test_every_hint_that_names_a_command_names_one_of_the_nine(self):
+    def test_every_hint_that_names_a_command_names_one_of_the_ten(self):
         self.assertTrue(all(re.match(r"^[a-z]+$", v) for v in sfblob.NEW_VERBS))
 
 

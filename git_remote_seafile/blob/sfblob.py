@@ -1,7 +1,7 @@
 """``sfblob``: the dispatcher of the switch (round 24, B11; `DESIGN_REVIEW_TRIAGE_R24.md`).
 
 * ``sfblob raw ...`` runs **0.11's command line unchanged** (``cli.main``): every 0.11 verb and flag, and the 0.11 tests that call it.
-* The nine verbs of the overlay store (``init``, ``root``, ``put``, ``get``, ``ls``, ``delete``, ``undo``, ``status``, ``config``) run ``overlay_cli``.
+* The ten verbs of the overlay store (``init``, ``root``, ``put``, ``get``, ``ls``, ``delete``, ``undo``, ``free``, ``status``, ``config``) run ``overlay_cli``.
 * Any other word is a 0.11 verb typed without ``raw``: it runs as 0.11 would, after one line that says where it lives now.
 * ``sfblob raw gc`` **refuses on an overlay store**: 0.11's scan would call every object a layer names unused.
 
@@ -26,6 +26,7 @@ Store large files in a Seafile library and get them back exact.
   get PATH... [-o DIR]  restore files to their place (or into DIR)
   delete PATH...        hide files now; free their space after the wait
   undo [PATH]           bring back a recent delete before its undo date
+  free                  free the space of what is deleted, now
   root NAME [FOLDER]    name a folder the same on every machine
   status                show stores, sizes, pending deletes, and health
   config [NAME [VALUE]] view or change store settings (wait, housekeeping)

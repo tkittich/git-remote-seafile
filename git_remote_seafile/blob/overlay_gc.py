@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import json
 import re
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -50,6 +52,9 @@ if TYPE_CHECKING:
 BATCH_OBJECTS: "int | None" = None     # no limit of count or size (round 27: a size limit meant an object over it was never freed); the run's time budget is the bound.  Tests and the soak set them to stress the leftover paths.
 BATCH_BYTES: "int | None" = None
 BUDGET = 120                          # seconds of local time a run may spend; checked between objects
+RENAME_WORKERS = 4                    # renames in flight at once (see ``_run``); 1 turns the pool off
+POOL_MIN = 8                          # fewer renames than this go one by one
+DELETE_BATCH = 100                    # tombstones named in one batch-delete request (one library commit)
 RENAME_SHARE = 1 / 3                  # the part of the budget the renames (this run's batch and what it adopts) may use: the rest is for the re-read, the rescue and the delete (round 28, Opus: with no
                                       # object limit a run that spent the whole budget on renames could delete nothing, and the next run adopted the same tombstones and did the same, every day)
 SEND_AGAIN = 3                        # rounds of "its rename did not land, send it again"
@@ -194,21 +199,35 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     state: "dict[str, Seen]" = {}
     todo = list(batch)
     attempted: "set[str]" = set()                                      # the objects whose rename was sent: only those are settled again and named in the done body (round 28, Gemini 1.1)
-    for _ in range(SEND_AGAIN):
-        sent = 0
-        for h in todo:
+    gate = threading.Lock()
+    sent_now = [0]
+
+    def rename_one(h: str) -> bool:
+        with gate:
             first = rename_clock[0]
             if first is None:
                 first = rename_clock[0] = hk.local_now()
             if hk.local_now() - first > BUDGET * RENAME_SHARE or over_budget():
-                break                                                   # what is left under its own name is due again next run (it was never renamed: nothing to give back)
-            report.renamed = True                                       # from here on an exception ends the run dead
+                return False                                        # what is left under its own name is due again next run (it was never renamed: nothing to give back)
+            report.renamed = True                                   # from here on an exception ends the run dead
             attempted.add(h)
-            sent += 1
-            try:
-                client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{h[:2]}/{h}", f"{h}.gc-{run}")
-            except SeafileAPIError:
-                pass                                                    # an answer, or the lack of one, is not an outcome (F3, F4, F9)
+            sent_now[0] += 1
+        try:
+            client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{h[:2]}/{h}", f"{h}.gc-{run}")
+        except SeafileAPIError:
+            pass                                                    # an answer, or the lack of one, is not an outcome (F3, F4, F9)
+        return True
+
+    for _ in range(SEND_AGAIN):
+        sent_now[0] = 0
+        if RENAME_WORKERS > 1 and len(todo) >= POOL_MIN:                # round 28: renames of different objects are independent; the server commits one at a time, and four at once were 2.4 times faster than one on CE 13.0.29 (eight were slower)
+            with ThreadPoolExecutor(max_workers=RENAME_WORKERS) as pool:
+                list(pool.map(rename_one, todo))
+        else:
+            for h in todo:
+                if not rename_one(h):
+                    break
+        sent = sent_now[0]
         if not wanted:
             break
         if state and sent == 0:
@@ -300,42 +319,60 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
     (``recover.restore_from_trash`` brings one back, measured on CE and Pro 13.0.29: ``tools/probe_trash.py``).  Three reviewers, and a model run (one housekeeper, grace 0 and 1: SAFE;
     two housekeepers, grace 0, 1, 2: SAFE), found the week-long quarantine bought nothing the library's own history does not.  A tombstone is left when a reading names its object, when
     the object is listed under its own name with another file id, or when it is not a file.  **A duplicate** (the object listed under its own name beside the tombstone with the same file id, in the proved settle listing) goes at once, whatever the keep set says: the bytes stay under the own name (round 26, ONE: the duplicate rule is part of the run's own delete).  Returns what is left, for the done body."""
-    kept: "list[str]" = []
+    kept: "set[str]" = set()
+    plan: "dict[str, list[tuple[str, str, int, bool]]]" = {}              # fan-out folder -> (object, tombstone, size, is a duplicate) to delete
     mine = 0
     freed = 0
     for h in left:
-        if not state[h].tombs or over_budget():
-            kept.append(h)
+        if not state[h].tombs:
+            kept.add(h)
             continue
         twin = state[h].own_entry
-        stays = False
         for tomb in state[h].tombs:                                     # every tombstone of this object this run holds (a numbered second one too: round 27, Opus), each judged alone
             entry = state[h].entries.get(tomb)
             if entry is None or entry.get("type") == "dir":
-                stays = True
+                kept.add(h)
                 continue
             dup = bool(state[h].own and twin is not None and twin.get("type") != "dir" and entry.get("id") and twin.get("id") == entry.get("id"))
             if not dup and (h in keep or state[h].own):
-                stays = True                                            # a reading names it and only the tombstone holds it, or the object is listed beside it with another id
+                kept.add(h)                                             # a reading names it and only the tombstone holds it, or the object is listed beside it with another id
                 continue                                                # (a duplicate, the same file id beside it in the proved settle listing, goes whatever the keep set says: round 26, ONE)
             size = int(entry.get("size") or 0)
-            if (BATCH_OBJECTS is not None and mine >= BATCH_OBJECTS) or (BATCH_BYTES is not None and mine and freed + size > BATCH_BYTES) or over_budget():      # the run's time budget bounds it (a run past it deletes no more: the rest stays in the done body)
-                stays = True
+            if (BATCH_OBJECTS is not None and mine >= BATCH_OBJECTS) or (BATCH_BYTES is not None and mine and freed + size > BATCH_BYTES):
+                kept.add(h)
                 continue
-            try:
-                hk.client.delete_file_checked(hk.store.repo_id, f"{hk.store.root}/blobs/{h[:2]}/{tomb}")
-            except SeafileAPIError:
-                stays = True                                            # a 404 or a failed request: the tombstone is still where it was; the next run finds it
-                continue
+            plan.setdefault(h[:2], []).append((h, tomb, size, dup))
             mine += 1
             freed += size
+    # Round 28: **batch delete**: the tombstones of one fan-out folder go in one request per DELETE_BATCH (one library commit: 60 in 0.08 s against 2.6 s one by one on CE 13.0.29), and a fresh listing of the
+    # folder says which are gone.  The names are files the proved settle listing showed; a name already gone is ignored by the server, so what the listing shows decides, never the answer.
+    for xx, items in sorted(plan.items()):
+        parent = f"{hk.store.root}/blobs/{xx}"
+        names = [tomb for _h, tomb, _s, _d in items]
+        sent = False
+        for k in range(0, len(names), DELETE_BATCH):
+            if over_budget():
+                break                                                   # the rest stays: it is in the done body and the next run adopts it
+            try:
+                hk.client.batch_delete_files(hk.store.repo_id, parent, names[k:k + DELETE_BATCH])
+                sent = True
+            except SeafileAPIError:
+                break
+        still: "set[str] | None" = None
+        if sent:
+            try:
+                still = {str(e.get("name")) for e in (hk.client.list_dir_checked(hk.store.repo_id, parent, fresh=True) or [])}
+            except SeafileAPIError:
+                still = None                                            # cannot confirm: nothing is counted as deleted, every tombstone stays on the list
+        for h, tomb, size, dup in items:
+            if still is None or tomb in still:
+                kept.add(h)                                             # still listed (or not confirmed): the next run finds it
+                continue
             out.deleted.append(tomb)
             if dup:
                 out.duplicates.append(tomb)
             out.freed_bytes += size
-        if stays:
-            kept.append(h)
-    return kept
+    return [h for h in left if h in kept]
 
 
 @dataclass

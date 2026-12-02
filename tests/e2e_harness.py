@@ -591,10 +591,27 @@ class _Handler(BaseHTTPRequestHandler):
         return self._send(404, b"{}")
 
     def do_DELETE(self):
-        self._drain()
+        body = self._read_body()
         self._run_hooks("DELETE")
         if self._write_fault():
             return
+        if urlparse(self.path).path == "/api/v2.1/repos/batch-delete-item/":
+            req = json.loads(body.decode("utf-8") or "{}")
+            rid = req["repo_id"]
+            files = self.stub.files.get(rid, {})
+            parent = _norm(req["parent_dir"]).rstrip("/")
+            self.stub.batch_deletes = getattr(self.stub, "batch_deletes", 0) + 1
+            for name in req["dirents"]:
+                p = parent + "/" + name
+                if p in files:                                                  # a name that is not there is ignored, and the answer is still 200 (measured)
+                    if self.stub.faults.get("delete_keeps_copy") and self.stub.faults["delete_keeps_copy"] in p:
+                        self.stub.faults.pop("delete_keeps_copy")
+                        continue
+                    del files[p]
+                    self.stub.touch(rid, p)
+                    self.stub.birth.pop((rid, p), None)
+                    self.stub.mtimes.pop((rid, p), None)
+            return self._send(200, b'{"success":true}')
         rid, p = self._rid(), _norm(self._query_p())
         is_dir_endpoint = urlparse(self.path).path.endswith("/dir/")
         files = self.stub.files.get(rid, {})

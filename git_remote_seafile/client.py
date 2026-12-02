@@ -2803,6 +2803,15 @@ class SeafileClient:
             raise NotAFileError(f"{clean_path} is a folder, not a file: it is left alone")
         return self.delete_entry(repo_id, clean_path)
 
+    def batch_delete_files(self, repo_id: str, parent_dir: str, names: "list[str]") -> bool:
+        """Delete many named **files** of one folder in **one request** (``DELETE /api/v2.1/repos/batch-delete-item/``; one library commit for all of them; measured on CE 13.0.29: 60 files in
+        0.08 s against 2.6 s one by one, and the server's trash lists each under its own name).  A name that is not there is ignored and the answer is still 200, and a folder of that name
+        would go with its tree: the caller names only files it saw listed and lists the folder again to see which went (round 28).  ``True`` when the server answered 200."""
+        url = f"{self.server_url}/api/v2.1/repos/batch-delete-item/"
+        body = {"repo_id": repo_id, "parent_dir": "/" + parent_dir.strip("/"), "dirents": list(names)}
+        resp = self._send_waiting_out_a_throttle(lambda: self.session.delete(url, json=body, timeout=self.timeout))
+        return resp.status_code == 200
+
     def create_library(self, name: str) -> str:
         """Create an unencrypted library called *name* and return its id."""
         resp = self.session.post(

@@ -360,6 +360,46 @@ class TheBudget(_Auto):
         body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{rep.run}.done"])
         self.assertNotIn("more", body)
 
+    def test_the_tombstones_of_a_folder_go_in_one_request_and_the_listing_decides_what_is_gone(self):
+        """Round 28: batch delete (one request per folder, then a fresh listing); a name the server kept stays on the list and the next run frees it."""
+        from git_remote_seafile.blob import overlay_put as op
+        specs = []
+        for i in range(12):
+            p = self.work / f"k{i}.bin"
+            p.write_bytes(f"object k{i}".encode())
+            specs.append(op.FileSpec(f"docs/k{i}.bin", p, 1))
+        self.assertTrue(self.writer.put(specs).stored)
+        self.delete("docs")
+        self.due_time()
+        self.stub.batch_deletes = 0
+        self.stub.faults["delete_keeps_copy"] = ".gc-"                   # the first tombstone the server is asked to delete is answered 200 and kept
+        rep = self.hk.report()
+        self.assertEqual(len(rep.tombstoned), 12)
+        self.assertEqual(len(rep.deleted), 11, "the listing, not the answer, decides")
+        self.assertEqual(len([k for k in self.stub.files[self.rid] if ".gc-" in k and "/blobs/" in k]), 1)
+        self.assertLessEqual(self.stub.batch_deletes, 12, "one request per folder, never one per tombstone and a look")
+        self.stub.clock += 86400
+        rep2 = self.hk.report()
+        self.assertEqual(len(rep2.deleted), 1)
+        self.assertEqual([k for k in self.stub.files[self.rid] if ".gc-" in k and "/blobs/" in k], [])
+
+    def test_the_rename_pool_and_one_by_one_free_the_same_objects(self):
+        from git_remote_seafile.blob import overlay_put as op
+        real = gc.RENAME_WORKERS
+        self.addCleanup(setattr, gc, "RENAME_WORKERS", real)
+        for workers in (1, 4):
+            gc.RENAME_WORKERS = workers
+            specs = []
+            for i in range(20):
+                p = self.work / f"w{workers}-{i}.bin"
+                p.write_bytes(f"pool {workers} object {i}".encode())
+                specs.append(op.FileSpec(f"p{workers}/w{i}.bin", p, 1))
+            self.assertTrue(self.writer.put(specs).stored)
+            self.delete(f"p{workers}")
+        self.due_time()
+        rep = self.hk.report()
+        self.assertEqual((len(rep.tombstoned), len(rep.deleted)), (40, 40))
+
 
 class TheGuards(_Auto):
     def test_a_history_that_is_too_short_frees_nothing(self):
@@ -396,15 +436,16 @@ class TheInterleavings(_Auto):
         """Opus: ``DELETE X.gc-D`` against a rename back of the same name: whichever lands first wins, and a 404 is harmless (the delete is idempotent by name)."""
         h, first = self.first_run()
         self.after_a_grace()
-        real = self.hk.client.delete_file_checked
+        real = self.hk.client.batch_delete_files
 
-        def rescued_first(repo, path, *a, **k):
-            name = path.rsplit("/", 1)[1]
-            if ".gc-" in name:
-                self.stub.files[self.rid][self.blob(h)] = self.stub.files[self.rid].pop(path)      # another actor renamed it back a moment before
-            return real(repo, path, *a, **k)
+        def rescued_first(repo, parent, names, *a, **k):
+            for name in names:
+                path = f"{parent}/{name}"
+                if ".gc-" in name and path in self.stub.files[self.rid]:
+                    self.stub.files[self.rid][self.blob(h)] = self.stub.files[self.rid].pop(path)      # another actor renamed it back a moment before
+            return real(repo, parent, names, *a, **k)
 
-        self.hk.client.delete_file_checked = rescued_first              # type: ignore[method-assign]
+        self.hk.client.batch_delete_files = rescued_first               # type: ignore[method-assign]
         report = self.hk.report()
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(self.names_in(h), [h], "the object is under its own name: the delete found nothing and the bytes are kept")

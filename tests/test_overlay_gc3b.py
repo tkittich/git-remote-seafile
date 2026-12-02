@@ -77,19 +77,17 @@ class TheRunFiles(_Auto):
 
     def test_a_failed_delete_leaves_the_files(self):
         h, first = self.first_run()
-        real = self.hk.client.delete_file_checked
+        real = self.hk.client.batch_delete_files
         from git_remote_seafile.client import SeafileAPIError
 
-        def failing(repo, path, *a, **k):
-            if ".gc-" in path.rsplit("/", 1)[1]:
-                raise SeafileAPIError("down")
-            return real(repo, path, *a, **k)
+        def failing(repo, parent, names, *a, **k):
+            raise SeafileAPIError("down")
 
-        self.hk.client.delete_file_checked = failing                      # type: ignore[method-assign]
+        self.hk.client.batch_delete_files = failing                       # type: ignore[method-assign]
         second = self.hk.report()
         self.assertEqual(second.deleted, [])
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{second.run}"], "adopted by this run, whose done body lists it: the next run finds it")
-        self.hk.client.delete_file_checked = real                         # type: ignore[method-assign]
+        self.hk.client.batch_delete_files = real                          # type: ignore[method-assign]
         third = self.hk.report()
         self.assertEqual(third.deleted, [f"{h}.gc-{third.run}"])
         self.assertEqual(self.tombstones_of(h), [])

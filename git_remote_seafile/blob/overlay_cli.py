@@ -402,6 +402,55 @@ def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Ses
     return 0 if ok else 1
 
 
+# ---- free ----------------------------------------------------------------------------------------------------------------------------------------------
+def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    """``sfblob free``: housekeeping run after run until nothing is due (round 28).  Each run is the ordinary one (bounded by its time budget, every guard kept, a run that dies is adopted by
+    the next); this only asks for the next without waiting for the next command or the next day.  It stops when nothing is due, when a run makes no progress (and says why), at ``--max-time``,
+    or at Ctrl-C."""
+    sess = open_session(m, args.store)
+    sess.require_write()
+    store, writer = sess.store, sess.writer
+    store.check_root(create=False)
+    st = writer.read_store()
+    mode = _setting_now(st, "housekeeping")[0]
+    if mode != "auto":
+        raise Refusal("not-auto", f"housekeeping is {mode}: `free` frees nothing until it is `auto`", "sfblob config housekeeping auto   (read the guide's section 4 first)")
+    limit = parse_duration(args.max_time)
+    clock = m.now or time.time
+    started = clock()
+    runs: "list[dict[str, Any]]" = []
+    total_objects = total_bytes = 0
+    why = "nothing is due"
+    try:
+        while True:
+            report = hk_mod.Housekeeper(store, m.label, local_now=clock, writer=writer).report()
+            deleted = len(report.deleted)
+            total_objects += deleted
+            total_bytes += report.freed_bytes
+            left = max(len(report.due) - len(report.tombstoned), 0)
+            runs.append({"run": report.run, "due": len(report.due), "deleted": deleted, "bytes": report.freed_bytes, "left": left})
+            p.line(f"run {len(runs)}: freed {_n(deleted, 'object')} ({_size(report.freed_bytes)}); {left} still due" + (f"; {report.refused}" if report.refused else ""))
+            for note in report.notes:
+                p.note(f"Note: {note}")
+            if report.refused or report.blocked:
+                why = report.refused or report.blocked_why or "a guard refused"
+                break
+            progress = deleted + len(report.tombstoned) + len(report.adopted)
+            if not report.due and not progress:
+                break
+            if progress == 0:
+                why = "a run made no progress: see the notes above"
+                break
+            if clock() - started >= limit:
+                why = f"--max-time {args.max_time} reached; run `sfblob free` again for the rest"
+                break
+    except KeyboardInterrupt:
+        why = "interrupted: what a run left is adopted by the next one"
+    p.line(f"store {sess.name}: freed {_n(total_objects, 'object')} ({_size(total_bytes)}) in {_n(len(runs), 'run')}; {why}")
+    p.result({"store": sess.name, "runs": runs, "objects": total_objects, "bytes": total_bytes, "stopped": why})
+    return 0 if why == "nothing is due" or why.startswith("--max-time") else 1
+
+
 # ---- root ---------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_root(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if args.remove:
@@ -1457,7 +1506,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             how = "" if doc["housekeeping"] == "auto" else ": housekeeping is " + doc["housekeeping"] + ", so they stay; `sfblob config housekeeping auto` frees them"
             if doc["housekeeping"] == "auto" and doc.get("last_run"):          # round 28 (Gemini, Opus): say when the next automatic run may come, so "due" is not a mystery
                 nxt = doc["last_run"] + hk_mod.DAY - ov.DRIFT
-                how = f": the next automatic run may come after {overlay_ops.iso(nxt)} (a run that left work: an hour after it)" if nxt > now_ts else ": the next command that can write runs it"
+                how = (f": the next automatic run may come after {overlay_ops.iso(nxt)} (a run that left work: an hour after it)" if nxt > now_ts else ": the next command that can write runs it") + "; `sfblob free` frees them now"
             p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
         if doc["dead_runs"]:
             p.line(f"  {_n(doc['dead_runs'], 'housekeeping run')} ended without finishing; a later run takes over what they left")
@@ -1642,6 +1691,8 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("config", parents=[common], help="show or change a setting of a store")
     a.add_argument("name", nargs="?")
     a.add_argument("value", nargs="?")
+    a = sub.add_parser("free", parents=[common], help="free the space of what is deleted, now (run after run)")
+    a.add_argument("--max-time", metavar="DURATION", default="1h", help="stop after this long (default 1h; 30min, 2h)")
     a = sub.add_parser("status", parents=[common], help="how every store is, and what to do next")
     a.add_argument("--verify", action="store_true")
     a.add_argument("--deep", action="store_true")
@@ -1659,7 +1710,7 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
-VERBS = {"init": cmd_init, "migrate": cmd_migrate, "root": cmd_root, "put": cmd_put, "get": cmd_get, "delete": cmd_delete, "undo": cmd_undo, "config": cmd_config, "status": cmd_status, "ls": cmd_ls}
+VERBS = {"init": cmd_init, "migrate": cmd_migrate, "free": cmd_free, "root": cmd_root, "put": cmd_put, "get": cmd_get, "delete": cmd_delete, "undo": cmd_undo, "config": cmd_config, "status": cmd_status, "ls": cmd_ls}
 
 
 def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO | None" = None) -> int:

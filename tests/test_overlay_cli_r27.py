@@ -217,3 +217,56 @@ class TheRound28Cli(_Cli):
         p.note("Note: same")
         p.note("Note: other")
         self.assertEqual(err.getvalue(), "Note: same\nNote: other\n")
+
+
+class TheFreeVerb(_Cli):
+    def _deleted_folder(self, n: int) -> None:
+        self.ok("init", ADDRESS)
+        self.stub.faults["keep_days"] = -1
+        self.ok("config", "wait", "2h")
+        for i in range(n):
+            self.write(f"big/f{i}.txt", f"file {i}".encode())
+        self.ok("put", "big")
+        self.ok("delete", "big", "--yes")
+        self.stub.clock += 2 * 86400
+
+    def test_free_refuses_when_housekeeping_is_not_auto(self):
+        self.ok("init", ADDRESS)
+        code, out, err = self.sf("free")
+        self.assertEqual(code, 1)
+        self.assertIn("housekeeping is report-only", out + err)
+
+    def _with_a_limit(self, n: int):
+        from git_remote_seafile.blob import overlay_gc as gc
+        real = gc.BATCH_OBJECTS
+        gc.BATCH_OBJECTS = n
+        self.addCleanup(setattr, gc, "BATCH_OBJECTS", real)
+
+    def test_free_runs_housekeeping_until_nothing_is_due(self):
+        self._deleted_folder(30)
+        self.ok("config", "housekeeping", "auto")
+        self._with_a_limit(10)
+        code, out, err = self.sf("free")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("run 1: freed 10 objects", out)
+        self.assertIn("freed 30 objects", out.splitlines()[-1])
+        self.assertIn("nothing is due", out.splitlines()[-1])
+        self.assertNotIn("due to free", self.ok("status"))
+
+    def test_free_with_json_and_a_max_time_that_is_already_over_stops_after_one_run(self):
+        import json
+        self._deleted_folder(30)
+        self.ok("config", "housekeeping", "auto")
+        self._with_a_limit(10)
+        base = self.machine.now
+        calls = {"n": 0}
+
+        def later():
+            calls["n"] += 1
+            return base() + 100.0 * calls["n"]                          # each look at the clock is 100 s later than the last
+        self.machine.now = later
+        code, out, err = self.sf("free", "--max-time", "1min", "--json")
+        doc = json.loads(out)
+        self.assertEqual(len(doc["runs"]), 1)
+        self.assertIn("--max-time", doc["stopped"])
+        self.assertEqual(code, 0)

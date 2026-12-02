@@ -116,6 +116,21 @@ print(f"      {len(rows)} runs, {renames} renames+adoptions, {secs:.0f} s in all
 spot = sha[N // 2]
 got = recover.restore_from_trash(open_store(address), spot)
 body = client.get_file_bytes(rid, f"{ROOT}/blobs/{spot[:2]}/{spot}") or b""
+if not got:
+    from urllib.parse import quote
+    seen = 0
+    where = None
+    for page in range(1, 60):
+        d = client._json_or_none(f"/api/v2.1/repos/{rid}/trash/?path={quote(ROOT + '/blobs/' + spot[:2])}&per_page=100&page={page}") or {}
+        items = d.get("data") or []
+        seen += len(items)
+        hit = [x for x in items if str(x.get("obj_name", "")).startswith(spot)]
+        if hit:
+            where = (page, {k: hit[0].get(k) for k in ("obj_name", "is_dir", "commit_id", "deleted_time")})
+            break
+        if not d.get("more"):
+            break
+    print(f"      trash scan for {spot[:10]}: found {where}; saw {seen} items; sample {[x.get('obj_name', '')[:14] for x in items[:2]]}", flush=True)
 check("a freed object comes back from the server's trash", bool(got) and hashlib.sha256(body).hexdigest() == spot, f"restore says {got!r}; {len(body)} bytes back; names now {[n for n in blobs() if n.startswith(spot[:2] + '/' + spot[:8])]}")
 ci.delete_library(session, token, rid)
 print("scratch library deleted;", "ALL OK" if not bad else f"{bad} FAILED")
