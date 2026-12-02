@@ -13,6 +13,7 @@ import sys
 import tempfile
 import threading
 import time
+from typing import Any
 
 _HERE = pathlib.Path(__file__).resolve().parent
 sys.path.insert(0, str(_HERE.parent))
@@ -41,7 +42,7 @@ print("server:", ci.describe_server(session.get(f"{ci._server()}/api2/server-inf
 work = pathlib.Path(tempfile.mkdtemp(prefix="grs-race-"))
 ROOT = "/grs-race"
 _fates = ov.Store.fates
-ov.Store.fates = lambda self, drift=0: _fates(self, drift=0)                   # type: ignore[method-assign,assignment]
+ov.Store.fates = lambda self, drift=0: _fates(self, drift=0)                   # type: ignore[method-assign,misc]
 ov.DRIFT = settings_mod.DRIFT = 1
 gc.BUDGET = 120
 hk.DAY = 2
@@ -54,7 +55,7 @@ def open_store(_address: str) -> store.Store:
 def machine(label: str) -> overlay_cli.Machine:
     home = work / f"home-{label}"
     home.mkdir(exist_ok=True)
-    return overlay_cli.Machine(home=str(home), config_dir=work / f"cfg-{label}", cwd=lambda h=str(home): h, env={}, label=label, open_store=open_store)
+    return overlay_cli.Machine(home=str(home), config_dir=work / f"cfg-{label}", cwd=lambda h=str(home): h, env={}, label=label, open_store=open_store)  # type: ignore[misc]
 
 
 def sf(m: overlay_cli.Machine, *argv: str) -> "tuple[int, str, str]":
@@ -104,34 +105,52 @@ for rnd in range(ROUNDS):
     check(f"round {rnd}: put {N} files", sf(A, "put", f"race/r{rnd}")[0] == 0)
     check(f"round {rnd}: delete them", sf(A, "delete", f"race/r{rnd}", "--yes")[0] == 0)
     time.sleep(6)                                                               # past the wait, the drift and the daily gate: every object is due
-    outcome: "dict[str, object]" = {}
+    outcome: "dict[str, Any]" = {"hk": []}
     gate = threading.Barrier(2)
+    done = threading.Event()
 
     def run_hk() -> None:
         gate.wait()
-        rep = hk.Housekeeper(open_store(address), "race-hk", local_now=time.time).report()
-        outcome["hk"] = (len(rep.tombstoned), len(rep.deleted), len(rep.rescued), rep.refused, rep.notes[:2])
+        while True:                                                             # runs back to back while the puts go on (a run the folder changed under refuses: that is the proved-root rule at work)
+            rep = hk.Housekeeper(open_store(address), "race-hk", local_now=time.time).report()
+            outcome["hk"].append((len(rep.tombstoned), len(rep.deleted), len(rep.rescued), rep.refused[:40]))
+            if done.is_set():
+                break
+            time.sleep(0.3)
 
     def run_puts() -> None:
         gate.wait()
         codes = []
         for rel in files:
             codes.append(sf(B, "put", rel)[0])
+            time.sleep(0.05 + (hash(rel) % 100) / 400)                          # 0.05 to 0.3 s between puts: the runs interleave with them
         outcome["puts"] = codes
+        done.set()
 
     ta, tb = threading.Thread(target=run_hk), threading.Thread(target=run_puts)
     ta.start()
     tb.start()
     ta.join()
     tb.join()
-    tomb, deleted, rescued, refused, notes = outcome["hk"]  # type: ignore[misc]
-    puts = outcome["puts"]  # type: ignore[assignment]
-    print(f"  round {rnd}: housekeeper tombstoned {tomb}, deleted {deleted}, rescued {rescued}, refused {refused!r}; puts exit codes {sorted(set(puts))}", flush=True)
+    runs = outcome["hk"]
+    puts = outcome["puts"]
+    tomb = sum(r[0] for r in runs)
+    deleted = sum(r[1] for r in runs)
+    rescued = sum(r[2] for r in runs)
+    refused = sum(1 for r in runs if r[3])
+    print(f"  round {rnd}: {len(runs)} housekeeper runs: tombstoned {tomb}, deleted {deleted}, rescued {rescued}, refused {refused}; puts exit codes {sorted(set(puts))}", flush=True)
     check(f"round {rnd}: every put exited 0", set(puts) == {0}, sorted(set(puts)))
     # whatever interleaved: every file must restore with its exact bytes
     dest = work / f"restore-{rnd}"
     code, out, err = sf(A, "get", f"race/r{rnd}", "-o", str(dest), "--overwrite")
-    missing = [rel for rel, data in files.items() if not (dest / rel).exists() or hashlib.sha256((dest / rel).read_bytes()).hexdigest() != hashlib.sha256(data).hexdigest()]
+    def restored(rel: str) -> "pathlib.Path | None":
+        return next((c for c in (dest / rel, dest / pathlib.PurePosixPath(rel).relative_to("race"), dest / pathlib.PurePosixPath(rel).name, dest / f"r{rnd}" / pathlib.PurePosixPath(rel).name) if c.exists()), None)
+
+    missing = []
+    for rel, data in files.items():
+        got = restored(rel)
+        if got is None or hashlib.sha256(got.read_bytes()).hexdigest() != hashlib.sha256(data).hexdigest():
+            missing.append(rel)
     check(f"round {rnd}: all {N} files restore with their exact bytes", code == 0 and not missing, f"exit {code}; wrong or missing: {missing[:3]}")
     code, out, err = sf(A, "status", "--verify")
     check(f"round {rnd}: status --verify exits 0", code == 0, (out + err).strip().splitlines()[-1:] if code else "")
