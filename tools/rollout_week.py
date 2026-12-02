@@ -33,6 +33,7 @@ STATE = STATE_DIR / "state.json"
 LOG = STATE_DIR / "log.txt"
 HOME = pathlib.Path.home()
 LOCAL = HOME / "grs-rollout-week"                                       # the files live under the home, so their names are plain relative paths
+os.chdir(HOME)                                                          # relative names in the log are relative to the home, whatever the scheduler's working folder
 
 
 def log(text: str) -> None:
