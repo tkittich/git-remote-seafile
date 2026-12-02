@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0rc1] - 2026-12-02
+
+**An internal release candidate** (a name and a stable point of reference; not a public release, no GitHub release is made). `sfblob` is still 0.11's command until the final 0.12.0; the new commands are `python -m git_remote_seafile.blob.overlay_cli`.
+
 ### Added
 - **0.12 `sfblob` commands (built on `wip/0.12`, reachable as `python -m git_remote_seafile.blob.overlay_cli`; `sfblob` itself is repointed at the release switch, with 0.11's commands under `sfblob raw`).** [SFBLOB_GUIDE.md](SFBLOB_GUIDE.md): `init root put get ls delete undo status config migrate`. Files are stored by name as write-once layers, so a delete is a record and `undo` takes it back until its date; `put` of the same bytes is "already there"; `get --at` and `ls --history` read the past. Housekeeping frees bytes by itself (at the end of a `put` or `delete` and from a plain `status`, at most once a day) when the store's `housekeeping` setting is `auto`: due objects are renamed aside, everything is read again, anything a reading now names is brought back, and the rest is deleted by exact name into the library's own trash, which `get` and `status --verify` restore from. It frees nothing unless the library's history covers the wait plus seven days and the trash answers. `migrate` names what a 0.11 store holds under `migrated/`, changing and freeing nothing.
 - **`sfblob gc --recover`** finishes what an interrupted `gc` left: a tombstone `<sha>.gc-<run>` whose object is absent and which a pin names is renamed back (the outcome is read from the folder, never from the answer); a tombstone beside an object with the **same file id** is a duplicate and is deleted (never a folder); one beside an object with another file id is reported and left; an unpinned one is left to the quarantine. The pins are read through the freshness proof first (the `oid` header chain and a witness file under `gc/`) and the command stops when it cannot prove them. Nothing in 0.11 creates tombstones yet, so on a store that has never been collected it finds nothing; `gc --apply` is still not in this version.
@@ -2399,6 +2403,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0rc1]: https://github.com/tkittich/git-remote-seafile/compare/v0.11.2...v0.12.0rc1
 [0.11.2]: https://github.com/tkittich/git-remote-seafile/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.7...v0.11.1
 [0.11.0]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.7...1cb90a9

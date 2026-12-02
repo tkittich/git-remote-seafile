@@ -77,8 +77,9 @@ class TestVersionIsDeclaredOnce(unittest.TestCase):
 
     def test_the_version_is_a_plain_semver_triple(self):
         # Not a general semver validator -- just a guard against a version
-        # string that would break `pip`/PyPI (e.g. a stray 'v' prefix).
-        self.assertRegex(__version__, r"^\d+\.\d+\.\d+$")
+        # string that would break `pip`/PyPI (e.g. a stray 'v' prefix).  An
+        # internal release candidate, ``0.12.0rc1``, is a valid PEP 440 version.
+        self.assertRegex(__version__, r"^\d+\.\d+\.\d+(rc\d+)?$")
 
 
 if __name__ == "__main__":
