@@ -28,7 +28,8 @@ sys.path.insert(0, str(_HERE.parent))
 
 STATE_DIR = pathlib.Path(os.environ.get("GRS_ROLLOUT_DIR") or (pathlib.Path.home() / "grs-rollout-week-state"))
 STATE_DIR.mkdir(parents=True, exist_ok=True)
-os.environ["XDG_CONFIG_HOME"] = str(STATE_DIR / "config")               # this machine's list of stores is its own: the person's real one is untouched
+os.environ["XDG_CONFIG_HOME"] = str(STATE_DIR / "config")               # this machine's list of stores is its own: the person's real one is untouched (code before appdirs.py reads this)
+os.environ["GIT_REMOTE_SEAFILE_CONFIG_DIR"] = str(STATE_DIR / "config" / "sfblob")     # (code with appdirs.py reads this; the same folder, so both find the same store list)
 
 from git_remote_seafile.blob import overlay_cli  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402

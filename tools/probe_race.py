@@ -113,7 +113,7 @@ for rnd in range(ROUNDS):
         gate.wait()
         while True:                                                             # runs back to back while the puts go on (a run the folder changed under refuses: that is the proved-root rule at work)
             rep = hk.Housekeeper(open_store(address), "race-hk", local_now=time.time).report()
-            outcome["hk"].append((len(rep.tombstoned), len(rep.deleted), len(rep.rescued), rep.refused[:40]))
+            outcome["hk"].append((len(rep.tombstoned), len(rep.deleted), len(rep.rescued), rep.refused[:40], (rep.blocked_why or "")[:80], len(rep.due)))
             if done.is_set():
                 break
             time.sleep(0.3)
@@ -138,6 +138,7 @@ for rnd in range(ROUNDS):
     deleted = sum(r[1] for r in runs)
     rescued = sum(r[2] for r in runs)
     refused = sum(1 for r in runs if r[3])
+    print("  first runs:", [(r[5], r[0], r[3] or r[4]) for r in runs[:3]], flush=True)
     print(f"  round {rnd}: {len(runs)} housekeeper runs: tombstoned {tomb}, deleted {deleted}, rescued {rescued}, refused {refused}; puts exit codes {sorted(set(puts))}", flush=True)
     check(f"round {rnd}: every put exited 0", set(puts) == {0}, sorted(set(puts)))
     # whatever interleaved: every file must restore with its exact bytes

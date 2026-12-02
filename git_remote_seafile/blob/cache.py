@@ -44,11 +44,8 @@ def default_dir() -> Path:
     env = os.environ.get("SFBLOB_CACHE")
     if env:
         return Path(env)
-    if os.name == "nt":
-        base = os.environ.get("LOCALAPPDATA") or str(Path.home() / "AppData" / "Local")
-        return Path(base) / "git-remote-seafile" / "blobs"
-    base = os.environ.get("XDG_CACHE_HOME") or str(Path.home() / ".cache")
-    return Path(base) / "git-remote-seafile" / "blobs"
+    from .. import appdirs
+    return appdirs.cache_dir() / "blobs"
 
 
 def _sha256_file(path: Path) -> str:

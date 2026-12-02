@@ -1359,7 +1359,23 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     return len(ours)
 
 
+def _paths(m: Machine, p: Printer) -> int:
+    """``status --paths``: where this machine keeps what it needs (``git_remote_seafile/appdirs.py``)."""
+    from .. import appdirs
+    rows = [("config", str(m.config_dir), "the list of stores and the named roots; worth backing up"),
+            ("cache", str(m.cache_dir) if m.cache_dir else "", "the record cache; disposable"),
+            ("objects", str(appdirs.cache_dir() / "blobs"), "the object cache and the put log (the raw commands); disposable; $SFBLOB_CACHE moves it"),
+            ("credentials", appdirs.describe()[2][1], "")]
+    for what, where, note in rows:
+        p.line(f"{what:12s} {where}" + (f"   ({note})" if note else ""))
+    p.line("override: GIT_REMOTE_SEAFILE_HOME (both, as config/ and cache/ under it), GIT_REMOTE_SEAFILE_CONFIG_DIR, GIT_REMOTE_SEAFILE_CACHE_DIR")
+    p.result({"paths": {what: where for what, where, _n2 in rows}})
+    return 0
+
+
 def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    if args.paths:
+        return _paths(m, p)
     stores = load_config(m)["stores"]
     if args.store and args.store not in stores:
         raise Refusal("unknown-store", f"no store named {args.store!r} on this machine", "use one of: " + ", ".join(sorted(stores)) if stores else "sfblob init seafile://LIBRARY/FOLDER")
@@ -1590,6 +1606,7 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--subset", metavar="K/N", default=None, help="verify only the K-th of N parts of the objects (a big store: one part a day)")
     a.add_argument("--repair", action="store_true")
     a.add_argument("--accept-revert", action="store_true")
+    a.add_argument("--paths", action="store_true", help="where this machine keeps its settings and caches")
     a.add_argument("--yes", action="store_true")
     a = sub.add_parser("ls", parents=[common], help="list what is stored")
     a.add_argument("path", nargs="?")
@@ -1645,16 +1662,19 @@ def _libraries_here() -> "list[str]":
 
 def machine_here() -> Machine:
     """The real machine: home, the config and cache folders, a terminal to ask on, the account, the WSL mounts."""
+    from .. import appdirs
     home = str(Path.home())
-    cfg = Path(os.environ.get("XDG_CONFIG_HOME") or (os.environ.get("APPDATA") if os.name == "nt" else None) or Path(home) / ".config") / "sfblob"
-    base = os.environ.get("LOCALAPPDATA") or str(Path(home) / "AppData" / "Local") if os.name == "nt" else (os.environ.get("XDG_CACHE_HOME") or str(Path(home) / ".cache"))
+    cfg = appdirs.config_dir()
+    said = appdirs.adopt_legacy_config(cfg, appdirs.legacy_config_dirs())
+    if said:
+        sys.stderr.write(f"Note: {said}\n")
     mounts: "dict[str, str] | None" = None
     if os.name != "nt" and Path("/proc/mounts").exists():
         try:
             mounts = names.parse_wsl_mounts(Path("/proc/mounts").read_text(encoding="utf-8", errors="replace")) or None
         except OSError:
             mounts = None
-    return Machine(home=home, config_dir=cfg, cache_dir=Path(base) / "git-remote-seafile" / "meta", wsl_mounts=mounts, libraries=_libraries_here,
+    return Machine(home=home, config_dir=cfg, cache_dir=appdirs.cache_dir() / "meta", wsl_mounts=mounts, libraries=_libraries_here,
                    confirm=_ask_on_a_terminal if sys.stdin.isatty() else None)
 
 

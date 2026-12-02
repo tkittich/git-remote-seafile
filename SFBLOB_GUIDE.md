@@ -137,6 +137,18 @@ sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV --nam
 
 The vault must be in the store's own library (a server-side copy works inside one library). Seafile counts a copy against the account's quota in full, though the disk shares the blocks; `--dry-run` says how much before anything starts. The vault is never changed or freed from. A file the vault's own `payload gc` pruned is reported and not named; a file the snapshot keeps in git rather than in the payload is not here. Run again, it copies only what is missing, and the folder holds the newest snapshot's names.
 
+## Where this machine keeps its files
+
+Two kinds, in the places your operating system keeps them, under a folder called `git-remote-seafile`: **config** (the list of stores and your named roots: small, worth backing up) and **cache** (records and objects that can be fetched again: disposable, can be large, not worth backing up). `sfblob status --paths` prints both.
+
+| | config | cache |
+|---|---|---|
+| Windows | `%APPDATA%\git-remote-seafile` | `%LOCALAPPDATA%\git-remote-seafile` |
+| macOS | `~/Library/Application Support/git-remote-seafile` | `~/Library/Caches/git-remote-seafile` |
+| Linux, WSL | `~/.config/git-remote-seafile` (or `$XDG_CONFIG_HOME`) | `~/.cache/git-remote-seafile` (or `$XDG_CACHE_HOME`) |
+
+`GIT_REMOTE_SEAFILE_HOME=DIR` puts both under `DIR` (as `config/` and `cache/`); `GIT_REMOTE_SEAFILE_CONFIG_DIR` and `GIT_REMOTE_SEAFILE_CACHE_DIR` move one kind. Your login is not here: it is `SEAFILE_TOKEN`, else `~/.git-seafile.json`, else the Seafile desktop client's account. The store's own settings (`wait`, `housekeeping`) are not on the machine at all: they are records in the library. A machine that used an earlier 0.12 build has its config copied once from the old `sfblob` folder (the old folder is left as it was).
+
 ## 8. Scripts, and 0.11's commands
 
 0.11's commands (`path`, `cat`, `exists`, `stat`, `pin`, `unpin`, `gc`, `verify`, `usage`, `log`, `payload-record`, and 0.11's own `put`, `get`, `ls`, `init`, `status`) live under `sfblob raw ...`: `sfblob raw pin ...`. Every command of this guide takes `--json` and prints one document with `"schema": 1` and `"ok": true|false` (false whenever the exit code is not 0); a refusal has `code`, `reason` and `hint`. Exit codes: `0` done, `1` refused (the hint is a command that works), `2` a usage error, `3` the server or the network failed (run the same command again), `4` part of a `get` could not be restored. A command that cannot be sure does nothing and says why.

@@ -182,11 +182,8 @@ class Roots:
 
 
 def default_registry_path() -> Path:
-    if os.name == "nt":
-        base = os.environ.get("APPDATA") or str(Path.home() / "AppData" / "Roaming")
-    else:
-        base = os.environ.get("XDG_CONFIG_HOME") or str(Path.home() / ".config")
-    return Path(base) / "sfblob" / "roots.json"
+    from .. import appdirs
+    return appdirs.config_dir() / "roots.json"
 
 
 def make_root(folder: str, name: str, registry: "Roots") -> Path:
