@@ -100,6 +100,7 @@ The owner of the library can empty the trash or shorten its history later, and t
 sfblob status                 # every store of this machine: how it is and what to do next
 sfblob status --verify        # reads the store and says what is missing or damaged
 sfblob status --verify --deep # re-reads the bytes from the server and hashes them
+sfblob status --verify --deep --subset 3/30   # a big store: only the 3rd of 30 parts (by hash), so day K of N covers every object once
 sfblob status --repair        # removes records that cannot be read (--yes to skip the question)
 ```
 

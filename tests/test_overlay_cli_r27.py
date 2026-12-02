@@ -147,3 +147,23 @@ class TheJsonContract(_Cli):
         code, out, _e = self.sf("status", "--json")
         self.assertEqual(code, 1)
         self.assertIs(json.loads(out)["ok"], False)
+
+
+class TheVerifySubset(_Cli):
+    def test_the_parts_of_a_verify_cover_every_object_once_and_a_bad_part_is_refused(self):
+        self.ok("init", ADDRESS)
+        for i in range(12):
+            self.write(f"f{i}.txt", f"file number {i}".encode())
+        self.ok("put", ".")
+        total = 0
+        for k in range(1, 4):
+            out = self.ok("status", "--verify", "--subset", f"{k}/3")
+            self.assertIn(f"(part {k} of 3)", out)
+            total += int(out.split("verified ")[1].split(" object")[0])
+        self.assertEqual(total, 12, "three parts of three cover the twelve objects, each once")
+        for bad in ("0/3", "4/3", "x", "3"):
+            code, out, err = self.sf("status", "--verify", "--subset", bad)
+            self.assertEqual(code, 1, bad)
+            self.assertIn("K/N", out + err)
+        code, out, err = self.sf("status", "--subset", "1/3")
+        self.assertEqual(code, 1)

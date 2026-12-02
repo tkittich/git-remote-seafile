@@ -1210,7 +1210,20 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
             "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer, "_sess": sess}
 
 
-def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool) -> "list[str]":
+_SUBSET = re.compile(r"^(\d{1,4})/(\d{1,4})$")
+
+
+def _subset_of(text: "str | None") -> "tuple[int, int] | None":
+    """``--subset K/N``: the K-th of N parts of the objects, by the first four hex digits of the hash (so a part is the same every day, and N days of K = 1..N cover every object)."""
+    if text is None:
+        return None
+    m = _SUBSET.match(text)
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        raise Refusal("bad-subset", f"{text!r} is not K/N with 1 <= K <= N", "for example sfblob status --verify --subset 3/30")
+    return int(m.group(1)), int(m.group(2))
+
+
+def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "tuple[int, int] | None" = None) -> "list[str]":
     """Every object a valid layer names **and the keep set still protects** is stored (history and live deletes included, not only the current view), and with ``deep`` hashes right.  An object
     only housekeeping's tombstone holds is renamed back first (section 4 (6))."""
     store: Store = doc["_store"]
@@ -1220,7 +1233,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool) -> "list[
     objs: "dict[str, int]" = {}
     for layer in st.valid_layers():
         for path, (h, size, _m2, _x) in ov.entries_of(layer).items():
-            if h in keep:
+            if h in keep and (subset is None or int(h[:4], 16) % subset[1] == subset[0] - 1):
                 objs[h] = size
                 where.setdefault(h, path)
     present: "dict[str, int]" = {}
@@ -1249,7 +1262,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool) -> "list[
                 Path(got).unlink(missing_ok=True)
             except (StoreError, SeafileAPIError) as exc:
                 problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}")
-    p.line(f"  verified {_n(len(objs), 'object')}" + (" (their bytes too)" if deep else "") + (f"; {rescued} brought back from housekeeping's quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))
+    p.line(f"  verified {_n(len(objs), 'object')}" + (f" (part {subset[0]} of {subset[1]})" if subset else "") + (" (their bytes too)" if deep else "") + (f"; {rescued} brought back from housekeeping's quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))
     late = doc["late"]
     if late:
         p.line(f"  {_n(late, 'late layer')} (listed after their deadline: no reader counts them)")
@@ -1347,8 +1360,10 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 _ask(m, f"forget the layers this machine has seen of store {name}? (use it only when the library was reverted on purpose)", bool(args.yes))
                 cache.forget_layers()
                 p.line("  this machine forgot the layers it has seen: the next put takes the library as it is")
+        if args.subset and not (args.verify or args.deep):
+            raise Refusal("usage", "--subset goes with --verify or --deep", "sfblob status --verify --subset 3/30")
         if args.verify or args.deep:
-            problems = _verify(m, p, doc, bool(args.deep))
+            problems = _verify(m, p, doc, bool(args.deep), _subset_of(args.subset))
             for pr in problems:
                 p.line(f"  PROBLEM: {pr}")
             problem = problem or bool(problems)
@@ -1505,6 +1520,7 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("status", parents=[common], help="how every store is, and what to do next")
     a.add_argument("--verify", action="store_true")
     a.add_argument("--deep", action="store_true")
+    a.add_argument("--subset", metavar="K/N", default=None, help="verify only the K-th of N parts of the objects (a big store: one part a day)")
     a.add_argument("--repair", action="store_true")
     a.add_argument("--accept-revert", action="store_true")
     a.add_argument("--yes", action="store_true")

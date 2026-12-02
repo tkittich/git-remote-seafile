@@ -1,0 +1,145 @@
+"""The race probe (round 27; B6/D80's precondition in DECISIONS: "100 rename/DELETE races on a real server"): a housekeeper run in ``auto`` and a ``put`` of the same bytes at the same time.
+
+Against a **throwaway** CI container (CE or Pro, ``tools/realserver_ci.py``).  Time is compressed as in ``probe_auto.py`` (drift 1 s).  ``N`` files (default 100) are put, deleted and left until their
+objects are due.  Then, at once, thread A runs the housekeeper (it renames each due object to ``<sha>.gc-<run>``, re-reads, rescues what something names, deletes the rest) while thread B puts the
+same files again one by one (each put names the object again).  Whatever interleaving the server gave, every file must be there afterwards with its exact bytes (``get`` hashes), ``status --verify``
+must exit 0, and no tombstone may be left.  It counts how many objects the housekeeper freed anyway (a put that landed after its object's tombstone was deleted must have uploaded it again),
+how many it rescued, and how many puts found a tombstone.  Repeat with ``python tools/probe_race.py N ROUNDS``.  Never point it at a real server."""
+import hashlib
+import io
+import os
+import pathlib
+import sys
+import tempfile
+import threading
+import time
+
+_HERE = pathlib.Path(__file__).resolve().parent
+sys.path.insert(0, str(_HERE.parent))
+sys.path.insert(0, str(_HERE))
+
+import realserver_ci as ci  # noqa: E402
+import requests  # noqa: E402
+
+from git_remote_seafile.blob import cache as cache_mod  # noqa: E402
+from git_remote_seafile.blob import overlay as ov  # noqa: E402
+from git_remote_seafile.blob import overlay_cli, store  # noqa: E402
+from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
+from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
+from git_remote_seafile.blob import settings as settings_mod  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+os.environ.setdefault("NO_PROXY", "127.0.0.1")
+N = int(sys.argv[1]) if len(sys.argv) > 1 else 100
+ROUNDS = int(sys.argv[2]) if len(sys.argv) > 2 else 3
+session = requests.Session()
+session.trust_env = False
+token = ci.auth_token(session)
+rid = ci.create_library(session, token, f"grs-race-{int(time.time())}")
+client = SeafileClient(server_url=ci._server(), token=token)
+print("server:", ci.describe_server(session.get(f"{ci._server()}/api2/server-info/", timeout=10).json()))
+work = pathlib.Path(tempfile.mkdtemp(prefix="grs-race-"))
+ROOT = "/grs-race"
+_fates = ov.Store.fates
+ov.Store.fates = lambda self, drift=0: _fates(self, drift=0)                   # type: ignore[method-assign,assignment]
+ov.DRIFT = settings_mod.DRIFT = 1
+gc.BUDGET = 120
+hk.DAY = 2
+
+
+def open_store(_address: str) -> store.Store:
+    return store.Store(client, rid, ROOT, cache_mod.Cache(work / "cache"))
+
+
+def machine(label: str) -> overlay_cli.Machine:
+    home = work / f"home-{label}"
+    home.mkdir(exist_ok=True)
+    return overlay_cli.Machine(home=str(home), config_dir=work / f"cfg-{label}", cwd=lambda h=str(home): h, env={}, label=label, open_store=open_store)
+
+
+def sf(m: overlay_cli.Machine, *argv: str) -> "tuple[int, str, str]":
+    out, err = io.StringIO(), io.StringIO()
+    code = overlay_cli.run(list(argv), m, out, err)
+    return code, out.getvalue(), err.getvalue()
+
+
+bad = 0
+
+
+def check(label: str, ok: bool, detail: object = "") -> None:
+    global bad
+    print(f"  {'ok  ' if ok else 'FAIL'} {label}{(' (' + str(detail) + ')') if detail else ''}", flush=True)
+    bad += 0 if ok else 1
+
+
+def blob_names() -> "list[str]":
+    out: "list[str]" = []
+    for d in client.list_dir_checked(rid, f"{ROOT}/blobs", fresh=True) or []:
+        if d.get("type") == "dir":
+            out += [f"{d['name']}/{e.get('name')}" for e in (client.list_dir_checked(rid, f"{ROOT}/blobs/{d['name']}", fresh=True) or [])]
+    return out
+
+
+A, B = machine("A"), machine("B")
+address = f"seafile://{rid}{ROOT}"
+st = open_store(address)
+st.check_root(create=True)
+for m in (A, B):
+    code, out, err = sf(m, "init", address)
+    check(f"init on {m.label}", code == 0, (out + err).strip()[:80])
+w = overlay_cli.OverlayWriter(st, "drill", now=time.time)
+w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
+w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "6" * 16, "name": "wait", "value": 3, "machine": "drill"})
+client.set_history_limit(rid, -1)
+
+for rnd in range(ROUNDS):
+    files = {f"race/r{rnd}/f{i}.txt": (f"round {rnd} file {i} ".encode() * 40) for i in range(N)}
+    for rel, data in files.items():
+        p = pathlib.Path(A.home) / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_bytes(data)
+        pb = pathlib.Path(B.home) / rel
+        pb.parent.mkdir(parents=True, exist_ok=True)
+        pb.write_bytes(data)
+    check(f"round {rnd}: put {N} files", sf(A, "put", f"race/r{rnd}")[0] == 0)
+    check(f"round {rnd}: delete them", sf(A, "delete", f"race/r{rnd}", "--yes")[0] == 0)
+    time.sleep(6)                                                               # past the wait, the drift and the daily gate: every object is due
+    outcome: "dict[str, object]" = {}
+    gate = threading.Barrier(2)
+
+    def run_hk() -> None:
+        gate.wait()
+        rep = hk.Housekeeper(open_store(address), "race-hk", local_now=time.time).report()
+        outcome["hk"] = (len(rep.tombstoned), len(rep.deleted), len(rep.rescued), rep.refused, rep.notes[:2])
+
+    def run_puts() -> None:
+        gate.wait()
+        codes = []
+        for rel in files:
+            codes.append(sf(B, "put", rel)[0])
+        outcome["puts"] = codes
+
+    ta, tb = threading.Thread(target=run_hk), threading.Thread(target=run_puts)
+    ta.start()
+    tb.start()
+    ta.join()
+    tb.join()
+    tomb, deleted, rescued, refused, notes = outcome["hk"]  # type: ignore[misc]
+    puts = outcome["puts"]  # type: ignore[assignment]
+    print(f"  round {rnd}: housekeeper tombstoned {tomb}, deleted {deleted}, rescued {rescued}, refused {refused!r}; puts exit codes {sorted(set(puts))}", flush=True)
+    check(f"round {rnd}: every put exited 0", set(puts) == {0}, sorted(set(puts)))
+    # whatever interleaved: every file must restore with its exact bytes
+    dest = work / f"restore-{rnd}"
+    code, out, err = sf(A, "get", f"race/r{rnd}", "-o", str(dest), "--overwrite")
+    missing = [rel for rel, data in files.items() if not (dest / rel).exists() or hashlib.sha256((dest / rel).read_bytes()).hexdigest() != hashlib.sha256(data).hexdigest()]
+    check(f"round {rnd}: all {N} files restore with their exact bytes", code == 0 and not missing, f"exit {code}; wrong or missing: {missing[:3]}")
+    code, out, err = sf(A, "status", "--verify")
+    check(f"round {rnd}: status --verify exits 0", code == 0, (out + err).strip().splitlines()[-1:] if code else "")
+    # one more run settles what a killed or interleaved run left
+    hk.Housekeeper(open_store(address), "race-hk2", local_now=time.time).report()
+    tombs = [n for n in blob_names() if ".gc-" in n]
+    check(f"round {rnd}: no tombstone is left after one more run", not tombs, tombs[:3])
+
+ci.delete_library(session, token, rid)
+print("scratch library deleted;", "ALL OK" if not bad else f"{bad} FAILED")
+sys.exit(1 if bad else 0)
