@@ -16,7 +16,7 @@ It is for people who keep **their own files** (photos, datasets, documents, back
 - [6. A library you share](#6-a-library-you-share)
 - [7. Coming from 0.11: `migrate`](#7-coming-from-011-migrate)
 - [8. Scripts, and 0.11's commands](#8-scripts-and-011s-commands)
-- [9. What to know before you rely on it](#9-what-to-know-before-you-rely-on-it)
+- [9. What to know before you rely on it](#9-what-to-know-before-you-rely-on-it), including [Known limits](#known-limits)
 - [10. Commands](#10-commands)
 - [When the server says slow down](#when-the-server-says-slow-down)
 - [Where this machine keeps its files](#where-this-machine-keeps-its-files)
@@ -82,6 +82,8 @@ sfblob config housekeeping auto      # free the bytes after the wait (see below)
 | `report-only` (the default) | nothing runs by itself and nothing is freed; `status` says what would be due (`due to free now`) |
 | `tombstone` | also renames the due objects to `<sha>.gc-<run>` and deletes nothing: a way to watch that nothing needs to be brought back |
 | `auto` | also deletes them |
+
+**To free a big delete now:** `sfblob free` runs housekeeping run after run until nothing is due (`--max-time 2h` to stop sooner, Ctrl-C any time; each run keeps every guard below, and a run that is cut short is taken over by the next). It needs `housekeeping auto`. A script or a scheduled task can run `sfblob free --max-time 20m` every hour.
 
 In `tombstone` and `auto`, a run happens by itself at the end of a `put` or `delete`, and from a plain `status` (not `ls`, which only reads), about once a day (a day less an hour since the last run), on any machine that can write. So a delete you walk away from is freed by the first run after its date: with the 7-day default that is the next time you run `status`; with a short wait (the 2-hour minimum) it can be up to a day after the date `delete` printed, because the last run was less than a day ago. A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name (`<sha>.gc-<run>`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that went missing, and check it against its hash first.
 
@@ -165,9 +167,48 @@ Two kinds, in the places your operating system keeps them, under a folder called
 - **The trash is the net, and it is Seafile's.** If someone empties it, or the history is shortened, a freed object is gone.
 - **A busy trash.** The server lists a library's trash 50 items a page, newest first, for every folder together; bringing an object back reads up to 10,000 of the newest items. An object deleted longer ago than that is still in the server's trash (the owner can restore it on the web), but `get` may say the bytes are gone.
 - **Clocks.** Every deadline is measured with the server's listed times plus a one-hour margin, not your machine's clock.
-- **Very large libraries.** One housekeeping run lists the folders it needs; its cost on a library with 100,000 objects has not been measured.
 - **Names.** Names are stored normalised (NFC); a tree with decomposed (NFD) names is stored under the composed names and is found by either spelling (tested on Linux and Windows files; a real Mac has not been tried), and `get` of a path over 260 characters works on Windows (`put` of one has not been tried).
 - **One store is one folder.** Do not point two stores at one folder, or a store at a vault or a git remote.
+
+### Known limits
+
+What the tool does not do, or does only within bounds. Where a number is given it was measured on a Seafile CE 13.0.29 container on a fast local disk; a real server will be slower.
+
+**Speed and scale**
+- **Freeing space is done in runs of 120 seconds.** A run quarantines and deletes about 500 to 1,000 objects, whatever their size (a rename and a delete do not touch the bytes). A run starts at the end of a `put`, a `delete` or a plain `status`, and only when the last one was a day ago (an hour ago if it left work); `sfblob free` runs them back to back. There is no background daemon: a store nobody touches frees nothing, and a delete of 50,000 files takes about 100 runs.
+- **Putting many files is slow.** Every upload is one Seafile commit and one request: 2,000 small files took about 7 minutes.
+- **The first look on a new machine reads every record**, three or four requests each; there is no index or compacted snapshot yet. Memory is about 170 MiB at 500,000 entries.
+- **Records are never compacted.** Layers and delete records are write-once and stay; the history only grows.
+- **Seafile limits an account to 3,000 requests a minute**, shared by all its machines. A big job is slowed to that rate, not stopped.
+- **Bringing an object back from the trash** reads only the newest 10,000 deleted items.
+- **Very large files:** uploads were tried to 5 GiB; much larger files are untried.
+
+**Who can free space**
+- **Only the library's owner frees bytes.** On Seafile CE an account with a read-write share can `put`, `delete` and `get`, but nothing is ever freed from that account. On Seafile Professional a non-owner is refused writes, and department (group-owned) libraries are refused.
+- Encrypted libraries are not offered.
+
+**How safe a delete is**
+- The safety net is Seafile's own trash. Its owner can empty it or shorten the history, and the tool cannot see or stop that.
+- Nothing is freed unless the library keeps history for at least the wait plus 7 days, or all of it.
+- A library restored from the web interface blocks freeing for a week.
+- The wait is at least 2 hours, and the undo window is an hour shorter than the wait. Space can come back up to a day after the date `delete` printed (an hour after it when a run left work).
+- Every deadline rests on the server's listed times; a server whose clock steps by more than the one-hour margin can free early or late.
+- A consistent lagging replica is the hardest case. When the tool cannot confirm what it wrote it says so (`not confirmed`, `NOT confirmed`) rather than guessing.
+- A put listed in the same second as a delete cannot be told from a stale read, so the delete says `NOT confirmed`.
+- Two machines working at once are covered by soak tests, kill sweeps and a race probe, not proved for every interleaving.
+- Only format version 1 is written; a store written by a newer version is read-only.
+
+**What is stored**
+- Whole files, by content hash. A one-byte change in a 10 GB file stores another 10 GB; there is no chunk-level deduplication.
+- No `mv`: a rename is a delete and a put of the same bytes, which uploads nothing.
+- Only the modification time and the executable bit are kept: no permissions, owners, ACLs or extended attributes. Symlinks and special files are skipped.
+- Windows-hostile names (`CON`, `a:b`) are stored but cannot be restored on Windows.
+- Empty folders and names that differ only in case have not been tried.
+
+**Where it was tried**
+- Seafile CE and Professional 13.0.29, and one real server on 13.0.30; other versions are untried.
+- Windows is exercised. The Linux and WSL paths and macOS are tested only as code, with no real run yet.
+- The payload bridge copies inside one library, counts the copy against the quota in full, drops the manifest's times and modes, and is untried at 50,000 objects.
 
 ## 10. Commands
 
@@ -180,6 +221,7 @@ Two kinds, in the places your operating system keeps them, under a folder called
 | `ls [PATH]` | list (`--long`, `--history`, `--deleted`, `--at`) |
 | `delete [PATH...]` | hide now, free after the wait (`--at ID` removes one layer; `--yes`) |
 | `undo [PATH...]` | bring back what `delete` hid (`--at ID`) |
+| `free` | free the space of what is deleted, now: housekeeping run after run (`--max-time DURATION`) |
 | `status` | how every store is (`--verify`, `--deep`, `--subset K/N`, `--repair`, `--accept-revert`, `--paths`) |
 | `config [NAME [VALUE]]` | `housekeeping` and `wait` |
 | `migrate` | name what a 0.11 store holds (`--record FILE`, `--dry-run`), or a payload vault's snapshot (`--from-payload-vault URL`, `--snapshot REV`, `--name NAME`, `--yes`) |
