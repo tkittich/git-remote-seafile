@@ -127,6 +127,20 @@ class TheZipRead(unittest.TestCase):
         self.stub.faults["zip_poll_stall"] = 3
         self.assertEqual(self.fetch(), self.data)
 
+    def test_the_zip_is_fetched_from_the_file_server_the_links_name(self):
+        """A split-host or sub-path server: the download link names the file server, and the zip link is built on it (BACKLOG 11i)."""
+        asked = []
+
+        def fake(method, url, **kw):
+            asked.append(url)
+            raise RuntimeError("stop")
+
+        self.client._adjust_url("https://files.example.org:8443/sub/seafhttp/files/abc/name")
+        self.client._xfer = fake                                     # type: ignore[method-assign]
+        with self.assertRaises(RuntimeError):
+            self.client.zip_download("tok", None, 100)
+        self.assertEqual(asked, ["https://files.example.org:8443/sub/seafhttp/zip/tok"])
+
     def test_the_same_name_asked_twice_is_one_member(self):
         self.assertEqual(self.fetch(self.wanted + self.wanted[:3]), self.data)
 

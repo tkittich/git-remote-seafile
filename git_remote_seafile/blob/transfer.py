@@ -138,7 +138,7 @@ class Zip:
             return self._stop("stalled", "a zip task never finished")       # splitting would wait the whole timeout again for every part
         if answer != "done":
             return self._stop("error", f"the zip progress answered {answer}")
-        return self._download(token, folder, group)
+        return self._download(token, folder, group, repo_id)
 
     def _dead_end(self, why: str) -> str:
         self._dead += 1
@@ -174,7 +174,7 @@ class Zip:
             self._sleep(POLL_STEPS[min(step, len(POLL_STEPS) - 1)])
             step += 1
 
-    def _download(self, token: str, folder: str, group: "list[tuple[str, int]]") -> "dict[str, bytes] | str":
+    def _download(self, token: str, folder: str, group: "list[tuple[str, int]]", repo_id: str) -> "dict[str, bytes] | str":
         expected = sum(s for _, s in group)
         # the archive's own headers on top of the members: two per file, each with the name (and the folder's name before it), extra fields and descriptors (round 30, Gemini: 64 bytes a file
         # made every task of 48 records "too big", and 84% of the zip tasks of the first probes were retries)
@@ -183,7 +183,7 @@ class Zip:
         fd, tmp = tempfile.mkstemp(prefix="grs-zip-", suffix=".tmp")
         try:
             with os.fdopen(fd, "wb") as fh:
-                state = self.client.zip_download(token, fh, cap)
+                state = self.client.zip_download(token, fh, cap, (repo_id, "/" + folder.strip("/") + "/" + group[0][0]))
             if state == "gone":
                 return self._dead_end("the zip download is gone")
             if state == "big":

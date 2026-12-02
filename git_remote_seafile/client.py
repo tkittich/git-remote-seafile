@@ -1299,7 +1299,22 @@ class SeafileClient:
     def force_file_host(self, value: bool) -> None:
         self._force_file_host = value
 
+    #: Where this server's file server answers (its ``FILE_SERVER_ROOT``), learnt from the transfer links it hands out; ``None`` until one has been seen.
+    _file_root: "str | None" = None
+    _file_root_asked = False
+
+    def _learn_file_root(self, url: str) -> str:
+        for mark in ("/files/", "/upload-api/", "/upload-aj/"):
+            at = url.find(mark)
+            if at > 0:
+                self._file_root = url[:at]
+                break
+        return url
+
     def _adjust_url(self, raw_url: str) -> str:
+        return self._learn_file_root(self._reachable_url(raw_url))
+
+    def _reachable_url(self, raw_url: str) -> str:
         """Return an absolute, reachable URL for a returned download/upload link.
 
         Three jobs live here, and they are not the same job:
@@ -2954,10 +2969,17 @@ class SeafileClient:
             return {}
         return body if isinstance(body, dict) else {}
 
-    def zip_download(self, token: str, out: "Any", max_bytes: int) -> str:
+    def zip_download(self, token: str, out: "Any", max_bytes: int, sample: "tuple[str, str] | None" = None) -> str:
         """Stream the finished zip into the open binary file *out*, at most *max_bytes*.  Returns ``"ok"``, ``"gone"`` (404), ``"big"`` (over the cap) or ``"error"``; a link goes through the
         same host rules as every transfer link."""
-        url = self._adjust_url(f"{self.server_url}/seafhttp/zip/{quote(token, safe='')}")
+        if self._file_root is None and sample is not None and not self._file_root_asked:
+            self._file_root_asked = True                          # asked once: a link of another shape teaches nothing, however often it is read
+            # a zip link is not handed out: its host is the file server's, which a download link names (one request, once; a split-host or sub-path server answers nothing at ``<server>/seafhttp``)
+            resp0 = self.session.get(f"{self.server_url}/api2/repos/{sample[0]}/file/?p={quote(sample[1], safe='/')}", timeout=self.timeout)
+            if resp0.status_code == 200:
+                self._adjust_url(resp0.text.strip().strip('"'))
+        root = self._file_root or f"{self.server_url}/seafhttp"
+        url = self._reachable_url(f"{root}/zip/{quote(token, safe='')}")
         resp = self._xfer("get", url, timeout=self.timeout, stream=True, headers=_IDENTITY_ENCODING)
         try:
             if resp.status_code == 404:
