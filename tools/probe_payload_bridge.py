@@ -57,7 +57,7 @@ for path, data in files.items():
     manifest["files"].append({"path": path, "size": len(data), "sha256": sha})  # type: ignore[attr-defined]
 time.sleep(5)
 before = usage()
-blob_cli._manifest_of_vault = lambda url, rev: (manifest, 0)                     # type: ignore[assignment]
+blob_cli._manifest_of_vault = lambda url, rev: (manifest, 0)
 
 
 def open_store(_a: str) -> store.Store:
