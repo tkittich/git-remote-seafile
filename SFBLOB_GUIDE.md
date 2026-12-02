@@ -125,6 +125,18 @@ sfblob ls migrated
 
 For each pin there is a folder `migrated/<pin>/`, and the objects no pin holds go to `migrated/_unpinned/`, so nothing you stored becomes garbage because of the migration. Names come from a record file you point to, else from this machine's put log, else they are `sha256-<12 hex>`. 0.11 kept neither times nor the executable bit: every migrated file has the time of the migration and is not executable. Pins that name an object the store does not hold (0.11 allowed it) are listed. **It changes nothing and frees nothing:** the pins and the marker are not touched, so a 0.11 client can still `put --pin` into the store. A second run writes nothing unless a pin changed; a file you deleted from `migrated/` comes back if a pin still names it.
 
+### A snapshot of a git vault's payload
+
+The snapshot tool's payload vaults keep their files as objects with the same names and bytes as this store's. `migrate` can name them without downloading anything:
+
+```
+sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --dry-run   # what would be copied, and what it costs in quota
+sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT              # copies on the server, names the files under payload/VAULT/
+sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV --name backup
+```
+
+The vault must be in the store's own library (a server-side copy works inside one library). Seafile counts a copy against the account's quota in full, though the disk shares the blocks; `--dry-run` says how much before anything starts. The vault is never changed or freed from. A file the vault's own `payload gc` pruned is reported and not named; a file the snapshot keeps in git rather than in the payload is not here. Run again, it copies only what is missing, and the folder holds the newest snapshot's names.
+
 ## 8. Scripts, and 0.11's commands
 
 0.11's commands (`path`, `cat`, `exists`, `stat`, `pin`, `unpin`, `gc`, `verify`, `usage`, `log`, `payload-record`, and 0.11's own `put`, `get`, `ls`, `init`, `status`) live under `sfblob raw ...`: `sfblob raw pin ...`. Every command of this guide takes `--json` and prints one document with `"schema": 1` and `"ok": true|false` (false whenever the exit code is not 0); a refusal has `code`, `reason` and `hint`. Exit codes: `0` done, `1` refused (the hint is a command that works), `2` a usage error, `3` the server or the network failed (run the same command again), `4` part of a `get` could not be restored. A command that cannot be sure does nothing and says why.

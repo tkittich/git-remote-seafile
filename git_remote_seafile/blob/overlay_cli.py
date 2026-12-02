@@ -187,6 +187,7 @@ class Machine:
     env: "dict[str, str]" = field(default_factory=lambda: dict(os.environ))
     label: str = field(default_factory=default_label)
     open_store: "Callable[[str], Store] | None" = None            # address -> Store; ``None``: the 0.11 opener (a real server)
+    open_vault: "Callable[[str], Store] | None" = None            # address -> a vault's payload, read-only (``migrate --from-payload-vault``); ``None``: the 0.11 opener
     now: "Callable[[], float] | None" = None
     wsl_mounts: "dict[str, str] | None" = None
     open_caches: "list[MetaCache]" = field(default_factory=list)  # the record caches a command opened: closed when it ends (a locked file on Windows otherwise)
@@ -291,6 +292,10 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, store = sess.name, sess.store
     sess.require_write()                                                # before a dry run too: it must not predict a success the real run refuses
     store.check_root(create=False)
+    if args.from_payload_vault:
+        return _migrate_payload(m, p, args, sess)
+    if args.snapshot or args.name:
+        raise Refusal("usage", "--snapshot and --name go with --from-payload-vault", "sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV")
     st = sess.writer.read_store()
     for given in args.record:                                           # a flag typed on the command line is checked strictly (round 27, Gemini 4.2.4): a typo must not write sha256- names with exit 0
         try:
@@ -330,6 +335,62 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     p.line("next: sfblob ls migrated")
     p.result({"store": name, "folders": written, "already": len(plan.layers) - len(todo), "files": plan.files, "holes": len(plan.holes), "failed": failed})
     return 1 if failed else 0
+
+
+def _open_vault(m: Machine, url: str) -> Store:
+    if m.open_vault is not None:
+        return m.open_vault(url)
+    from . import cli as blob_cli
+    blob_cli._PAYLOAD_VAULT = True
+    try:
+        return blob_cli.open_store(url, str(m.cache_dir) if m.cache_dir else None)
+    finally:
+        blob_cli._PAYLOAD_VAULT = False
+
+
+def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Session) -> int:
+    """``migrate --from-payload-vault URL``: copy the snapshot's payload objects inside the library (server-side) and name them under ``payload/NAME/``; the vault is never changed (PLAN_0.12 D1)."""
+    from . import cli as blob_cli
+    from . import overlay_migrate, overlay_payload, payload_view
+    name, store = sess.name, sess.store
+    st = sess.writer.read_store()
+    url = args.from_payload_vault
+    folder = args.name or (re.sub(r"[^A-Za-z0-9._-]", "-", url.rstrip("/").rsplit("/", 1)[-1]) or "vault")
+    try:
+        vault = _open_vault(m, url)
+        vault.check_root(create=False)
+        manifest, other = blob_cli._manifest_of_vault(url, args.snapshot)
+        entries = payload_view.records_from_manifest(manifest)
+        plan = overlay_payload.make_plan(store, vault, st, entries, folder)
+    except (StoreError, SeafileAPIError, blob_cli.UsageError, record_mod.RecordError, OSError) as exc:
+        raise Refusal("payload-vault", str(exc), "name a vault in the store's own library: seafile://LIBRARY/VAULT; the snapshot must have a payload manifest") from None
+    if other:
+        p.note(f"Note: {other} other file(s) of this snapshot are kept in git, not in the payload, and are not named here")
+    for path, h in plan.gone[:5]:
+        p.note(f"Note: {path} ({h[:12]}) is in the snapshot's manifest but the vault no longer holds its object (a payload gc pruned it): not named")
+    for path, h in plan.wrong_size[:5]:
+        p.note(f"Note: {path} ({h[:12]}) is not the size the manifest says: not named")
+    if plan.gone or plan.wrong_size:
+        p.note(f"Note: {_n(len(plan.gone), 'file')} gone from the vault, {_n(len(plan.wrong_size), 'file')} of the wrong size")
+    quota = f"{_n(plan.copy_count, 'object')} to copy, {_size(plan.copy_bytes)}: Seafile counts a server-side copy against the account's quota in full, though the disk shares the blocks"
+    if args.dry_run:
+        p.line(f"store {name}: would name {_n(len(plan.layer.files), 'file')} under {plan.layer.folder}/" + (" (already there)" if plan.layer.already else ""))
+        p.line(f"  {quota}")
+        p.result({"store": name, "dry_run": True, "files": len(plan.layer.files), "copy": plan.copy_count, "copy_bytes": plan.copy_bytes, "gone": len(plan.gone)})
+        return 0
+    if plan.copy_count:
+        _ask(m, f"store {name}: {quota}. Copy?", bool(args.yes))
+        failed = overlay_payload.copy_objects(store, vault, plan)
+        if failed:
+            bad = set(failed)
+            plan.layer.files = {k: v for k, v in plan.layer.files.items() if v[0] not in bad}
+            p.note(f"Note: {_n(len(failed), 'object')} did not arrive at the right size and are not named; run the command again")
+    written = overlay_migrate.write_plan(sess.writer, overlay_migrate.Plan(layers=[plan.layer]))
+    ok = all(r.outcome == "stored" for _l, r in written)
+    p.line(f"store {name}: named {_n(len(plan.layer.files), 'file')} under {plan.layer.folder}/" + (" (already there)" if plan.layer.already else "") + f"; copied {_n(plan.copy_count, 'object')}; the vault is unchanged")
+    p.line(f"next: sfblob ls {plan.layer.folder}")
+    p.result({"store": name, "folder": plan.layer.folder, "files": len(plan.layer.files), "copied": plan.copy_count, "gone": len(plan.gone), "wrong_size": len(plan.wrong_size)})
+    return 0 if ok else 1
 
 
 # ---- root ---------------------------------------------------------------------------------------------------------------------------------------------
@@ -1497,6 +1558,10 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("address", nargs="?")
     a = sub.add_parser("migrate", parents=[common], help="name what a 0.11 store holds under migrated/ (changes and frees nothing)")
     a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (``put --record``) that names files")
+    a.add_argument("--from-payload-vault", metavar="URL", default=None, help="name a git vault's payload files (a snapshot's manifest): copies the objects inside the library, the vault is unchanged")
+    a.add_argument("--snapshot", metavar="REV", default=None, help="with --from-payload-vault: the vault's revision (default: the newest branch)")
+    a.add_argument("--name", metavar="NAME", default=None, help="with --from-payload-vault: the folder under payload/ (default: the vault's folder name)")
+    a.add_argument("--yes", action="store_true")
     a = sub.add_parser("root", parents=[common], help="make a folder a root: one name on every machine")
     a.add_argument("name")
     a.add_argument("folder", nargs="?")
