@@ -43,11 +43,12 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from test_overlay_hk import _WithAStore  # noqa: E402
 
-from git_remote_seafile.blob import overlay_cli, overlay_hk  # noqa: E402
+from git_remote_seafile.blob import overlay_cli, overlay_gc, overlay_hk  # noqa: E402
 
 ADDRESS = "seafile://lib/store"
 DAY = 86400
 AUTO_ONLY = bool(os.environ.get("SOAK_AUTO"))                 # housekeeping is ``auto`` from day 0: no tombstone phase, so none may be left (the evidence for removing adoption, the duplicate rule and the sweep)
+BATCH = int(os.environ.get("SOAK_BATCH") or 0)                   # a per-run limit of objects for the whole soak (the shipped default is none): the leftover-and-batch paths run every day
 BURST = int(os.environ.get("SOAK_BURST") or 0)                 # N files put on day 8 and all deleted on day 9: one run has N objects due at once (no delete limit: round 27)
 KILL = bool(os.environ.get("SOAK_KILL"))                      # a housekeeper run is killed at a random request in three of five runs (round 26: the evidence for demoting the orphan sweep)
 DAYS = int(os.environ.get("SOAK_DAYS") or (sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].isdigit() else 32))     # the tests cap it (tests/test_soak.py)
@@ -61,6 +62,9 @@ class _Killed(BaseException):
 class Soak(_WithAStore):
     def setUp(self) -> None:
         super().setUp()
+        if BATCH:
+            self.addCleanup(setattr, overlay_gc, "BATCH_OBJECTS", overlay_gc.BATCH_OBJECTS)
+            overlay_gc.BATCH_OBJECTS = BATCH
         self.store_b = self.make()
         self.home_a = pathlib.Path(os.path.realpath(self.work / "home-a"))
         self.home_b = pathlib.Path(os.path.realpath(self.work / "home-b"))
@@ -185,7 +189,7 @@ class Soak(_WithAStore):
             if fates.get(h, 0) <= now:
                 problems.append(f"A7 the bodies keep {h[:12]} but Store.fates says it may go")
         # A8: after a clean explicit run in ``auto``, no tombstone belongs to a run that has a done file (a finished run leaves nothing: ONE)
-        if when == "after the run" and self.day >= 12 or when == "after the run" and AUTO_ONLY:
+        if not BATCH and (when == "after the run" and self.day >= 12 or when == "after the run" and AUTO_ONLY):          # (with a per-run limit a finished run may leave leftovers by design: the next run adopts them)
             runs_dir = self.store.root + "/gc/runs/"
             done = {k[len(runs_dir):].split(".")[0] for k in self.stub.files.get(self.rid, {}) if k.startswith(runs_dir) and k.endswith(".done")}
             for h, names in present.items():
