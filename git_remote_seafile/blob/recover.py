@@ -109,7 +109,7 @@ def trash_answers(store: "Store") -> bool:
     return isinstance(data, dict) and isinstance(data.get("data"), list)
 
 
-#: How many pages of the library's trash a restore reads (50 items each: 10,000 of the newest deleted items).  An object older than that is still in the server's trash for its owner to restore on the web.
+#: How many chunks of the library's trash a restore reads (the server's ``scan_stat`` cursor; 50 items a chunk or one whole commit: 10,000 or more of the newest deleted items).  An object older than that is still in the server's trash for its owner to restore on the web.
 TRASH_MAX_PAGES = 200
 
 
@@ -130,8 +130,11 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
         return False
     folder = f"{store.root}/blobs/{sha[:2]}"
     hit = None
-    for page in range(1, TRASH_MAX_PAGES + 1):                           # the newest first; the server answers 50 an item page whatever per_page says and does not filter by path (CE 13.0.29, round 28 probe: a 2,000-file delete left the first 700 beyond 10 pages)
-        data = ask(f"/api/v2.1/repos/{store.repo_id}/trash/?path={quote(folder)}&per_page=100&page={page}")
+    scan_stat: "str | None" = None
+    for _page in range(1, TRASH_MAX_PAGES + 1):                           # the newest first; the server answers 50 an item page whatever per_page says and does not filter by path (CE 13.0.29, round 28 probe: a 2,000-file delete left the first 700 beyond 10 pages)
+        # The next page is named by the ``scan_stat`` the last answer carried; a ``page`` number is ignored (CE 13.0.29, round 28: every page answered the first chunk, and a delete of 1,200 files in
+        # a few commits could not be read past its first answer).  A chunk may hold more than ``per_page`` items: one commit's items come whole.
+        data = ask(f"/api/v2.1/repos/{store.repo_id}/trash/?path={quote(folder)}&per_page=100" + (f"&scan_stat={quote(str(scan_stat))}" if scan_stat else ""))
         items = data.get("data") if isinstance(data, dict) else None
         if not isinstance(items, list):
             return False                                                 # no answer is not "nothing there": the caller says the bytes are gone only for lack of one
@@ -140,7 +143,8 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
             if m and m.group(1) == sha and not i.get("is_dir") and i.get("commit_id"):
                 hit = i
                 break
-        if hit is not None or not (isinstance(data, dict) and data.get("more")):
+        scan_stat = data.get("scan_stat") if isinstance(data, dict) else None
+        if hit is not None or not (isinstance(data, dict) and data.get("more") and scan_stat):
             break
     if hit is None:
         return False

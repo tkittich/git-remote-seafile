@@ -191,3 +191,34 @@ class RecoverCommandTests(CliCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheTrashCursor(unittest.TestCase):
+    """Round 28: the server pages its trash with ``scan_stat``; a ``page`` number is ignored, so the old loop read the first chunk again and again."""
+
+    def test_a_restore_follows_scan_stat_to_an_object_past_the_first_chunk(self):
+        from git_remote_seafile.blob import recover
+
+        class Client:
+            server_url = "http://x"
+            timeout = 1
+            calls: "list[str]" = []
+
+            def _json_or_none(self, url):
+                self.calls.append(url)
+                if "scan_stat=NEXT" in url:
+                    return {"data": [{"obj_name": f"{'a' * 64}.gc-0123456789abcdef", "is_dir": False, "commit_id": "c" * 40}], "more": False}
+                return {"data": [{"obj_name": "unrelated", "is_dir": False, "commit_id": "d" * 40}], "more": True, "scan_stat": "NEXT"}
+
+        class Store:
+            repo_id = "rid"
+            root = "/s"
+            client = Client()
+
+            def _listing(self, *a, **k):
+                return None
+
+        recover.restore_from_trash(Store(), "a" * 64)                    # the revert then fails (no session): only the reading of the trash is under test
+        self.assertEqual(len(Store.client.calls), 2, Store.client.calls)
+        self.assertIn("scan_stat=NEXT", Store.client.calls[1])
+        self.assertNotIn("&page=", Store.client.calls[1])
