@@ -159,6 +159,28 @@ class EveryWriteFailingInTurn(_Cli):
             self.assertLess(n, 200)
 
 
+class TheRefusedBodyLength(_Cli):
+    """The server answers 400 to a body 2 past a multiple of 4096 (the stub does too): a batch is never framed to such a length."""
+
+    def test_no_framed_length_is_one_the_server_refuses(self):
+        from git_remote_seafile.client import _multipart_parts
+        for n in range(4200):                                            # every length in more than one whole 4096 window
+            _type, body = _multipart_parts({"parent_dir": "/a", "replace": "0"}, [("p", b"x" * n), ("q", b"y")])
+            self.assertNotEqual(len(body) % 4096, 2, n)
+
+    def test_a_batch_at_the_refused_length_lands(self):
+        from git_remote_seafile import client as client_mod
+        self.ok("init", ADDRESS)
+        client, repo = self.store.client, self.rid
+        folder = f"{self.store.root}/staging/abc"
+        client.mkdir_p(repo, folder)
+        fields = {"parent_dir": "/" + folder.strip("/"), "replace": "0"}
+        with unittest.mock.patch.object(client_mod, "REFUSED_BODY_RESIDUE", -1):          # unpadded: find the size the server refuses
+            base = len(client_mod._multipart_parts(fields, [("p", b""), ("q", b"y")])[1])
+        bad = (2 - base) % 4096
+        self.assertTrue(client.upload_parts(repo, folder, [("p", b"x" * bad), ("q", b"y")]))
+
+
 class TheLeftStagingFolder(_Cli):
     """What a killed put leaves in staging is removed by a housekeeper run, and a live put's folder is not."""
 

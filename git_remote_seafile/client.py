@@ -394,6 +394,28 @@ REFUSED_BODY_MODULUS = 512
 REFUSED_BODY_RESIDUE = 2
 
 
+def _multipart_parts(fields: "dict[str, str]", parts: "list[tuple[str, bytes]]") -> "tuple[str, bytes]":
+    """``(content type, body)`` of one POST with several ``file`` parts, **framed so its length is never one the server refuses** (the rule of :class:`StreamingMultipartFile`: the boundary is
+    lengthened until the body is not 2 past a multiple of 512)."""
+    base = f"----GRSBoundary{uuid.uuid4().hex}"
+    body = b""
+    for pad in range(16):
+        boundary = base + "0" * pad
+        chunks: "list[bytes]" = []
+        for name, value in fields.items():
+            if "\r" in value or "\n" in value or boundary in value:
+                raise ValueError(f"multipart field {name!r} contains a line break or the boundary")
+            chunks.append(f'--{boundary}\r\nContent-Disposition: form-data; name="{_sanitize_header_param(name)}"\r\n\r\n{value}\r\n'.encode("utf-8"))
+        for filename, data in parts:
+            head = f'--{boundary}\r\nContent-Disposition: form-data; name="file"; filename="{_sanitize_header_param(filename)}"\r\nContent-Type: application/octet-stream\r\n\r\n'
+            chunks += [head.encode("utf-8"), data, b"\r\n"]
+        chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
+        body = b"".join(chunks)
+        if len(body) % REFUSED_BODY_MODULUS != REFUSED_BODY_RESIDUE:
+            break
+    return f"multipart/form-data; boundary={boundary}", body
+
+
 class StreamingMultipartFile:
     """Streams multipart/form-data with Content-Length without buffering file contents in memory.
 
@@ -2813,8 +2835,8 @@ class SeafileClient:
             raise SeafileAPIError(f"Failed to get upload link for {clean_parent}: HTTP {resp.status_code} {self._said(resp.text)}" + _denied_hint(resp, "write"))
         url = self._adjust_url(resp.text.strip().strip('"'))
         timeout = self._upload_timeout(None)
-        posted = self._send_waiting_out_a_throttle(lambda: self._xfer("post", url, data={"parent_dir": clean_parent, "replace": "0"},
-                                                                      files=[("file", (name, data)) for name, data in parts], timeout=timeout))
+        content_type, body = _multipart_parts({"parent_dir": clean_parent, "replace": "0"}, parts)
+        posted = self._send_waiting_out_a_throttle(lambda: self._xfer("post", url, data=body, headers={"Content-Type": content_type}, timeout=timeout))
         return posted.status_code == 200
 
     def move_entries(self, repo_id: str, src_parent: str, names: "list[str]", dst_parent: str) -> bool:

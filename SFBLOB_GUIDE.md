@@ -141,6 +141,20 @@ sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV --nam
 
 The vault must be in the store's own library (a server-side copy works inside one library). Seafile counts a copy against the account's quota in full, though the disk shares the blocks; `--dry-run` says how much before anything starts. The vault is never changed or freed from. A file the vault's own `payload gc` pruned is reported and not named; a file the snapshot keeps in git rather than in the payload is not here. Run again, it copies only what is missing, and the folder holds the newest snapshot's names. `--name` is one folder name (no `/`). Every name is checked before anything is copied; a copy that does not finish names nothing, exits `1` and leaves an earlier snapshot's names as they were. Every file gets the time of the migration and is not executable (the manifest's times and modes are not carried over yet).
 
+## Many small files
+
+A `put` of many small files sends them several to a request through a temporary folder, `staging/`, in the store, then moves them into place; `get` and the other commands fetch many small files as
+zip archives. Anything that cannot be proved this way goes one file at a time, as before. `staging/` is removed when the put ends. If a put is killed it stays: `status` shows it and its size, and
+a housekeeper run in `housekeeping auto` removes it about eight days later.
+
+| Variable | What it does |
+|---|---|
+| `SFBLOB_NO_BATCH=1` | `put` uploads one file at a time |
+| `SFBLOB_NO_ZIP=1` | nothing is fetched as a zip archive (over plain http this also turns batched upload off) |
+| `SFBLOB_WORKERS=N` | exactly N server writes at once (`1`: one by one); unset, the number is found at run time, at most 4 |
+
+Any value turns a `NO_` switch on, `0` included: unset the variable to turn it off.
+
 ## When the server says slow down
 
 Seafile limits an account to 3,000 requests a minute across all its machines (a setting an administrator can raise in seahub's `REST_FRAMEWORK` throttle rates). Past it the server answers 429; the tool waits as long as the server asks (each wait is at most 10 seconds; a read keeps trying for about a minute and a half in all, a write for about half a minute) and tries again, so a large first look at a store on a new machine is slower, not broken. A cold machine pays a few requests (three or four in the measured cases) for each record it has not seen; later looks use the local cache and cost a handful.
