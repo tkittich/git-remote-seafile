@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from ..listing import Listing
-from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError, _server_reads
+from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads
 from . import cache as cache_mod
 from . import refs
 
@@ -464,7 +464,7 @@ class Store:
                 self._drop(directory, temp)
                 if restart == UPLOAD_RESTARTS:
                     raise StoreError(f"the server stored {path} wrongly {restart + 1} times in a row ({exc})") from None
-            except SeafileAPIError:
+            except (SeafileAPIError, TransferAborted):
                 self._drop(directory, temp)
                 raise
         raise AssertionError("unreachable")
@@ -672,11 +672,13 @@ class Store:
                 continue
             by_folder.setdefault(self.blob_dir(hex_digest), []).append(hex_digest)
         zipper = transfer.Zip(self.client)
+        # only folders with something to zip go through the ramp: one that returns at once would read as throughput (round 32, Gemini 1.2)
+        by_folder = {folder: hexes for folder, hexes in by_folder.items() if len(hexes) >= minimum}
 
         def one_folder(item: "tuple[str, list[str]]") -> int:
             folder, hexes = item
             admitted = 0
-            if len(hexes) < minimum or not zipper.usable:
+            if not zipper.usable:
                 return 0
             try:
                 listed = {str(e.get("name")): e.get("size") for e in self._list(folder, fresh=True) if e.get("type") != "dir"}

@@ -2,7 +2,7 @@
 
 Keep files on a Seafile library and get them back, with the names you gave them. Put a folder today, put it again after you changed it, restore any of it, delete it, and take the delete back for a while. Nothing is ever changed in place, so a mistake is a command away from being undone.
 
-> **Status.** This guide is for the commands of 0.12 (`init root put get ls delete undo status config migrate`). Until the release switch they run as `python -m git_remote_seafile.blob.overlay_cli ...`; after it, as `sfblob ...`, and 0.11's commands live under `sfblob raw ...` (they are described in [BLOB_GUIDE.md](BLOB_GUIDE.md)).
+> **Status.** This guide is for the commands of 0.12 (`init root put get ls delete undo free status config migrate`). Until the release switch they run as `python -m git_remote_seafile.blob.overlay_cli ...`; after it, as `sfblob ...`, and 0.11's commands live under `sfblob raw ...` (they are described in [BLOB_GUIDE.md](BLOB_GUIDE.md)).
 
 It is for people who keep **their own files** (photos, datasets, documents, backups) on a Seafile library and want them stored and found by name, not by hash. If you want a reference (`sha256:...`) that you put in git, use the 0.11 commands under `sfblob raw`.
 
@@ -14,7 +14,7 @@ It is for people who keep **their own files** (photos, datasets, documents, back
 - [4. Delete, undo, and getting space back](#4-delete-undo-and-getting-space-back)
 - [5. Is it all right? `status`](#5-is-it-all-right-status)
 - [6. A library you share](#6-a-library-you-share)
-- [7. Coming from 0.11: `migrate`](#7-coming-from-011-migrate)
+- [7. Coming from 0.11: `migrate`](#7-coming-from-011-migrate), with [Files that have not changed](#files-that-have-not-changed) and [Many small files](#many-small-files)
 - [8. Scripts, and 0.11's commands](#8-scripts-and-011s-commands)
 - [9. What to know before you rely on it](#9-what-to-know-before-you-rely-on-it), including [Known limits](#known-limits)
 - [10. Commands](#10-commands)
@@ -83,7 +83,7 @@ sfblob config housekeeping auto      # free the bytes after the wait (see below)
 | `tombstone` | also renames the due objects to `<sha>.gc-<run>` and deletes nothing: a way to watch that nothing needs to be brought back |
 | `auto` | also deletes them |
 
-**To free a big delete now:** `sfblob free` runs housekeeping run after run until nothing is due (`--max-time 2h` to stop sooner, Ctrl-C any time; each run keeps every guard below, and a run that is cut short is taken over by the next). It needs `housekeeping auto`. A script or a scheduled task can run `sfblob free --max-time 20m` every hour.
+**To free a big delete now:** `sfblob free` runs housekeeping run after run until nothing is due (`--max-time 2h` to stop sooner, Ctrl-C any time; each run keeps every guard below, and a run that is cut short is taken over by the next). It needs `housekeeping auto`. A script or a scheduled task can run `sfblob free --max-time 20min` every hour.
 
 In `tombstone` and `auto`, a run happens by itself at the end of a `put` or `delete`, and from a plain `status` (not `ls`, which only reads), about once a day (a day less an hour since the last run), on any machine that can write. So a delete you walk away from is freed by the first run after its date: with the 7-day default that is the next time you run `status`; with a short wait (the 2-hour minimum) it can be up to a day after the date `delete` printed, because the last run was less than a day ago. A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name (`<sha>.gc-<run>`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that went missing, and check it against its hash first.
 
@@ -144,26 +144,29 @@ The vault must be in the store's own library (a server-side copy works inside on
 ## Files that have not changed
 
 `put` remembers the hash of every file it read. When nothing you name has changed it reads none of them again (when something has, each file is read once, to check what is named). A file counts as
-unchanged while its size, modification time, inode and change time are the same (the rules payload mode uses: a very recent file, a
+unchanged while its size, modification time, executable bit, inode, device and change time are the same (the rules payload mode uses: a very recent file, a
 FAT or exFAT volume and a network share are read again). `sfblob put --rehash` reads everything.
+
+A `put` that takes more than a few seconds says on standard error what it is doing. Ctrl-C ends it with exit `130`: run the same command again, what was stored is kept.
 
 ## Many small files
 
 A `put` of many small files sends them several to a request through a temporary folder, `staging/`, in the store, then moves them into place; `get` and the other commands fetch many small files as
 zip archives. Anything that cannot be proved this way goes one file at a time, as before. `staging/` is removed when the put ends. If a put is killed it stays: `status` shows it and its size, and
-a housekeeper run in `housekeeping auto` removes it about eight days later.
+a housekeeper run in `housekeeping auto` removes it about eight days later. Batches are used for eight or more absent files under 1 MiB. A proxy that refuses a large request (HTTP 413) gets smaller
+ones; if batches still do not work, `put` says so and goes one file at a time. A batch that was interrupted can leave a numbered copy (`<hash> (1)`) in `blobs/`; the weekly sweep of `auto` removes it.
 
 | Variable | What it does |
 |---|---|
 | `SFBLOB_NO_BATCH=1` | `put` uploads one file at a time |
 | `SFBLOB_NO_ZIP=1` | nothing is fetched as a zip archive (over plain http this also turns batched upload off) |
-| `SFBLOB_WORKERS=N` | exactly N server writes at once (`1`: one by one); unset, the number is found at run time, at most 4 |
+| `SFBLOB_WORKERS=N` | exactly N requests or uploads at once (`1`: one by one); unset, the number is found at run time: at most 4 for writes and large uploads, 8 for listings and zip reads |
 
-Any value turns a `NO_` switch on, `0` included: unset the variable to turn it off.
+A `NO_` switch is on for any value but empty, `0`, `false` and `no`.
 
 ## When the server says slow down
 
-Seafile limits an account to 3,000 requests a minute across all its machines (a setting an administrator can raise in seahub's `REST_FRAMEWORK` throttle rates). Past it the server answers 429; the tool waits as long as the server asks (each wait is at most 10 seconds; a read keeps trying for about a minute and a half in all, a write for about half a minute) and tries again, so a large first look at a store on a new machine is slower, not broken. A cold machine pays a few requests (three or four in the measured cases) for each record it has not seen; later looks use the local cache and cost a handful.
+Seafile limits an account to 3,000 requests a minute across all its machines (a setting an administrator can raise in seahub's `REST_FRAMEWORK` throttle rates). Past it the server answers 429; the tool waits as long as the server asks (each wait is at most 10 seconds; a read keeps trying for about a minute and a half in all, a write for about half a minute) and tries again, so a large first look at a store on a new machine is slower, not broken. A cold machine fetches the records it has not seen by zip, many to a request; later looks use the local cache and cost a handful.
 
 ## Where this machine keeps its files
 
@@ -196,8 +199,8 @@ What the tool does not do, or does only within bounds. Where a number is given i
 
 **Speed and scale**
 - **Freeing space is done in runs of 120 seconds.** A run quarantines and deletes about 500 to 1,000 objects, whatever their size (a rename and a delete do not touch the bytes). A run starts at the end of a `put`, a `delete` or a plain `status`, and only when the last one was a day ago (an hour ago if it left work); `sfblob free` runs them back to back. There is no background daemon: a store nobody touches frees nothing, and a delete of 50,000 files takes about 100 runs.
-- **Putting many files is slow.** Every upload is one Seafile commit and one request: 2,000 small files took about 7 minutes.
-- **The first look on a new machine reads every record**, three or four requests each; there is no index or compacted snapshot yet. Memory is about 170 MiB at 500,000 entries.
+- **Putting many files takes a while.** Even in batches, every fan-out folder is a few requests and commits: 600 small files took about 30 to 40 seconds (150 one at a time).
+- **The first look on a new machine reads every record** (by zip where it can); there is no index or compacted snapshot yet. Memory is about 170 MiB at 500,000 entries.
 - **Records are never compacted.** Layers and delete records are write-once and stay; the history only grows.
 - **Seafile limits an account to 3,000 requests a minute**, shared by all its machines. A big job is slowed to that rate, not stopped.
 - **Bringing an object back from the trash** reads only the newest 10,000 deleted items.
@@ -219,7 +222,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 - Only format version 1 is written; a store written by a newer version is read-only.
 
 **What is stored**
-- Whole files, by content hash. A one-byte change in a 10 GB file stores another 10 GB; there is no chunk-level deduplication.
+- Whole files, by content hash. A one-byte change in a 10 GiB file stores another 10 GiB; there is no chunk-level deduplication.
 - No `mv`: a rename is a delete and a put of the same bytes, which uploads nothing.
 - Only the modification time and the executable bit are kept: no permissions, owners, ACLs or extended attributes. Symlinks and special files are skipped.
 - Windows-hostile names (`CON`, `a:b`) are stored but cannot be restored on Windows.
@@ -236,7 +239,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 |---|---|
 | `init [ADDRESS]` | name a store on this machine; no address lists the libraries |
 | `root NAME [FOLDER]` | make a folder a root: one name on every machine (`--remove` forgets it here) |
-| `put PATH...` | store files and folders (`--exclude`, `--dry-run`) |
+| `put PATH...` | store files and folders (`--exclude`, `--dry-run`, `--rehash`) |
 | `get PATH...` | restore (`-o DIR`, `--overwrite`, `--at ID\|AGE\|DATE`) |
 | `ls [PATH]` | list (`--long`, `--history`, `--deleted`, `--at`) |
 | `delete [PATH...]` | hide now, free after the wait (`--at ID` removes one layer; `--yes`) |

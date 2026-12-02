@@ -66,6 +66,19 @@ class TheRamp(unittest.TestCase):
         climb.run_ramped(list(range(60)), work, ceiling=4, pushback=lambda: pushed["n"], levels=levels)
         self.assertLessEqual(levels[-1], 2, levels)
 
+    def test_a_push_back_at_one_keeps_it_at_one(self):
+        pushed = {"n": 0}
+
+        def work(item: int) -> int:
+            if item < 3:
+                pushed["n"] += 1
+            time.sleep(0.01)
+            return item
+
+        levels: "list[int]" = []
+        climb.run_ramped(list(range(30)), work, ceiling=4, pushback=lambda: pushed["n"], levels=levels)
+        self.assertEqual(max(levels), 1, levels)
+
     def test_an_error_stops_the_run_and_is_raised(self):
         done: "list[int]" = []
 

@@ -39,7 +39,7 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable, Iterable
 
-from ..client import SeafileAPIError, _server_reads
+from ..client import SeafileAPIError, _server_reads, TransferAborted
 from ..numbering import copy_pattern
 from ..snapshot import climb
 from ..listing import Listing
@@ -53,7 +53,8 @@ from .settings import LEASE, TTL_CAP
 from .store import Store, StoreError
 
 DEFAULT_TTL = LEASE                                             # a pending file's ``ttl`` (``settings.LEASE``: not a setting any more, D111)
-ZIP_READS = os.environ.get("SFBLOB_NO_ZIP", "") == ""         # cold record reads by zip task (round 29, slice 2a); ``SFBLOB_NO_ZIP=1`` turns them off
+LARGE_UPLOADS = 4          # large objects in flight at most: more is unmeasured here (round 32); ``SFBLOB_WORKERS`` overrides
+ZIP_READS = not transfer.switched_off("SFBLOB_NO_ZIP")         # cold record reads by zip task (round 29, slice 2a); ``SFBLOB_NO_ZIP=1`` turns them off
 ZIP_MIN = 6                                                     # fewer cold files in a folder than this are read one by one: a zip task is three requests and a second listing
 ROOT_TRIES = 3                                                  # how often a decision's root is taken again when another actor changed a folder under it (D55)
 
@@ -205,6 +206,9 @@ class OverlayWriter:
         self._bodies: "dict[tuple[str, object, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new (D77)
         self._pending_listing: "freshness.Listing | None" = None   # the ``pending/`` listing the witness proved through ``last_root`` (reused by the stale-read check, D77)
         self.hasher: "Callable[[list[Path]], dict[Path, tuple[str, int]]] | None" = None    # the sources' hashes, with a cache of what cannot have changed (BACKLOG 11n); ``None``: read every file
+        self.notes: "list[str]" = []                          # what the person should be told after the put
+        self.new_objects: "dict[str, int]" = {}               # digest -> size of what this put found absent and stored
+        self.status: "Callable[[str], None]" = lambda _text: None      # what the put is doing now, for a progress line
         self.uploaded = False                                  # this put uploaded at least one object (round 19, D60: then its pending file is not deleted on a failure)
         self._missing: "dict[str, dict[str, Any]]" = {}        # the entries of the names the newest ``stale_reads`` found that the read did not see
         self.client = store.client
@@ -597,15 +601,17 @@ class OverlayWriter:
         for xx in sorted({h[:2] for h in objects}):
             if folders is not None and xx in folders:                       # a folder this root already listed (one proof per root, not one per caller)
                 out.update(folders[xx])
-            else:
+            elif blobs.entry(xx) is not None:
                 todo.append(xx)
+            elif folders is not None:
+                folders[xx] = {}                    # no request: it must not go through the ramp (round 32)
 
         def look(xx: str) -> "tuple[dict[str, Any], ...]":
-            return () if blobs.entry(xx) is None else freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries
+            return freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries
 
         for xx, entries in zip(todo, _server_reads(todo, look), strict=True):          # a few listings at a time, adaptively (BACKLOG 11m)
             sizes: dict[str, int] = {}
-            if listed is not None and blobs.entry(xx) is not None:
+            if listed is not None:
                 listed[xx] = {str(e.get("name")): e for e in entries if e.get("type") != "dir"}
             for e in entries:
                 if e.get("type") != "dir" and isinstance(e.get("size"), int) and isinstance(e.get("name"), str):
@@ -630,6 +636,9 @@ class OverlayWriter:
         object it uploaded present."""
         root = root if root is not None else self.last_root
         presence = self.descend(lambda r: self.proved_presence([d for _, d, _ in hashed], r), root)
+        for spec, digest, size in hashed:
+            if spec.source is not None and digest not in presence:
+                self.new_objects[digest] = size
         if pending is not None:                                  # small absent objects go several to a POST (round 29, slice 3); whatever is not proved present afterwards goes singly below
             moved = batch_put.upload(self, [(s, d, n) for s, d, n in hashed if s.source is not None and d not in presence], pending.id)
             if moved:
@@ -644,9 +653,11 @@ class OverlayWriter:
                 presence.update({k: v for k, v in seen.items() if k in wanted})
                 batch_put.drop_copies(self, listed, moved)
         sent = self._upload_large(hashed, presence)
-        for spec, digest, size in hashed:
+        for index, (spec, digest, size) in enumerate(hashed):
             if digest in sent:
                 continue
+            if digest not in presence:
+                self.status(f"storing files one at a time: {index:,} of {len(hashed):,}")
             if spec.source is None:                              # a migrated entry: the object must be there, and it is never uploaded
                 if presence.get(digest) != size:
                     raise StoreError(f"{spec.path}: the object {digest[:12]} is not in the store (or has another size): nothing was stored")
@@ -673,22 +684,27 @@ class OverlayWriter:
         done: "set[str]" = set()
         stop = threading.Event()
         gave_up: "list[str]" = []
+        clones: "list[Any]" = []
 
         def one(digest: str) -> "tuple[str, str] | None":
             if not hasattr(local, "store"):
                 local.store = self.store.clone()
+                clones.append(local.store)
             spec, _size = todo[digest]
             at = [0]
 
             def progress(now: int, _total: int) -> None:
                 if stop.is_set():
-                    raise StoreError("stopped: another upload of this put failed, or it was interrupted")       # ends this transfer at its next block
+                    # ``TransferAborted``: the client swallows every other exception a progress callback raises (round 32, Gemini 1.1)
+                    raise TransferAborted("stopped: another upload of this put failed, or it was interrupted")
                 meter.add(max(now - at[0], 0))
                 at[0] = now
 
             assert spec.source is not None
             try:
                 stored = local.store.put(spec.source, progress=progress, presence=dict(snapshot))
+            except TransferAborted:
+                return None                                      # the failure that set the event is the one to report
             except (StoreError, SeafileAPIError) as exc:
                 if climb.throttle_status(str(exc)):
                     return "throttled", str(exc)                 # the queue sends it again, with fewer in flight
@@ -696,11 +712,17 @@ class OverlayWriter:
             if stored.ref.hex != digest:
                 raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
             done.add(digest)
+            self.status(f"sending large files: {len(done):,} of {len(todo):,}")
             return None
 
-        count, typed = climb.env_workers("SFBLOB_WORKERS", os.environ.get("SFBLOB_WORKERS", ""), climb._UPLOAD_MAX_JOBS)
+        count, typed = climb.env_workers("SFBLOB_WORKERS", os.environ.get("SFBLOB_WORKERS", ""), LARGE_UPLOADS)
         order = sorted(todo, key=lambda d: -todo[d][1])                  # largest first: the last in flight is small
-        climb.run_climbing(order, one, ceiling=min(count, len(order)), meter=meter, exhausted=lambda _d, message: gave_up.append(message), forced=typed, say=lambda _line: None, abort=stop.set)
+        try:
+            climb.run_climbing(order, one, ceiling=min(count, len(order)), meter=meter, exhausted=lambda _d, message: gave_up.append(message), forced=typed, say=lambda _line: None, abort=stop.set)
+        finally:
+            for other in clones:
+                if other.client is not self.client:
+                    other.client.close()
         if gave_up:
             raise StoreError(gave_up[0])
         for digest in done:
@@ -737,6 +759,7 @@ class OverlayWriter:
             raise StoreError(f"{exc}; the largest folders are {_largest_folders(hashed)}") from None
         result = PutResult(objects=objects)
         self.uploaded = False
+        self.new_objects = {}
         ledger = _Ledger()
         written, late = ledger.pending, ledger.late             # every pending file this put wrote; the late layers to remove
         previous: "Written | None" = None

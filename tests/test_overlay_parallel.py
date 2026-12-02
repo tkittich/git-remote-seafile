@@ -91,25 +91,29 @@ class TheLargeUploadIsChecked(_Large):
 
 class TheLargeUploadStops(_Large):
     def test_a_failure_ends_the_others_at_their_next_block(self):
+        """Through the real upload path: the client swallows every exception of a progress callback but ``TransferAborted``."""
         import time
-        finished: "list[str]" = []
 
-        def slow(this, path, *a, **k):
+        from git_remote_seafile import client as client_mod
+        real_put, real_read = store_mod.Store.put, client_mod.StreamingMultipartFile.read
+
+        def put(this, path, *a, **k):
             if pathlib.Path(path).name == "f5.bin":              # the largest: first in the queue
-                time.sleep(0.1)
+                time.sleep(0.3)
                 raise store_mod.StoreError("injected")
-            for step in range(40):
-                time.sleep(0.05)
-                k["progress"](step, 40)
-            finished.append(pathlib.Path(path).name)
-            raise store_mod.StoreError("not reached")
+            return real_put(this, path, *a, **k)
 
-        with unittest.mock.patch.object(store_mod.Store, "put", slow), unittest.mock.patch.dict("os.environ", {"SFBLOB_WORKERS": "3"}):
+        def slow_read(this, size=-1):
+            time.sleep(0.05)
+            return real_read(this, size)
+
+        with unittest.mock.patch.object(store_mod.Store, "put", put), unittest.mock.patch.object(client_mod.StreamingMultipartFile, "read", slow_read), \
+                unittest.mock.patch.dict("os.environ", {"SFBLOB_WORKERS": "3"}):
             t = time.time()
             code, out, err = self.sf("put", "big")
         self.assertNotEqual(code, 0)
-        self.assertEqual(finished, [])
-        self.assertLess(time.time() - t, 1.9)
+        self.assertEqual([p for p, d in self.stub.files[self.rid].items() if "/blobs/" in p and len(d) >= 1 << 20], [], "an upload in flight went on and committed")
+        self.assertLess(time.time() - t, 3.0)
 
     def test_a_throttled_upload_is_sent_again(self):
         real = store_mod.Store.put

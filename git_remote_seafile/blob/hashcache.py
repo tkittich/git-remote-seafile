@@ -22,7 +22,7 @@ from typing import Any, Callable
 from ..snapshot import payload_guards, payload_manifest, payload_restore, payload_upload
 
 CACHE_NAME = "put-hashes.json"
-ENTRIES_MAX = 500_000                  # past this the file is started afresh: it is a cache
+ENTRIES_MAX = 500_000                  # past this only the files of the put in hand are kept: it is a cache
 
 
 def _load(path: Path) -> "dict[str, dict[str, Any]]":
@@ -35,16 +35,21 @@ def _load(path: Path) -> "dict[str, dict[str, Any]]":
     return data["entries"]
 
 
-def _save(path: Path, entries: "dict[str, dict[str, Any]]") -> None:
+def _save(path: Path, entries: "dict[str, dict[str, Any]]", current: "frozenset[str]" = frozenset()) -> None:
     if len(entries) > ENTRIES_MAX:
-        return
+        entries = {key: entries[key] for key in current if key in entries}          # round 32: not saving at all froze the file for good, dead paths and all
+        if len(entries) > ENTRIES_MAX:
+            return
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps({"machine": payload_manifest._machine_id(), "entries": entries}, separators=(",", ":")), encoding="utf-8")
         os.replace(tmp, path)
     except OSError:
-        pass                                                        # a cache that cannot be written only costs a rehash
+        try:                                                        # a cache that cannot be written only costs a rehash
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
 
 
 def _candidate(path: Path) -> "tuple[Any, ...] | None":
@@ -76,23 +81,28 @@ def hasher(cache_file: "Path | None", rehash: bool, plain: "Callable[[Path], tup
             found = None if network[parent] else _candidate(absolute)
             if found is not None and absolute.anchor:
                 groups.setdefault(absolute.anchor, {})[absolute.relative_to(absolute.anchor).as_posix()] = found
+        current = frozenset(anchor + rel for anchor, candidates in groups.items() for rel in candidates)
         for anchor, candidates in groups.items():
+            def keep_so_far(entries: "dict[str, Any]", anchor: str = anchor) -> None:          # a killed first put keeps what it hashed
+                if cache_file is not None:
+                    _save(cache_file, {**cache, **{anchor + rel: e for rel, e in entries.items()}}, current)
+
             old = {} if rehash else {rel: cache[anchor + rel] for rel in candidates if anchor + rel in cache}
             try:
-                manifest, fresh = payload_manifest.build_manifest(candidates, Path(anchor), old, 0, quiet=True)
+                manifest, fresh = payload_manifest.build_manifest(candidates, Path(anchor), old, 0, quiet=True, checkpoint=keep_so_far)
             except Exception:                                       # noqa: BLE001 - whatever stops the builder, every file is read the plain way below
                 continue
             for entry in manifest["files"]:
                 rel = entry["path"]
                 path = Path(anchor) / rel
                 now = _candidate(path)
-                if now is None or now[:2] != candidates[rel][:2]:
+                if now is None or now != candidates[rel]:          # every field of the key (round 32: size and time alone let a swapped file's hash in)
                     cache.pop(anchor + rel, None)                    # changed under us: read again below, and not cached
                     continue
                 out[path] = (str(entry["sha256"]), int(entry["size"]))
                 cache[anchor + rel] = fresh[rel]
         if cache_file is not None:
-            _save(cache_file, cache)
+            _save(cache_file, cache, current)
         result: "dict[Path, tuple[str, int]]" = {}
         for path in unique:
             absolute = Path(os.path.abspath(path))

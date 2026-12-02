@@ -37,7 +37,9 @@ class TheNumberedCopies(_Left):
         h = hk.Housekeeper(self.store, "m1", local_now=self.now)
         report = hk.Report(run="0a1b2c3d", mode="auto")
         report.keep = frozenset(keep)
-        gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: False)
+        if not any(p.endswith("/0a1b2c3d.json") for p in self.stub.files[self.rid]):
+            h.writer.write_named("gc/runs", "0a1b2c3d.json", b"{}")           # the run's witness
+        self.assertTrue(gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: False))
 
     def test_a_copy_beside_its_original_with_the_same_bytes_goes(self):
         sha = hashlib.sha256(b"alpha").hexdigest()
@@ -88,6 +90,27 @@ class TheNumberedCopies(_Left):
         self.seed(self.key(sha) + ".gc-1234abcd", b"zeta")
         self.collect(set())
         self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+
+    def test_a_root_without_this_runs_file_decides_nothing(self):
+        from git_remote_seafile.blob import overlay_gc as gc
+        from git_remote_seafile.blob import overlay_hk as hk
+        sha = hashlib.sha256(b"alpha").hexdigest()
+        self.seed(self.key(sha) + " (1)", b"alpha")
+        h = hk.Housekeeper(self.store, "m1", local_now=self.now)
+        h.writer.write_named("gc/runs", "ffffffff.json", b"{}")               # another run's: an old root would show it too
+        report = hk.Report(run="0a1b2c3d", mode="auto")
+        report.keep = frozenset({sha})
+        self.assertFalse(gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: False))
+        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+
+    def test_out_of_time_is_not_a_finished_sweep(self):
+        from git_remote_seafile.blob import overlay_gc as gc
+        from git_remote_seafile.blob import overlay_hk as hk
+        sha = hashlib.sha256(b"alpha").hexdigest()
+        self.seed(self.key(sha) + " (1)", b"alpha")
+        h = hk.Housekeeper(self.store, "m1", local_now=self.now)
+        report = hk.Report(run="0a1b2c3d", mode="auto")
+        self.assertFalse(gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: True))
 
     def test_the_weekly_sweep_of_an_auto_run_collects_them(self):
         sha = hashlib.sha256(b"alpha").hexdigest()

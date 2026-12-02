@@ -98,9 +98,9 @@ class TheBatchedPut(_Cli):
         target = self.home / "tree" / "f5.txt"
         real = batch_put._batches
 
-        def edit_then_batch(items):
+        def edit_then_batch(items, limit=0):
             target.write_bytes(bytes(len(content(5))))           # same size, other bytes
-            return real(items)
+            return real(items, limit)
 
         with unittest.mock.patch.object(batch_put, "_batches", edit_then_batch):
             code, out, err = self.sf("put", "tree")
@@ -178,7 +178,7 @@ class TheRefusedBodyLength(_Cli):
         with unittest.mock.patch.object(client_mod, "REFUSED_BODY_RESIDUE", -1):          # unpadded: find the size the server refuses
             base = len(client_mod._multipart_parts(fields, [("p", b""), ("q", b"y")])[1])
         bad = (2 - base) % 4096
-        self.assertTrue(client.upload_parts(repo, folder, [("p", b"x" * bad), ("q", b"y")]))
+        self.assertEqual(client.upload_parts(repo, folder, [("p", b"x" * bad), ("q", b"y")]), 200)
 
 
 class TheLeftStagingFolder(_Cli):

@@ -11,6 +11,7 @@ import os
 from pathlib import Path
 import re
 import sys
+import threading
 import time
 from collections.abc import Iterator
 from typing import Any, Callable
@@ -119,7 +120,7 @@ def _inside_scope(url: str, scope: str) -> bool:
     from urllib.parse import unquote, urlsplit
 
     try:
-        parts = urlsplit(url)
+        parts = urlparse(url)
         base = urlsplit(scope)
     except ValueError:
         return False
@@ -1311,12 +1312,16 @@ class SeafileClient:
     #: Where this server's file server answers (its ``FILE_SERVER_ROOT``), learnt from the transfer links it hands out; ``None`` until one has been seen.
     _file_root: "str | None" = None
     _file_root_asked = False
+    _file_root_lock = threading.Lock()               # zip downloads run several at once: one asks, the others wait for what it learnt (round 32)
 
     def _learn_file_root(self, url: str) -> str:
+        parts = urlparse(url)
+        if parts.scheme not in ("http", "https") or any(c in url for c in " <>\"\n"):          # a proxy's page is not a link
+            return url
         for mark in ("/files/", "/upload-api/", "/upload-aj/"):
-            at = url.find(mark)
-            if at > 0:
-                self._file_root = url[:at]
+            at = parts.path.rfind(mark)                  # the last one: a sub-path may itself hold ``/files/``
+            if at >= 0:
+                self._file_root = f"{parts.scheme}://{parts.netloc}{parts.path[:at]}"
                 break
         return url
 
@@ -1740,23 +1745,28 @@ class SeafileClient:
             return self._send_waiting_out_a_throttle(lambda: self.session.post(url, data={"operation": "mkdir"}, timeout=self.timeout)).status_code
 
         # a few at a time, the count found at run time (probed on CE and Pro: distinct names under one parent make no copies; BACKLOG 11l)
-        codes = _server_writes(missing, create)
-        made = [name for name, code in zip(missing, codes, strict=True) if code in (200, 201)]
-        for name in made:
-            self._known_dirs.add((repo_id, f"{base}/{name}"))
-        for name, code in zip(missing, codes, strict=True):
-            if code not in (200, 201):
-                self.mkdir_p(repo_id, f"{base}/{name}")
-        if not made:
-            return
         try:
-            after = [str(e.get("name")) for e in self.list_dir(repo_id, base or "/", fresh=True) if e.get("type") == "dir" and str(e.get("name")) not in before]
+            codes = _server_writes(missing, create)
+            for name, code in zip(missing, codes, strict=True):
+                if code in (200, 201):
+                    self._known_dirs.add((repo_id, f"{base}/{name}"))
+            for name, code in zip(missing, codes, strict=True):
+                if code not in (200, 201):
+                    self.mkdir_p(repo_id, f"{base}/{name}")
+        finally:
+            # also after a create that raised or answered nothing usable: it may have landed, as a numbered copy (round 32, Gemini 1.5)
+            if missing:
+                self._drop_copies_of_new_folders(repo_id, base or "/", missing, before, wanted)
+
+    def _drop_copies_of_new_folders(self, repo_id: str, parent: str, names: "list[str]", before: "set[str]", wanted: "list[str]") -> None:
+        try:
+            after = [str(e.get("name")) for e in self.list_dir(repo_id, parent, fresh=True) if e.get("type") == "dir" and str(e.get("name")) not in before]
         except (SeafileAPIError, requests.RequestException):
             return
-        for name in made:
+        for name in names:
             copies = [c for c in after if c not in wanted and _is_seafile_copy_of(name, c)]
             if copies:
-                self._drop_mkdir_copies(repo_id, base or "/", name, copies, True)
+                self._drop_mkdir_copies(repo_id, parent, name, copies, True)
 
     def mkdir_p(self, repo_id: str, dir_path: str) -> bool:
         """Recursively ensure a directory path exists without duplicate creation."""
@@ -2849,9 +2859,9 @@ class SeafileClient:
         )
         return resp.status_code == 200
 
-    def upload_parts(self, repo_id: str, parent_dir: str, parts: "list[tuple[str, bytes]]") -> bool:
+    def upload_parts(self, repo_id: str, parent_dir: str, parts: "list[tuple[str, bytes]]") -> int:
         """Several small files into one folder in **one POST** (several ``file`` parts; one library commit whatever the number: PROTOCOL F36), ``replace=0``: a taken name is stored numbered.
-        The folder must exist (a missing one answers 400).  ``True`` when the server answered 200; the caller lists the folder to learn what is there."""
+        The folder must exist (a missing one answers 400).  Returns the HTTP status; the caller lists the folder to learn what is there."""
         clean_parent = ("/" + parent_dir.strip("/")).rstrip("/") or "/"
         link_url = f"{self.server_url}/api2/repos/{repo_id}/upload-link/?p={quote(clean_parent, safe='/')}"
         resp = self.session.get(link_url, timeout=self.timeout)
@@ -2861,7 +2871,7 @@ class SeafileClient:
         timeout = self._upload_timeout(None)
         content_type, body = _multipart_parts({"parent_dir": clean_parent, "replace": "0"}, parts)
         posted = self._send_waiting_out_a_throttle(lambda: self._xfer("post", url, data=body, headers={"Content-Type": content_type}, timeout=timeout))
-        return posted.status_code == 200
+        return posted.status_code
 
     def move_entries(self, repo_id: str, src_parent: str, names: "list[str]", dst_parent: str) -> bool:
         """Move named files of one folder into another folder of the same library in one commit (``sync-batch-move-item``; F9, F36).  A taken destination name is numbered, and a 200 does not say
@@ -2979,20 +2989,26 @@ class SeafileClient:
         return body if isinstance(body, dict) else {}
 
     def zip_download(self, token: str, out: "Any", max_bytes: int, sample: "tuple[str, str] | None" = None) -> str:
-        """Stream the finished zip into the open binary file *out*, at most *max_bytes*.  Returns ``"ok"``, ``"gone"`` (404), ``"big"`` (over the cap) or ``"error"``; a link goes through the
+        """Stream the finished zip into the open binary file *out*, at most *max_bytes*.  Returns ``"ok"``, ``"gone"`` (404), ``"big"`` (over the cap), ``"failed"`` (500), ``"throttled"`` (429) or ``"error"``; a link goes through the
         same host rules as every transfer link."""
-        if self._file_root is None and sample is not None and not self._file_root_asked:
-            self._file_root_asked = True                          # asked once: a link of another shape teaches nothing, however often it is read
-            # a zip link is not handed out: its host is the file server's, which a download link names (one request, once; a split-host or sub-path server answers nothing at ``<server>/seafhttp``)
-            resp0 = self.session.get(f"{self.server_url}/api2/repos/{sample[0]}/file/?p={quote(sample[1], safe='/')}", timeout=self.timeout)
-            if resp0.status_code == 200:
-                self._adjust_url(resp0.text.strip().strip('"'))
+        if self._file_root is None and sample is not None:
+            with self._file_root_lock:
+                if self._file_root is None and not self._file_root_asked:
+                    # a zip link is not handed out: its host is the file server's, which a download link names (a split-host or sub-path server answers nothing at ``<server>/seafhttp``)
+                    resp0 = self.session.get(f"{self.server_url}/api2/repos/{sample[0]}/file/?p={quote(sample[1], safe='/')}", timeout=self.timeout)
+                    if resp0.status_code == 200:                  # only an answer counts as asked: a file that is gone teaches nothing, the next one may
+                        self._file_root_asked = True              # (a link of another shape teaches nothing, however often it is read)
+                        self._adjust_url(resp0.text.strip().strip('"'))
         root = self._file_root or f"{self.server_url}/seafhttp"
         url = self._reachable_url(f"{root}/zip/{quote(token, safe='')}")
         resp = self._xfer("get", url, timeout=self.timeout, stream=True, headers=_IDENTITY_ENCODING)
         try:
             if resp.status_code == 404:
                 return "gone"
+            if resp.status_code == 429:
+                return "throttled"
+            if resp.status_code == 500:                  # the task failed (PROTOCOL F32)
+                return "failed"
             if resp.status_code != 200:
                 return "error"
             total = 0

@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -109,6 +110,10 @@ class TheZipRead(unittest.TestCase):
         self.assertNotIn("r003.layer", got)
         self.assertEqual(len(got), 19)
 
+    def test_the_last_files_mark_of_a_link_names_the_file_server(self):
+        self.client._adjust_url("https://h.example.org/files/seafhttp/files/abc/name")
+        self.assertEqual(self.client._file_root, "https://h.example.org/files/seafhttp")
+
     def test_a_size_the_listing_did_not_give_is_left_to_the_caller(self):
         wanted = [(n, s + (1 if n == "r005.layer" else 0)) for n, s in self.wanted]
         got = self.fetch(wanted)
@@ -126,6 +131,36 @@ class TheZipRead(unittest.TestCase):
     def test_a_poll_that_stalls_waits_and_goes_on(self):
         self.stub.faults["zip_poll_stall"] = 3
         self.assertEqual(self.fetch(), self.data)
+
+    def test_a_server_without_progress_and_a_size_cap_splits_instead_of_stopping(self):
+        self.stub.faults["zip_no_progress"] = 1
+        self.stub.faults["zip_max_bytes"] = 600
+        with unittest.mock.patch.object(transfer, "MIN_ZIP", 100):
+            got = self.fetch()
+        self.assertGreater(self.zip.stats.splits, 0)
+        self.assertGreater(len(got), 0)
+        for name, body in got.items():
+            self.assertEqual(body, self.data[name])
+
+    def test_tasks_that_fail_when_already_small_stop_zipping(self):
+        self.client.zip_progress = lambda token: {"failed": True}          # type: ignore[method-assign]
+        self.assertEqual(self.fetch(), {})
+        self.assertFalse(self.zip.usable)
+        self.assertLessEqual(self.zip.stats.tasks, transfer.DEAD_END)
+
+    def test_a_progress_of_nothing_goes_to_the_download(self):
+        polls = []
+        self.client.zip_progress = lambda token: polls.append(1) or {"zipped": 0, "total": 0}          # type: ignore[method-assign]
+        self.assertEqual(self.fetch(), self.data)
+        self.assertEqual(len(polls), 1)
+
+    def test_a_file_that_is_gone_does_not_stop_the_file_server_being_learnt_later(self):
+        client = SeafileClient(server_url=self.stub.base_url, token="t")
+        rid = client.get_repo_id("testlib")
+        client.zip_download("none", __import__("io").BytesIO(), 10, (rid, f"{FOLDER}/gone.layer"))
+        self.assertFalse(client._file_root_asked)
+        client.zip_download("none", __import__("io").BytesIO(), 10, (rid, f"{FOLDER}/r001.layer"))
+        self.assertTrue(client._file_root_asked)                     # the next sample was asked about
 
     def test_the_zip_is_fetched_from_the_file_server_the_links_name(self):
         """A split-host or sub-path server: the download link names the file server, and the zip link is built on it (BACKLOG 11i)."""

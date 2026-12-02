@@ -442,6 +442,8 @@ class _Handler(BaseHTTPRequestHandler):
         task = getattr(stub, "zips", {}).get(token)
         if task is None or f.get("zip_gone"):
             return self._send(404, b"gone")
+        if task.get("failed"):
+            return self._send(500, b"size too large")          # PROTOCOL F32
         return self._send(200, task["data"], "application/zip")
 
     # -- batched upload and move (PROTOCOL F9, F36) -----------------------------------------------------------------------------------------
@@ -450,6 +452,8 @@ class _Handler(BaseHTTPRequestHandler):
         ``batch_upload_corrupt`` (that part name is stored with other bytes of the same length)."""
         stub, f = self.stub, self.stub.faults
         stub.batch_posts = getattr(stub, "batch_posts", 0) + 1
+        if f.get("batch_post_max_bytes") and sum(len(data) for _, data in parts) > f["batch_post_max_bytes"]:
+            return self._send(413, b"request entity too large")
         if f.get("batch_upload"):
             return self._send(f["batch_upload"], b"injected failure")
         if stub.explicit_dirs and parent != "/" and not stub.has_under(rid, parent) and parent not in stub.dirs.get(rid, set()):

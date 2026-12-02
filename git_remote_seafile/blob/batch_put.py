@@ -13,7 +13,6 @@ reports as it always did.  So any failure of any request only ends the batching.
 from __future__ import annotations
 
 import hashlib
-import os
 import re
 from typing import Any
 
@@ -22,12 +21,13 @@ from . import transfer
 from .store import StoreError
 
 STAGING = "staging"
-ENABLED = os.environ.get("SFBLOB_NO_BATCH", "") == ""
+ENABLED = not transfer.switched_off("SFBLOB_NO_BATCH")
 SMALL = 1 << 20                       # an object at or over this goes by itself
 MIN_OBJECTS = 8                       # fewer absent small objects than this are not worth a staging folder
 PARTS = 80                            # per POST
 MOVE_FAILURES = 3                     # refused moves in a row that end the moving
 POST_BYTES = 8 << 20                  # and at most this many bytes of parts
+POST_FLOOR = 256 << 10                # a 413 halves the bytes of a POST down to this
 
 
 def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -> "list[str]":
@@ -41,10 +41,16 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
         return []
     staging = f"{store.root}/{STAGING}/{pending_id}"
     moved: "list[str]" = []
+    why = ""
     try:
         client.mkdir_p(repo, staging)
         writer.uploaded = True                                     # before the first POST: a failure from here on keeps the pending file as for any upload
-        for batch in _batches(items):
+        sent = 0
+        limit = POST_BYTES
+        queue = _batches(items, limit)
+        while queue:
+            batch = queue.pop(0)
+            writer.status(f"sending small files: {sent:,} of {len(items):,}")
             parts = []
             for spec, digest, size in batch:
                 try:
@@ -55,11 +61,18 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
                     raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
                 parts.append((digest, data))
             try:
-                posted = client.upload_parts(repo, staging, parts)
-            except SeafileAPIError:
-                posted = False
-            if not posted:
+                status = client.upload_parts(repo, staging, parts)
+            except SeafileAPIError as exc:
+                why = str(exc)
+                break
+            if status == 413 and limit > POST_FLOOR and len(batch) > 1:           # a proxy's body limit: smaller requests (round 32)
+                limit //= 2
+                queue = _batches(batch + [item for later in queue for item in later], limit)
+                continue
+            if status != 200:
+                why = f"HTTP {status}"
                 break                                              # what landed is still listed and moved below
+            sent += len(batch)
         listing = client.list_dir_listing(repo, staging, fresh=True)
         sizes = {d: size for _, d, size in items}
         landed = [str(e.get("name")) for e in (listing.entries if listing is not None else ())
@@ -80,27 +93,31 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
                     return                                          # a server that refuses every move is not asked 256 times
                 if client.move_entries(repo, staging, digests[i:i + PARTS], folder):
                     moved.extend(digests[i:i + PARTS])
+                    writer.status(f"putting small files in place: {len(moved):,} of {len(landed):,}")
                     failed[0] = 0
                 else:
                     failed[0] += 1
 
         _server_writes(sorted(groups.items()), move_folder)          # a few at a time, adaptively (BACKLOG 11l)
-    except SeafileAPIError:
-        pass                                                       # the single path takes what is not there
+    except SeafileAPIError as exc:
+        why = str(exc)                                             # the single path takes what is not there
     finally:
         try:
             client.delete_entry(repo, staging)
         except Exception:                                          # noqa: BLE001 - best effort: the housekeeper removes it
             pass
+    if len(moved) < len(items):                                    # said, not silent: the rest goes one request a file (round 32)
+        writer.notes.append(f"Note: {len(items) - len(moved):,} of {len(items):,} small files could not be sent in batches" + (f" ({why[:120]})" if why else "") + "; they go one at a time, which is slower")
     return moved
 
 
-def _batches(items: "list[tuple[Any, str, int]]") -> "list[list[tuple[Any, str, int]]]":
+def _batches(items: "list[tuple[Any, str, int]]", limit: int = 0) -> "list[list[tuple[Any, str, int]]]":
     out: "list[list[tuple[Any, str, int]]]" = []
     cur: "list[tuple[Any, str, int]]" = []
     total = 0
+    limit = limit or POST_BYTES
     for item in items:
-        if cur and (len(cur) >= PARTS or total + item[2] > POST_BYTES):
+        if cur and (len(cur) >= PARTS or total + item[2] > limit):
             out.append(cur)
             cur, total = [], 0
         cur.append(item)

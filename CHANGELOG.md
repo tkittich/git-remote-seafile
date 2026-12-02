@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0rc3] - 2026-12-03
+
+**An internal release candidate** (not a public release).
+
 ### Changed
 - **Many small files move in batches (0.12 `sfblob` commands).** `put` sends small objects several to a request through the put's own `staging/` folder and moves them into place, and proves presence
   before it writes its layer; `get` and the commands that read the store's records fetch many small files by zip. Anything a batch cannot prove goes one by one as before. `SFBLOB_NO_BATCH=1` and
@@ -19,6 +23,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - The weekly sweep of `housekeeping auto` collects numbered copies (`<hash> (1)`) in `blobs/`; `status` shows a `staging/` folder and its size, and a run says when it removes one.
 - A record body is cached under its file id only when its folder is unchanged after the read.
+- From the review of `0.12.0rc2`:
+  - the numbered-copy sweep decides only from a listing that shows its own run, checks a copy of any size by streaming it, and an unfinished sweep is done again;
+  - a failed or interrupted large upload really stops the others (it did not), and at most 4 go at once;
+  - zip reads: several threads learn a split file server once, a failed or over-size task splits or stops instead of waiting or retrying;
+  - a throttle on the first request keeps the count at one; a failed folder create still cleans up numbered copies;
+  - `put` says what it is doing, ends Ctrl-C with a sentence and exit `130`, and does not read an unchanged file twice;
+  - a proxy's request limit (413) gets smaller batches, and a batch that does not work is said;
+  - the hash cache compares every field after hashing, keeps the files in hand past its cap, saves while a long hash runs, and treats a `\\?\UNC\` path as a share;
+  - `SFBLOB_NO_BATCH=0` and `SFBLOB_NO_ZIP=0` no longer switch anything off;
+  - `put` says how many bytes were new; a plain `status` that is about to free no longer says the next command will.
 
 ## [0.12.0rc1] - 2026-12-02
 
@@ -2422,6 +2436,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0rc3]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc2...0.12.0rc3
 [0.12.0rc1]: https://github.com/tkittich/git-remote-seafile/compare/v0.11.2...v0.12.0rc1
 [0.11.2]: https://github.com/tkittich/git-remote-seafile/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.7...v0.11.1

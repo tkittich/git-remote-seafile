@@ -89,7 +89,12 @@ class _Climber:
         """
         if self.forced:
             return False
-        if now - self._throttled_at < _THROTTLE_EPISODE_SECONDS or self.level <= 1:
+        if now - self._throttled_at < _THROTTLE_EPISODE_SECONDS:
+            return False
+        if self.level <= 1:                      # nothing to halve, and the search must not climb from here (round 32, Gemini 1.3)
+            self._throttled_at = now
+            self.ceiling = self.level = self.best_level = 1
+            self.settled = True
             return False
         self._throttled_at = now
         self.ceiling = max(1, self.level // 2)

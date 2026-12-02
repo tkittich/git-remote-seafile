@@ -28,8 +28,8 @@ tombstone's file id goes (``_delete_own``; ``recover._rename_back`` removes the 
 
 from __future__ import annotations
 
-import hashlib
 import json
+import os
 import re
 import threading
 from dataclasses import dataclass, field
@@ -44,7 +44,7 @@ from . import recover
 from . import runs as runs_mod
 from .overlay_put import ROOT_TRIES
 from .settings import PENDING_MARGIN, SWEEP_EVERY
-from .store import StoreError
+from .store import StoreError, _CountingHash
 
 if TYPE_CHECKING:
     from .overlay_hk import Housekeeper, Report
@@ -109,10 +109,15 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
             return True
         return rename_clock[0] is not None and hk.local_now() - rename_clock[0] > BUDGET * RENAME_SHARE
 
+    def share_clock(share: float) -> "Callable[[], bool]":
+        """A phase's share of the budget, counted from **its own start**: a long read before it is not its time (round 32, Gemini 2.2).  The run's budget still bounds all."""
+        begun = hk.local_now()
+        return lambda: over_budget() or hk.local_now() - begun > BUDGET * share
+
     # ---- the expired pending files (what a finished run quarantined is adopted below, round 26: there is no grace to wait for any more) -----------------------------------
     if report.mode == "auto" and not report.blocked and not report.disagreement:
-        _delete_expired_pending(hk, st, out, now, set(report.due), lambda: hk.local_now() - started > BUDGET / 6)      # at most a sixth of the budget (round 28, Opus 1.a)
-        _sweep_staging(hk, out, lambda: hk.local_now() - started > BUDGET / 6)
+        _delete_expired_pending(hk, st, out, now, set(report.due), share_clock(1 / 6))      # at most a sixth of the budget (round 28, Opus 1.a)
+        _sweep_staging(hk, out, share_clock(1 / 6))
     elif report.mode == "auto" and not report.blocked:                  # (a blocked run's reason is already a note: said once, round 28, Gemini 5.1)
         out.notes.append("this run frees nothing: the run's own check of its work found something wrong")
 
@@ -146,8 +151,9 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         left_of_dead: "dict[str, int]" = {}
         left_orphans = 0
         inventory, whole = _inventory_whole(hk, None if (dead_only or sweep) else folders)
+        collected = True
         if sweep and report.mode == "auto" and not report.blocked and not report.disagreement:
-            _collect_copies(hk, report, out, inventory, lambda: hk.local_now() - started > BUDGET / 3)      # BACKLOG 11e, in the weekly sweep
+            collected = _collect_copies(hk, report, out, inventory, share_clock(1 / 3))      # BACKLOG 11e, in the weekly sweep
         for xx, names in inventory.items():
             for n in sorted(names):
                 m = recover.TOMBSTONE.match(n)
@@ -171,7 +177,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                 else:
                     left_of_dead[m.group(3)] = left_of_dead.get(m.group(3), 0) + 1
         out.closed = [r for r in dead if not left_of_dead.get(r)] if whole else []      # adopted to the last tombstone (or it had none): never adopted again; a folder that disagreed with its parent may hide a name (round 23, F-B)
-        out.swept = sweep and whole and left_orphans == 0              # round 28 (Gemini 1.2): a sweep whose listings were not whole did not sweep
+        out.swept = sweep and whole and collected and left_orphans == 0              # round 28 (Gemini 1.2): a sweep whose listings were not whole did not sweep
         if folders is not None and (dead_only or sweep):
             folders = None                                              # a dead run's tombstones may be anywhere: this run lists every folder once
 
@@ -434,32 +440,53 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
 
 
 _COPY = re.compile(r"([0-9a-f]{64}) \((\d+)\)")
-COPY_MAX = 64 << 20          # a copy bigger than this is not downloaded to be judged: it stays
 
 
-def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", inventory: "dict[str, dict[str, dict[str, Any]]]", out_of_time: "Callable[[], bool]") -> None:
+def _witnessed_root(hk: "Housekeeper", run: str) -> freshness.Listing:
+    """A root that shows **this run's file** under ``gc/runs``: a root with no witness may be a lagging server's old one (PROTOCOL I9; round 32, Gemini 2.1).  Raises ``NotFresh``."""
+    root = hk.writer.fresh_root()
+    gc_dir = freshness._child(hk.store, root, "gc", "the gc folder")
+    names = freshness._child(hk.store, gc_dir, "runs", "gc/runs").names()
+    if not any(n.startswith(run) and n.endswith(".json") for n in names):
+        raise freshness.NotFresh("the run file written by this run is not in the proved gc/runs listing: nothing is decided from it")
+    return root
+
+
+def _is_the_object(hk: "Housekeeper", path: str, sha: str) -> bool:
+    """Whether the file at *path* holds the bytes *sha* names, hashed as they arrive (no copy is too big to judge)."""
+    seen = _CountingHash()
+    return bool(hk.client.download_file_to(hk.store.repo_id, path, os.devnull, hasher=seen)) and seen.hexdigest() == sha
+
+
+def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", inventory: "dict[str, dict[str, dict[str, Any]]]", out_of_time: "Callable[[], bool]") -> bool:
     """**Numbered copies ``<sha> (N)`` in ``blobs/`` (design 11 B4 and 12.2; model ``tools/batch_model.py``).**  The server makes one when two writes meet a taken name; no writer relies on it.
-    *inventory* (unproved) only says which folders to look in; each is listed again **through a proved root** and decided from that listing:
+    *inventory* (unproved) only says which folders to look in; each is listed again **through a root that shows this run's file** and decided from that listing:
 
     * ``<sha>`` is listed with **the same file id**: the copy is deleted (the same bytes stay, F8);
     * ``<sha>`` is not listed and no tombstone of it is: the copy is downloaded and hashed, and **only a copy that is that object** is touched: renamed back when the keep set names it,
-      deleted when it does not.  Anything else under such a name is left."""
+      deleted when it does not.  Anything else under such a name is left.
+
+    ``False`` when a folder was not looked at to the end (time, or no fresh root): the sweep is then not done."""
     store, client = hk.store, hk.client
     folders = sorted(xx for xx, names in inventory.items() if any(_COPY.fullmatch(n) for n in names))
-    if not folders:
-        return
     removed = restored = 0
+    complete = True
     for xx in folders:
         if out_of_time():
+            complete = False
             break
         try:
             # a root of its own for every folder: our own delete or rename changes the ids above it, so a root taken before the last folder proves nothing here (round 31, Opus: one folder a week)
-            entries = hk.writer.proved_entries(hk.writer.fresh_root(), xx)
+            entries = hk.writer.proved_entries(_witnessed_root(hk, report.run), xx)
             taken: "set[str]" = set()
+            renamed: "list[str]" = []
             for name in sorted(entries):
                 m = _COPY.fullmatch(name)
-                if m is None or entries[name].get("type") == "dir" or out_of_time():
+                if m is None or entries[name].get("type") == "dir":
                     continue
+                if out_of_time():
+                    complete = False
+                    break
                 sha, path = m.group(1), f"{store.blob_dir(m.group(1))}/{name}"
                 own = entries.get(sha)
                 if own is not None:
@@ -467,22 +494,25 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
                         client.delete_file_checked(store.repo_id, path)
                         removed += 1
                     continue
-                if sha in taken or _tombs(entries, sha) or int(entries[name].get("size") or 0) > COPY_MAX:
-                    continue
-                data = client.get_file_bytes(store.repo_id, path)
-                if data is None or hashlib.sha256(data).hexdigest() != sha:
+                if sha in taken or _tombs(entries, sha) or not _is_the_object(hk, path, sha):
                     continue
                 if sha in report.keep:
                     client.rename_entry_result(store.repo_id, path, sha)
                     taken.add(sha)
-                    restored += 1
+                    renamed.append(sha)
                 else:
                     client.delete_file_checked(store.repo_id, path)
                     removed += 1
-        except (freshness.NotFresh, SeafileAPIError, StoreError):
+            if renamed:                                             # the answer to a rename is a hint: the listing says what landed (PROTOCOL F6)
+                after = hk.writer.proved_entries(_witnessed_root(hk, report.run), xx)
+                restored += sum(1 for sha in renamed if sha in after)
+        except freshness.NotFresh:
+            complete = False
+        except (SeafileAPIError, StoreError):
             continue                                                # the next weekly sweep takes this folder again
     if removed or restored:
         out.notes.append(f"numbered copies in blobs/: removed {removed}, gave {restored} back their name")
+    return complete
 
 
 def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[], bool]") -> None:
@@ -536,7 +566,7 @@ def _body(hk: "Housekeeper", e: "dict[str, Any]") -> "dict[str, Any] | None":
         if data is not None and writer.cache is not None:
             writer.cache.put_body(e.get("id"), e.get("size"), data)
     try:
-        info = json.loads(data.decode("utf-8")) if data else None
+        info = json.loads(data.decode("utf-8")) if data and _is_done_body(data) else None
     except ValueError:
         return None
     return info if isinstance(info, dict) and isinstance(info.get("tombstones"), dict) else None

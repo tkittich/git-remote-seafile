@@ -29,6 +29,7 @@ from ..client import SeafileAPIError, SeafileConnectionError
 from ..snapshot.common import SnapshotError
 from . import cache as cache_mod
 from . import hashcache
+from . import progress
 from . import format_v1 as fmt
 from . import names, overlay_hk as hk_mod, overlay_ops, recover, refs, settings as settings_mod
 from . import record as record_mod
@@ -141,7 +142,7 @@ def _who_wrote(store: Store, st: Any, path: str, h: str) -> "tuple[str, str, int
     return None
 
 
-def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str | None", limit: int = 5) -> "list[str]":
+def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str | None", limit: int = 5, known: "dict[Path, tuple[str, int]] | None" = None) -> "list[str]":
     """Warnings for the paths this put replaces whose newest stored version another account wrote (a shared library is one namespace: told, not blocked; history keeps both).
     Round 25: the layer that gave each path its current version is found in **one pass** over the layers, and the server is asked once per such layer, never once per path."""
     if me is None:
@@ -150,7 +151,8 @@ def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str |
     changed: "dict[str, str]" = {}                                      # path -> the hash the view shows now
     for spec in specs:
         old = view.get(spec.path)
-        if old is None or (spec.source is not None and old[1] == spec.source.stat().st_size and old[2] == spec.mtime_ns and _sha256(spec.source) == old[0]):
+        if old is None or (spec.source is not None and old[1] == spec.source.stat().st_size and old[2] == spec.mtime_ns
+                           and (known[spec.source][0] if known and spec.source in known else _sha256(spec.source)) == old[0]):      # the put's own hash: not read again
             continue                                                    # new, or the same file again (size, time and bytes: round 27, Gemini 6.1, the sibling of A1): nothing is replaced
         changed[spec.path] = old[0]
     if not changed:
@@ -746,43 +748,50 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     # each source is hashed once, from the cache where it cannot have changed (BACKLOG 11n): the "already there" check and the put share the answers
     hash_all = hashcache.hasher(m.cache_dir / hashcache.CACHE_NAME if m.cache_dir else None, bool(getattr(args, "rehash", False)), sha256_file)
     known: "dict[Path, tuple[str, int]]" = {}
-    try:
-        st0 = writer.read_store()
-    except (StoreError, SeafileAPIError):
-        st0 = None
-    if st0 is not None:
-        view0 = st0.view_entries()
-        known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
-        if _already_there(view0, plan, known):
-            p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
-            ran = _housekeep_daily(m, p, sess)                          # round 27 (Gemini C8): a cron that puts an unchanged folder every night is a command like any other
-            p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped, **({"housekeeping": ran} if ran else {})})
-            return 0
-        if not st0.layers and not st0.pending:
-            old = _store_made_by_011(store)
-            if old:
-                p.note(f"Note: this store was made by 0.11 ({old}): its objects have no names here yet, and this put is the first name; `sfblob migrate` names them (nothing of theirs is lost or changed)")
-        for w in _hides(view0, plan):
-            p.note(f"Warning: {w}")
-        try:                                                            # say whose version this put replaces (told, not blocked): two machines of one account stay silent, another account is named
-            for w in replaced_versions(store, st0, plan.specs, _me(store)):
-                p.note(f"Warning: {w}")
+    with progress.Heartbeat(p.note) as beat:
+        try:
+            st0 = writer.read_store()
         except (StoreError, SeafileAPIError):
-            pass
-    try:
-        writer.hasher = (lambda paths: {path: known[path] if path in known else hash_all([path])[path] for path in paths}) if known else hash_all
-        result = writer.put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped))
-    except (SeafileConnectionError, StoreTransportError):
-        full = _quota_full(store)
-        if full:                                                        # a library over its quota cuts the upload: the server aborts the connection (measured), which is not a network fault
-            raise Refusal("quota", f"the upload was cut and the library's quota looks full ({full})", "free space (sfblob delete PATH) or ask for more quota, then run the same command again; what was stored is kept") from None
-        raise
-    except (StoreError, SeafileAPIError) as exc:
-        raise Refusal("put", str(exc)) from None
+            st0 = None
+        if st0 is not None:
+            view0 = st0.view_entries()
+            beat.set(f"reading {_n(len(plan.specs), 'file')}, {_size(plan.bytes)}")
+            known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
+            if _already_there(view0, plan, known):
+                p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
+                ran = _housekeep_daily(m, p, sess)                          # round 27 (Gemini C8): a cron that puts an unchanged folder every night is a command like any other
+                p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped, **({"housekeeping": ran} if ran else {})})
+                return 0
+            if not st0.layers and not st0.pending:
+                old = _store_made_by_011(store)
+                if old:
+                    p.note(f"Note: this store was made by 0.11 ({old}): its objects have no names here yet, and this put is the first name; `sfblob migrate` names them (nothing of theirs is lost or changed)")
+            for w in _hides(view0, plan):
+                p.note(f"Warning: {w}")
+            try:                                                            # say whose version this put replaces (told, not blocked): two machines of one account stay silent, another account is named
+                for w in replaced_versions(store, st0, plan.specs, _me(store), known=known):
+                    p.note(f"Warning: {w}")
+            except (StoreError, SeafileAPIError):
+                pass
+        beat.set(f"storing {_n(len(plan.specs), 'file')}")
+        writer.status = beat.set
+        try:
+            writer.hasher = (lambda paths: {path: known[path] if path in known else hash_all([path])[path] for path in paths}) if known else hash_all
+            result = writer.put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped))
+        except (SeafileConnectionError, StoreTransportError):
+            full = _quota_full(store)
+            if full:                                                        # a library over its quota cuts the upload: the server aborts the connection (measured), which is not a network fault
+                raise Refusal("quota", f"the upload was cut and the library's quota looks full ({full})", "free space (sfblob delete PATH) or ask for more quota, then run the same command again; what was stored is kept") from None
+            raise
+        except (StoreError, SeafileAPIError) as exc:
+            raise Refusal("put", str(exc)) from None
     if not result.stored:
         raise Refusal("put", result.why or "the put was not stored", "run it again")
     total = plan.bytes
-    p.line(f"store {name}: {_n(len(plan.specs), 'file')}, {_size(total)}")
+    for w in writer.notes:
+        p.note(w)
+    new_bytes = sum(writer.new_objects.values())
+    p.line(f"store {name}: {_n(len(plan.specs), 'file')}, {_size(total)}" + (f" ({_size(new_bytes)} new)" if new_bytes < total else ""))
     for ln in plan.lines:
         p.line(ln)
     for sk in plan.skipped[:5]:
@@ -792,7 +801,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     layer = result.layer.id if result.layer else ""
     p.line(f"layer {layer[:12]}   (the id of this put)")
     hk_done = _housekeep_daily(m, p, sess)
-    p.result({"store": name, "files": len(plan.specs), "bytes": total, "layer": layer, "skipped": plan.skipped, "names": [s.path for s in plan.specs], **({"housekeeping": hk_done} if hk_done else {})})
+    p.result({"store": name, "files": len(plan.specs), "bytes": total, "new_bytes": new_bytes, "layer": layer, "skipped": plan.skipped, "names": [s.path for s in plan.specs], **({"housekeeping": hk_done} if hk_done else {})})
     return 0
 
 
@@ -1550,7 +1559,9 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             how = "" if doc["housekeeping"] == "auto" else ": housekeeping is " + doc["housekeeping"] + ", so they stay; `sfblob config housekeeping auto` frees them"
             if doc["housekeeping"] == "auto" and doc.get("last_run"):          # round 28 (Gemini, Opus): say when the next automatic run may come, so "due" is not a mystery
                 nxt = doc["last_run"] + hk_mod.DAY - ov.DRIFT
-                how = (f": the next automatic run may come after {overlay_ops.iso(nxt)} (a run that left work: an hour after it)" if nxt > now_ts else ": the next command that can write runs it") + "; `sfblob free` frees them now"
+                plain = not (args.dry_run or args.verify or args.deep or args.repair or args.accept_revert)          # this very command may run it, below
+                how = (f": the next automatic run may come after {overlay_ops.iso(nxt)} (a run that left work: an hour after it)" if nxt > now_ts
+                       else (": a run is due" if plain else ": the next command that can write runs it")) + "; `sfblob free` frees them now"
             p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
         if doc["dead_runs"]:
             p.line(f"  {_n(doc['dead_runs'], 'housekeeping run')} ended without finishing; a later run takes over what they left")
@@ -1783,6 +1794,9 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
     except (StoreError, SeafileAPIError) as exc:
         p.refusal(Refusal("store", str(exc)))
         return EXIT_REFUSED
+    except KeyboardInterrupt:
+        p.refusal(Refusal("interrupted", "interrupted", "run the same command again: what was already stored is kept", 130))
+        return 130
     finally:
         while m.open_caches:
             m.open_caches.pop().close()

@@ -386,7 +386,10 @@ def _is_network_fs(path: Path) -> bool:
     """Whether ``path`` lives on a filesystem another machine's clock stamps."""
     text = str(path)
     if os.name == "nt":
-        if text.startswith(chr(92) * 2) and not text.startswith(chr(92) * 2 + "?" + chr(92)):
+        extended = chr(92) * 2 + "?" + chr(92)
+        if text.upper().startswith(extended + "UNC" + chr(92)):          # the long form of a share (round 32)
+            return True
+        if text.startswith(chr(92) * 2) and not text.startswith(extended):
             return True
         try:
             import ctypes

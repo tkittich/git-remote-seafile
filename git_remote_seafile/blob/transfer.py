@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import struct
 import tempfile
+import threading
 import time
 import zipfile
 import zlib
@@ -33,7 +34,14 @@ MIN_ZIP = 1024 * 1024
 POLL_STEPS = (0.05, 0.1, 0.2, 0.5, 1.0)
 POLL_TIMEOUT = 120.0
 GONE_WAITS = (0.2, 0.5, 1.0, 2.0)    # between downloads when the server has no progress to give
-ENABLED = os.environ.get("SFBLOB_NO_ZIP", "") == ""         # ``SFBLOB_NO_ZIP=1`` turns every zip read off: records, ``get`` and the read-back of staging
+
+
+def switched_off(name: str) -> bool:
+    """Whether the environment switch *name* is set; ``0``, ``false`` and ``no`` mean it is not (round 32: ``SFBLOB_NO_BATCH=0`` turned batching off)."""
+    return os.environ.get(name, "").strip().lower() not in ("", "0", "false", "no")
+
+
+ENABLED = not switched_off("SFBLOB_NO_ZIP")         # ``SFBLOB_NO_ZIP=1`` turns every zip read off: records, ``get`` and the read-back of staging
 DEAD_END = 3                         # this many tasks in a row that end with nothing to read stop zipping for the session (a proxy page, a wrong file host)
 MIN_BATCH = 2                        # a single name is read as a folder (F32)
 
@@ -56,6 +64,7 @@ class Zip:
         self.stats = ZipStats()
         self._sleep = sleep
         self._dead = 0
+        self._lock = threading.Lock()                # ``Store.prefetch_zip`` reads several folders at once through one session state (round 32)
 
     @property
     def usable(self) -> bool:
@@ -97,9 +106,11 @@ class Zip:
             result = self._one(repo_id, folder, group)
             if isinstance(result, dict):
                 out.update(result)
-                self.stats.files += len(result)
+                with self._lock:
+                    self.stats.files += len(result)
             elif result == "split":
-                self.stats.splits += 1
+                with self._lock:
+                    self.stats.splits += 1
                 mid = len(group) // 2
                 pending[0:0] = [g for g in (group[:mid], group[mid:]) if len(g) >= MIN_BATCH]
             elif result == "replan":
@@ -109,13 +120,15 @@ class Zip:
     def _one(self, repo_id: str, folder: str, group: "list[tuple[str, int]]") -> "dict[str, bytes] | str":
         """One task.  A dict (the members that matched; may be fewer than asked), ``"split"``, ``"replan"`` or ``"stop"`` (zipping is off for the session)."""
         names = [n for n, _ in group]
-        self.stats.tasks += 1
+        with self._lock:
+            self.stats.tasks += 1
         kind, detail = self.client.zip_task(repo_id, folder, names)
         if kind in ("missing", "failed"):
             return "split"
         if kind == "long":
-            self.max_url = max(MIN_URL, self.max_url // 2)
-            self.max_names = max(MIN_BATCH, min(self.max_names, len(group) // 2))          # a server that counts names, not bytes, is found the same way
+            with self._lock:
+                self.max_url = max(MIN_URL, self.max_url // 2)
+                self.max_names = max(MIN_BATCH, min(self.max_names, len(group) // 2))          # a server that counts names, not bytes, is found the same way
             self.stats.events.append(f"414: task line limit now {self.max_url} bytes, {self.max_names} names")
             return "replan" if self.plan(group) != [group] else "split"          # a replan that changes nothing would ask for ever
         if kind != "ok":
@@ -134,8 +147,10 @@ class Zip:
         return self._download(token, folder, group, repo_id)
 
     def _dead_end(self, why: str) -> str:
-        self._dead += 1
-        return self._stop("error", why) if self._dead >= DEAD_END else "split"
+        with self._lock:
+            self._dead += 1
+            dead = self._dead
+        return self._stop("error", why) if dead >= DEAD_END else "split"
 
     def _stop(self, kind: str, detail: str) -> str:
         self.stats.refused = f"{kind}: {detail}"
@@ -143,8 +158,12 @@ class Zip:
 
     def _shrink(self, group: "list[tuple[str, int]]") -> str:
         """A failed task (any reason) is taken as too big: the ceiling goes to half of what was asked (an admin's ``max_download_dir_size`` is learnt, not assumed), then the group splits."""
-        self.max_zip = max(MIN_ZIP, min(self.max_zip, sum(size for _, size in group)) // 2)
+        asked = sum(size for _, size in group)
+        with self._lock:
+            self.max_zip = max(MIN_ZIP, min(self.max_zip, asked) // 2)
         self.stats.events.append(f"task failed: archive limit now {self.max_zip}")
+        if asked <= MIN_ZIP:                           # too small to be too big: something else is wrong, and a few of these stop zipping (round 32, Gemini 3.3)
+            return self._dead_end("zip tasks keep failing")
         return "split"
 
     def _wait(self, token: str) -> str:
@@ -160,8 +179,11 @@ class Zip:
             if status.get("failed"):
                 return "big"
             total = status.get("total")
-            if isinstance(total, int) and total > 0 and status.get("zipped") == total:
-                return "done"
+            if isinstance(total, int) and not isinstance(total, bool):
+                if total > 0 and status.get("zipped") == total:
+                    return "done"
+                if total == 0 and status.get("zipped") == 0:
+                    return "gone"                      # nothing to wait on: the download says what there is
             if time.monotonic() > deadline:
                 return "stalled"
             self._sleep(POLL_STEPS[min(step, len(POLL_STEPS) - 1)])
@@ -178,7 +200,7 @@ class Zip:
             with os.fdopen(fd, "wb") as fh:
                 state = self.client.zip_download(token, fh, cap, (repo_id, "/" + folder.strip("/") + "/" + group[0][0]))
                 for pause in waits:                                   # no progress to wait on: an archive still being made is asked for again
-                    if state not in ("gone", "error"):
+                    if state not in ("gone", "error"):          # a 500 is a failed task and a 429 is not to be asked again
                         break
                     self._sleep(pause)
                     fh.seek(0)
@@ -188,12 +210,17 @@ class Zip:
                 return self._dead_end("the zip download is gone")
             if state == "big":
                 return "split"
+            if state == "failed":
+                return self._shrink(group)
+            if state == "throttled":
+                return self._stop("throttled", "the zip download was refused with 429")
             if state != "ok":
                 return self._stop("error", "the zip download failed")
             members = self._members(tmp, folder, group)
             if members == "split":
                 return self._dead_end("the download is not a readable zip")
-            self._dead = 0
+            with self._lock:
+                self._dead = 0
             return members
         finally:
             try:

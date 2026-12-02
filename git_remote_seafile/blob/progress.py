@@ -9,8 +9,9 @@ snapshot tool's own (``payload_upload._progress_line``), so every long phase of 
 from __future__ import annotations
 
 import sys
+import threading
 import time
-from typing import IO
+from typing import IO, Callable
 
 
 class Progress:
@@ -49,3 +50,38 @@ class Progress:
             self.stream.write("\r" + " " * 79 + "\r")
             self.stream.flush()
         self._drawn = False
+
+
+FIRST = 3.0          # seconds before a put's first line
+EVERY = 5.0          # and between lines
+
+
+class Heartbeat:
+    """What a long ``put`` of the store is doing (round 32: minutes of an empty terminal).  ``set(text)`` names the step; while the block runs, a thread passes the newest text to *emit* with the
+    seconds since the start.  A command that ends within ``FIRST`` seconds prints nothing."""
+
+    def __init__(self, emit: "Callable[[str], None]") -> None:
+        self._emit = emit
+        self._text = ""
+        self._done = threading.Event()
+        self._thread = threading.Thread(target=self._run, name="grs-progress", daemon=True)
+        self._started = 0.0
+
+    def set(self, text: str) -> None:
+        self._text = text                       # one reference store: safe from any thread
+
+    def __enter__(self) -> "Heartbeat":
+        self._started = time.monotonic()
+        self._thread.start()
+        return self
+
+    def __exit__(self, *exc: object) -> None:
+        self._done.set()
+        self._thread.join()
+
+    def _run(self) -> None:
+        wait = FIRST
+        while not self._done.wait(wait):
+            wait = EVERY
+            if self._text:
+                self._emit(f"put: {self._text} ({int(time.monotonic() - self._started)} s)")
