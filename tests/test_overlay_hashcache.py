@@ -65,6 +65,23 @@ class TheHashCache(_Cli):
         self.ok("put", "tree")
         self.assertIn("f3.txt", self.reads)                        # the change time moved (a FAT volume would wait out its window instead)
 
+    def test_a_network_share_and_another_machines_cache_are_never_trusted(self):
+        from git_remote_seafile.snapshot import payload_manifest
+        self.ok("put", "tree")
+        time.sleep(2.5)
+        for name, value in (("_is_network_fs", lambda _p: True), ("_machine_id", lambda: "another/0x1")):
+            with unittest.mock.patch.object(payload_manifest, name, value):
+                from git_remote_seafile.blob import hashcache
+                seen: "list[str]" = []
+
+                def plain(path, seen=seen):
+                    seen.append(path.name)
+                    return "0" * 64, 1
+
+                self.reads.clear()
+                hashcache.hasher(self.work / "meta" / hashcache.CACHE_NAME, False, plain)([self.home / "tree" / "f0.txt"])
+                self.assertTrue(seen or self.reads, name)
+
     def test_rehash_reads_everything(self):
         self.ok("put", "tree")
         time.sleep(2.5)

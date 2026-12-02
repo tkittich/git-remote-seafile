@@ -17,7 +17,7 @@ from git_remote_seafile.blob import batch_put, store as store_mod  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 
-class TheLargeUploads(_Cli):
+class _Large(_Cli):
     N = 6
 
     def setUp(self) -> None:
@@ -50,6 +50,8 @@ class TheLargeUploads(_Cli):
         folders = {k.split("/blobs/")[1].split("/")[0] for k in self.stub.files[self.rid] if "/blobs/" in k}
         self.assertTrue(all("(" not in f for f in folders))
 
+
+class TheLargeUploads(_Large):
     def test_large_files_are_uploaded_from_worker_threads_and_stored_exactly(self):
         self.ok("put", "big")
         self.stored()
@@ -68,6 +70,61 @@ class TheLargeUploads(_Cli):
             code, out, err = self.sf("put", "big")
         self.assertNotEqual(code, 0, out)
         self.assertFalse([k for k in self.stub.files[self.rid] if "/layers/" in k])
+
+
+class TheLargeUploadIsChecked(_Large):
+    def test_a_file_that_was_stored_as_other_bytes_than_were_hashed_fails_the_put(self):
+        real = store_mod.Store.put
+
+        def other(this, path, *a, **k):
+            done = real(this, path, *a, **k)
+            if pathlib.Path(path).name == "f1.bin":
+                from git_remote_seafile.blob import refs
+                return store_mod.Put(refs.full("sha256:" + "0" * 64), done.size, uploaded=True)
+            return done
+
+        with unittest.mock.patch.object(store_mod.Store, "put", other):
+            code, out, err = self.sf("put", "big")
+        self.assertNotEqual(code, 0)
+        self.assertIn("changed while it was being put", out + err)
+
+
+class TheLargeUploadStops(_Large):
+    def test_a_failure_ends_the_others_at_their_next_block(self):
+        import time
+        finished: "list[str]" = []
+
+        def slow(this, path, *a, **k):
+            if pathlib.Path(path).name == "f5.bin":              # the largest: first in the queue
+                time.sleep(0.1)
+                raise store_mod.StoreError("injected")
+            for step in range(40):
+                time.sleep(0.05)
+                k["progress"](step, 40)
+            finished.append(pathlib.Path(path).name)
+            raise store_mod.StoreError("not reached")
+
+        with unittest.mock.patch.object(store_mod.Store, "put", slow), unittest.mock.patch.dict("os.environ", {"SFBLOB_WORKERS": "3"}):
+            t = time.time()
+            code, out, err = self.sf("put", "big")
+        self.assertNotEqual(code, 0)
+        self.assertEqual(finished, [])
+        self.assertLess(time.time() - t, 1.9)
+
+    def test_a_throttled_upload_is_sent_again(self):
+        real = store_mod.Store.put
+        once = []
+
+        def throttled(this, path, *a, **k):
+            if pathlib.Path(path).name == "f1.bin" and not once:
+                once.append(1)
+                raise store_mod.StoreError("upload failed: HTTP 429 Too Many Requests")
+            return real(this, path, *a, **k)
+
+        with unittest.mock.patch.object(store_mod.Store, "put", throttled):
+            self.ok("put", "big")
+        self.assertEqual(once, [1])
+        self.stored()
 
 
 class TheFanOutListings(_Cli):

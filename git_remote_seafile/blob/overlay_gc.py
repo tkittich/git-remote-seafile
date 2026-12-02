@@ -449,12 +449,12 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
     if not folders:
         return
     removed = restored = 0
-    try:
-        root = hk.writer.fresh_root()
-        for xx in folders:
-            if out_of_time():
-                break
-            entries = hk.writer.proved_entries(root, xx)
+    for xx in folders:
+        if out_of_time():
+            break
+        try:
+            # a root of its own for every folder: our own delete or rename changes the ids above it, so a root taken before the last folder proves nothing here (round 31, Opus: one folder a week)
+            entries = hk.writer.proved_entries(hk.writer.fresh_root(), xx)
             taken: "set[str]" = set()
             for name in sorted(entries):
                 m = _COPY.fullmatch(name)
@@ -479,8 +479,8 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
                 else:
                     client.delete_file_checked(store.repo_id, path)
                     removed += 1
-    except (freshness.NotFresh, SeafileAPIError, StoreError):
-        pass                                                        # the next weekly sweep goes on
+        except (freshness.NotFresh, SeafileAPIError, StoreError):
+            continue                                                # the next weekly sweep takes this folder again
     if removed or restored:
         out.notes.append(f"numbered copies in blobs/: removed {removed}, gave {restored} back their name")
 

@@ -67,6 +67,21 @@ class TheNumberedCopies(_Left):
         self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
         self.assertIn(self.key(other) + " (1)", self.stub.files[self.rid])
 
+    def test_one_sweep_takes_every_folder(self):
+        shas = [hashlib.sha256(x).hexdigest() for x in (b"alpha", b"bravo")]
+        self.assertNotEqual(shas[0][:2], shas[1][:2])
+        self.seed(self.key(shas[0]) + " (1)", b"alpha")
+        self.seed(self.key(shas[1]) + " (1)", b"bravo")
+        self.collect(set(shas))
+        self.assertEqual([k for k in self.stub.files[self.rid] if k.endswith(" (1)") and "/blobs/" in k], [])
+
+    def test_a_kept_name_is_never_given_to_a_copy_with_other_bytes(self):
+        sha = hashlib.sha256(b"theta").hexdigest()
+        self.seed(self.key(sha) + " (1)", b"not theta")
+        self.collect({sha})
+        self.assertNotIn(self.key(sha), self.stub.files[self.rid])
+        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+
     def test_a_copy_beside_a_tombstone_is_left(self):
         sha = hashlib.sha256(b"zeta").hexdigest()
         self.seed(self.key(sha) + " (1)", b"zeta")

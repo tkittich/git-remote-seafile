@@ -671,26 +671,38 @@ class OverlayWriter:
         local = threading.local()
         snapshot = dict(presence)
         done: "set[str]" = set()
+        stop = threading.Event()
+        gave_up: "list[str]" = []
 
-        def one(digest: str) -> None:
+        def one(digest: str) -> "tuple[str, str] | None":
             if not hasattr(local, "store"):
                 local.store = self.store.clone()
             spec, _size = todo[digest]
             at = [0]
 
             def progress(now: int, _total: int) -> None:
+                if stop.is_set():
+                    raise StoreError("stopped: another upload of this put failed, or it was interrupted")       # ends this transfer at its next block
                 meter.add(max(now - at[0], 0))
                 at[0] = now
 
             assert spec.source is not None
-            stored = local.store.put(spec.source, progress=progress, presence=dict(snapshot))
+            try:
+                stored = local.store.put(spec.source, progress=progress, presence=dict(snapshot))
+            except (StoreError, SeafileAPIError) as exc:
+                if climb.throttle_status(str(exc)):
+                    return "throttled", str(exc)                 # the queue sends it again, with fewer in flight
+                raise
             if stored.ref.hex != digest:
                 raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
             done.add(digest)
+            return None
 
         count, typed = climb.env_workers("SFBLOB_WORKERS", os.environ.get("SFBLOB_WORKERS", ""), climb._UPLOAD_MAX_JOBS)
         order = sorted(todo, key=lambda d: -todo[d][1])                  # largest first: the last in flight is small
-        climb.run_climbing(order, one, ceiling=min(count, len(order)), meter=meter, exhausted=lambda _d, _m: None, forced=typed, say=lambda _line: None)
+        climb.run_climbing(order, one, ceiling=min(count, len(order)), meter=meter, exhausted=lambda _d, message: gave_up.append(message), forced=typed, say=lambda _line: None, abort=stop.set)
+        if gave_up:
+            raise StoreError(gave_up[0])
         for digest in done:
             presence[digest] = todo[digest][1]
         return done

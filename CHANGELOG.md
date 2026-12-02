@@ -12,7 +12,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   before it writes its layer; `get` and the commands that read the store's records fetch many small files by zip. Anything a batch cannot prove goes one by one as before. `SFBLOB_NO_BATCH=1` and
   `SFBLOB_NO_ZIP=1` turn them off. A housekeeper run in `housekeeping auto` removes a staging folder left by a killed put.
 
-- `put` does not read a file again that cannot have changed (payload mode's rules; `--rehash` reads everything), hashes several files at a time, and uploads files of 1 MiB or more several at a
+- A `put` of files that are all unchanged reads none of them (payload mode's rules; `--rehash` reads everything; a put with some changed files still reads each file once, to check what it
+  names). `put` hashes several files at a time, and uploads files of 1 MiB or more several at a
   time; the number of requests or uploads in flight is found at run time (`SFBLOB_WORKERS=N` fixes it).
 
 ### Fixed

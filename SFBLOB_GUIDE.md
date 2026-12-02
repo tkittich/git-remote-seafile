@@ -143,7 +143,8 @@ The vault must be in the store's own library (a server-side copy works inside on
 
 ## Files that have not changed
 
-`put` remembers the hash of every file it read, and does not read it again while its size, modification time, inode and change time are the same (the rules payload mode uses: a very recent file, a
+`put` remembers the hash of every file it read. When nothing you name has changed it reads none of them again (when something has, each file is read once, to check what is named). A file counts as
+unchanged while its size, modification time, inode and change time are the same (the rules payload mode uses: a very recent file, a
 FAT or exFAT volume and a network share are read again). `sfblob put --rehash` reads everything.
 
 ## Many small files
