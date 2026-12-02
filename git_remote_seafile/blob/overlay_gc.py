@@ -107,8 +107,8 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     # ---- the expired pending files (what a finished run quarantined is adopted below, round 26: there is no grace to wait for any more) -----------------------------------
     if report.mode == "auto" and not report.blocked and not report.disagreement:
         _delete_expired_pending(hk, st, out, now, set(report.due), lambda: hk.local_now() - started > BUDGET / 6)      # at most a sixth of the budget (round 28, Opus 1.a)
-    elif report.mode == "auto":
-        out.notes.append("this run frees nothing: " + ((report.blocked_why or "see the note above") if report.blocked else "the run's own check of its work found something wrong"))
+    elif report.mode == "auto" and not report.blocked:                  # (a blocked run's reason is already a note: said once, round 28, Gemini 5.1)
+        out.notes.append("this run frees nothing: the run's own check of its work found something wrong")
 
     # ---- the batch -------------------------------------------------------------------------------------------------------------------------------
     # Round 26 (Opus, plan step 4): a run that is blocked (the library's history is too short to free anything) or that doubts its own keep set renames no *new* object (it still adopts the leftovers of runs that died, not those of finished runs: round 28, Opus 1.c): the tombstones it

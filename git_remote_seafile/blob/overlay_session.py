@@ -120,7 +120,7 @@ def open_address(m: Machine, address: str) -> Store:
         return m.open_store(address)
     from . import cli
     try:
-        return cli.open_store(address, str(m.cache_dir) if m.cache_dir else None)
+        return cli.open_store(address, str(m.objects_dir) if m.objects_dir else None)
     except cli.UsageError as exc:
         raise Refusal("bad-address", str(exc), "sfblob init seafile://LIBRARY/FOLDER") from None
 

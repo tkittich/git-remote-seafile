@@ -167,3 +167,53 @@ class TheVerifySubset(_Cli):
             self.assertIn("K/N", out + err)
         code, out, err = self.sf("status", "--subset", "1/3")
         self.assertEqual(code, 1)
+
+
+class TheRound28Cli(_Cli):
+    def test_status_stops_saying_due_once_an_auto_run_has_freed_the_object(self):
+        """Round 28 (Gemini 4.3): the records say an object is due for ever; only what is still listed under its own name is."""
+        self.ok("init", ADDRESS)
+        self.stub.faults["keep_days"] = -1
+        self.ok("config", "wait", "2h")
+        self.ok("config", "housekeeping", "auto")
+        self.write("a.txt", b"hello")
+        self.ok("put", "a.txt")
+        self.ok("delete", "a.txt", "--yes")
+        self.stub.clock += 2 * 86400
+        self.ok("status")                                                # the daily run frees it
+        self.assertNotIn("due to free", self.ok("status"))
+
+    def test_a_non_owners_delete_does_not_promise_a_date(self):
+        """Round 28 (DeepSeek R28-3): the history length is unknown to that account, so no run ever frees from it."""
+        self.ok("init", ADDRESS)
+        self.ok("config", "housekeeping", "auto")
+        self.write("a.txt", b"hello")
+        self.ok("put", "a.txt")
+        self.store.client.get_history_limit = lambda repo: None           # type: ignore[method-assign]
+        out = self.ok("delete", "a.txt", "--yes")
+        self.assertIn("the bytes cannot be freed from this account yet", out)
+        self.assertNotIn("space may come back from", out)
+
+    def test_root_remove_dry_run_changes_nothing(self):
+        self.write("work/x.txt", b"x")
+        self.ok("root", "work", str(self.home / "work"))
+        out = self.ok("root", "work", "--remove", "--dry-run")
+        self.assertIn("would forget", out)
+        self.assertIn("work", self.machine.roots.load())
+
+    def test_status_paths_shows_the_object_cache_that_sfblob_cache_moves(self):
+        import os
+        old = os.environ.get("SFBLOB_CACHE")
+        os.environ["SFBLOB_CACHE"] = str(self.work / "objects-here")
+        self.addCleanup(lambda: os.environ.pop("SFBLOB_CACHE") if old is None else os.environ.__setitem__("SFBLOB_CACHE", old))
+        out = self.ok("status", "--paths")
+        self.assertIn("objects-here", out)
+
+    def test_the_same_note_is_said_once(self):
+        import io as _io
+        err = _io.StringIO()
+        p = overlay_cli.Printer(False, _io.StringIO(), err)
+        p.note("Note: same")
+        p.note("Note: same")
+        p.note("Note: other")
+        self.assertEqual(err.getvalue(), "Note: same\nNote: other\n")

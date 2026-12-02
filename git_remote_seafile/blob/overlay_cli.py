@@ -27,6 +27,7 @@ from typing import Any, TextIO
 
 from ..client import SeafileAPIError, SeafileConnectionError
 from ..snapshot.common import SnapshotError
+from . import cache as cache_mod
 from . import format_v1 as fmt
 from . import names, overlay_hk as hk_mod, overlay_ops, recover, refs, settings as settings_mod
 from . import record as record_mod
@@ -49,6 +50,7 @@ class Printer:
     def __init__(self, as_json: bool, out: TextIO, err: TextIO) -> None:
         self.json, self.out, self.err = as_json, out, err
         self.lines: "list[str]" = []
+        self._noted: "set[str]" = set()
 
     def line(self, text: str) -> None:
         if not self.json:
@@ -56,7 +58,8 @@ class Printer:
         self.lines.append(text)
 
     def note(self, text: str) -> None:
-        if not self.json:
+        if not self.json and text not in self._noted:                    # the same sentence twice in one command is said once (a non-owner's status said it three times)
+            self._noted.add(text)
             self.err.write(text + "\n")
 
     def result(self, payload: "dict[str, Any]") -> None:
@@ -188,6 +191,7 @@ class Machine:
     env: "dict[str, str]" = field(default_factory=lambda: dict(os.environ))
     label: str = field(default_factory=default_label)
     open_store: "Callable[[str], Store] | None" = None            # address -> Store; ``None``: the 0.11 opener (a real server)
+    objects_dir: "Path | None" = None                              # the 0.11 object cache (``None``: its default, which ``$SFBLOB_CACHE`` moves); NOT the record cache ``cache_dir`` (round 28, Gemini 4.4)
     open_vault: "Callable[[str], Store] | None" = None            # address -> a vault's payload, read-only (``migrate --from-payload-vault``); ``None``: the 0.11 opener
     now: "Callable[[], float] | None" = None
     wsl_mounts: "dict[str, str] | None" = None
@@ -346,7 +350,7 @@ def _open_vault(m: Machine, url: str) -> Store:
     from . import cli as blob_cli
     blob_cli._PAYLOAD_VAULT = True
     try:
-        return blob_cli.open_store(url, str(m.cache_dir) if m.cache_dir else None)
+        return blob_cli.open_store(url, str(m.objects_dir) if m.objects_dir else None)
     finally:
         blob_cli._PAYLOAD_VAULT = False
 
@@ -401,6 +405,10 @@ def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Ses
 # ---- root ---------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_root(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if args.remove:
+        if args.dry_run:
+            p.line(f"would forget {args.name} on this machine; nothing is changed")
+            p.result({"root": args.name, "removed": False, "dry_run": True})
+            return 0
         m.roots.remove(args.name)
         p.line(f"{args.name} is forgotten on this machine (the marker file stays in the folder)")
         p.result({"root": args.name, "removed": True})
@@ -855,7 +863,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = sess.name, sess.entry, sess.store
     read_warning(store, p)
     st = sess.writer.read_store()
-    view = _view_at(st, args.at)
+    view = _view_at(st, args.at, overlay_ops.server_now(store, st))
     flavor = m.flavor
     home = m.realpath(m.home)
     restored = skipped = failed = 0
@@ -1047,8 +1055,11 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         else:
             p.line(f"NOT deleted: {what} is still in the view after the delete was written twice (a layer listed before it still shows it): run " + (f"`sfblob ls --at {d.target[:12]}`" if d.layer else f"`sfblob ls {_quote(what)}`") + " and try again")
         out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "retried": d.retried, "proved": d.proved, "tied": d.tied})
-    if mode_name == "auto":
-        p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT)} at the earliest (the bytes may go from then, at the first housekeeping run after it; the library's own history expiry decides when quota returns)")
+    can_free, why_not = hk_mod.history_allows(store.client.get_history_limit(store.repo_id), wait)
+    if mode_name == "auto" and not can_free:
+        p.line(f"the bytes cannot be freed from this account yet: {why_not}")           # round 28 (DeepSeek R28-3, Gemini 5.1): never a date for a promise nothing keeps
+    elif mode_name == "auto":
+        p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT)} at the earliest (the bytes go at the first housekeeping run after it, and your quota returns as soon as they are deleted)")
     else:
         p.line(f"housekeeping is {mode_name}: nothing is freed until `sfblob config housekeeping auto`; the files are hidden and `undo` brings them back until the date above")
     hk_done = _housekeep_daily(m, p, sess)
@@ -1059,7 +1070,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 _AGE = re.compile(r"^(\d{1,4})(d|w|h|min)$")
 
 
-def _view_at(st: Any, text: "str | None") -> "dict[str, tuple[str, int, int, bool]]":
+def _view_at(st: Any, text: "str | None", now: "int | None" = None) -> "dict[str, tuple[str, int, int, bool]]":
     """The namespace as ``--at`` says: a **layer id** (6 or more hex digits: that layer and the layers it had seen), an **age** (``30d``, ``2w``, ``6h``, ``90min``: by the server's own newest
     listed time, never the client's clock) or an **ISO date** (a date alone is the end of that day).  Every delete record applies in every reading (delete removes from history)."""
     if text is None:
@@ -1071,7 +1082,7 @@ def _view_at(st: Any, text: "str | None") -> "dict[str, tuple[str, int, int, boo
             raise Refusal(exc.code, exc.reason, exc.hint) from None
     age = _AGE.match(text)
     if age:
-        return st.view_entries(at_date=int(overlay_ops.server_floor(st) - int(age.group(1)) * {"d": 86400, "w": 7 * 86400, "h": 3600, "min": 60}[age.group(2)]))
+        return st.view_entries(at_date=int((now if now is not None else overlay_ops.server_floor(st)) - int(age.group(1)) * {"d": 86400, "w": 7 * 86400, "h": 3600, "min": 60}[age.group(2)]))
     try:
         from datetime import datetime, time as dtime
         when = datetime.fromisoformat(text.replace(" ", "T"))
@@ -1255,9 +1266,17 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     for d in live:
         row = by_record.get(d.id, {})
         rows.append({"id": d.id, "target": _what(d), "cmd": f"sfblob undo --at {d.id[:12]}" if d.obj["path"] is None else f"sfblob undo {_quote(d.obj['path'])}", "deleted": d.mtime, "undo_until": d.mtime + d.obj["wait"] - ov.DRIFT, "space_back": row.get("space_back")})
-    keep, due_now = st.keep_set(int(now))                               # round 27 (Gemini Cut 2 #4, Opus 5a): what a run would free now, from the records already read (no request)
+    keep, due_now = st.keep_set(int(now))                               # round 27 (Gemini Cut 2 #4, Opus 5a): what a run would free now, from the records already read
     sizes = {h: size for layer in st.valid_layers() for h, size, _m, _x in ov.entries_of(layer).values()}
     due = {h: sizes[h] for h in due_now if h in sizes}
+    try:                                                                # round 28 (Gemini 4.3): the records say an object is due for ever, so what an ``auto`` run already deleted is dropped: only objects still listed under their own name are due
+        present: "set[str]" = set()
+        for xx in sorted({h[:2] for h in due}):
+            listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
+            present |= {str(e.get("name")) for e in (listing.entries if listing is not None else [])}
+        due = {h: size for h, size in due.items() if h in present}
+    except (StoreError, SeafileAPIError):
+        pass                                                            # not listable now: the records' answer stands
     try:
         runs = runs_mod.runs(store)
     except (StoreError, SeafileAPIError):
@@ -1373,7 +1392,7 @@ def _paths(m: Machine, p: Printer) -> int:
     from .. import appdirs
     rows = [("config", str(m.config_dir), "the list of stores and the named roots; worth backing up"),
             ("cache", str(m.cache_dir) if m.cache_dir else "", "the record cache; disposable"),
-            ("objects", str(appdirs.cache_dir() / "blobs"), "the object cache and the put log (the raw commands); disposable; $SFBLOB_CACHE moves it"),
+            ("objects", str(m.objects_dir or cache_mod.default_dir()), "the object cache and the put log (the raw commands); disposable; $SFBLOB_CACHE moves it"),
             ("credentials", appdirs.describe()[2][1], "")]
     for what, where, note in rows:
         p.line(f"{what:12s} {where}" + (f"   ({note})" if note else ""))
@@ -1490,7 +1509,7 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.line("nothing deleted can be undone")
         p.result({"store": name, "deleted": rows})
         return 0
-    view = _view_at(st, args.at)
+    view = _view_at(st, args.at, overlay_ops.server_now(store, st))
     typed = args.path or "."
     if args.history:
         return _ls_history(m, p, entry, st, name, args.path)
