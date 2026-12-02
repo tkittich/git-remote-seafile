@@ -258,14 +258,16 @@ class TheFreeVerb(_Cli):
         self._deleted_folder(30)
         self.ok("config", "housekeeping", "auto")
         self._with_a_limit(10)
-        base = self.machine.now
-        calls = {"n": 0}
+        from git_remote_seafile.blob import overlay_hk as hk_mod
+        real_report = hk_mod.Housekeeper.report
 
-        def later():
-            calls["n"] += 1
-            return base() + 100.0 * calls["n"]                          # each look at the clock is 100 s later than the last
-        self.machine.now = later
-        code, out, err = self.sf("free", "--max-time", "1min", "--json")
+        def slow_report(hk):
+            out = real_report(hk)
+            self.stub.clock += 3700                                     # a run "took" more than the hour the limit allows
+            return out
+        hk_mod.Housekeeper.report = slow_report                          # type: ignore[method-assign]
+        self.addCleanup(setattr, hk_mod.Housekeeper, "report", real_report)
+        code, out, err = self.sf("free", "--max-time", "1h", "--json")
         doc = json.loads(out)
         self.assertEqual(len(doc["runs"]), 1)
         self.assertIn("--max-time", doc["stopped"])
