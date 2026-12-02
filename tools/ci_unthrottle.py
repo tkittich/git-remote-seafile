@@ -27,10 +27,12 @@ if "THROTTLE_RATES" in run("cat", SETTINGS):
     print("already unthrottled")
     sys.exit(0)
 subprocess.run([DOCKER, "exec", "-i", CONTAINER, "sh", "-c", f"cat >> {SETTINGS}"], input=OVERRIDE, text=True, check=True, timeout=60)
-print(run("cd /opt/seafile/seafile-server-latest && ./seahub.sh stop 2>&1 | tail -1; ./seahub.sh start 2>&1 | tail -2").strip())   # 'stop' may say it failed: start is what brings it back
-for _ in range(30):
+print(run("cd /opt/seafile/seafile-server-latest && ./seahub.sh restart 2>&1 | tail -2").strip())      # (on this image a separate stop then start left it down: restart is what works)
+for attempt in range(40):
     time.sleep(5)
     if "pong" in run("curl -s -m 5 http://127.0.0.1/api2/ping/"):
         print("seahub is back, without the request limit")
         sys.exit(0)
+    if attempt == 12:
+        print(run("cd /opt/seafile/seafile-server-latest && ./seahub.sh start 2>&1 | tail -2").strip())
 sys.exit("seahub did not come back: docker exec ... ./seahub.sh start")
