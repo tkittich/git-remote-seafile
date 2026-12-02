@@ -14,6 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import overlay_ops  # noqa: E402
+from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 
 
 class TheDeleteAndUndo(_Cli):
@@ -200,3 +201,74 @@ class TheTopOfAPlace(_Cli):
             self.assertTrue(overlay_cli._is_place(name), name)
         for name in ("+abs/foo.txt", "+abs/e/x", "+abs/unc/host/share/x", "+work/x", "docs", "docs/a.txt"):
             self.assertFalse(overlay_cli._is_place(name), name)
+
+
+class TheProvedDelete(_Cli):
+    """D82/D109 (round 27): ``delete`` reads the store again after it wrote, and never prints "deleted" for a path a layer listed before the record still shows."""
+
+    def _stale(self, times: int):
+        """Make the first *times* delete records stale: just before each is written, another machine puts the same path (a layer with a higher ``seq``, listed before the record)."""
+        real = type(self.writer).write_record
+        left = {"n": times}
+        other = self.work / "other.txt"
+
+        def write_record(w, kind, rec):
+            if kind == "delete" and left["n"] > 0:
+                left["n"] -= 1
+                for i in range(2):                                       # two layers: the second has a ``seq`` above the record's, whatever the ids say
+                    other.write_bytes(b"another machine's version %d.%d" % (left["n"], i))
+                    self.writer.put([op.FileSpec("a.txt", other, 1)])
+            return real(w, kind, rec)
+        type(self.writer).write_record = write_record                    # type: ignore[method-assign,assignment]
+        self.addCleanup(setattr, type(self.writer), "write_record", real)
+
+    def test_a_clean_delete_writes_one_record_and_says_deleted(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        out = self.ok("delete", "a.txt", "--yes")
+        self.assertIn("deleted a.txt", out)
+        self.assertEqual(len(self.writer.read_store().deletes), 1)
+
+    def test_a_stale_read_gets_a_second_record_and_the_path_is_hidden(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        self._stale(1)
+        out = self.ok("delete", "a.txt", "--yes")
+        self.assertIn("deleted a.txt", out)
+        self.assertEqual(len(self.writer.read_store().deletes), 2, "the first record hid nothing of the newer layer; the second does")
+        self.assertNotIn("a.txt", self.writer.read_store().view())
+
+    def test_a_delete_that_cannot_hide_the_path_says_so_and_exits_1(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        self._stale(2)                                                   # both records are stale
+        code, out, err = self.sf("delete", "a.txt", "--yes")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("NOT deleted: a.txt", out)
+        self.assertNotIn("deleted a.txt;", out)
+        self.assertIn("a.txt", self.writer.read_store().view())
+
+    def test_another_machines_later_put_is_not_deleted_again(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        real = type(self.writer).write_record
+        other = self.work / "later.txt"
+        other.write_bytes(b"put after the delete record")
+
+        def write_record(w, kind, rec):
+            out = real(w, kind, rec)
+            if kind == "delete":
+                self.stub.clock += 5
+                self.writer.put([op.FileSpec("a.txt", other, 1)])         # listed AFTER the record: meant to show
+            return out
+        type(self.writer).write_record = write_record                    # type: ignore[method-assign,assignment]
+        self.addCleanup(setattr, type(self.writer), "write_record", real)
+        out = self.ok("delete", "a.txt", "--yes")
+        self.assertIn("deleted a.txt", out)
+        self.assertEqual(len(self.writer.read_store().deletes), 1, "a put that landed after the record is not a stale read: no second record")
+        self.assertIn("a.txt", self.writer.read_store().view())
+

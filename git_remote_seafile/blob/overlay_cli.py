@@ -970,15 +970,18 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     for d in done:
         what = f"layer {d.target[:12]}" if d.layer else d.target
         cmd = f"sfblob undo --at {d.target[:12]}" if d.layer else f"sfblob undo {d.target}"
-        p.line(f"deleted {what}; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
-        out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after)})
+        if d.hidden:
+            p.line(f"deleted {what}; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
+        else:
+            p.line(f"NOT deleted: {what} is still in the view after the delete was written twice (a layer listed before it still shows it): run `sfblob ls {what}` and try again")
+        out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "retried": d.retried})
     if mode_name == "auto":
         p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT)} at the earliest (the bytes may go from then, at the first housekeeping run after it; the library's own history expiry decides when quota returns)")
     else:
         p.line(f"housekeeping is {mode_name}: nothing is freed until `sfblob config housekeeping auto`; the files are hidden and `undo` brings them back until the date above")
     hk_done = _housekeep_daily(m, p, sess)
     p.result({"store": name, "deleted": out_docs, "housekeeping": mode_name, **({"ran": hk_done} if hk_done else {})})
-    return 0
+    return 0 if all(d.hidden for d in done) else 1
 
 
 _AGE = re.compile(r"^(\d{1,4})(d|w|h|min)$")

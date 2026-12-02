@@ -40,6 +40,8 @@ class Deleted:
     free_after: int                 # the record's own listed time plus its wait
     undo_until: int                 # a drift earlier: the last instant an undo record may be listed
     freed_bytes: int = 0            # what only the target held (a visible entry elsewhere keeps the rest)
+    hidden: bool = True             # D82/D109: a fresh read shows nothing the record should hide (``False``: some layer listed before the record still shows)
+    retried: bool = False           # the first record hid nothing it should have (a stale read gave it too low a ``seq``) and a second one was written
 
 
 @dataclass
@@ -154,7 +156,42 @@ def delete(writer: OverlayWriter, *, paths: "list[str]", layers: "list[str]", ma
         written = writer.write_record("delete", rec)
         freed = 0 if is_layer else unique_bytes(view, [target])
         out.append(Deleted(target, is_layer, written, wait, written.listed + wait, written.listed + wait - ov.DRIFT, freed))
+    _prove_hidden(writer, out, machine, wait)
     return out
+
+
+def _still_shown(st: ov.Store, d: "Deleted") -> bool:
+    """D82/D109: does a layer that was **listed before** this delete's record still show what it should hide?  Such a layer has a higher ``(seq, id)`` than the record (the delete's read of the
+    store was stale when it took its ``seq``), so the record hides nothing of it.  A layer listed *after* the record is another machine's later put: it is meant to show."""
+    gone = st.gone_layers()
+    if d.layer:
+        return any(x.id == d.target and x.id not in gone and x.mtime <= d.record.listed for x in st.valid_layers())
+    for layer in st.valid_layers():
+        if layer.id in gone or layer.mtime > d.record.listed:
+            continue
+        for p in ov.files_of(layer):
+            if ov.under(p, d.target) and not st.hiding(layer, p):
+                return True
+    return False
+
+
+def _prove_hidden(writer: OverlayWriter, out: "list[Deleted]", machine: str, wait: int) -> None:
+    """D82/D109 (round 27): a fresh read after the writes must show every target hidden.  One that is still shown by a layer listed before its record (the read the ``seq`` came from was stale) gets
+    **one** more record with a ``seq`` from the fresh read (the first is harmless: it hides what it hides); one that is still shown after that is reported as not hidden, never as deleted."""
+    st = writer.read_store()
+    shown = [d for d in out if _still_shown(st, d)]
+    if not shown:
+        return
+    seq = st.next_seq()
+    for d in shown:
+        rec = {"v": 1, "kind": "delete", "nonce": writer.token(), "seq": seq, "wait": wait, "machine": machine,
+               "path": None if d.layer else d.target, "layer": d.target if d.layer else None}
+        seq += 1
+        written = writer.write_record("delete", rec)
+        d.record, d.free_after, d.undo_until, d.retried = written, written.listed + wait, written.listed + wait - ov.DRIFT, True
+    st = writer.read_store()
+    for d in shown:
+        d.hidden = not _still_shown(st, d)
 
 
 # ---- undo ---------------------------------------------------------------------------------------------------------------------------------------------

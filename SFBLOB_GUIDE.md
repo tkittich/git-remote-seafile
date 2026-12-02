@@ -63,7 +63,7 @@ You never type a hash or a library path. A file's name is made from where it is 
 ## 4. Delete, undo, and getting space back
 
 ```
-sfblob delete photos/2019            # hidden now; asks first; --yes to skip the question
+sfblob delete photos/2019            # hidden now; asks first; --yes to skip the question (it reads the store again and says `deleted` only when the path is hidden; if not, `NOT deleted` and exit 1)
 sfblob undo photos/2019              # brings it back, until the date `delete` printed
 sfblob config                        # the two settings of the store
 sfblob config wait 14d               # how long a delete can be undone (default 7d, at least 2h)
