@@ -227,18 +227,6 @@ class TheZipSurvives(unittest.TestCase):
         self.assertFalse(self.zip.usable)
         self.assertEqual(self.zip.stats.splits, 0)
 
-    def test_a_throttle_on_the_second_try_of_a_gone_token_never_splits(self):
-        calls = []
-
-        def task(*a):
-            calls.append(1)
-            return ("ok", "t") if len(calls) == 1 else ("throttled", "429")
-
-        self.client.zip_task = task                                    # type: ignore[method-assign]
-        self.client.zip_progress = lambda token: {"gone": True}        # type: ignore[method-assign]
-        self.fetch()
-        self.assertEqual((self.zip.usable, self.zip.stats.splits), (False, 0))
-
     def test_a_download_that_is_always_gone_stops_after_a_few_tries(self):
         self.client.zip_download = lambda *a: "gone"                   # type: ignore[method-assign]
         self.fetch()

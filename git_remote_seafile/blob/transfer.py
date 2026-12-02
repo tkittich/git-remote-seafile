@@ -32,6 +32,7 @@ MAX_ZIP = 64 * 1024 * 1024           # expected archive bytes of one task: the s
 MIN_ZIP = 1024 * 1024
 POLL_STEPS = (0.05, 0.1, 0.2, 0.5, 1.0)
 POLL_TIMEOUT = 120.0
+GONE_WAITS = (0.2, 0.5, 1.0, 2.0)    # between downloads when the server has no progress to give
 ENABLED = os.environ.get("SFBLOB_NO_ZIP", "") == ""         # ``SFBLOB_NO_ZIP=1`` turns every zip read off: records, ``get`` and the read-back of staging
 DEAD_END = 3                         # this many tasks in a row that end with nothing to read stop zipping for the session (a proxy page, a wrong file host)
 MIN_BATCH = 2                        # a single name is read as a folder (F32)
@@ -121,21 +122,13 @@ class Zip:
             return self._stop(kind, detail)                      # 429 (never splits), 403, anything unknown
         token = detail
         answer = self._wait(token)
-        if answer == "gone":
-            self.stats.tasks += 1
-            kind, detail = self.client.zip_task(repo_id, folder, names)          # a token that vanished: once more
-            if kind in ("missing", "failed"):
-                return "split"
-            if kind != "ok":
-                return self._stop(kind, detail)
-            token = detail
-            answer = self._wait(token)
         if answer == "big":
             return self._shrink(group)
-        if answer == "gone":
-            return self._dead_end("the zip token is gone")
         if answer == "stalled":
             return self._stop("stalled", "a zip task never finished")       # splitting would wait the whole timeout again for every part
+        if answer == "gone":
+            # A server may answer "progress not found" for every task and still serve the finished archive (seen on one deployment behind a reverse proxy): the download says what there is.
+            return self._download(token, folder, group, repo_id, waits=GONE_WAITS)
         if answer != "done":
             return self._stop("error", f"the zip progress answered {answer}")
         return self._download(token, folder, group, repo_id)
@@ -174,7 +167,7 @@ class Zip:
             self._sleep(POLL_STEPS[min(step, len(POLL_STEPS) - 1)])
             step += 1
 
-    def _download(self, token: str, folder: str, group: "list[tuple[str, int]]", repo_id: str) -> "dict[str, bytes] | str":
+    def _download(self, token: str, folder: str, group: "list[tuple[str, int]]", repo_id: str, waits: "tuple[float, ...]" = ()) -> "dict[str, bytes] | str":
         expected = sum(s for _, s in group)
         # the archive's own headers on top of the members: two per file, each with the name (and the folder's name before it), extra fields and descriptors (round 30, Gemini: 64 bytes a file
         # made every task of 48 records "too big", and 84% of the zip tasks of the first probes were retries)
@@ -184,6 +177,13 @@ class Zip:
         try:
             with os.fdopen(fd, "wb") as fh:
                 state = self.client.zip_download(token, fh, cap, (repo_id, "/" + folder.strip("/") + "/" + group[0][0]))
+                for pause in waits:                                   # no progress to wait on: an archive still being made is asked for again
+                    if state not in ("gone", "error"):
+                        break
+                    self._sleep(pause)
+                    fh.seek(0)
+                    fh.truncate()
+                    state = self.client.zip_download(token, fh, cap, None)
             if state == "gone":
                 return self._dead_end("the zip download is gone")
             if state == "big":

@@ -28,7 +28,7 @@ from . import cache as cache_mod
 from . import refs
 
 PREFETCH_SMALL = 1 << 20                          # an object over this is fetched by itself: zip is for many small files
-PREFETCH_MIN = 4                                  # fewer in one fan-out folder are read one by one
+PREFETCH_MIN = 2                                  # a zip task costs 4 requests with its listing, two objects one by one cost 6 (600 files over 256 folders are 2 or 3 a folder: at 4 `get` gained nothing)
 
 MARKER = ".seafile-store"
 MARKER_MAX_BYTES = 64 * 1024          # a marker is a few dozen bytes; a planted large file is not read whole

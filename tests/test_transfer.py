@@ -141,6 +141,12 @@ class TheZipRead(unittest.TestCase):
             self.client.zip_download("tok", None, 100)
         self.assertEqual(asked, ["https://files.example.org:8443/sub/seafhttp/zip/tok"])
 
+    def test_a_server_with_no_progress_to_give_still_gives_the_archive(self):
+        """A server may answer "progress not found" for every task: the download is asked for, and the files arrive."""
+        self.stub.faults["zip_no_progress"] = 1
+        self.assertEqual(self.fetch(), self.data)
+        self.assertEqual(self.zip.stats.tasks, 1)
+
     def test_the_same_name_asked_twice_is_one_member(self):
         self.assertEqual(self.fetch(self.wanted + self.wanted[:3]), self.data)
 

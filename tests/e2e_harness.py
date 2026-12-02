@@ -426,8 +426,8 @@ class _Handler(BaseHTTPRequestHandler):
         stub, f = self.stub, self.stub.faults
         token = parse_qs(urlparse(self.path).query).get("token", [""])[0]
         task = getattr(stub, "zips", {}).get(token)
-        if task is None:
-            return self._json({"error": "no token"}, 404)
+        if task is None or f.get("zip_no_progress"):
+            return self._json({"error_msg": "progress not found."}, 404)          # a real server may say this of every task and still serve the archive
         task["polls"] += 1
         if task["failed"]:
             return self._json({"zipped": 0, "total": 0, "failed": True, "failed_reason": "size too large"})
