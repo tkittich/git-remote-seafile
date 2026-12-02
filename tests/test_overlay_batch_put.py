@@ -162,7 +162,7 @@ class TheLeftStagingFolder(_Cli):
         for owner in (pending.id, "dead0000dead0000"):
             self.stub.files[self.rid][f"{root}/staging/{owner}/part"] = b"x"
             self.stub.touch(self.rid, f"{root}/staging/{owner}/part")
-        gc._sweep_staging(hk.Housekeeper(self.store, "m1", local_now=self.now), lambda: False)
+        gc._sweep_staging(hk.Housekeeper(self.store, "m1", local_now=self.now), gc.Outcome(), lambda: False)
         left = sorted(k.split("/staging/")[1] for k in self.stub.files[self.rid] if "/staging/" in k)
         self.assertEqual(left, [f"{pending.id}/part"])
 

@@ -28,6 +28,7 @@ tombstone's file id goes (``_delete_own``; ``recover._rename_back`` removes the 
 
 from __future__ import annotations
 
+import hashlib
 import json
 import re
 import threading
@@ -112,7 +113,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     # ---- the expired pending files (what a finished run quarantined is adopted below, round 26: there is no grace to wait for any more) -----------------------------------
     if report.mode == "auto" and not report.blocked and not report.disagreement:
         _delete_expired_pending(hk, st, out, now, set(report.due), lambda: hk.local_now() - started > BUDGET / 6)      # at most a sixth of the budget (round 28, Opus 1.a)
-        _sweep_staging(hk, lambda: hk.local_now() - started > BUDGET / 6)
+        _sweep_staging(hk, out, lambda: hk.local_now() - started > BUDGET / 6)
     elif report.mode == "auto" and not report.blocked:                  # (a blocked run's reason is already a note: said once, round 28, Gemini 5.1)
         out.notes.append("this run frees nothing: the run's own check of its work found something wrong")
 
@@ -146,6 +147,8 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         left_of_dead: "dict[str, int]" = {}
         left_orphans = 0
         inventory, whole = _inventory_whole(hk, None if (dead_only or sweep) else folders)
+        if sweep and report.mode == "auto" and not report.blocked and not report.disagreement:
+            _collect_copies(hk, report, out, inventory, lambda: hk.local_now() - started > BUDGET / 3)      # BACKLOG 11e, in the weekly sweep
         for xx, names in inventory.items():
             for n in sorted(names):
                 m = recover.TOMBSTONE.match(n)
@@ -432,7 +435,59 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
         out.pending_deleted.append(pf.path)
 
 
-def _sweep_staging(hk: "Housekeeper", out_of_time: "Callable[[], bool]") -> None:
+_COPY = re.compile(r"([0-9a-f]{64}) \((\d+)\)")
+COPY_MAX = 64 << 20          # a copy bigger than this is not downloaded to be judged: it stays
+
+
+def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", inventory: "dict[str, dict[str, dict[str, Any]]]", out_of_time: "Callable[[], bool]") -> None:
+    """**Numbered copies ``<sha> (N)`` in ``blobs/`` (design 11 B4 and 12.2; model ``tools/batch_model.py``).**  The server makes one when two writes meet a taken name; no writer relies on it.
+    *inventory* (unproved) only says which folders to look in; each is listed again **through a proved root** and decided from that listing:
+
+    * ``<sha>`` is listed with **the same file id**: the copy is deleted (the same bytes stay, F8);
+    * ``<sha>`` is not listed and no tombstone of it is: the copy is downloaded and hashed, and **only a copy that is that object** is touched: renamed back when the keep set names it,
+      deleted when it does not.  Anything else under such a name is left."""
+    store, client = hk.store, hk.client
+    folders = sorted(xx for xx, names in inventory.items() if any(_COPY.fullmatch(n) for n in names))
+    if not folders:
+        return
+    removed = restored = 0
+    try:
+        root = hk.writer.fresh_root()
+        for xx in folders:
+            if out_of_time():
+                break
+            entries = hk.writer.proved_entries(root, xx)
+            taken: "set[str]" = set()
+            for name in sorted(entries):
+                m = _COPY.fullmatch(name)
+                if m is None or entries[name].get("type") == "dir" or out_of_time():
+                    continue
+                sha, path = m.group(1), f"{store.blob_dir(m.group(1))}/{name}"
+                own = entries.get(sha)
+                if own is not None:
+                    if own.get("type") != "dir" and entries[name].get("id") and own.get("id") == entries[name].get("id"):
+                        client.delete_file_checked(store.repo_id, path)
+                        removed += 1
+                    continue
+                if sha in taken or _tombs(entries, sha) or int(entries[name].get("size") or 0) > COPY_MAX:
+                    continue
+                data = client.get_file_bytes(store.repo_id, path)
+                if data is None or hashlib.sha256(data).hexdigest() != sha:
+                    continue
+                if sha in report.keep:
+                    client.rename_entry_result(store.repo_id, path, sha)
+                    taken.add(sha)
+                    restored += 1
+                else:
+                    client.delete_file_checked(store.repo_id, path)
+                    removed += 1
+    except (freshness.NotFresh, SeafileAPIError, StoreError):
+        pass                                                        # the next weekly sweep goes on
+    if removed or restored:
+        out.notes.append(f"numbered copies in blobs/: removed {removed}, gave {restored} back their name")
+
+
+def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[], bool]") -> None:
     """**Slice 3: remove ``staging/<id>/`` when no pending file <id> exists** (a put that was killed, or that made its folder after its pending file had expired and gone: model
     ``tools/batch_model.py``).  Both folders are listed **through one root**, so a staging folder that shows has its pending file showing too (the pending file is written, and read back, before
     the folder is made).  A pending file deleted by this run leaves its folder to this same pass.  Best effort and bounded: the next run goes on."""
@@ -448,11 +503,17 @@ def _sweep_staging(hk: "Housekeeper", out_of_time: "Callable[[], bool]") -> None
                 parsed = fmt.parse_path(f"pending/{name}")
                 if parsed is not None:
                     live.add(parsed[2])
+        removed = held = 0
         for e in staged.entries:
             if out_of_time():
-                return
+                break
             if e.get("type") == "dir" and str(e.get("name")) not in live:
-                hk.client.delete_entry(store.repo_id, f"{store.root}/staging/{e['name']}")
+                folder = f"{store.root}/staging/{e['name']}"
+                size = sum(int(f.get("size") or 0) for f in (hk.client.list_dir_checked(store.repo_id, folder, fresh=True) or []))
+                if hk.client.delete_entry(store.repo_id, folder):
+                    removed, held = removed + 1, held + size
+        if removed:
+            out.notes.append(f"removed {removed} staging folder{'s' if removed != 1 else ''} left by puts that did not finish ({held:,} bytes)")
     except (freshness.NotFresh, SeafileAPIError, StoreError):
         return
 

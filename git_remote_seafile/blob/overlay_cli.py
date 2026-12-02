@@ -1325,6 +1325,20 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 
 
 # ---- status -------------------------------------------------------------------------------------------------------------------------------------------
+def _staging(store: Store) -> "dict[str, int]":
+    """The folders under ``staging/`` and the bytes in them (round 30: a killed batched put leaves one, and nothing else showed it).  A listing that cannot be had counts as none."""
+    folders = size = 0
+    try:
+        for e in store.client.list_dir_checked(store.repo_id, f"{store.root}/staging", fresh=True) or []:
+            if e.get("type") != "dir":
+                continue
+            folders += 1
+            size += sum(int(f.get("size") or 0) for f in store.client.list_dir_checked(store.repo_id, f"{store.root}/staging/{e['name']}", fresh=True) or [])
+    except SeafileAPIError:
+        pass
+    return {"folders": folders, "bytes": size}
+
+
 def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, Any]":
     sess = session_of(m, name, entry)
     store = sess.store
@@ -1379,7 +1393,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
         reverted = None                                                 # status is information; the housekeeper's run is the one that fails closed
     if reverted is not None and reverted < now - settings_mod.RESTORE_QUIET:
         reverted = None                                                 # old news: only a restore inside RESTORE_QUIET (a week) is said
-    return {"store": name, "address": entry["address"], "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
+    return {"store": name, "address": entry["address"], "staging": _staging(store), "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
             "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,
             "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
             "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer, "_sess": sess}
@@ -1536,6 +1550,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.line(f"  {_n(doc['dead_runs'], 'housekeeping run')} ended without finishing; a later run takes over what they left")
         if doc["pending_expired"]:
             p.line(f"  {_n(doc['pending_expired'], 'put')} that never finished (their bytes are freed once a week has passed)")
+        if doc["staging"]["folders"]:
+            p.line(f"  {_n(doc['staging']['folders'], 'staging folder')} ({_size(doc['staging']['bytes'])}) of a put that is running or did not finish: `housekeeping auto` removes one once its put is gone")
         if doc["too_new"]:
             p.note("Warning: this store was written by a newer version: this one only reads it")
         bad = [x for x in doc["invalid"]]

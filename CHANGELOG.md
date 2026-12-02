@@ -13,6 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `SFBLOB_NO_ZIP=1` turn them off. A housekeeper run in `housekeeping auto` removes a staging folder left by a killed put.
 
 ### Fixed
+- The weekly sweep of `housekeeping auto` collects numbered copies (`<hash> (1)`) in `blobs/`; `status` shows a `staging/` folder and its size, and a run says when it removes one.
 - A record body is cached under its file id only when its folder is unchanged after the read.
 
 ## [0.12.0rc1] - 2026-12-02

@@ -1,0 +1,101 @@
+"""BACKLOG 11e and 11h (round 30): numbered copies are collected by the weekly sweep, and a staging folder is seen.  Run with ``unittest``."""
+
+from __future__ import annotations
+
+import hashlib
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
+
+
+class _Left(_Cli):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"alpha")
+        self.write("b.txt", b"bravo")
+        self.ok("put", "a.txt", "b.txt")
+        self.root = self.store.root
+        self.stub.faults["replace_copies"] = 1
+
+    def key(self, name: str) -> str:
+        return f"{self.root}/blobs/{name[:2]}/{name}"
+
+    def seed(self, path: str, data: bytes) -> None:
+        self.stub.files[self.rid][path] = data
+        self.stub.touch(self.rid, path)
+
+
+class TheNumberedCopies(_Left):
+    def collect(self, keep: "set[str]") -> None:
+        from git_remote_seafile.blob import overlay_gc as gc
+        from git_remote_seafile.blob import overlay_hk as hk
+        h = hk.Housekeeper(self.store, "m1", local_now=self.now)
+        report = hk.Report(run="0a1b2c3d", mode="auto")
+        report.keep = frozenset(keep)
+        gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: False)
+
+    def test_a_copy_beside_its_original_with_the_same_bytes_goes(self):
+        sha = hashlib.sha256(b"alpha").hexdigest()
+        self.seed(self.key(sha) + " (1)", b"alpha")
+        self.collect({sha})
+        self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+        self.assertIn(self.key(sha), self.stub.files[self.rid])
+
+    def test_a_file_with_other_bytes_under_a_numbered_name_stays(self):
+        sha = hashlib.sha256(b"alpha").hexdigest()
+        self.seed(self.key(sha) + " (1)", b"somebody else's")
+        self.collect({sha})
+        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+
+    def test_a_kept_object_found_only_as_a_copy_gets_its_name_back(self):
+        sha = hashlib.sha256(b"gamma").hexdigest()
+        self.seed(self.key(sha) + " (1)", b"gamma")
+        self.collect({sha})
+        self.assertEqual(self.stub.files[self.rid].get(self.key(sha)), b"gamma")
+        self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+
+    def test_an_unkept_copy_of_a_gone_object_goes_only_when_it_is_really_that_object(self):
+        sha, other = hashlib.sha256(b"delta").hexdigest(), hashlib.sha256(b"epsilon").hexdigest()
+        self.seed(self.key(sha) + " (1)", b"delta")
+        self.seed(self.key(other) + " (1)", b"not epsilon")
+        self.collect(set())
+        self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+        self.assertIn(self.key(other) + " (1)", self.stub.files[self.rid])
+
+    def test_a_copy_beside_a_tombstone_is_left(self):
+        sha = hashlib.sha256(b"zeta").hexdigest()
+        self.seed(self.key(sha) + " (1)", b"zeta")
+        self.seed(self.key(sha) + ".gc-1234abcd", b"zeta")
+        self.collect(set())
+        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+
+    def test_the_weekly_sweep_of_an_auto_run_collects_them(self):
+        sha = hashlib.sha256(b"alpha").hexdigest()
+        self.seed(self.key(sha) + " (1)", b"alpha")
+        self.ok("config", "housekeeping", "auto")
+        self.ok("free")
+        self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+
+
+class TheStagingFolderIsSeen(_Left):
+    def test_status_says_what_a_put_left_in_staging(self):
+        self.seed(f"{self.root}/staging/dead0000dead0000/{'1' * 64}", b"x" * 3000)
+        out = self.ok("status")
+        self.assertIn("staging", out)
+        self.assertIn("2.9 KiB", out)
+
+    def test_a_run_that_removes_it_says_so(self):
+        self.seed(f"{self.root}/staging/dead0000dead0000/{'1' * 64}", b"x" * 3000)
+        self.ok("config", "housekeeping", "auto")
+        code, out, err = self.sf("free")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("removed 1 staging folder", out + err)
+
+
+if __name__ == "__main__":
+    unittest.main()
