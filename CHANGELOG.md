@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **Many small files move in batches (0.12 `sfblob` commands).** `put` sends small objects several to a request through the put's own `staging/` folder and moves them into place, and proves presence
+  before it writes its layer; `get` and the commands that read the store's records fetch many small files by zip. Anything a batch cannot prove goes one by one as before. `SFBLOB_NO_BATCH=1` and
+  `SFBLOB_NO_ZIP=1` turn them off. A housekeeper run removes a staging folder left by a killed put.
+
+### Fixed
+- A record body is cached under its file id only when its folder is unchanged after the read.
+
 ## [0.12.0rc1] - 2026-12-02
 
 **An internal release candidate** (a name and a stable point of reference; not a public release, no GitHub release is made). `sfblob` is still 0.11's command until the final 0.12.0; the new commands are `python -m git_remote_seafile.blob.overlay_cli`.
