@@ -11,6 +11,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _limits import limited  # noqa: E402
 from test_overlay_gc3a import _Auto  # noqa: E402
 
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
@@ -82,6 +83,7 @@ class TheSweep(_Auto):
         third = self.hk.report()
         self.assertEqual(third.orphans_adopted, [f"{h2}.gc-{gone2}"])
 
+    @limited(20)
     def test_a_sweep_stopped_by_the_limit_is_not_marked_and_the_next_run_finishes_it(self):
         keep = self.work / "keep.txt"
         keep.write_bytes(b"visible")

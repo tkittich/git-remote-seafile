@@ -48,6 +48,7 @@ from git_remote_seafile.blob import overlay_cli, overlay_hk  # noqa: E402
 ADDRESS = "seafile://lib/store"
 DAY = 86400
 AUTO_ONLY = bool(os.environ.get("SOAK_AUTO"))                 # housekeeping is ``auto`` from day 0: no tombstone phase, so none may be left (the evidence for removing adoption, the duplicate rule and the sweep)
+BURST = int(os.environ.get("SOAK_BURST") or 0)                 # N files put on day 8 and all deleted on day 9: one run has N objects due at once (no delete limit: round 27)
 KILL = bool(os.environ.get("SOAK_KILL"))                      # a housekeeper run is killed at a random request in three of five runs (round 26: the evidence for demoting the orphan sweep)
 DAYS = int(os.environ.get("SOAK_DAYS") or (sys.argv[1] if len(sys.argv) > 1 and sys.argv[1].isdigit() else 32))     # the tests cap it (tests/test_soak.py)
 TOMB = re.compile(r"^([0-9a-f]{64})(?: \((\d+)\))?\.gc-([0-9a-f]+)$")
@@ -183,6 +184,15 @@ class Soak(_WithAStore):
         for h in self.must_exist(state, now):
             if fates.get(h, 0) <= now:
                 problems.append(f"A7 the bodies keep {h[:12]} but Store.fates says it may go")
+        # A8: after a clean explicit run in ``auto``, no tombstone belongs to a run that has a done file (a finished run leaves nothing: ONE)
+        if when == "after the run" and self.day >= 12 or when == "after the run" and AUTO_ONLY:
+            runs_dir = self.store.root + "/gc/runs/"
+            done = {k[len(runs_dir):].split(".")[0] for k in self.stub.files.get(self.rid, {}) if k.startswith(runs_dir) and k.endswith(".done")}
+            for h, names in present.items():
+                for n in names:
+                    m = TOMB.match(n)
+                    if m and m.group(3) in done:
+                        problems.append(f"A8 {h[:12]} is still a tombstone ({n}) of run {m.group(3)}, which finished")
         # A5: the view restores end to end
         dest = self.work / f"restore-{self.day}-{abs(hash(when)) % 1000}"
         code, out, err = self.sf(self.m_a, "get", "/", "-o", str(dest), "--overwrite")
@@ -230,6 +240,14 @@ class Soak(_WithAStore):
                 self.sf(self.m_a, "config", "housekeeping", "auto")
             # two machines, a few operations a day; only paths that exist are named
             made = getattr(self, "made", set())
+            if BURST and d == 8:
+                for i in range(BURST):
+                    p = self.home_a / f"burst/b{i}.txt"
+                    p.parent.mkdir(parents=True, exist_ok=True)
+                    p.write_bytes(f"burst {i} ".encode() * (i + 3))
+                self.step("burst put", self.m_a, "put", "burst")
+            if BURST and d == 9:
+                self.step("burst delete", self.m_a, "delete", "burst", "--yes")
             a_rel, b_rel = f"docs/a{d % 5}.txt", f"docs/b{d % 5}.txt"
             (self.home_a / a_rel).parent.mkdir(parents=True, exist_ok=True)
             (self.home_b / b_rel).parent.mkdir(parents=True, exist_ok=True)

@@ -47,8 +47,8 @@ from .store import StoreError
 if TYPE_CHECKING:
     from .overlay_hk import Housekeeper, Report
 
-BATCH_OBJECTS = 20                    # the first runs free little (D84): 20 objects and 20 MiB, raised after a soak
-BATCH_BYTES = 20 * 2 ** 20
+BATCH_OBJECTS: "int | None" = None     # no limit of count or size (round 27: a size limit meant an object over it was never freed); the run's time budget is the bound.  Tests and the soak set them to stress the leftover paths.
+BATCH_BYTES: "int | None" = None
 BUDGET = 120                          # seconds of local time a run may spend; checked between objects
 SEND_AGAIN = 3                        # rounds of "its rename did not land, send it again"
 _FOLDER = re.compile(r"^[0-9a-f]{2}$")
@@ -109,9 +109,9 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     total = 0
     for h in order:
         size = sizes.get(h, 0)
-        if size > BATCH_BYTES:
-            continue                                                    # an object over the limit waits until the limits are raised (a limit one object may exceed is no limit)
-        if len(batch) >= BATCH_OBJECTS or total + size > BATCH_BYTES:
+        if BATCH_BYTES is not None and size > BATCH_BYTES:
+            continue                                                    # (only when a test sets a size limit) an object over it waits
+        if (BATCH_OBJECTS is not None and len(batch) >= BATCH_OBJECTS) or (BATCH_BYTES is not None and total + size > BATCH_BYTES) or over_budget():
             break
         batch.append(h)
         total += size
@@ -137,7 +137,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                 orphan = bool(m and sweep and m.group(3) not in known and m.group(3) != run)
                 if not (m and (m.group(3) in dead or orphan)):
                     continue
-                if len(adopted) < BATCH_OBJECTS and not over_budget():
+                if (BATCH_OBJECTS is None or len(adopted) < BATCH_OBJECTS) and not over_budget():
                     report.renamed = True                               # from here on an exception ends the run dead
                     try:
                         client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{xx}/{n}", f"{m.group(1)}.gc-{run}")
@@ -298,7 +298,7 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
                 stays = True                                            # a reading names it and only the tombstone holds it, or the object is listed beside it with another id
                 continue                                                # (a duplicate, the same file id beside it in the proved settle listing, goes whatever the keep set says: round 26, ONE)
             size = int(entry.get("size") or 0)
-            if mine >= BATCH_OBJECTS or (mine and freed + size > BATCH_BYTES) or over_budget():      # 20 objects and 20 MiB a run (adopted leftovers are sized by the settle listing; the first one always goes)
+            if (BATCH_OBJECTS is not None and mine >= BATCH_OBJECTS) or (BATCH_BYTES is not None and mine and freed + size > BATCH_BYTES) or over_budget():      # the run's time budget bounds it (the first one always goes)
                 stays = True
                 continue
             try:
@@ -355,12 +355,12 @@ def _sweep_due(hk: "Housekeeper", report: "Report", now: int) -> bool:
 
 def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int, due: "set[str]") -> None:
     """**Slice 3b (D38): delete by exact name the pending files of puts that ended long ago** (``expires + drift + grace`` past the file's listed time).  A pending file past its expiry plus
-    the drift protects nothing, and every later put reads it; the grace is the margin for a put that was still unlisted when it ended.  At most 20 a run.  **A pending file stays while any
-    object it names is still due** (listed under its own name and a candidate, not quarantined yet): it is what makes the object a candidate (nothing else names it), and the 20-object limit
-    quarantines a large dead put over several runs (round 24, Opus: deleting it first left the rest named by nothing and never freed)."""
+    the drift protects nothing, and every later put reads it; the grace is the margin for a put that was still unlisted when it ended.  The run's time budget bounds it.  **A pending file stays while any
+    object it names is still due** (listed under its own name and a candidate, not quarantined yet): it is what makes the object a candidate (nothing else names it), and the time budget
+    may quarantine a large dead put over several runs (round 24, Opus: deleting it first left the rest named by nothing and never freed)."""
     store = hk.store
     for pf in sorted(st.pending, key=lambda r: r.mtime):
-        if len(out.pending_deleted) >= BATCH_OBJECTS:
+        if BATCH_OBJECTS is not None and len(out.pending_deleted) >= BATCH_OBJECTS:
             return
         if pf.obj.get("for") != "put" or now <= pf.mtime + int(pf.obj["ttl"]) + ov.DRIFT + PENDING_MARGIN:
             continue

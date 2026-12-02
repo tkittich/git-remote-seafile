@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _limits import limited  # noqa: E402
 from test_overlay_hk import _WithAStore  # noqa: E402
 
 from git_remote_seafile.blob import freshness  # noqa: E402
@@ -183,12 +184,13 @@ class TheRescue(_Slice2):
 
 
 class TheLimits(_Slice2):
+    @limited(20)
     def test_a_run_quarantines_at_most_twenty_objects(self):
         hashes = [self.put_and_delete(f"f{i}.txt", f"data {i}".encode()) for i in range(25)]
         self.due_time()
         report = self.hk.report()
         self.assertTrue(report.decided, report.refused)
-        self.assertEqual(len(report.tombstoned), gc.BATCH_OBJECTS)
+        self.assertEqual(len(report.tombstoned), 20)
         left = [h for h in hashes if h not in report.tombstoned]
         self.assertEqual(len(left), 5)
         for h in left:

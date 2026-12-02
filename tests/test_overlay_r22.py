@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _limits import limited  # noqa: E402
 from test_overlay_gc import _Slice2  # noqa: E402
 
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
@@ -344,10 +345,11 @@ class TheDeadRunsAreClosed(_Slice2):
         folders = {p.split(f"p={self.store.root}/blobs/")[1].split("&")[0] for m, p in self.stub.log if m == "GET" and "/dir/" in p and f"p={self.store.root}/blobs/" in p}
         self.assertLessEqual(len(folders), 2, f"only the folders the earlier done body names, not every one: {sorted(folders)}")
 
+    @limited(20)
     def test_a_dead_run_with_more_than_a_batch_is_not_closed_until_the_last_one(self):
-        dead, hashes = self.dead_with(gc.BATCH_OBJECTS + 3)
+        dead, hashes = self.dead_with(20 + 3)
         first = self.hk.report()
-        self.assertEqual(len(first.adopted), gc.BATCH_OBJECTS)
+        self.assertEqual(len(first.adopted), 20)
         self.assertEqual(done_body(self, first.run)["adopted"], [], "three tombstones are left under the dead run's suffix")
         self.stub.clock += 60
         second = self.hk.report()

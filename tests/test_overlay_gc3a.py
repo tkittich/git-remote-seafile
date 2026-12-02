@@ -11,6 +11,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _limits import limited  # noqa: E402
 from test_overlay_gc import _Slice2  # noqa: E402
 
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
@@ -171,6 +172,7 @@ class TheDelete(_Auto):
 
 
 class TheLimits(_Auto):
+    @limited(20)
     def test_a_run_deletes_at_most_twenty_tombstones(self):
         for i in range(25):
             self.put_and_delete(f"f{i}.txt", f"data {i}".encode())
@@ -180,7 +182,7 @@ class TheLimits(_Auto):
             self.stub.clock += 60
         self.after_a_grace()
         report = self.hk.report()
-        self.assertEqual(len(report.deleted), gc.BATCH_OBJECTS)
+        self.assertEqual(len(report.deleted), 20)
 
     def test_a_run_deletes_at_most_twenty_mib(self):
         for i in range(3):
@@ -194,6 +196,20 @@ class TheLimits(_Auto):
         finally:
             gc.BATCH_BYTES = real
         self.assertEqual(len(report.deleted), 1)
+
+    def test_with_no_limit_one_run_deletes_every_due_object(self):
+        for i in range(45):
+            self.put_and_delete(f"f{i}.txt", f"data {i}".encode())
+        self.due_time()
+        report = self.hk.report()
+        self.assertEqual((len(report.tombstoned), len(report.deleted)), (45, 45))
+
+    def test_an_object_over_twenty_mib_is_freed(self):
+        h = self.put_and_delete("big.bin", b"x" * (21 * 2 ** 20))
+        self.due_time()
+        report = self.hk.report()
+        self.assertEqual([n.split('.gc-')[0] for n in report.deleted], [h])
+        self.assertEqual(self.tombstones_of(h), [])
 
 
 class TheGuards(_Auto):

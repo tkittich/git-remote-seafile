@@ -9,6 +9,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _limits import limited  # noqa: E402
 from test_overlay_gc3a import _Auto  # noqa: E402
 
 from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
@@ -173,11 +174,12 @@ class TheExpiredPendingFiles(_Auto):
         self.assertEqual(self.hk.report().pending_deleted, [])
         self.assertEqual(len(self.pending_names()), 1)
 
+    @limited(20)
     def test_at_most_twenty_a_run(self):
         for i in range(25):
             self.writer.write_pending(100 + i, [f"{i:064x}"], 100)
         self.stub.clock += 100 + hk.ov.DRIFT + hk.GRACE + 10
-        self.assertEqual(len(self.hk.report().pending_deleted), gc.BATCH_OBJECTS)
+        self.assertEqual(len(self.hk.report().pending_deleted), 20)
         self.assertEqual(len(self.pending_names()), 5)
 
 
