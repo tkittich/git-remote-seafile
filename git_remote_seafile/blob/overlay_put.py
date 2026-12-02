@@ -36,7 +36,7 @@ import time
 import unicodedata
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from ..client import SeafileAPIError
 from ..numbering import copy_pattern
@@ -44,11 +44,14 @@ from ..listing import Listing
 from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
+from . import transfer
 from .metacache import MetaCache
 from .settings import LEASE, TTL_CAP
 from .store import Store, StoreError
 
 DEFAULT_TTL = LEASE                                             # a pending file's ``ttl`` (``settings.LEASE``: not a setting any more, D111)
+ZIP_READS = os.environ.get("SFBLOB_NO_ZIP", "") == ""         # cold record reads by zip task (round 29, slice 2a); ``SFBLOB_NO_ZIP=1`` turns them off
+ZIP_MIN = 6                                                     # fewer cold files in a folder than this are read one by one: a zip task is three requests and a second listing
 ROOT_TRIES = 3                                                  # how often a decision's root is taken again when another actor changed a folder under it (D55)
 
 
@@ -193,6 +196,9 @@ class OverlayWriter:
         self.cache = cache                                      # record bodies by file id, folder listings by id (D104, stage 1): a convenience, every decision is re-proved
         self.last_root: "freshness.Listing | None" = None      # the root listing that showed this writer's newest witnessed pending file
         self.last_pending: "Written | None" = None             # ... and that file
+        self._zip: "transfer.Zip | None" = None                  # the zip reader of this writer (its ceilings and whether the server refused it last for the whole session)
+        self._zipped: "dict[tuple[str, object], bytes]" = {}      # bodies a zip task returned, by (path, listed size), taken by ``_read`` in place of one request each
+        self._held: "list[tuple[str, str | None, int, bytes]]" = []       # bodies read cold and decoded, not yet in the cache: admitted when their folder is listed again and is unchanged (round 29, D-admission)
         self._bodies: "dict[tuple[str, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new (D77)
         self._pending_listing: "freshness.Listing | None" = None   # the ``pending/`` listing the witness proved through ``last_root`` (reused by the stale-read check, D77)
         self.uploaded = False                                  # this put uploaded at least one object (round 19, D60: then its pending file is not deleted on a failure)
@@ -241,6 +247,7 @@ class OverlayWriter:
         """Every file under ``layers/``, ``pending/``, ``deletes/`` and ``settings/``, read and loaded.  Listings are fresh; with a cache (D104) a folder whose id the **root listing** gives is
         taken from it when stored, and record bodies come from it by file id.  *dirs* ``False`` (the housekeeper, which decides to free) lists every folder."""
         files: list[tuple[str, int, bytes]] = []
+        self._held = []
         ids: "dict[str, str | None]" = {}                                # the id of every folder this read listed: the witness root is compared with them (D95)
         use_cache = dirs and self.cache is not None and not self._hidden_risk()        # a Pro non-owner's stripped listing carries the owner's id (F24): never cached (round 22, Gemini C4)
         root_entries: "dict[str, dict[str, Any]]" = {}
@@ -256,6 +263,7 @@ class OverlayWriter:
             for e in top_entries:
                 if e.get("type") == "dir":
                     inner_entries = self._folder_entries(f"{top}/{e['name']}", e.get("id"), ids, use_cache)
+                    self._prefetch(f"{top}/{e['name']}", inner_entries)
                     if ids.get(f"{top}/{e['name']}") != e.get("id"):
                         ids[top] = None                                  # the shard's listing is not the folder its parent named (a replica that lags, or a write between the two requests): the parent's id proves nothing about it (round 22, Opus F4)
                     for f in inner_entries:
@@ -265,15 +273,57 @@ class OverlayWriter:
                                 files.append(got)
                         else:                                            # files only: a folder inside a shard is counted as an invalid file (round 18, DS-r18-6)
                             files.append((f"{top}/{e['name']}/{f['name']}", int(f.get("mtime") or 0), b""))
+                    self._admit_held(f"{top}/{e['name']}", ids.get(f"{top}/{e['name']}"))
                 else:
                     got = self._read(f"{top}/{e['name']}", e)
                     if got is not None:
                         files.append(got)
+            self._admit_held(top, ids.get(top))
         st = ov.load(files)
         st.files, st.folder_ids, st.layers_seen = files, ids, seen_before
         if self.cache is not None:
             self.cache.note_layers({x.id for x in st.valid_layers()})
         return st
+
+    def _prefetch(self, folder: str, entries: "Iterable[dict[str, Any]]") -> None:
+        """Cold record reads by zip (cache stage 2): the files of *folder* whose bodies neither this writer nor the cache has, **when there are at least ``ZIP_MIN`` of them**, come in zip tasks
+        of up to 80 names instead of two requests each.  What a task does not return is read singly by ``_read`` as before; nothing here decides what a missing file means."""
+        if not ZIP_READS or not hasattr(self.client, "zip_task"):
+            return
+        cold: "list[tuple[str, int]]" = []
+        for e in entries:
+            size = e.get("size")
+            if e.get("type") == "dir" or not isinstance(size, int) or fmt.parse_path(f"{folder}/{e['name']}") is None:
+                continue
+            rel = f"{folder}/{e['name']}"
+            if (rel, size) in self._bodies or (rel, size) in self._zipped:
+                continue
+            if self.cache is not None and self.cache.body(e.get("id"), size) is not None:
+                continue
+            cold.append((str(e["name"]), size))
+        if len(cold) < ZIP_MIN:
+            return
+        if self._zip is None:
+            self._zip = transfer.Zip(self.client)
+        if not self._zip.usable:
+            return
+        for name, data in self._zip.fetch(self.repo, self._folder(folder), cold).items():
+            self._zipped[(f"{folder}/{name}", len(data))] = data
+
+    def _admit_held(self, rel: str, oid: "str | None") -> None:
+        """Admit the record bodies read from folder *rel* to the cache, **only if** the folder, listed again now, still has the ``oid`` it had when their ids were read: an unchanged ``oid`` proves no file
+        in it was replaced in between, so a body is under the id its own listing gave (a file swapped after the listing would otherwise cache its new bytes under the old id: Gemini's repro, round 29).
+        One listing per folder that had cold reads.  Bodies of other folders wait; a read that never admits them (a held restart, a too-new check) simply does not cache."""
+        mine = [h for h in self._held if h[0] == rel]
+        if not mine:
+            return
+        self._held = [h for h in self._held if h[0] != rel]
+        if self.cache is None or not oid:
+            return
+        again = self._listing(rel)
+        if again is not None and again.oid == oid:
+            for _, sf_id, size, data in mine:
+                self.cache.put_body(sf_id, size, data)
 
     def _read(self, rel: str, entry: "dict[str, Any]") -> "tuple[str, int, bytes] | None":
         """The file as listed, or ``None`` when it is gone (its writer deleted it between the listing and this read): a vanished file is not a corrupt one, so it is left out of
@@ -281,6 +331,18 @@ class OverlayWriter:
         size = entry.get("size")
         key = (rel, size)
         data = self._bodies.get(key) if isinstance(size, int) else None
+        if data is None and isinstance(size, int):
+            data = self._zipped.pop(key, None)                 # by a zip task (``_prefetch``): the bytes of a file of this name at this size; the rest of ``_read`` treats them as any read
+            if data is not None:
+                self._bodies[key] = data
+                if self.cache is not None:
+                    try:
+                        fmt.decode(rel, data)
+                    except fmt.FormatError:
+                        pass
+                    else:
+                        self._held.append((rel.rpartition("/")[0], entry.get("id"), size, data))
+                return rel, int(entry.get("mtime") or 0), data
         if data is None and self.cache is not None:
             data = self.cache.body(entry.get("id"), size)    # the same file id and size are the same bytes (F8); it was admitted only after it decoded as a record
         if data is None:
@@ -295,7 +357,7 @@ class OverlayWriter:
                     except fmt.FormatError:
                         pass                                # not a valid record (or a later format): never cached
                     else:
-                        self.cache.put_body(entry.get("id"), size, data)
+                        self._held.append((rel.rpartition("/")[0], entry.get("id"), size, data))          # cached only once the folder is seen unchanged (``_admit_held``)
         else:
             if isinstance(size, int):
                 self._bodies[key] = data
@@ -690,6 +752,7 @@ class OverlayWriter:
         B3: both reviewers asked for one proved read; it replaces the held read, ``_with_missing``, and the second ``stale_reads`` check).  Costs one request per folder and shard, and bodies come
         from the cache by file id."""
         files: "list[tuple[str, int, bytes]]" = []
+        self._held = []
         ids: "dict[str, str | None]" = {}
         seen_before = frozenset(self.cache.seen_layers()[1]) if self.cache is not None else frozenset()
         for top in fmt.READ_ORDER:
@@ -703,6 +766,7 @@ class OverlayWriter:
                 if e.get("type") == "dir":
                     inner = freshness._child(self.store, listing, name, f"{top}/{name}")
                     ids[f"{top}/{name}"] = inner.oid
+                    self._prefetch(f"{top}/{name}", inner.entries)
                     for f in inner.entries:
                         rel = f"{top}/{name}/{f['name']}"
                         if f.get("type") == "dir":
@@ -711,10 +775,12 @@ class OverlayWriter:
                             got = self._read(rel, f)
                             if got is not None:
                                 files.append(got)
+                    self._admit_held(f"{top}/{name}", inner.oid)
                 else:
                     got = self._read(f"{top}/{name}", e)
                     if got is not None:
                         files.append(got)
+            self._admit_held(top, listing.oid)
         st = ov.load(files)
         st.files, st.folder_ids, st.layers_seen = files, ids, seen_before
         if self.cache is not None:

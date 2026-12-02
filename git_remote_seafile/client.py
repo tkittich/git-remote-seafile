@@ -716,9 +716,21 @@ THROTTLE_PATIENCE_SECONDS = 60.0
 class _PatientAdapter(HTTPAdapter):
     """``HTTPAdapter`` that goes on waiting out a 429 for a request that changes nothing, for ``THROTTLE_PATIENCE_SECONDS`` beyond the retries urllib3 makes."""
 
+    #: A request path whose 500 is an answer, not a hiccup: the session's three retries of a GET 500 cost 28 requests and about 12 s for one missing name in a zip task of 80 (round 29).
+    ONE_TRY_PATHS = ("/zip-task/",)
+
+    def __init__(self, *args: Any, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self._once = HTTPAdapter(max_retries=0, pool_connections=64, pool_maxsize=64)
+
+    def _raw_send(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        if any(part in str(request.url) for part in self.ONE_TRY_PATHS):
+            return self._once.send(request, *args, **kwargs)
+        return super().send(request, *args, **kwargs)
+
     def send(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         global _THROTTLE_ANSWERS
-        response = super().send(request, *args, **kwargs)
+        response = self._raw_send(request, *args, **kwargs)
         if request.method not in ("GET", "HEAD", "OPTIONS"):
             return response
         deadline = time.monotonic() + THROTTLE_PATIENCE_SECONDS
@@ -732,7 +744,7 @@ class _PatientAdapter(HTTPAdapter):
                 wait = 1.0
             response.close()
             time.sleep(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS))
-            response = super().send(request, *args, **kwargs)
+            response = self._raw_send(request, *args, **kwargs)
         return response
 
 
@@ -2811,6 +2823,59 @@ class SeafileClient:
         body = {"repo_id": repo_id, "parent_dir": "/" + parent_dir.strip("/"), "dirents": list(names)}
         resp = self._send_waiting_out_a_throttle(lambda: self.session.delete(url, json=body, timeout=self.timeout))
         return resp.status_code == 200
+
+    # ---- zip tasks (PROTOCOL F30, F32): many small files of one folder in one transfer ------------------------------------------------------
+    def zip_task(self, repo_id: str, parent_dir: str, names: "list[str]") -> "tuple[str, str]":
+        """Ask for a zip of the named files of one folder.  Returns ``("ok", token)``, or ``(kind, detail)`` with *kind* one of ``"missing"`` (404: every name, or a single name read as a folder),
+        ``"failed"`` (500: a name is missing, or the task could not be made: split), ``"long"`` (414: the request line is too long), ``"throttled"`` (429, after the wait), ``"denied"`` (403: Pro
+        refuses it) or ``"error"``.  Names go through ``quote(safe="")``; the session does not retry a 500 here (``_PatientAdapter.ONE_TRY_PATHS``)."""
+        query = "parent_dir=" + quote("/" + parent_dir.strip("/"), safe="/") + "".join("&dirents=" + quote(n, safe="") for n in names)
+        url = f"{self.server_url}/api/v2.1/repos/{repo_id}/zip-task/?{query}"
+        resp = self._send_waiting_out_a_throttle(lambda: self.session.get(url, timeout=self.timeout))
+        code = resp.status_code
+        if code == 200:
+            try:
+                token = resp.json().get("zip_token")
+            except (ValueError, AttributeError):
+                token = None
+            return ("ok", token) if isinstance(token, str) and token else ("error", "no token in the answer")
+        kind = {404: "missing", 500: "failed", 414: "long", 429: "throttled", 403: "denied"}.get(code, "error")
+        return kind, f"HTTP {code} {self._said(self._body_sample(resp))}"
+
+    def zip_progress(self, token: str) -> "dict[str, Any]":
+        """One poll of a zip task: ``{"zipped", "total", "failed", "failed_reason"}`` (an empty dict when the answer is not that).  A nonce and ``no-cache`` keep a proxy from replaying one answer
+        for ever (F16)."""
+        url = f"{self.server_url}/api/v2.1/query-zip-progress/?token={quote(token, safe='')}&_={time.monotonic_ns()}"
+        resp = self.session.get(url, timeout=self.timeout, headers={"Cache-Control": "no-cache"})
+        if resp.status_code == 404:
+            return {"gone": True}
+        if resp.status_code != 200:
+            return {"error": resp.status_code}
+        try:
+            body = resp.json()
+        except ValueError:
+            return {}
+        return body if isinstance(body, dict) else {}
+
+    def zip_download(self, token: str, out: "Any", max_bytes: int) -> str:
+        """Stream the finished zip into the open binary file *out*, at most *max_bytes*.  Returns ``"ok"``, ``"gone"`` (404), ``"big"`` (over the cap) or ``"error"``; a link goes through the
+        same host rules as every transfer link."""
+        url = self._adjust_url(f"{self.server_url}/seafhttp/zip/{quote(token, safe='')}")
+        resp = self._xfer("get", url, timeout=self.timeout, stream=True, headers=_IDENTITY_ENCODING)
+        try:
+            if resp.status_code == 404:
+                return "gone"
+            if resp.status_code != 200:
+                return "error"
+            total = 0
+            for chunk in resp.iter_content(1 << 16):
+                total += len(chunk)
+                if total > max_bytes:
+                    return "big"
+                out.write(chunk)
+            return "ok"
+        finally:
+            resp.close()
 
     def create_library(self, name: str) -> str:
         """Create an unencrypted library called *name* and return its id."""

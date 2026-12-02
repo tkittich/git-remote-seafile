@@ -1,0 +1,215 @@
+"""Many small files of one folder in one transfer: the zip read (round 29, slices 1 and 2a).
+
+``Zip.fetch(repo, folder, wanted)`` returns the bytes of the files it could get through zip tasks (``GET .../zip-task/``, a poll, ``GET /seafhttp/zip/<token>``; PROTOCOL F30, F32).  It
+never decides what a missing file means: a name it did not return is for the caller to read singly (that read answers "gone" for good).  The failure table, one row per way the server
+refuses (DESIGN_BATCHED_TRANSFER section 11 C):
+
+* a task is bounded by names (``MAX_NAMES``), by the encoded query-line bytes (``MAX_URL``; 414 halves it for the session) and by the expected archive bytes (``MAX_ZIP``);
+* a missing name fails the **whole** task (500; 404 when all are missing): the batch is split in two and each half tried again, down to pairs; a single name is never zipped (the server reads
+  it as a folder, F32) and is left to the caller;
+* 429 never splits (it would double the rate): the session stops zipping and the caller's single reads wait it out; so does a Pro 403 and any answer this table does not know;
+* a failed task (any reason: ``max_download_dir_size``, a localised message) halves ``MAX_ZIP`` once and splits; a token that is gone is tried once more, then split;
+* the zip is streamed to a temporary file, members are read with a hard cap of the expected size + 1 and are **never extracted**; a member counts only under the exact name or
+  ``<folder basename>/<name>``, once, at the size the listing gave; anything else is left to the single read.
+"""
+
+from __future__ import annotations
+
+import os
+import tempfile
+import time
+import zipfile
+from dataclasses import dataclass, field
+from typing import Any, Iterable
+from urllib.parse import quote
+
+MAX_NAMES = 80                       # the server accepts about 108 names a request (F32); 414 came at 120
+MAX_URL = 4096                       # encoded query-line bytes of one task: nginx's default line limit is 8,192
+MIN_URL = 512
+MAX_ZIP = 64 * 1024 * 1024           # expected archive bytes of one task: the server's default ``max_download_dir_size`` is 100 MB
+MIN_ZIP = 1024 * 1024
+POLL_STEPS = (0.05, 0.1, 0.2, 0.5, 1.0)
+POLL_TIMEOUT = 120.0
+MIN_BATCH = 2                        # a single name is read as a folder (F32)
+
+
+@dataclass
+class ZipStats:
+    tasks: int = 0
+    splits: int = 0
+    files: int = 0
+    refused: str = ""                # why zipping stopped for the session ("" while it goes on)
+    events: "list[str]" = field(default_factory=list)
+
+
+class Zip:
+    """Session state for zip reads: the adaptive ceilings and whether zipping is still on."""
+
+    def __init__(self, client: Any, *, max_names: int = MAX_NAMES, max_url: int = MAX_URL, max_zip: int = MAX_ZIP, sleep: Any = time.sleep) -> None:
+        self.client = client
+        self.max_names, self.max_url, self.max_zip = max_names, max_url, max_zip
+        self.stats = ZipStats()
+        self._sleep = sleep
+        self._halved_zip = False
+
+    @property
+    def usable(self) -> bool:
+        return not self.stats.refused
+
+    # ---- planning ------------------------------------------------------------------------------------------------------------------------------
+    def plan(self, wanted: "list[tuple[str, int]]") -> "list[list[tuple[str, int]]]":
+        """Groups of ``(name, size)`` for one folder: at most ``max_names``, at most ``max_url`` encoded bytes and at most ``max_zip`` expected bytes each.  A name that alone is too long, and a
+        file that alone is over ``max_zip``, is left out (the caller reads it singly); a group of one is left out too."""
+        groups: "list[list[tuple[str, int]]]" = []
+        cur: "list[tuple[str, int]]" = []
+        url = size = 0
+        for name, sz in wanted:
+            cost = len("&dirents=") + len(quote(name, safe=""))
+            if cost > self.max_url or sz > self.max_zip:
+                continue
+            if cur and (len(cur) >= self.max_names or url + cost > self.max_url or size + sz > self.max_zip):
+                groups.append(cur)
+                cur, url, size = [], 0, 0
+            cur.append((name, sz))
+            url += cost
+            size += sz
+        if cur:
+            groups.append(cur)
+        return [g for g in groups if len(g) >= MIN_BATCH]
+
+    # ---- the read ------------------------------------------------------------------------------------------------------------------------------
+    def fetch(self, repo_id: str, folder: str, wanted: "Iterable[tuple[str, int]]") -> "dict[str, bytes]":
+        """The bytes of the files of *folder* that zip tasks returned, by name.  Never raises for a refusal: it stops zipping and returns what it has."""
+        out: "dict[str, bytes]" = {}
+        unique = list(dict(wanted).items())                       # one task entry a name, first position kept
+        pending = self.plan(unique)
+        while pending and self.usable:
+            group = pending.pop(0)
+            if len(group) < MIN_BATCH:
+                continue
+            result = self._one(repo_id, folder, group)
+            if isinstance(result, dict):
+                out.update(result)
+                self.stats.files += len(result)
+            elif result == "split":
+                self.stats.splits += 1
+                mid = len(group) // 2
+                pending[0:0] = [g for g in (group[:mid], group[mid:]) if len(g) >= MIN_BATCH]
+            elif result == "replan":
+                pending[0:0] = self.plan(group)
+        return out
+
+    def _one(self, repo_id: str, folder: str, group: "list[tuple[str, int]]") -> "dict[str, bytes] | str":
+        """One task.  A dict (the members that matched; may be fewer than asked), ``"split"``, ``"replan"`` or ``"stop"`` (zipping is off for the session)."""
+        names = [n for n, _ in group]
+        self.stats.tasks += 1
+        kind, detail = self.client.zip_task(repo_id, folder, names)
+        if kind in ("missing", "failed"):
+            return "split"
+        if kind == "long":
+            self.max_url = max(MIN_URL, self.max_url // 2)
+            self.max_names = max(MIN_BATCH, min(self.max_names, len(group) // 2))          # a server that counts names, not bytes, is found the same way
+            self.stats.events.append(f"414: task line limit now {self.max_url} bytes, {self.max_names} names")
+            return "replan" if self.plan(group) != [group] else "split"          # a replan that changes nothing would ask for ever
+        if kind != "ok":
+            return self._stop(kind, detail)                      # 429 (never splits), 403, anything unknown
+        token = detail
+        answer = self._wait(token)
+        if answer == "gone":
+            kind, detail = self.client.zip_task(repo_id, folder, names)          # a token that vanished: once more
+            if kind != "ok":
+                return "split"
+            answer = self._wait(detail)
+            token = detail
+        if answer == "big":
+            return self._halve_zip()
+        if answer in ("gone", "stalled"):
+            return "split"
+        if answer != "done":
+            return self._stop("error", f"the zip progress answered {answer}")
+        return self._download(token, folder, group)
+
+    def _stop(self, kind: str, detail: str) -> str:
+        self.stats.refused = f"{kind}: {detail}"
+        return "stop"
+
+    def _halve_zip(self) -> str:
+        """A failed task (any reason) is taken as too big first: the ceiling is halved once per session, then the group splits."""
+        if not self._halved_zip and self.max_zip > MIN_ZIP:
+            self._halved_zip = True
+            self.max_zip = max(MIN_ZIP, self.max_zip // 2)
+            self.stats.events.append(f"task failed: archive limit now {self.max_zip}")
+        return "split"
+
+    def _wait(self, token: str) -> str:
+        """``"done"``, ``"big"`` (the task failed), ``"gone"`` (the token is unknown), ``"stalled"`` (timeout) or an error word."""
+        deadline = time.monotonic() + POLL_TIMEOUT
+        step = 0
+        while True:
+            status = self.client.zip_progress(token)
+            if status.get("gone"):
+                return "gone"
+            if status.get("error"):
+                return f"HTTP {status['error']}"
+            if status.get("failed"):
+                return "big"
+            total = status.get("total")
+            if isinstance(total, int) and total > 0 and status.get("zipped") == total:
+                return "done"
+            if time.monotonic() > deadline:
+                return "stalled"
+            self._sleep(POLL_STEPS[min(step, len(POLL_STEPS) - 1)])
+            step += 1
+
+    def _download(self, token: str, folder: str, group: "list[tuple[str, int]]") -> "dict[str, bytes] | str":
+        expected = sum(s for _, s in group)
+        cap = expected + 64 * len(group) + 4096                   # the archive's own headers on top of the members
+        fd, tmp = tempfile.mkstemp(prefix="grs-zip-", suffix=".tmp")
+        try:
+            with os.fdopen(fd, "wb") as fh:
+                state = self.client.zip_download(token, fh, cap)
+            if state == "gone":
+                return "split"
+            if state == "big":
+                return "split"
+            if state != "ok":
+                return self._stop("error", "the zip download failed")
+            return self._members(tmp, folder, group)
+        finally:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+    @staticmethod
+    def _members(path: str, folder: str, group: "list[tuple[str, int]]") -> "dict[str, bytes] | str":
+        """The wanted members of the archive at *path*, read under a cap, matched strictly.  An archive that is not a zip splits the group."""
+        base = "/" + folder.strip("/")
+        leaf = base.rstrip("/").rpartition("/")[2] or "root"
+        sizes = dict(group)
+        found: "dict[str, bytes]" = {}
+        dups: "set[str]" = set()
+        try:
+            with zipfile.ZipFile(path) as zf:
+                for info in zf.infolist():
+                    name = info.filename
+                    if name.startswith(leaf + "/"):
+                        name = name[len(leaf) + 1:]
+                    if name not in sizes or info.is_dir():
+                        continue                                  # an extra member, a path with ``..`` or more depth: never matched
+                    if name in found or name in dups:
+                        dups.add(name)
+                        found.pop(name, None)
+                        continue
+                    if info.file_size != sizes[name]:
+                        dups.add(name)                           # not the size the listing gave: left to the single read
+                        continue
+                    with zf.open(info) as member:
+                        data = member.read(sizes[name] + 1)
+                    if len(data) == sizes[name]:
+                        found[name] = data
+                    else:
+                        dups.add(name)
+        except (zipfile.BadZipFile, OSError):
+            return "split"
+        return found

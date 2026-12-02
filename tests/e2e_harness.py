@@ -24,7 +24,9 @@ helper code over a real socket.  This harness closes that gap.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
+import zipfile
 import os
 import re
 import subprocess
@@ -311,6 +313,13 @@ class _Handler(BaseHTTPRequestHandler):
             link = f"http://127.0.0.1:{self.stub.port}/raw/{rid}?p={quote(p, safe='/')}"
             return self._send(200, json.dumps(link).encode("utf-8"))
 
+        if path.startswith("/api/v2.1/repos/") and path.endswith("/zip-task/"):
+            return self._zip_task()
+        if path == "/api/v2.1/query-zip-progress/":
+            return self._zip_progress()
+        if path.startswith("/seafhttp/zip/"):
+            return self._zip_download(path.rpartition("/")[2])
+
         if path.startswith("/api2/repos/") and path.endswith("/upload-link/"):
             if f.get("upload_link"):
                 return self._send(f["upload_link"], b"injected failure")
@@ -355,6 +364,71 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(200, self.stub.files.get(rid, {}).get(p, b""), "application/octet-stream")
 
         return self._send(404, b"{}")
+
+    # -- zip tasks (PROTOCOL F30, F32): a task fails whole when any name is missing, names are read as folders when single --------------------
+    def _zip_task(self):
+        """``GET /api/v2.1/repos/<id>/zip-task/?parent_dir=&dirents=a&dirents=b``: a token, or the failures a real server gives (F30, F32).  Faults: ``zip_task`` (a status to answer),
+        ``zip_max_names`` (more names answer 414), ``zip_max_url`` (a longer request target answers 414), ``zip_max_bytes`` (a bigger archive fails the task, ``max_download_dir_size``),
+        ``zip_drop`` (a member name is left out of the archive), ``zip_extra`` (a member named by an extra path), ``zip_poll_stall`` (polls that answer 0 before it is done),
+        ``zip_download`` (a status for the download), ``zip_gone`` (the token is unknown to the download)."""
+        stub, f = self.stub, self.stub.faults
+        stub.zip_tasks_asked = getattr(stub, "zip_tasks_asked", 0) + 1
+        if f.get("zip_task"):
+            return self._send(f["zip_task"], b"injected failure")
+        if len(self.path) > f.get("zip_max_url", 8000):
+            return self._send(414, b"URI Too Long")
+        rid = self.path.split("/")[4]
+        q = parse_qs(urlparse(self.path).query)
+        parent = _norm((q.get("parent_dir") or ["/"])[0])
+        names = q.get("dirents", [])
+        if len(names) > f.get("zip_max_names", 108):
+            return self._send(414, b"URI Too Long")
+        if len(names) == 1:
+            return self._json({"error": "folder not found"}, 404)                    # a single name is read as a folder (F32)
+        files = stub.files.get(rid, {})
+        have = [n for n in names if parent.rstrip("/") + "/" + n in files]
+        if not have:
+            return self._json({"error": "not found"}, 404)
+        if len(have) != len(names):
+            return self._json({"error": "internal"}, 500)                           # a missing name fails the whole task (F30)
+        body = io.BytesIO()
+        with zipfile.ZipFile(body, "w", zipfile.ZIP_STORED) as zf:
+            leaf = parent.rstrip("/").rpartition("/")[2] or "root"
+            for n in names:
+                if f.get("zip_drop") and n == f["zip_drop"]:
+                    continue
+                zf.writestr(f"{leaf}/{n}", files[parent.rstrip("/") + "/" + n])
+            if f.get("zip_extra"):
+                zf.writestr(f["zip_extra"], b"x")
+        data = body.getvalue()
+        failed = len(data) > f.get("zip_max_bytes", 1 << 40)
+        stub.zip_serial = getattr(stub, "zip_serial", 0) + 1
+        token = f"zip{stub.zip_serial}"
+        stub.zips = getattr(stub, "zips", {})
+        stub.zips[token] = {"data": data, "failed": failed, "polls": 0}
+        return self._json({"zip_token": token})
+
+    def _zip_progress(self):
+        stub, f = self.stub, self.stub.faults
+        token = parse_qs(urlparse(self.path).query).get("token", [""])[0]
+        task = getattr(stub, "zips", {}).get(token)
+        if task is None:
+            return self._json({"error": "no token"}, 404)
+        task["polls"] += 1
+        if task["failed"]:
+            return self._json({"zipped": 0, "total": 0, "failed": True, "failed_reason": "size too large"})
+        if task["polls"] <= f.get("zip_poll_stall", 0):
+            return self._json({"zipped": 0, "total": 1, "failed": False, "failed_reason": ""})
+        return self._json({"zipped": 1, "total": 1, "failed": False, "failed_reason": ""})
+
+    def _zip_download(self, token: str):
+        stub, f = self.stub, self.stub.faults
+        if f.get("zip_download"):
+            return self._send(f["zip_download"], b"injected failure")
+        task = getattr(stub, "zips", {}).get(token)
+        if task is None or f.get("zip_gone"):
+            return self._send(404, b"gone")
+        return self._send(200, task["data"], "application/zip")
 
     def _write_fault(self) -> bool:
         """``fail_write_n``: answer the n-th write (POST or DELETE) with a 500, once.

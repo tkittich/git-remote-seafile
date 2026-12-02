@@ -503,6 +503,7 @@ def _read_through(hk: "Housekeeper", root: "freshness.Listing") -> ov.Store:
     actor wrote between two requests)."""
     store, writer = hk.store, hk.writer
     files: "list[tuple[str, int, bytes]]" = []
+    writer._held = []
     for top in fmt.READ_ORDER:
         if root.entry(top) is None:
             continue
@@ -510,6 +511,7 @@ def _read_through(hk: "Housekeeper", root: "freshness.Listing") -> ov.Store:
         for e in listing.entries:
             if e.get("type") == "dir":
                 inner = freshness._child(store, listing, str(e["name"]), f"{top}/{e['name']}")
+                writer._prefetch(f"{top}/{e['name']}", inner.entries)
                 for f in inner.entries:
                     if f.get("type") == "dir":
                         files.append((f"{top}/{e['name']}/{f['name']}", int(f.get("mtime") or 0), b""))
@@ -517,10 +519,12 @@ def _read_through(hk: "Housekeeper", root: "freshness.Listing") -> ov.Store:
                     got = writer._read(f"{top}/{e['name']}/{f['name']}", f)
                     if got is not None:
                         files.append(got)
+                writer._admit_held(f"{top}/{e['name']}", inner.oid)
             else:
                 got = writer._read(f"{top}/{e['name']}", e)
                 if got is not None:
                     files.append(got)
+        writer._admit_held(top, listing.oid)
     return ov.load(files)
 
 
