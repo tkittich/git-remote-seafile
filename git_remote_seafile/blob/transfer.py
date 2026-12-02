@@ -16,9 +16,11 @@ refuses (DESIGN_BATCHED_TRANSFER section 11 C):
 from __future__ import annotations
 
 import os
+import struct
 import tempfile
 import time
 import zipfile
+import zlib
 from dataclasses import dataclass, field
 from typing import Any, Iterable
 from urllib.parse import quote
@@ -30,6 +32,8 @@ MAX_ZIP = 64 * 1024 * 1024           # expected archive bytes of one task: the s
 MIN_ZIP = 1024 * 1024
 POLL_STEPS = (0.05, 0.1, 0.2, 0.5, 1.0)
 POLL_TIMEOUT = 120.0
+ENABLED = os.environ.get("SFBLOB_NO_ZIP", "") == ""         # ``SFBLOB_NO_ZIP=1`` turns every zip read off: records, ``get`` and the read-back of staging
+DEAD_END = 3                         # this many tasks in a row that end with nothing to read stop zipping for the session (a proxy page, a wrong file host)
 MIN_BATCH = 2                        # a single name is read as a folder (F32)
 
 
@@ -50,11 +54,11 @@ class Zip:
         self.max_names, self.max_url, self.max_zip = max_names, max_url, max_zip
         self.stats = ZipStats()
         self._sleep = sleep
-        self._halved_zip = False
+        self._dead = 0
 
     @property
     def usable(self) -> bool:
-        return not self.stats.refused
+        return ENABLED and not self.stats.refused
 
     # ---- planning ------------------------------------------------------------------------------------------------------------------------------
     def plan(self, wanted: "list[tuple[str, int]]") -> "list[list[tuple[str, int]]]":
@@ -81,6 +85,8 @@ class Zip:
     def fetch(self, repo_id: str, folder: str, wanted: "Iterable[tuple[str, int]]") -> "dict[str, bytes]":
         """The bytes of the files of *folder* that zip tasks returned, by name.  Never raises for a refusal: it stops zipping and returns what it has."""
         out: "dict[str, bytes]" = {}
+        if not self.usable:
+            return out
         unique = list(dict(wanted).items())                       # one task entry a name, first position kept
         pending = self.plan(unique)
         while pending and self.usable:
@@ -116,29 +122,36 @@ class Zip:
         token = detail
         answer = self._wait(token)
         if answer == "gone":
+            self.stats.tasks += 1
             kind, detail = self.client.zip_task(repo_id, folder, names)          # a token that vanished: once more
-            if kind != "ok":
+            if kind in ("missing", "failed"):
                 return "split"
-            answer = self._wait(detail)
+            if kind != "ok":
+                return self._stop(kind, detail)
             token = detail
+            answer = self._wait(token)
         if answer == "big":
-            return self._halve_zip()
-        if answer in ("gone", "stalled"):
-            return "split"
+            return self._shrink(group)
+        if answer == "gone":
+            return self._dead_end("the zip token is gone")
+        if answer == "stalled":
+            return self._stop("stalled", "a zip task never finished")       # splitting would wait the whole timeout again for every part
         if answer != "done":
             return self._stop("error", f"the zip progress answered {answer}")
         return self._download(token, folder, group)
+
+    def _dead_end(self, why: str) -> str:
+        self._dead += 1
+        return self._stop("error", why) if self._dead >= DEAD_END else "split"
 
     def _stop(self, kind: str, detail: str) -> str:
         self.stats.refused = f"{kind}: {detail}"
         return "stop"
 
-    def _halve_zip(self) -> str:
-        """A failed task (any reason) is taken as too big first: the ceiling is halved once per session, then the group splits."""
-        if not self._halved_zip and self.max_zip > MIN_ZIP:
-            self._halved_zip = True
-            self.max_zip = max(MIN_ZIP, self.max_zip // 2)
-            self.stats.events.append(f"task failed: archive limit now {self.max_zip}")
+    def _shrink(self, group: "list[tuple[str, int]]") -> str:
+        """A failed task (any reason) is taken as too big: the ceiling goes to half of what was asked (an admin's ``max_download_dir_size`` is learnt, not assumed), then the group splits."""
+        self.max_zip = max(MIN_ZIP, min(self.max_zip, sum(size for _, size in group)) // 2)
+        self.stats.events.append(f"task failed: archive limit now {self.max_zip}")
         return "split"
 
     def _wait(self, token: str) -> str:
@@ -163,18 +176,25 @@ class Zip:
 
     def _download(self, token: str, folder: str, group: "list[tuple[str, int]]") -> "dict[str, bytes] | str":
         expected = sum(s for _, s in group)
-        cap = expected + 64 * len(group) + 4096                   # the archive's own headers on top of the members
+        # the archive's own headers on top of the members: two per file, each with the name (and the folder's name before it), extra fields and descriptors (round 30, Gemini: 64 bytes a file
+        # made every task of 48 records "too big", and 84% of the zip tasks of the first probes were retries)
+        leaf = folder.rstrip("/").rpartition("/")[2]
+        cap = expected + expected // 100 + sum(200 + 2 * len(f"{leaf}/{n}".encode("utf-8")) for n, _ in group) + 65536
         fd, tmp = tempfile.mkstemp(prefix="grs-zip-", suffix=".tmp")
         try:
             with os.fdopen(fd, "wb") as fh:
                 state = self.client.zip_download(token, fh, cap)
             if state == "gone":
-                return "split"
+                return self._dead_end("the zip download is gone")
             if state == "big":
                 return "split"
             if state != "ok":
                 return self._stop("error", "the zip download failed")
-            return self._members(tmp, folder, group)
+            members = self._members(tmp, folder, group)
+            if members == "split":
+                return self._dead_end("the download is not a readable zip")
+            self._dead = 0
+            return members
         finally:
             try:
                 os.unlink(tmp)
@@ -210,6 +230,6 @@ class Zip:
                         found[name] = data
                     else:
                         dups.add(name)
-        except (zipfile.BadZipFile, OSError):
+        except (zipfile.BadZipFile, zlib.error, struct.error, RuntimeError, NotImplementedError, EOFError, ValueError, OSError):
             return "split"
         return found

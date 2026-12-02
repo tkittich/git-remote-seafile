@@ -7,7 +7,7 @@ reports as it always did.  So any failure of any request only ends the batching.
 * each part is read into memory once, hashed, compared with the digest the put took first, and **that buffer** is sent (a source edited in place cannot get a name);
 * over plain http (``verify_by_download``) what landed in staging is read back by zip and only the bytes that hash to their name are moved (STORE.md D8);
 * a name is moved only when listed in staging at its size; a taken destination is numbered by the server, and ``<sha> (N)`` copies with the object's file id are deleted after the confirm;
-* the staging folder is removed at the end, whatever happened; what a killed put leaves is the housekeeper's (``sweep_staging``).
+* the staging folder is removed when the batch ends, also on an error; what a killed put leaves is the housekeeper's (``sweep_staging``, in ``housekeeping auto`` only).
 """
 
 from __future__ import annotations
@@ -26,6 +26,7 @@ ENABLED = os.environ.get("SFBLOB_NO_BATCH", "") == ""
 SMALL = 1 << 20                       # an object at or over this goes by itself
 MIN_OBJECTS = 8                       # fewer absent small objects than this are not worth a staging folder
 PARTS = 80                            # per POST
+MOVE_FAILURES = 3                     # refused moves in a row that end the moving
 POST_BYTES = 8 << 20                  # and at most this many bytes of parts
 
 
@@ -36,7 +37,7 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
     if not ENABLED or not hasattr(client, "upload_parts"):
         return []
     items = list({d: (spec, d, size) for spec, d, size in wanted if size < SMALL}.values())
-    if len(items) < MIN_OBJECTS:
+    if len(items) < MIN_OBJECTS or (store.verify_by_download and not transfer.ENABLED):          # over plain http the staged bytes are proved by zip: without it a batch cannot be
         return []
     staging = f"{store.root}/{STAGING}/{pending_id}"
     moved: "list[str]" = []
@@ -53,7 +54,11 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
                 if len(data) != size or hashlib.sha256(data).hexdigest() != digest:
                     raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
                 parts.append((digest, data))
-            if not client.upload_parts(repo, staging, parts):
+            try:
+                posted = client.upload_parts(repo, staging, parts)
+            except SeafileAPIError:
+                posted = False
+            if not posted:
                 break                                              # what landed is still listed and moved below
         listing = client.list_dir_listing(repo, staging, fresh=True)
         sizes = {d: size for _, d, size in items}
@@ -65,11 +70,17 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
         groups: "dict[str, list[str]]" = {}
         for digest in landed:
             groups.setdefault(store.blob_dir(digest), []).append(digest)
+        failed = 0
         for folder, digests in sorted(groups.items()):
+            if failed >= MOVE_FAILURES:
+                break                                              # a server that refuses every move is not asked 256 times
             client.mkdir_p(repo, folder)
             for i in range(0, len(digests), PARTS):
                 if client.move_entries(repo, staging, digests[i:i + PARTS], folder):
                     moved.extend(digests[i:i + PARTS])
+                    failed = 0
+                else:
+                    failed += 1
     except SeafileAPIError:
         pass                                                       # the single path takes what is not there
     finally:

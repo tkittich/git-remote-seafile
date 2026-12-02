@@ -92,10 +92,10 @@ class TheZipRead(unittest.TestCase):
         self.assertGreater(len(sizes), 1)
         self.assertGreaterEqual(sum(sizes), 18)                            # a group of one is left to the single read
 
-    def test_a_task_that_fails_for_size_halves_the_ceiling_once_and_splits(self):
+    def test_a_task_that_fails_for_size_lowers_the_ceiling_and_splits(self):
         self.stub.faults["zip_max_bytes"] = 300
         got = self.fetch()
-        self.assertEqual(self.zip.max_zip, transfer.MAX_ZIP // 2)
+        self.assertLess(self.zip.max_zip, transfer.MAX_ZIP)
         for name, body in got.items():
             self.assertEqual(body, self.data[name])
 

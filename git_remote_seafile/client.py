@@ -2755,7 +2755,7 @@ class SeafileClient:
         The folder must exist (a missing one answers 400).  ``True`` when the server answered 200; the caller lists the folder to learn what is there."""
         clean_parent = ("/" + parent_dir.strip("/")).rstrip("/") or "/"
         link_url = f"{self.server_url}/api2/repos/{repo_id}/upload-link/?p={quote(clean_parent, safe='/')}"
-        resp = self._send_waiting_out_a_throttle(lambda: self.session.get(link_url, timeout=self.timeout))
+        resp = self.session.get(link_url, timeout=self.timeout)
         if resp.status_code != 200:
             raise SeafileAPIError(f"Failed to get upload link for {clean_parent}: HTTP {resp.status_code} {self._said(resp.text)}" + _denied_hint(resp, "write"))
         url = self._adjust_url(resp.text.strip().strip('"'))
@@ -2853,7 +2853,7 @@ class SeafileClient:
         refuses it) or ``"error"``.  Names go through ``quote(safe="")``; the session does not retry a 500 here (``_PatientAdapter.ONE_TRY_PATHS``)."""
         query = "parent_dir=" + quote("/" + parent_dir.strip("/"), safe="/") + "".join("&dirents=" + quote(n, safe="") for n in names)
         url = f"{self.server_url}/api/v2.1/repos/{repo_id}/zip-task/?{query}"
-        resp = self._send_waiting_out_a_throttle(lambda: self.session.get(url, timeout=self.timeout))
+        resp = self.session.get(url, timeout=self.timeout)          # the session's adapter already waits a 429 out
         code = resp.status_code
         if code == 200:
             try:
@@ -2890,11 +2890,14 @@ class SeafileClient:
             if resp.status_code != 200:
                 return "error"
             total = 0
-            for chunk in resp.iter_content(1 << 16):
-                total += len(chunk)
-                if total > max_bytes:
-                    return "big"
-                out.write(chunk)
+            try:
+                for chunk in resp.iter_content(1 << 16):
+                    total += len(chunk)
+                    if total > max_bytes:
+                        return "big"
+                    out.write(chunk)
+            except requests.RequestException as ex:          # a body that broke off: as any transfer error, with the link scrubbed
+                raise SeafileAPIError(f"{type(ex).__name__} during GET {self._error_origin(url)}: {_scrub_transfer_error(ex, url)}") from None
             return "ok"
         finally:
             resp.close()

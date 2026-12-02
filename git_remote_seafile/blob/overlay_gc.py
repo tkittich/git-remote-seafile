@@ -460,6 +460,14 @@ def _sweep_staging(hk: "Housekeeper", out_of_time: "Callable[[], bool]") -> None
 _ALL = tuple(f"{i:02x}" for i in range(256))
 
 
+def _is_done_body(data: bytes) -> bool:
+    try:
+        info = json.loads(data.decode("utf-8"))
+    except ValueError:
+        return False
+    return isinstance(info, dict) and isinstance(info.get("tombstones"), dict)
+
+
 def _body(hk: "Housekeeper", e: "dict[str, Any]") -> "dict[str, Any] | None":
     """The body of a done file (write-once: the cache has it by file id), or ``None`` when it has none this version can read."""
     writer = hk.writer
@@ -579,7 +587,7 @@ def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str
         data = writer.cache.body(e.get("id"), e.get("size")) if writer.cache is not None else None
         if data is None:
             data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"))
-            if data is not None and writer.cache is not None:
+            if data is not None and writer.cache is not None and _is_done_body(data):
                 writer.cache.put_body(e.get("id"), e.get("size"), data)
         try:
             info = json.loads(data.decode("utf-8")) if data else None

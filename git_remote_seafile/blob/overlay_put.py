@@ -198,9 +198,9 @@ class OverlayWriter:
         self.last_root: "freshness.Listing | None" = None      # the root listing that showed this writer's newest witnessed pending file
         self.last_pending: "Written | None" = None             # ... and that file
         self._zip: "transfer.Zip | None" = None                  # the zip reader of this writer (its ceilings and whether the server refused it last for the whole session)
-        self._zipped: "dict[tuple[str, object], bytes]" = {}      # bodies a zip task returned, by (path, listed size), taken by ``_read`` in place of one request each
+        self._zipped: "dict[tuple[str, object, object], bytes]" = {}      # bodies a zip task returned, by (path, listed size), taken by ``_read`` in place of one request each
         self._held: "list[tuple[str, str | None, int, bytes]]" = []       # bodies read cold and decoded, not yet in the cache: admitted when their folder is listed again and is unchanged (round 29, D-admission)
-        self._bodies: "dict[tuple[str, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new (D77)
+        self._bodies: "dict[tuple[str, object, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new (D77)
         self._pending_listing: "freshness.Listing | None" = None   # the ``pending/`` listing the witness proved through ``last_root`` (reused by the stale-read check, D77)
         self.uploaded = False                                  # this put uploaded at least one object (round 19, D60: then its pending file is not deleted on a failure)
         self._missing: "dict[str, dict[str, Any]]" = {}        # the entries of the names the newest ``stale_reads`` found that the read did not see
@@ -291,25 +291,32 @@ class OverlayWriter:
         of up to 80 names instead of two requests each.  What a task does not return is read singly by ``_read`` as before; nothing here decides what a missing file means."""
         if not ZIP_READS or not hasattr(self.client, "zip_task"):
             return
+        self._zipped = {}                                  # what one folder's tasks returned is used by that folder's reads only
         cold: "list[tuple[str, int]]" = []
+        ids: "dict[str, Any]" = {}
         for e in entries:
             size = e.get("size")
             if e.get("type") == "dir" or not isinstance(size, int) or fmt.parse_path(f"{folder}/{e['name']}") is None:
                 continue
             rel = f"{folder}/{e['name']}"
-            if (rel, size) in self._bodies or (rel, size) in self._zipped:
+            if (rel, e.get("id"), size) in self._bodies:
                 continue
             if self.cache is not None and self.cache.body(e.get("id"), size) is not None:
                 continue
             cold.append((str(e["name"]), size))
+            ids[str(e["name"])] = e.get("id")
         if len(cold) < ZIP_MIN:
             return
         if self._zip is None:
             self._zip = transfer.Zip(self.client)
         if not self._zip.usable:
             return
-        for name, data in self._zip.fetch(self.repo, self._folder(folder), cold).items():
-            self._zipped[(f"{folder}/{name}", len(data))] = data
+        try:
+            got = self._zip.fetch(self.repo, self._folder(folder), cold)
+        except SeafileAPIError:
+            return                                          # a transfer that broke: every file is read by itself
+        for name, data in got.items():
+            self._zipped[(f"{folder}/{name}", ids.get(name), len(data))] = data
 
     def _admit_held(self, rel: str, oid: "str | None") -> None:
         """Admit the record bodies read from folder *rel* to the cache, **only if** the folder, listed again now, still has the ``oid`` it had when their ids were read: an unchanged ``oid`` proves no file
@@ -330,20 +337,23 @@ class OverlayWriter:
         """The file as listed, or ``None`` when it is gone (its writer deleted it between the listing and this read): a vanished file is not a corrupt one, so it is left out of
         the read, and the stale-read check sees it again if the proved root still shows it (round 20, D79; DeepSeek)."""
         size = entry.get("size")
-        key = (rel, size)
+        key = (rel, entry.get("id"), size)                   # the file id too: another file under the name is another body (round 30, Gemini 6.1, 6.4)
         data = self._bodies.get(key) if isinstance(size, int) else None
         if data is None and isinstance(size, int):
-            data = self._zipped.pop(key, None)                 # by a zip task (``_prefetch``): the bytes of a file of this name at this size; the rest of ``_read`` treats them as any read
+            data = self._zipped.pop(key, None)                 # by a zip task (``_prefetch``)
             if data is not None:
-                self._bodies[key] = data
-                if self.cache is not None:
-                    try:
-                        fmt.decode(rel, data)
-                    except fmt.FormatError:
-                        pass
-                    else:
+                try:
+                    fmt.decode(rel, data)
+                except fmt.TooNew:
+                    self._bodies[key] = data                   # it matched its id and is a later format: a read would give the same
+                    return rel, int(entry.get("mtime") or 0), data
+                except fmt.FormatError:
+                    data = None                                # a member that is not the record: read the file by itself, which judges it (round 30, Gemini 5.3)
+                else:
+                    self._bodies[key] = data
+                    if self.cache is not None:
                         self._held.append((rel.rpartition("/")[0], entry.get("id"), size, data))
-                return rel, int(entry.get("mtime") or 0), data
+                    return rel, int(entry.get("mtime") or 0), data
         if data is None and self.cache is not None:
             data = self.cache.body(entry.get("id"), size)    # the same file id and size are the same bytes (F8); it was admitted only after it decoded as a record
         if data is None:
@@ -402,7 +412,7 @@ class OverlayWriter:
             lost = LostWrite(f"{path} was written and is not listed at {len(data)} bytes: it did not land")
             lost.written = Written(path, rid, 0, (path,), len(data))
             raise lost
-        if self.cache is not None and kind in ("layer", "delete", "undo", "setting"):
+        if self.cache is not None and kind in ("layer", "delete", "undo", "setting") and len(copies) == 1 and not cut:      # beside another copy the id may be that copy's (round 30, Gemini 6.2)
             self.cache.put_body(sf_id, len(data), data)              # our own record: the next command on this machine does not download it (round 22, Gemini C6)
         return Written(path, rid, min(listed), tuple(copies), len(data), sf_id)
 
@@ -602,18 +612,24 @@ class OverlayWriter:
             return {}
         return {str(e["name"]): e for e in freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries if e.get("type") != "dir"}
 
-    def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", root: "freshness.Listing | None" = None, pending_id: str = "") -> None:
+    def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", root: "freshness.Listing | None" = None, pending: "Written | None" = None) -> None:
         """Every object present on a proved listing, uploaded if absent (0.11's ``Store.put``: upload, commit, read-back).  The pending file already protects them.  There is **no renewal**
         (round 22: GLM measured that a put longer than its lease restarts once and stores): an upload that outlasts the lease lists its layer late, and the put starts again and finds every
         object it uploaded present."""
         root = root if root is not None else self.last_root
         presence = self.descend(lambda r: self.proved_presence([d for _, d, _ in hashed], r), root)
-        if pending_id:                                           # small absent objects go several to a POST (round 29, slice 3); whatever is not proved present afterwards goes singly below
-            moved = batch_put.upload(self, [(s, d, n) for s, d, n in hashed if s.source is not None and d not in presence], pending_id)
+        if pending is not None:                                  # small absent objects go several to a POST (round 29, slice 3); whatever is not proved present afterwards goes singly below
+            moved = batch_put.upload(self, [(s, d, n) for s, d, n in hashed if s.source is not None and d not in presence], pending.id)
             if moved:
-                after = self.fresh_root()                        # the confirm: a root taken after the moves (a 200 that moved nothing is not believed)
-                presence = self.descend(lambda r: self.proved_presence([d for _, d, _ in hashed], r), after)
-                batch_put.drop_copies(self, self.fresh_root(), moved)
+                # The confirm (a 200 that moved nothing is not believed) is read through a **witness**: a root that shows this put's pending file, so it is from after that file was listed and
+                # cannot show an object that was quarantined before (round 30, Opus: a bare fresh root let a lagging replica confirm one).  It is believed only for what was moved; everything
+                # else keeps the answer the witness root gave before the batch.
+                after = self.witness(pending)
+                wanted = set(moved)
+                seen = self.descend(lambda r: self.proved_presence(list(moved), r), after)
+                presence = {k: v for k, v in presence.items() if k not in wanted}
+                presence.update({k: v for k, v in seen.items() if k in wanted})
+                batch_put.drop_copies(self, after, moved)
         for spec, digest, size in hashed:
             if spec.source is None:                              # a migrated entry: the object must be there, and it is never uploaded
                 if presence.get(digest) != size:
@@ -698,7 +714,7 @@ class OverlayWriter:
                     if gone:                                     # proved: the witness root showed no layer this read missed (a lagging replica restarts above), so the library lost layers this machine saw
                         raise StoreError(f"{len(gone)} layer(s) this machine saw are no longer listed: the library may have been reverted; if it was on purpose, run "
                                          "`sfblob status --accept-revert` (this machine forgets the layers it has seen) and put again")
-                    self._ensure_objects(hashed, root, pending.id)
+                    self._ensure_objects(hashed, root, pending)
                     layer_obj = self.layer_obj(seq, parents, expires, comp, tree)
                     try:                                         # the real layer (its parents, seq and expires), before the flag: a layer that cannot be encoded was never written
                         fmt.encode("layer", layer_obj)

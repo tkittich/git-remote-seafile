@@ -302,6 +302,8 @@ CONFIGS = [
     ("hazard: no collector for copies", ("B", "B"), DESIGN - {"put-dedupe", "hk-copies"}, None, frozenset({"LEAK"})),
     ("hazard: no rule for a staging folder without a pending file", ("B", "B"), DESIGN - {"orphan-staging"}, None, frozenset({"STUCK"})),
     ("hazard: no rule for a numbered copy without its original", ("B", "B"), DESIGN - {"orphan-copies"}, "g", frozenset({"LEAK"})),
+    ("as built (6fa3176 plus round 30): no weekly collectors for copies, pending file deleted before staging is swept", ("B", "B"), (DESIGN - {"hk-copies", "orphan-copies"}) | {"pending-first"}, "g",
+     frozenset({"LEAK"})),
     ("hazard: option A, direct, a truncated part, beside today's put", ("A", "OLD"), frozenset({"trunc"}), None, frozenset({"NAMED-ABSENT"})),
 ]
 
