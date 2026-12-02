@@ -114,7 +114,9 @@ renames = sum(r[2] + r[3] for r in rows)
 secs = sum(r[6] for r in rows)
 print(f"      {len(rows)} runs, {renames} renames+adoptions, {secs:.0f} s in all: about {secs / max(renames, 1) * 1000:.0f} ms per object quarantined and deleted (budget {gc.BUDGET} s, renames {gc.BUDGET / 3:.0f} s of it)", flush=True)
 spot = sha[N // 2]
-check("a freed object comes back from the server's trash", bool(recover.restore_from_trash(open_store(address), spot)) and hashlib.sha256(client.get_file_bytes(rid, f"{ROOT}/blobs/{spot[:2]}/{spot}") or b"").hexdigest() == spot)
+got = recover.restore_from_trash(open_store(address), spot)
+body = client.get_file_bytes(rid, f"{ROOT}/blobs/{spot[:2]}/{spot}") or b""
+check("a freed object comes back from the server's trash", bool(got) and hashlib.sha256(body).hexdigest() == spot, f"restore says {got!r}; {len(body)} bytes back; names now {[n for n in blobs() if n.startswith(spot[:2] + '/' + spot[:8])]}")
 ci.delete_library(session, token, rid)
 print("scratch library deleted;", "ALL OK" if not bad else f"{bad} FAILED")
 sys.exit(1 if bad else 0)

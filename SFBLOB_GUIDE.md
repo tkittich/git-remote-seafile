@@ -163,7 +163,7 @@ Two kinds, in the places your operating system keeps them, under a folder called
 
 - **Nothing is freed until you say so** (`housekeeping auto`), and not before the wait has passed and the history guard is satisfied.
 - **The trash is the net, and it is Seafile's.** If someone empties it, or the history is shortened, a freed object is gone.
-- **A busy trash.** Bringing an object back reads at most 1,000 trash items of its own folder; with more than that, `get` may say the bytes are gone when the trash still holds them.
+- **A busy trash.** The server lists a library's trash 50 items a page, newest first, for every folder together; bringing an object back reads up to 10,000 of the newest items. An object deleted longer ago than that is still in the server's trash (the owner can restore it on the web), but `get` may say the bytes are gone.
 - **Clocks.** Every deadline is measured with the server's listed times plus a one-hour margin, not your machine's clock.
 - **Very large libraries.** One housekeeping run lists the folders it needs; its cost on a library with 100,000 objects has not been measured.
 - **Names.** Names are stored normalised (NFC); a tree with decomposed (NFD) names is stored under the composed names and is found by either spelling (tested on Linux and Windows files; a real Mac has not been tried), and `get` of a path over 260 characters works on Windows (`put` of one has not been tried).

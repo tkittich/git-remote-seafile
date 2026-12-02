@@ -109,6 +109,10 @@ def trash_answers(store: "Store") -> bool:
     return isinstance(data, dict) and isinstance(data.get("data"), list)
 
 
+#: How many pages of the library's trash a restore reads (50 items each: 10,000 of the newest deleted items).  An object older than that is still in the server's trash for its owner to restore on the web.
+TRASH_MAX_PAGES = 200
+
+
 def restore_from_trash(store: "Store", sha: str) -> bool:
     """Bring an object back from the library's own **trash** when nothing else holds it (a tombstone is the first way; this is the second: the server keeps a deleted file until its history
     expires, and ``file/revert`` puts it back: measured on CE and Pro 13.0.29, tools/probe_reuse.py).
@@ -126,7 +130,7 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
         return False
     folder = f"{store.root}/blobs/{sha[:2]}"
     hit = None
-    for page in range(1, 11):                                            # the newest first; a long trash is read up to 1,000 items
+    for page in range(1, TRASH_MAX_PAGES + 1):                           # the newest first; the server answers 50 an item page whatever per_page says and does not filter by path (CE 13.0.29, round 28 probe: a 2,000-file delete left the first 700 beyond 10 pages)
         data = ask(f"/api/v2.1/repos/{store.repo_id}/trash/?path={quote(folder)}&per_page=100&page={page}")
         items = data.get("data") if isinstance(data, dict) else None
         if not isinstance(items, list):
