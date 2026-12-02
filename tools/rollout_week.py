@@ -5,7 +5,8 @@
 
   start    put a small tree, set the wait to its minimum (2 hours), delete a few files; set the library's history to full (``-1``) so the guard does not block, remembering the old value
   daily    ``status`` (it runs the daily housekeeper in ``report-only``), then one put and one delete so that something is due every day, then ``status --verify`` (the log keeps all of it);
-           a line that says ``brought back`` is a FAILURE (a run found an object that something still names); the daily housekeeper must run at most once a day
+           a line that says ``brought back`` is a FAILURE (a run found an object that something still names).  In ``report-only`` nothing runs by itself (the daily run is for ``tombstone`` and ``auto``):
+           what the week reads is the ``due to free now`` line that ``status`` computes
   finish   put the library's history back and delete the folder and the local files
 
 The housekeeping mode is never changed here: it stays ``report-only``, so nothing is ever freed by this script.  Run it from a frozen copy of the code (the scheduled task does)."""
