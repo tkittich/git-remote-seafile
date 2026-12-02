@@ -147,7 +147,7 @@ class MetaCache:
     def allowed(rel: str) -> bool:
         """*rel* is the folder's place **in the store** (``layers/0``): never ``blobs/`` (presence is proved live) and never ``gc/``."""
         parts = [p for p in rel.strip("/").split("/") if p]
-        return bool(parts) and parts[0] not in ("blobs", "gc")
+        return bool(parts) and parts[0] not in ("blobs", "gc", "staging")
 
     def dir(self, rel: str, oid: "str | None") -> "list[dict[str, Any]] | None":
         if not oid or not self.allowed(rel):

@@ -76,6 +76,20 @@ def _parse_multipart(body: bytes, boundary: bytes):
     return fields, filename, filedata
 
 
+def _file_parts(body: bytes, boundary: bytes) -> "list[tuple[str, bytes]]":
+    """Every ``file`` part of a multipart body, in order, byte exact."""
+    out: "list[tuple[str, bytes]]" = []
+    for chunk in body.split(b"--" + boundary):
+        chunk = chunk.lstrip(b"\r\n")
+        if b"\r\n\r\n" not in chunk:
+            continue
+        head, data = chunk.split(b"\r\n\r\n", 1)
+        m = re.search(rb'filename="([^"]*)"', head)
+        if m:
+            out.append((m.group(1).decode("utf-8", "replace"), data[:-2] if data.endswith(b"\r\n") else data))
+    return out
+
+
 class _Handler(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
 
@@ -430,6 +444,50 @@ class _Handler(BaseHTTPRequestHandler):
             return self._send(404, b"gone")
         return self._send(200, task["data"], "application/zip")
 
+    # -- batched upload and move (PROTOCOL F9, F36) -----------------------------------------------------------------------------------------
+    def _upload_many(self, rid: str, parent: str, parts: "list[tuple[str, bytes]]"):
+        """Several ``file`` parts, ``replace=0``: a taken name is numbered.  Faults: ``batch_upload`` (a status), ``batch_upload_after`` (store that many parts, then 500),
+        ``batch_upload_corrupt`` (that part name is stored with other bytes of the same length)."""
+        stub, f = self.stub, self.stub.faults
+        stub.batch_posts = getattr(stub, "batch_posts", 0) + 1
+        if f.get("batch_upload"):
+            return self._send(f["batch_upload"], b"injected failure")
+        if stub.explicit_dirs and parent != "/" and not stub.has_under(rid, parent) and parent not in stub.dirs.get(rid, set()):
+            return self._send(400, b'{"error": "Parent dir doesn\'t exist."}')
+        files = stub.files.setdefault(rid, {})
+        for i, (name, data) in enumerate(parts):
+            if f.get("batch_upload_after") is not None and i >= f["batch_upload_after"]:
+                return self._send(500, b"injected failure")
+            target = parent.rstrip("/") + "/" + name
+            if target in files:
+                target = _numbered(target, files)
+            files[target] = bytes(len(data)) if f.get("batch_upload_corrupt") == name else data
+            if stub.clock is not None:
+                stub.birth[(rid, target)] = stub.stamp_for(target)
+            stub.touch(rid, target)
+        return self._send(200, b'"ok"')
+
+    def _batch_move(self, req: dict):
+        """``sync-batch-move-item``: names of one folder into another; taken names are numbered.  Faults: ``batch_move_lost`` (200, nothing moves), ``batch_move`` (a status)."""
+        stub, f = self.stub, self.stub.faults
+        if f.get("batch_move"):
+            return self._send(f["batch_move"], b"injected failure")
+        rid = req["src_repo_id"]
+        files = stub.files.setdefault(rid, {})
+        src, dst = _norm(req["src_parent_dir"]).rstrip("/"), _norm(req["dst_parent_dir"]).rstrip("/")
+        if not f.get("batch_move_lost"):
+            for name in req["src_dirents"]:
+                key = src + "/" + name
+                if key not in files:
+                    continue
+                target = dst + "/" + name
+                if target in files:
+                    target = _numbered(target, files)
+                files[target] = files.pop(key)
+                stub.move_stamp(rid, key, target)
+                stub.touch(rid, key, target)
+        return self._send(200, b'{"success":true}')
+
     def _write_fault(self) -> bool:
         """``fail_write_n``: answer the n-th write (POST or DELETE) with a 500, once.
 
@@ -512,6 +570,9 @@ class _Handler(BaseHTTPRequestHandler):
                     self.stub.faults.pop("rename_answer_lost")            # moved, and the answer never came (whether or not the name was taken)
                     return self._send(500, b"injected: reply lost")
                 return self._rename_ok(rid, answer)
+        if path == "/api/v2.1/repos/sync-batch-move-item/":
+            return self._batch_move(json.loads(body.decode("utf-8") or "{}"))
+
         if path == "/api/v2.1/repos/sync-batch-copy-item/":
             req = json.loads(body.decode("utf-8") or "{}")
             rid = req["src_repo_id"]
@@ -559,6 +620,9 @@ class _Handler(BaseHTTPRequestHandler):
             if not m:
                 return self._send(400, b'{"error":"no boundary"}')
             fields, filename, filedata = _parse_multipart(body, m.group(1).encode())
+            many = _file_parts(body, m.group(1).encode())
+            if len(many) > 1:
+                return self._upload_many(rid, _norm(fields.get("parent_dir", "/")), many)
             parent = fields.get("parent_dir", "/")
             if filename is None or filedata is None:
                 return self._send(400, b'{"error":"no file part"}')

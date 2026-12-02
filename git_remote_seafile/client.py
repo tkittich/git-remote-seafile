@@ -60,7 +60,7 @@ _HEX2 = re.compile(r"[0-9a-f]{2}")
 
 #: Folders of a blob store (``<store>/blobs/<xx>``, ``<store>/pins/<name>``), recognised only when the client says it is
 #: working in a store root, so a repository that happens to hold a ``blobs`` or ``pins`` folder is unaffected.
-_STORE_LAYOUT = re.compile(r"blobs|pins|blobs/[0-9a-f]{2}|pins/[^/]+|gc|gc/runs|layers|layers/(?:[1-9][0-9]*|0)|deletes|deletes/(?:[1-9][0-9]*|0)|pending|settings")
+_STORE_LAYOUT = re.compile(r"blobs|pins|blobs/[0-9a-f]{2}|pins/[^/]+|gc|gc/runs|layers|layers/(?:[1-9][0-9]*|0)|deletes|deletes/(?:[1-9][0-9]*|0)|pending|settings|staging|staging/[0-9a-f]+")
 
 #: Where a fan-out folder may sit, relative to the repository's own path: ``lfs/xx`` and
 #: ``lfs/xx/yy`` (the LFS store), ``payload/objects/xx`` and ``objects/xx``.  A branch
@@ -2748,6 +2748,28 @@ class SeafileClient:
         resp = self._send_waiting_out_a_throttle(
             lambda: self.session.post(url, json=body, timeout=self.timeout)
         )
+        return resp.status_code == 200
+
+    def upload_parts(self, repo_id: str, parent_dir: str, parts: "list[tuple[str, bytes]]") -> bool:
+        """Several small files into one folder in **one POST** (several ``file`` parts; one library commit whatever the number: PROTOCOL F36), ``replace=0``: a taken name is stored numbered.
+        The folder must exist (a missing one answers 400).  ``True`` when the server answered 200; the caller lists the folder to learn what is there."""
+        clean_parent = ("/" + parent_dir.strip("/")).rstrip("/") or "/"
+        link_url = f"{self.server_url}/api2/repos/{repo_id}/upload-link/?p={quote(clean_parent, safe='/')}"
+        resp = self._send_waiting_out_a_throttle(lambda: self.session.get(link_url, timeout=self.timeout))
+        if resp.status_code != 200:
+            raise SeafileAPIError(f"Failed to get upload link for {clean_parent}: HTTP {resp.status_code} {self._said(resp.text)}" + _denied_hint(resp, "write"))
+        url = self._adjust_url(resp.text.strip().strip('"'))
+        timeout = self._upload_timeout(None)
+        posted = self._send_waiting_out_a_throttle(lambda: self._xfer("post", url, data={"parent_dir": clean_parent, "replace": "0"},
+                                                                      files=[("file", (name, data)) for name, data in parts], timeout=timeout))
+        return posted.status_code == 200
+
+    def move_entries(self, repo_id: str, src_parent: str, names: "list[str]", dst_parent: str) -> bool:
+        """Move named files of one folder into another folder of the same library in one commit (``sync-batch-move-item``; F9, F36).  A taken destination name is numbered, and a 200 does not say
+        that anything moved: the caller proves by listing."""
+        url = f"{self.server_url}/api/v2.1/repos/sync-batch-move-item/"
+        body = {"src_repo_id": repo_id, "src_parent_dir": "/" + src_parent.strip("/"), "src_dirents": list(names), "dst_repo_id": repo_id, "dst_parent_dir": "/" + dst_parent.strip("/")}
+        resp = self._send_waiting_out_a_throttle(lambda: self.session.post(url, json=body, timeout=self.timeout))
         return resp.status_code == 200
 
     def _delete_waiting_out_a_throttle(self, url: str) -> requests.Response:

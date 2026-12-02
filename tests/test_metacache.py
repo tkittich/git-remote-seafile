@@ -7,6 +7,7 @@ import pathlib
 import sys
 import tempfile
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -109,7 +110,8 @@ class TheWriterWithACache(_Base):
         w = self.cached()
         w.read_store()
         self.assertLessEqual(self.requests_of_one_put(w), 40)
-        self.assertGreater(self.requests_of_one_put(self.writer()), 300, "the same store without the cache: two requests per record")
+        with mock.patch.object(op, "ZIP_READS", False):          # zip reads make the uncached cost smaller too (round 29): the comparison is with one request per record
+            self.assertGreater(self.requests_of_one_put(self.writer()), 300, "the same store without the cache: two requests per record")
 
     def test_records_are_read_from_the_cache_not_the_server(self):
         self.many_puts(self.writer(), 5)

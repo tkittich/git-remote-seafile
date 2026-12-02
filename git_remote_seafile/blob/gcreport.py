@@ -22,7 +22,7 @@ if TYPE_CHECKING:
 _MARKER_COPY = re.compile(r" \((\d+|SFConflict [^)]*)\)" + re.escape(MARKER) + "|" + re.escape(MARKER) + r" \((\d+|SFConflict [^)]*)\)")
 #: Entries a later version (``gc --apply``) writes: reported as the store's own, never as foreign, so a script that acts on
 #: ``foreign`` cannot be told to remove them.  Reserved now so 0.11 does not call them strangers.
-_NEWER_ROOT = frozenset({"gc", "gc-pending.json", "locks", "layers", "pending", "deletes", "settings"})
+_NEWER_ROOT = frozenset({"gc", "gc-pending.json", "locks", "layers", "pending", "deletes", "settings", "staging"})
 _NEWER_TOMBSTONE = re.compile(r"([0-9a-f]{64})(?: \(\d+\))?\.gc-[0-9a-f]+")
 _FANOUT = re.compile(r"[0-9a-f]{2}")
 _OBJECT = re.compile(r"[0-9a-f]{64}")

@@ -112,6 +112,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     # ---- the expired pending files (what a finished run quarantined is adopted below, round 26: there is no grace to wait for any more) -----------------------------------
     if report.mode == "auto" and not report.blocked and not report.disagreement:
         _delete_expired_pending(hk, st, out, now, set(report.due), lambda: hk.local_now() - started > BUDGET / 6)      # at most a sixth of the budget (round 28, Opus 1.a)
+        _sweep_staging(hk, lambda: hk.local_now() - started > BUDGET / 6)
     elif report.mode == "auto" and not report.blocked:                  # (a blocked run's reason is already a note: said once, round 28, Gemini 5.1)
         out.notes.append("this run frees nothing: the run's own check of its work found something wrong")
 
@@ -429,6 +430,31 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
         except SeafileAPIError:
             continue
         out.pending_deleted.append(pf.path)
+
+
+def _sweep_staging(hk: "Housekeeper", out_of_time: "Callable[[], bool]") -> None:
+    """**Slice 3: remove ``staging/<id>/`` when no pending file <id> exists** (a put that was killed, or that made its folder after its pending file had expired and gone: model
+    ``tools/batch_model.py``).  Both folders are listed **through one root**, so a staging folder that shows has its pending file showing too (the pending file is written, and read back, before
+    the folder is made).  A pending file deleted by this run leaves its folder to this same pass.  Best effort and bounded: the next run goes on."""
+    store = hk.store
+    try:
+        root = hk.writer.fresh_root()
+        if root.entry("staging") is None:
+            return
+        staged = freshness._child(store, root, "staging", "the staging folder")
+        live: "set[str]" = set()
+        if root.entry("pending") is not None:
+            for name in freshness._child(store, root, "pending", "the pending folder").names():
+                parsed = fmt.parse_path(f"pending/{name}")
+                if parsed is not None:
+                    live.add(parsed[2])
+        for e in staged.entries:
+            if out_of_time():
+                return
+            if e.get("type") == "dir" and str(e.get("name")) not in live:
+                hk.client.delete_entry(store.repo_id, f"{store.root}/staging/{e['name']}")
+    except (freshness.NotFresh, SeafileAPIError, StoreError):
+        return
 
 
 _ALL = tuple(f"{i:02x}" for i in range(256))

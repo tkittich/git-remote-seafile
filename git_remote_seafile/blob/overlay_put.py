@@ -44,6 +44,7 @@ from ..listing import Listing
 from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
+from . import batch_put
 from . import transfer
 from .metacache import MetaCache
 from .settings import LEASE, TTL_CAP
@@ -601,12 +602,18 @@ class OverlayWriter:
             return {}
         return {str(e["name"]): e for e in freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries if e.get("type") != "dir"}
 
-    def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", root: "freshness.Listing | None" = None) -> None:
+    def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", root: "freshness.Listing | None" = None, pending_id: str = "") -> None:
         """Every object present on a proved listing, uploaded if absent (0.11's ``Store.put``: upload, commit, read-back).  The pending file already protects them.  There is **no renewal**
         (round 22: GLM measured that a put longer than its lease restarts once and stores): an upload that outlasts the lease lists its layer late, and the put starts again and finds every
         object it uploaded present."""
         root = root if root is not None else self.last_root
         presence = self.descend(lambda r: self.proved_presence([d for _, d, _ in hashed], r), root)
+        if pending_id:                                           # small absent objects go several to a POST (round 29, slice 3); whatever is not proved present afterwards goes singly below
+            moved = batch_put.upload(self, [(s, d, n) for s, d, n in hashed if s.source is not None and d not in presence], pending_id)
+            if moved:
+                after = self.fresh_root()                        # the confirm: a root taken after the moves (a 200 that moved nothing is not believed)
+                presence = self.descend(lambda r: self.proved_presence([d for _, d, _ in hashed], r), after)
+                batch_put.drop_copies(self, self.fresh_root(), moved)
         for spec, digest, size in hashed:
             if spec.source is None:                              # a migrated entry: the object must be there, and it is never uploaded
                 if presence.get(digest) != size:
@@ -691,7 +698,7 @@ class OverlayWriter:
                     if gone:                                     # proved: the witness root showed no layer this read missed (a lagging replica restarts above), so the library lost layers this machine saw
                         raise StoreError(f"{len(gone)} layer(s) this machine saw are no longer listed: the library may have been reverted; if it was on purpose, run "
                                          "`sfblob status --accept-revert` (this machine forgets the layers it has seen) and put again")
-                    self._ensure_objects(hashed, root)
+                    self._ensure_objects(hashed, root, pending.id)
                     layer_obj = self.layer_obj(seq, parents, expires, comp, tree)
                     try:                                         # the real layer (its parents, seq and expires), before the flag: a layer that cannot be encoded was never written
                         fmt.encode("layer", layer_obj)
