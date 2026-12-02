@@ -170,7 +170,11 @@ def daily() -> int:
 def finish() -> int:
     st = json.loads(STATE.read_text(encoding="utf-8"))
     client = SeafileClient()
-    client.set_history_limit(st["rid"], st["old_history"] if st["old_history"] is not None else 0)
+    if st["old_history"] is None:                                       # round 28 (Opus 4): the old value could not be read at the start: never guess it (0 is no history at all), leave the library at full history
+        print("the library's history was unreadable at the start, so it is left at full history (-1): set it by hand if you want another value")
+        log("finish: history left at -1 (its old value was never read)")
+    else:
+        client.set_history_limit(st["rid"], st["old_history"])
     client.delete_entry(st["rid"], "/" + st["folder"])
     import shutil
     shutil.rmtree(LOCAL, ignore_errors=True)

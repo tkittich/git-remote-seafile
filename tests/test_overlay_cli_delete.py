@@ -218,6 +218,7 @@ class TheProvedDelete(_Cli):
                 for i in range(2):                                       # two layers: the second has a ``seq`` above the record's, whatever the ids say
                     other.write_bytes(b"another machine's version %d.%d" % (left["n"], i))
                     self.writer.put([op.FileSpec("a.txt", other, 1)])
+                self.stub.clock += 5                                     # the record is listed a few seconds after those layers (the same second would be a tie: the next test)
             return real(w, kind, rec)
         type(self.writer).write_record = write_record                    # type: ignore[method-assign,assignment]
         self.addCleanup(setattr, type(self.writer), "write_record", real)
@@ -271,4 +272,47 @@ class TheProvedDelete(_Cli):
         self.assertIn("deleted a.txt", out)
         self.assertEqual(len(self.writer.read_store().deletes), 1, "a put that landed after the record is not a stale read: no second record")
         self.assertIn("a.txt", self.writer.read_store().view())
+
+    def test_a_put_listed_in_the_same_second_as_the_record_is_not_hidden_by_the_retry(self):
+        """Round 28 (Opus 2): a tie cannot be told from a stale read, and a retry must never hide another machine's newer put."""
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        real = type(self.writer).write_record
+        other = self.work / "same-second.txt"
+        other.write_bytes(b"put in the same second")
+
+        def write_record(w, kind, rec):
+            out = real(w, kind, rec)
+            if kind == "delete":
+                for i in range(2):
+                    other.write_bytes(b"put in the same second %d" % i)
+                    self.writer.put([op.FileSpec("a.txt", other, 1)])   # no clock step: listed in the record's second, with a higher seq
+            return out
+        type(self.writer).write_record = write_record                    # type: ignore[method-assign,assignment]
+        self.addCleanup(setattr, type(self.writer), "write_record", real)
+        self.ok("delete", "a.txt", "--yes")
+        self.assertEqual(len(self.writer.read_store().deletes), 1, "no second record")
+        self.assertIn("a.txt", self.writer.read_store().view())
+
+    def test_a_stale_proof_read_does_not_make_a_hidden_path_NOT_deleted(self):
+        """Round 28 (Opus 3): the proof reads through a proved root; a plain read that lags is not what it judges by."""
+        from git_remote_seafile.blob import freshness
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        calls = {"n": 0}
+        real_proved = overlay_ops.proved_read
+
+        def flaky(writer, tries=3):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                raise freshness.NotFresh("a replica lags")
+            return real_proved(writer, tries)
+        overlay_ops.proved_read = flaky
+        self.addCleanup(setattr, overlay_ops, "proved_read", real_proved)
+        code, out, err = self.sf("delete", "a.txt", "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("could not be read back through a proved root", out + err)
+        self.assertNotIn("a.txt", self.writer.read_store().view())
 

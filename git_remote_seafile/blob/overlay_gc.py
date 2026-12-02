@@ -50,6 +50,8 @@ if TYPE_CHECKING:
 BATCH_OBJECTS: "int | None" = None     # no limit of count or size (round 27: a size limit meant an object over it was never freed); the run's time budget is the bound.  Tests and the soak set them to stress the leftover paths.
 BATCH_BYTES: "int | None" = None
 BUDGET = 120                          # seconds of local time a run may spend; checked between objects
+RENAME_SHARE = 1 / 3                  # the part of the budget the renames (this run's batch and what it adopts) may use: the rest is for the re-read, the rescue and the delete (round 28, Opus: with no
+                                      # object limit a run that spent the whole budget on renames could delete nothing, and the next run adopted the same tombstones and did the same, every day)
 SEND_AGAIN = 3                        # rounds of "its rename did not land, send it again"
 _FOLDER = re.compile(r"^[0-9a-f]{2}$")
 
@@ -95,14 +97,17 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     def over_budget() -> bool:
         return hk.local_now() - started > BUDGET
 
+    def over_rename_share() -> bool:
+        return hk.local_now() - started > BUDGET * RENAME_SHARE
+
     # ---- the expired pending files (what a finished run quarantined is adopted below, round 26: there is no grace to wait for any more) -----------------------------------
     if report.mode == "auto" and not report.blocked and not report.disagreement:
-        _delete_expired_pending(hk, st, out, now, set(report.due))
+        _delete_expired_pending(hk, st, out, now, set(report.due), lambda: hk.local_now() - started > BUDGET / 6)      # at most a sixth of the budget (round 28, Opus 1.a)
     elif report.mode == "auto":
         out.notes.append("this run frees nothing: " + ((report.blocked_why or "see the note above") if report.blocked else "the run's own check of its work found something wrong"))
 
     # ---- the batch -------------------------------------------------------------------------------------------------------------------------------
-    # Round 26 (Opus, plan step 4): a run that is blocked (the library's history is too short to free anything) or that doubts its own keep set renames no *new* object (it still adopts leftovers: Opus 1.4, round 27): the tombstones it
+    # Round 26 (Opus, plan step 4): a run that is blocked (the library's history is too short to free anything) or that doubts its own keep set renames no *new* object (it still adopts the leftovers of runs that died, not those of finished runs: round 28, Opus 1.c): the tombstones it
     # would make could not be deleted, and in a library with no history they would only be leftovers.  It still reports what is due.
     order = [] if (report.blocked or report.disagreement) else sorted(report.due, reverse=int(run, 16) % 2 == 1)          # two housekeepers then work from the two ends
     batch: list[str] = []
@@ -111,7 +116,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         size = sizes.get(h, 0)
         if BATCH_BYTES is not None and size > BATCH_BYTES:
             continue                                                    # (only when a test sets a size limit) an object over it waits
-        if (BATCH_OBJECTS is not None and len(batch) >= BATCH_OBJECTS) or (BATCH_BYTES is not None and total + size > BATCH_BYTES) or over_budget():
+        if (BATCH_OBJECTS is not None and len(batch) >= BATCH_OBJECTS) or (BATCH_BYTES is not None and total + size > BATCH_BYTES) or over_rename_share():
             break
         batch.append(h)
         total += size
@@ -137,7 +142,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                 orphan = bool(m and sweep and m.group(3) not in known and m.group(3) != run)
                 if not (m and (m.group(3) in dead or orphan)):
                     continue
-                if (BATCH_OBJECTS is None or len(adopted) < BATCH_OBJECTS) and not over_budget():
+                if (BATCH_OBJECTS is None or len(adopted) < BATCH_OBJECTS) and not over_rename_share():
                     report.renamed = True                               # from here on an exception ends the run dead
                     try:
                         client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{xx}/{n}", f"{m.group(1)}.gc-{run}")
@@ -184,8 +189,8 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     todo = list(batch)
     for _ in range(SEND_AGAIN):
         for h in todo:
-            if over_budget():
-                break
+            if hk.local_now() - started > BUDGET * RENAME_SHARE:
+                break                                                   # what is left under its own name is due again next run (it was never renamed: nothing to give back)
             report.renamed = True                                       # from here on an exception ends the run dead
             try:
                 client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{h[:2]}/{h}", f"{h}.gc-{run}")
@@ -298,7 +303,7 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[
                 stays = True                                            # a reading names it and only the tombstone holds it, or the object is listed beside it with another id
                 continue                                                # (a duplicate, the same file id beside it in the proved settle listing, goes whatever the keep set says: round 26, ONE)
             size = int(entry.get("size") or 0)
-            if (BATCH_OBJECTS is not None and mine >= BATCH_OBJECTS) or (BATCH_BYTES is not None and mine and freed + size > BATCH_BYTES) or over_budget():      # the run's time budget bounds it (the first one always goes)
+            if (BATCH_OBJECTS is not None and mine >= BATCH_OBJECTS) or (BATCH_BYTES is not None and mine and freed + size > BATCH_BYTES) or over_budget():      # the run's time budget bounds it (a run past it deletes no more: the rest stays in the done body)
                 stays = True
                 continue
             try:
@@ -353,14 +358,14 @@ def _sweep_due(hk: "Housekeeper", report: "Report", now: int) -> bool:
     return True
 
 
-def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int, due: "set[str]") -> None:
+def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int, due: "set[str]", out_of_time: "Callable[[], bool]") -> None:
     """**Slice 3b (D38): delete by exact name the pending files of puts that ended long ago** (``expires + drift + PENDING_MARGIN`` past the file's listed time).  A pending file past its expiry plus
     the drift protects nothing, and every later put reads it; the margin is for a put that was still unlisted when it ended.  The run's time budget bounds it.  **A pending file stays while any
     object it names is still due** (listed under its own name and a candidate, not quarantined yet): it is what makes the object a candidate (nothing else names it), and the time budget
     may quarantine a large dead put over several runs (round 24, Opus: deleting it first left the rest named by nothing and never freed)."""
     store = hk.store
     for pf in sorted(st.pending, key=lambda r: r.mtime):
-        if BATCH_OBJECTS is not None and len(out.pending_deleted) >= BATCH_OBJECTS:
+        if (BATCH_OBJECTS is not None and len(out.pending_deleted) >= BATCH_OBJECTS) or out_of_time():
             return
         if pf.obj.get("for") != "put" or now <= pf.mtime + int(pf.obj["ttl"]) + ov.DRIFT + PENDING_MARGIN:
             continue

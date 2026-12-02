@@ -14,6 +14,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any
 
+from . import freshness
 from . import overlay as ov
 from .overlay import Rec
 from .overlay_put import OverlayWriter, Written
@@ -42,6 +43,7 @@ class Deleted:
     freed_bytes: int = 0            # what only the target held (a visible entry elsewhere keeps the rest)
     hidden: bool = True             # D82/D109: a fresh read shows nothing the record should hide (``False``: some layer listed before the record still shows)
     retried: bool = False           # the first record hid nothing it should have (a stale read gave it too low a ``seq``) and a second one was written
+    proved: bool = True             # the read that judged it went through a proved root (``False``: no proved read could be had, so what was printed is unconfirmed)
 
 
 @dataclass
@@ -165,9 +167,9 @@ def _still_shown(st: ov.Store, d: "Deleted") -> bool:
     store was stale when it took its ``seq``), so the record hides nothing of it.  A layer listed *after* the record is another machine's later put: it is meant to show."""
     gone = st.gone_layers()
     if d.layer:
-        return any(x.id == d.target and x.id not in gone and x.mtime <= d.record.listed for x in st.valid_layers())
+        return any(x.id == d.target and x.id not in gone and x.mtime < d.record.listed for x in st.valid_layers())
     for layer in st.valid_layers():
-        if layer.id in gone or layer.mtime > d.record.listed:
+        if layer.id in gone or layer.mtime >= d.record.listed:          # listed in the same second as the record or later: it may be another machine's later put, and a tie cannot be told from a stale read (round 28, Opus 2: a retry must never hide a newer put)
             continue
         for p in ov.files_of(layer):
             if ov.under(p, d.target) and not st.hiding(layer, p):
@@ -175,10 +177,28 @@ def _still_shown(st: ov.Store, d: "Deleted") -> bool:
     return False
 
 
+def proved_read(writer: OverlayWriter, tries: int = 3) -> ov.Store:
+    """The store read **through a proved root** (each folder is the one its parent named: ``OverlayWriter.read_proved``), taken again when the root moves under it.  Raises ``freshness.NotFresh``
+    when no proved read could be had: a caller that judges a write by what it reads back must not judge it by a read that can be as stale as the one it checks (round 28, Opus 3)."""
+    last: "freshness.NotFresh | None" = None
+    for _ in range(tries):
+        try:
+            return writer.read_proved(writer.fresh_root())
+        except freshness.NotFresh as exc:
+            last = exc
+    assert last is not None
+    raise last
+
+
 def _prove_hidden(writer: OverlayWriter, out: "list[Deleted]", machine: str, wait: int) -> None:
     """D82/D109 (round 27): a fresh read after the writes must show every target hidden.  One that is still shown by a layer listed before its record (the read the ``seq`` came from was stale) gets
     **one** more record with a ``seq`` from the fresh read (the first is harmless: it hides what it hides); one that is still shown after that is reported as not hidden, never as deleted."""
-    st = writer.read_store()
+    try:
+        st = proved_read(writer)
+    except freshness.NotFresh:
+        for d in out:
+            d.proved = False                                            # no proved read: the records are written and nothing is claimed beyond that (the command says so)
+        return
     shown = [d for d in out if _still_shown(st, d)]
     if not shown:
         return
@@ -189,7 +209,12 @@ def _prove_hidden(writer: OverlayWriter, out: "list[Deleted]", machine: str, wai
         seq += 1
         written = writer.write_record("delete", rec)
         d.record, d.free_after, d.undo_until, d.retried = written, written.listed + wait, written.listed + wait - ov.DRIFT, True
-    st = writer.read_store()
+    try:
+        st = proved_read(writer)
+    except freshness.NotFresh:
+        for d in shown:
+            d.proved = False
+        return
     for d in shown:
         d.hidden = not _still_shown(st, d)
 
@@ -257,7 +282,10 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
             continue
         written.append((res, w, rec, wanted))
     if written:
-        fresh = writer.read_store()
+        try:
+            fresh = proved_read(writer)                                    # round 28 (Opus 3): what is back is judged by a proved read, not by one that can be as stale as the read the undo started from
+        except freshness.NotFresh:
+            fresh = writer.read_store()
         view = fresh.view_entries()
         for res, _w, rec, wanted in written:
             if rec.obj["path"] is None:                       # a layer delete: what is back is what the view shows of that layer's files now (another delete may still hide them)

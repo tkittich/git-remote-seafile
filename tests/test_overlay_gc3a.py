@@ -212,6 +212,44 @@ class TheLimits(_Auto):
         self.assertEqual(self.tombstones_of(h), [])
 
 
+class TheBudget(_Auto):
+    """Round 28 (Opus): with no per-run object limit a run that spent its whole budget on renames could delete nothing, and the next run adopted the same tombstones and did the same, every day."""
+
+    def test_a_delete_of_more_objects_than_one_run_can_rename_is_freed_over_a_few_runs_and_no_run_dies(self):
+        from git_remote_seafile.blob import overlay_put as op
+        real = gc.BUDGET
+        gc.BUDGET = 30                                                  # 30 s: the renames get 10 s of it
+        self.addCleanup(setattr, gc, "BUDGET", real)
+        specs = []
+        for i in range(60):
+            p = self.work / f"f{i}.bin"
+            p.write_bytes(f"object {i}".encode())
+            specs.append(op.FileSpec(f"docs/f{i}.bin", p, 1))
+        self.assertTrue(self.writer.put(specs).stored)
+        self.delete("docs")
+        self.due_time()
+        extra = {"t": 0.0}
+        self.hk.local_now = lambda: float(self.stub.clock or 0) + extra["t"]
+        real_rename = self.hk.client.rename_entry_result
+
+        def slow(*a, **k):
+            extra["t"] += 1.0                                           # a rename costs a second of the run's clock: 60 of them are twice the budget
+            return real_rename(*a, **k)
+        self.hk.client.rename_entry_result = slow
+        deleted = 0
+        for day in range(10):
+            extra["t"] = 0.0
+            rep = self.hk.report()
+            self.assertFalse(rep.dead, (day, rep.refused))
+            deleted += len(rep.deleted)
+            self.stub.clock += 86400
+            if deleted >= 60:
+                break
+        self.assertEqual(deleted, 60)
+        self.assertEqual([k for k in self.stub.files[self.rid] if ".gc-" in k], [])
+        self.assertEqual([k for k in self.stub.files[self.rid] if "/blobs/" in k], [])
+
+
 class TheGuards(_Auto):
     def test_a_history_that_is_too_short_frees_nothing(self):
         h, first = self.first_run()

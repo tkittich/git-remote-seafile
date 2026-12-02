@@ -631,7 +631,7 @@ def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] |
 
 
 def _housekeep_when_due(m: Machine, p: Printer, given: "str | None", sess: "Session | None" = None) -> "dict[str, Any] | None":
-    """Round 26: ``status`` and ``ls`` run the daily housekeeper too (the guide: "from any command when due, but only when the account can write").  A person who deletes and walks away
+    """Round 26: a plain ``status`` runs the daily housekeeper too (not ``ls``, which only reads; the guide: "from any command when due, but only when the account can write").  A person who deletes and walks away
     must still get the quota back: the run at the end of the ``delete`` found nothing due (the wait had not passed), so without this nothing would run until the next ``put`` or ``delete``.
     A read-only share, a store that is not set up, or a failure is silence: the command that was asked for is not this one's to fail."""
     try:
@@ -1035,6 +1035,8 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         cmd = f"sfblob undo --at {d.target[:12]}" if d.layer else f"sfblob undo {d.target}"
         if d.hidden:
             p.line(f"deleted {what}; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
+            if not d.proved:
+                p.note(f"Note: the store could not be read back through a proved root, so that {what} is hidden is not confirmed: run `sfblob ls` to see")
         else:
             p.line(f"NOT deleted: {what} is still in the view after the delete was written twice (a layer listed before it still shows it): run `sfblob ls {what}` and try again")
         out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "retried": d.retried})
