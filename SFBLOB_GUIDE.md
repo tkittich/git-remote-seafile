@@ -137,6 +137,10 @@ sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV --nam
 
 The vault must be in the store's own library (a server-side copy works inside one library). Seafile counts a copy against the account's quota in full, though the disk shares the blocks; `--dry-run` says how much before anything starts. The vault is never changed or freed from. A file the vault's own `payload gc` pruned is reported and not named; a file the snapshot keeps in git rather than in the payload is not here. Run again, it copies only what is missing, and the folder holds the newest snapshot's names.
 
+## When the server says slow down
+
+Seafile limits an account to 3,000 requests a minute across all its machines (a setting an administrator can raise in seahub's `REST_FRAMEWORK` throttle rates). Past it the server answers 429; the tool waits as long as the server asks (up to a minute for a read) and tries again, so a large first look at a store on a new machine is slower, not broken. A cold machine pays about two requests for each record it has not seen; later looks use the local cache and cost a handful.
+
 ## Where this machine keeps its files
 
 Two kinds, in the places your operating system keeps them, under a folder called `git-remote-seafile`: **config** (the list of stores and your named roots: small, worth backing up) and **cache** (records and objects that can be fetched again: disposable, can be large, not worth backing up). `sfblob status --paths` prints both.

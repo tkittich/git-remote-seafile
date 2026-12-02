@@ -707,6 +707,35 @@ class _CappedRetry(Retry):
         return wait
 
 
+#: How long a request that cannot change anything (GET, HEAD, OPTIONS) keeps waiting out a 429 after the session's own three retries are spent.  Seahub allows an account 3,000 requests a minute
+#: across every endpoint and a cold read costs about two requests a record, so a big cold look can be throttled for longer than three waits of at most ``RETRY_AFTER_CAP_SECONDS``: a command
+#: that failed there (``Failed to get download link ... HTTP 429``) now waits it out, up to this long in all (round 27; 2026-12-02 probes).
+THROTTLE_PATIENCE_SECONDS = 60.0
+
+
+class _PatientAdapter(HTTPAdapter):
+    """``HTTPAdapter`` that goes on waiting out a 429 for a request that changes nothing, for ``THROTTLE_PATIENCE_SECONDS`` beyond the retries urllib3 makes."""
+
+    def send(self, request: Any, *args: Any, **kwargs: Any) -> Any:
+        global _THROTTLE_ANSWERS
+        response = super().send(request, *args, **kwargs)
+        if request.method not in ("GET", "HEAD", "OPTIONS"):
+            return response
+        deadline = time.monotonic() + THROTTLE_PATIENCE_SECONDS
+        while response.status_code == 429 and time.monotonic() < deadline:
+            _THROTTLE_ANSWERS += 1
+            try:
+                wait = float(response.headers.get("Retry-After", ""))
+            except ValueError:
+                wait = 1.0
+            if wait != wait:
+                wait = 1.0
+            response.close()
+            time.sleep(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS))
+            response = super().send(request, *args, **kwargs)
+        return response
+
+
 class SeafileClient:
     """Lightweight HTTP client for Seafile Web API v2.1."""
 
@@ -1189,7 +1218,7 @@ class SeafileClient:
             allowed_methods=frozenset({"GET", "HEAD", "OPTIONS"}),
             other=0,
         )
-        adapter = HTTPAdapter(max_retries=retry, pool_connections=64, pool_maxsize=64)
+        adapter = _PatientAdapter(max_retries=retry, pool_connections=64, pool_maxsize=64)
         session.mount("http://", adapter)
         session.mount("https://", adapter)
 

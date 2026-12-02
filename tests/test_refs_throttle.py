@@ -72,3 +72,28 @@ class TestAWalkUnderAThrottle(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestAThrottleLongerThanTheRetries(unittest.TestCase):
+    """Round 27: a GET still throttled after the session's own three retries goes on waiting (up to ``THROTTLE_PATIENCE_SECONDS``) instead of failing the command."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.stub = SeafileStub().start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.stub.stop()
+
+    def test_eight_throttled_answers_in_a_row_still_end_in_the_answer(self):
+        self.stub.reset()
+        client = SeafileClient(server_url=self.stub.base_url, token="t")
+        self.stub.faults["throttle"] = 8                                # the session's three retries are four answers: the other four are the patience's
+        self.assertIsNotNone(client._json_or_none("/api2/account/info/"))
+        self.assertEqual(self.stub.faults["throttle"], 0)
+
+    def test_the_patience_is_longer_than_one_wait_and_only_for_requests_that_change_nothing(self):
+        from git_remote_seafile import client as client_mod
+        self.assertGreater(client_mod.THROTTLE_PATIENCE_SECONDS, client_mod.RETRY_AFTER_CAP_SECONDS)
+        import inspect
+        self.assertIn('("GET", "HEAD", "OPTIONS")', inspect.getsource(client_mod._PatientAdapter.send))
