@@ -108,6 +108,17 @@ class TheReplacedVersion(_Cli):
         self.assertIn("written by Bob", err)
 
 
+class TheLsOfAnUnknownName(_Cli):
+    def test_the_hint_does_not_repeat_the_command_that_failed(self):
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"hello")
+        self.ok("put", "a.txt")
+        code, out, err = self.sf("ls", "nothing-here")
+        self.assertEqual(code, 1)
+        self.assertNotIn("sfblob ls nothing-here", out + err)
+        self.assertIn("`sfblob ls` lists what is stored", out + err)
+
+
 class TheDueLine(_Cli):
     def test_report_only_says_what_is_due_and_how_to_free_it(self):
         """Round 27 (Gemini Cut 2 #4, Opus 5a): the guide's rollout ("read what ``status`` says is due") had nothing to read."""

@@ -1396,13 +1396,13 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             tgt = _resolve(m, entry, view, typed)
             base = tgt.name
             top = tgt.top
-        except Refusal:
+        except Refusal as exc:
             if args.path is None:                                       # a bare ``ls`` outside every place lists the top, never searches for "."
                 base, top = "", True
             else:
                 hits = sorted(x for x in view if typed.lower() in x.lower())
                 if not hits:
-                    raise
+                    raise Refusal(exc.code, exc.reason, "`sfblob ls` lists what is stored") from None          # (the resolver's own hint is this very command)
                 p.line(f"no path {typed}; names containing it:")
                 for h in hits[:200]:
                     p.line(h)
