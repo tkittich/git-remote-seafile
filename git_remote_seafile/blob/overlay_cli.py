@@ -28,6 +28,7 @@ from typing import Any, TextIO
 from ..client import SeafileAPIError, SeafileConnectionError
 from ..snapshot.common import SnapshotError
 from . import cache as cache_mod
+from . import hashcache
 from . import format_v1 as fmt
 from . import names, overlay_hk as hk_mod, overlay_ops, recover, refs, settings as settings_mod
 from . import record as record_mod
@@ -35,7 +36,7 @@ from . import overlay as ov
 from . import runs as runs_mod
 from .names import Flavor, NamesError
 from .metacache import MetaCache
-from .overlay_put import FileSpec, OverlayWriter
+from .overlay_put import FileSpec, OverlayWriter, sha256_file
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
 from .store import Store, StoreError, StoreTransportError
@@ -515,13 +516,13 @@ def _excluded(patterns: "list[str]", leaf: str, stored: str) -> bool:
     return any(fnmatch.fnmatchcase(leaf, nfc(pat)) or fnmatch.fnmatchcase(stored, nfc(pat)) for pat in patterns)
 
 
-def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> bool:
+def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", known: "dict[Path, tuple[str, int]]") -> bool:
     """The view already holds exactly what this put would store (the same size, time and executable bit for every file, and nothing more under a folder it is complete for): no layer is written."""
     for sp in plan.specs:
         v = view.get(sp.path)
         if sp.source is None or v is None or v[1] != sp.source.stat().st_size or v[2] != sp.mtime_ns or v[3] != sp.executable:
             return False
-        if _sha256(sp.source) != v[0]:                                  # size and time can agree for different bytes (round 25: an in-place edit inside one mtime tick, two machines' exports)
+        if (known[sp.source][0] if sp.source in known else _sha256(sp.source)) != v[0]:          # size and time can agree for different bytes (round 25: an in-place edit inside one mtime tick, two machines' exports)
             return False
     for c in set(plan.complete):
         stored = {x for x in view if x == c or x.startswith(c + "/")}
@@ -742,13 +743,17 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         warning = blob_cli.quota_warning(store.client, plan.bytes)       # the quota that counts is the owner's: 0.11's own check, reused
         if warning:
             p.note(warning)
+    # each source is hashed once, from the cache where it cannot have changed (BACKLOG 11n): the "already there" check and the put share the answers
+    hash_all = hashcache.hasher(m.cache_dir / hashcache.CACHE_NAME if m.cache_dir else None, bool(getattr(args, "rehash", False)), sha256_file)
+    known: "dict[Path, tuple[str, int]]" = {}
     try:
         st0 = writer.read_store()
     except (StoreError, SeafileAPIError):
         st0 = None
     if st0 is not None:
         view0 = st0.view_entries()
-        if _already_there(view0, plan):
+        known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
+        if _already_there(view0, plan, known):
             p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
             ran = _housekeep_daily(m, p, sess)                          # round 27 (Gemini C8): a cron that puts an unchanged folder every night is a command like any other
             p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped, **({"housekeeping": ran} if ran else {})})
@@ -765,6 +770,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         except (StoreError, SeafileAPIError):
             pass
     try:
+        writer.hasher = (lambda paths: {path: known[path] if path in known else hash_all([path])[path] for path in paths}) if known else hash_all
         result = writer.put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped))
     except (SeafileConnectionError, StoreTransportError):
         full = _quota_full(store)
@@ -1716,6 +1722,7 @@ def _parser() -> argparse.ArgumentParser:
     a = sub.add_parser("put", parents=[common], help="store files and folders")
     a.add_argument("paths", nargs="+")
     a.add_argument("--exclude", metavar="PATTERN", action="append", default=[])
+    a.add_argument("--rehash", action="store_true", help="read every file again, also one that looks unchanged")
     a = sub.add_parser("get", parents=[common], help="restore what you put")
     a.add_argument("paths", nargs="+")
     a.add_argument("-o", "--output", metavar="DIR", default=None)

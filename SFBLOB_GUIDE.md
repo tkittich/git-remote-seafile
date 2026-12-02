@@ -141,6 +141,11 @@ sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV --nam
 
 The vault must be in the store's own library (a server-side copy works inside one library). Seafile counts a copy against the account's quota in full, though the disk shares the blocks; `--dry-run` says how much before anything starts. The vault is never changed or freed from. A file the vault's own `payload gc` pruned is reported and not named; a file the snapshot keeps in git rather than in the payload is not here. Run again, it copies only what is missing, and the folder holds the newest snapshot's names. `--name` is one folder name (no `/`). Every name is checked before anything is copied; a copy that does not finish names nothing, exits `1` and leaves an earlier snapshot's names as they were. Every file gets the time of the migration and is not executable (the manifest's times and modes are not carried over yet).
 
+## Files that have not changed
+
+`put` remembers the hash of every file it read, and does not read it again while its size, modification time, inode and change time are the same (the rules payload mode uses: a very recent file, a
+FAT or exFAT volume and a network share are read again). `sfblob put --rehash` reads everything.
+
 ## Many small files
 
 A `put` of many small files sends them several to a request through a temporary folder, `staging/`, in the store, then moves them into place; `get` and the other commands fetch many small files as

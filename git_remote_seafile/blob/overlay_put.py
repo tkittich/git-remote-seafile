@@ -202,6 +202,7 @@ class OverlayWriter:
         self._held: "list[tuple[str, str | None, int, bytes]]" = []       # bodies read cold and decoded, not yet in the cache: admitted when their folder is listed again and is unchanged (round 29, D-admission)
         self._bodies: "dict[tuple[str, object, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new (D77)
         self._pending_listing: "freshness.Listing | None" = None   # the ``pending/`` listing the witness proved through ``last_root`` (reused by the stale-read check, D77)
+        self.hasher: "Callable[[list[Path]], dict[Path, tuple[str, int]]] | None" = None    # the sources' hashes, with a cache of what cannot have changed (BACKLOG 11n); ``None``: read every file
         self.uploaded = False                                  # this put uploaded at least one object (round 19, D60: then its pending file is not deleted on a failure)
         self._missing: "dict[str, dict[str, Any]]" = {}        # the entries of the names the newest ``stale_reads`` found that the read did not see
         self.client = store.client
@@ -659,13 +660,14 @@ class OverlayWriter:
         specs = [replace(f, path=unicodedata.normalize("NFC", f.path)) for f in files]
         comp = sorted(unicodedata.normalize("NFC", c) for c in complete)
         hashed = []
+        known = self.hasher([s.source for s in specs if s.source is not None]) if self.hasher is not None else {}
         for spec in specs:
             if spec.source is None:
                 if spec.digest is None or spec.size is None:
                     raise StoreError(f"{spec.path}: a file without a source needs its hash and size")
                 hashed.append((spec, spec.digest, spec.size))
                 continue
-            digest, size = sha256_file(spec.source)
+            digest, size = known[spec.source] if spec.source in known else sha256_file(spec.source)
             hashed.append((spec, digest, size))
         objects = [d for _, d, _ in hashed]
         tree = tree_of(hashed, comp)

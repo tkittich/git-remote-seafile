@@ -1,0 +1,102 @@
+"""``put`` does not read a file again when it cannot have changed (BACKLOG 11n).
+
+**The rules are payload's, unchanged:** this module only builds payload's candidates for the files of a put and calls :func:`payload_manifest.build_manifest`, which decides what a cached hash may
+vouch for (size, mtime, inode, device, change time, the racy window, coarse and FAT clocks) and hashes the rest, several at a time where the disk rewards it (``hashing.run_hashing``).  On top:
+
+* a file on a **network** file system is always read (payload measures that share's clock with a probe file; ``put`` writes nothing into a source folder);
+* a file that changes while it is hashed is read again the plain way and not cached;
+* any trouble with the cache or the builder falls back to reading every file.
+
+A wrong hash cannot get an object a wrong name: an upload hashes the bytes it sends and refuses a mismatch.  What a stale entry could do is leave a changed file's **old** content named, which is why
+``put --rehash`` reads everything.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import stat
+from pathlib import Path
+from typing import Any, Callable
+
+from ..snapshot import payload_guards, payload_manifest, payload_restore, payload_upload
+
+CACHE_NAME = "put-hashes.json"
+ENTRIES_MAX = 500_000                  # past this the file is started afresh: it is a cache
+
+
+def _load(path: Path) -> "dict[str, dict[str, Any]]":
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError, RecursionError):
+        return {}
+    if not isinstance(data, dict) or data.get("machine") != payload_manifest._machine_id() or not isinstance(data.get("entries"), dict):
+        return {}                                                   # another machine's clock cannot be vouched for
+    return data["entries"]
+
+
+def _save(path: Path, entries: "dict[str, dict[str, Any]]") -> None:
+    if len(entries) > ENTRIES_MAX:
+        return
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp.write_text(json.dumps({"machine": payload_manifest._machine_id(), "entries": entries}, separators=(",", ":")), encoding="utf-8")
+        os.replace(tmp, path)
+    except OSError:
+        pass                                                        # a cache that cannot be written only costs a rehash
+
+
+def _candidate(path: Path) -> "tuple[Any, ...] | None":
+    """The same fields payload's walk records for one file, or ``None`` (not a regular file, or gone)."""
+    try:
+        st = os.lstat(payload_restore.extended_path(path))
+    except OSError:
+        return None
+    if not stat.S_ISREG(st.st_mode):
+        return None
+    mode = "100755" if st.st_mode & stat.S_IXUSR else "100644"
+    return (st.st_size, payload_upload.payload_mtime(st.st_mtime_ns), mode, st.st_ino, st.st_dev, payload_guards.change_time_ns(path, st))
+
+
+def hasher(cache_file: "Path | None", rehash: bool, plain: "Callable[[Path], tuple[str, int]]") -> "Callable[[list[Path]], dict[Path, tuple[str, int]]]":
+    """A function from source paths to ``{path: (sha256, size)}``; *plain* reads and hashes one file."""
+
+    def hash_all(paths: "list[Path]") -> "dict[Path, tuple[str, int]]":
+        out: "dict[Path, tuple[str, int]]" = {}
+        unique = list(dict.fromkeys(paths))
+        cache = {} if cache_file is None else _load(cache_file)
+        groups: "dict[str, dict[str, tuple[Any, ...]]]" = {}
+        network: "dict[Path, bool]" = {}
+        for path in unique:
+            absolute = Path(os.path.abspath(path))
+            parent = absolute.parent
+            if parent not in network:
+                network[parent] = payload_manifest._is_network_fs(parent)
+            found = None if network[parent] else _candidate(absolute)
+            if found is not None and absolute.anchor:
+                groups.setdefault(absolute.anchor, {})[absolute.relative_to(absolute.anchor).as_posix()] = found
+        for anchor, candidates in groups.items():
+            old = {} if rehash else {rel: cache[anchor + rel] for rel in candidates if anchor + rel in cache}
+            try:
+                manifest, fresh = payload_manifest.build_manifest(candidates, Path(anchor), old, 0, quiet=True)
+            except Exception:                                       # noqa: BLE001 - whatever stops the builder, every file is read the plain way below
+                continue
+            for entry in manifest["files"]:
+                rel = entry["path"]
+                path = Path(anchor) / rel
+                now = _candidate(path)
+                if now is None or now[:2] != candidates[rel][:2]:
+                    cache.pop(anchor + rel, None)                    # changed under us: read again below, and not cached
+                    continue
+                out[path] = (str(entry["sha256"]), int(entry["size"]))
+                cache[anchor + rel] = fresh[rel]
+        if cache_file is not None:
+            _save(cache_file, cache)
+        result: "dict[Path, tuple[str, int]]" = {}
+        for path in unique:
+            absolute = Path(os.path.abspath(path))
+            result[path] = out[absolute] if absolute in out else plain(path)
+        return result
+
+    return hash_all

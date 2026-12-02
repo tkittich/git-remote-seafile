@@ -1,0 +1,77 @@
+"""``put`` skips reading a file that cannot have changed (BACKLOG 11n).  Run with ``unittest``."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import pathlib
+import sys
+import time
+import unittest
+import unittest.mock
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
+
+from git_remote_seafile.snapshot import payload_upload  # noqa: E402
+
+
+class TheHashCache(_Cli):
+    def setUp(self) -> None:
+        super().setUp()
+        self.machine.cache_dir = self.work / "meta"
+        self.ok("init", ADDRESS)
+        old = time.time() - 3 * 3600                              # older than any racy window, also the one for coarse clocks
+        for i in range(5):
+            path = self.write(f"tree/f{i}.txt", f"first content {i}".encode())
+            os.utime(path, (old, old))
+        self.reads: "list[str]" = []
+        real = payload_upload._sha256_file
+
+        def counting(path, *a, **k):
+            self.reads.append(pathlib.Path(path).name)
+            return real(path, *a, **k)
+
+        patcher = unittest.mock.patch.object(payload_upload, "_sha256_file", counting)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        time.sleep(0.05)
+
+    def test_an_unchanged_tree_is_not_read_again(self):
+        self.ok("put", "tree")
+        self.assertEqual(len(self.reads), 5)
+        self.reads.clear()
+        time.sleep(2.5)                                            # the entry must be older than the racy window of its own hashing
+        self.assertIn("already there", self.ok("put", "tree"))
+        self.assertEqual(self.reads, [])
+
+    def test_a_changed_file_is_read_and_stored(self):
+        self.ok("put", "tree")
+        self.reads.clear()
+        (self.home / "tree" / "f2.txt").write_bytes(b"other content now")
+        self.ok("put", "tree")
+        self.assertIn("f2.txt", self.reads)
+        sha = hashlib.sha256(b"other content now").hexdigest()
+        self.assertTrue(any(k.endswith(sha) for k in self.stub.files[self.rid]))
+
+    def test_same_size_with_the_old_modification_time_put_back_is_still_seen(self):
+        self.ok("put", "tree")
+        path = self.home / "tree" / "f3.txt"
+        before = path.stat()
+        path.write_bytes(b"FIRST content 3")
+        os.utime(path, ns=(before.st_atime_ns, before.st_mtime_ns))
+        self.reads.clear()
+        self.ok("put", "tree")
+        self.assertIn("f3.txt", self.reads)                        # the change time moved (a FAT volume would wait out its window instead)
+
+    def test_rehash_reads_everything(self):
+        self.ok("put", "tree")
+        time.sleep(2.5)
+        self.reads.clear()
+        self.ok("put", "tree", "--rehash")
+        self.assertEqual(len(self.reads), 5)
+
+
+if __name__ == "__main__":
+    unittest.main()
