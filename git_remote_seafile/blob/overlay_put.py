@@ -579,7 +579,8 @@ class OverlayWriter:
                     note(top, e)
         return missing
 
-    def proved_presence(self, objects: "list[str]", root: "freshness.Listing | None" = None, folders: "dict[str, dict[str, int]] | None" = None) -> "dict[str, int]":
+    def proved_presence(self, objects: "list[str]", root: "freshness.Listing | None" = None, folders: "dict[str, dict[str, int]] | None" = None,
+                        listed: "dict[str, dict[str, dict[str, Any]]] | None" = None) -> "dict[str, int]":
         """The listed size of every object of these hashes that is in the store, from ``blobs/`` and each fan-out folder **proved fresh through the root that showed the
         pending file** (never the 30-second cache of ``Store.put``).  A folder that is not there holds nothing."""
         if not objects:
@@ -595,7 +596,10 @@ class OverlayWriter:
                 continue
             sizes: dict[str, int] = {}
             if blobs.entry(xx) is not None:
-                for e in freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries:
+                entries = freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries
+                if listed is not None:
+                    listed[xx] = {str(e.get("name")): e for e in entries if e.get("type") != "dir"}
+                for e in entries:
                     if e.get("type") != "dir" and isinstance(e.get("size"), int) and isinstance(e.get("name"), str):
                         sizes[e["name"]] = e["size"]
             if folders is not None:
@@ -626,10 +630,11 @@ class OverlayWriter:
                 # else keeps the answer the witness root gave before the batch.
                 after = self.witness(pending)
                 wanted = set(moved)
-                seen = self.descend(lambda r: self.proved_presence(list(moved), r), after)
+                listed: "dict[str, dict[str, dict[str, Any]]]" = {}
+                seen = self.descend(lambda r: self.proved_presence(list(moved), r, listed=listed), after)
                 presence = {k: v for k, v in presence.items() if k not in wanted}
                 presence.update({k: v for k, v in seen.items() if k in wanted})
-                batch_put.drop_copies(self, after, moved)
+                batch_put.drop_copies(self, listed, moved)
         for spec, digest, size in hashed:
             if spec.source is None:                              # a migrated entry: the object must be there, and it is never uploaded
                 if presence.get(digest) != size:

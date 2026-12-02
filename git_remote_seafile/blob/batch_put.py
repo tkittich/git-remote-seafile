@@ -71,10 +71,10 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
         for digest in landed:
             groups.setdefault(store.blob_dir(digest), []).append(digest)
         failed = 0
+        client.mkdir_many(repo, f"{store.root}/{store.OBJECTS}", [folder.rpartition("/")[2] for folder in sorted(groups)])
         for folder, digests in sorted(groups.items()):
             if failed >= MOVE_FAILURES:
                 break                                              # a server that refuses every move is not asked 256 times
-            client.mkdir_p(repo, folder)
             for i in range(0, len(digests), PARTS):
                 if client.move_entries(repo, staging, digests[i:i + PARTS], folder):
                     moved.extend(digests[i:i + PARTS])
@@ -106,16 +106,16 @@ def _batches(items: "list[tuple[Any, str, int]]") -> "list[list[tuple[Any, str, 
     return out
 
 
-def drop_copies(writer: Any, root: Any, digests: "list[str]") -> None:
-    """After the proved confirm: delete ``<sha> (N)`` beside ``<sha>`` when the two have **one file id** (F8: the same bytes), for the objects just moved.  Best effort."""
+def drop_copies(writer: Any, listed: "dict[str, dict[str, dict[str, Any]]]", digests: "list[str]") -> None:
+    """After the proved confirm: delete ``<sha> (N)`` beside ``<sha>`` when the two have **one file id** (F8: the same bytes), for the objects just moved.  *listed* is what the confirm listed, by
+    fan-out folder: no folder is listed again.  Best effort."""
     store, client, repo = writer.store, writer.client, writer.repo
     wanted = set(digests)
-    for xx in sorted({d[:2] for d in wanted}):
-        try:
-            entries = writer.proved_entries(root, xx)
-            for name, entry in entries.items():
-                m = re.fullmatch(r"([0-9a-f]{64}) \(\d+\)", name)
-                if m and m.group(1) in wanted and m.group(1) in entries and entry.get("id") and entry.get("id") == entries[m.group(1)].get("id"):
+    for entries in listed.values():
+        for name, entry in entries.items():
+            m = re.fullmatch(r"([0-9a-f]{64}) \(\d+\)", name)
+            if m and m.group(1) in wanted and m.group(1) in entries and entry.get("id") and entry.get("id") == entries[m.group(1)].get("id"):
+                try:
                     client.delete_file_checked(repo, f"{store.blob_dir(m.group(1))}/{name}")
-        except Exception:                                          # noqa: BLE001 - a copy left is collected later; the put is not failed for it
-            continue
+                except Exception:                                  # noqa: BLE001 - a copy left is collected later; the put is not failed for it
+                    continue

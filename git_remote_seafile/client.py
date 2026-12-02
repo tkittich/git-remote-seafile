@@ -1616,6 +1616,91 @@ class SeafileClient:
         clean_path = ("/" + dir_path.strip("/")).rstrip("/")
         self._known_dirs.discard((repo_id, clean_path))
 
+    def _drop_mkdir_copies(self, repo_id: str, parent: str, part: str, copies: "list[str]", listed_before: bool) -> None:
+        """Deal with the numbered copies a mkdir of ``<parent>/<part>`` made: remove an empty copy of one of the helper's own folders, name anything else."""
+        current = f"{parent.rstrip('/')}/{part}"
+        for copy in copies:
+            copy_path = f"{parent.rstrip('/')}/{copy}"
+            if not listed_before:
+                # The listing before the mkdir failed, so whether this copy is
+                # new cannot be told: never removed, but no longer unmentioned
+                # either (review 06cc623, opus G3.1).
+                sys.stderr.write(
+                    f"Warning: {copy_path} is beside {current}; it may be a numbered "
+                    "copy two clients made by creating the folder at once, or a "
+                    "folder that was there before. Nothing uses it; check it in the "
+                    "web UI\n"
+                )
+                sys.stderr.flush()
+                continue
+            if not _is_layout_dir(parent, part, self.layout_root, self.store_layout):
+                sys.stderr.write(
+                    f"Warning: {copy_path} appeared beside {current} as it was created "
+                    "(Seafile makes a numbered copy when two clients create a folder at "
+                    "once); nothing uses it. It is not one of the helper's own folders, "
+                    "so it is left for you to delete in the web UI\n"
+                )
+                sys.stderr.flush()
+                continue
+            try:
+                removed = (
+                    self.list_dir(repo_id, copy_path) == []
+                    and self.delete_entry(repo_id, copy_path)
+                )
+            except (SeafileAPIError, requests.RequestException):
+                removed = False
+            if not removed:
+                # The other client of the pair saw the same copy and may have
+                # removed it first: gone is what was wanted, not a warning.
+                try:
+                    removed = not self.dir_exists(repo_id, copy_path)
+                except (SeafileAPIError, requests.RequestException):
+                    removed = False
+            if not removed:
+                sys.stderr.write(
+                    f"Warning: {copy_path} was created beside {current} by two clients "
+                    "creating it at once and could not be removed; nothing uses it, "
+                    "and it can be deleted in the web UI\n"
+                )
+                sys.stderr.flush()
+
+    def mkdir_many(self, repo_id: str, parent: str, names: "list[str]") -> None:
+        """Make sure the folders *names* exist in *parent*, with **one** listing of the parent before and one after, not two and an existence check a folder (a batched put makes up to 256).  The guard
+        against Seafile's create-or-duplicate mkdir is that of :meth:`mkdir_p`; a folder whose create did not report success goes through :meth:`mkdir_p`."""
+        base = ("/" + parent.strip("/")).rstrip("/")
+        wanted = [n for n in dict.fromkeys(names) if (repo_id, f"{base}/{n}") not in self._known_dirs]
+        if not wanted:
+            return
+        self.mkdir_p(repo_id, base or "/")
+        before = {str(e.get("name")) for e in self.list_dir(repo_id, base or "/", fresh=True)}
+        made: "list[str]" = []
+        for name in wanted:
+            path = f"{base}/{name}"
+            if name in before:
+                self._known_dirs.add((repo_id, path))
+                continue
+            url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(path, safe='/')}"
+
+            def _create(u: str = url) -> requests.Response:
+                return self.session.post(u, data={"operation": "mkdir"}, timeout=self.timeout)
+
+            resp = self._send_waiting_out_a_throttle(_create)
+            if resp.status_code in (200, 201):
+                made.append(name)
+                self._known_dirs.add((repo_id, path))
+            else:
+                self.mkdir_p(repo_id, path)
+        if not made:
+            return
+        try:
+            after = [str(e.get("name")) for e in self.list_dir(repo_id, base or "/", fresh=True) if e.get("type") == "dir" and str(e.get("name")) not in before]
+        except (SeafileAPIError, requests.RequestException):
+            return
+        for name in made:
+            copies = [c for c in after if c not in wanted and _is_seafile_copy_of(name, c)]
+            if copies:
+                self._drop_mkdir_copies(repo_id, base or "/", name, copies, True)
+
     def mkdir_p(self, repo_id: str, dir_path: str) -> bool:
         """Recursively ensure a directory path exists without duplicate creation."""
         clean_dir = ("/" + dir_path.strip("/")).rstrip("/")
@@ -1674,50 +1759,7 @@ class SeafileClient:
                     ]
                 except (SeafileAPIError, requests.RequestException):
                     copies = []
-                for copy in copies:
-                    copy_path = f"{parent.rstrip('/')}/{copy}"
-                    if before is None:
-                        # The listing before the mkdir failed, so whether this copy is
-                        # new cannot be told: never removed, but no longer unmentioned
-                        # either (review 06cc623, opus G3.1).
-                        sys.stderr.write(
-                            f"Warning: {copy_path} is beside {current}; it may be a numbered "
-                            "copy two clients made by creating the folder at once, or a "
-                            "folder that was there before. Nothing uses it; check it in the "
-                            "web UI\n"
-                        )
-                        sys.stderr.flush()
-                        continue
-                    if not _is_layout_dir(parent, part, self.layout_root, self.store_layout):
-                        sys.stderr.write(
-                            f"Warning: {copy_path} appeared beside {current} as it was created "
-                            "(Seafile makes a numbered copy when two clients create a folder at "
-                            "once); nothing uses it. It is not one of the helper's own folders, "
-                            "so it is left for you to delete in the web UI\n"
-                        )
-                        sys.stderr.flush()
-                        continue
-                    try:
-                        removed = (
-                            self.list_dir(repo_id, copy_path) == []
-                            and self.delete_entry(repo_id, copy_path)
-                        )
-                    except (SeafileAPIError, requests.RequestException):
-                        removed = False
-                    if not removed:
-                        # The other client of the pair saw the same copy and may have
-                        # removed it first: gone is what was wanted, not a warning.
-                        try:
-                            removed = not self.dir_exists(repo_id, copy_path)
-                        except (SeafileAPIError, requests.RequestException):
-                            removed = False
-                    if not removed:
-                        sys.stderr.write(
-                            f"Warning: {copy_path} was created beside {current} by two clients "
-                            "creating it at once and could not be removed; nothing uses it, "
-                            "and it can be deleted in the web UI\n"
-                        )
-                        sys.stderr.flush()
+                self._drop_mkdir_copies(repo_id, parent, part, copies, before is not None)
                 self._known_dirs.add((repo_id, current))
                 continue
             if resp.status_code == 400 and "already exists" in resp.text.lower():
