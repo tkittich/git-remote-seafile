@@ -387,7 +387,9 @@ def anchor_len(parts: "list[str]") -> int:
 def _excluded(patterns: "list[str]", leaf: str, stored: str) -> bool:
     """``put --exclude PATTERN``: a pattern (``*``, ``?``) matches a file or folder by its own name or by its stored path."""
     import fnmatch
-    return any(fnmatch.fnmatchcase(leaf, pat) or fnmatch.fnmatchcase(stored, pat) for pat in patterns)
+    nfc = lambda s: unicodedata.normalize("NFC", s)  # noqa: E731  - a macOS tree walks names in NFD; the pattern the person types is usually NFC (A11)
+    leaf, stored = nfc(leaf), nfc(stored)
+    return any(fnmatch.fnmatchcase(leaf, nfc(pat)) or fnmatch.fnmatchcase(stored, nfc(pat)) for pat in patterns)
 
 
 def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> bool:
