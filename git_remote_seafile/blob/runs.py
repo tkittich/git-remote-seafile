@@ -4,9 +4,8 @@
 Time is read from the server, never a local clock: the **listed mtime** of a run file (F15: a fresh upload's mtime is the ``Date`` second
 of its commit and is kept across renames), so a machine whose clock is fast or jumps can only delay a deletion.
 
-The rule this module serves (the model's ``done_file``): a run may delete only the tombstones of a run that **has a done file** which is
-at least the grace old *by the run files' mtimes*.  A run with no done file died or is still going: its tombstones are **adopted**
-(renamed to the new run's suffix and quarantined again), never deleted.
+The rule this module serves: a run with **no done file** died or is still going: its tombstones are **adopted** (renamed to the new run's suffix; since round 26 the adopting run re-reads
+and deletes them in the same run).  A finished run's two files are removed once its done file is ``PRUNE_AFTER`` old *by the run files' mtimes* (``deletable``).
 """
 
 from __future__ import annotations
@@ -96,7 +95,7 @@ def runs(store: "Store") -> "dict[str, Run]":
 
 
 def deletable(store: "Store", this_run: str, grace_seconds: int) -> "set[str]":
-    """The earlier runs whose tombstones *this_run* may delete: a done file, and this run's file written at least the grace after it.
+    """The earlier runs whose two files *this_run* may remove: a done file, and this run's file written at least *grace_seconds* (``PRUNE_AFTER``) after it.
 
     Measured between two run files' listed mtimes.  A run with no done file is never in the set (it is adopted, not deleted)."""
     known = runs(store)

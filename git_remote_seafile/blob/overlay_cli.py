@@ -360,6 +360,7 @@ class _Plan:
     complete: "list[str]" = field(default_factory=list)
     lines: "list[str]" = field(default_factory=list)
     skipped: "list[str]" = field(default_factory=list)
+    special: "set[str]" = field(default_factory=set)                      # of those skipped: not links but pipes, devices or sockets (the note says which)
     nested: "list[str]" = field(default_factory=list)
     bytes: int = 0
     excluded: "list[str]" = field(default_factory=list)
@@ -506,6 +507,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                     st = os.stat(full)
                     if not stat.S_ISREG(st.st_mode):
                         plan.skipped.append(sub)                        # a pipe, a device, a socket: skipped and named (a pipe would hang the hash)
+                        plan.special.add(sub)
                         continue
                     plan.bytes += st.st_size
                     plan.specs.append(FileSpec(sub, Path(full), st.st_mtime_ns, bool(exec_bits and st.st_mode & stat.S_IXUSR)))
@@ -565,12 +567,12 @@ def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] |
     return done
 
 
-def _housekeep_when_due(m: Machine, p: Printer, given: "str | None") -> "dict[str, Any] | None":
+def _housekeep_when_due(m: Machine, p: Printer, given: "str | None", sess: "Session | None" = None) -> "dict[str, Any] | None":
     """Round 26: ``status`` and ``ls`` run the daily housekeeper too (the guide: "from any command when due, but only when the account can write").  A person who deletes and walks away
     must still get the quota back: the run at the end of the ``delete`` found nothing due (the wait had not passed), so without this nothing would run until the next ``put`` or ``delete``.
     A read-only share, a store that is not set up, or a failure is silence: the command that was asked for is not this one's to fail."""
     try:
-        sess = open_session(m, given)
+        sess = sess or open_session(m, given)
         sess.require_write()
     except (Refusal, StoreError, SeafileAPIError, SeafileConnectionError, StoreTransportError):
         return None
@@ -642,7 +644,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     for ln in plan.lines:
         p.line(ln)
     for sk in plan.skipped[:5]:
-        p.note(f"Note: {sk} is a symlink and was skipped")
+        p.note(f"Note: {sk} is " + ("not a regular file (a pipe, device or socket)" if sk in plan.special else "a symlink") + " and was skipped")
     if result.hidden_by:
         p.note(f"Warning: the layer is stored, but a delete made while this put ran hides {_n(len(result.hidden_by), 'record')} of it: sfblob undo brings it back")
     layer = result.layer.id if result.layer else ""
@@ -1198,11 +1200,11 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     except hk_mod.HistoryUnanswered:
         reverted = None                                                 # status is information; the housekeeper's run is the one that fails closed
     if reverted is not None and reverted < now - settings_mod.RESTORE_QUIET:
-        reverted = None                                                 # old news: only a restore inside the grace is said
+        reverted = None                                                 # old news: only a restore inside RESTORE_QUIET (a week) is said
     return {"store": name, "address": entry["address"], "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
             "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,
             "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
-            "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer}
+            "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer, "_sess": sess}
 
 
 def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool) -> "list[str]":
@@ -1311,7 +1313,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if doc["quota"] is not None:
             p.line(f"  quota: {_size(doc['quota'][0])} of {_size(doc['quota'][1])} used")
         if doc["reverted"] is not None:
-            p.note(f"Note: the library was restored to an older state on {overlay_ops.iso(doc['reverted'])}: housekeeping frees nothing for a grace after that")
+            p.note(f"Note: the library was restored to an older state on {overlay_ops.iso(doc['reverted'])}: housekeeping frees nothing for a week after that")
         last = overlay_ops.iso(doc["last_run"]) if doc["last_run"] else "never"
         p.line(f"  housekeeping: {doc['housekeeping']} (last run {last}); wait {_show_wait(doc['wait'])}; the library keeps history for "
                + ("all time" if doc["history_days"] == -1 else ("an unknown time" if doc["history_days"] is None else f"{doc['history_days']} days")))
@@ -1353,7 +1355,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if doc["repaired"]:
                 problem = False                                                 # what was unreadable is gone: the run's exit says so
         if not args.dry_run and not (args.verify or args.deep or args.repair or args.accept_revert):
-            ran = _housekeep_when_due(m, p, name)                                # a plain status: the commands that check or repair are not the ones that free
+            ran = _housekeep_when_due(m, p, name, doc["_sess"])                      # a plain status: the commands that check or repair are not the ones that free
             if ran:
                 doc["ran"] = ran
         docs.append({k: v for k, v in doc.items() if not k.startswith("_")})

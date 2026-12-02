@@ -24,7 +24,7 @@ TTL_CAP = 7 * DAY                     # no put's pending lease is longer (D43; `
 GRACE = 7 * DAY                       # the old shared name: kept for tests and readers of older notes; no code uses it as a tombstone age
 MAX_WAIT = 3650 * DAY                 # the format's bound on a delete record's ``wait`` (``format_v1.MAX_WAIT``: a larger one is not a record)
 DEFAULT_WAIT = 7 * DAY                # ``wait`` when the store has none (draft section 3)
-HOUSEKEEPING_MODES = ("off", "report-only", "tombstone", "auto")       # "tombstone" (slice 2): rename due objects to a quarantine name, delete nothing; "auto" (slice 3a): also delete the tombstones of finished runs a grace old
+HOUSEKEEPING_MODES = ("off", "report-only", "tombstone", "auto")       # "tombstone" (slice 2): rename due objects to a quarantine name, delete nothing; "auto" (slice 3a): also delete, in the same run, the tombstones it made or adopted
 
 
 def _is_int(value: object) -> bool:

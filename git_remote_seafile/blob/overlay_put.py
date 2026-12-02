@@ -606,7 +606,7 @@ class OverlayWriter:
                                 for k, v in sorted(st.invalid.items()) if v]
                 ttl = self.ttl if self.ttl is not None else DEFAULT_TTL          # the lease is fixed (D111): a ``pending-expiry`` setting an older version wrote is ignored
                 if ttl > TTL_CAP:
-                    ttl = TTL_CAP                                 # a test's or caller's ttl is never above the grace (D43)
+                    ttl = TTL_CAP                                 # a test's or caller's ttl is never above ``TTL_CAP`` (D43)
                 try:
                     seq, parents = st.next_seq(), st.tips()
                 except ValueError as exc:

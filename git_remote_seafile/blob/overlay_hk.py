@@ -54,7 +54,7 @@ class Report:
     wrote: "list[str]" = field(default_factory=list)        # every file this run wrote (the gate: only gc/runs/; the renames of slice 2 are not files)
     sizes: "dict[str, int]" = field(default_factory=dict)   # the listed size of every due object
     runs_entries: "list[dict[str, Any]]" = field(default_factory=list)   # the proved ``gc/runs`` listing the decision was made through (slice 3a deletes from it: D75)
-    deleted: "list[str]" = field(default_factory=list)      # slice 3a: the tombstones of finished runs a grace old that this run deleted, by name
+    deleted: "list[str]" = field(default_factory=list)      # slice 3a: the tombstones this run deleted (its own and the ones it adopted), by name
     freed_bytes: int = 0
     removed_runs: "list[str]" = field(default_factory=list)  # slice 3b: finished runs whose files this run removed
     orphans_adopted: "list[str]" = field(default_factory=list)   # slice 3d (B4): tombstones whose run left no file, taken over by this run's sweep
@@ -122,11 +122,11 @@ def last_revert(client: Any, repo_id: str, since: "int | None" = None) -> "int |
                 best = t if best is None else max(best, t)
         if not data.get("more") or (since is not None and oldest is not None and oldest < since):
             return best
-    raise HistoryUnanswered("the library's history is longer than 4,000 commits inside the grace: it cannot be read through")
+    raise HistoryUnanswered("the library's history is longer than 4,000 commits inside the wait plus a week: it cannot be read through")
 
 
 def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
-    """The history guard (D12; F34): ``-1`` is **full history** and passes; unknown refuses; a finite number must cover ``wait`` plus the grace."""
+    """The history guard (D12; F34): ``-1`` is **full history** and passes; unknown refuses; a finite number must cover ``wait`` plus ``TRASH_FLOOR``."""
     if days is None:
         return False, "the library's history length is unknown: bytes are not freed until it is known (it is a setting of the library in Seafile's own settings)"
     if days == -1:
@@ -190,7 +190,7 @@ class Housekeeper:
                 report.notes.append(note)
             return
         if reverted is not None and newest - reverted < RESTORE_QUIET:
-            report.blocked = True                                   # a library restore is recent: records and objects may have gone back in time; nothing is freed until a grace has passed
+            report.blocked = True                                   # a library restore is recent: records and objects may have gone back in time; nothing is freed until ``RESTORE_QUIET`` has passed
             report.blocked_why = f"the library was restored to an older state on {overlay_ops.iso(reverted)}"
             note = f"the library was restored to an older state on {overlay_ops.iso(reverted)}: nothing is freed for 7 days after that, so what changed can be seen"
             if note not in report.notes:
@@ -294,7 +294,7 @@ class Housekeeper:
         return out.left, out.closed
 
     def _left_nothing(self, name: str) -> bool:
-        """A ``tombstone`` run whose done body lists no tombstone and adopted no run holds nothing: its two files go with the report-only ones, a grace later."""
+        """A ``tombstone`` run whose done body lists no tombstone and adopted no run holds nothing: its two files go with the report-only ones, ``PRUNE_AFTER`` later."""
         body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.done"))
         try:
             info = json.loads(body.decode("utf-8")) if body else None
@@ -303,9 +303,9 @@ class Housekeeper:
         return isinstance(info, dict) and isinstance(info.get("tombstones"), dict) and not any(info["tombstones"].values())      # a run that adopted a dead run holds nothing too: that run's files went with its done file (round 23, Gemini 1.3.5)
 
     def _prune(self, report: Report, run: str) -> None:
-        """Remove the files of every earlier **report-only** run a grace old (round 21, GLM F2: ``gc/runs/`` takes two files per run and nothing removed them; a flat folder past
+        """Remove the files of every earlier **report-only** run ``PRUNE_AFTER`` old (round 21, GLM F2: ``gc/runs/`` takes two files per run and nothing removed them; a flat folder past
         5,000 entries stops listing whole).  Only a run whose run file says it made no tombstone (``mode`` present and ``due`` empty: a 0.11 run file has no ``mode``) is touched, so
-        a tombstone never loses its run file; slice 2 removes the files of every run a grace past its done file **after** deleting that run's tombstones."""
+        a tombstone never loses its run file; a finished run's files are removed ``PRUNE_AFTER`` past its done file, and only once it left nothing."""
         try:
             for name in sorted(runs_mod.deletable(self.store, run, PRUNE_AFTER)):
                 body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.json"))

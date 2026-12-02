@@ -66,13 +66,13 @@ class Outcome:
     adopted: "list[str]" = field(default_factory=list)          # tombstones of a provably dead run, renamed to this run's suffix
     unrescued: "list[str]" = field(default_factory=list)        # named by a reading and not brought back (the rename did not settle)
     left: "dict[str, list[str]]" = field(default_factory=dict)  # fan-out folder -> the shas whose tombstone this run leaves (the body of the done file); the batch's folders are always keys
-    deleted: "list[str]" = field(default_factory=list)          # slice 3a: tombstone names deleted this run (a finished run's, a grace old, whose object no reading names)
+    deleted: "list[str]" = field(default_factory=list)          # slice 3a: tombstone names deleted this run (its own and the ones it adopted, whose object no reading names)
     freed_bytes: int = 0
     duplicates: "list[str]" = field(default_factory=list)       # slice 3c: tombstone names deleted because the object is listed beside them with the same file id
-    pending_deleted: "list[str]" = field(default_factory=list)  # slice 3b: pending files past ``expires + drift + grace``, deleted by name
+    pending_deleted: "list[str]" = field(default_factory=list)  # slice 3b: pending files past ``expires + drift + PENDING_MARGIN``, deleted by name
     closed: "list[str]" = field(default_factory=list)           # dead runs whose tombstones this run adopted to the last one (named in the done body)
     orphans: "list[str]" = field(default_factory=list)          # slice 3d (B4): tombstone names whose run has no file in ``gc/runs``, adopted by this run's sweep
-    swept: bool = False                                         # the sweep ran to the last orphan: the done body says so and no run sweeps again for a grace
+    swept: bool = False                                         # the sweep ran to the last orphan: the done body says so and no run sweeps again for ``SWEEP_EVERY`` (a week)
     adopted_from: "list[tuple[str, str]]" = field(default_factory=list)   # (sha, dead run) of every adoption rename this run sent: a rename that did not land keeps its run open (round 23, F-A)
     notes: "list[str]" = field(default_factory=list)
 
@@ -126,7 +126,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         dead = sorted(set(dead) | leftovers)                            # round 26, ONE: one rule, no grace: what a finished run left goes through this run's re-read and its own delete
     adopted: list[tuple[str, str]] = []                                # (fan-out folder, sha)
     known = _known_runs(report)
-    sweep = _sweep_due(hk, report, now)                                 # B4: once a grace, every folder is listed for tombstones whose run left no file
+    sweep = _sweep_due(hk, report, now)                                 # B4: once a week (``SWEEP_EVERY``), every folder is listed for tombstones whose run left no file
     if dead or sweep:
         left_of_dead: "dict[str, int]" = {}
         left_orphans = 0
@@ -338,8 +338,8 @@ def _known_runs(report: "Report") -> "set[str]":
 
 
 def _sweep_due(hk: "Housekeeper", report: "Report", now: int) -> bool:
-    """True when no finished run listed within the last grace says it swept (``"swept": true`` in its done body): then this run lists every folder for orphans.  A store with no
-    tombstone at all still sweeps once a grace: 257 requests, in any store size (round 23, B4)."""
+    """True when no finished run listed within the last ``SWEEP_EVERY`` says it swept (``"swept": true`` in its done body): then this run lists every folder for orphans.  A store with no
+    tombstone at all still sweeps once a week: 257 requests, in any store size (round 23, B4)."""
     for e in report.runs_entries:
         m = runs_mod._RUN_FILE.match(str(e.get("name", "")))
         if m is None or m.group("kind") != "done" or m.group("run") == report.run:
@@ -354,8 +354,8 @@ def _sweep_due(hk: "Housekeeper", report: "Report", now: int) -> bool:
 
 
 def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int, due: "set[str]") -> None:
-    """**Slice 3b (D38): delete by exact name the pending files of puts that ended long ago** (``expires + drift + grace`` past the file's listed time).  A pending file past its expiry plus
-    the drift protects nothing, and every later put reads it; the grace is the margin for a put that was still unlisted when it ended.  The run's time budget bounds it.  **A pending file stays while any
+    """**Slice 3b (D38): delete by exact name the pending files of puts that ended long ago** (``expires + drift + PENDING_MARGIN`` past the file's listed time).  A pending file past its expiry plus
+    the drift protects nothing, and every later put reads it; the margin is for a put that was still unlisted when it ended.  The run's time budget bounds it.  **A pending file stays while any
     object it names is still due** (listed under its own name and a candidate, not quarantined yet): it is what makes the object a candidate (nothing else names it), and the time budget
     may quarantine a large dead put over several runs (round 24, Opus: deleting it first left the rest named by nothing and never freed)."""
     store = hk.store

@@ -8,7 +8,7 @@ duplicate and never uses RESUME.md D1's three-case rule, because a tombstone is 
   require ``<sha>`` listed at the tombstone's size and file id, with the tombstone gone;
 * ``<sha>`` present and its **file id equals the tombstone's** (F8, I7): the tombstone is a duplicate, deleted (typed: never a folder);
 * ``<sha>`` present with another file id: reported and left alone;
-* not pinned: left to the quarantine (a later run deletes it, once its run is done and a grace old).
+* not pinned: left to the housekeeper (the run that made it deletes it, or a later run adopts it).
 
 What the pins say is read through the freshness chain (``pins.read_all_verified``) and anything that cannot be proved stops the run.
 """
