@@ -128,7 +128,7 @@ def last_revert(client: Any, repo_id: str, since: "int | None" = None) -> "int |
 def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
     """The history guard (D12; F34): ``-1`` is **full history** and passes; unknown refuses; a finite number must cover ``wait`` plus ``TRASH_FLOOR``."""
     if days is None:
-        return False, "the library's history length is unknown: bytes are not freed until it is known (it is a setting of the library in Seafile's own settings)"
+        return False, "the library's history length is unknown: bytes are not freed until it is known (it is a setting of the library in Seafile's own settings, and only the library's owner can read it: free bytes from the owner's account)"
     if days == -1:
         return True, ""
     need = -(-(wait_seconds + TRASH_FLOOR) // DAY)

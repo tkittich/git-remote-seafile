@@ -90,7 +90,7 @@ For that net to exist, housekeeping frees nothing unless **all** of these hold, 
 - the library was not restored to an older state in the last 7 days;
 - the run's own check of its work finds nothing wrong (an object that something still names is never freed).
 
-The owner of the library can empty the trash or shorten its history later, and the tool cannot see or stop that. Freed space returns to your quota when Seafile expires the history, not when the file is deleted.
+The owner of the library can empty the trash or shorten its history later, and the tool cannot see or stop that. Your quota comes back as soon as the object is deleted from the store, not when Seafile expires the history (measured on Seafile CE and Professional 13.0.29, with full history and with none); the server's disk may keep the bytes in its trash until the history lets go.
 
 **Suggested first use on a store you care about:** leave it on `report-only` for a few days and read the `due to free now` line of `status`; set `tombstone` for a week and watch the `housekeeping` line that `put`, `delete` and `status` print: it says `brought back N` when a run found an object that something still names, and that should stay at nothing; then set `auto`.
 
@@ -106,6 +106,8 @@ sfblob status --repair        # removes records that cannot be read (--yes to sk
 `status` never stops on several stores. It prints the next command to type when something needs doing. After the library was restored to an older state on purpose (a Seafile "restore"), `status --accept-revert` tells this machine to forget the layers it had seen.
 
 ## 6. A library you share
+
+**Only the library's owner frees bytes.** On Seafile CE an account with a read-write share can `put`, `delete` and `get`, but the library's history length and trash listing answer only the owner, so housekeeping from that account says the history length is unknown and frees nothing (that is the safe answer); run it from the owner's account. On Seafile Professional a non-owner is refused writes, and a department (group-owned) library is refused with its reason.
 
 Seafile's own sharing decides who may do what: an account with read-only permission can `get` and `ls`, and is refused every write with the owner's name and what to do. Everyone who uses the store sees one namespace; the newest write wins and the history keeps both. A `put` that replaces the newest version another account wrote says whose it was. To keep yours apart, `init` a folder of your own in the library (`seafile://lib/alice`). On Seafile Professional a non-owner is refused writes (a folder permission could hide objects from it); shared writing is a Community Edition case today.
 
