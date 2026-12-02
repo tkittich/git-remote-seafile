@@ -98,6 +98,65 @@ class _Climber:
         return True
 
 
+class _Ramp:
+    """How many writers to run: grow while it pays, stop when it does not.
+
+    More writers helped a lot on an NVMe drive (41.6 s to 17 s for 20,000
+    files) and nothing was measured on a spinning disk, where parallel writers
+    and readers can only make the head seek -- and the files are then read a
+    second time by ``git add``.  So the count is found on the disk in front of
+    us, by :class:`_Climber`: one writer first, then doubling while the rate
+    grows.  If no level beats one writer, parallelism buys nothing here and the
+    step stops (``gave_up``), leaving the rest to ``git add`` -- the price of
+    finding out was about ten thousand files read twice.
+
+    This driver takes a reading from a window of ``2 * level + 1`` finished
+    batches (files per second between the first and last completion).  Only
+    batches *started* inside a window count towards it, so work left over from
+    the previous level cannot flatter the new one.  All times are passed in, so
+    a test can feed it any disk it can describe.
+    """
+
+    def __init__(self, ceiling: int, forced: bool, now: float) -> None:
+        self._climber = _Climber(ceiling, 1, forced)
+        self._reset(now)
+
+    level = property(lambda self: self._climber.level)
+    ceiling = property(lambda self: self._climber.ceiling)
+    settled = property(lambda self: self._climber.settled)
+    gave_up = property(lambda self: self._climber.gave_up)
+    best_rate = property(lambda self: self._climber.best_rate)
+    rates = property(lambda self: self._climber.rates)
+
+    def _reset(self, now: float) -> None:
+        self._window_start = now
+        self._files = 0
+        self._batches = 0
+        self._first_end = now
+
+    def throttled(self, now: float) -> None:
+        """The server pushed back: halve, stop searching."""
+        if self._climber.throttled(now):
+            self._reset(now)
+
+    def finished(self, started: float, files: int, ended: float) -> None:
+        if self.settled or started < self._window_start:
+            return
+        # The rate is read between the first and the last completion of the
+        # window, not from its start: the first batches of a level are still
+        # filling the new writers, and timing from the start made 4 writers
+        # look no better than 2 on a drive where 8 were 2.3x faster than 1.
+        if self._batches == 0:
+            self._first_end = ended
+        else:
+            self._files += files
+        self._batches += 1
+        if self._batches < 2 * self.level + 1:
+            return
+        self._climber.result(self._files / max(ended - self._first_end, 1e-9))
+        self._reset(ended)
+
+
 class _RateWindow:
     """Turns ``(time, bytes so far)`` samples into one throughput reading per level."""
 
@@ -279,3 +338,43 @@ def run_climbing(
     if climber.rates and not said:
         say(climb_line(climber, noun))
     return climber
+
+
+#: Fewer items than this run one by one: a search would end before it had said anything.
+_RAMPED_MIN = 8
+
+
+def run_ramped(items: "list[Any]", work: "Callable[[Any], Any]", *, ceiling: int, forced: bool = False, pushback: "Callable[[], int] | None" = None,
+               clock: "Callable[[], float]" = time.monotonic, levels: "list[int] | None" = None) -> "list[Any]":
+    """``[work(i) for i in items]`` for **short server requests**, with as many in flight as the server rewards: one first, doubling while the completion rate grows, up to *ceiling*
+    (:class:`_Ramp`, :class:`_Climber`), so a slow disk is left at one and a fast one gets more.  *pushback* is a counter of the server's refusals (429): when it rises the count is halved and the
+    search ends.  *forced* runs exactly *ceiling*.  Results are in item order.  An exception stops new items, waits for those in flight and is raised.  *levels* (a list) receives the count in
+    force after each completion, for a test."""
+    if ceiling < 2 or len(items) < _RAMPED_MIN:
+        return [work(item) for item in items]
+    ramp = _Ramp(ceiling, forced, clock())
+    seen = pushback() if pushback is not None else 0
+    results: "list[Any]" = [None] * len(items)
+    running: "dict[Any, tuple[int, float]]" = {}
+    nxt = 0
+    pool = ThreadPoolExecutor(max_workers=ramp.ceiling, thread_name_prefix="grs-ramp")
+    try:
+        while nxt < len(items) or running:
+            while nxt < len(items) and len(running) < ramp.level:
+                running[pool.submit(work, items[nxt])] = (nxt, clock())
+                nxt += 1
+            done, _ = wait(set(running), return_when="FIRST_COMPLETED")
+            for future in done:
+                index, started = running.pop(future)
+                results[index] = future.result()
+                now = clock()
+                if pushback is not None and pushback() > seen:
+                    seen = pushback()
+                    ramp.throttled(now)
+                ramp.finished(started, 1, now)
+                if levels is not None:
+                    levels.append(ramp.level)
+    finally:
+        pool.shutdown(wait=True, cancel_futures=True)
+    return results
+

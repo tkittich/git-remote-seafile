@@ -681,6 +681,17 @@ def throttle_answers() -> int:
     return _THROTTLE_ANSWERS
 
 
+#: At most this many of one kind of server write (mkdir, batch move, rename) at once; the count below it is found at run time.  Eight was slower than four on CE and Pro 13.0.29.
+SERVER_WRITE_CEILING = 4
+
+
+def _server_writes(items: "list[Any]", work: "Callable[[Any], Any]", ceiling: int = SERVER_WRITE_CEILING) -> "list[Any]":
+    """*work* over *items*, adaptively (``climb.run_ramped``); ``SFBLOB_WORKERS=N`` runs exactly N (``1``: one by one)."""
+    from .snapshot import climb
+    count, typed = climb.env_workers("SFBLOB_WORKERS", os.environ.get("SFBLOB_WORKERS", ""), ceiling)
+    return climb.run_ramped(items, work, ceiling=count, forced=typed, pushback=throttle_answers)
+
+
 class _CappedRetry(Retry):
     """``Retry`` that never sleeps longer than ``RETRY_AFTER_CAP_SECONDS`` for ``Retry-After``."""
 
@@ -1673,23 +1684,23 @@ class SeafileClient:
             return
         self.mkdir_p(repo_id, base or "/")
         before = {str(e.get("name")) for e in self.list_dir(repo_id, base or "/", fresh=True)}
-        made: "list[str]" = []
+        missing = [n for n in wanted if n not in before]
         for name in wanted:
-            path = f"{base}/{name}"
             if name in before:
-                self._known_dirs.add((repo_id, path))
-                continue
-            url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(path, safe='/')}"
+                self._known_dirs.add((repo_id, f"{base}/{name}"))
 
-            def _create(u: str = url) -> requests.Response:
-                return self.session.post(u, data={"operation": "mkdir"}, timeout=self.timeout)
+        def create(name: str) -> int:
+            url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(f'{base}/{name}', safe='/')}"
+            return self._send_waiting_out_a_throttle(lambda: self.session.post(url, data={"operation": "mkdir"}, timeout=self.timeout)).status_code
 
-            resp = self._send_waiting_out_a_throttle(_create)
-            if resp.status_code in (200, 201):
-                made.append(name)
-                self._known_dirs.add((repo_id, path))
-            else:
-                self.mkdir_p(repo_id, path)
+        # a few at a time, the count found at run time (probed on CE and Pro: distinct names under one parent make no copies; BACKLOG 11l)
+        codes = _server_writes(missing, create)
+        made = [name for name, code in zip(missing, codes, strict=True) if code in (200, 201)]
+        for name in made:
+            self._known_dirs.add((repo_id, f"{base}/{name}"))
+        for name, code in zip(missing, codes, strict=True):
+            if code not in (200, 201):
+                self.mkdir_p(repo_id, f"{base}/{name}")
         if not made:
             return
         try:

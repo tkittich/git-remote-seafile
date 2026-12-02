@@ -45,58 +45,7 @@ def prewrite_workers() -> "tuple[int, bool]":
                        os.environ.get("SEAFILE_SNAPSHOT_STAGE_WORKERS", ""), default)
 
 
-class _Ramp:
-    """How many writers to run: grow while it pays, stop when it does not.
-
-    More writers helped a lot on an NVMe drive (41.6 s to 17 s for 20,000
-    files) and nothing was measured on a spinning disk, where parallel writers
-    and readers can only make the head seek -- and the files are then read a
-    second time by ``git add``.  So the count is found on the disk in front of
-    us, by :class:`_Climber`: one writer first, then doubling while the rate
-    grows.  If no level beats one writer, parallelism buys nothing here and the
-    step stops (``gave_up``), leaving the rest to ``git add`` -- the price of
-    finding out was about ten thousand files read twice.
-
-    This driver takes a reading from a window of ``2 * level + 1`` finished
-    batches (files per second between the first and last completion).  Only
-    batches *started* inside a window count towards it, so work left over from
-    the previous level cannot flatter the new one.  All times are passed in, so
-    a test can feed it any disk it can describe.
-    """
-
-    def __init__(self, ceiling: int, forced: bool, now: float) -> None:
-        self._climber = climb._Climber(ceiling, 1, forced)
-        self._reset(now)
-
-    level = property(lambda self: self._climber.level)
-    ceiling = property(lambda self: self._climber.ceiling)
-    settled = property(lambda self: self._climber.settled)
-    gave_up = property(lambda self: self._climber.gave_up)
-    best_rate = property(lambda self: self._climber.best_rate)
-    rates = property(lambda self: self._climber.rates)
-
-    def _reset(self, now: float) -> None:
-        self._window_start = now
-        self._files = 0
-        self._batches = 0
-        self._first_end = now
-
-    def finished(self, started: float, files: int, ended: float) -> None:
-        if self.settled or started < self._window_start:
-            return
-        # The rate is read between the first and the last completion of the
-        # window, not from its start: the first batches of a level are still
-        # filling the new writers, and timing from the start made 4 writers
-        # look no better than 2 on a drive where 8 were 2.3x faster than 1.
-        if self._batches == 0:
-            self._first_end = ended
-        else:
-            self._files += files
-        self._batches += 1
-        if self._batches < 2 * self.level + 1:
-            return
-        self._climber.result(self._files / max(ended - self._first_end, 1e-9))
-        self._reset(ended)
+_Ramp = climb._Ramp          # the driver of a search over short jobs lives with the climber: blob's server writes use it too
 
 
 def stall_limit_after_prewrite(seconds: float) -> float:

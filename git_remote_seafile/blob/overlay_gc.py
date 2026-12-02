@@ -32,12 +32,11 @@ import hashlib
 import json
 import re
 import threading
-from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
-from ..client import SeafileAPIError
+from ..client import SeafileAPIError, _server_writes
 from . import format_v1 as fmt
 from . import freshness
 from . import overlay as ov
@@ -224,9 +223,8 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
 
     for _ in range(SEND_AGAIN):
         sent_now[0] = 0
-        if RENAME_WORKERS > 1 and len(todo) >= POOL_MIN:                # round 28: renames of different objects are independent; the server commits one at a time, and four at once were 2.4 times faster than one on CE 13.0.29 (eight were slower)
-            with ThreadPoolExecutor(max_workers=RENAME_WORKERS) as pool:
-                list(pool.map(rename_one, todo))
+        if RENAME_WORKERS > 1 and len(todo) >= POOL_MIN:                # adaptive up to RENAME_WORKERS (BACKLOG 11l); round 28: renames of different objects are independent; the server commits one at a time, and four at once were 2.4 times faster than one on CE 13.0.29 (eight were slower)
+            _server_writes(todo, rename_one, RENAME_WORKERS)
         else:
             for h in todo:
                 if not rename_one(h):

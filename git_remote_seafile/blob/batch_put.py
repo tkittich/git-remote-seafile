@@ -17,7 +17,7 @@ import os
 import re
 from typing import Any
 
-from ..client import SeafileAPIError
+from ..client import SeafileAPIError, _server_writes
 from . import transfer
 from .store import StoreError
 
@@ -70,17 +70,21 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
         groups: "dict[str, list[str]]" = {}
         for digest in landed:
             groups.setdefault(store.blob_dir(digest), []).append(digest)
-        failed = 0
+        failed = [0]
         client.mkdir_many(repo, f"{store.root}/{store.OBJECTS}", [folder.rpartition("/")[2] for folder in sorted(groups)])
-        for folder, digests in sorted(groups.items()):
-            if failed >= MOVE_FAILURES:
-                break                                              # a server that refuses every move is not asked 256 times
+
+        def move_folder(item: "tuple[str, list[str]]") -> None:
+            folder, digests = item
             for i in range(0, len(digests), PARTS):
+                if failed[0] >= MOVE_FAILURES:
+                    return                                          # a server that refuses every move is not asked 256 times
                 if client.move_entries(repo, staging, digests[i:i + PARTS], folder):
                     moved.extend(digests[i:i + PARTS])
-                    failed = 0
+                    failed[0] = 0
                 else:
-                    failed += 1
+                    failed[0] += 1
+
+        _server_writes(sorted(groups.items()), move_folder)          # a few at a time, adaptively (BACKLOG 11l)
     except SeafileAPIError:
         pass                                                       # the single path takes what is not there
     finally:
