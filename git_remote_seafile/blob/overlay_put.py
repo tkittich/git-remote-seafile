@@ -178,7 +178,7 @@ def _largest_folders(specs: "list[tuple[FileSpec, str, int]]", n: int = 3) -> st
     for spec, _, _ in specs:
         top = spec.path.split("/", 1)[0] if "/" in spec.path else spec.path
         counts[top] = counts.get(top, 0) + 1
-    return ", ".join(f"{k} ({v} files)" for k, v in sorted(counts.items(), key=lambda kv: -kv[1])[:n])
+    return ", ".join(f"{k} ({v} file{'' if v == 1 else 's'})" for k, v in sorted(counts.items(), key=lambda kv: -kv[1])[:n])
 
 
 class OverlayWriter:

@@ -64,7 +64,7 @@ class TheStatusAndRepair(_Cli):
     def test_a_read_only_share_is_refused_by_repair_even_as_a_dry_run(self):
         self.write("a.txt")
         self.ok("put", "a.txt")
-        self.stub.files[self.rid][f"{self.store.root}/layers/0/not-a-record"] = b"x"
+        self.stub.files[self.rid][f"{self.store.root}/layers/0/0000000001-{'a' * 64}"] = b"x"      # a v1 name with no valid body: ours, so repair reaches its write check (round 28: with a name that is not ours it answered "nothing to repair" first and the test passed for the wrong reason)
 
         def answer(path: str):
             if path.startswith("/api2/server-info"):
@@ -78,7 +78,7 @@ class TheStatusAndRepair(_Cli):
         self.store.client._json_or_none = answer                                    # type: ignore[method-assign]
         code, out, err = self.sf("status", "--repair", "--dry-run")
         self.assertNotIn("would delete", out)
-        self.assertTrue("read-only" in err or "nothing to repair" in out, (out, err))
+        self.assertIn("read-only", err)
 
     def test_a_dry_run_forgets_nothing(self):
         self.machine.cache_dir = self.work / "meta"

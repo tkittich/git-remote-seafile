@@ -189,10 +189,6 @@ class TheDeleteAndUndo(_Cli):
         self.assertEqual(self.view()["a.txt"][0], hashlib.sha256(b"new").hexdigest())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TheTopOfAPlace(_Cli):
     def test_delete_of_a_whole_drive_or_share_is_refused_and_a_posix_file_at_the_top_is_not_a_place(self):
         """Round 27 (Gemini C2): after the A11 change ``_is_place("+abs/e")`` was False and ``delete +abs/e`` removed every file stored from that drive."""
@@ -385,3 +381,6 @@ class TheProvedDelete(_Cli):
         self.assertEqual(len(self.writer.read_store().deletes), 1, "no overshooting second record")
         self.assertIn("a.txt", self.writer.read_store().view())
 
+
+if __name__ == "__main__":
+    unittest.main()

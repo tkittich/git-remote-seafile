@@ -45,10 +45,6 @@ class TheNfdName(_Cli):
         self.assertNotIn(NFC, self.writer.read_store().view())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 @unittest.skipUnless(sys.platform == "win32", "the 260-character limit is Windows'")
 class TheLongPath(_Cli):
     def test_get_writes_a_file_whose_path_is_over_260_characters(self):
@@ -66,3 +62,7 @@ class TheLongPath(_Cli):
         self.assertGreater(len(target) - 4, 260)
         with open(target, "rb") as fh:                                          # the extended-length form reads what a plain path cannot
             self.assertEqual(fh.read(), b"deep")
+
+
+if __name__ == "__main__":
+    unittest.main()

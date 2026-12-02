@@ -70,10 +70,6 @@ class TestAWalkUnderAThrottle(unittest.TestCase):
         self.assertEqual(set(used), {2}, used)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestAThrottleLongerThanTheRetries(unittest.TestCase):
     """Round 27: a GET still throttled after the session's own three retries goes on waiting (up to ``THROTTLE_PATIENCE_SECONDS``) instead of failing the command."""
 
@@ -97,3 +93,7 @@ class TestAThrottleLongerThanTheRetries(unittest.TestCase):
         self.assertGreater(client_mod.THROTTLE_PATIENCE_SECONDS, client_mod.RETRY_AFTER_CAP_SECONDS)
         import inspect
         self.assertIn('("GET", "HEAD", "OPTIONS")', inspect.getsource(client_mod._PatientAdapter.send))
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -997,9 +997,9 @@ def _size(n: int) -> str:
     value = float(n)
     for unit in ("bytes", "KiB", "MiB", "GiB", "TiB"):
         if value < 1024 or unit == "TiB":
-            return f"{int(value)} bytes" if unit == "bytes" else f"{value:.1f} {unit}"
+            return (f"{int(value)} byte{'' if int(value) == 1 else 's'}") if unit == "bytes" else f"{value:.1f} {unit}"
         value /= 1024
-    return f"{n} bytes"
+    return f"{n} byte{'' if n == 1 else 's'}"
 
 
 def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
@@ -1370,7 +1370,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
         p.line("  nothing to repair")
         return 0
     for x in ours:
-        p.line(f"  unreadable: {x['path']} ({x['size']} bytes)")
+        p.line(f"  unreadable: {x['path']} ({_size(x['size'])})")
     writer: OverlayWriter = doc["_writer"]
     require_write(doc["_store"])                                        # before a dry run too (round 27, Gemini 6.3): it must not predict a success the real run refuses
     if dry_run:
@@ -1455,7 +1455,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if bad:
             problem = True
             for x in bad[:5]:
-                p.line(f"  unreadable file: {x['path']} ({x['size']} bytes, listed {overlay_ops.iso(x['listed'])})")
+                p.line(f"  unreadable file: {x['path']} ({_size(x['size'])}, listed {overlay_ops.iso(x['listed'])})")
             p.line("  next: sfblob status --repair   (deletes the unreadable files that are ours, by name, after a yes)")
         if args.accept_revert:
             cache = doc["_writer"].cache

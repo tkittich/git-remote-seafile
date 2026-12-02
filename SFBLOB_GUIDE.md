@@ -18,6 +18,8 @@ It is for people who keep **their own files** (photos, datasets, documents, back
 - [8. Scripts, and 0.11's commands](#8-scripts-and-011s-commands)
 - [9. What to know before you rely on it](#9-what-to-know-before-you-rely-on-it)
 - [10. Commands](#10-commands)
+- [When the server says slow down](#when-the-server-says-slow-down)
+- [Where this machine keeps its files](#where-this-machine-keeps-its-files)
 
 ---
 
@@ -42,7 +44,7 @@ sfblob get a.jpg -o copy.jpg        # one file: a path that does not exist yet i
 sfblob get photos/a.jpg --at 2d     # as it was two days ago (an age, a date or a layer id)
 ```
 
-- `put` of the same bytes again writes nothing ("already there"). It compares the content, not only size and time.
+- `put` writes nothing ("already there") when every file's size, modification time, executable bit and content are unchanged. A file whose time changed is stored again, as a new layer (a nightly job that rewrites its files adds a layer a night, and every cold look at the store reads one more record).
 - `put FOLDER` stores the folder **as a whole**: a file you removed from the folder since the last put is no longer in the view. The earlier version is still in the history (`get --at`, `ls --history`).
 - `--dry-run` shows what would happen and writes nothing. `--exclude PATTERN` leaves files out of a folder put.
 - `get` never overwrites: a file that differs is reported and left; `--overwrite` replaces it. Every file it writes is checked against its hash before it is handed over.
@@ -77,11 +79,11 @@ sfblob config housekeeping auto      # free the bytes after the wait (see below)
 | Value | What a run does |
 |---|---|
 | `off` | nothing |
-| `report-only` (the default) | works out what it would free and writes only a small run record; `status` says what is due |
+| `report-only` (the default) | nothing runs by itself and nothing is freed; `status` says what would be due (`due to free now`) |
 | `tombstone` | also renames the due objects to `<sha>.gc-<run>` and deletes nothing: a way to watch that nothing needs to be brought back |
 | `auto` | also deletes them |
 
-In `tombstone` and `auto`, a run happens by itself at the end of a `put` or `delete`, and from a plain `status` (not `ls`, which only reads), at most once a day, on any machine that can write. So a delete you walk away from is freed the next time you run `status`. A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name (`<sha>.gc-<run>`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that went missing, and check it against its hash first.
+In `tombstone` and `auto`, a run happens by itself at the end of a `put` or `delete`, and from a plain `status` (not `ls`, which only reads), about once a day (a day less an hour since the last run), on any machine that can write. So a delete you walk away from is freed by the first run after its date: with the 7-day default that is the next time you run `status`; with a short wait (the 2-hour minimum) it can be up to a day after the date `delete` printed, because the last run was less than a day ago. A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name (`<sha>.gc-<run>`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that went missing, and check it against its hash first.
 
 For that net to exist, housekeeping frees nothing unless **all** of these hold, and says which does not:
 
@@ -92,7 +94,7 @@ For that net to exist, housekeeping frees nothing unless **all** of these hold, 
 
 The owner of the library can empty the trash or shorten its history later, and the tool cannot see or stop that. Your quota comes back as soon as the object is deleted from the store, not when Seafile expires the history (measured on Seafile CE and Professional 13.0.29, with full history and with none); the server's disk may keep the bytes in its trash until the history lets go.
 
-**Suggested first use on a store you care about:** leave it on `report-only` for a few days and read the `due to free now` line of `status`; set `tombstone` for a week and watch the `housekeeping` line that `put`, `delete` and `status` print: it says `brought back N` when a run found an object that something still names, and that should stay at nothing; then set `auto`.
+**Suggested first use on a store you care about:** leave it on `report-only` for a few days and read the `due to free now` line of `status`; set `tombstone` for a week: a run that did something prints a `housekeeping` line, and it says `brought back N` when it found an object that something still names, which should stay at nothing (`status` always shows when the last run was and what is still due); then set `auto`.
 
 ## 5. Is it all right? `status`
 
@@ -135,11 +137,11 @@ sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT              # copie
 sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV --name backup
 ```
 
-The vault must be in the store's own library (a server-side copy works inside one library). Seafile counts a copy against the account's quota in full, though the disk shares the blocks; `--dry-run` says how much before anything starts. The vault is never changed or freed from. A file the vault's own `payload gc` pruned is reported and not named; a file the snapshot keeps in git rather than in the payload is not here. Run again, it copies only what is missing, and the folder holds the newest snapshot's names.
+The vault must be in the store's own library (a server-side copy works inside one library). Seafile counts a copy against the account's quota in full, though the disk shares the blocks; `--dry-run` says how much before anything starts. The vault is never changed or freed from. A file the vault's own `payload gc` pruned is reported and not named; a file the snapshot keeps in git rather than in the payload is not here. Run again, it copies only what is missing, and the folder holds the newest snapshot's names. `--name` is one folder name (no `/`). Every name is checked before anything is copied; a copy that does not finish names nothing, exits `1` and leaves an earlier snapshot's names as they were. Every file gets the time of the migration and is not executable (the manifest's times and modes are not carried over yet).
 
 ## When the server says slow down
 
-Seafile limits an account to 3,000 requests a minute across all its machines (a setting an administrator can raise in seahub's `REST_FRAMEWORK` throttle rates). Past it the server answers 429; the tool waits as long as the server asks (up to a minute for a read) and tries again, so a large first look at a store on a new machine is slower, not broken. A cold machine pays about two requests for each record it has not seen; later looks use the local cache and cost a handful.
+Seafile limits an account to 3,000 requests a minute across all its machines (a setting an administrator can raise in seahub's `REST_FRAMEWORK` throttle rates). Past it the server answers 429; the tool waits as long as the server asks (each wait is at most 10 seconds; a read keeps trying for about a minute and a half in all, a write for about half a minute) and tries again, so a large first look at a store on a new machine is slower, not broken. A cold machine pays a few requests (three or four in the measured cases) for each record it has not seen; later looks use the local cache and cost a handful.
 
 ## Where this machine keeps its files
 
@@ -155,7 +157,7 @@ Two kinds, in the places your operating system keeps them, under a folder called
 
 ## 8. Scripts, and 0.11's commands
 
-0.11's commands (`path`, `cat`, `exists`, `stat`, `pin`, `unpin`, `gc`, `verify`, `usage`, `log`, `payload-record`, and 0.11's own `put`, `get`, `ls`, `init`, `status`) live under `sfblob raw ...`: `sfblob raw pin ...`. Every command of this guide takes `--json` and prints one document with `"schema": 1` and `"ok": true|false` (false whenever the exit code is not 0); a refusal has `code`, `reason` and `hint`. Exit codes: `0` done, `1` refused (the hint is a command that works), `2` a usage error, `3` the server or the network failed (run the same command again), `4` part of a `get` could not be restored. A command that cannot be sure does nothing and says why.
+0.11's commands (`path`, `cat`, `exists`, `stat`, `pin`, `unpin`, `gc`, `verify`, `usage`, `log`, `cache`, `payload-record`, and 0.11's own `put`, `get`, `ls`, `init`, `status`) live under `sfblob raw ...`: `sfblob raw pin ...`. Every command of this guide takes `--json` and prints one document with `"schema": 1` and `"ok": true|false` (false whenever the exit code is not 0); a refusal has `code`, `reason` and `hint`. Exit codes: `0` done, `1` refused or failed (the hint is a command that works; a server error answers `1` too), `2` a mistake on the command line (it prints no document), `3` the network could not be reached or dropped the connection (run the same command again), `4` part of a `get` or an `undo` could not be done. A command that cannot be sure does nothing and says why.
 
 ## 9. What to know before you rely on it
 
@@ -164,7 +166,7 @@ Two kinds, in the places your operating system keeps them, under a folder called
 - **A busy trash.** Bringing an object back reads at most 1,000 trash items of its own folder; with more than that, `get` may say the bytes are gone when the trash still holds them.
 - **Clocks.** Every deadline is measured with the server's listed times plus a one-hour margin, not your machine's clock.
 - **Very large libraries.** One housekeeping run lists the folders it needs; its cost on a library with 100,000 objects has not been measured.
-- **Names.** Names are stored normalised (NFC); a tree made on macOS with decomposed names, and paths over 260 characters on Windows, have not been tried.
+- **Names.** Names are stored normalised (NFC); a tree with decomposed (NFD) names is stored under the composed names and is found by either spelling (tested on Linux and Windows files; a real Mac has not been tried), and `get` of a path over 260 characters works on Windows (`put` of one has not been tried).
 - **One store is one folder.** Do not point two stores at one folder, or a store at a vault or a git remote.
 
 ## 10. Commands
@@ -178,8 +180,8 @@ Two kinds, in the places your operating system keeps them, under a folder called
 | `ls [PATH]` | list (`--long`, `--history`, `--deleted`, `--at`) |
 | `delete [PATH...]` | hide now, free after the wait (`--at ID` removes one layer; `--yes`) |
 | `undo [PATH...]` | bring back what `delete` hid (`--at ID`) |
-| `status` | how every store is (`--verify`, `--deep`, `--repair`, `--accept-revert`) |
+| `status` | how every store is (`--verify`, `--deep`, `--subset K/N`, `--repair`, `--accept-revert`, `--paths`) |
 | `config [NAME [VALUE]]` | `housekeeping` and `wait` |
-| `migrate` | name what a 0.11 store holds (`--record FILE`, `--dry-run`) |
+| `migrate` | name what a 0.11 store holds (`--record FILE`, `--dry-run`), or a payload vault's snapshot (`--from-payload-vault URL`, `--snapshot REV`, `--name NAME`, `--yes`) |
 
 Common options: `--store NAME`, `--json`, `--dry-run`.

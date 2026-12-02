@@ -78,10 +78,11 @@ def measure(argv: "list[str]", cache: pathlib.Path) -> "tuple[int, int, float]":
 
 def cold_cache() -> None:
     """The cold-cache measurement: how much a machine that has never seen this store pays to look at it, and what the same look costs once it has a cache."""
-    cache = pathlib.Path(tempfile.mkdtemp(prefix="grs-cold-"))
+    cold_ls = pathlib.Path(tempfile.mkdtemp(prefix="grs-cold-ls-"))          # round 28 (Gemini 6): each cold look has a cache of its own (a cold ls fills the record cache, so a cold status after it was warm on the records)
+    cold_status = pathlib.Path(tempfile.mkdtemp(prefix="grs-cold-status-"))
     try:
         line = []
-        for label, argv in (("cold ls", ["ls"]), ("cold status", ["status"]), ("warm ls", ["ls"]), ("warm status", ["status"])):
+        for label, argv, cache in (("cold ls", ["ls"], cold_ls), ("cold status", ["status"], cold_status), ("warm ls", ["ls"], cold_ls), ("warm status", ["status"], cold_status)):
             code, requests_made, seconds = measure(argv, cache)
             line.append(f"{label}: {requests_made} requests, {seconds:.1f} s (exit {code})")
         text = "; ".join(line)
@@ -89,7 +90,8 @@ def cold_cache() -> None:
         with (STATE_DIR / "measure.txt").open("a", encoding="utf-8") as f:
             f.write(f"{time.strftime('%Y-%m-%d')} {text}" + chr(10))
     finally:
-        shutil.rmtree(cache, ignore_errors=True)
+        shutil.rmtree(cold_ls, ignore_errors=True)
+        shutil.rmtree(cold_status, ignore_errors=True)
 
 
 def _library_id(client: SeafileClient) -> str:
@@ -139,6 +141,11 @@ def daily() -> int:
         return 2
     st = json.loads(STATE.read_text(encoding="utf-8"))
     day = int((time.time() - st["started"]) // 86400) + 1
+    if st.get("last_day") == day:                                       # round 28 (DeepSeek R28-14): one run a day; a second run in the same day (a test run, a restart) is not another day's work
+        log(f"---- day {day} already ran: skipped")
+        return 0
+    st["last_day"] = day
+    STATE.write_text(json.dumps(st), encoding="utf-8")
     log(f"---- day {day}")
     failures: "list[str]" = []
     code, text = sf("status")
