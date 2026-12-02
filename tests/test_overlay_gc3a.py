@@ -249,6 +249,40 @@ class TheBudget(_Auto):
         self.assertEqual([k for k in self.stub.files[self.rid] if ".gc-" in k], [])
         self.assertEqual([k for k in self.stub.files[self.rid] if "/blobs/" in k], [])
 
+    def test_a_long_read_before_the_first_rename_does_not_use_up_the_renames_share(self):
+        """Round 28, the 2,000-file probe on CE: the share was measured from the run's start, the read before the renames took all of it, and no object was ever renamed (40 runs, 0 freed)."""
+        from git_remote_seafile.blob import overlay_put as op
+        real = gc.BUDGET
+        gc.BUDGET = 30
+        self.addCleanup(setattr, gc, "BUDGET", real)
+        specs = []
+        for i in range(12):
+            p = self.work / f"g{i}.bin"
+            p.write_bytes(f"object g{i}".encode())
+            specs.append(op.FileSpec(f"docs/g{i}.bin", p, 1))
+        self.assertTrue(self.writer.put(specs).stored)
+        self.delete("docs")
+        self.due_time()
+        extra = {"t": 0.0}
+        self.hk.local_now = lambda: float(self.stub.clock or 0) + extra["t"]
+        real_earlier = gc._earlier
+
+        def slow_earlier(*a, **k):
+            extra["t"] += 15.0                                          # the read of what earlier runs left takes longer than the renames' share (10 s), before the first rename
+            return real_earlier(*a, **k)
+        gc._earlier = slow_earlier
+        self.addCleanup(setattr, gc, "_earlier", real_earlier)
+        deleted = 0
+        for day in range(6):
+            extra["t"] = 0.0
+            rep = self.hk.report()
+            self.assertFalse(rep.dead, (day, rep.refused))
+            deleted += len(rep.deleted)
+            self.stub.clock += 86400
+            if deleted >= 12:
+                break
+        self.assertEqual(deleted, 12, "renames must start whatever the read before them cost")
+
 
 class TheGuards(_Auto):
     def test_a_history_that_is_too_short_frees_nothing(self):

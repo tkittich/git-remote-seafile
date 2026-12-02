@@ -97,14 +97,14 @@ time.sleep(8)                                                                   
 hk_cache = MetaCache(str(work / "meta-hk.sqlite"), "budget-hk")
 total = 0
 rows = []
-for day in range(40):
+for day in range(int(os.environ.get("RUNS", "40"))):
     store_hk = open_store(address)
     t1 = time.time()
     rep = hk.Housekeeper(store_hk, "budget-hk", local_now=time.time, writer=overlay_cli.OverlayWriter(store_hk, "budget-hk", now=time.time, cache=hk_cache)).report()
     took = time.time() - t1
     total += len(rep.deleted)
     rows.append((day, len(rep.due), len(rep.tombstoned), len(rep.adopted), len(rep.deleted), rep.dead, round(took, 1)))
-    print(f"      run {day:2d}: due {len(rep.due):5d}  tombstoned {len(rep.tombstoned):5d}  adopted {len(rep.adopted):5d}  deleted {len(rep.deleted):5d}  dead {rep.dead}  {took:5.1f} s  {rep.refused[:70]!r}", flush=True)
+    print(f"      run {day:2d}: due {len(rep.due):5d}  tombstoned {len(rep.tombstoned):5d}  adopted {len(rep.adopted):5d}  deleted {len(rep.deleted):5d}  dead {rep.dead}  {took:5.1f} s  {rep.refused[:70]!r} {(rep.blocked_why or '')[:60]!r} {[n[:90] for n in rep.notes[:2]]}", flush=True)
     if not rep.due and not rep.tombstoned and not rep.adopted:
         break
     time.sleep(2.5)                                                             # the next daily run

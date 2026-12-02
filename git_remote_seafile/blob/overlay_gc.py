@@ -97,8 +97,12 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     def over_budget() -> bool:
         return hk.local_now() - started > BUDGET
 
+    rename_clock: "list[float | None]" = [None]                         # when the first rename was sent: the renames' share of the budget runs from there (a long read before them is not theirs: round 28 probe, 2,000 files: the read took the whole share and no object was ever renamed)
+
     def over_rename_share() -> bool:
-        return hk.local_now() - started > BUDGET * RENAME_SHARE
+        if over_budget():
+            return True
+        return rename_clock[0] is not None and hk.local_now() - rename_clock[0] > BUDGET * RENAME_SHARE
 
     # ---- the expired pending files (what a finished run quarantined is adopted below, round 26: there is no grace to wait for any more) -----------------------------------
     if report.mode == "auto" and not report.blocked and not report.disagreement:
@@ -143,6 +147,8 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                 if not (m and (m.group(3) in dead or orphan)):
                     continue
                 if (BATCH_OBJECTS is None or len(adopted) < BATCH_OBJECTS) and not over_rename_share():
+                    if rename_clock[0] is None:
+                        rename_clock[0] = hk.local_now()
                     report.renamed = True                               # from here on an exception ends the run dead
                     try:
                         client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{xx}/{n}", f"{m.group(1)}.gc-{run}")
@@ -163,7 +169,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
 
     wanted = sorted(set(batch) | {s for _, s in adopted})
     try:
-        return _run(hk, report, st, now, out, batch, adopted, wanted, folders, started)
+        return _run(hk, report, st, now, out, batch, adopted, wanted, folders, started, rename_clock)
     except DeadRun as exc:
         if "past its time budget" in str(exc):
             raise                                                       # no time to give back: a later run adopts what is left
@@ -172,7 +178,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
 
 
 def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outcome, batch: "list[str]", adopted: "list[tuple[str, str]]", wanted: "list[str]",
-         folders: "list[str] | None", started: float) -> Outcome:
+         folders: "list[str] | None", started: float, rename_clock: "list[float | None]") -> Outcome:
     run, store, client = report.run, hk.store, hk.client
     root_path = store.root
 
@@ -189,7 +195,10 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     todo = list(batch)
     for _ in range(SEND_AGAIN):
         for h in todo:
-            if hk.local_now() - started > BUDGET * RENAME_SHARE:
+            first = rename_clock[0]
+            if first is None:
+                first = rename_clock[0] = hk.local_now()
+            if hk.local_now() - first > BUDGET * RENAME_SHARE or over_budget():
                 break                                                   # what is left under its own name is due again next run (it was never renamed: nothing to give back)
             report.renamed = True                                       # from here on an exception ends the run dead
             try:
