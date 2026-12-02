@@ -28,6 +28,7 @@ from git_remote_seafile.blob import overlay_cli, store  # noqa: E402
 from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import settings as settings_mod  # noqa: E402
+from git_remote_seafile.blob.metacache import MetaCache  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 os.environ.setdefault("NO_PROXY", "127.0.0.1")
@@ -55,7 +56,7 @@ def open_store(_address: str) -> store.Store:
 def machine(label: str) -> overlay_cli.Machine:
     home = work / f"home-{label}"
     home.mkdir(exist_ok=True)
-    return overlay_cli.Machine(home=str(home), config_dir=work / f"cfg-{label}", cwd=lambda h=str(home): h, env={}, label=label, open_store=open_store)  # type: ignore[misc]
+    return overlay_cli.Machine(home=str(home), config_dir=work / f"cfg-{label}", cache_dir=work / f"meta-{label}", cwd=lambda h=str(home): h, env={}, label=label, open_store=open_store)  # type: ignore[misc]
 
 
 def sf(m: overlay_cli.Machine, *argv: str) -> "tuple[int, str, str]":
@@ -82,6 +83,7 @@ def blob_names() -> "list[str]":
 
 
 A, B = machine("A"), machine("B")
+hk_cache = MetaCache(str(work / "meta-hk.sqlite"), "race-hk")                    # a housekeeper with a record cache, as the daily hook has one: without it every run reads every record again, which is what tripped the server's rate limit
 address = f"seafile://{rid}{ROOT}"
 st = open_store(address)
 st.check_root(create=True)
@@ -112,7 +114,8 @@ for rnd in range(ROUNDS):
     def run_hk() -> None:
         gate.wait()
         while True:                                                             # runs back to back while the puts go on (a run the folder changed under refuses: that is the proved-root rule at work)
-            rep = hk.Housekeeper(open_store(address), "race-hk", local_now=time.time).report()
+            hk_store = open_store(address)
+            rep = hk.Housekeeper(hk_store, "race-hk", local_now=time.time, writer=overlay_cli.OverlayWriter(hk_store, "race-hk", now=time.time, cache=hk_cache)).report()
             outcome["hk"].append((len(rep.tombstoned), len(rep.deleted), len(rep.rescued), rep.refused[:40], (rep.blocked_why or "")[:80], len(rep.due)))
             if done.is_set():
                 break
