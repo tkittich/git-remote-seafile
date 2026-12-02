@@ -45,7 +45,6 @@ def prewrite_workers() -> "tuple[int, bool]":
                        os.environ.get("SEAFILE_SNAPSHOT_STAGE_WORKERS", ""), default)
 
 
-_Ramp = climb._Ramp          # the driver of a search over short jobs lives with the climber: blob's server writes use it too
 
 
 def stall_limit_after_prewrite(seconds: float) -> float:
@@ -415,7 +414,7 @@ def prewrite_objects(
     objects = git_dir / "objects"
     baseline = gitrun._dir_size(objects)
     start = last_line = time.monotonic()
-    ramp = _Ramp(ceiling, forced, start)
+    ramp = climb._Ramp(ceiling, forced, start)
     queue = list(reversed(batches))
     running: "dict[Any, tuple[float, int]]" = {}
     written = 0
