@@ -119,5 +119,65 @@ class TheBridge(_Vault):
         self.assertEqual((doc["ok"], doc["copied"], doc["files"]), (True, 1, 1))
 
 
+class TheBridgeRound28(_Vault):
+    def test_a_copy_that_does_not_finish_names_nothing_exits_1_and_keeps_the_earlier_snapshot(self):
+        """Round 28 (Gemini 3.1, DeepSeek R28-7): it printed `copied N`, wrote an empty complete layer over the earlier snapshot and exited 0."""
+        self.ok("init", ADDRESS)
+        self.vault_file("keep.txt", b"keep " * 30)
+        self.ok("migrate", "--from-payload-vault", URL, "--yes")
+        self.assertEqual(list(self.writer.read_store().view()), ["payload/vault/keep.txt"])
+        self.vault_file("new.txt", b"new " * 30)
+        real = self.store.client.copy_entries
+        self.store.client.copy_entries = lambda *a, **k: False           # type: ignore[method-assign]
+        self.addCleanup(setattr, self.store.client, "copy_entries", real)
+        code, out, err = self.sf("migrate", "--from-payload-vault", URL, "--yes")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("did not arrive", out)
+        self.assertEqual(list(self.writer.read_store().view()), ["payload/vault/keep.txt"], "the earlier names stand")
+
+    def test_a_bad_name_is_refused_before_a_byte_is_copied(self):
+        """Round 28 (Gemini 3.2): the copy is quota, and the layer refused the name afterwards."""
+        self.ok("init", ADDRESS)
+        self.vault_file("ok.txt", b"ok " * 30)
+        self.vault_file("dir/a\b.txt", b"backslash " * 30)
+        code, out, err = self.sf("migrate", "--from-payload-vault", URL, "--yes")
+        self.assertEqual(code, 1)
+        self.assertIn("nothing was copied", out + err)
+        self.assertEqual(self.blobs(), set())
+        code, out, err = self.sf("migrate", "--from-payload-vault", URL, "--name", "../escape", "--dry-run")
+        self.assertEqual(code, 1)
+        self.assertIn("--name", out + err)
+
+    def test_an_nfd_manifest_path_is_stored_in_nfc_and_a_second_run_is_already_there(self):
+        import unicodedata
+        self.ok("init", ADDRESS)
+        self.vault_file(unicodedata.normalize("NFD", "café.txt"), b"coffee " * 20)
+        self.ok("migrate", "--from-payload-vault", URL, "--yes")
+        out = self.ok("migrate", "--from-payload-vault", URL, "--yes")
+        self.assertIn("already there", out)
+        self.assertEqual(len(self.writer.read_store().layers), 1)
+
+    def test_record_is_refused_and_a_snapshot_with_nothing_to_name_is_refused_not_already_there(self):
+        self.ok("init", ADDRESS)
+        code, out, err = self.sf("migrate", "--from-payload-vault", URL, "--record", "x.txt")
+        self.assertEqual(code, 1)
+        self.vault_file("liar.txt", b"liar " * 30, size=7)
+        code, out, err = self.sf("migrate", "--from-payload-vault", URL, "--yes")
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("nothing to name", out + err)
+        self.assertNotIn("already there", out + err)
+
+    def test_a_dry_run_lists_only_the_folders_the_snapshot_uses(self):
+        self.ok("init", ADDRESS)
+        for i in range(5):
+            (self.home / f"f{i}.txt").write_bytes(f"stored {i}".encode() * 10)
+        self.ok("put", ".")
+        self.vault_file("one.txt", b"one " * 30)
+        before = len(self.stub.log)
+        self.ok("migrate", "--from-payload-vault", URL, "--dry-run")
+        listings = [e for e in self.stub.log[before:] if e[0] == "GET" and "/dir/" in e[1]]
+        self.assertLess(len(listings), 12, "not a scan of all 256 folders of the store")
+
+
 if __name__ == "__main__":
     unittest.main()

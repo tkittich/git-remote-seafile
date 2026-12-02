@@ -26,6 +26,7 @@ from pathlib import Path, PurePath
 from typing import Any, TextIO
 
 from ..client import SeafileAPIError, SeafileConnectionError
+from ..snapshot.common import SnapshotError
 from . import format_v1 as fmt
 from . import names, overlay_hk as hk_mod, overlay_ops, recover, refs, settings as settings_mod
 from . import record as record_mod
@@ -293,6 +294,8 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess.require_write()                                                # before a dry run too: it must not predict a success the real run refuses
     store.check_root(create=False)
     if args.from_payload_vault:
+        if args.record:
+            raise Refusal("usage", "--record names files of a 0.11 store and does not go with --from-payload-vault", "sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT")
         return _migrate_payload(m, p, args, sess)
     if args.snapshot or args.name:
         raise Refusal("usage", "--snapshot and --name go with --from-payload-vault", "sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV")
@@ -362,7 +365,7 @@ def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Ses
         manifest, other = blob_cli._manifest_of_vault(url, args.snapshot)
         entries = payload_view.records_from_manifest(manifest)
         plan = overlay_payload.make_plan(store, vault, st, entries, folder)
-    except (StoreError, SeafileAPIError, blob_cli.UsageError, record_mod.RecordError, OSError) as exc:
+    except (StoreError, SeafileAPIError, blob_cli.UsageError, record_mod.RecordError, OSError, SnapshotError, refs.RefError) as exc:
         raise Refusal("payload-vault", str(exc), "name a vault in the store's own library: seafile://LIBRARY/VAULT; the snapshot must have a payload manifest") from None
     if other:
         p.note(f"Note: {other} other file(s) of this snapshot are kept in git, not in the payload, and are not named here")
@@ -378,18 +381,20 @@ def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Ses
         p.line(f"  {quota}")
         p.result({"store": name, "dry_run": True, "files": len(plan.layer.files), "copy": plan.copy_count, "copy_bytes": plan.copy_bytes, "gone": len(plan.gone)})
         return 0
+    if not plan.layer.files:
+        raise Refusal("nothing", f"nothing to name: {_n(len(plan.gone), 'file')} gone from the vault, {_n(len(plan.wrong_size), 'file')} of the wrong size, and the snapshot holds no other payload file", "check the snapshot with --snapshot REV")
     if plan.copy_count:
         _ask(m, f"store {name}: {quota}. Copy?", bool(args.yes))
         failed = overlay_payload.copy_objects(store, vault, plan)
-        if failed:
-            bad = set(failed)
-            plan.layer.files = {k: v for k, v in plan.layer.files.items() if v[0] not in bad}
-            p.note(f"Note: {_n(len(failed), 'object')} did not arrive at the right size and are not named; run the command again")
+        if failed:                                                       # round 28 (Gemini 3.1, DeepSeek R28-7): nothing is named from a copy that did not finish, and an earlier snapshot's names are not replaced by a partial one
+            p.line(f"store {name}: {_n(len(failed), 'object')} of {plan.copy_count} did not arrive at the right size: nothing was named; run the command again (the {plan.copy_count - len(failed)} that arrived are kept)")
+            p.result({"store": name, "folder": plan.layer.folder, "files": 0, "copied": plan.copy_count - len(failed), "failed": len(failed), "gone": len(plan.gone), "wrong_size": len(plan.wrong_size)})
+            return 1
     written = overlay_migrate.write_plan(sess.writer, overlay_migrate.Plan(layers=[plan.layer]))
     ok = all(r.outcome == "stored" for _l, r in written)
     p.line(f"store {name}: named {_n(len(plan.layer.files), 'file')} under {plan.layer.folder}/" + (" (already there)" if plan.layer.already else "") + f"; copied {_n(plan.copy_count, 'object')}; the vault is unchanged")
     p.line(f"next: sfblob ls {plan.layer.folder}")
-    p.result({"store": name, "folder": plan.layer.folder, "files": len(plan.layer.files), "copied": plan.copy_count, "gone": len(plan.gone), "wrong_size": len(plan.wrong_size)})
+    p.result({"store": name, "folder": plan.layer.folder, "files": len(plan.layer.files), "copied": plan.copy_count, "failed": 0, "gone": len(plan.gone), "wrong_size": len(plan.wrong_size)})
     return 0 if ok else 1
 
 

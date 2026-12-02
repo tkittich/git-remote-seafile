@@ -9,10 +9,11 @@ Run again (or with a newer snapshot) it copies only what is missing and the laye
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import gcreport, overlay_migrate, record
+from . import names, overlay_migrate, record
 from .store import Store, StoreError
 
 BATCH = 50                                                 # object names in one server-side copy request
@@ -48,13 +49,33 @@ def make_plan(store: Store, vault: Store, st: Any, entries: "list[record.Entry]"
     """What would be copied and named.  The vault's sizes come from fresh listings of the fan-out folders the snapshot uses; the store's from its whole ``blobs/`` listing."""
     if vault.repo_id != store.repo_id:
         raise StoreError("the vault and the store are in different libraries: a server-side copy works inside one library. Put the store in the vault's library, "
-                         "or `sfblob get` the files and `sfblob put` them")
+                         "or restore the vault's files with `git seafile-snapshot restore` and `sfblob put` the folder")
+    try:
+        names.check_storable(name)
+    except names.NamesError as exc:
+        raise StoreError(f"--name {name!r} is not a folder name ({exc}): nothing was copied") from None
+    bad = []
+    fixed: "list[record.Entry]" = []
+    for e in entries:                                                   # every name is checked (and made NFC, as the store writes it) BEFORE a byte is copied: a copy is quota (round 28, Gemini 3.2, 3.3)
+        path = unicodedata.normalize("NFC", e.path)
+        try:
+            for comp in path.split("/"):
+                names.check_storable(comp)
+        except names.NamesError:
+            bad.append(e.path)
+            continue
+        fixed.append(record.Entry(path, e.size, e.ref))
+    if bad:
+        raise StoreError(f"the snapshot holds {len(bad)} name(s) the store cannot hold (for example {bad[0]!r}): nothing was copied")
+    entries = fixed
     folder = f"payload/{name}"
     plan = ImportPlan(overlay_migrate.Layer(folder))
-    present = gcreport.scan(store).objects
     by_dir: "dict[str, list[record.Entry]]" = {}
     for e in entries:
         by_dir.setdefault(e.ref.hex[:2], []).append(e)
+    present: "dict[str, int]" = {}
+    for xx in sorted(by_dir):                                           # only the fan-out folders the snapshot uses (a whole-store scan was 269 requests for a one-file dry run)
+        present.update(_listing(store, f"{store.root}/blobs/{xx}"))
     vault_has: "dict[str, int]" = {}
     for xx in sorted(by_dir):
         vault_has.update(_listing(vault, f"{vault.root}/payload/objects/{xx}"))
@@ -86,10 +107,10 @@ def copy_objects(store: Store, vault: Store, plan: ImportPlan) -> "list[str]":
     """Copy every object ``plan`` needs, server-side, then check each by a fresh listing: its name is there at the manifest's size.  Returns what is not (the layer must not name it)."""
     client = store.client
     failed: "list[str]" = []
-    for xx, names in sorted(plan.to_copy.items()):
+    for xx, hashes in sorted(plan.to_copy.items()):
         client.mkdir_p(store.repo_id, f"{store.root}/blobs/{xx}")
-        for i in range(0, len(names), BATCH):
-            client.copy_entries(store.repo_id, f"{vault.root}/payload/objects/{xx}", names[i:i + BATCH], f"{store.root}/blobs/{xx}")
+        for i in range(0, len(hashes), BATCH):
+            client.copy_entries(store.repo_id, f"{vault.root}/payload/objects/{xx}", hashes[i:i + BATCH], f"{store.root}/blobs/{xx}")
         landed = _listing(store, f"{store.root}/blobs/{xx}")
-        failed += [h for h in names if landed.get(h) != plan.sizes[h]]
+        failed += [h for h in hashes if landed.get(h) != plan.sizes[h]]
     return failed
