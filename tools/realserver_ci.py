@@ -190,6 +190,38 @@ def create_library(session: requests.Session, token: str, name: str) -> str:
     return repo_id
 
 
+def share_library(session: requests.Session, token: str, repo_id: str, account_id: str, permission: str = "rw") -> None:
+    """Share a library with another account (round 27 drill: a non-owner with a read-write share)."""
+    resp = session.put(
+        f"{_server()}/api2/repos/{repo_id}/dir/shared_items/",
+        params={"p": "/"},
+        headers=_headers(token),
+        data={"share_type": "user", "username": account_id, "permission": permission},
+        timeout=30,
+    )
+    if resp.status_code != 200:
+        raise SystemExit(f"sharing the library with {account_id} answered HTTP {resp.status_code}: {resp.text[:200]}")
+
+
+def create_group_library(session: requests.Session, token: str, member_id: str, name: str) -> str:
+    """Pro only (round 27 drill): a department (group-owned) library the second account is a member of.  Returns its id."""
+    h = _headers(token)
+    g = session.post(f"{_server()}/api/v2.1/groups/", headers=h, data={"name": f"grs-drill-{int(time.time())}"}, timeout=30)
+    if g.status_code not in (200, 201):
+        raise SystemExit(f"creating a group answered HTTP {g.status_code}: {g.text[:200]}")
+    gid = g.json().get("id")
+    m = session.post(f"{_server()}/api/v2.1/groups/{gid}/members/", headers=h, data={"email": member_id}, timeout=30)
+    if m.status_code not in (200, 201):
+        raise SystemExit(f"adding {member_id} to the group answered HTTP {m.status_code}: {m.text[:200]}")
+    lib = session.post(f"{_server()}/api/v2.1/groups/{gid}/group-owned-libraries/", headers=h, data={"name": name, "permission": "rw"}, timeout=30)
+    if lib.status_code not in (200, 201):
+        raise SystemExit(f"creating a group-owned library answered HTTP {lib.status_code}: {lib.text[:200]}")
+    rid = str(lib.json().get("id") or lib.json().get("repo_id") or "")
+    if not rid:
+        raise SystemExit(f"the group-owned library answer has no id: {lib.text[:200]}")
+    return rid
+
+
 def delete_library(session: requests.Session, token: str, repo_id: str) -> None:
     resp = session.delete(f"{_server()}/api2/repos/{repo_id}/", headers=_headers(token), timeout=120)
     if resp.status_code not in (200, 404):

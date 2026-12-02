@@ -1,6 +1,6 @@
 """The first real ``auto`` run (round 25): the commands of two machines against a **throwaway** CI container (CE or Pro, see ``tools/realserver_ci.py``), housekeeping ``auto`` from the start.
 
-Time is compressed as in ``probe_b1.py`` (drift 1 s, a 2 s wait, the daily housekeeper at most every 2 s, so a "day" is about 3 s).  Each round two machines put, one puts a file nobody puts
+Time is compressed as in ``probe_b1.py`` (drift 1 s, a 5 s wait, the daily housekeeper at most every 2 s, so a "day" is about 3 s).  Each round two machines put, one puts a file nobody puts
 again and the next round deletes it, one undoes a delete.  After every round the whole view is restored and hashed and ``status --verify`` must exit 0.  At the end: bytes were freed (the
 one-off files), no tombstone is left under ``blobs/``, and a freed object comes back from the server's trash.  Never point it at a real server --
 except the scratch library the user named for tests: ``GRS_AUTO_REAL=<library name>`` uses the desktop client's login, works in one fresh ``grs-auto-*`` folder of that library and deletes
@@ -44,6 +44,15 @@ else:
     rid = ci.create_library(session, token, f"grs-auto-{int(time.time())}")
     client = SeafileClient(server_url=ci._server(), token=token)
     print("server:", ci.describe_server(session.get(f"{ci._server()}/api2/server-info/", timeout=10).json()))
+    AS = os.environ.get("GRS_AUTO_AS")                                          # round 27 drill: the whole flow as the SECOND account: ``shared`` (a read-write share of the owner's library) or ``group`` (Pro: a department library)
+    if AS in ("shared", "group"):
+        second_id, second_token = ci.create_second_user(session, token)
+        if AS == "shared":
+            ci.share_library(session, token, rid, second_id, "rw")
+        else:
+            rid = ci.create_group_library(session, token, second_id, f"grs-auto-group-{int(time.time())}")
+        client = SeafileClient(server_url=ci._server(), token=second_token)
+        print(f"acting as the second account ({AS} library {rid[:8]}); its history limit reads", client.get_history_limit(rid))
 OLD_HISTORY = client.get_history_limit(rid) if REAL else None
 if REAL and os.environ.get("GRS_AUTO_HISTORY"):
     print("history", OLD_HISTORY, "->", os.environ["GRS_AUTO_HISTORY"], client.set_history_limit(rid, int(os.environ["GRS_AUTO_HISTORY"])))
@@ -98,7 +107,7 @@ for m in (A, B):
     check(f"init on {m.label}", code == 0, (out + err).strip()[:80])
 _w = overlay_cli.OverlayWriter(st, "drill", now=time.time)                      # the commands take whole days: the settings are written as records, with the compressed values
 _w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
-_w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "6" * 16, "name": "wait", "value": 2, "machine": "drill"})
+_w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "6" * 16, "name": "wait", "value": 5, "machine": "drill"})
 ever: "set[str]" = set()
 
 
@@ -136,7 +145,7 @@ for r in range(ROUNDS):
         check(f"A delete tmp/t{r - 1}.txt", sf(A, "delete", f"tmp/t{r - 1}.txt", "--yes")[0] == 0)
     if r == 3:
         check("A delete docs/a0.txt", sf(A, "delete", "docs/a0.txt", "--yes")[0] == 0)
-        code, out, err = sf(B, "undo", "docs/a0.txt")                           # inside the 2 second wait: a later undo is refused, and that is the rule
+        code, out, err = sf(B, "undo", "docs/a0.txt")                           # inside the wait less the drift (5 - 1 s; since round 26 an undo record's window ends a drift before the free date): a later undo is refused, and that is the rule
         check("B undoes it", code == 0, (out + err).strip()[:90])
     verify_view(r)
     time.sleep(3)
