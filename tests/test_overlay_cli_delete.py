@@ -291,7 +291,10 @@ class TheProvedDelete(_Cli):
             return out
         type(self.writer).write_record = write_record                    # type: ignore[method-assign,assignment]
         self.addCleanup(setattr, type(self.writer), "write_record", real)
-        self.ok("delete", "a.txt", "--yes")
+        code, out, err = self.sf("delete", "a.txt", "--yes")
+        self.assertEqual(code, 1, out + err)                             # round 28 (DeepSeek A28-1): the tie is not claimed as deleted either
+        self.assertIn("NOT confirmed", out)
+        self.assertNotIn("deleted a.txt;", out)
         self.assertEqual(len(self.writer.read_store().deletes), 1, "no second record")
         self.assertIn("a.txt", self.writer.read_store().view())
 
@@ -304,15 +307,81 @@ class TheProvedDelete(_Cli):
         calls = {"n": 0}
         real_proved = overlay_ops.proved_read
 
-        def flaky(writer, tries=3):
+        def flaky(writer, tries=3, witnesses=()):
             calls["n"] += 1
             if calls["n"] == 1:
                 raise freshness.NotFresh("a replica lags")
-            return real_proved(writer, tries)
+            return real_proved(writer, tries, witnesses)
         overlay_ops.proved_read = flaky
         self.addCleanup(setattr, overlay_ops, "proved_read", real_proved)
         code, out, err = self.sf("delete", "a.txt", "--yes")
         self.assertEqual(code, 0, out + err)
         self.assertIn("could not be read back through a proved root", out + err)
         self.assertNotIn("a.txt", self.writer.read_store().view())
+
+    def test_a_proved_read_that_does_not_list_our_own_record_is_not_believed(self):
+        """Round 28 (Gemini 2.1): a consistent lagging replica passes every id check; the record we wrote must be in what we read."""
+        from git_remote_seafile.blob import freshness
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        real_read = type(self.writer).read_proved
+        state = {"calls": 0}
+
+        def lagging(w, root):
+            st = real_read(w, root)
+            state["calls"] += 1
+            if state["calls"] <= 3:                                      # the first proved read (three tries) is from before the write: it has no delete record
+                st.deletes = []
+            return st
+        type(self.writer).read_proved = lagging                          # type: ignore[method-assign]
+        self.addCleanup(setattr, type(self.writer), "read_proved", real_read)
+        code, out, err = self.sf("delete", "a.txt", "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("could not be read back through a proved root", out + err)
+        self.assertEqual(len(self.writer.read_store().deletes), 1, "no spurious second record on a replica that merely lags")
+        del freshness
+
+    def test_a_concurrent_undo_is_not_deleted_again_by_the_retry(self):
+        """Round 28 (Gemini 2.3): a layer the record outranks that shows because an undo cancelled it is the person's choice, not a stale read."""
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        real = type(self.writer).write_record
+        me = self
+
+        def write_record(w, kind, rec):
+            out = real(w, kind, rec)
+            if kind == "delete" and not getattr(me, "_undone", False):
+                me._undone = True
+                me.stub.clock += 3
+                me.sf("undo", "a.txt")                                    # another machine undoes it before the proof reads
+            return out
+        type(self.writer).write_record = write_record                    # type: ignore[method-assign,assignment]
+        self.addCleanup(setattr, type(self.writer), "write_record", real)
+        code, out, err = self.sf("delete", "a.txt", "--yes")
+        self.assertEqual(len(self.writer.read_store().deletes), 1, "no second delete record: the undo stands")
+        self.assertIn("a.txt", self.writer.read_store().view())
+
+    def test_a_stale_layer_under_a_later_put_does_not_make_the_retry_hide_the_later_put(self):
+        """Round 28 (Gemini 2.2): the path is shown by a put listed after the record; a retry would hide it."""
+        self.ok("init", ADDRESS)
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        self._stale(1)                                                   # two layers with a higher seq, listed before the record
+        real = type(self.writer).write_record
+        other = self.work / "later2.txt"
+
+        def write_record(w, kind, rec):
+            out = real(w, kind, rec)
+            if kind == "delete":
+                self.stub.clock += 10
+                other.write_bytes(b"keep: put ten seconds after the record")
+                self.writer.put([op.FileSpec("a.txt", other, 1)])
+            return out
+        type(self.writer).write_record = write_record                    # type: ignore[method-assign,assignment]
+        self.addCleanup(setattr, type(self.writer), "write_record", real)
+        code, out, err = self.sf("delete", "a.txt", "--yes")
+        self.assertEqual(len(self.writer.read_store().deletes), 1, "no overshooting second record")
+        self.assertIn("a.txt", self.writer.read_store().view())
 
