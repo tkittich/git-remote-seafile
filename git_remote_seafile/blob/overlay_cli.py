@@ -607,6 +607,16 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
     return plan
 
 
+def _more_to_do(store: Store, runs: "dict[str, Any]", last: int) -> bool:
+    """Did the newest finished run say it left work (``more`` in its done body)?  One request, asked only inside the day's wait."""
+    try:
+        newest = next(name for name, r in runs.items() if r.finished == last)
+        data = store.client.get_file_bytes(store.repo_id, f"{store.root}/gc/runs/{newest}.done")
+        return bool(isinstance(json.loads(data.decode("utf-8")), dict) and json.loads(data.decode("utf-8")).get("more"))
+    except (StopIteration, ValueError, AttributeError, UnicodeDecodeError, SeafileAPIError, StoreError):
+        return False
+
+
 def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] | None":
     """Round 25 (A8): the housekeeper runs by itself, **at most once a day, at the end of a put or a delete**, and only when the store's setting is ``tombstone`` or ``auto`` (the default,
     ``report-only``, and ``off`` run nothing).  "A day" is by the store's own listed times (the newest finished run against the newest record), never this machine's clock.  A failure is a
@@ -626,7 +636,8 @@ def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] |
             p.note("Note: the newest housekeeping run is listed in the future (the server's clock was ahead?): it is ignored")
             last = None                                                 # round 27 (Opus 2c): a done file stamped ahead would shut the gate until then
         if last is not None and now_hint - last < hk_mod.DAY - ov.DRIFT:        # a day less the drift: the done file is written seconds after the command started, so "the same time every day" is a day minus those seconds (Opus 2a)
-            return None
+            if not (now_hint - last >= hk_mod.CATCH_UP and _more_to_do(store, runs, last)):
+                return None                                             # ... unless the last run left work: then an hour is enough
         report = hk_mod.Housekeeper(store, m.label, local_now=m.now or time.time, writer=writer).report()
     except (StoreError, SeafileAPIError, SeafileConnectionError, StoreTransportError) as exc:
         p.note(f"Note: housekeeping did not run: {exc}")
@@ -1444,6 +1455,9 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.note(f"Note: {doc['history_note']}")
         if doc["due"]["objects"]:
             how = "" if doc["housekeeping"] == "auto" else ": housekeeping is " + doc["housekeeping"] + ", so they stay; `sfblob config housekeeping auto` frees them"
+            if doc["housekeeping"] == "auto" and doc.get("last_run"):          # round 28 (Gemini, Opus): say when the next automatic run may come, so "due" is not a mystery
+                nxt = doc["last_run"] + hk_mod.DAY - ov.DRIFT
+                how = f": the next automatic run may come after {overlay_ops.iso(nxt)} (a run that left work: an hour after it)" if nxt > now_ts else ": the next command that can write runs it"
             p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
         if doc["dead_runs"]:
             p.line(f"  {_n(doc['dead_runs'], 'housekeeping run')} ended without finishing; a later run takes over what they left")

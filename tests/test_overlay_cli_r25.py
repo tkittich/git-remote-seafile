@@ -402,3 +402,25 @@ class TheMarkerStaysHome(_Cli):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheCatchUp(_Cli):
+    def test_the_gate_opens_after_an_hour_when_the_last_run_said_more_and_stays_shut_when_it_did_not(self):
+        """Round 28: a delete of 2,000 files is several runs; each need not wait a day."""
+        from git_remote_seafile.blob import runs as runs_mod
+        self.ok("init", ADDRESS)
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        store = self.store
+        client = store.client
+        run = "aaaaaaaaaaaaaaaa"
+        runs_mod.start(store, run, [])
+        client.upload_file(store.repo_id, f"{store.root}/gc/runs", f"{run}.done", b'{"more": true, "tombstones": {}, "adopted": []}', replace=False)
+        last = runs_mod.runs(store)[run].finished
+        self.assertTrue(overlay_cli._more_to_do(store, runs_mod.runs(store), last))
+        self.stub.clock += 5                                             # the newer run is listed later
+        run2 = "bbbbbbbbbbbbbbbb"
+        runs_mod.start(store, run2, [])
+        client.upload_file(store.repo_id, f"{store.root}/gc/runs", f"{run2}.done", b'{"tombstones": {}, "adopted": []}', replace=False)
+        runs2 = runs_mod.runs(store)
+        self.assertFalse(overlay_cli._more_to_do(store, runs2, runs2[run2].finished))

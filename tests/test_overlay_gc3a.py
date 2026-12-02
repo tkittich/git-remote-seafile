@@ -338,6 +338,28 @@ class TheBudget(_Auto):
         body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{rep.run}.done"])
         self.assertLessEqual(len(body["tombstones"]), len(rep.tombstoned), "only folders that were renamed in")
 
+    def test_a_run_that_left_work_says_more_in_its_done_body_and_a_finished_one_does_not(self):
+        """Round 28: the next command may run housekeeping again an hour later, not a day later, when the last run left work."""
+        import json
+        extra = self._many(40)
+        real_rename = self.hk.client.rename_entry_result
+
+        def slow(*a, **k):
+            extra["t"] += 1.0
+            return real_rename(*a, **k)
+        self.hk.client.rename_entry_result = slow
+        rep = self.hk.report()
+        body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{rep.run}.done"])
+        self.assertTrue(body.get("more"), body)
+        for _ in range(8):                                              # finish the delete
+            extra["t"] = 0.0
+            self.stub.clock += 86400
+            rep = self.hk.report()
+            if not rep.due and not rep.tombstoned:
+                break
+        body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{rep.run}.done"])
+        self.assertNotIn("more", body)
+
 
 class TheGuards(_Auto):
     def test_a_history_that_is_too_short_frees_nothing(self):
