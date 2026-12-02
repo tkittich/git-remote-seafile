@@ -210,6 +210,9 @@ def create_group_library(session: requests.Session, token: str, member_id: str, 
     if g.status_code not in (200, 201):
         raise SystemExit(f"creating a group answered HTTP {g.status_code}: {g.text[:200]}")
     gid = g.json().get("id")
+    q = session.put(f"{_server()}/api/v2.1/admin/groups/{gid}/", headers=h, data={"quota": 1000}, timeout=30)           # a department library needs a group quota (Pro answers "No group quota." without one)
+    if q.status_code not in (200, 201):
+        raise SystemExit(f"setting the group's quota answered HTTP {q.status_code}: {q.text[:200]}")
     m = session.post(f"{_server()}/api/v2.1/groups/{gid}/members/", headers=h, data={"email": member_id}, timeout=30)
     if m.status_code not in (200, 201):
         raise SystemExit(f"adding {member_id} to the group answered HTTP {m.status_code}: {m.text[:200]}")
