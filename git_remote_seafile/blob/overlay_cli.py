@@ -918,6 +918,28 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
                 pass
 
 
+def _prefetch_small(m: Machine, entry: "dict[str, Any]", store: Store, tgt: "_Target", args: argparse.Namespace, matched: "list[str]", view: "dict[str, Any]", single: bool,
+                    own: "tuple[PurePath, list[str]] | None") -> None:
+    """Round 29, slice 2b: the small objects this ``get`` will fetch come into the cache by zip task first (about a task a fan-out folder instead of three requests an object); every object is then
+    taken from the cache by the ordinary path, which still proves, rescues and reports.  A file that is already there and is not replaced is not fetched; any failure here is silent."""
+    wanted: "list[tuple[str, int]]" = []
+    for stored in matched:
+        h, size = view[stored][0], view[stored][1]
+        try:
+            _root, target = _destination(m, entry, tgt, args, stored, single, own)
+        except NamesError:
+            continue
+        tpath = Path(str(target))
+        if (tpath.exists() or tpath.is_symlink()) and not args.overwrite:
+            continue
+        if isinstance(size, int):
+            wanted.append((h, size))
+    try:
+        store.prefetch_zip(wanted)
+    except (SeafileAPIError, StoreError, OSError):
+        pass
+
+
 def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store
@@ -955,6 +977,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 raise Refusal("needs-output", f"{tgt.name} is a name from outside your own place: it is not written anywhere by itself", f"sfblob get {tgt.typed} -o DIR")
         matched = _under(view, tgt.name, home=not tgt.top)
         single = len(matched) == 1 and matched[0] == tgt.name
+        if not args.dry_run and len(matched) >= 2:
+            _prefetch_small(m, entry, store, tgt, args, matched, view, single, own)
         for stored in matched:
             h, size, mtime_ns, executable = view[stored]
             try:

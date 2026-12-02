@@ -16,7 +16,7 @@ import tempfile
 import threading
 import time
 import uuid
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -26,6 +26,9 @@ from ..listing import Listing
 from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError
 from . import cache as cache_mod
 from . import refs
+
+PREFETCH_SMALL = 1 << 20                          # an object over this is fetched by itself: zip is for many small files
+PREFETCH_MIN = 4                                  # fewer in one fan-out folder are read one by one
 
 MARKER = ".seafile-store"
 MARKER_MAX_BYTES = 64 * 1024          # a marker is a few dozen bytes; a planted large file is not read whole
@@ -652,6 +655,53 @@ class Store:
         path = self.cache.admit(full, part)
         self.cache.evict()
         return path
+
+    def prefetch_zip(self, wanted: "Iterable[tuple[str, int]]", *, small: "int | None" = None, minimum: "int | None" = None) -> int:
+        """Bring small objects into the cache by zip task (round 29, slice 2b): *wanted* is ``(hex, size the stored name says)``.  What is already cached, what is not listed at that size in its fan-out
+        folder (one listing per folder) and what is over *small* are left to the single path, which also decides what a missing object means (the rescue).  A member is admitted **only** when it is
+        the listed size and hashes to its name, one object at a time under its fetch lock.  Folders with fewer than *minimum* such objects are not zipped.  Returns the number admitted; never raises
+        for a refusal."""
+        from . import transfer
+        small = PREFETCH_SMALL if small is None else small
+        minimum = PREFETCH_MIN if minimum is None else minimum
+        if self.client is None or not hasattr(self.client, "zip_task"):
+            return 0
+        by_folder: "dict[str, list[str]]" = {}
+        for hex_digest, size in dict(wanted).items():
+            if size > small or self.cache.lookup(refs.full(f"sha256:{hex_digest}"), size) is not None:
+                continue
+            by_folder.setdefault(self.blob_dir(hex_digest), []).append(hex_digest)
+        zipper = transfer.Zip(self.client)
+        admitted = 0
+        for folder, hexes in sorted(by_folder.items()):
+            if len(hexes) < minimum or not zipper.usable:
+                continue
+            try:
+                listed = {str(e.get("name")): e.get("size") for e in self._list(folder, fresh=True) if e.get("type") != "dir"}
+                items = [(h, sz) for h in hexes if isinstance(sz := listed.get(h), int) and sz <= small]
+                got = zipper.fetch(self.repo_id, folder, items)
+            except (SeafileAPIError, StoreError, OSError):
+                continue
+            for hex_digest, data in got.items():
+                if hashlib.sha256(data).hexdigest() != hex_digest:
+                    continue                                              # not the object: the single path reads and judges it
+                ref = refs.full(f"sha256:{hex_digest}")
+                partial_dir = self.cache.partial_dir()
+                partial_dir.mkdir(parents=True, exist_ok=True)
+                part = partial_dir / f"{hex_digest}.zip-{uuid.uuid4().hex[:12]}.part"
+                try:
+                    part.write_bytes(data)
+                    with self.cache.fetch_lock(hex_digest):
+                        if self.cache.lookup(ref, len(data)) is None:
+                            self.cache.admit(ref, part)
+                            admitted += 1
+                except OSError:
+                    pass
+                finally:
+                    part.unlink(missing_ok=True)
+        if admitted:
+            self.cache.evict()
+        return admitted
 
     def get_to(self, ref: refs.Ref, destination: Path,
                progress: "Callable[[int, int], None] | None" = None) -> Path:
