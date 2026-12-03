@@ -557,7 +557,7 @@ def _body(hk: "Housekeeper", e: "dict[str, Any]") -> "dict[str, Any] | None":
     writer = hk.writer
     data = writer.cache.body(e.get("id"), e.get("size")) if writer.cache is not None else None
     if data is None:
-        data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"))
+        data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"), max_bytes=fmt.MAX_COMPRESSED)
         if data is not None and writer.cache is not None and _is_done_body(data):
             writer.cache.put_body(e.get("id"), e.get("size"), data)
     try:
@@ -670,7 +670,7 @@ def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str
             continue
         data = writer.cache.body(e.get("id"), e.get("size")) if writer.cache is not None else None
         if data is None:
-            data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"))
+            data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"), max_bytes=fmt.MAX_COMPRESSED)
             if data is not None and writer.cache is not None and _is_done_body(data):
                 writer.cache.put_body(e.get("id"), e.get("size"), data)
         try:

@@ -221,5 +221,18 @@ class TheRunFileIsProved(_WithAStore):
         self.assertEqual({k for k in self.files() if "/blobs/" in k}, before)
 
 
+class NoRecordIsReadWithoutACap(unittest.TestCase):
+    """R1, round 34 Gemini D16: a huge file under ``layers/`` or ``gc/runs/`` must not be read into memory.  Every download in the blob package names its limit."""
+
+    def test_every_download_of_a_whole_file_passes_max_bytes(self):
+        import ast
+        bare: "list[str]" = []
+        for path in sorted((pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile" / "blob").glob("*.py")):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and getattr(node.func, "attr", "") in ("get_file_bytes", "get_file_text") and not any(k.arg == "max_bytes" for k in node.keywords):
+                    bare.append(f"{path.name}:{node.lineno}")
+        self.assertEqual(bare, [])
+
+
 if __name__ == "__main__":
     unittest.main()

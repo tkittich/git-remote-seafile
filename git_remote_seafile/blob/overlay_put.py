@@ -365,7 +365,7 @@ class OverlayWriter:
         if data is None and self.cache is not None:
             data = self.cache.body(entry.get("id"), size)    # the same file id and size are the same bytes (F8); it was admitted only after it decoded as a record
         if data is None:
-            data = self.client.get_file_bytes(self.repo, self._folder(rel))
+            data = self.client.get_file_bytes(self.repo, self._folder(rel), max_bytes=fmt.MAX_COMPRESSED)
             if data is None:
                 if rel.startswith("pending/"):
                     return None
@@ -451,7 +451,7 @@ class OverlayWriter:
     def read_back(self, w: Written, kind: str) -> "dict[str, Any]":
         """The record as the server holds it (rule 1: a pending file is read back before its first presence check)."""
         for c in w.copies:
-            data = self.client.get_file_bytes(self.repo, self._folder(c))
+            data = self.client.get_file_bytes(self.repo, self._folder(c), max_bytes=fmt.MAX_COMPRESSED)
             if data is None:
                 continue
             try:
@@ -973,7 +973,7 @@ class OverlayWriter:
                 got = self._read(name, entry)                       # through the body memo: a name read here is not read again by the held restart (round 21, Opus)
                 data = got[2] if got is not None else None
             else:
-                data = self.client.get_file_bytes(self.repo, self._folder(name))
+                data = self.client.get_file_bytes(self.repo, self._folder(name), max_bytes=fmt.MAX_COMPRESSED)
         except SeafileAPIError:
             return True
         if data is None:

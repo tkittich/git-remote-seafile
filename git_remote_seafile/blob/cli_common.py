@@ -17,6 +17,7 @@ from typing import Any, TextIO
 
 
 from ..client import SeafileAPIError, SeafileConnectionError
+from . import format_v1 as fmt
 from . import names, overlay_hk as hk_mod, overlay_ops, recover, settings as settings_mod
 from . import overlay as ov
 from . import runs as runs_mod
@@ -209,7 +210,7 @@ def _more_to_do(store: Store, runs: "dict[str, Any]", last: int) -> bool:
     """Did the newest finished run say it left work (``more`` in its done body)?  One request, asked only inside the day's wait."""
     try:
         newest = next(name for name, r in runs.items() if r.finished == last)
-        data = store.client.get_file_bytes(store.repo_id, f"{store.root}/gc/runs/{newest}.done")
+        data = store.client.get_file_bytes(store.repo_id, f"{store.root}/gc/runs/{newest}.done", max_bytes=fmt.MAX_COMPRESSED)
         return bool(isinstance(json.loads(data.decode("utf-8")), dict) and json.loads(data.decode("utf-8")).get("more"))
     except (StopIteration, ValueError, AttributeError, UnicodeDecodeError, SeafileAPIError, StoreError):
         return False

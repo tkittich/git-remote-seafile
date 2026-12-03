@@ -320,7 +320,7 @@ class Housekeeper:
 
     def _left_nothing(self, name: str) -> bool:
         """A ``tombstone`` run whose done body lists no tombstone and adopted no run holds nothing: its two files go with the report-only ones, ``PRUNE_AFTER`` later."""
-        body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.done"))
+        body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.done"), max_bytes=fmt.MAX_COMPRESSED)
         try:
             info = json.loads(body.decode("utf-8")) if body else None
         except ValueError:
@@ -333,7 +333,7 @@ class Housekeeper:
         a tombstone never loses its run file; a finished run's files are removed ``PRUNE_AFTER`` past its done file, and only once it left nothing."""
         try:
             for name in sorted(runs_mod.deletable(self.store, run, PRUNE_AFTER)):
-                body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.json"))
+                body = self.client.get_file_bytes(self.repo, self.writer._folder(f"gc/runs/{name}.json"), max_bytes=fmt.MAX_COMPRESSED)
                 try:
                     info = json.loads(body.decode("utf-8")) if body else None
                 except ValueError:
