@@ -35,7 +35,9 @@ def refusal(name: str, value: Any) -> str:
     """Why ``config NAME VALUE`` must refuse, or ``""``."""
     if name == "pending-expiry":
         return "pending-expiry is not a setting any more: a put's lease is fixed at 24 hours"
-    if name == "wait" and _is_int(value) and value < 2 * DRIFT:
+    if name == "wait" and not _is_int(value):
+        return "wait is a length of time (try: sfblob config wait 7d)"
+    if name == "wait" and value < 2 * DRIFT:
         return "wait must be at least 2 hours: an undo window is the wait less an hour, and a shorter wait leaves no time (try: sfblob config wait 7d)"
     if name == "wait" and _is_int(value) and value > MAX_WAIT:
         return f"wait must be at most {MAX_WAIT // DAY} days (try: sfblob config wait 30d)"

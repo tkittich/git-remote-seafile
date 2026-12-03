@@ -24,7 +24,7 @@ from git_remote_seafile.client import SeafileAPIError  # noqa: E402
 class _Slice2(_WithAStore):
     def setUp(self) -> None:
         super().setUp()
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "5" * 16, "name": "housekeeping", "value": "tombstone", "machine": "m1"})
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "5" * 16, "name": "housekeeping", "value": "tombstone", "machine": "m1"})
 
     def put_and_delete(self, name: str = "a.txt", data: bytes = b"alpha") -> str:
         p = self.work / name
@@ -78,7 +78,7 @@ class TheOneRun(_Slice2):
 
     def test_report_only_mode_still_renames_nothing(self):
         h = self.put_and_delete()
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "6" * 16, "name": "housekeeping", "value": "report-only", "machine": "m1"})
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 2, "nonce": "6" * 16, "name": "housekeeping", "value": "report-only", "machine": "m1"})
         self.due_time()
         report = self.hk.report()
         self.assertEqual(report.tombstoned, [])

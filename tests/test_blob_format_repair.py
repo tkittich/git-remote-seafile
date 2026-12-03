@@ -46,7 +46,7 @@ class TheRenewalIsNotACopy(unittest.TestCase):
 
 class TheSettingNameParses(unittest.TestCase):
     def test_a_setting_with_hyphens_in_its_name_and_machine_round_trips(self):
-        o = {"v": 1, "kind": "setting", "nonce": "00000000000000c4", "name": "pending-expiry", "value": 3600, "machine": "work-laptop"}
+        o = {"v": 1, "kind": "setting", "seq": 1, "nonce": "00000000000000c4", "name": "pending-expiry", "value": 3600, "machine": "work-laptop"}
         path, data, rid = bf.encode("setting", o)
         self.assertEqual(path, "settings/" + rid)
         self.assertEqual(bf.decode(path, data)[1], o)
@@ -160,7 +160,7 @@ class TheRound17Repairs(unittest.TestCase):
             "layer": LAYER, "pending": PEND,
             "delete": {"v": 1, "kind": "delete", "nonce": "1" * 16, "seq": 1, "wait": 5, "machine": "m", "path": "a", "layer": None},
             "undo": {"v": 1, "kind": "undo", "nonce": "1" * 16, "seq": 1, "cancels": H, "paths": "all", "expires": 5, "machine": "m"},
-            "setting": {"v": 1, "kind": "setting", "nonce": "1" * 16, "name": "wait", "value": 5, "machine": "m"},
+            "setting": {"v": 1, "kind": "setting", "seq": 1, "nonce": "1" * 16, "name": "wait", "value": 5, "machine": "m"},
         }
         for kind, o in samples.items():
             bf.encode(kind, o)
@@ -183,7 +183,7 @@ class TheRound17Repairs(unittest.TestCase):
 
     def test_a_setting_written_again_with_the_same_value_is_a_new_record_and_the_newest_wins(self):
         def setting(value, nonce):
-            return {"v": 1, "kind": "setting", "nonce": nonce, "name": "wait", "value": value, "machine": "m"}
+            return {"v": 1, "kind": "setting", "seq": 1, "nonce": nonce, "name": "wait", "value": value, "machine": "m"}
         a, b, c = (bf.encode("setting", setting(v, n)) for v, n in ((7, "a" * 16), (3, "b" * 16), (7, "c" * 16)))
         st = ov.load([(a[0], 100, a[1]), (b[0], 200, b[1]), (c[0], 300, c[1])])
         self.assertEqual(st.setting("wait").obj["value"], 7)

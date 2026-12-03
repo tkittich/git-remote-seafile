@@ -1,6 +1,7 @@
 """Round 34: nothing is deleted on missing evidence."""
 from __future__ import annotations
 
+import hashlib
 import json
 import pathlib
 import sys
@@ -11,6 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_hk import _WithAStore  # noqa: E402
 
+from git_remote_seafile.blob import format_v1 as fmt  # noqa: E402
 from git_remote_seafile.blob import freshness, pins, refs  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
@@ -25,7 +27,7 @@ class AListedRecordThatCannotBeRead(_WithAStore):
         super().setUp()
         r = self.writer.put([self.spec])
         self.assertTrue(r.stored, r.why)
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         self.delete("docs/a.txt")
         self.stub.clock += 100 + ov.DRIFT + 10                 # the object is due: the control run below frees it
 
@@ -73,7 +75,7 @@ class AStoreThat011MayWriteIsNeverFreedFrom(_WithAStore):
 
     def due_object(self) -> "set[str]":
         self.assertTrue(self.writer.put([self.spec]).stored)
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         self.delete("docs/a.txt")
         self.stub.clock += 100 + ov.DRIFT + 10
         return {k for k in self.files() if "/blobs/" in k}
@@ -127,6 +129,48 @@ class APinWrittenWhileUnpinRuns(_WithAStore):
         with mock.patch.object(self.store.client, "delete_entry", side_effect=delete_then_pin):
             self.assertTrue(pins.remove(self.store, "keep"))
         self.assertEqual(list(pins.read_all(self.store)), ["keep"])
+
+
+class WhatTheFormatAccepts(unittest.TestCase):
+    """Round 34, Gemini D4 and D15, Opus (integer bounds): decided before any 0.12 store exists."""
+
+    SETTING = {"v": 1, "kind": "setting", "seq": 1, "nonce": "1" * 16, "name": "wait", "value": 7200, "machine": "m"}
+
+    def bad(self, **change):
+        with self.assertRaises(fmt.FormatError, msg=change):
+            fmt.encode("setting", dict(self.SETTING, **change))
+
+    def test_a_setting_is_typed(self):
+        fmt.encode("setting", self.SETTING)
+        for value in (False, True, "7d", -1, 2 ** 70):
+            self.bad(value=value)
+        self.bad(name="housekeeping", value=1)
+        fmt.encode("setting", dict(self.SETTING, name="a-later-name", value="x"))
+
+    def test_a_setting_has_a_sequence_number_and_integers_are_bounded(self):
+        with self.assertRaises(fmt.FormatError):
+            fmt.encode("setting", {k: v for k, v in self.SETTING.items() if k != "seq"})
+        self.assertFalse(fmt._is_int(2 ** 63))
+        self.assertFalse(fmt._is_int(-(2 ** 63) - 1, signed=True))
+        self.assertTrue(fmt._is_int(2 ** 63 - 1))
+
+    def test_a_later_record_is_never_merely_invalid_however_it_is_spelled(self):
+        for change in ({"v": 2}, {"needs": ["something-new"]}):
+            body = json.dumps(dict(self.SETTING, value="caf\u00e9", **change), indent=2, ensure_ascii=False).encode("utf-8")
+            path = "settings/" + hashlib.sha256(body).hexdigest()
+            with self.assertRaises(fmt.TooNew, msg=change):
+                fmt.decode(path, body)
+
+
+class TheNewestSetting(_WithAStore):
+    def test_the_higher_sequence_wins_whatever_the_listed_second_says(self):
+        base = {"v": 1, "kind": "setting", "name": "housekeeping", "machine": "m1"}
+        self.writer.write_record("setting", dict(base, seq=5, nonce="5" * 16, value="off"))
+        self.stub.clock += 10
+        self.writer.write_record("setting", dict(base, seq=4, nonce="4" * 16, value="auto"))
+        st = self.writer.read_store()
+        self.assertEqual(st.setting("housekeeping").obj["value"], "off")
+        self.assertEqual(st.next_seq(), 6)
 
 
 if __name__ == "__main__":

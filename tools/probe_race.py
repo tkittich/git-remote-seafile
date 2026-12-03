@@ -91,8 +91,8 @@ for m in (A, B):
     code, out, err = sf(m, "init", address)
     check(f"init on {m.label}", code == 0, (out + err).strip()[:80])
 w = overlay_cli.OverlayWriter(st, "drill", now=time.time)
-w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
-w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "6" * 16, "name": "wait", "value": 3, "machine": "drill"})
+w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
+w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "wait", "value": 3, "machine": "drill"})
 client.set_history_limit(rid, -1)
 
 for rnd in range(ROUNDS):

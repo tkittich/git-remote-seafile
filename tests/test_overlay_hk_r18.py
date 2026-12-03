@@ -75,7 +75,7 @@ class TheRunFile(_WithAStore):
 
     def test_an_unknown_housekeeping_mode_fails_closed(self):
         self.writer.put([self.spec])
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "2" * 16, "name": "housekeeping", "value": "on", "machine": "m1"})
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "2" * 16, "name": "housekeeping", "value": "on", "machine": "m1"})
         before = set(self.stub.files[self.rid])
         report = self.hk.report()
         self.assertIn("does not know", report.refused)

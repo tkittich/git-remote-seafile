@@ -118,7 +118,7 @@ class TheRefusals(_WithAStore):
 
     def test_housekeeping_off_refuses_without_a_run_file(self):
         self.writer.put([self.spec])
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "1" * 16, "name": "housekeeping", "value": "off", "machine": "m1"})
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "1" * 16, "name": "housekeeping", "value": "off", "machine": "m1"})
         before = self.files()
         report = self.hk.report()
         self.assertIn("off", report.refused)

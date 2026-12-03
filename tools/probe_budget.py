@@ -82,8 +82,8 @@ st = open_store(address)
 st.check_root(create=True)
 check("init", sf("init", address)[0] == 0)
 w = overlay_cli.OverlayWriter(st, "drill", now=time.time)
-w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
-w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "6" * 16, "name": "wait", "value": 5, "machine": "drill"})
+w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
+w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "wait", "value": 5, "machine": "drill"})
 (home / "big").mkdir()
 sha: "list[str]" = []
 for i in range(N):

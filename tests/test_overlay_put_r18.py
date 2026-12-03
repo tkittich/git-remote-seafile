@@ -197,7 +197,7 @@ class TheSettings(_Base):
 
     def test_a_put_uses_the_fixed_lease_whatever_an_older_setting_says(self):
         w = op.OverlayWriter(self.store, "m1", now=lambda: float(self.stub.clock or 0))
-        w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "4" * 16, "name": "pending-expiry", "value": 30 * 86400, "machine": "m1"})
+        w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "4" * 16, "name": "pending-expiry", "value": 30 * 86400, "machine": "m1"})
         seen = []
         real = w.write_pending
 

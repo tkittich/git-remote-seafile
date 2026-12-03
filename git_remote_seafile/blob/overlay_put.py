@@ -354,8 +354,7 @@ class OverlayWriter:
                 try:
                     fmt.decode(rel, data)
                 except fmt.TooNew:
-                    self._bodies[key] = data                   # it matched its id and is a later format: a read would give the same
-                    return rel, int(entry.get("mtime") or 0), data
+                    data = None                                # a later format is judged before its id: read the file by itself, so that what is kept is the file's own bytes
                 except fmt.FormatError:
                     data = None                                # a member that is not the record: read the file by itself, which judges it (round 30, Gemini 5.3)
                 else:

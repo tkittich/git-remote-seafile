@@ -166,7 +166,7 @@ class TheExpiredPendingFiles(_Auto):
 
     def test_a_tombstone_mode_run_deletes_nothing(self):
         self.stub.clock += 2
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "8" * 16, "name": "housekeeping", "value": "tombstone", "machine": "m1"})
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "8" * 16, "name": "housekeeping", "value": "tombstone", "machine": "m1"})
         self.dead_put()
         self.stub.clock += 100 + hk.ov.DRIFT + hk.GRACE + 10
         self.assertEqual(self.hk.report().pending_deleted, [])
@@ -279,7 +279,7 @@ class TheHeldReadChecksAgain(_Auto):
         h = self.put_and_delete()
         self.due_time()
         self.inject_when_the_run_file_is_written(lambda: self.other().write_record(
-            "setting", {"v": 1, "kind": "setting", "nonce": "9" * 16, "name": "housekeeping", "value": "off", "machine": "m2"}))
+            "setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "9" * 16, "name": "housekeeping", "value": "off", "machine": "m2"}))
         report = self.hk.report()
         self.assertFalse(report.decided)
         self.assertIn("off", report.refused)

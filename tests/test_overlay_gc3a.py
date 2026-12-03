@@ -24,7 +24,7 @@ class _Auto(_Slice2):
     def setUp(self) -> None:
         super().setUp()
         self.stub.clock = (self.stub.clock or 0) + 2                    # the newer setting wins (the newest listed time, then the id)
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "6" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
         self.stub.faults["keep_days"] = -1                              # full history: the guard passes
 
     def after_a_grace(self) -> None:
@@ -32,7 +32,7 @@ class _Auto(_Slice2):
 
     def mode(self, value: str) -> None:
         self.stub.clock = (self.stub.clock or 0) + 2
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": os.urandom(8).hex(), "name": "housekeeping", "value": value, "machine": "m1"})
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": os.urandom(8).hex(), "name": "housekeeping", "value": value, "machine": "m1"})
 
     def leave(self) -> "hk.Report":
         """One run in the ``tombstone`` mode (it leaves its tombstones), then ``auto`` again."""

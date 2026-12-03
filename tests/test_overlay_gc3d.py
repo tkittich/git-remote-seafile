@@ -107,7 +107,7 @@ class TheSweep(_Auto):
     def test_report_only_and_a_run_that_refuses_adopt_nothing(self):
         h, gone = self.orphan()
         self.stub.clock += 2
-        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "7" * 16, "name": "housekeeping", "value": "report-only", "machine": "m1"})
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "7" * 16, "name": "housekeeping", "value": "report-only", "machine": "m1"})
         r = self.hk.report()
         self.assertEqual(r.orphans_adopted, [])
         self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{gone}"])

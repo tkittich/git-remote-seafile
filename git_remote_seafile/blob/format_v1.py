@@ -58,8 +58,12 @@ def record_id(obj) -> str:
     return hashlib.sha256(canon(obj)).hexdigest()
 
 
+#: Every integer in a record fits a signed 64-bit one: file times are nanoseconds, and a reader in another language must be able to hold them (round 34).
+MAX_INT = 2 ** 63 - 1
+
+
 def _is_int(x, signed=False) -> bool:
-    return type(x) is int and (signed or x >= 0)
+    return type(x) is int and (-MAX_INT - 1 if signed else 0) <= x <= MAX_INT
 
 
 def _bounded(x, hi, lo=0) -> bool:
@@ -116,7 +120,7 @@ def _common(o, kind) -> None:
         raise FormatError(f"kind {o.get('kind')!r}, expected {kind!r}")
     if not (isinstance(o.get("machine"), str) and MACHINE.match(o["machine"])):
         raise FormatError("machine label")
-    if kind != "setting" and not _bounded(o.get("seq"), MAX_SEQ):
+    if not _bounded(o.get("seq"), MAX_SEQ):
         raise FormatError("seq")
     if kind in ("pending", "undo", "delete", "setting") and not (isinstance(o.get("nonce"), str) and NONCE.match(o["nonce"])):
         raise FormatError("nonce")
@@ -210,8 +214,12 @@ def _validate(o, kind) -> None:
     elif kind == "setting":
         if not (isinstance(o.get("name"), str) and SETTING_NAME.match(o["name"])) or type(o.get("value")) not in (str, int, bool):
             raise FormatError("setting fields")
-        if type(o["value"]) is int and o["value"] < 0:
+        if type(o["value"]) is int and not _is_int(o["value"]):
             raise FormatError("setting value")
+        if o["name"] == "wait" and not _bounded(o["value"], MAX_WAIT):          # ``false`` was read as a wait of 0, a string crashed ``config`` (round 34)
+            raise FormatError("setting wait is a number of seconds")
+        if o["name"] == "housekeeping" and type(o["value"]) is not str:
+            raise FormatError("setting housekeeping is a word")
     else:
         raise FormatError(f"unknown kind {kind!r}")
 
@@ -333,6 +341,17 @@ def inflate(data: bytes) -> bytes:
     return out
 
 
+def _refuse_later(obj) -> None:
+    """``TooNew`` for a record that says it is of a later format, **before anything of v1's spelling is asked of it**."""
+    if not isinstance(obj, dict):
+        return
+    v, needs = obj.get("v"), obj.get("needs")
+    if type(v) is int and v > V:
+        raise TooNew(f"v {v}")
+    if isinstance(needs, list) and [n for n in needs if isinstance(n, str) and n not in KNOWN_NEEDS]:
+        raise TooNew(f"needs {needs}")
+
+
 def decode(path: str, data: bytes) -> "tuple[str, dict, str]":
     """``(kind, record, id)`` of a stored file, checked: the path is one of ours, the content hashes to the id in the path, the record is valid, and the
     name's ``seq`` agrees with the record.  A `` (1)`` copy of the same content is the same record.  Raises FormatError (or TooNew), nothing else."""
@@ -344,7 +363,8 @@ def decode(path: str, data: bytes) -> "tuple[str, dict, str]":
         body = inflate(data) if kind in GZ else data
         if len(body) > MAX_DECOMPRESSED:
             raise FormatError("too large")
-        obj = json.loads(body.decode("ascii"), parse_constant=_no_constant)
+        obj = json.loads(body.decode("utf-8"), parse_constant=_no_constant)
+        _refuse_later(obj)                                                    # first: a later format may spell its bytes another way, and ``status --repair`` deletes what is merely invalid
         if canon(obj) != body:
             raise FormatError("not in canonical form")
         if hashlib.sha256(body).hexdigest() != rid:

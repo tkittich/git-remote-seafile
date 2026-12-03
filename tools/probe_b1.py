@@ -38,7 +38,7 @@ ov.Store.fates = lambda self, drift=0: _fates(self, drift=0)                   #
 ov.DRIFT = 1
 gc.BUDGET = 3
 w = op.OverlayWriter(st, "drill", now=time.time)
-w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
+w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
 data = b"precious bytes " * 50
 f = work / "a.txt"
 f.write_bytes(data)

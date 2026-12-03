@@ -1352,7 +1352,7 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         return 0
     try:
         overlay_ops._gate(writer)
-        rec = {"v": 1, "kind": "setting", "nonce": writer.token(), "name": args.name, "value": value, "machine": m.label}
+        rec = {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": writer.read_store().next_seq(), "name": args.name, "value": value, "machine": m.label}
         writer.write_record("setting", rec)
         now = writer.read_store().setting(args.name)
     except (StoreError, SeafileAPIError) as exc:

@@ -106,8 +106,8 @@ for m in (A, B):
     code, out, err = sf(m, "init", address)
     check(f"init on {m.label}", code == 0, (out + err).strip()[:80])
 _w = overlay_cli.OverlayWriter(st, "drill", now=time.time)                      # the commands take whole days: the settings are written as records, with the compressed values
-_w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
-_w.write_record("setting", {"v": 1, "kind": "setting", "nonce": "6" * 16, "name": "wait", "value": 5, "machine": "drill"})
+_w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
+_w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "wait", "value": 5, "machine": "drill"})
 ever: "set[str]" = set()
 
 

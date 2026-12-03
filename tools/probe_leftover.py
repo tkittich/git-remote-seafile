@@ -60,7 +60,7 @@ def check(label, ok, detail=""):
 
 
 def setting(n, name, value):
-    w.write_record("setting", {"v": 1, "kind": "setting", "nonce": str(n) * 16, "name": name, "value": value, "machine": "drill"})
+    w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": str(n) * 16, "name": name, "value": value, "machine": "drill"})
 
 
 def listed(sha):

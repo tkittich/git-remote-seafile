@@ -194,8 +194,8 @@ class Store:
         return out
 
     def setting(self, name: str) -> "Rec | None":
-        """The newest setting of ``name``: the one listed latest, ties by id (BLOB_FORMAT_V1.md section 3)."""
-        return max((x for x in self.settings if x.obj["name"] == name), key=lambda x: (x.mtime, x.id), default=None)
+        """The newest setting of ``name``: the highest ``seq`` (a writer that saw an earlier one outranks it), then the one listed latest, then the id."""
+        return max((x for x in self.settings if x.obj["name"] == name), key=lambda x: (x.obj["seq"], x.mtime, x.id), default=None)
 
     # ---- the view ------------------------------------------------------------------------------------------------------------------------------------
     def view_entries(self, *, at_date: "int | None" = None, upto: "str | None" = None) -> "dict[str, tuple[str, int, int, bool]]":
@@ -246,7 +246,7 @@ class Store:
     # ---- what a new write records -------------------------------------------------------------------------------------------------------------------
     def next_seq(self) -> int:
         """The largest ``seq`` in a fresh listing of ``layers/``, ``deletes/`` and ``pending/``, plus one (section 5, rule 1)."""
-        seqs = [x.obj["seq"] for x in (*self.layers, *self.deletes, *self.undos, *self.pending)] + [self.name_seq]
+        seqs = [x.obj["seq"] for x in (*self.layers, *self.deletes, *self.undos, *self.pending, *self.settings)] + [self.name_seq]
         nxt = max(seqs, default=0) + 1
         if nxt > fmt.MAX_SEQ:
             raise ValueError("the store's sequence numbers are used up")      # callers map it to a StoreError; no real store gets here
