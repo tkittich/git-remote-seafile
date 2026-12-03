@@ -34,7 +34,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 from collections.abc import Callable
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NewType
 
 from ..client import SeafileAPIError, _server_writes
 from . import format_v1 as fmt, proof
@@ -214,7 +214,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
         folders = sorted(set(folders) | {h[:2] for h in wanted})
     if not wanted and folders == []:
         return out                                                      # nothing to make and nothing earlier left: no re-read
-    state: "dict[str, Seen]" = {}
+    state = Settled({})
     witness = ""
     todo = list(batch)
     attempted: "set[str]" = set()                                      # the objects whose rename was sent: only those are settled again and named in the done body (round 28, Gemini 1.1)
@@ -282,7 +282,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     # The re-read is structural only: ``verdict(None)`` skips the clock checks (round 22, the first run on a real server: a put that wrote a file a second after the run file made
     # ``now < newest`` read as "the server's clock stepped back" and sent every tombstone back).  Those checks were made at step (3), on the read the decision came from.
     verdict, why = st2.verdict(None, layers_seen=st.layers_seen)
-    keep, _cand = st2.keep_set(now)
+    keep = _reread_keep(st2, now)
     setting2 = st2.setting("housekeeping")
     still_auto = setting2 is not None and setting2.obj["value"] == "auto"      # round 26 (Opus): a mode that was changed between the decision and this re-read is honoured: the delete below happens in this run
     everything = verdict == "refuse" or bool(pinned)                    # a re-read that cannot be trusted (or that shows a 0.11 pin) names nothing it can free: every tombstone of this run goes back
@@ -335,7 +335,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     return out
 
 
-def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: "dict[str, Seen]", left: "list[str]", keep: "frozenset[str] | set[str]",
+def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settled, left: "list[str]", keep: Reread,
                 over_budget: "Callable[[], bool]") -> "list[str]":
     """**Round 25, B1: in ``auto`` mode a run deletes, by exact name, the tombstones it made (or adopted) once its re-read and rescue are done**; the server's trash then holds them
     (``recover.restore_from_trash`` brings one back, measured on CE and Pro 13.0.29: ``tools/probe_trash.py``).  Three reviewers, and a model run (one housekeeper, grace 0 and 1: SAFE;
@@ -405,6 +405,16 @@ class Seen:
     own: bool = False
     entries: "dict[str, dict[str, Any]]" = field(default_factory=dict)
     own_entry: "dict[str, Any] | None" = None                           # the entry of the object's own name in the same proved listing (round 26: the duplicate rule of ``_delete_own``)
+
+
+#: R1: what a delete is decided from has a type that only the proof makes.  ``Settled`` comes out of ``_settle`` (listings through a root that shows the settle witness), ``Reread`` out of
+#: ``_reread_keep`` (the records read through one root newer than every tombstone).  A plain listing or a keep set of an earlier read does not type-check as either.
+Settled = NewType("Settled", "dict[str, Seen]")
+Reread = NewType("Reread", "frozenset[str]")
+
+
+def _reread_keep(st2: ov.Store, now: int) -> Reread:
+    return Reread(frozenset(st2.keep_set(now)[0]))
 
 
 def _known_runs(report: "Report") -> "set[str]":
@@ -629,11 +639,11 @@ def _root_showing(hk: "Housekeeper", witness: str) -> freshness.Listing:
     return root
 
 
-def _settle(hk: "Housekeeper", hashes: "list[str]", run: str, witness: str) -> "dict[str, Seen]":
+def _settle(hk: "Housekeeper", hashes: "list[str]", run: str, witness: str) -> Settled:
     """For each object its tombstones of this run and whether its own name is listed, **each fan-out folder through any root that shows the settle witness** (one root for all of them
     let a writer anywhere undo the run: round 34).  Gives up after ``proof.STALL_TRIES`` roots in a row that proved no further folder."""
     store = hk.store
-    state: "dict[str, Seen]" = {}
+    state = Settled({})
     todo = sorted({h[:2] for h in hashes})
     wanted = len(todo)
 
