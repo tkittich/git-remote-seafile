@@ -124,9 +124,14 @@ for rnd in range(ROUNDS):
     def run_puts() -> None:
         gate.wait()
         codes = []
+        failed: "dict[str, str]" = {}                                           # what each failed put said: without it a failure cannot be told from a loss
         for rel in files:
-            codes.append(sf(B, "put", rel)[0])
+            code, out, err = sf(B, "put", rel)
+            codes.append(code)
+            if code:
+                failed[rel] = f"exit {code}: {(out + err).strip()[-600:]}"
             time.sleep(0.05 + (hash(rel) % 100) / 400)                          # 0.05 to 0.3 s between puts: the runs interleave with them
+        outcome["failed"] = failed
         outcome["puts"] = codes
         done.set()
 
@@ -143,7 +148,10 @@ for rnd in range(ROUNDS):
     refused = sum(1 for r in runs if r[3])
     print("  first runs:", [(r[5], r[0], r[3] or r[4]) for r in runs[:3]], flush=True)
     print(f"  round {rnd}: {len(runs)} housekeeper runs: tombstoned {tomb}, deleted {deleted}, rescued {rescued}, refused {refused}; puts exit codes {sorted(set(puts))}", flush=True)
+    failed_puts = outcome["failed"]
     check(f"round {rnd}: every put exited 0", set(puts) == {0}, sorted(set(puts)))
+    for rel, said in failed_puts.items():
+        print(f"    failed put {rel}: {said}", flush=True)
     # whatever interleaved: every file must restore with its exact bytes
     dest = work / f"restore-{rnd}"
     code, out, err = sf(A, "get", f"race/r{rnd}", "-o", str(dest), "--overwrite")
@@ -155,7 +163,9 @@ for rnd in range(ROUNDS):
         got = restored(rel)
         if got is None or hashlib.sha256(got.read_bytes()).hexdigest() != hashlib.sha256(data).hexdigest():
             missing.append(rel)
-    check(f"round {rnd}: all {N} files restore with their exact bytes", code == 0 and not missing, f"exit {code}; wrong or missing: {missing[:3]}")
+    check(f"round {rnd}: all {N} files restore with their exact bytes", code == 0 and not missing, f"exit {code}; {len(missing)} wrong or missing: {missing}")
+    lost = [rel for rel in missing if rel not in failed_puts]
+    check(f"round {rnd}: no file whose put exited 0 is wrong or missing (data loss)", not lost, lost)
     code, out, err = sf(A, "status", "--verify")
     check(f"round {rnd}: status --verify exits 0", code == 0, (out + err).strip().splitlines()[-1:] if code else "")
     # one more run settles what a killed or interleaved run left

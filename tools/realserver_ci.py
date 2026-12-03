@@ -86,6 +86,19 @@ def wait_for_seahub(deadline: float) -> None:
     )
 
 
+def wait_for_admin(deadline: float) -> None:
+    """Poll until the admin account can log in: seahub answers ping before a first boot has made it."""
+    session = requests.Session()
+    while True:
+        try:
+            auth_token(session)
+            return
+        except (SystemExit, requests.RequestException, ValueError):
+            if time.monotonic() >= deadline:
+                raise
+        time.sleep(POLL_SECONDS)
+
+
 def auth_token(session: requests.Session, account: tuple[str, str] | None = None) -> str:
     email, password = account or _admin()
     resp = session.post(
@@ -270,19 +283,21 @@ def check_upload_limit(env: dict[str, str], limit_mib: int) -> int:
     return 0
 
 
-def suite_command(body_limit_mib: int | None) -> tuple[list[str], dict[str, str]]:
+def suite_command(body_limit_mib: int | None, only: tuple[str, ...] = (), durations: int | None = None) -> tuple[list[str], dict[str, str]]:
     """The unittest invocation and the environment opt-ins for this run.
 
     The whole suite by default; with a body limit, only the push through it (the earlier run
-    happens before the proxy is lowered, so that class skips there).
+    happens before the proxy is lowered, so that class skips there).  *only* names the tests to run instead of the whole module;
+    *durations* lists that many slowest tests (Python 3.12 or newer; older ignores it).
     """
     if body_limit_mib is not None:
         return (
             [sys.executable, "-m", "unittest", "tests.test_realserver.ProxyBodyLimitTests", "-v"],
             {"SEAFILE_TEST_BODY_LIMIT_MIB": str(body_limit_mib)},
         )
+    timing = ["--durations", str(durations)] if durations is not None and sys.version_info >= (3, 12) else []
     return (
-        [sys.executable, "-m", "unittest", "tests.test_realserver", "-v"],
+        [sys.executable, "-m", "unittest", *timing, *(only or ("tests.test_realserver",)), "-v"],
         {"SEAFILE_TEST_ALLOW_LIBRARY_CREATE": "1"},
     )
 
@@ -291,6 +306,8 @@ def main(argv: list[str] | None = None) -> int:
     args = sys.argv[1:] if argv is None else argv
     body_limit = int(args[args.index("--body-limit-tests") + 1]) if "--body-limit-tests" in args else None
     limit_mib = int(args[args.index("--upload-limit-check") + 1]) if "--upload-limit-check" in args else None
+    only = tuple(args[i + 1] for i, a in enumerate(args) if a == "--only")
+    durations = int(args[args.index("--durations") + 1]) if "--durations" in args else None
     deadline = time.monotonic() + READINESS_BUDGET_SECONDS
     print(f"Waiting for {_server()} to come up (first boot takes minutes)...")
     sys.stdout.flush()
@@ -334,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
             return check_upload_limit(env, limit_mib)
         # The suite is the same one a developer runs by hand; a failure here
         # is a finding about the server, not about this script.
-        command, opt_ins = suite_command(body_limit)
+        command, opt_ins = suite_command(body_limit, only, durations)
         env.update(opt_ins)
         if body_limit is None:
             second_id, second_token = create_second_user(session, token)

@@ -9,6 +9,7 @@ the parts that need no server.
 from __future__ import annotations
 
 import importlib.util
+import sys
 import json
 import tempfile
 import unittest
@@ -134,6 +135,12 @@ class SuiteCommandTests(unittest.TestCase):
     def test_the_default_run_is_the_whole_suite_with_the_library_opt_in(self):
         command, opt_ins = ci.suite_command(None)
         self.assertEqual(command[-2:], ["tests.test_realserver", "-v"])
+        self.assertEqual(opt_ins, {"SEAFILE_TEST_ALLOW_LIBRARY_CREATE": "1"})
+
+    def test_named_tests_replace_the_module_and_durations_are_asked_for_where_python_can(self):
+        command, opt_ins = ci.suite_command(None, ("tests.test_realserver.A", "tests.test_realserver.B"), 5)
+        self.assertEqual(command[-3:], ["tests.test_realserver.A", "tests.test_realserver.B", "-v"])
+        self.assertEqual("--durations" in command, sys.version_info >= (3, 12))
         self.assertEqual(opt_ins, {"SEAFILE_TEST_ALLOW_LIBRARY_CREATE": "1"})
 
     def test_a_body_limit_runs_only_the_push_through_it(self):

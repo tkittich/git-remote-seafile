@@ -57,7 +57,7 @@ services:
     # Elasticsearch settings; search is left out here as everything else above is.
     image: ${SEAFILE_IMAGE:-seafileltd/seafile-mc:13.0-latest@sha256:9506f49d5e5065082c134e6348498eed5a5866ddbd94bd5a3e479a6c285bc61a}
     ports:
-      - "80:80"
+      - "${GRS_CI_PUBLISH:-80:80}"          # tools/drills.py binds CE and Pro to their own loopback address
     volumes:
       - seafile-data:/shared
     environment:
@@ -72,7 +72,7 @@ services:
       TIME_ZONE: Etc/UTC
       INIT_SEAFILE_ADMIN_EMAIL: ci@grs.invalid
       INIT_SEAFILE_ADMIN_PASSWORD: grs-ci-admin
-      SEAFILE_SERVER_HOSTNAME: 127.0.0.1
+      SEAFILE_SERVER_HOSTNAME: ${GRS_CI_HOST:-127.0.0.1}
       SEAFILE_SERVER_PROTOCOL: http
       JWT_PRIVATE_KEY: grs-ci-not-a-secret-but-long-enough-0123456789
       CACHE_PROVIDER: redis

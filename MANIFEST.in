@@ -53,6 +53,7 @@ include tools/seafile_snapshot.py
 include tools/gates.py
 include tools/measure_pathspec_cost.py
 include tools/realserver_ci.py
+include tools/drills.py
 include tools/release_check.py
 include tools/mutate_check.py
 include tools/guard_mutations.py
