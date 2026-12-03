@@ -15,7 +15,7 @@ from dataclasses import dataclass, field
 from collections.abc import Iterable
 from typing import Any
 
-from . import freshness
+from . import freshness, proof
 from . import overlay as ov
 from .overlay import Rec
 from .overlay_put import OverlayWriter, Written
@@ -210,25 +210,20 @@ def _state(st: ov.Store, d: "Deleted") -> str:
     return "tied" if tied - later else "ok"
 
 
-def proved_read(writer: OverlayWriter, tries: int = 3, witnesses: "Iterable[str]" = ()) -> ov.Store:
+def proved_read(writer: OverlayWriter, tries: int = proof.ROOT_TRIES, witnesses: "Iterable[str]" = ()) -> ov.Store:
     """The store read **through a proved root** (each folder is the one its parent named: ``OverlayWriter.read_proved``), taken again when the root moves under it.  Raises ``freshness.NotFresh``
     when no proved read could be had: a caller that judges a write by what it reads back must not judge it by a read that can be as stale as the one it checks (round 28, Opus 3).  *witnesses*:
     the ids of records this caller wrote; a read that does not list every one of them is a consistent replica from before the write (every ``oid`` matches inside a stale snapshot) and is taken
     again (round 28, Gemini 2.1)."""
     want = set(witnesses)
-    last: "freshness.NotFresh | None" = None
-    for _ in range(tries):
-        try:
-            st = writer.read_proved(writer.fresh_root())
-        except freshness.NotFresh as exc:
-            last = exc
-            continue
+
+    def read() -> ov.Store:
+        st = writer.read_proved(writer.fresh_root())
         if want and not want <= {x.id for x in (*st.deletes, *st.undos)}:
-            last = freshness.NotFresh("the proved read does not list the record written a moment ago: a replica that lags")
-            continue
+            raise freshness.NotFresh("the proved read does not list the record written a moment ago: a replica that lags")
         return st
-    assert last is not None
-    raise last
+
+    return proof.again(read, tries)
 
 
 def _prove_hidden(writer: OverlayWriter, out: "list[Deleted]", machine: str, wait: int) -> None:

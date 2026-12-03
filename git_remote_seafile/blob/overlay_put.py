@@ -43,7 +43,7 @@ from ..client import SeafileAPIError, _server_reads, TransferAborted
 from ..numbering import copy_pattern
 from ..snapshot import climb
 from ..listing import Listing
-from . import format_v1 as fmt
+from . import format_v1 as fmt, proof
 from . import freshness
 from . import overlay as ov
 from . import batch_put
@@ -55,12 +55,7 @@ from .store import Store, StoreError
 DEFAULT_TTL = LEASE                                             # a pending file's ``ttl`` (``settings.LEASE``: not a setting any more, D111)
 LARGE_UPLOADS = 4          # large objects in flight at most: more is unmeasured here (round 32); ``SFBLOB_WORKERS`` overrides
 ZIP_READS = not transfer.switched_off("SFBLOB_NO_ZIP")         # cold record reads by zip task (round 29, slice 2a); ``SFBLOB_NO_ZIP=1`` turns them off
-#: Per-folder proofs beside steady writers: ``blobs/`` must be listed with no write between the root and it, which a busy store denies several times in a row (Docker, Pro, 2026-12-03:
-#: three puts gave up beside a housekeeper's renames).  Tries in a row that proved nothing, and the pause before each, growing (about 4 seconds in all).
-STALL_TRIES = 8
-STALL_PAUSE = 0.15
 ZIP_MIN = 6                                                     # fewer cold files in a folder than this are read one by one: a zip task is three requests and a second listing
-ROOT_TRIES = 3                                                  # how often a decision's root is taken again when another actor changed a folder under it (D55)
 
 
 class LostWrite(StoreError):
@@ -516,21 +511,16 @@ class OverlayWriter:
         """Prove the ``pending/`` listing fresh: the root's entry for ``pending`` must carry the id the folder's own listing sends, and the folder must show the file
         (any copy of it: the pending file *is* the witness).  **Returns the root listing that showed it**: ``stale_reads`` and ``proved_presence`` descend from that root
         and from no other.  Raises ``freshness.NotFresh``."""
-        last: "freshness.NotFresh | None" = None
-        for _ in range(ROOT_TRIES):
-            try:
-                root = self.fresh_root()
-                folder = freshness._child(self.store, root, "pending", "the pending folder")
-                names = set(folder.names())
-                if not any(c.rpartition("/")[2] in names for c in w.copies):
-                    raise freshness.NotFresh("the pending folder's listing does not show the pending file written a moment ago: nothing is decided from it")
-            except freshness.NotFresh as exc:                  # another writer changed the folder between the two requests, or a replica lags: take the root again
-                last = exc
-                continue
+        def show() -> freshness.Listing:                       # another writer may change the folder between the two requests, or a replica lag: the root is taken again
+            root = self.fresh_root()
+            folder = freshness._child(self.store, root, "pending", "the pending folder")
+            names = set(folder.names())
+            if not any(c.rpartition("/")[2] in names for c in w.copies):
+                raise freshness.NotFresh("the pending folder's listing does not show the pending file written a moment ago: nothing is decided from it")
             self.last_root, self.last_pending, self._pending_listing = root, w, folder
             return root
-        assert last is not None
-        raise last
+
+        return proof.again(show)
 
     def descend(self, fn: "Callable[[freshness.Listing], Any]", root: "freshness.Listing | None" = None) -> Any:
         """Run *fn* on the root that showed the pending file.  When a folder under it no longer matches its entry (**another actor wrote** between the root and that listing, or a
@@ -538,14 +528,12 @@ class OverlayWriter:
         Round 19 (D55): the one-root rule alone made two honest writers fail each other."""
         root = root if root is not None else self.last_root
         assert root is not None and self.last_pending is not None
-        for i in range(ROOT_TRIES):
-            try:
-                return fn(root)
-            except freshness.NotFresh:
-                if i == ROOT_TRIES - 1:
-                    raise
-                root = self.witness(self.last_pending)
-        raise AssertionError("unreachable")
+        pending, holder = self.last_pending, [root]
+
+        def witnessed_again() -> None:
+            holder[0] = self.witness(pending)
+
+        return proof.again(lambda: fn(holder[0]), between=witnessed_again)
 
     def stale_reads(self, st: ov.Store, root: "freshness.Listing | None" = None, folders: "tuple[str, ...]" = ("pending", "layers", "deletes", "settings"),
                     all_shards: bool = False, own: "frozenset[str]" = frozenset()) -> "list[str]":
@@ -652,21 +640,15 @@ class OverlayWriter:
     def presence_folder_by_folder(self, objects: "list[str]", root: "freshness.Listing", new_root: "Callable[[], freshness.Listing]",
                                   listed: "dict[str, dict[str, dict[str, Any]]] | None" = None, folders: "dict[str, dict[str, int]] | None" = None, *, gave_up: str) -> "dict[str, int]":
         """``proved_presence`` where each fan-out folder may come through its own root, **every one from *new_root*, which must show the caller's witness** (specs HOUSEKEEPING_PROOF.md
-        section 2: an object folder answers about its own objects only).  Gives up after ``ROOT_TRIES`` roots in a row that proved nothing more."""
+        section 2: an object folder answers about its own objects only).  Gives up after ``proof.STALL_TRIES`` roots in a row that proved nothing more."""
         folders = {} if folders is None else folders
-        stalled = 0
-        current: "freshness.Listing | None" = root
-        while True:
-            held = len(folders)
-            try:
-                current = current if current is not None else new_root()         # a new root that cannot be proved counts as a try that proved nothing, like a folder
-                return self.proved_presence(objects, current, folders, listed)
-            except freshness.NotFresh as exc:
-                stalled = 0 if len(folders) > held else stalled + 1
-                if stalled >= STALL_TRIES:
-                    raise freshness.NotFresh(f"{gave_up} ({exc})") from None
-                time.sleep(STALL_PAUSE * stalled)              # let the writer finish its commit
-                current = None
+        current: "list[freshness.Listing]" = [root]
+
+        def attempt() -> "dict[str, int]":
+            here = current.pop() if current else new_root()         # a new root that cannot be proved counts as a try that proved nothing, like a folder
+            return self.proved_presence(objects, here, folders, listed)
+
+        return proof.while_progressing(attempt, lambda: len(folders), lambda exc: freshness.NotFresh(f"{gave_up} ({exc})"))
 
     def proved_entries(self, root: "freshness.Listing", xx: str) -> "dict[str, dict[str, Any]]":
         """The files of ``blobs/<xx>`` as listed **through the root** (entries with their file ids), for the duplicate rule of slice 3c; a folder that is not there holds nothing.  Raises ``NotFresh``."""
@@ -969,18 +951,16 @@ class OverlayWriter:
         witness: a replica that has it is at least that new), so ``hidden_by`` cannot be empty because a lagging replica served ``deletes/`` (round 19, Opus O3).  Round 21 (D95): it
         reads nothing again: ``deletes/`` is listed only when its id differs from the one the attempt's read saw, and only the new records are read."""
         shard, name = layer.path.split("/")[1:3]
-        for i in range(ROOT_TRIES):
-            try:
-                root = self.fresh_root()
-                inner = freshness._child(self.store, freshness._child(self.store, root, "layers", "the layers folder"), shard, f"layers/{shard}")
-                if name not in inner.names() and not any(c.rpartition("/")[2] in inner.names() for c in layer.copies):
-                    raise freshness.NotFresh("the layers folder does not show the layer written a moment ago")
-                self.stale_reads(st, root, folders=("deletes",))
-                return self._with_missing(st)
-            except freshness.NotFresh:
-                if i == ROOT_TRIES - 1:
-                    raise
-        raise freshness.NotFresh("a delete record kept appearing while the put was checked against deletes")
+
+        def look() -> ov.Store:
+            root = self.fresh_root()
+            inner = freshness._child(self.store, freshness._child(self.store, root, "layers", "the layers folder"), shard, f"layers/{shard}")
+            if name not in inner.names() and not any(c.rpartition("/")[2] in inner.names() for c in layer.copies):
+                raise freshness.NotFresh("the layers folder does not show the layer written a moment ago")
+            self.stale_reads(st, root, folders=("deletes",))
+            return self._with_missing(st)
+
+        return proof.again(look)
 
     def _too_new(self, name: str, entry: "dict[str, Any] | None" = None) -> bool:
         """A record the read missed that this version cannot read (a later format) matters whatever its ``seq``: writing beside it is writing blind (round 19, D59).  A name

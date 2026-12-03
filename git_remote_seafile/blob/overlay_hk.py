@@ -22,14 +22,14 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
-from . import format_v1 as fmt
+from . import format_v1 as fmt, proof
 from . import freshness
 from . import overlay as ov
 from . import overlay_gc, overlay_ops, recover
 from . import runs as runs_mod
 from . import settings
 from .settings import DEFAULT_WAIT, GRACE, PRUNE_AFTER, RESTORE_QUIET, TRASH_FLOOR  # noqa: F401  (GRACE: the old shared name, still read by tests)
-from .overlay_put import ROOT_TRIES, OverlayWriter
+from .overlay_put import OverlayWriter
 from ..client import SeafileAPIError
 from .store import Store, StoreError
 
@@ -350,25 +350,19 @@ class Housekeeper:
 
     def _decide(self, st: ov.Store, report: Report, run_file: Any, now: int) -> None:
         """Everything decided from the server, through **one root that shows the run file** (the run file is the housekeeper's witness, as the pending file is a put's).  When another
-        actor changed a folder under that root, the root is taken again (it must again show the run file), up to ``ROOT_TRIES`` times, then the run refuses: D55 said the housekeeper
+        actor changed a folder under that root, the root is taken again (it must again show the run file), up to ``proof.ROOT_TRIES`` times, then the run refuses: D55 said the housekeeper
         does this, and it did not (round 21, DeepSeek: 3 of 7 refusals beside one writer were chain mismatches)."""
-        last: "freshness.NotFresh | None" = None
-        for _ in range(ROOT_TRIES):
-            try:
-                out = self._attempt(st, report, run_file, now)
-            except freshness.NotFresh as exc:
-                last = exc
-                continue
-            report.refused = out.get("refused", "")
-            if "due" in out:
-                report.due, report.bytes_due, report.dead_puts, report.dates = out["due"], out["bytes_due"], out["dead_puts"], out["dates"]
-                report.sizes, report.runs_entries, report.keep = out["sizes"], out["runs"], out["keep"]
-                report.disagreement = out["disagreement"]
-                report.notes.extend(out["notes"])
-            return
-        assert last is not None
-        report.moved = True
-        raise last
+        try:
+            out = proof.again(lambda: self._attempt(st, report, run_file, now))
+        except freshness.NotFresh:
+            report.moved = True
+            raise
+        report.refused = out.get("refused", "")
+        if "due" in out:
+            report.due, report.bytes_due, report.dead_puts, report.dates = out["due"], out["bytes_due"], out["dead_puts"], out["dates"]
+            report.sizes, report.runs_entries, report.keep = out["sizes"], out["runs"], out["keep"]
+            report.disagreement = out["disagreement"]
+            report.notes.extend(out["notes"])
 
     def _attempt(self, st: ov.Store, report: Report, run_file: Any, now: int) -> "dict[str, Any]":
         self.held = None

@@ -32,18 +32,16 @@ import json
 import os
 import re
 import threading
-import time
 from dataclasses import dataclass, field
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
 
 from ..client import SeafileAPIError, _server_writes
-from . import format_v1 as fmt
+from . import format_v1 as fmt, proof
 from . import freshness
 from . import overlay as ov
 from . import recover
 from . import runs as runs_mod
-from .overlay_put import ROOT_TRIES, STALL_PAUSE, STALL_TRIES
 from .settings import PENDING_MARGIN, SWEEP_EVERY
 from .store import StoreError, _CountingHash
 
@@ -269,22 +267,18 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
         out.closed = [r for r in out.closed if r not in unlanded]       # round 23, F-A (Opus): that run's files stay and a later run adopts it again
 
     # ---- (6) the re-read through the settle root, and the rescue ---------------------------------------------------------------------------------
-    st2: "ov.Store | None" = None
-    pinned: "list[str]" = []
     wanted_all = sorted(set(out.tombstoned) | set(out.adopted))
     if wanted_all:
         witness = _settle_witness(hk, run)                         # after the tombstones were SEEN: a rename can land long after it was sent (round 35, L1)
-    for i in range(ROOT_TRIES):
-        try:
-            # one root for the four record folders and the pins (never split: tools/proof_model.py), newer than every tombstone this run may delete
-            root = _root_showing(hk, witness) if witness else hk.writer.fresh_root()
-            st2 = _read_through(hk, root)
-            pinned = hk.pins_held(root)                                 # a 0.11 pin written since the decision (its put saw the object before the rename): every tombstone goes back
-            break
-        except freshness.NotFresh as exc:
-            if i == ROOT_TRIES - 1:
-                raise DeadRun(f"the re-read could not be proved after {ROOT_TRIES} roots ({exc}): this run ends here and a later run adopts its tombstones") from None
-    assert st2 is not None
+    def reread() -> "tuple[ov.Store, list[str]]":
+        # one root for the four record folders and the pins (never split: tools/proof_model.py), newer than every tombstone this run may delete
+        root = _root_showing(hk, witness) if witness else hk.writer.fresh_root()
+        return _read_through(hk, root), hk.pins_held(root)          # a 0.11 pin written since the decision (its put saw the object before the rename): every tombstone goes back
+
+    try:
+        st2, pinned = proof.again(reread)
+    except freshness.NotFresh as exc:
+        raise DeadRun(f"the re-read could not be proved after {proof.ROOT_TRIES} roots ({exc}): this run ends here and a later run adopts its tombstones") from None
     # The re-read is structural only: ``verdict(None)`` skips the clock checks (round 22, the first run on a real server: a put that wrote a file a second after the run file made
     # ``now < newest`` read as "the server's clock stepped back" and sent every tombstone back).  Those checks were made at step (3), on the read the decision came from.
     verdict, why = st2.verdict(None, layers_seen=st.layers_seen)
@@ -637,36 +631,34 @@ def _root_showing(hk: "Housekeeper", witness: str) -> freshness.Listing:
 
 def _settle(hk: "Housekeeper", hashes: "list[str]", run: str, witness: str) -> "dict[str, Seen]":
     """For each object its tombstones of this run and whether its own name is listed, **each fan-out folder through any root that shows the settle witness** (one root for all of them
-    let a writer anywhere undo the run: round 34).  Gives up after ``ROOT_TRIES`` roots in a row that proved no further folder."""
+    let a writer anywhere undo the run: round 34).  Gives up after ``proof.STALL_TRIES`` roots in a row that proved no further folder."""
     store = hk.store
     state: "dict[str, Seen]" = {}
     todo = sorted({h[:2] for h in hashes})
-    stalled = 0
-    last: "freshness.NotFresh | None" = None
-    while todo:
-        done = len(todo)
-        try:
-            root = _root_showing(hk, witness)
-            blobs = freshness._child(store, root, "blobs", "the blobs folder") if root.entry("blobs") is not None else None
-            for xx in list(todo):
-                names: "dict[str, dict[str, Any]]" = {}
-                if blobs is not None and blobs.entry(xx) is not None:
-                    try:
-                        names = {str(e.get("name")): e for e in freshness._child(store, blobs, xx, f"the fan-out folder {xx}").entries}
-                    except freshness.NotFresh as exc:       # another writer in this folder: it is asked again, the others are kept
-                        last = exc
-                        continue
-                for h in (x for x in hashes if x[:2] == xx):
-                    tombs = _tombs(names, h, run)
-                    state[h] = Seen(tombs, h in names, {t: names[t] for t in tombs}, names.get(h))
-                todo.remove(xx)
-        except freshness.NotFresh as exc:
-            last = exc
-        stalled = 0 if len(todo) < done else stalled + 1
-        if stalled >= STALL_TRIES:
-            raise DeadRun(f"the listing after the renames could not be proved after {STALL_TRIES} roots ({last}): this run ends here and a later run adopts its tombstones")
-        if stalled:
-            time.sleep(STALL_PAUSE * stalled)
+    wanted = len(todo)
+
+    def attempt() -> None:
+        root = _root_showing(hk, witness)
+        blobs = freshness._child(store, root, "blobs", "the blobs folder") if root.entry("blobs") is not None else None
+        last: "freshness.NotFresh | None" = None
+        for xx in list(todo):
+            names: "dict[str, dict[str, Any]]" = {}
+            if blobs is not None and blobs.entry(xx) is not None:
+                try:
+                    names = {str(e.get("name")): e for e in freshness._child(store, blobs, xx, f"the fan-out folder {xx}").entries}
+                except freshness.NotFresh as exc:       # another writer in this folder: it is asked again, the others are kept
+                    last = exc
+                    continue
+            for h in (x for x in hashes if x[:2] == xx):
+                tombs = _tombs(names, h, run)
+                state[h] = Seen(tombs, h in names, {t: names[t] for t in tombs}, names.get(h))
+            todo.remove(xx)
+        if last is not None:
+            raise last
+
+    if todo:
+        proof.while_progressing(attempt, lambda: wanted - len(todo),
+                                lambda exc: DeadRun(f"the listing after the renames could not be proved after {proof.STALL_TRIES} roots ({exc}): this run ends here and a later run adopts its tombstones"))
     return state
 
 

@@ -40,7 +40,7 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("a run that began after the decision is no orphan", B + "overlay_gc.py", "                known = known | alive", "                pass"),
     ("a cut download is a failed read", B + "overlay_put.py", "if isinstance(size, int) and len(data) != size:", "if False:"),
     ("repair reads again before it deletes", B + "cli_status.py", "        why = _still_unreadable(writer, x)", '        why = ""'),
-    ("a busy folder is asked again, not guessed", B + "overlay_gc.py", "                        last = exc\n                        continue\n", "                        last = exc\n"),
+    ("a busy folder is asked again, not guessed", B + "overlay_gc.py", "                    last = exc\n                    continue\n", "                    last = exc\n"),
     ("batch confirm is witnessed", B + "overlay_put.py", "after = self.witness(pending)", "after = self.fresh_root()"),
     ("a 0.11 pin blocks freeing", B + "overlay_hk.py", "        if pinned:\n", "        if False:\n"),
     ("a pin seen at the re-read gives back", B + "overlay_gc.py", 'everything = verdict == "refuse" or bool(pinned)', 'everything = verdict == "refuse"'),
