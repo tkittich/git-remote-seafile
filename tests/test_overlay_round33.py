@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 from test_overlay_migrate import _Old  # noqa: E402
 from git_remote_seafile import client as client_mod  # noqa: E402
-from git_remote_seafile.blob import batch_put, overlay_hk, pins, refs  # noqa: E402
+from git_remote_seafile.blob import batch_put, overlay_gc, overlay_hk, pins, refs  # noqa: E402
 from git_remote_seafile.blob import format_v1 as fmt  # noqa: E402
 
 
@@ -44,6 +44,27 @@ class PinsStopFreeing(_Old):
         self.stub.clock += 2 * 86400
         self.ok("status")
         self.assertNotIn(a, self.objects(), "with no pin left the deleted object is freed")
+
+    def test_the_pins_come_from_the_re_read_root_and_not_from_the_decision_root(self):
+        self.store.lock()
+        self.write("x.txt", b"same bytes")
+        self.ok("put", "x.txt")
+        h = self.objects()[0]
+        self.auto()
+        self.ok("delete", "x.txt", "--yes")
+        self.stub.clock += 2 * 86400
+        real, calls = overlay_gc._settle_witness, []
+
+        def pin_then_witness(hk, run):
+            calls.append(1)
+            if len(calls) == 2:                            # after the settle saw the tombstones: only a root newer than this witness is sure to show the pin
+                pins.write(self.store, "late", [refs.parse("sha256:" + h)])
+            return real(hk, run)
+
+        with unittest.mock.patch.object(overlay_gc, "_settle_witness", pin_then_witness):
+            self.ok("status")
+        self.assertGreaterEqual(len(calls), 2, "the run must have reached its second witness")
+        self.assertIn(h, self.objects())
 
     def test_a_pin_written_after_the_decision_sends_the_tombstones_back(self):
         self.store.lock()                                   # a store the overlay frees from

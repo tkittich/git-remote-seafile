@@ -201,7 +201,7 @@ class TheProvedPresence(_WithAWriter):
         digest = first.objects[0]
         self.stub.faults["listing_cache"] = 2                              # a proxy that ignores the nonce: every folder is the first listing it saw
         freshness._root(self.store)                                        # the root is listed once and cached
-        self.writer.proved_presence([digest])                              # and so is the object's folder
+        self.writer.proved_presence([digest], self.writer.fresh_root())    # and so is the object's folder
         for key in [k for k in self.files() if k.endswith(digest)]:
             self.stub.files[self.rid].pop(key)                             # the object was freed; the cached listing of its folder still shows it
         with self.assertRaises(StoreError):

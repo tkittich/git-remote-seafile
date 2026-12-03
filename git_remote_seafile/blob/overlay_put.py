@@ -583,13 +583,12 @@ class OverlayWriter:
                     note(top, e)
         return missing
 
-    def proved_presence(self, objects: "list[str]", root: "freshness.Listing | None" = None, folders: "dict[str, dict[str, int]] | None" = None,
+    def proved_presence(self, objects: "list[str]", root: "freshness.Listing", folders: "dict[str, dict[str, int]] | None" = None,
                         listed: "dict[str, dict[str, dict[str, Any]]] | None" = None) -> "dict[str, int]":
         """The listed size of every object of these hashes that is in the store, from ``blobs/`` and each fan-out folder **proved fresh through the root that showed the
         pending file** (never the 30-second cache of ``Store.put``).  A folder that is not there holds nothing."""
         if not objects:
             return {}                                                       # nothing to ask: no listing of ``blobs/``
-        root = root if root is not None else self.fresh_root()
         if root.entry("blobs") is None:
             return {}
         blobs = freshness._child(self.store, root, "blobs", "the blobs folder")

@@ -68,7 +68,8 @@ STEPS: list[tuple[str, list[str]]] = [
 #: ``--quick``: what a commit of overlay work needs between full runs (the names are substrings of a test target).  Left out on purpose: the soak (about two minutes), the snapshot and
 #: git-remote tests, the real-server tests.
 QUICK_SUITE = ["test_overlay", "test_soak_quick", "test_sfblob_guide", "test_overlay_message_guards", "test_overlay_nfd", "test_overlay_payload", "test_appdirs", "test_blob_overlay", "test_blob_runs", "test_blob_sfblob", "test_dates_property", "test_batch_model", "test_hk_model", "test_pending_model", "test_stale_model", "test_view_model",
-               "test_blob_names", "test_blob_recover", "test_entry_points", "test_gates", "test_suite_shape", "test_message_style", "test_message_coverage"]
+               "test_blob_names", "test_blob_recover", "test_entry_points", "test_gates", "test_suite_shape", "test_message_style", "test_message_coverage",
+               "test_proof_boundary", "test_proof_model", "test_ratchets", "test_request_budget", "test_threat_model", "test_format_fuzz"]
 
 
 def _pretty(command: list[str]) -> str:

@@ -40,7 +40,9 @@ def run_of(suffix: str) -> str:
 
 def tombstone_name(sha: str, run: str, send: int) -> str:
     """A name used by one rename request and no other: a request that lands late cannot recreate a name its run, having seen another one, is about to delete."""
-    return f"{sha}.gc-{run}{send % 256:02x}"
+    if not 0 <= send <= 255:
+        raise ValueError(f"send {send}: a name is never used twice, so there is none left")
+    return f"{sha}.gc-{run}{send:02x}"
 
 
 @dataclass

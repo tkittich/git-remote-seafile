@@ -35,8 +35,9 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("the re-read's root is newer than every rename", B + "overlay_gc.py", '    if witness not in freshness._child(hk.store, gc, "runs", "gc/runs").names():', "    if False:"),
     ("the re-read is witnessed after the tombstones were seen", B + "overlay_gc.py", "    if wanted_all:\n        witness = _settle_witness(hk, run)", "    if False:\n        witness = _settle_witness(hk, run)"),
     ("a vanished pending file stops the re-read", B + "overlay_gc.py", '                elif top == "pending":                            #', '                elif False:                            #'),
+    ("the pins come from the re-read root", B + "overlay_gc.py", "hk.pins_held(root) ", "hk.pins_held(report.root) "),
     ("the record folders come from one root", B + "overlay_gc.py", '        listing = freshness._child(store, root, top, f"the {top} folder")', '        listing = freshness._child(store, writer.fresh_root(), top, f"the {top} folder")'),
-    ("every rename has a name of its own", B + "recover.py", 'return f"{sha}.gc-{run}{send % 256:02x}"', 'return f"{sha}.gc-{run}00"'),
+    ("every rename has a name of its own", B + "recover.py", 'return f"{sha}.gc-{run}{send:02x}"', 'return f"{sha}.gc-{run}00"'),
     ("a run that began after the decision is no orphan", B + "overlay_gc.py", "                known = known | alive", "                pass"),
     ("a cut download is a failed read", B + "overlay_put.py", "if isinstance(size, int) and len(data) != size:", "if False:"),
     ("repair reads again before it deletes", B + "cli_status.py", "        why = _still_unreadable(writer, x)", '        why = ""'),
@@ -59,7 +60,7 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
 
 
 #: the test files a row is judged by, and the local note of which one caught it
-SUITES = ("test_overlay", "test_batch", "test_client_boundary")
+SUITES = ("test_overlay", "test_batch", "test_client_boundary", "test_proof")
 HINTS = ROOT / ".mutation-hints.json"
 
 

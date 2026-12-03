@@ -47,6 +47,39 @@ class Boundary(unittest.TestCase):
         self.assertEqual(retry_handlers("def f():\n    for i in r:\n        try:\n            g()\n        except freshness.NotFresh:\n            pass\n"), ["f"])
 
 
+def calls_of(source: str, names: "set[str]") -> "list[tuple[str, str]]":
+    """(function, name) of every call of one of *names*."""
+    found: "list[tuple[str, str]]" = []
+
+    def walk(node: ast.AST, function: str) -> None:
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            function = node.name
+        elif isinstance(node, ast.Call):
+            name = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+            if name in names:
+                found.append((function, name))
+        for child in ast.iter_child_nodes(node):
+            walk(child, function)
+
+    walk(ast.parse(source), "")
+    return found
+
+
+class Makers(unittest.TestCase):
+    """``NewType`` is a label anyone can apply (round 37, F2): so who applies it is listed."""
+
+    def test_only_the_proofs_make_what_a_delete_is_decided_from(self):
+        got = sorted((path.name, *call) for path in (ROOT / "git_remote_seafile" / "blob").glob("*.py")
+                     for call in calls_of(path.read_text(encoding="utf-8"), {"Settled", "Reread", "_reread_keep"}))
+        self.assertEqual(got, [("overlay_gc.py", "_reread_keep", "Reread"), ("overlay_gc.py", "_run", "Settled"), ("overlay_gc.py", "_run", "_reread_keep"), ("overlay_gc.py", "_settle", "Settled")])
+
+    def test_not_fresh_has_no_other_name(self):
+        for path in (ROOT / "git_remote_seafile").rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.ImportFrom):
+                    self.assertEqual([a.asname for a in node.names if a.name == "NotFresh" and a.asname], [], path)
+
+
 def _fails(times: int) -> "tuple[list[int], object]":
     calls: "list[int]" = []
 
