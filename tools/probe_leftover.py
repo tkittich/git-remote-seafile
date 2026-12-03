@@ -45,6 +45,7 @@ work = pathlib.Path(tempfile.mkdtemp(prefix="grs-leftover-"))
 ROOT = f"/grs-leftover-{int(time.time())}" if REAL else "/grs-leftover"
 st = store.Store(client, rid, ROOT, cache_mod.Cache(work / "cache"))
 st.check_root(create=True)
+st.lock()                                   # as ``init`` leaves a store it makes: without it nothing is freed (round 34)
 _fates = ov.Store.fates
 ov.Store.fates = lambda self, drift=0: _fates(self, drift=0)                   # type: ignore[method-assign,assignment]
 ov.DRIFT = 1

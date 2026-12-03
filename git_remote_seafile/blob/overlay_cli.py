@@ -200,6 +200,7 @@ class Machine:
     open_vault: "Callable[[str], Store] | None" = None            # address -> a vault's payload, read-only (``migrate --from-payload-vault``); ``None``: the 0.11 opener
     now: "Callable[[], float] | None" = None
     wsl_mounts: "dict[str, str] | None" = None
+    dry_run: bool = False                    # set by ``run`` from the command line; every store opened gets it
     open_caches: "list[MetaCache]" = field(default_factory=list)  # the record caches a command opened: closed when it ends (a locked file on Windows otherwise)
     confirm: "Callable[[str], bool] | None" = None                # asks one yes/no question; ``None``: no terminal, so ``--yes`` is required
     libraries: "Callable[[], list[str]] | None" = None            # the names of the libraries the login can see (``init`` with no address)
@@ -426,8 +427,6 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     """``sfblob free``: housekeeping run after run until nothing is due (round 28).  Each run is the ordinary one (bounded by its time budget, every guard kept, a run that dies is adopted by
     the next); this only asks for the next without waiting for the next command or the next day.  It stops when nothing is due, when a run makes no progress (and says why), at ``--max-time``,
     or at Ctrl-C."""
-    if getattr(args, "dry_run", False):
-        raise Refusal("no-dry-run", "`free` has no --dry-run: nothing was done", "`sfblob status` shows what is due to be freed", EXIT_USAGE)
     sess = open_session(m, args.store)
     sess.require_write()
     store, writer = sess.store, sess.writer
@@ -1454,7 +1453,7 @@ def _subset_of(text: "str | None") -> "tuple[int, int] | None":
     return int(m.group(1)), int(m.group(2))
 
 
-def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "tuple[int, int] | None" = None) -> "list[str]":
+def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "tuple[int, int] | None" = None, dry_run: bool = False) -> "list[str]":
     """Every object a valid layer names **and the keep set still protects** is stored (history and live deletes included, not only the current view), and with ``deep`` hashes right.  An object
     only housekeeping's tombstone holds is renamed back first (section 4 (6))."""
     store: Store = doc["_store"]
@@ -1478,6 +1477,9 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
     rescued = 0
     for h, size in sorted(objs.items()):
         if h not in present:
+            if dry_run:                                       # a rescue renames or restores on the server
+                problems.append(f"not under its name: {where[h]} ({h[:12]}); a run without --dry-run brings back what the quarantine or the trash holds")
+                continue
             if _rescue_any(store, h):
                 rescued += 1
                 continue
@@ -1622,7 +1624,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if args.subset and not (args.verify or args.deep):
             raise Refusal("usage", "--subset goes with --verify or --deep", "sfblob status --verify --subset 3/30")
         if args.verify or args.deep:
-            problems = _verify(m, p, doc, bool(args.deep), _subset_of(args.subset))
+            problems = _verify(m, p, doc, bool(args.deep), _subset_of(args.subset), bool(args.dry_run))
             for pr in problems:
                 p.line(f"  PROBLEM: {pr}")
             problem = problem or bool(problems)
@@ -1800,7 +1802,16 @@ def _parser() -> argparse.ArgumentParser:
     return ap
 
 
-VERBS = {"init": cmd_init, "migrate": cmd_migrate, "free": cmd_free, "root": cmd_root, "put": cmd_put, "get": cmd_get, "delete": cmd_delete, "undo": cmd_undo, "config": cmd_config, "status": cmd_status, "ls": cmd_ls}
+@dataclass(frozen=True)
+class Command:
+    """What a command promises; ``run`` enforces it for every one, so no command tests these flags for safety itself."""
+    run: "Callable[[Machine, Printer, argparse.Namespace], int]"
+    dry_run: bool = True            # it has a dry run, which writes nothing (``client.WriteRefused`` stops a write it forgot); otherwise ``--dry-run`` is refused
+
+
+COMMANDS = {"init": Command(cmd_init), "migrate": Command(cmd_migrate), "free": Command(cmd_free, dry_run=False), "root": Command(cmd_root), "put": Command(cmd_put), "get": Command(cmd_get),
+            "delete": Command(cmd_delete), "undo": Command(cmd_undo), "config": Command(cmd_config), "status": Command(cmd_status), "ls": Command(cmd_ls)}
+VERBS = tuple(COMMANDS)
 
 
 def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO | None" = None) -> int:
@@ -1811,7 +1822,11 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
         return EXIT_USAGE if exc.code else 0
     p = Printer(bool(args.json), out, err)
     try:
-        code = VERBS[args.verb](m, p, args)
+        command = COMMANDS[args.verb]
+        if args.dry_run and not command.dry_run:
+            raise Refusal("no-dry-run", f"`{args.verb}` has no --dry-run: nothing was done", "`sfblob status` shows what is due to be freed", EXIT_USAGE)
+        m.dry_run = bool(args.dry_run)
+        code = command.run(m, p, args)
         p.finish(code)
         return code
     except Refusal as r:

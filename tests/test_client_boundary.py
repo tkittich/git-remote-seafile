@@ -99,7 +99,7 @@ REPO = "11111111-1111-1111-1111-111111111111"
 
 #: method -> the arguments to call it with.  ``None``: it makes no request.
 CALLS = {
-    "close": None, "force_file_host": None, "wait_out_throttles": None, "server_time_measured": None, "evict_known_dir": None,
+    "close": None, "refuse_writes": None, "force_file_host": None, "wait_out_throttles": None, "server_time_measured": None, "evict_known_dir": None,
     "get_server_time": lambda c: c.get_server_time(),
     "hidden_history_risk": lambda c: c.hidden_history_risk(REPO, "history"),
     "get_repo_id": lambda c: c.get_repo_id("lib"),
@@ -190,6 +190,26 @@ class TheBoundary(unittest.TestCase):
                             continue                            # one request only: the "link" was its answer, the fault never came
                         wrong.append(f"{method} / {fault}: {type(exc).__name__}: {str(exc)[:90]}")
         self.assertEqual(wrong, [], "; ".join(wrong))
+
+    def test_a_client_told_to_send_nothing_that_writes_sends_nothing(self):
+        for method, call in CALLS.items():
+            if call is None:
+                continue
+            sent: "list[str]" = []
+
+            def send(request, sent=sent, **kwargs):
+                sent.append(f"{request.method} {request.url}")
+                return _answer(200, b'"http://seafile.invalid/seafhttp/x/abc"')(request, **kwargs)
+
+            client = client_that(send)
+            client.refuse_writes(True)
+            with mock.patch("time.sleep"):
+                try:
+                    call(client)
+                except OURS:
+                    pass
+            wrote = [x for x in sent if x.split()[0] not in ("GET", "HEAD", "OPTIONS") and "/zip-task/" not in x]
+            self.assertEqual(wrote, [], method)
 
 
 if __name__ == "__main__":

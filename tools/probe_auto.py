@@ -102,6 +102,7 @@ A, B = machine("A"), machine("B")
 address = f"seafile://{rid}{ROOT}"
 st = open_store(address)
 st.check_root(create=True)
+st.lock()                                   # as ``init`` leaves a store it makes: without it nothing is freed (round 34)
 for m in (A, B):
     code, out, err = sf(m, "init", address)
     check(f"init on {m.label}", code == 0, (out + err).strip()[:80])

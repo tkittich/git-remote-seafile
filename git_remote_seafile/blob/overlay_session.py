@@ -116,15 +116,24 @@ def load_config(m: Machine) -> "dict[str, Any]":
     return data if isinstance(data, dict) and isinstance(data.get("stores"), dict) else {"v": 1, "stores": {}}
 
 
+def _dry(store: Store, m: Machine) -> None:
+    """Every store a command opens is told whether this is a dry run: the client then refuses to write (``client.WriteRefused``), whatever the command forgets."""
+    refuse = getattr(store.client, "refuse_writes", None)
+    if refuse is not None:
+        refuse(bool(getattr(m, "dry_run", False)))
+
+
 def open_address(m: Machine, address: str) -> Store:
     if m.open_store is not None:
         store = m.open_store(address)
         store.overlay_writer = True
+        _dry(store, m)
         return store
     from . import cli
     try:
         store = cli.open_store(address, str(m.objects_dir) if m.objects_dir else None)
         store.overlay_writer = True
+        _dry(store, m)
         return store
     except cli.UsageError as exc:
         raise Refusal("bad-address", str(exc), "sfblob init seafile://LIBRARY/FOLDER") from None

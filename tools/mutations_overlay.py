@@ -27,6 +27,8 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("the newest setting is by sequence", B + "overlay.py", 'key=lambda x: (x.obj["seq"], x.mtime, x.id)', "key=lambda x: (x.mtime, x.id)"),
     ("a lost connection a handler reworded is still exit 3", B + "overlay_cli.py", "        if not r.diagnosed and lost_connection(r):", "        if False:"),
     ("a lost connection is not an answer about the library", "git_remote_seafile/client.py", "        except SeafileConnectionError:\n            if lost_raises:\n                raise\n", "        except SeafileConnectionError:\n"),
+    ("a dry run's client sends nothing that writes", "git_remote_seafile/client.py", '        raise WriteRefused(', '        return\n        raise WriteRefused('),
+    ("a dry run's verify rescues nothing", B + "overlay_cli.py", "            if dry_run:                                       # a rescue", "            if False:                                         # a rescue"),
     ("batch confirm is witnessed", B + "overlay_put.py", "after = self.witness(pending)", "after = self.fresh_root()"),
     ("a 0.11 pin blocks freeing", B + "overlay_hk.py", "        if pinned:\n", "        if False:\n"),
     ("a pin seen at the re-read gives back", B + "overlay_gc.py", 'everything = verdict == "refuse" or bool(pinned)', 'everything = verdict == "refuse"'),

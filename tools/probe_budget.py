@@ -80,6 +80,7 @@ def blobs() -> "list[str]":
 address = f"seafile://{rid}{ROOT}"
 st = open_store(address)
 st.check_root(create=True)
+st.lock()                                   # as ``init`` leaves a store it makes: without it nothing is freed (round 34)
 check("init", sf("init", address)[0] == 0)
 w = overlay_cli.OverlayWriter(st, "drill", now=time.time)
 w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})

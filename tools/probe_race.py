@@ -87,6 +87,7 @@ hk_cache = MetaCache(str(work / "meta-hk.sqlite"), "race-hk")                   
 address = f"seafile://{rid}{ROOT}"
 st = open_store(address)
 st.check_root(create=True)
+st.lock()                                   # as ``init`` leaves a store it makes: without it nothing is freed (round 34)
 for m in (A, B):
     code, out, err = sf(m, "init", address)
     check(f"init on {m.label}", code == 0, (out + err).strip()[:80])
@@ -149,6 +150,8 @@ for rnd in range(ROUNDS):
     print("  first runs:", [(r[5], r[0], r[3] or r[4]) for r in runs[:3]], flush=True)
     print(f"  round {rnd}: {len(runs)} housekeeper runs: tombstoned {tomb}, deleted {deleted}, rescued {rescued}, refused {refused}; puts exit codes {sorted(set(puts))}", flush=True)
     failed_puts = outcome["failed"]
+    if rnd == 0:
+        check("round 0: the race happened (the housekeeper tombstoned something)", tomb > 0, tomb)
     check(f"round {rnd}: every put exited 0", set(puts) == {0}, sorted(set(puts)))
     for rel, said in failed_puts.items():
         print(f"    failed put {rel}: {said}", flush=True)

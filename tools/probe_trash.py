@@ -41,6 +41,7 @@ work = pathlib.Path(tempfile.mkdtemp(prefix="grs-trash-"))
 ROOT = "/grs-trash"
 st = store.Store(client, rid, ROOT, cache_mod.Cache(work / "cache"))
 st.check_root(create=True)
+st.lock()                                   # as ``init`` leaves a store it makes: without it nothing is freed (round 34)
 
 
 def put_object(data: bytes) -> str:

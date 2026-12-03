@@ -246,6 +246,17 @@ class ListedButUnreadableError(SeafileAPIError):
     """A file its folder lists could not be read (a 404 or an empty body from the file host)."""
 
 
+class WriteRefused(SeafileAPIError):
+    """A request that writes was about to be sent by a client told to send none (``--dry-run``): a defect in the command, stopped before it reached the server."""
+
+
+def _refuse_write(client_session: Any, method: str, url: str) -> None:
+    """Every request that could change something on the server passes here.  ``zip-task`` is a POST that only reads (it packs files for a download)."""
+    if getattr(client_session, "writes_refused", False) and method.upper() not in ("GET", "HEAD", "OPTIONS") and "/zip-task/" not in url:
+        from urllib.parse import urlsplit
+        raise WriteRefused(f"a dry run tried to {method.upper()} {urlsplit(url).path}: nothing was sent; please report this")
+
+
 class SeafilePermanentError(SeafileAPIError):
     """An API failure that asking again cannot change.
 
@@ -657,6 +668,7 @@ class _ScopedSession(requests.Session):
         written for either keeps working; its text names the method and path, never the
         query (a link's token) or the headers.
         """
+        _refuse_write(self, method, str(url))
         try:
             return super().request(method, url, *args, **kwargs)
         except SeafileConnectionError:
@@ -2069,6 +2081,7 @@ class SeafileClient:
         if method != "get":
             kwargs.setdefault("allow_redirects", False)
         try:
+            _refuse_write(self.session, method, url)          # a transfer link's session may not be ``self.session``: the same rule
             resp = getattr(self._transfer_session(url), method)(url, **kwargs)
         except requests.RequestException as ex:
             # A dropped connection is a SeafileConnectionError here as everywhere (AA27); the
@@ -3035,6 +3048,10 @@ class SeafileClient:
             return "ok"
         finally:
             resp.close()
+
+    def refuse_writes(self, refuse: bool) -> None:
+        """Send nothing that writes (``--dry-run``), or send as usual again."""
+        self.session.writes_refused = refuse                     # type: ignore[attr-defined]
 
     def create_library(self, name: str) -> str:
         """Create an unencrypted library called *name* and return its id."""

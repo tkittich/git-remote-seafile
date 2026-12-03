@@ -86,6 +86,7 @@ try:
         client.set_history_limit(rid, -1)                                        # a container's library: full history too (the guard needs it)
     st0 = open_store("")
     st0.check_root(create=True)
+    st0.lock()                                   # as ``init`` leaves a store it makes (round 34)
     check("init", sf("init", f"seafile://{rid}{ROOT}")[0] == 0)
     check("housekeeping auto", sf("config", "housekeeping", "auto")[0] == 0)
     check("wait 2h", sf("config", "wait", "2h")[0] == 0)
