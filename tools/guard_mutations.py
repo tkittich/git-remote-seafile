@@ -110,6 +110,7 @@ M = [
     # structured --json failures
     (B + "cli.py", "        if getattr(args, \"json\", False):\n            sys.stdout.write(json.dumps({\"ok\": False,", "        if False:\n            sys.stdout.write(json.dumps({\"ok\": False,", "tests.test_blob_round6b.CommandGuardTests.test_json_failures_are_one_document_with_a_code_and_whether_to_retry", "error_ok"),
     (B + "cli.py", 'failed: run it again)", retryable=True)', 'failed: run it again)", retryable=False)', "tests.test_blob_round6b.CommandGuardTests.test_json_failures_are_one_document_with_a_code_and_whether_to_retry"),
+    # the 0.12 overlay has its own table, run the same way: tools/mutations_overlay.py
     # D1a and D1b: a vault's payload, read-only
     (B + "payload_view.py", '        raise StoreError(READ_ONLY.format(what="put"))\n\n    def would_put', '        return None\n\n    def would_put', "tests.test_blob_payload_view.PayloadViewTests.test_nothing_can_be_written_and_nothing_was"),
     (B + "payload_view.py", "        pass          # never the store's layout rules", "        client.store_layout = True", "tests.test_blob_payload_view.PayloadViewTests.test_the_client_is_never_told_it_is_a_stores_layout"),

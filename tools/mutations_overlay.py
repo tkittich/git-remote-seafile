@@ -1,0 +1,68 @@
+"""The safety rules of the 0.12 overlay, each removed in turn: some quick overlay test must go RED.
+
+    python tools/mutations_overlay.py            # every row (about 45 seconds a row)
+    python tools/mutations_overlay.py 2 7        # only those numbered
+
+Round 33 found a rule (the witness of the batch confirm) that could be removed with every test green.  Add a row for every rule a data-safety argument rests on.  Each row runs in a copy of the tree
+(``git_remote_seafile``, ``tests``, ``tools`` and the documents), so the working tree is never touched.  Exit status 1 for a survivor or a stale row.  Run before every release candidate.
+"""
+from __future__ import annotations
+
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+B = "git_remote_seafile/blob/"
+M = [   # (what the rule is, file, text that occurs once, its removal)
+    ("batch confirm is witnessed", B + "overlay_put.py", "after = self.witness(pending)", "after = self.fresh_root()"),
+    ("a 0.11 pin blocks freeing", B + "overlay_hk.py", "        if pinned:\n", "        if False:\n"),
+    ("a pin seen at the re-read gives back", B + "overlay_gc.py", 'everything = verdict == "refuse" or bool(pinned)', 'everything = verdict == "refuse"'),
+    ("a refused re-read gives back", B + "overlay_gc.py", 'everything = verdict == "refuse" or bool(pinned)', "everything = bool(pinned)"),
+    ("already-there waits for puts in flight", B + "overlay_cli.py", "_already_there(view0, plan, known) and not _put_in_flight(store, st0)", "_already_there(view0, plan, known)"),
+    ("the collector needs its run's witness", B + "overlay_gc.py", '        raise freshness.NotFresh("the run file written by this run', '        return root\n        raise freshness.NotFresh("the run file written by this run'),
+    ("only the right bytes are renamed back", B + "overlay_gc.py", "or sha not in report.keep or not _is_the_object(hk, path, sha)", "or sha not in report.keep"),
+    ("a recent restore blocks freeing", B + "overlay_hk.py", "report.blocked = True                                   # a library restore", "report.blocked = False                                  # a library restore"),
+    ("a duplicate tombstone needs the same file id", B + "overlay_gc.py", 'and entry.get("id") and twin.get("id") == entry.get("id"))', ")"),
+    ("delete looks at every layer", B + "overlay_ops.py", "if before - later:", "if before and not later:"),
+    ("a late layer starts again", B + "overlay_put.py", "if layer.listed > expires:                       # listed late", "if False:                       # listed late"),
+    ("a listing must be the folder its parent named", B + "freshness.py", "    if listing.oid != wanted:\n", "    if False:\n"),
+    ("the run file is proved before deciding", B + "overlay_hk.py", 'if not any(c.rpartition("/")[2] in runs.names() for c in run_file.copies):', "if False:"),
+    ("the pending file is proved before use", B + "overlay_put.py", 'if not any(c.rpartition("/")[2] in names for c in w.copies):', "if False:"),
+]
+
+
+def main(argv: "list[str]") -> int:
+    only = {int(a) for a in argv}
+    problems: "list[str]" = []
+    with tempfile.TemporaryDirectory() as tmp:
+        copy = Path(tmp) / "tree"
+        shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.egg-info", ".*_cache"))
+        for n, (what, rel, old, new) in enumerate(M):
+            if only and n not in only:
+                continue
+            path = copy / rel
+            source = path.read_bytes().decode("utf-8")
+            flat = source.replace("\r\n", "\n")
+            if flat.count(old) != 1:
+                print(f"{n:2d} STALE ({flat.count(old)} matches): {what}", flush=True)
+                problems.append(f"{n} stale")
+                continue
+            path.write_bytes(flat.replace(old, new).encode("utf-8"))
+            try:
+                r = subprocess.run([sys.executable, str(copy / "tools" / "run_tests_parallel.py"), "-j", "12", "-k", "test_overlay", "-k", "test_batch"], cwd=copy,
+                                   capture_output=True, text=True, timeout=900)
+                red = r.returncode != 0
+                print(f"{n:2d} {'RED' if red else 'GREEN <-- survived'}: {what}", flush=True)
+                if not red:
+                    problems.append(f"{n} survived")
+            finally:
+                path.write_bytes(source.encode("utf-8"))
+    print("problems:", problems or "none")
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
