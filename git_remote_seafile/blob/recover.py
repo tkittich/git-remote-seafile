@@ -121,7 +121,7 @@ def trash_answers(store: "Store") -> bool:
 
 
 #: How many chunks of the library's trash a restore reads (the server's ``scan_stat`` cursor; 50 items a chunk or one whole commit: 10,000 or more of the newest deleted items).  An object older than that is still in the server's trash for its owner to restore on the web.
-#: Entries of one object in the trash that are reverted and hashed before giving up (each revert is a commit).
+#: The newest entries of one object in the trash that are reverted and hashed before giving up (each revert is a commit).
 TRASH_TRIES = 3
 TRASH_MAX_PAGES = 200
 
@@ -181,7 +181,14 @@ def _revert_one(store: "Store", folder: str, sha: str, hit: dict) -> bool:
         ok = client.download_file_to(store.repo_id, f"{folder}/{name}", os.devnull, hasher=h)         # hashed as it arrives, written nowhere
     except Exception:  # noqa: BLE001 - not proved: the tombstone stays where it is
         return False
-    if not ok or h.hexdigest() != sha:
+    if not ok:
+        return False
+    if h.hexdigest() != sha:
+        # Read whole (a short body raises) and wrong: left here, the next rescue would give it the object's name unread.  It goes back to the trash it came from.
+        try:
+            client.delete_file_checked(store.repo_id, f"{folder}/{name}")
+        except SeafileAPIError:          # best effort: ``status --verify --deep`` finds wrong bytes under a name
+            pass
         return False
     report = Recovery()
     _rename_back(store, folder, name, sha, entry, report)

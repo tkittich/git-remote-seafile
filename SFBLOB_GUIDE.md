@@ -110,8 +110,6 @@ sfblob status --repair        # removes records that cannot be read (--yes to sk
 
 `status` never stops on several stores. It prints the next command to type when something needs doing. After the library was restored to an older state on purpose (a Seafile "restore"), `status --accept-revert` tells this machine to forget the layers it had seen.
 
-`status --repair` also offers to remove **late layers** (a `put` that finished after its 24 hours: no reader counts it) once they are a week old.
-
 ## 6. A library you share
 
 **Only the library's owner frees bytes.** On Seafile CE an account with a read-write share can `put`, `delete` and `get`, but the library's history length and trash listing answer only the owner, so housekeeping from that account says the history length is unknown and frees nothing (that is the safe answer); run it from the owner's account. On Seafile Professional a non-owner is refused writes, and a department (group-owned) library is refused with its reason.

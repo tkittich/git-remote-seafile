@@ -520,6 +520,7 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
                     continue
                 if int(entries[name].get("size") or 0) > COPY_READ_LIMIT:          # it would outlast the run: said, with what to do
                     out.notes.append(f"{path} may be the only copy of an object in use and is too large to check here: if `status --verify` says it is gone, rename it to {sha} in the web interface")
+                    complete = False                                    # not looked at: the note comes again, not a week of silence
                     continue
                 if not _is_the_object(hk, path, sha):
                     spare.append(path)

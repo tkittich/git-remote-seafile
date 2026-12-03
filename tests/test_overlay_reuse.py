@@ -130,6 +130,12 @@ class TheTrash(_Cli):
         self.assertEqual(code, 4)
         self.assertIn("not in the store", err)
 
+    def test_a_deep_verify_after_a_rescue_reads_the_object_it_brought_back(self):
+        self.serve_trash()
+        code, out, err = self.sf("status", "--verify", "--deep")
+        self.assertIn("1 brought back", out, err)
+        self.assertNotIn("does not read back", out + err)
+
     def test_verify_restores_it_too(self):
         self.serve_trash()
         code, out, _e = self.sf("status", "--verify")
@@ -140,12 +146,12 @@ class TheTrash(_Cli):
         self.assertFalse(recover.restore_from_trash(self.store, self.sha))
         self.assertEqual(calls, [])
 
-    def test_a_tombstone_whose_bytes_do_not_hash_to_the_name_stays_a_tombstone(self):
+    def test_a_reverted_file_that_does_not_hash_to_the_name_is_removed_again(self):
         self.serve_trash(payload=b"wrong!!!")
         self.assertFalse(recover.restore_from_trash(self.store, self.sha))
         names = {k.rsplit("/", 1)[1] for k in self.stub.files[self.rid] if k.startswith(self.folder)}
         self.assertNotIn(self.sha, names)
-        self.assertIn(f"{self.sha}.{self.TOMB}", names)
+        self.assertNotIn(f"{self.sha}.{self.TOMB}", names)
 
     def test_a_trash_that_does_not_answer_is_false(self):
         self.store.client._json_or_none = lambda path, **_kw: None                          # type: ignore[method-assign]

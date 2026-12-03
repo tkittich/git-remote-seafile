@@ -97,7 +97,9 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
         try:
             store.get_to(ref, dest, size=size)
         except StoreError as exc:
-            if "not in the store" in str(exc) and _rescue_any(store, h):
+            if size is not None and not isinstance(exc, StoreTransportError) and "not in the store" not in str(exc):
+                store.get_to(ref, dest)                     # the layer's size may be wrong: ask the server's, the bytes are hashed either way
+            elif "not in the store" in str(exc) and _rescue_any(store, h):
                 p.note(f"Note: {stored}: housekeeping had quarantined the object; it was brought back")
                 store.get_to(ref, dest)
             else:

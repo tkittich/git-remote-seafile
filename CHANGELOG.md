@@ -10,13 +10,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 - **LFS:** two machines repairing one damaged object at the same moment could leave nothing under its name, while one of them told git-lfs the object was pushed (also in released versions).
 - A push whose upload check failed no longer deletes a pack the check merely did not list.
-- Bringing an object back from the library's trash tries every trash entry of it, not only the newest; neither that nor `status --verify --deep` writes the object to a temporary file.
+- Bringing an object back from the library's trash tries its three newest trash entries, not only one, and puts back one that does not hash right; neither that nor `status --verify --deep` writes the object to a temporary file.
 - The weekly sweep no longer downloads a numbered copy too large to check within a run; it names it.
 - A `git push` waits at most 15 minutes for a server whose last reply was lost (it could wait hours).
 - Control characters in stored names and server messages are shown escaped.
 
 ### Added
-- `status --repair` offers to remove late layers older than a week that nothing builds on (never when they outnumber the valid ones).
 - A threat model of the store (`THREAT_MODEL.md`).
 
 ### Changed

@@ -80,7 +80,7 @@ class Printer:
         if self.json:
             self.out.write(json.dumps({"schema": 1, "ok": False, "code": r.code, "reason": r.reason, "hint": r.hint}, sort_keys=True) + "\n")
         else:
-            self.err.write(f"Error: {r.reason}\n" + (f"Hint: {r.hint}\n" if r.hint else ""))
+            self.err.write(f"Error: {_shown(r.reason)}\n" + (f"Hint: {_shown(r.hint)}\n" if r.hint else ""))
 
 
 def default_label() -> str:
