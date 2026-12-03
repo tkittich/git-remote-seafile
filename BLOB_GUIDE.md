@@ -1,6 +1,6 @@
 # seafile-blob: User's Guide
 
-> **This guide describes the 0.11 commands: files kept by hash, with pins and record files.** 0.12 adds a different way to use the same store: files kept **by name**, with `delete` and `undo` and housekeeping that frees space, described in [SFBLOB_GUIDE.md](SFBLOB_GUIDE.md). At the 0.12 release `sfblob` becomes those new commands and everything below moves under `sfblob raw` (the same commands, unchanged). `sfblob migrate` makes a 0.11 store readable by the new commands without changing it.
+> **This guide describes the 0.11 commands: files kept by hash, with pins and record files.** 0.12 adds a different way to use the same store: files kept **by name**, with `delete` and `undo` and housekeeping that frees space, described in [SFBLOB_GUIDE.md](SFBLOB_GUIDE.md). At the 0.12 release `sfblob` becomes those new commands and everything below moves under `sfblob raw`. **These commands are deprecated and might be removed in 0.13.** `sfblob migrate` makes a 0.11 store readable by the new commands: it changes no object or pin, and then closes the store to writes by these commands (they can still read it).
 
 Keep large files on a Seafile library under their SHA-256, and get them back verified. A **reference** (`sha256:<64 hex>`) means the same bytes everywhere and always, so it can live in git, a database row or a notebook. The command is `seafile-blob`; the short forms are `sfblob` and `git-seafile-blob`, both the same program (the examples use `sfblob`).
 

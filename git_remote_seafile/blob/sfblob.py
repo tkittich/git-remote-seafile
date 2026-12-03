@@ -31,7 +31,7 @@ Store large files in a Seafile library and get them back exact.
   status                show stores, sizes, pending deletes, and health
   config [NAME [VALUE]] view or change store settings (wait, housekeeping)
 
-Common flags: --store NAME  --dry-run  --json  |  sfblob raw ...  runs the 0.11 commands
+Common flags: --store NAME  --dry-run  --json  |  sfblob raw ...  runs the 0.11 commands (deprecated; may be removed in 0.13)
 """
 
 

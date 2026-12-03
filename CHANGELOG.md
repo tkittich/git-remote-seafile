@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Deprecated
+- The 0.11 blob commands (`sfblob raw ...`) are deprecated and might be removed in 0.13.
+
 ### Fixed (data safety, from the review of `0.12.0rc4`)
 - **A 0.11 object without a pin could be freed.** Now nothing is freed while 0.11 may write to the store: `migrate` names every object it holds and then locks the store (0.11 can read it and no longer write to it); a store `init` makes is locked from the start.
 - **A layer, delete or setting that was listed and could not be read was left out**, and what it kept could be deleted. Such a read now stops.
