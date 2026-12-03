@@ -83,13 +83,14 @@ class Outcome:
     swept: bool = False                                         # the sweep ran to the last orphan: the done body says so and no run sweeps again for ``SWEEP_EVERY`` (a week)
     adopted_from: "list[tuple[str, str]]" = field(default_factory=list)   # (sha, dead run) of every adoption rename this run sent: a rename that did not land keeps its run open (round 23, F-A)
     notes: "list[str]" = field(default_factory=list)
+    sends: "dict[str, int]" = field(default_factory=dict)      # renames sent per object (``recover.tombstone_name``)
 
 
 def _tombs(names: "dict[str, dict[str, Any]]", sha: str, run: "str | None" = None) -> "list[str]":
     out = []
     for n, e in names.items():
         m = recover.TOMBSTONE.match(n)
-        if m and m.group(1) == sha and (run is None or m.group(3) == run) and e.get("type") != "dir":
+        if m and m.group(1) == sha and (run is None or recover.run_of(m.group(3)) == run) and e.get("type") != "dir":
             out.append(n)
     return sorted(out)
 
@@ -146,37 +147,47 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     if report.mode == "auto" and not report.blocked and not report.disagreement:
         dead = sorted(set(dead) | leftovers)                            # round 26, ONE: one rule, no grace: what a finished run left goes through this run's re-read and its own delete
     adopted: list[tuple[str, str]] = []                                # (fan-out folder, sha)
+    sends: "dict[str, int]" = out.sends                              # how many renames of each object this run has sent: each gets a name of its own
     known = _known_runs(report)
     sweep = _sweep_due(hk, report, now)                                 # B4: once a week (``SWEEP_EVERY``), every folder is listed for tombstones whose run left no file
     if dead or sweep:
         left_of_dead: "dict[str, int]" = {}
         left_orphans = 0
         inventory, whole = _inventory_whole(hk, None if (dead_only or sweep) else folders)
+        strangers = sweep and any((m := recover.TOMBSTONE.match(n)) and recover.run_of(m.group(3)) not in known | {run} for names in inventory.values() for n in names)
+        if strangers:                                                 # runs that began after the decision are not orphans: judged against a run list newer than the inventory (round 36)
+            alive = _runs_listed_now(hk, run)
+            if alive is None:
+                sweep = False                                         # none proved: no orphan is judged this time
+            else:
+                known = known | alive
         collected = True
         if sweep and report.mode == "auto" and not report.blocked and not report.disagreement:
             collected = _collect_copies(hk, report, out, inventory, share_clock(1 / 3))      # BACKLOG 11e, in the weekly sweep
         for xx, names in inventory.items():
             for n in sorted(names):
                 m = recover.TOMBSTONE.match(n)
-                orphan = bool(m and sweep and m.group(3) not in known and m.group(3) != run)
-                if not (m and (m.group(3) in dead or orphan)):
+                made = recover.run_of(m.group(3)) if m else ""
+                orphan = bool(m and sweep and made not in known and made != run)
+                if not (m and (made in dead or orphan)):
                     continue
                 if (BATCH_OBJECTS is None or len(adopted) < BATCH_OBJECTS) and not over_rename_share():
                     if rename_clock[0] is None:
                         rename_clock[0] = hk.local_now()
                     report.renamed = True                               # from here on an exception ends the run dead
                     try:
-                        client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{xx}/{n}", f"{m.group(1)}.gc-{run}")
+                        client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{xx}/{n}", recover.tombstone_name(m.group(1), run, sends.get(m.group(1), 0)))
                     except SeafileAPIError:
                         pass                                            # the answer is a hint: the listing below decides
+                    sends[m.group(1)] = sends.get(m.group(1), 0) + 1
                     adopted.append((xx, m.group(1)))
-                    out.adopted_from.append((m.group(1), m.group(3)))
+                    out.adopted_from.append((m.group(1), made))
                     if orphan:
                         out.orphans.append(n)
                 elif orphan:
                     left_orphans += 1
                 else:
-                    left_of_dead[m.group(3)] = left_of_dead.get(m.group(3), 0) + 1
+                    left_of_dead[made] = left_of_dead.get(made, 0) + 1
         out.closed = [r for r in dead if not left_of_dead.get(r)] if whole else []      # adopted to the last tombstone (or it had none): never adopted again; a folder that disagreed with its parent may hide a name (round 23, F-B)
         out.swept = sweep and whole and collected and left_orphans == 0              # round 28 (Gemini 1.2): a sweep whose listings were not whole did not sweep
         if folders is not None and (dead_only or sweep):
@@ -222,8 +233,10 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
             report.renamed = True                                   # from here on an exception ends the run dead
             attempted.add(h)
             sent_now[0] += 1
+            send = out.sends.get(h, 0)
+            out.sends[h] = send + 1
         try:
-            client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{h[:2]}/{h}", f"{h}.gc-{run}")
+            client.rename_entry_result(store.repo_id, f"{root_path}/blobs/{h[:2]}/{h}", recover.tombstone_name(h, run, send))
         except SeafileAPIError:
             pass                                                    # an answer, or the lack of one, is not an outcome (F3, F4, F9)
         return True
@@ -579,7 +592,7 @@ def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outc
     for xx, names in _inventory(hk, sorted({h[:2] for h in shas})).items():
         for n in sorted(names):
             m = recover.TOMBSTONE.match(n)
-            if m and m.group(3) == run and m.group(1) in want and m.group(1) not in names:
+            if m and recover.run_of(m.group(3)) == run and m.group(1) in want and m.group(1) not in names:
                 recover._rename_back(store, f"{store.root}/blobs/{xx}", n, m.group(1), names[n], rec)
                 names[m.group(1)] = names[n]
     out.rescued = list(rec.renamed_back)
@@ -591,6 +604,17 @@ def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outc
     for h in shas:
         out.left.setdefault(h[:2], [])
     out.left = dict(sorted(out.left.items()))
+
+
+def _runs_listed_now(hk: "Housekeeper", run: str) -> "set[str] | None":
+    """Every run id with a run or done file in ``gc/runs``, through a root that shows a witness written **now**: a run whose tombstones were just listed wrote its run file before them.  ``None``: not proved."""
+    try:
+        witness = _settle_witness(hk, run)
+        gc = freshness._child(hk.store, _root_showing(hk, witness), "gc", "the gc folder")
+        names = freshness._child(hk.store, gc, "runs", "gc/runs").names()
+    except (freshness.NotFresh, StoreError, SeafileAPIError):
+        return None
+    return {m.group("run") for n in names if (m := runs_mod._RUN_FILE.match(str(n)))}          # as ``_known_runs``: its run or done file
 
 
 def _settle_witness(hk: "Housekeeper", run: str) -> str:

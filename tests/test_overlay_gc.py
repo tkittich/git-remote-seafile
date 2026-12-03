@@ -56,10 +56,10 @@ class TheOneRun(_Slice2):
         report = self.hk.report()
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(report.tombstoned, [h])
-        self.assertEqual(self.names_in(h), [f"{h}.gc-{report.run}"])
+        self.assertEqual(self.names_in(h), [f"{h}.gc-{report.run}00"])
         self.assertEqual(len(self.files() - before), 5, "the run file, the done file, the two witnesses (after the sends, after the tombstones were seen) and the tombstone are the only new names")
         self.assertEqual(before - self.files(), {self.blob(h)}, "the object's own name is the only one gone: renamed, not deleted")
-        self.assertEqual(self.stub.files[self.rid][self.blob(h) + f".gc-{report.run}"], b"alpha")
+        self.assertEqual(self.stub.files[self.rid][self.blob(h) + f".gc-{report.run}00"], b"alpha")
 
     def test_the_done_files_body_lists_the_tombstones_by_folder(self):
         h = self.put_and_delete()
@@ -92,7 +92,7 @@ class TheRenameFaults(_Slice2):
         self.stub.faults["rename_lost"] = h[:8]                         # answered, moved nothing, once
         report = self.hk.report()
         self.assertEqual(report.tombstoned, [h])
-        self.assertEqual(self.names_in(h), [f"{h}.gc-{report.run}"])
+        self.assertEqual(self.names_in(h), [f"{h}.gc-{report.run}01"], "the second send has a name of its own")
 
     def test_a_rename_whose_answer_was_lost_is_found_by_the_listing(self):
         h = self.put_and_delete()
@@ -100,7 +100,7 @@ class TheRenameFaults(_Slice2):
         self.stub.faults["rename_answer_lost"] = h[:8]                  # moved, and the answer is a 500
         report = self.hk.report()
         self.assertEqual(report.tombstoned, [h])
-        self.assertEqual(self.names_in(h), [f"{h}.gc-{report.run}"])
+        self.assertEqual(self.names_in(h), [f"{h}.gc-{report.run}00"])
 
     def test_a_rename_that_lands_numbered_is_a_tombstone_too(self):
         h = self.put_and_delete()
@@ -108,7 +108,7 @@ class TheRenameFaults(_Slice2):
         self.stub.faults["rename_lands_copy"] = h[:8]                   # a competitor took the name: it lands as ``<sha> (1).gc-<run>``
         report = self.hk.report()
         self.assertEqual(report.tombstoned, [h])
-        self.assertEqual(self.names_in(h), [f"{h} (1).gc-{report.run}"])
+        self.assertEqual(self.names_in(h), [f"{h} (1).gc-{report.run}00"])
 
     def test_an_object_listed_neither_way_is_dropped_with_a_note(self):
         h = self.put_and_delete()
@@ -224,7 +224,7 @@ class TheAdoption(_Slice2):
         report = self.hk.report()
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(report.adopted, [h])
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{report.run}"])
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{report.run}00"])
         self.assertNotIn(dead, runs.runs(self.store), "round 22: adopted to its last tombstone, the dead run is closed and its files are removed after this run's done file")
 
 

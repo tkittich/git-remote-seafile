@@ -56,11 +56,11 @@ class TheDelete(_Auto):
     def test_the_tombstone_of_a_finished_run_is_adopted_and_deleted_by_the_next_auto_run_at_once(self):
         """Round 26, ONE: no grace.  What a ``tombstone`` run left is adopted by the next ``auto`` run (renamed to its own suffix), goes through its re-read, and is deleted by exact name."""
         h, first = self.first_run()
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}00"])
         second = self.hk.report()
         self.assertTrue(second.decided, second.refused)
         self.assertEqual(second.adopted, [h])
-        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}"])
+        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}00"])
         self.assertEqual(second.freed_bytes, 5)
         self.assertEqual(self.names_in(h), [], "the bytes are gone: no name of the object is left")
 
@@ -69,7 +69,7 @@ class TheDelete(_Auto):
         self.mode("tombstone")
         second = self.hk.report()
         self.assertEqual((second.adopted, second.deleted), ([], []))
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}00"])
 
     def test_the_tombstone_mode_deletes_nothing_and_an_auto_run_deletes_its_own_at_once(self):
         """Round 25, B1: ``tombstone`` leaves its tombstones; ``auto`` deletes, by exact name, the ones it made once its re-read and rescue are done (the server's trash holds them)."""
@@ -84,7 +84,7 @@ class TheDelete(_Auto):
         self.due_time()
         r = self.hk.report()
         self.assertEqual(r.tombstoned, [h], (r.refused, r.notes))
-        self.assertEqual(r.deleted, [f"{h}.gc-{r.run}"])
+        self.assertEqual(r.deleted, [f"{h}.gc-{r.run}00"])
         self.assertEqual(self.names_in(h), [], "its tombstone went to the server's trash in the same run")
         self.assertEqual(self.done_body_of(r.run)["tombstones"] if hasattr(self, "done_body_of") else {}, {})
 
@@ -104,7 +104,7 @@ class TheDelete(_Auto):
         finally:
             gc._delete_own = real
         self.assertEqual(r.deleted, [])
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{r.run}"])
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{r.run}00"])
 
     def test_a_tombstone_whose_object_a_reading_names_and_is_not_listed_is_left(self):
         """The audit: a rescue not made yet (a reading names the object and only the tombstone holds it) is never deleted."""
@@ -125,8 +125,8 @@ class TheDelete(_Auto):
         self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # the object is named by a visible entry and listed under its own name again
         second = self.hk.report()
         self.assertTrue(second.decided, second.refused)
-        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}"], "adopted to this run's suffix, then deleted as a duplicate")
-        self.assertEqual(second.duplicates_deleted, [f"{h}.gc-{second.run}"])
+        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}00"], "adopted to this run's suffix, then deleted as a duplicate")
+        self.assertEqual(second.duplicates_deleted, [f"{h}.gc-{second.run}00"])
         self.assertEqual(self.names_in(h), [h], "the bytes stay under the object's own name")
         self.assertEqual(self.stub.files[self.rid][self.blob(h)], b"alpha")
 
@@ -142,8 +142,8 @@ class TheDelete(_Auto):
         again.write_bytes(b"beta")
         self.writer.put([op.FileSpec("docs/again.txt", again, 1)])      # beta is named and listed again
         second = self.hk.report()
-        self.assertEqual(sorted(second.deleted), sorted([f"{ha}.gc-{second.run}", f"{hb}.gc-{second.run}"]), second.notes)
-        self.assertEqual(second.duplicates_deleted, [f"{hb}.gc-{second.run}"])
+        self.assertEqual(sorted(second.deleted), sorted([f"{ha}.gc-{second.run}00", f"{hb}.gc-{second.run}00"]), second.notes)
+        self.assertEqual(second.duplicates_deleted, [f"{hb}.gc-{second.run}00"])
         self.assertEqual(self.names_in(hb), [hb])
 
     def test_a_twin_with_another_file_id_is_not_a_duplicate(self):
@@ -155,7 +155,7 @@ class TheDelete(_Auto):
         self.stub.files[self.rid][self.blob(h)] = b"alphX"             # the listed twin is other bytes (another file id): nothing proves it is the tombstone's copy
         second = self.hk.report()
         self.assertEqual(second.deleted, [])
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{second.run}"], "adopted, and left: nothing proves the listed twin is the tombstone's copy")
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{second.run}00"], "adopted, and left: nothing proves the listed twin is the tombstone's copy")
 
     def test_a_dead_run_is_never_deleted_from(self):
         h = self.put_and_delete()
@@ -167,7 +167,7 @@ class TheDelete(_Auto):
         self.stub.birth[(self.rid, self.blob(h) + f".gc-{dead}")] = 1000
         self.after_a_grace()
         r = self.hk.report()
-        self.assertEqual(r.deleted, [f"{h}.gc-{r.run}"], "no done file: it is adopted to this run's suffix first, then deleted with the run's own after the re-read")
+        self.assertEqual(r.deleted, [f"{h}.gc-{r.run}00"], "no done file: it is adopted to this run's suffix first, then deleted with the run's own after the re-read")
         self.assertEqual(r.adopted, [h])
 
 

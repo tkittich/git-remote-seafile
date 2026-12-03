@@ -33,6 +33,16 @@ TOMBSTONE = re.compile(r"^([0-9a-f]{64})(?: \((\d+)\))?\.gc-([0-9a-f]+)$")
 FANOUT = re.compile(r"^[0-9a-f]{2}$")
 
 
+def run_of(suffix: str) -> str:
+    """The run that made a tombstone.  Since round 36 the suffix is the run id (16 hex) and two more for **which of the run's renames of that object** it was; before, the run id alone."""
+    return suffix[:16] if len(suffix) == 18 else suffix
+
+
+def tombstone_name(sha: str, run: str, send: int) -> str:
+    """A name used by one rename request and no other: a request that lands late cannot recreate a name its run, having seen another one, is about to delete (round 36)."""
+    return f"{sha}.gc-{run}{send % 256:02x}"
+
+
 @dataclass
 class Recovery:
     renamed_back: "list[str]" = field(default_factory=list)

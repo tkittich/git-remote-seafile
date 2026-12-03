@@ -176,10 +176,32 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     except overlay_ops.OpsRefusal as exc:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
     _ask(m, f"delete {_n(len(ours), 'unreadable file')} by name?", yes)
+    deleted = 0
     for x in ours:
+        why = _still_unreadable(writer, x)                              # read again, past every cache: a delete is not decided by one transfer (round 36)
+        if why:
+            p.line(f"  left alone: {x['path']} ({why})")
+            continue
         writer.client.delete_file_checked(writer.repo, writer._folder(x["path"]))
         p.line(f"  deleted {x['path']}")
-    return len(ours)
+        deleted += 1
+    return deleted
+
+
+def _still_unreadable(writer: OverlayWriter, found: "dict[str, Any]") -> str:
+    """Why a file reported unreadable is **not** to be deleted, or ``""``: a second download of the whole listed size that still does not decode."""
+    data = writer.client.get_file_bytes(writer.repo, writer._folder(found["path"]), max_bytes=fmt.MAX_COMPRESSED)
+    if data is None:
+        return "it is gone"
+    if len(data) != found["size"]:
+        return f"it downloads as {len(data)} bytes where {found['size']} are listed"
+    try:
+        fmt.decode(found["path"], data)
+    except fmt.TooNew:
+        return "a later version wrote it"
+    except fmt.FormatError:
+        return ""
+    return "it reads now"
 
 
 def _paths(m: Machine, p: Printer) -> int:

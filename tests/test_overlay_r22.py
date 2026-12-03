@@ -51,7 +51,7 @@ class F1_AFailureAfterTheFirstTombstoneWritesADoneFile(_Slice2):
         self.hk.client.rename_entry_result = rename          # type: ignore[method-assign]
         self.hk.writer.fresh_root = root                     # type: ignore[method-assign]
         report = self.hk.report()
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{report.run}"], "precondition: the tombstone exists")
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{report.run}00"], "precondition: the tombstone exists")
         body = done_body(self, report.run)
         self.assertIsNone(body, f"FINDING F1: a run that made a tombstone and never re-read wrote a done file {body!r}; "
                                 f"report.dead={report.dead}, refused={report.refused!r}.  It is now neither adoptable (it has a done file) "

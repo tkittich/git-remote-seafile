@@ -374,7 +374,9 @@ class OverlayWriter:
                 if rel.startswith("pending/"):
                     return None
                 raise freshness.NotFresh(f"{rel} is listed and cannot be read: nothing is decided from a read with a record missing (run it again; if it stays, `status` and the server's logs say why)")
-            if isinstance(size, int) and len(data) == size:
+            if isinstance(size, int) and len(data) != size:     # a cut or stale transfer is not the file's content: never judged, never repaired away (round 36)
+                raise freshness.NotFresh(f"{rel} came back as {len(data)} bytes where {size} are listed: the transfer was cut or the listing is old; run it again")
+            if isinstance(size, int):
                 self._bodies[key] = data                    # a record is write-once and named by its own hash: the same name at the same size is the same bytes (D77)
                 if self.cache is not None:
                     try:

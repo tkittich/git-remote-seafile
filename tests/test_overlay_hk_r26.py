@@ -106,7 +106,7 @@ class TheTrashIsTheSafetyNet(_Auto):
         self.assertEqual(self.names_in(h), [h])
         self.stub.faults.pop("trash")
         again = self.hk.report()
-        self.assertEqual(again.deleted, [f"{h}.gc-{again.run}"], "when the trash answers again the same run frees it")
+        self.assertEqual(again.deleted, [f"{h}.gc-{again.run}00"], "when the trash answers again the same run frees it")
 
     def test_report_only_does_not_ask_the_trash(self):
         self.mode("report-only")
@@ -175,4 +175,4 @@ class TheServersTimeIsNotTheNewestRecord(_Auto):
         self.stub.clock += 8 * 86400 + ov.DRIFT                                       # eight days later, and nobody wrote anything
         second = self.hk.report()
         self.assertFalse(second.blocked, second.notes)
-        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}"])
+        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}00"])

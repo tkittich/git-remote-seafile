@@ -43,7 +43,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 
 from test_overlay_hk import _WithAStore  # noqa: E402
 
-from git_remote_seafile.blob import overlay_cli, overlay_gc, overlay_hk  # noqa: E402
+from git_remote_seafile.blob import overlay_cli, overlay_gc, overlay_hk, recover  # noqa: E402
 
 ADDRESS = "seafile://lib/store"
 DAY = 86400
@@ -195,8 +195,8 @@ class Soak(_WithAStore):
             for h, names in present.items():
                 for n in names:
                     m = TOMB.match(n)
-                    if m and m.group(3) in done:
-                        problems.append(f"A8 {h[:12]} is still a tombstone ({n}) of run {m.group(3)}, which finished")
+                    if m and recover.run_of(m.group(3)) in done:
+                        problems.append(f"A8 {h[:12]} is still a tombstone ({n}) of run {recover.run_of(m.group(3))}, which finished")
         # A5: the view restores end to end
         dest = self.work / f"restore-{self.day}-{abs(hash(when)) % 1000}"
         code, out, err = self.sf(self.m_a, "get", "/", "-o", str(dest), "--overwrite")

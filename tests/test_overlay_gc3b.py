@@ -27,7 +27,7 @@ class TheRunFiles(_Auto):
         h, first = self.first_run()
         self.assertEqual(self.run_files(first.run), [f"{first.run}.done", f"{first.run}.json"])
         second = self.hk.report()
-        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}"])
+        self.assertEqual(second.deleted, [f"{h}.gc-{second.run}00"])
         self.assertEqual(second.removed_runs, [first.run])
         self.assertEqual(self.run_files(first.run), [])
 
@@ -86,10 +86,10 @@ class TheRunFiles(_Auto):
         self.hk.client.batch_delete_files = failing                       # type: ignore[method-assign]
         second = self.hk.report()
         self.assertEqual(second.deleted, [])
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{second.run}"], "adopted by this run, whose done body lists it: the next run finds it")
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{second.run}00"], "adopted by this run, whose done body lists it: the next run finds it")
         self.hk.client.batch_delete_files = real                          # type: ignore[method-assign]
         third = self.hk.report()
-        self.assertEqual(third.deleted, [f"{h}.gc-{third.run}"])
+        self.assertEqual(third.deleted, [f"{h}.gc-{third.run}00"])
         self.assertEqual(self.tombstones_of(h), [])
 
     def test_the_two_files_go_the_run_file_first(self):

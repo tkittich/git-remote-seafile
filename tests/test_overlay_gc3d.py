@@ -34,7 +34,7 @@ class TheSweep(_Auto):
         first = self.leave()
         self.assertEqual(first.tombstoned, [h], (first.refused, first.notes))
         self.lose_the_files_of(first.run)
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}"])
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{first.run}00"])
         return h, first.run
 
     def test_a_tombstone_whose_run_left_no_file_is_adopted_to_the_runs_own_suffix(self):
@@ -42,9 +42,9 @@ class TheSweep(_Auto):
         self.stub.clock += 60
         r = self.hk.report()
         self.assertTrue(r.decided, r.refused)
-        self.assertEqual(r.orphans_adopted, [f"{h}.gc-{gone}"])
+        self.assertEqual(r.orphans_adopted, [f"{h}.gc-{gone}00"])
         self.assertEqual(r.adopted, [h])
-        self.assertEqual(r.deleted, [f"{h}.gc-{r.run}"], "adopted to this run's suffix, then deleted with its own after the re-read (round 25, B1)")
+        self.assertEqual(r.deleted, [f"{h}.gc-{r.run}00"], "adopted to this run's suffix, then deleted with its own after the re-read (round 25, B1)")
         self.assertEqual(self.tombstones_of(h), [])
         self.assertEqual(self.done_body(r.run)["swept"], True)
         self.assertEqual(self.done_body(r.run)["tombstones"], {})
@@ -65,7 +65,7 @@ class TheSweep(_Auto):
         self.writer.write_pending(99, [h], 100)                         # an unexpired pending file names it
         self.stub.clock += 60
         r = self.hk.report()
-        self.assertEqual(r.orphans_adopted, [f"{h}.gc-{gone}"])
+        self.assertEqual(r.orphans_adopted, [f"{h}.gc-{gone}00"])
         self.assertEqual(r.rescued, [h])
         self.assertEqual(self.names_in(h), [h], "the object is under its own name again")
 
@@ -78,10 +78,10 @@ class TheSweep(_Auto):
         self.stub.clock += 60
         second = self.hk.report()
         self.assertEqual(second.orphans_adopted, [], "the sweep is not due: a done file within the grace says it swept")
-        self.assertEqual(self.tombstones_of(h2), [f"{h2}.gc-{gone2}"])
+        self.assertEqual(self.tombstones_of(h2), [f"{h2}.gc-{gone2}00"])
         self.stub.clock += hk.GRACE + 100
         third = self.hk.report()
-        self.assertEqual(third.orphans_adopted, [f"{h2}.gc-{gone2}"])
+        self.assertEqual(third.orphans_adopted, [f"{h2}.gc-{gone2}00"])
 
     @limited(20)
     def test_a_sweep_stopped_by_the_limit_is_not_marked_and_the_next_run_finishes_it(self):
@@ -110,7 +110,7 @@ class TheSweep(_Auto):
         self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "7" * 16, "name": "housekeeping", "value": "report-only", "machine": "m1"})
         r = self.hk.report()
         self.assertEqual(r.orphans_adopted, [])
-        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{gone}"])
+        self.assertEqual(self.tombstones_of(h), [f"{h}.gc-{gone}00"])
 
 
 if __name__ == "__main__":

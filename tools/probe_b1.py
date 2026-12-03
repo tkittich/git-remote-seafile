@@ -63,10 +63,10 @@ def listed():
 
 rep = hk.Housekeeper(st, "drill", local_now=time.time, writer=w).report()
 print("run:", "decided" if rep.decided else rep.refused, "| tombstoned", len(rep.tombstoned), "| deleted", rep.deleted, "| notes", rep.notes)
-check("the run tombstoned the object and deleted the tombstone in the same run", rep.tombstoned == [sha] and rep.deleted == [f"{sha}.gc-{rep.run}"], rep.deleted)
+check("the run tombstoned the object and deleted the tombstone in the same run", rep.tombstoned == [sha] and rep.deleted == [f"{sha}.gc-{rep.run}00"], rep.deleted)
 check("blobs/ holds nothing of it", listed() == [], listed())
 trash = client._json_or_none(f"/api/v2.1/repos/{rid}/trash/?path={ROOT}/blobs/{sha[:2]}&per_page=100") or {}
-check("the server's trash holds the tombstone", f"{sha}.gc-{rep.run}" in [i.get("obj_name") for i in trash.get("data", [])])
+check("the server's trash holds the tombstone", f"{sha}.gc-{rep.run}00" in [i.get("obj_name") for i in trash.get("data", [])])
 check("restore_from_trash brings it back", recover.restore_from_trash(st, sha))
 body = client.get_file_bytes(rid, f"{ROOT}/blobs/{sha[:2]}/{sha}") or b""
 check("its bytes hash to the name", hashlib.sha256(body).hexdigest() == sha)

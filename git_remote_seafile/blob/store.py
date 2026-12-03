@@ -552,7 +552,7 @@ class Store:
         replaced it (R5).  A directory under the name is never deleted.
         """
         try:
-            for entry in self._list(directory):
+            for entry in self._list(directory, fresh=True):
                 if entry.get("name") == ref.hex and entry.get("type") != "dir" and entry.get("size") != size:
                     self.client.delete_entry(self.repo_id, f"{directory}/{ref.hex}")
         except Exception:
@@ -561,7 +561,7 @@ class Store:
     def _drop_object(self, directory: str, ref: refs.Ref) -> None:
         """Remove the file under the hash name (a directory there is never deleted); best effort."""
         try:
-            for entry in self._list(directory):
+            for entry in self._list(directory, fresh=True):                     # a delete is never decided from a cached listing (round 36)
                 if entry.get("name") == ref.hex and entry.get("type") != "dir":
                     self.client.delete_entry(self.repo_id, f"{directory}/{ref.hex}")
         except Exception:
