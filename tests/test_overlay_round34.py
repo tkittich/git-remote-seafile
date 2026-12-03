@@ -235,6 +235,20 @@ class ARunRefusedBecauseTheStoreWasMoving(_WithAStore):
         self.assertIs(body.get("more"), True)
 
 
+class TheMutationRowsStillPointAtCode(unittest.TestCase):
+    """The mutation check is run by hand, so a row whose code moved went unnoticed (three, in the split of 2026-12-03)."""
+
+    def test_every_row_matches_exactly_once(self):
+        import importlib.util
+        root = pathlib.Path(__file__).resolve().parent.parent
+        spec = importlib.util.spec_from_file_location("mutations_overlay", root / "tools" / "mutations_overlay.py")
+        assert spec is not None and spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        stale = [what for what, rel, old, _new in module.M if (root / rel).read_text(encoding="utf-8").count(old) != 1]
+        self.assertEqual(stale, [])
+
+
 class NoRecordIsReadWithoutACap(unittest.TestCase):
     """R1, round 34 Gemini D16: a huge file under ``layers/`` or ``gc/runs/`` must not be read into memory.  Every download in the blob package names its limit."""
 
