@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0rc6] - 2026-12-03
+
 ### Fixed
 - `delete` says it is done only when it could read the store back and prove it; otherwise "NOT confirmed", exit 1.
 - A `put` whose outcome is unknown is exit 3, Ctrl-C in `free` is 130, progress lines go to a terminal only, and `status` on a machine 0.11 set up names the store.
@@ -2482,6 +2484,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0rc6]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc5...0.12.0rc6
 [0.12.0rc5]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc4...0.12.0rc5
 [0.12.0rc4]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc3...0.12.0rc4
 [0.12.0rc3]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc2...0.12.0rc3
