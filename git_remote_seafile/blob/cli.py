@@ -80,6 +80,7 @@ def open_store(url: str, cache_dir: "str | None") -> store.Store:
 
     def factory() -> store.Store:
         client = SeafileClient(server_url=server)
+        client.wait_out_throttles()
         if "id" not in known:
             known["id"] = client.get_repo_id(parsed.library_name)
         # Decided from the server the client actually uses, not from the URL's text: ``seafile://lib/folder`` names no

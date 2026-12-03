@@ -38,6 +38,12 @@ DAY = settings.DAY
 CATCH_UP = 3600                                                     # a run that left work (its done body says ``more``) lets the next command run one again after this long, not a day (round 28: a delete of 2,000 files took four days)
 
 
+def pins_message(pinned: "list[str]") -> str:
+    shown = ", ".join(pinned[:5]) + (f" and {len(pinned) - 5} more" if len(pinned) > 5 else "")
+    return (f"this store has 0.11 pins ({shown}), which keep files for 0.11 clients: nothing is freed while they exist; when no 0.11 machine uses this store, "
+            "remove each with the 0.11 command `raw unpin NAME`")
+
+
 @dataclass
 class Report:
     refused: str = ""                        # why nothing was decided ("" when the run decided)
@@ -203,6 +209,11 @@ class Housekeeper:
             note = f"the library was restored to an older state on {overlay_ops.iso(reverted)}: nothing is freed for 7 days after that, so what changed can be seen"
             if note not in report.notes:
                 report.notes.append(note)
+
+    def pins_held(self, root: "freshness.Listing") -> "list[str]":
+        """The 0.11 pins that hold something, from listings proved through *root*.  A pin keeps objects for 0.11 clients and the keep set here reads no pin, so while one is listed nothing is freed
+        (round 33, Opus C1).  A 0.11 writer lists its object **after** its pin is readable, so a pin written after *root* finds its object gone and uploads it again."""
+        return sorted(name for name, listing in freshness.pins_view(self.store, root).items() if any(e.get("type") != "dir" for e in listing.entries))
 
     # ---- step 0 ----------------------------------------------------------------------------------------------------------------------------------
     def _pre(self, report: Report) -> "ov.Store | None":
@@ -377,6 +388,11 @@ class Housekeeper:
             self.held = st                                              # the quarantine and the pending-file delete use the store this run decided from
         keep, cand = st.keep_set(now)
         notes: list[str] = []
+        pinned = self.pins_held(root)
+        if pinned:
+            report.blocked = True
+            report.blocked_why = pins_message(pinned)
+            notes.append(report.blocked_why)
         disagreement: list[str] = st.candidates_in_use(cand, now)      # round 25, B2: a cheap structural check; the dumb second route stays as the test oracle only
         if disagreement:                                # report-only prints the disagreement and goes on (nothing is freed); a run that frees refuses (round 18, DS-r18-12)
             notes.append(f"this run found a disagreement in its own bookkeeping ({len(disagreement)} object(s), e.g. {disagreement[0][:12]}) and frees nothing; nothing was lost, please report this line")

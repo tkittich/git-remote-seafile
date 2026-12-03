@@ -84,6 +84,7 @@ class TestAThrottleLongerThanTheRetries(unittest.TestCase):
     def test_eight_throttled_answers_in_a_row_still_end_in_the_answer(self):
         self.stub.reset()
         client = SeafileClient(server_url=self.stub.base_url, token="t")
+        client.wait_out_throttles()                                     # a blob command asks; the git helper does not (round 33)
         self.stub.faults["throttle"] = 8                                # the session's three retries are four answers: the other four are the patience's
         self.assertIsNotNone(client._json_or_none("/api2/account/info/"))
         self.assertEqual(self.stub.faults["throttle"], 0)

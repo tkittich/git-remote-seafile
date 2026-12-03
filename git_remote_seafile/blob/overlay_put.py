@@ -596,30 +596,57 @@ class OverlayWriter:
         if root.entry("blobs") is None:
             return {}
         blobs = freshness._child(self.store, root, "blobs", "the blobs folder")
+        folders = {} if folders is None else folders
         out: dict[str, int] = {}
         todo: "list[str]" = []
         for xx in sorted({h[:2] for h in objects}):
-            if folders is not None and xx in folders:                       # a folder this root already listed (one proof per root, not one per caller)
+            if xx in folders:                       # a folder already proved (one proof per folder, not one per caller)
                 out.update(folders[xx])
             elif blobs.entry(xx) is not None:
                 todo.append(xx)
-            elif folders is not None:
+            else:
                 folders[xx] = {}                    # no request: it must not go through the ramp (round 32)
 
-        def look(xx: str) -> "tuple[dict[str, Any], ...]":
-            return freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries
+        def look(xx: str) -> "tuple[dict[str, Any], ...] | freshness.NotFresh":
+            try:
+                return freshness._child(self.store, blobs, xx, f"the fan-out folder {xx}").entries
+            except freshness.NotFresh as exc:       # the others are still listed and kept: only this one is asked again
+                return exc
 
+        moved: "freshness.NotFresh | None" = None
         for xx, entries in zip(todo, _server_reads(todo, look), strict=True):          # a few listings at a time, adaptively (BACKLOG 11m)
+            if isinstance(entries, freshness.NotFresh):
+                moved = entries
+                continue
             sizes: dict[str, int] = {}
             if listed is not None:
                 listed[xx] = {str(e.get("name")): e for e in entries if e.get("type") != "dir"}
             for e in entries:
                 if e.get("type") != "dir" and isinstance(e.get("size"), int) and isinstance(e.get("name"), str):
                     sizes[e["name"]] = e["size"]
-            if folders is not None:
-                folders[xx] = sizes
+            folders[xx] = sizes
             out.update(sizes)
+        if moved is not None:
+            raise moved
         return out
+
+    def presence_by_folder(self, objects: "list[str]", root: "freshness.Listing | None" = None, listed: "dict[str, dict[str, dict[str, Any]]] | None" = None) -> "dict[str, int]":
+        """``proved_presence`` for a put: **each fan-out folder through any root that shows the pending file** (PROTOCOL I9: every such root is a witness, and each is newer than that file).
+        A folder another writer changed is listed again under a new witnessed root; the ones already proved stay (round 33, Opus B2: one root for ~170 folders made two machines' puts fail
+        each other).  Gives up after ``ROOT_TRIES`` roots in a row that proved nothing more."""
+        root = root if root is not None else self.last_root
+        assert root is not None and self.last_pending is not None
+        folders: "dict[str, dict[str, int]]" = {}
+        stalled = 0
+        while True:
+            held = len(folders)
+            try:
+                return self.proved_presence(objects, root, folders, listed)
+            except freshness.NotFresh as exc:
+                stalled = 0 if len(folders) > held else stalled + 1
+                if stalled >= ROOT_TRIES:
+                    raise freshness.NotFresh(f"another machine kept writing to the store while this put checked it: nothing was stored; run it again ({exc})") from None
+                root = self.witness(self.last_pending)
 
     def proved_entries(self, root: "freshness.Listing", xx: str) -> "dict[str, dict[str, Any]]":
         """The files of ``blobs/<xx>`` as listed **through the root** (entries with their file ids), for the duplicate rule of slice 3c; a folder that is not there holds nothing.  Raises ``NotFresh``."""
@@ -635,7 +662,7 @@ class OverlayWriter:
         (round 22: GLM measured that a put longer than its lease restarts once and stores): an upload that outlasts the lease lists its layer late, and the put starts again and finds every
         object it uploaded present."""
         root = root if root is not None else self.last_root
-        presence = self.descend(lambda r: self.proved_presence([d for _, d, _ in hashed], r), root)
+        presence = self.presence_by_folder([d for _, d, _ in hashed], root)
         for spec, digest, size in hashed:
             if spec.source is not None and digest not in presence:
                 self.new_objects[digest] = size
@@ -648,7 +675,7 @@ class OverlayWriter:
                 after = self.witness(pending)
                 wanted = set(moved)
                 listed: "dict[str, dict[str, dict[str, Any]]]" = {}
-                seen = self.descend(lambda r: self.proved_presence(list(moved), r, listed=listed), after)
+                seen = self.presence_by_folder(list(moved), after, listed=listed)
                 presence = {k: v for k, v in presence.items() if k not in wanted}
                 presence.update({k: v for k, v in seen.items() if k in wanted})
                 batch_put.drop_copies(self, listed, moved)

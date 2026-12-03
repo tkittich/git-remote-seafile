@@ -534,6 +534,12 @@ def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan",
     return bool(plan.specs)                                             # a new empty folder is something to store
 
 
+def _put_in_flight(store: Store, st: Any) -> bool:
+    """Whether another put has an unexpired pending file: what it lands may replace what the view shows now, so "already there" would leave this put without a say (round 13 F5; round 33)."""
+    now = overlay_ops.server_now(store, st, local_fallback=True)
+    return any(pf.obj["for"] == "put" and now <= pf.mtime + pf.obj["ttl"] + ov.DRIFT for pf in st.pending)
+
+
 def _hides(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> "list[str]":
     """A folder put is complete for its folder: what the view holds there and this put does not is hidden from the view (still shown by ``ls --at``).  Said when it is half or more."""
     out = []
@@ -757,7 +763,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             view0 = st0.view_entries()
             beat.set(f"reading {_n(len(plan.specs), 'file')}, {_size(plan.bytes)}")
             known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
-            if _already_there(view0, plan, known):
+            if _already_there(view0, plan, known) and not _put_in_flight(store, st0):
                 p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
                 ran = _housekeep_daily(m, p, sess)                          # round 27 (Gemini C8): a cron that puts an unchanged folder every night is a command like any other
                 p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped, **({"housekeeping": ran} if ran else {})})
@@ -1562,6 +1568,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 plain = not (args.dry_run or args.verify or args.deep or args.repair or args.accept_revert)          # this very command may run it, below
                 how = (f": the next automatic run may come after {overlay_ops.iso(nxt)} (a run that left work: an hour after it)" if nxt > now_ts
                        else (": a run is due" if plain else ": the next command that can write runs it")) + "; `sfblob free` frees them now"
+            if any(e.get("type") == "dir" for e in doc["_store"]._list(f"{doc['_store'].root}/pins")):
+                how = ": they stay while the store has 0.11 pins (remove them once no 0.11 machine uses this store: the guide, section 7)"
             p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
         if doc["dead_runs"]:
             p.line(f"  {_n(doc['dead_runs'], 'housekeeping run')} ended without finishing; a later run takes over what they left")

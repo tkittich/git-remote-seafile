@@ -255,10 +255,12 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
 
     # ---- (6) the re-read through the settle root, and the rescue ---------------------------------------------------------------------------------
     st2: "ov.Store | None" = None
+    pinned: "list[str]" = []
     wanted_all = sorted(set(out.tombstoned) | set(out.adopted))
     for i in range(ROOT_TRIES):
         try:
             st2 = _read_through(hk, root)
+            pinned = hk.pins_held(root)                                 # a 0.11 pin written since the decision (its put saw the object before the rename): every tombstone goes back
             break
         except freshness.NotFresh as exc:
             if i == ROOT_TRIES - 1:
@@ -273,9 +275,11 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     keep, _cand = st2.keep_set(now)
     setting2 = st2.setting("housekeeping")
     still_auto = setting2 is not None and setting2.obj["value"] == "auto"      # round 26 (Opus): a mode that was changed between the decision and this re-read is honoured: the delete below happens in this run
-    everything = verdict == "refuse"                                    # a re-read that cannot be trusted names nothing it can free: every tombstone of this run goes back
-    if everything:
+    everything = verdict == "refuse" or bool(pinned)                    # a re-read that cannot be trusted (or that shows a 0.11 pin) names nothing it can free: every tombstone of this run goes back
+    if verdict == "refuse":
         out.notes.append(f"the re-read refused ({why}): this run's tombstones go back")
+    elif pinned and wanted_all:
+        out.notes.append(f"0.11 pins are listed ({', '.join(pinned[:5])}): this run's tombstones go back")
     rec = recover.Recovery()
     renamed: "set[tuple[str, str]]" = set()
 
@@ -439,6 +443,9 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
         out.pending_deleted.append(pf.path)
 
 
+#: A numbered copy larger than this, whose original is gone, is downloaded to be judged only when the keep set names the object (that gives a stored file back); otherwise it is left and said:
+#: the sweep runs inside an ordinary ``status``, ``put`` or ``delete`` (round 33, Opus C2).
+COPY_JUDGE_BYTES = 256 * 1024 * 1024
 _COPY = re.compile(r"([0-9a-f]{64}) \((\d+)\)")
 
 
@@ -453,7 +460,7 @@ def _witnessed_root(hk: "Housekeeper", run: str) -> freshness.Listing:
 
 
 def _is_the_object(hk: "Housekeeper", path: str, sha: str) -> bool:
-    """Whether the file at *path* holds the bytes *sha* names, hashed as they arrive (no copy is too big to judge)."""
+    """Whether the file at *path* holds the bytes *sha* names, hashed as they arrive."""
     seen = _CountingHash()
     return bool(hk.client.download_file_to(hk.store.repo_id, path, os.devnull, hasher=seen)) and seen.hexdigest() == sha
 
@@ -470,6 +477,7 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
     store, client = hk.store, hk.client
     folders = sorted(xx for xx, names in inventory.items() if any(_COPY.fullmatch(n) for n in names))
     removed = restored = 0
+    large: "list[str]" = []
     complete = True
     for xx in folders:
         if out_of_time():
@@ -494,6 +502,9 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
                         client.delete_file_checked(store.repo_id, path)
                         removed += 1
                     continue
+                if sha not in report.keep and int(entries[name].get("size") or 0) > COPY_JUDGE_BYTES and sha not in taken and not _tombs(entries, sha):
+                    large.append(path)
+                    continue
                 if sha in taken or _tombs(entries, sha) or not _is_the_object(hk, path, sha):
                     continue
                 if sha in report.keep:
@@ -512,6 +523,8 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
             continue                                                # the next weekly sweep takes this folder again
     if removed or restored:
         out.notes.append(f"numbered copies in blobs/: removed {removed}, gave {restored} back their name")
+    if large:
+        out.notes.append(f"{len(large)} large numbered copy(ies) in blobs/ that no stored file needs were left unread (delete in the web interface to free the space): {large[0]}")
     return complete
 
 

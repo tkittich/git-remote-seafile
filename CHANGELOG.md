@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (from the review of `0.12.0rc3`)
+- **Housekeeping frees nothing while the store has a 0.11 pin** (it deleted a pinned object once its overlay name was deleted). Remove pins with `sfblob raw unpin` when no 0.11 machine uses the store.
+- "Already there" is not said while another put is in flight.
+- The numbered-copy sweep no longer downloads a large copy that nothing needs.
+- The minute of waiting out a throttle is for the blob commands only, not for git push.
+- Two machines putting at once no longer make each other fail the presence check.
+
 ## [0.12.0rc3] - 2026-12-03
 
 **An internal release candidate** (not a public release).

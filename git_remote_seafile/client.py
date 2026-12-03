@@ -762,6 +762,9 @@ class _PatientAdapter(HTTPAdapter):
     #: A request path whose 500 is an answer, not a hiccup: the session's three retries of a GET 500 cost 28 requests and about 12 s for one missing name in a zip task of 80 (round 29).
     ONE_TRY_PATHS = ("/zip-task/",)
 
+    #: Set by ``SeafileClient.wait_out_throttles``.  Off by default: the git helper renews a 60-second lock lease with these requests, and a minute's patience could outlast it (round 33).
+    patient = False
+
     def __init__(self, *args: Any, **kwargs: Any) -> None:
         super().__init__(*args, **kwargs)
         self._once = HTTPAdapter(max_retries=0, pool_connections=64, pool_maxsize=64)
@@ -774,7 +777,7 @@ class _PatientAdapter(HTTPAdapter):
     def send(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         global _THROTTLE_ANSWERS
         response = self._raw_send(request, *args, **kwargs)
-        if request.method not in ("GET", "HEAD", "OPTIONS"):
+        if not self.patient or request.method not in ("GET", "HEAD", "OPTIONS"):
             return response
         deadline = time.monotonic() + THROTTLE_PATIENCE_SECONDS
         while response.status_code == 429 and time.monotonic() < deadline:
@@ -1276,6 +1279,13 @@ class SeafileClient:
         adapter = _PatientAdapter(max_retries=retry, pool_connections=64, pool_maxsize=64)
         session.mount("http://", adapter)
         session.mount("https://", adapter)
+
+    def wait_out_throttles(self) -> None:
+        """Go on waiting out a 429 on requests that change nothing (``THROTTLE_PATIENCE_SECONDS``): for the blob commands, which hold no lock a wait could lose."""
+        for session in (self.session, self._file_session):
+            for adapter in session.adapters.values():
+                if isinstance(adapter, _PatientAdapter):
+                    adapter.patient = True
 
     def _transfer_session(self, url: str) -> requests.Session:
         """Pick the session to send a file transfer through.
