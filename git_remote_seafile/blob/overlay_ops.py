@@ -46,6 +46,7 @@ class Deleted:
     retried: bool = False           # the first record hid nothing it should have (a stale read gave it too low a ``seq``) and a second one was written
     tied: bool = False              # a layer listed in the record's own second still shows the path: unconfirmed (nothing is claimed), not retried
     proved: bool = True             # the read that judged it went through a proved root (``False``: no proved read could be had, so what was printed is unconfirmed)
+    undone: bool = False            # an ``undo`` of the record was listed before this command could say it was hidden: the other person's choice, never written over
 
 
 @dataclass
@@ -170,13 +171,17 @@ def _own_record(st: ov.Store, d: "Deleted") -> "Rec | None":
 
 def _state(st: ov.Store, d: "Deleted") -> str:
     """What a proved read says of one delete (D82/D109, round 28): ``unproved`` (the read does not list our own record: a consistent lagging replica passes every id check, only a record
-    we know we wrote can show it is not behind), ``stale`` (a layer **listed before** the record still shows what it should hide and the record's ``(seq, id)`` does not outrank it: the read the
+    we know we wrote can show it is not behind), ``undone`` (a counting ``undo`` cancels our record, whole or in part: someone's choice, and no
+    second record is written over it), ``stale`` (a layer **listed before** the record still shows what it should hide and the record's ``(seq, id)`` does not outrank it: the read the
     ``seq`` came from was stale), ``tied`` (the same, listed in the record's own second: another machine's later put cannot be told from a stale read, so nothing is claimed), or ``ok``.
     A layer the record outranks is hidden by it and can show only because an ``undo`` cancelled the record: that is the person's choice, never a stale read.  A layer listed after the record, or
     any later layer that shows the path, is another machine's later put: it is meant to show."""
     rec = _own_record(st, d)
     if rec is None:
         return "unproved"
+    cancels = st._undos_by_record().get(rec.id, ())
+    if any(u.obj["paths"] == "all" or not d.layer for u in cancels):    # a list-form undo of a layer delete cancels nothing (the format)
+        return "undone"
     gone = st.gone_layers()
     later: "set[str]" = set()                                           # per path: a later put of one path says nothing about another (round 33, Gemini B1)
     before: "set[str]" = set()
@@ -240,6 +245,8 @@ def _prove_hidden(writer: OverlayWriter, out: "list[Deleted]", machine: str, wai
     for d in out:
         if states[id(d)] == "tied":
             d.hidden, d.tied = False, True
+        elif states[id(d)] == "undone":
+            d.hidden, d.undone = False, True
     stale = [d for d in out if states[id(d)] == "stale"]
     if not stale:
         return
@@ -260,6 +267,7 @@ def _prove_hidden(writer: OverlayWriter, out: "list[Deleted]", machine: str, wai
         after = _state(st, d)
         d.hidden = after == "ok"
         d.tied = after == "tied"
+        d.undone = after == "undone"
 
 
 # ---- undo ---------------------------------------------------------------------------------------------------------------------------------------------

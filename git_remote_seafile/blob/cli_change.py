@@ -59,7 +59,9 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     for d in done:
         what = f"layer {d.target[:12]}" if d.layer else d.target
         cmd = f"sfblob undo --at {d.target[:12]}" if d.layer else f"sfblob undo {d.target}"
-        if d.tied:
+        if d.undone:
+            p.line(f"NOT deleted: the delete of {what} was undone while this command ran (another machine, or another window), and the undo is left as it is: run `sfblob ls`, and delete again if you meant it")
+        elif d.tied:
             p.line(f"NOT confirmed: {what} may still be in the view (a layer listed in the same second as the delete shows it, and that cannot be told from another machine's put a moment later): run `sfblob ls` and delete again if it is there")
         elif d.hidden and not d.proved:                       # success is said only of what was proved (round 34, Gemini D7)
             p.line(f"NOT confirmed: the delete of {what} is written, and the store could not be read back to prove it is hidden: run `sfblob ls`; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
@@ -67,7 +69,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.line(f"deleted {what}; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
         else:
             p.line(f"NOT deleted: {what} is still in the view after the delete was written twice (a layer listed before it still shows it): run " + (f"`sfblob ls --at {d.target[:12]}`" if d.layer else f"`sfblob ls {_quote(what)}`") + " and try again")
-        out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "retried": d.retried, "proved": d.proved, "tied": d.tied})
+        out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "retried": d.retried, "proved": d.proved, "tied": d.tied, "undone": d.undone})
     can_free, why_not = hk_mod.history_allows(store.client.get_history_limit(store.repo_id), wait)
     if mode_name == "auto" and not can_free:
         p.line(f"the bytes cannot be freed from this account yet: {why_not}")           # round 28 (DeepSeek R28-3, Gemini 5.1): never a date for a promise nothing keeps

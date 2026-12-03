@@ -56,6 +56,9 @@ class DeleteLooksAtEveryLayer(unittest.TestCase):
                 self.id, self.mtime, self.files, self.key = ident, mtime, files, (9, ident)
 
         class Store:
+            def _undos_by_record(self):
+                return {}
+
             def gone_layers(self):
                 return {}
 
