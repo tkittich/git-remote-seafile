@@ -175,5 +175,51 @@ class TheNewestSetting(_WithAStore):
         self.assertEqual(st.next_seq(), 6)
 
 
+class TheRunFileIsProved(_WithAStore):
+    """No test held this (found by the mutation check, 2026-12-03): a replica from before the run file answers the whole chain consistently; only the run file it lacks shows it.
+    A run that frees is stopped a second time (the quarantine asks for the run file too); a report-only run has only this."""
+
+    def test_a_report_only_run_decides_nothing_from_a_replica_from_before_it_started(self):
+        self.assertTrue(self.writer.put([self.spec]).stored)
+        self.assertTrue(hk.Housekeeper(self.store, "m1", local_now=self.now).report().decided)
+        snapshot = self.stub.snapshot()
+        run = hk.Housekeeper(self.store, "m2", local_now=self.now)
+        rep = self.run_lagging(run, snapshot)
+        self.assertFalse(rep.decided, rep)
+        self.assertIn("run file", rep.refused)
+
+    def run_lagging(self, run: "hk.Housekeeper", snapshot: "dict") -> "hk.Report":
+        real = run.writer.write_named
+
+        def then_lag(folder, name, body):
+            written = real(folder, name, body)
+            if name.endswith(".json"):
+                self.stub.lagging_replica(snapshot, lambda path, actor: True)
+            return written
+
+        with mock.patch.object(run.writer, "write_named", side_effect=then_lag):
+            rep = run.report()
+        self.stub.lag.clear()
+        return rep
+
+    def test_a_run_that_reads_a_replica_from_before_it_started_renames_nothing(self):
+        self.assertTrue(self.writer.put([self.spec]).stored)
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
+        self.delete("docs/a.txt")
+        self.stub.clock += 100 + ov.DRIFT + 10
+        self.assertTrue(hk.Housekeeper(self.store, "m1", local_now=self.now).report().deleted)      # gc/runs exists, and the control: a due object is freed
+        self.src.write_bytes(b"beta")
+        self.assertTrue(self.writer.put([self.spec]).stored)
+        self.delete("docs/a.txt", nonce="e" * 16)
+        self.stub.clock += 100 + ov.DRIFT + 10
+        before = {k for k in self.files() if "/blobs/" in k}
+        snapshot = self.stub.snapshot()
+        run = hk.Housekeeper(self.store, "m2", local_now=self.now)
+        rep = self.run_lagging(run, snapshot)
+        self.assertEqual((rep.tombstoned, rep.deleted, rep.decided), ([], [], False), rep.refused)
+        self.assertIn("run file", rep.refused)
+        self.assertEqual({k for k in self.files() if "/blobs/" in k}, before)
+
+
 if __name__ == "__main__":
     unittest.main()
