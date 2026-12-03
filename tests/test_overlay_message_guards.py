@@ -19,7 +19,7 @@ BLOB = PKG / "blob"
 
 
 class TheOnePlaceForNow(unittest.TestCase):
-    ALLOWED = {"overlay_ops.py": None, "overlay_cli.py": 1}              # overlay_cli: ``get --at 7d`` counts back from the floor on purpose (a date the person reads, not a decision)
+    ALLOWED = {"overlay_ops.py": None, "cli_common.py": 1}                # cli_common: ``get --at 7d`` counts back from the floor on purpose (a date the person reads, not a decision)
 
     def test_only_overlay_ops_reads_the_server_floor(self):
         for path in sorted(BLOB.glob("*.py")):

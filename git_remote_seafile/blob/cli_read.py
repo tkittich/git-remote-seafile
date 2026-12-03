@@ -1,0 +1,345 @@
+"""``get`` and ``ls``."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import stat
+from dataclasses import dataclass
+from pathlib import Path, PurePath
+from typing import Any
+
+
+from ..client import SeafileAPIError, SeafileConnectionError
+from . import names, overlay_ops, refs
+from . import overlay as ov
+from .names import NamesError
+from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
+                              require_write, session_of)
+from .store import Store, StoreError, StoreTransportError
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _rescue_any, _sha256, _size, _view_at, _what, _who_wrote)
+
+
+# ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
+@dataclass
+class _Target:
+    typed: str
+    name: str
+    route: str                                  # "path" or "name"
+    base: "str | None"                          # the typed absolute path (route "path")
+    contents: bool = False
+    top: bool = False                           # ``/``: the whole store, every form (``""`` otherwise means home: the names that do not start with ``+``)
+
+
+def _under(view: "dict[str, Any]", name: str, home: bool = True) -> "list[str]":
+    """The stored paths that are *name* or below it.  ``""`` is **home** (every name that does not start with ``+``) unless *home* is false, which is the whole store (``/``)."""
+    if name == "":
+        return sorted(p for p in view if not (home and p.startswith("+")))
+    pre = name + "/"
+    return sorted(p for p in view if p == name or p.startswith(pre))
+
+
+def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed: str) -> _Target:
+    contents = typed.endswith("/") or typed.endswith("\\") or typed == "."
+    trimmed = typed.rstrip("/\\") if typed not in ("/", "\\") else ""
+    absolute = m.realpath(os.path.join(m.cwd(), typed))
+    try:
+        as_path = names.name_of(absolute, flavor=m.flavor, home=m.realpath(m.home), wsl_mounts=m.wsl_mounts)
+    except NamesError:
+        as_path = None
+    if as_path is not None and typed not in ("/",) and _under(view, as_path) and not (typed.startswith("+") and not os.path.exists(absolute)):
+        return _Target(typed, as_path, "path", absolute, contents)
+    nm = trimmed.replace("\\", "/")
+    if nm == "" and typed in ("/", "\\"):
+        return _Target(typed, "", "name", None, True, True)
+    if _under(view, nm):
+        return _Target(typed, nm, "name", None, contents)
+    raise Refusal("not-found", f"{typed} is not in the store", f"sfblob ls {_quote(typed.rstrip('/').rstrip(chr(92)))}   (searches the names for it; `sfblob ls` lists what is stored)")
+
+
+def _restore_rel(stored: str, name: str, contents: bool) -> "list[str]":
+    if name == "":
+        return stored.split("/")
+    return names.relative_to_leaf(stored, name, contents=contents)
+
+
+def _destination(m: Machine, entry: "dict[str, Any]", tgt: "_Target", args: argparse.Namespace, stored: str, single: bool,
+                 own: "tuple[PurePath, list[str]] | None") -> "tuple[str, PurePath]":
+    """**The one place a ``get`` decides where a file goes** (round 24, A1): ``(safe root, target)`` for the typed path, a typed name (into this machine's own place) and ``-o DIR`` / ``-o FILE``
+    alike.  Every component of what is below the root passes ``names.restore_path``; the root is where the person said, or home, or the folder of a known root, never a link-resolved parent."""
+    flavor = m.flavor
+    suffix = stored.split("/") if tgt.name == "" else ([] if stored == tgt.name else stored[len(tgt.name):].lstrip("/").split("/"))
+    if args.output:
+        out = m.realpath(os.path.join(m.cwd(), args.output))
+        if single and not os.path.isdir(out) and not args.output.endswith(("/", "\\")):         # ``-o FILE``: this one file under the name the person gives it
+            names.check_leaf(os.path.basename(out), flavor)
+            return os.path.dirname(out), _pure(flavor)(out)
+        rel = stored.split("/") if tgt.top else _restore_rel(stored, tgt.name, tgt.contents)
+        return out, names.restore_path(rel, out, flavor)
+    if tgt.route == "path":
+        base = tgt.base or ""
+        if stored == tgt.name:                                                                        # one file typed by its path: its own folder is the root
+            names.check_leaf(os.path.basename(base), flavor)
+            return os.path.dirname(base), _pure(flavor)(base)
+        return base, names.restore_path(suffix, base, flavor)
+    assert own is not None
+    base_dir, rest = own
+    return str(base_dir), names.restore_path([*rest, *suffix], str(base_dir), flavor)
+
+
+def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite: bool) -> None:
+    """Download and prove *h* into *tpath*.  An existing file is replaced **only after** the new one is proved (``--overwrite`` used to unlink first and lose the file when the download failed)."""
+    ref = refs.full(f"sha256:{h}")
+    dest = tpath
+    if tpath.exists() or tpath.is_symlink():
+        dest = tpath.with_name(f".sfblob-new-{os.urandom(6).hex()}")
+    try:
+        try:
+            store.get_to(ref, dest)
+        except StoreError as exc:
+            if "not in the store" in str(exc) and _rescue_any(store, h):
+                p.note(f"Note: {stored}: housekeeping had quarantined the object; it was brought back")
+                store.get_to(ref, dest)
+            else:
+                raise
+        if dest != tpath:
+            os.replace(dest, tpath)
+    finally:
+        if dest != tpath:
+            try:
+                dest.unlink()
+            except OSError:
+                pass
+
+
+def _prefetch_small(m: Machine, entry: "dict[str, Any]", store: Store, tgt: "_Target", args: argparse.Namespace, matched: "list[str]", view: "dict[str, Any]", single: bool,
+                    own: "tuple[PurePath, list[str]] | None") -> None:
+    """Round 29, slice 2b: the small objects this ``get`` will fetch come into the cache by zip task first (about a task a fan-out folder instead of three requests an object); every object is then
+    taken from the cache by the ordinary path, which still proves, rescues and reports.  A file that is already there and is not replaced is not fetched; any failure here is silent."""
+    wanted: "list[tuple[str, int]]" = []
+    for stored in matched:
+        h, size = view[stored][0], view[stored][1]
+        try:
+            _root, target = _destination(m, entry, tgt, args, stored, single, own)
+        except NamesError:
+            continue
+        tpath = Path(str(target))
+        if (tpath.exists() or tpath.is_symlink()) and not args.overwrite:
+            continue
+        if isinstance(size, int):
+            wanted.append((h, size))
+    try:
+        store.prefetch_zip(wanted)
+    except (SeafileAPIError, StoreError, OSError):
+        pass
+
+
+def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    sess = open_session(m, args.store)
+    name, entry, store = sess.name, sess.entry, sess.store
+    read_warning(store, p)
+    st = sess.writer.read_store()
+    view = _view_at(st, args.at, overlay_ops.server_now(store, st))
+    flavor = m.flavor
+    home = m.realpath(m.home)
+    restored = skipped = failed = 0
+    total = 0
+    transport = False
+    problems: "list[str]" = []
+    results: "list[dict[str, Any]]" = []
+    folded: "dict[str, str]" = {}
+    fold = _folds_case(m)
+    plans = [(typed, _resolve(m, entry, view, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
+    for typed, tgt in plans:
+        if tgt.route == "name":                                                                 # a path needs no comment; a stored name says what it was taken for
+            p.line(f"{typed}: used as a stored name ({tgt.name or 'the whole store'})")
+        own: "tuple[PurePath, list[str]] | None" = None
+        if tgt.route == "name" and not args.output:
+            if tgt.top:
+                raise Refusal("needs-output", "the whole store is not written anywhere by itself", "sfblob get / -o DIR")
+            try:
+                own = names.own_base(tgt.name, flavor=flavor, home=home, roots=m.roots.load())
+            except NamesError as exc:
+                raise Refusal("name", str(exc), exc.hint) from None
+            if own is not None and tgt.name.startswith("+") and not os.path.isdir(own[0]):
+                first = tgt.name.split("/")[0]                          # a root whose registered folder is gone (moved or renamed): never recreate the old path (round 25)
+                raise Refusal("root-moved", f"the folder this machine registered for {first} is not there ({own[0]})", f"sfblob root {first[1:]} NEWFOLDER   or   sfblob get {tgt.typed} -o DIR")
+            if own is None:
+                first = tgt.name.split("/")[0]
+                if first.startswith("+") and first != "+abs":
+                    raise Refusal("unknown-root", f"this machine has no folder for {first}", f"sfblob root {first[1:]} FOLDER   or   sfblob get {tgt.typed} -o DIR")
+                raise Refusal("needs-output", f"{tgt.name} is a name from outside your own place: it is not written anywhere by itself", f"sfblob get {tgt.typed} -o DIR")
+        matched = _under(view, tgt.name, home=not tgt.top)
+        single = len(matched) == 1 and matched[0] == tgt.name
+        if not args.dry_run and len(matched) >= 2:
+            _prefetch_small(m, entry, store, tgt, args, matched, view, single, own)
+        for stored in matched:
+            h, size, mtime_ns, executable = view[stored]
+            try:
+                dest_root, target = _destination(m, entry, tgt, args, stored, single, own)
+            except NamesError as exc:
+                problems.append(f"{stored}: {exc}")
+                failed += 1
+                continue
+            tpath = Path(str(target))
+            line = f"restoring {stored} -> {tpath}"
+            if args.dry_run:
+                p.line("would " + line)
+                continue
+            key = str(tpath).casefold() if fold else str(tpath)
+            if key in folded and folded[key] != stored:
+                problems.append(f"{stored}: would replace {folded[key]} (the names differ only by case and this volume does not tell them apart): -o DIR puts it elsewhere")
+                failed += 1
+                results.append({"path": stored, "to": str(tpath), "status": "case clash"})
+                continue
+            folded[key] = stored
+            if tpath.exists() or tpath.is_symlink():
+                if tpath.is_file() and not tpath.is_symlink() and _sha256(tpath) == h and not args.overwrite:
+                    skipped += 1
+                    results.append({"path": stored, "to": str(tpath), "status": "already there"})
+                    continue
+                if not args.overwrite:
+                    who = _who_wrote(store, st, stored, h)
+                    by = f"; the stored version was written by {who[1]} ({overlay_ops.iso(who[2])})" if who is not None else ""
+                    problems.append(f"{tpath}: skipped, differs{by} (--overwrite replaces it, -o DIR puts the copy elsewhere)")
+                    failed += 1
+                    results.append({"path": stored, "to": str(tpath), "status": "skipped, differs"})
+                    continue
+                if tpath.is_dir() and not tpath.is_symlink():
+                    problems.append(f"{tpath}: is a folder here and a file in the store: -o DIR puts the copy elsewhere")
+                    failed += 1
+                    continue
+            try:
+                names.make_dirs_under(dest_root, tpath.parent)
+                names.ensure_contained(dest_root, str(tpath.parent))
+                _fetch(store, p, stored, h, tpath, bool(args.overwrite))
+                names.ensure_contained(dest_root, str(tpath))                               # re-checked after the download, not only before
+                try:
+                    os.utime(tpath, ns=(mtime_ns, mtime_ns))
+                except (OverflowError, ValueError):                                          # a record may carry any integer (round 33)
+                    p.note(f"Note: {stored}: its stored time is not one this system can set; the file is restored with the time of now")
+                if executable and flavor == "posix":
+                    tpath.chmod(tpath.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+            except (SeafileConnectionError, StoreTransportError) as exc:
+                problems.append(f"{stored}: the connection failed: {exc}")
+                failed += 1
+                transport = True
+                break
+            except (NamesError, StoreError, OSError, SeafileAPIError) as exc:
+                problems.append(f"{stored}: {exc}" + ("   (close the program that is using it, or put the copy elsewhere: -o DIR)" if isinstance(exc, PermissionError) else ""))
+                failed += 1
+                results.append({"path": stored, "to": str(tpath), "status": "failed"})
+                continue
+            p.line(line)
+            restored += 1
+            total += size
+            results.append({"path": stored, "to": str(tpath), "status": "restored"})
+        if transport:
+            break
+    for pr in problems:
+        p.note(f"Skipped: {pr}")
+    if transport:
+        p.note("Hint: check your network connection and run the same command again; what is already there is skipped")
+    if not args.dry_run:
+        p.line(f"proved {_n(restored, 'file')}, {_size(total)}" + (f"; {skipped} already there" if skipped else "") + (f"; {failed} not restored" if failed else ""))
+    p.result({"store": name, "restored": restored, "already_there": skipped, "failed": failed, "bytes": total, "files": results})
+    return EXIT_TRANSPORT if transport else (EXIT_PARTIAL if failed else 0)
+
+
+# ---- ls -----------------------------------------------------------------------------------------------------------------------------------------------
+def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    sess = open_session(m, args.store)
+    name, entry, store = sess.name, sess.entry, sess.store
+    read_warning(store, p)
+    st = sess.writer.read_store()
+    if args.deleted:
+        rows = []
+        now_ts = overlay_ops.server_now(store, st)
+        for d in overlay_ops.restorable(st, now_ts):
+            until = d.mtime + d.obj["wait"] - ov.DRIFT
+            window = f"undo until {overlay_ops.iso(until)}" if until >= now_ts else f"undo window ended {overlay_ops.iso(until)}"
+            p.line(f"{d.id[:12]}  {_what(d)}  deleted {overlay_ops.iso(d.mtime)}  {window}")
+            rows.append({"id": d.id, "target": _what(d), "deleted": d.mtime, "undo_until": until})
+        if not rows:
+            p.line("nothing deleted can be undone")
+        p.result({"store": name, "deleted": rows})
+        return 0
+    view = _view_at(st, args.at, overlay_ops.server_now(store, st))
+    typed = args.path or "."
+    if args.history:
+        return _ls_history(m, p, entry, st, name, args.path)
+    top = typed in ("/", "\\")
+    if top:
+        base = ""
+    else:
+        try:
+            tgt = _resolve(m, entry, view, typed)
+            base = tgt.name
+            top = tgt.top
+        except Refusal as exc:
+            if args.path is None:                                       # a bare ``ls`` outside every place lists the top, never searches for "."
+                base, top = "", True
+            else:
+                hits = sorted(x for x in view if typed.lower() in x.lower())
+                if not hits:
+                    raise Refusal(exc.code, exc.reason, "`sfblob ls` lists what is stored") from None          # (the resolver's own hint is this very command)
+                p.line(f"no path {typed}; names containing it:")
+                for h in hits[:200]:
+                    p.line(h)
+                if len(hits) > 200:
+                    p.line(f"... and {len(hits) - 200} more: type more of the name")
+                p.result({"store": name, "matched": hits[:200], "more": max(0, len(hits) - 200)})
+                return 0
+    kids: "dict[str, str]" = {}
+    pre = base + "/" if base else ""
+    if base and base in view:
+        h, size, mtime_ns, _x = view[base]
+        p.line(f"{base}  {_size(size)}" + (f"  {overlay_ops.iso(mtime_ns / 1e9)}" if args.long else ""))
+        if args.long:
+            freed = overlay_ops.freed_by(st, [base], [], overlay_ops.store_wait(st))
+            p.line(f"deleting it frees {_size(freed)} of the library's quota once its wait is over; the server's disk follows its own history expiry")
+        p.result({"store": name, "entries": [base]})
+        return 0
+    if not view:
+        p.line(f"store {name} is empty: sfblob put PATH")
+    for stored in view:
+        if not top and base == "" and stored.startswith("+"):
+            continue                                                    # home does not list the tool's forms (``+abs``, ``+work``): ``ls /`` does
+        if stored.startswith(pre):
+            rest = stored[len(pre):]
+            first, _, tail = rest.partition("/")
+            kids[first] = "dir" if tail else stored
+    for k in sorted(kids):
+        if kids[k] == "dir":
+            p.line(f"{k}/")
+        elif args.long:
+            _h, size, mtime_ns, _x = view[kids[k]]
+            p.line(f"{k}  {_size(size)}  {overlay_ops.iso(mtime_ns / 1e9)}")
+        else:
+            p.line(f"{k}  {_size(view[kids[k]][1])}")
+    if base and args.long:
+        freed = overlay_ops.freed_by(st, [base], [], overlay_ops.store_wait(st))
+        p.line(f"deleting {base} frees {_size(freed)} of the library's quota once its wait is over; the server's disk follows its own history expiry")
+    p.result({"store": name, "entries": sorted(kids)})
+    return 0
+
+
+def _ls_history(m: Machine, p: Printer, entry: "dict[str, Any]", st: Any, name: str, typed: "str | None") -> int:
+    """Every layer that touched a path, newest first, with its id (what ``--at ID`` takes), its listed time and its machine: the order the view uses."""
+    if typed is None:
+        raise Refusal("usage", "ls --history needs a path", "sfblob ls --history PATH")
+    rows = []
+    for cand in _candidates(m, entry, typed):
+        for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
+            hit = {pth: v for pth, v in ov.entries_of(layer).items() if pth == cand or pth.startswith(cand + "/")}
+            if hit:
+                rows.append({"layer": layer.id, "listed": layer.mtime, "machine": layer.obj.get("machine"), "files": len(hit), "bytes": sum(v[1] for v in hit.values())})
+        if rows:
+            break
+    if not rows:
+        raise Refusal("not-found", f"no layer has touched {typed}", f"sfblob ls {_quote(typed)}   (searches the names for it)")
+    for r in rows:
+        p.line(f"{r['layer'][:12]}  {overlay_ops.iso(r['listed'])}  {r['machine']}  {_n(r['files'], 'file')}, {_size(r['bytes'])}")
+    p.line("a version comes back with: sfblob get PATH --at ID")
+    p.result({"store": name, "history": rows})
+    return 0

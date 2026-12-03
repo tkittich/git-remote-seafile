@@ -5,6 +5,7 @@ from __future__ import annotations
 import io
 import json
 import pathlib
+import re
 import sys
 import unittest
 from unittest import mock
@@ -141,6 +142,15 @@ class Commands(_Cli):
         code, _out, err = self.sf("undo", "--at", "abcdef012345")
         self.assertEqual(code, 1)
         self.assertIn("a file deleted by its path is undone by its path", err)
+
+
+class TheFacade(unittest.TestCase):
+    def test_every_name_the_tools_use_is_still_on_overlay_cli(self):
+        """The Docker probes are not run by the gates: a name that moved out of the facade would break them unseen (it did, in the split of 2026-12-03)."""
+        used: "set[str]" = set()
+        for p in (pathlib.Path(__file__).resolve().parent.parent / "tools").glob("*.py"):
+            used |= set(re.findall(r"\boverlay_cli\.([A-Za-z_]\w*)", p.read_text(encoding="utf-8")))
+        self.assertEqual(sorted(n for n in used - {"py"} if not hasattr(overlay_cli, n)), [])
 
 
 class OptionsBeforeTheCommand(unittest.TestCase):

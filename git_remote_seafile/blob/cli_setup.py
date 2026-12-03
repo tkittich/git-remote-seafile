@@ -1,0 +1,321 @@
+"""``init``, ``migrate``, ``root``, ``config`` and ``free``."""
+
+from __future__ import annotations
+
+import argparse
+import os
+import re
+import time
+from pathlib import Path
+from typing import Any
+
+
+from ..client import SeafileAPIError
+from ..snapshot.common import SnapshotError
+from . import names, overlay_hk as hk_mod, overlay_ops, refs, settings as settings_mod
+from . import record as record_mod
+from .names import NamesError
+from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
+                              require_write, session_of)
+from .store import Store, StoreError
+from .cli_common import (Machine, Printer, STORE_SETTINGS, _ask, _quote, _save, _setting_now, _show_wait, _size, _store_made_by_011, parse_duration)
+
+
+def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    if not args.address:
+        libs = m.libraries() if m.libraries is not None else None
+        if libs:
+            p.line("libraries this login can see:")
+            for lib in libs:
+                p.line(f"  {lib}")
+            p.line("next: sfblob init seafile://LIBRARY/FOLDER")
+            p.result({"libraries": libs})
+            return 0
+        raise Refusal("no-address", "init needs the store's address", "sfblob init seafile://LIBRARY/FOLDER")
+    from ..url import parse_seafile_url
+    try:
+        parsed = parse_seafile_url(args.address)
+    except ValueError as exc:
+        raise Refusal("bad-address", f"not a seafile:// address: {exc}", "sfblob init seafile://LIBRARY/FOLDER") from None
+    store = open_address(m, args.address)
+    data = load_config(m)
+    stores = data["stores"]
+    for n, e in stores.items():
+        if e["address"] == args.address:
+            p.line(f"store {n} is already set up here ({args.address})")
+            p.result({"store": n, "created": False})
+            return 0
+    base = parsed.library_name
+    name = args.store or (base if base not in stores else f"{base}-{parsed.repo_path.strip('/').replace('/', '-') or 'store'}")
+    if name in stores:
+        raise Refusal("name-taken", f"a store called {name!r} is already set up here ({stores[name]['address']})", "pick another name: sfblob init ADDRESS --store NAME")
+    if args.dry_run:
+        p.line(f"store {name}: would be set up here ({args.address}); nothing is written")
+        p.result({"store": name, "created": False, "dry_run": True})
+        return 0
+    store.made_here = False
+    store.check_root(create=True)
+    if store.made_here:
+        store.lock()                                    # a new store: no 0.11 object can be in it
+    entry: "dict[str, Any]" = {"address": args.address}
+    stores[name] = entry
+    _save(m, data)
+    home = m.realpath(m.home)
+    p.line(f"store {name}: files under {home} are named from there")
+    acc = library_access(store)
+    for note in acc.notes(store, args.address):
+        p.note(f"Note: {note}")
+    old = _store_made_by_011(store)
+    if old:
+        p.line(f"this is a 0.11 store ({old}): `sfblob migrate` names what it holds under migrated/ (it changes and frees nothing)")
+    p.line("next: sfblob put PATH   (stores files and folders)   or   sfblob ls")
+    p.result({"store": name, "created": True, "owner": acc.owner, "mine": acc.mine, "permission": acc.permission, "shared_with": acc.shared_with})
+    return 0
+
+
+# ---- migrate ------------------------------------------------------------------------------------------------------------------------------------------
+def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    """A 0.11 store becomes readable here (BLOB_FOR_A_PERSON.md section 11): one layer per pin, one for what no pin holds; additive, nothing is freed."""
+    from . import overlay_migrate
+    sess = open_session(m, args.store)
+    name, store = sess.name, sess.store
+    sess.require_write()                                                # before a dry run too: it must not predict a success the real run refuses
+    store.check_root(create=False)
+    if args.from_payload_vault:
+        if args.record:
+            raise Refusal("usage", "--record names files of a 0.11 store and does not go with --from-payload-vault", "sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT")
+        return _migrate_payload(m, p, args, sess)
+    if args.snapshot or args.name:
+        raise Refusal("usage", "--snapshot and --name go with --from-payload-vault", "sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV")
+    st = sess.writer.read_store()
+    for given in args.record:                                           # a flag typed on the command line is checked strictly (round 27, Gemini 4.2.4): a typo must not write sha256- names with exit 0
+        try:
+            record_mod.parse(Path(given).read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError, record_mod.RecordError) as exc:
+            raise Refusal("bad-record", f"{given} is not a record file ({exc})", "name a record file 0.11 wrote (its `put -r DIR --record FILE`), or leave --record out") from None
+    plan = overlay_migrate.make_plan(store, st, [Path(x) for x in args.record])
+    for note in plan.notes:
+        p.note(f"Note: {note}")
+    todo = [x for x in plan.layers if not x.already]
+    if args.dry_run:
+        for layer in plan.layers:
+            p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))
+        p.line(f"store {name}: would migrate {_n(len(todo), 'folder')}, {_n(sum(len(x.files) for x in todo), 'file')}"
+               + ("" if store.locked else " and then stop 0.11 machines from writing to it") + "; nothing is written")
+        p.result({"store": name, "dry_run": True, "folders": len(todo), "files": sum(len(x.files) for x in todo), "holes": len(plan.holes)})
+        return 0
+    written = 0
+    failed: "list[str]" = []
+
+    def write(what: "overlay_migrate.Plan") -> None:
+        nonlocal written
+        for layer, result in overlay_migrate.write_plan(sess.writer, what):
+            if result.outcome == "stored":
+                written += 1
+                p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}")
+            else:
+                failed.append(layer.folder)
+                p.note(f"Note: {layer.folder}/ was not written: {result.why or result.outcome}")
+
+    write(plan)
+    if not failed and not store.locked:
+        # Everything is named: keep 0.11 writers out, then name once more what a 0.11 machine added while this ran (one already past its marker check can still be writing).
+        store.lock()
+        write(overlay_migrate.make_plan(store, sess.writer.read_store(), [Path(x) for x in args.record], every=True))
+        p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob migrate` once more if one was)")
+    if plan.holes:
+        by_pin: "dict[str, int]" = {}
+        for pin, _h in plan.holes:
+            by_pin[pin] = by_pin.get(pin, 0) + 1
+        p.note("Note: pins that name objects the store does not hold (0.11 allowed it): " + ", ".join(f"{pin} ({_n(k, 'object')})" for pin, k in sorted(by_pin.items())))
+    if plan.empty_pins:
+        p.note("Note: empty pins, nothing to name: " + ", ".join(plan.empty_pins))
+    p.line(f"store {name}: migrated {_n(written, 'folder')}" + (f", {_n(len(plan.layers) - len(todo), 'folder')} already there" if len(plan.layers) != len(todo) else "")
+           + f"; {_n(plan.files, 'file')} in all, {plan.named} named from a record or the put log, the rest sha256-NAME")
+    if todo:
+        p.line("0.11 kept no times: every migrated file has the time of this migration and is not executable; nothing was changed or freed")
+    p.line("next: sfblob ls migrated")
+    p.result({"store": name, "folders": written, "already": len(plan.layers) - len(todo), "files": plan.files, "holes": len(plan.holes), "failed": failed})
+    return 1 if failed else 0
+
+
+def _open_vault(m: Machine, url: str) -> Store:
+    if m.open_vault is not None:
+        return m.open_vault(url)
+    from . import cli as blob_cli
+    blob_cli._PAYLOAD_VAULT = True
+    try:
+        return blob_cli.open_store(url, str(m.objects_dir) if m.objects_dir else None)
+    finally:
+        blob_cli._PAYLOAD_VAULT = False
+
+
+def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Session) -> int:
+    """``migrate --from-payload-vault URL``: copy the snapshot's payload objects inside the library (server-side) and name them under ``payload/NAME/``; the vault is never changed (PLAN_0.12 D1)."""
+    from . import cli as blob_cli
+    from . import overlay_migrate, overlay_payload, payload_view
+    name, store = sess.name, sess.store
+    st = sess.writer.read_store()
+    url = args.from_payload_vault
+    folder = args.name or (re.sub(r"[^A-Za-z0-9._-]", "-", url.rstrip("/").rsplit("/", 1)[-1]) or "vault")
+    try:
+        vault = _open_vault(m, url)
+        vault.check_root(create=False)
+        manifest, other = blob_cli._manifest_of_vault(url, args.snapshot)
+        entries = payload_view.records_from_manifest(manifest)
+        plan = overlay_payload.make_plan(store, vault, st, entries, folder)
+    except (StoreError, SeafileAPIError, blob_cli.UsageError, record_mod.RecordError, OSError, SnapshotError, refs.RefError) as exc:
+        raise Refusal("payload-vault", str(exc), "name a vault in the store's own library: seafile://LIBRARY/VAULT; the snapshot must have a payload manifest") from None
+    if other:
+        p.note(f"Note: {other} other file(s) of this snapshot are kept in git, not in the payload, and are not named here")
+    for path, h in plan.gone[:5]:
+        p.note(f"Note: {path} ({h[:12]}) is in the snapshot's manifest but the vault no longer holds its object (a payload gc pruned it): not named")
+    for path, h in plan.wrong_size[:5]:
+        p.note(f"Note: {path} ({h[:12]}) is not the size the manifest says: not named")
+    if plan.gone or plan.wrong_size:
+        p.note(f"Note: {_n(len(plan.gone), 'file')} gone from the vault, {_n(len(plan.wrong_size), 'file')} of the wrong size")
+    quota = f"{_n(plan.copy_count, 'object')} to copy, {_size(plan.copy_bytes)}: Seafile counts a server-side copy against the account's quota in full, though the disk shares the blocks"
+    if args.dry_run:
+        p.line(f"store {name}: would name {_n(len(plan.layer.files), 'file')} under {plan.layer.folder}/" + (" (already there)" if plan.layer.already else ""))
+        p.line(f"  {quota}")
+        p.result({"store": name, "dry_run": True, "files": len(plan.layer.files), "copy": plan.copy_count, "copy_bytes": plan.copy_bytes, "gone": len(plan.gone)})
+        return 0
+    if not plan.layer.files:
+        raise Refusal("nothing", f"nothing to name: {_n(len(plan.gone), 'file')} gone from the vault, {_n(len(plan.wrong_size), 'file')} of the wrong size, and the snapshot holds no other payload file", "check the snapshot with --snapshot REV")
+    if plan.copy_count:
+        _ask(m, f"store {name}: {quota}. Copy?", bool(args.yes))
+        failed = overlay_payload.copy_objects(store, vault, plan)
+        if failed:                                                       # round 28 (Gemini 3.1, DeepSeek R28-7): nothing is named from a copy that did not finish, and an earlier snapshot's names are not replaced by a partial one
+            p.line(f"store {name}: {_n(len(failed), 'object')} of {plan.copy_count} did not arrive at the right size: nothing was named; run the command again (the {plan.copy_count - len(failed)} that arrived are kept)")
+            p.result({"store": name, "folder": plan.layer.folder, "files": 0, "copied": plan.copy_count - len(failed), "failed": len(failed), "gone": len(plan.gone), "wrong_size": len(plan.wrong_size)})
+            return 1
+    written = overlay_migrate.write_plan(sess.writer, overlay_migrate.Plan(layers=[plan.layer]))
+    ok = all(r.outcome == "stored" for _l, r in written)
+    p.line(f"store {name}: named {_n(len(plan.layer.files), 'file')} under {plan.layer.folder}/" + (" (already there)" if plan.layer.already else "") + f"; copied {_n(plan.copy_count, 'object')}; the vault is unchanged")
+    p.line(f"next: sfblob ls {plan.layer.folder}")
+    p.result({"store": name, "folder": plan.layer.folder, "files": len(plan.layer.files), "copied": plan.copy_count, "failed": 0, "gone": len(plan.gone), "wrong_size": len(plan.wrong_size)})
+    return 0 if ok else 1
+
+
+# ---- free ----------------------------------------------------------------------------------------------------------------------------------------------
+def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    """``sfblob free``: housekeeping run after run until nothing is due (round 28).  Each run is the ordinary one (bounded by its time budget, every guard kept, a run that dies is adopted by
+    the next); this only asks for the next without waiting for the next command or the next day.  It stops when nothing is due, when a run makes no progress (and says why), at ``--max-time``,
+    or at Ctrl-C."""
+    sess = open_session(m, args.store)
+    sess.require_write()
+    store, writer = sess.store, sess.writer
+    store.check_root(create=False)
+    st = writer.read_store()
+    mode = _setting_now(st, "housekeeping")[0]
+    if mode != "auto":
+        raise Refusal("not-auto", f"housekeeping is {mode}: `free` frees nothing until it is `auto`", "sfblob config housekeeping auto   (read the guide's section 4 first)")
+    limit = parse_duration(args.max_time)
+    clock = m.now or time.time
+    started = clock()
+    runs: "list[dict[str, Any]]" = []
+    total_objects = total_bytes = 0
+    why = "nothing is due"
+    try:
+        while True:
+            report = hk_mod.Housekeeper(store, m.label, local_now=clock, writer=writer).report()
+            deleted = len(report.deleted)
+            total_objects += deleted
+            total_bytes += report.freed_bytes
+            left = max(len(report.due) - len(report.tombstoned), 0)
+            runs.append({"run": report.run, "due": len(report.due), "deleted": deleted, "bytes": report.freed_bytes, "left": left})
+            p.line(f"run {len(runs)}: freed {_n(deleted, 'object')} ({_size(report.freed_bytes)}); {left} still due" + (f"; {report.refused}" if report.refused else ""))
+            for note in report.notes:
+                p.note(f"Note: {note}")
+            if report.refused or report.blocked:
+                why = report.refused or report.blocked_why or "a guard refused"
+                break
+            progress = deleted + len(report.tombstoned) + len(report.adopted)
+            if not report.due and not progress:
+                break
+            if progress == 0:
+                why = "a run made no progress: see the notes above"
+                break
+            if clock() - started >= limit:
+                why = f"--max-time {args.max_time} reached; run `sfblob free` again for the rest"
+                break
+    except KeyboardInterrupt:
+        why = "interrupted: what a run left is adopted by the next one"
+    p.line(f"store {sess.name}: freed {_n(total_objects, 'object')} ({_size(total_bytes)}) in {_n(len(runs), 'run')}; {why}")
+    p.result({"store": sess.name, "runs": runs, "objects": total_objects, "bytes": total_bytes, "stopped": why})
+    if why.startswith("interrupted"):
+        return 130
+    return 0 if why == "nothing is due" or why.startswith("--max-time") else 1
+
+
+# ---- root ---------------------------------------------------------------------------------------------------------------------------------------------
+def cmd_root(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    if args.remove:
+        if args.dry_run:
+            p.line(f"would forget {args.name} on this machine; nothing is changed")
+            p.result({"root": args.name, "removed": False, "dry_run": True})
+            return 0
+        m.roots.remove(args.name)
+        p.line(f"{args.name} is forgotten on this machine (the marker file stays in the folder)")
+        p.result({"root": args.name, "removed": True})
+        return 0
+    folder = m.realpath(os.path.join(m.cwd(), args.folder) if args.folder else m.cwd())
+    try:
+        names.check_root_name(args.name)
+        if args.dry_run:
+            p.line(f"would make {folder} the root +{args.name}")
+        else:
+            names.make_root(folder, args.name, m.roots)
+            p.line(f"{folder} is now +{args.name}")
+    except NamesError as exc:
+        raise Refusal("root", str(exc), exc.hint.replace("FOLDER", _quote(folder))) from None
+    p.result({"root": args.name, "folder": folder, "dry_run": bool(args.dry_run)})
+    return 0
+
+
+def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    sess = open_session(m, args.store)
+    name, store = sess.name, sess.store
+    writer = sess.writer
+    st = writer.read_store()
+    if not args.name:
+        docs = {}
+        for n in STORE_SETTINGS:
+            value, set_ = _setting_now(st, n)
+            shown = _show_wait(value) if n == "wait" else value
+            p.line(f"{n} = {shown}" + ("" if set_ else "  (the default; nothing was set)"))
+            docs[n] = {"value": value, "set": set_}
+        p.result({"store": name, "settings": docs})
+        return 0
+    if args.name not in STORE_SETTINGS:
+        why = settings_mod.refusal(args.name, args.value)
+        raise Refusal("unknown-setting", why or f"{args.name!r} is not a setting of a store", "sfblob config   (lists the settings)")
+    if args.value is not None:
+        require_write(store)
+    if args.value is None:
+        value, set_ = _setting_now(st, args.name)
+        p.line(f"{args.name} = " + (_show_wait(value) if args.name == "wait" else str(value)) + ("" if set_ else "  (the default)"))
+        p.result({"store": name, "name": args.name, "value": value, "set": set_})
+        return 0
+    value = parse_duration(args.value) if args.name == "wait" else args.value
+    why = settings_mod.refusal(args.name, value)
+    if why:
+        raise Refusal("setting", why)
+    if args.dry_run:
+        p.line(f"would set {args.name} = {args.value}")
+        p.result({"store": name, "name": args.name, "value": value, "dry_run": True})
+        return 0
+    try:
+        overlay_ops._gate(writer)
+        rec = {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": writer.read_store().next_seq(), "name": args.name, "value": value, "machine": m.label}
+        writer.write_record("setting", rec)
+        now = writer.read_store().setting(args.name)
+    except (StoreError, SeafileAPIError) as exc:
+        raise Refusal("setting", str(exc)) from None
+    if now is None or now.obj["value"] != value:
+        raise Refusal("setting-lost", f"another setting of {args.name} was written at the same moment and wins", f"run it again: sfblob config {args.name} {args.value}")
+    p.line(f"{args.name} = {args.value}")
+    if args.name == "housekeeping" and value == "auto":
+        p.note("Note: auto frees only what a delete made free-able and housekeeping can prove; `sfblob status` says what it did and when it last ran")
+    p.result({"store": name, "name": args.name, "value": value})
+    return 0

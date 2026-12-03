@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import overlay_cli  # noqa: E402
+from git_remote_seafile.blob import cli_common, cli_put  # noqa: E402
 from git_remote_seafile.blob import overlay_session
 
 
@@ -113,12 +114,12 @@ class TheOpener(_Cli):
             return real(path, **k)
 
         self.store._listing = counting                                              # type: ignore[method-assign]
-        real_me = overlay_cli._me
-        overlay_cli._me = lambda store: "bob@auth.local"                            # type: ignore[assignment]
+        real_me = cli_common._me
+        cli_common._me = cli_put._me = lambda store: "bob@auth.local"
         try:
             code, _o, err = self.sf("put", "d")
         finally:
-            overlay_cli._me = real_me                                               # type: ignore[assignment]
+            cli_common._me = cli_put._me = real_me
             self.store._listing = real                                              # type: ignore[method-assign]
         self.assertEqual(code, 0, err)
         self.assertLess(sum(1 for c in calls if "/layers" in c), 6, calls)

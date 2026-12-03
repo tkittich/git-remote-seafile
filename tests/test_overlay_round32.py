@@ -13,7 +13,8 @@ import unittest.mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
-from git_remote_seafile.blob import batch_put, hashcache, overlay_cli, progress, transfer  # noqa: E402
+from git_remote_seafile.blob import batch_put, hashcache, progress, transfer  # noqa: E402
+from git_remote_seafile.blob import cli_read, overlay_put  # noqa: E402
 from git_remote_seafile.snapshot import payload_manifest  # noqa: E402
 
 
@@ -45,8 +46,8 @@ class TheRepeatPut(_Many):
         self.ok("put", "d")
         self.write("d/f01.txt", b"changed")
         mark, seen = len(self.stub.log), []
-        real = overlay_cli._sha256
-        with unittest.mock.patch.object(overlay_cli, "_sha256", lambda p: seen.append(p) or real(p)):
+        real = cli_read._sha256
+        with unittest.mock.patch.object(cli_read, "_sha256", lambda p: seen.append(p) or real(p)):
             self.ok("put", "d")
         self.assertEqual(seen, [], "the command read a file it already had the hash of")
         self.assertLess(len(self.stub.log) - mark, 90)          # 30 files: one listing a fan-out folder is the most of it (round 32, both reviewers)
@@ -115,7 +116,7 @@ class TheHashCache(unittest.TestCase):
         self.cache = self.dir / "c" / hashcache.CACHE_NAME
 
     def plain(self, path):
-        return overlay_cli.sha256_file(path)
+        return overlay_put.sha256_file(path)
 
     def test_past_the_cap_the_files_in_hand_are_still_kept(self):
         files = []

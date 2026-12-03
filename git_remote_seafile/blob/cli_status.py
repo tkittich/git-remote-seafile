@@ -1,0 +1,310 @@
+"""``status``, with ``--verify``, ``--repair`` and ``--paths``."""
+
+from __future__ import annotations
+
+import argparse
+from pathlib import Path
+from typing import Any
+
+
+from ..client import SeafileAPIError
+from . import cache as cache_mod
+from . import pins as pins_mod
+from . import format_v1 as fmt
+from . import overlay_hk as hk_mod, overlay_ops, refs, settings as settings_mod
+from . import overlay as ov
+from . import runs as runs_mod
+from .overlay_put import OverlayWriter
+from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
+                              require_write, session_of)
+from .store import Store, StoreError, lost_connection
+from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _SUBSET, _ask, _housekeep_when_due, _quote, _rescue_any, _setting_now, _show_wait, _size, _what)
+
+
+# ---- status -------------------------------------------------------------------------------------------------------------------------------------------
+def _staging(store: Store) -> "dict[str, int]":
+    """The folders under ``staging/`` and the bytes in them (round 30: a killed batched put leaves one, and nothing else showed it).  A listing that cannot be had counts as none."""
+    folders = size = 0
+    try:
+        for e in store.client.list_dir_checked(store.repo_id, f"{store.root}/staging", fresh=True) or []:
+            if e.get("type") != "dir":
+                continue
+            folders += 1
+            size += sum(int(f.get("size") or 0) for f in store.client.list_dir_checked(store.repo_id, f"{store.root}/staging/{e['name']}", fresh=True) or [])
+    except SeafileAPIError:
+        pass
+    return {"folders": folders, "bytes": size}
+
+
+def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, Any]":
+    sess = session_of(m, name, entry)
+    store = sess.store
+    store.check_root(create=False)                                              # a store that is not there is an error, not "0 files"
+    writer = sess.writer
+    st = writer.read_store()
+    view = st.view_entries()
+    unique = {h: size for h, size, _m, _x in view.values()}
+    by_top: "dict[str, int]" = {}
+    for path, (_h, size, _m, _x) in view.items():
+        top = path.split("/", 1)[0]
+        by_top[top] = by_top.get(top, 0) + size
+    now = overlay_ops.server_now(store, st)
+    live = overlay_ops.restorable(st, now)
+    mode, _set = _setting_now(st, "housekeeping")
+    wait = overlay_ops.store_wait(st)
+    days = store.client.get_history_limit(store.repo_id) if hasattr(store.client, "get_history_limit") else None
+    ok, why = hk_mod.history_allows(days, max([wait] + [d.obj["wait"] for d in live]))
+    space = mode == "auto" and ok                                       # round 27 (Gemini 3.2.7): no space date while the history guard blocks freeing
+    dates = hk_mod.Housekeeper._dates(st, lambda hs: {}, int(now), space=space)
+    by_record = {d["record"]: d for d in dates}
+    rows = []
+    for d in live:
+        row = by_record.get(d.id, {})
+        rows.append({"id": d.id, "target": _what(d), "cmd": f"sfblob undo --at {d.id[:12]}" if d.obj["path"] is None else f"sfblob undo {_quote(d.obj['path'])}", "deleted": d.mtime, "undo_until": d.mtime + d.obj["wait"] - ov.DRIFT, "space_back": row.get("space_back")})
+    keep, due_now = st.keep_set(int(now))                               # round 27 (Gemini Cut 2 #4, Opus 5a): what a run would free now, from the records already read
+    sizes = {h: size for layer in st.valid_layers() for h, size, _m, _x in ov.entries_of(layer).values()}
+    due = {h: sizes[h] for h in due_now if h in sizes}
+    try:                                                                # round 28 (Gemini 4.3): the records say an object is due for ever, so what an ``auto`` run already deleted is dropped: only objects still listed under their own name are due
+        present: "set[str]" = set()
+        for xx in sorted({h[:2] for h in due}):
+            listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
+            present |= {str(e.get("name")) for e in (listing.entries if listing is not None else [])}
+        due = {h: size for h, size in due.items() if h in present}
+    except (StoreError, SeafileAPIError):
+        pass                                                            # not listable now: the records' answer stands
+    try:
+        runs = runs_mod.runs(store)
+    except (StoreError, SeafileAPIError):
+        runs = {}
+    last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
+    dead = sum(1 for r in runs.values() if r.finished is None)
+    expired = sum(1 for pf in st.pending if now > pf.mtime + pf.obj["ttl"] + ov.DRIFT)
+    from ..snapshot import payload_guards
+    try:
+        quota = payload_guards._account_quota(store.client) if library_access(store).mine else None
+    except Exception:  # noqa: BLE001 - informational
+        quota = None
+    try:
+        reverted = hk_mod.last_revert(store.client, store.repo_id, since=now - settings_mod.RESTORE_QUIET)
+    except hk_mod.HistoryUnanswered:
+        reverted = None                                                 # status is information; the housekeeper's run is the one that fails closed
+    if reverted is not None and reverted < now - settings_mod.RESTORE_QUIET:
+        reverted = None                                                 # old news: only a restore inside RESTORE_QUIET (a week) is said
+    return {"store": name, "address": entry["address"], "staging": _staging(store), "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
+            "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,
+            "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
+            "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer, "_sess": sess}
+
+
+def _subset_of(text: "str | None") -> "tuple[int, int] | None":
+    """``--subset K/N``: the K-th of N parts of the objects, by the first four hex digits of the hash (so a part is the same every day, and N days of K = 1..N cover every object)."""
+    if text is None:
+        return None
+    m = _SUBSET.match(text)
+    if not m or not 1 <= int(m.group(1)) <= int(m.group(2)):
+        raise Refusal("bad-subset", f"{text!r} is not K/N with 1 <= K <= N", "for example sfblob status --verify --subset 3/30")
+    return int(m.group(1)), int(m.group(2))
+
+
+def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "tuple[int, int] | None" = None, dry_run: bool = False) -> "list[str]":
+    """Every object a valid layer names **and the keep set still protects** is stored (history and live deletes included, not only the current view), and with ``deep`` hashes right.  An object
+    only housekeeping's tombstone holds is renamed back first (section 4 (6))."""
+    store: Store = doc["_store"]
+    st = doc["_st"]
+    keep, _cand = st.keep_set(int(overlay_ops.server_now(store, st)))   # the server's time (its listed records, its ``Date`` header), never this machine's clock (round 25: a clock 30 days fast hid a lost object undo still promises); round 27 (Gemini C1): not the newest record alone, or an object ``auto`` freed on a quiet store was "still kept" and ``--verify`` pulled it back out of the trash
+    where: "dict[str, str]" = {}
+    objs: "dict[str, int]" = {}
+    for layer in st.valid_layers():
+        for path, (h, size, _m2, _x) in ov.entries_of(layer).items():
+            if h in keep and (subset is None or int(h[:4], 16) % subset[1] == subset[0] - 1):
+                objs[h] = size
+                where.setdefault(h, path)
+    present: "dict[str, int]" = {}
+    for xx in sorted({h[:2] for h in objs}):
+        listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
+        for e in (listing.entries if listing is not None else []):
+            n = str(e.get("name"))
+            if len(n) == 64 and e.get("type") != "dir":
+                present[n] = int(e.get("size") or 0)
+    problems: "list[str]" = []
+    rescued = 0
+    for h, size in sorted(objs.items()):
+        if h not in present:
+            if dry_run:                                       # a rescue renames or restores on the server
+                problems.append(f"not under its name: {where[h]} ({h[:12]}); a run without --dry-run brings back what the quarantine or the trash holds")
+                continue
+            if _rescue_any(store, h):
+                rescued += 1
+                continue
+            problems.append(f"an object a layer names is gone: {where[h]} ({h[:12]})")
+        elif present[h] != size:
+            problems.append(f"{where[h]} is stored with {present[h]} bytes and the layer says {size}")
+    if deep:
+        for h in sorted(objs):
+            if any(h[:12] in x for x in problems):
+                continue
+            try:
+                got, _cached = store.get(refs.full(f"sha256:{h}"), keep=False, use_cache=False)
+                Path(got).unlink(missing_ok=True)
+            except (StoreError, SeafileAPIError) as exc:
+                problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}")
+    p.line(f"  verified {_n(len(objs), 'object')}" + (f" (part {subset[0]} of {subset[1]})" if subset else "") + (" (their bytes too)" if deep else "") + (f"; {rescued} brought back from housekeeping's quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))
+    late = doc["late"]
+    if late:
+        p.line(f"  {_n(late, 'late layer')} (listed after their deadline: no reader counts them)")
+    return problems
+
+
+def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: bool = False) -> int:
+    """Delete by exact name the unreadable files whose names are ours (they stop all freeing): never a name that does not parse (a later version may own it)."""
+    ours = [x for x in doc["invalid"] if x["ours"]]
+    left = [x for x in doc["invalid"] if not x["ours"]]
+    for x in left:
+        p.note(f"Note: {x['path']} is not a name this version knows: left alone")
+    if not ours:
+        p.line("  nothing to repair")
+        return 0
+    for x in ours:
+        p.line(f"  unreadable: {x['path']} ({_size(x['size'])})")
+    writer: OverlayWriter = doc["_writer"]
+    require_write(doc["_store"])                                        # before a dry run too (round 27, Gemini 6.3): it must not predict a success the real run refuses
+    if dry_run:
+        p.line(f"  would delete {_n(len(ours), 'unreadable file')} by name")
+        return 0
+    try:
+        overlay_ops._gate(writer)
+    except overlay_ops.OpsRefusal as exc:
+        raise Refusal(exc.code, exc.reason, exc.hint) from None
+    _ask(m, f"delete {_n(len(ours), 'unreadable file')} by name?", yes)
+    for x in ours:
+        writer.client.delete_file_checked(writer.repo, writer._folder(x["path"]))
+        p.line(f"  deleted {x['path']}")
+    return len(ours)
+
+
+def _paths(m: Machine, p: Printer) -> int:
+    """``status --paths``: where this machine keeps what it needs (``git_remote_seafile/appdirs.py``)."""
+    from .. import appdirs
+    rows = [("config", str(m.config_dir), "the list of stores and the named roots; worth backing up"),
+            ("cache", str(m.cache_dir) if m.cache_dir else "", "the record cache; disposable"),
+            ("objects", str(m.objects_dir or cache_mod.default_dir()), "the object cache and the put log (the raw commands); disposable; $SFBLOB_CACHE moves it"),
+            ("credentials", appdirs.describe()[2][1], "")]
+    for what, where, note in rows:
+        p.line(f"{what:12s} {where}" + (f"   ({note})" if note else ""))
+    p.line("override: GIT_REMOTE_SEAFILE_HOME (both, as config/ and cache/ under it), GIT_REMOTE_SEAFILE_CONFIG_DIR, GIT_REMOTE_SEAFILE_CACHE_DIR")
+    p.result({"paths": {what: where for what, where, _n2 in rows}})
+    return 0
+
+
+def _address_011(m: Machine) -> "str | None":
+    """The store address 0.11's commands would use here (its variable, else its git config), so that a machine coming from 0.11 is not told it has nothing."""
+    given = m.env.get("SFBLOB_STORE") or ""
+    if not given.startswith("seafile://") and m.git_config is not None:
+        given = m.git_config("seafile.blob.store") or ""
+    return given if given.startswith("seafile://") else None
+
+
+def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    if args.paths:
+        return _paths(m, p)
+    stores = load_config(m)["stores"]
+    if args.store and args.store not in stores:
+        raise Refusal("unknown-store", f"no store named {args.store!r} on this machine", "use one of: " + ", ".join(sorted(stores)) if stores else "sfblob init seafile://LIBRARY/FOLDER")
+    chosen = [args.store] if args.store else sorted(stores)
+    if not chosen:
+        p.line("no store is set up on this machine")
+        old = _address_011(m)
+        if old:
+            p.line(f"0.11's commands use {old}: set the new ones up with that address, then `sfblob migrate` names what it holds")
+        p.line("next: sfblob init seafile://LIBRARY/FOLDER" if not old else "next: `sfblob init` with that address")
+        p.result({"stores": [], "roots": m.roots.load()})
+        return 0
+    problem = False
+    lost: "list[str]" = []                       # stores this run could not reach
+    docs = []
+    for name in chosen:
+        entry = stores[name]
+        try:
+            doc = _store_status(m, name, entry)
+        except (Refusal, StoreError, SeafileAPIError) as exc:
+            problem = True
+            if lost_connection(exc):
+                lost.append(name)
+            p.line(f"store {name} ({entry['address']}): could not be read: {exc}")
+            docs.append({"store": name, "error": str(exc)})
+            continue
+        p.line(f"store {name} ({doc['address']})")
+        p.line(f"  {_n(doc['files'], 'file')}, {_size(doc['bytes'])} in {_n(doc['layers'], 'layer')}" + (f"; largest: {', '.join(f'{k} {_size(v)}' for k, v in doc['largest'])}" if doc["largest"] else ""))
+        now_ts = overlay_ops.server_now(doc["_store"], doc["_st"])
+        for r in doc["deleted"]:
+            space = f"; quota back after {overlay_ops.iso(r['space_back'])} at the earliest" if r["space_back"] else ""
+            if r["undo_until"] < now_ts:
+                p.line(f"  deleted: {r['target']} (the undo window ended {overlay_ops.iso(r['undo_until'])}{space})")
+            else:
+                p.line(f"  deleted: {r['target']} (undo until {overlay_ops.iso(r['undo_until'])}{space}): {r['cmd']}")
+        if doc["quota"] is not None:
+            p.line(f"  quota: {_size(doc['quota'][0])} of {_size(doc['quota'][1])} used")
+        if doc["reverted"] is not None:
+            p.note(f"Note: the library was restored to an older state on {overlay_ops.iso(doc['reverted'])}: housekeeping frees nothing for a week after that")
+        last = overlay_ops.iso(doc["last_run"]) if doc["last_run"] else "never"
+        p.line(f"  housekeeping: {doc['housekeeping']} (last run {last}); wait {_show_wait(doc['wait'])}; the library keeps history for "
+               + ("all time" if doc["history_days"] == -1 else ("an unknown time" if doc["history_days"] is None else f"{doc['history_days']} days")))
+        if doc["history_note"]:
+            p.note(f"Note: {doc['history_note']}")
+        if doc["due"]["objects"]:
+            how = "" if doc["housekeeping"] == "auto" else ": housekeeping is " + doc["housekeeping"] + ", so they stay; `sfblob config housekeeping auto` frees them"
+            if doc["housekeeping"] == "auto" and doc.get("last_run"):          # round 28 (Gemini, Opus): say when the next automatic run may come, so "due" is not a mystery
+                nxt = doc["last_run"] + hk_mod.DAY - ov.DRIFT
+                plain = not (args.dry_run or args.verify or args.deep or args.repair or args.accept_revert)          # this very command may run it, below
+                how = (f": the next automatic run may come after {overlay_ops.iso(nxt)} (a run that left work: an hour after it)" if nxt > now_ts
+                       else (": a run is due" if plain else ": the next command that can write runs it")) + "; `sfblob free` frees them now"
+            if pins_mod.read_all(doc["_store"]):                  # the same meaning of "has pins" as the housekeeper's: an empty pin folder is none
+                how = ": they stay while the store has 0.11 pins (remove them once no 0.11 machine uses this store: the guide, section 7)"
+            p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
+        if doc["dead_runs"]:
+            p.line(f"  {_n(doc['dead_runs'], 'housekeeping run')} ended without finishing; a later run takes over what they left")
+        if doc["pending_expired"]:
+            p.line(f"  {_n(doc['pending_expired'], 'put')} that never finished (their bytes are freed once a week has passed)")
+        if doc["staging"]["folders"]:
+            p.line(f"  {_n(doc['staging']['folders'], 'staging folder')} ({_size(doc['staging']['bytes'])}) of a put that is running or did not finish: `housekeeping auto` removes one once its put is gone")
+        if doc["too_new"]:
+            p.note("Warning: this store was written by a newer version: this one only reads it")
+        bad = [x for x in doc["invalid"]]
+        wrong = bool(bad)                       # what is wrong with **this** store: another store's repair never clears it (round 34, Gemini D6)
+        if bad:
+            for x in bad[:5]:
+                p.line(f"  unreadable file: {x['path']} ({_size(x['size'])}, listed {overlay_ops.iso(x['listed'])})")
+            p.line("  next: sfblob status --repair   (deletes the unreadable files that are ours, by name, after a yes)")
+        if args.accept_revert:
+            cache = doc["_writer"].cache
+            if cache is None:
+                p.line("  this machine keeps no memory of the layers it has seen: there is nothing to forget")
+            elif args.dry_run:
+                p.line("  would forget the layers this machine has seen; nothing is changed")        # round 27 (Gemini C5)
+            else:
+                _ask(m, f"forget the layers this machine has seen of store {name}? (use it only when the library was reverted on purpose)", bool(args.yes))
+                cache.forget_layers()
+                p.line("  this machine forgot the layers it has seen: the next put takes the library as it is")
+        if args.subset and not (args.verify or args.deep):
+            raise Refusal("usage", "--subset goes with --verify or --deep", "sfblob status --verify --subset 3/30")
+        if args.verify or args.deep:
+            problems = _verify(m, p, doc, bool(args.deep), _subset_of(args.subset), bool(args.dry_run))
+            for pr in problems:
+                p.line(f"  PROBLEM: {pr}")
+            wrong = wrong or bool(problems)
+            doc["problems"] = problems
+        if args.repair:
+            doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))
+            if doc["repaired"] and doc["repaired"] >= len(bad) and not doc.get("problems"):
+                wrong = False                                                   # everything that was wrong was unreadable files, and they are gone: the run's exit says so
+        problem = problem or wrong
+        if not args.dry_run and not (args.verify or args.deep or args.repair or args.accept_revert):
+            ran = _housekeep_when_due(m, p, name, doc["_sess"])                      # a plain status: the commands that check or repair are not the ones that free
+            if ran:
+                doc["ran"] = ran
+        docs.append({k: v for k, v in doc.items() if not k.startswith("_")})
+    roots = m.roots.load()
+    if roots:
+        p.line("roots on this machine: " + ", ".join(f"+{k} -> {v}" for k, v in sorted(roots.items())))
+    p.result({"stores": docs, "roots": roots})
+    return EXIT_TRANSPORT if lost else EXIT_REFUSED if problem else 0

@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import overlay_cli, overlay_session, sfblob  # noqa: E402
+from git_remote_seafile.blob import cli_common, cli_put  # noqa: E402
 
 
 class TheInit(_Cli):
@@ -97,13 +98,14 @@ class TheReplacedVersion(_Cli):
         stamp = a.stat().st_mtime_ns
         a.write_bytes(b"omega")                                                     # the same five bytes long
         os.utime(a, ns=(stamp, stamp))
-        real_modifier, real_me = overlay_cli._modifier_of, overlay_cli._me
-        overlay_cli._modifier_of = lambda store, layer: ("bob@x.invalid", "Bob", 1)         # type: ignore[assignment]
-        overlay_cli._me = lambda store: "alice@x.invalid"                                    # type: ignore[assignment]
+        real_modifier, real_me = cli_common._modifier_of, cli_common._me
+        cli_common._modifier_of = cli_put._modifier_of = lambda store, layer: ("bob@x.invalid", "Bob", 1)         # type: ignore[assignment]
+        cli_common._me = cli_put._me = lambda store: "alice@x.invalid"                                    # type: ignore[assignment]
         try:
             code, _o, err = self.sf("put", "a.txt")
         finally:
-            overlay_cli._modifier_of, overlay_cli._me = real_modifier, real_me      # type: ignore[assignment]
+            cli_common._modifier_of, cli_common._me = real_modifier, real_me
+            cli_put._me, cli_put._modifier_of = real_me, real_modifier      # type: ignore[assignment]
         self.assertEqual(code, 0, err)
         self.assertIn("written by Bob", err)
 
