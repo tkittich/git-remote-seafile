@@ -9,7 +9,7 @@ import unittest
 BLOB = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile" / "blob"
 LONG = 60       # lines of one function
 
-LIMITS = {"long functions": 20, "private names of another module": 223, "catch-all handlers": 24}
+LIMITS = {"long functions": 19, "private names of another module": 223, "catch-all handlers": 24}
 
 
 def count(source: str) -> "dict[str, int]":

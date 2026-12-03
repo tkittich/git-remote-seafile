@@ -482,6 +482,10 @@ def _is_the_object(hk: "Housekeeper", path: str, sha: str) -> bool:
     return bool(hk.client.download_file_to(hk.store.repo_id, path, os.devnull, hasher=seen)) and seen.hexdigest() == sha
 
 
+#: bytes of one numbered copy the sweep will download to check (about the run's budget at 2 MiB/s)
+COPY_READ_LIMIT = 256 * 1024 * 1024
+
+
 def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", inventory: "dict[str, dict[str, dict[str, Any]]]", out_of_time: "Callable[[], bool]") -> bool:
     """**Numbered copies ``<sha> (N)`` in ``blobs/``.**  The server makes one when two writes meet a taken name; no writer relies on it.  **Nothing is deleted here** (round 33: every way of
     proving a listing new enough to delete from was wrong once, and what is at stake is only space):
@@ -511,7 +515,13 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
                     complete = False
                     break
                 sha, path = m.group(1), f"{store.blob_dir(m.group(1))}/{name}"
-                if sha in entries or sha in renamed or _tombs(entries, sha) or sha not in report.keep or not _is_the_object(hk, path, sha):
+                if sha in entries or sha in renamed or _tombs(entries, sha) or sha not in report.keep:
+                    spare.append(path)
+                    continue
+                if int(entries[name].get("size") or 0) > COPY_READ_LIMIT:          # it would outlast the run: said, with what to do
+                    out.notes.append(f"{path} may be the only copy of an object in use and is too large to check here: if `status --verify` says it is gone, rename it to {sha} in the web interface")
+                    continue
+                if not _is_the_object(hk, path, sha):
                     spare.append(path)
                     continue
                 client.rename_entry_result(store.repo_id, path, sha)

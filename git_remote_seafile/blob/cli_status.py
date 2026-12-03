@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import argparse
-from pathlib import Path
 from typing import Any
 
 
@@ -144,8 +143,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
             if any(h[:12] in x for x in problems):
                 continue
             try:
-                got, _cached = store.get(refs.full(f"sha256:{h}"), keep=False, use_cache=False)
-                Path(got).unlink(missing_ok=True)
+                store.prove(refs.full(f"sha256:{h}"), present[h])
             except (StoreError, SeafileAPIError) as exc:
                 problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}")
     p.line(f"  verified {_n(len(objs), 'object')}" + (f" (part {subset[0]} of {subset[1]})" if subset else "") + (" (their bytes too)" if deep else "") + (f"; {rescued} brought back from housekeeping's quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))

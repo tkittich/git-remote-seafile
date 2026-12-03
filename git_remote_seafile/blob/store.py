@@ -595,6 +595,18 @@ class Store:
         if seen.size != size or seen.hexdigest() != ref.hex:
             raise ReadBackMismatch(f"{ref} did not read back as the bytes that were sent; run again")
 
+    def prove(self, ref: refs.Ref, size: int) -> None:
+        """Download the object and hash it as it arrives, writing nothing (``status --verify --deep``: it must judge the server's bytes, and a large one needs no scratch space)."""
+        seen = _CountingHash()
+        try:
+            found = self.client.download_file_to(self.repo_id, self.blob_path(ref), os.devnull, max_bytes=size, hasher=seen)
+        except SeafileAPIError as exc:
+            raise _failure(f"could not read {ref}: {exc}", exc) from None
+        if not found:
+            raise StoreError(f"{ref} is not in the store")
+        if seen.size != size or seen.hexdigest() != ref.hex:
+            raise StoreError(f"the stored bytes are not {ref} ({seen.size} of {size} bytes read)")
+
     # -- get --------------------------------------------------------------------------------------------------------
 
     def get(self, ref: refs.Ref, *, keep: bool = True, use_cache: bool = True,

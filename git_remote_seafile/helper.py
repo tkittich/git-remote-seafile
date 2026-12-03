@@ -11,6 +11,7 @@ from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 from .client import (
+    PUSH_ASSEMBLY_WAIT_SECONDS,
     REF_WRITE_READ_TIMEOUT_SECONDS,
     SeafileClient,
     SeafileAPIError,
@@ -284,6 +285,7 @@ class RemoteHelper:
         self.repo_path = parsed_url.repo_path
         self.path_defaulted = parsed_url.path_defaulted
         self.client = client if client is not None else SeafileClient(server_url=self.server_url)
+        self.client.assembly_wait_cap = PUSH_ASSEMBLY_WAIT_SECONDS
         if client is None:
             self.client.layout_root = self.repo_path
         self.dry_run = False

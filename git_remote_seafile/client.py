@@ -610,6 +610,8 @@ ASSEMBLY_WAIT_SECONDS = 1800
 ASSEMBLY_SAFETY_FACTOR = 4.0
 ASSEMBLY_WAIT_FLOOR_SECONDS = 300
 ASSEMBLY_WAIT_CEILING_SECONDS = 6 * 3600
+#: The most a git push waits for that (``client.assembly_wait_cap``): a person is at the terminal, and a push that gives up is run again.
+PUSH_ASSEMBLY_WAIT_SECONDS = 900
 
 
 def assembly_wait_seconds(total: int, observed_bytes_per_second: "float | None") -> float:
@@ -811,6 +813,8 @@ class SeafileClient:
 
     #: Ask for one upload link per folder and reuse it (a caller that sends many small files into one folder).
     reuse_upload_links = False
+    #: seconds a lost last reply may be waited out at most (``None``: as long as the server may need)
+    assembly_wait_cap: "float | None" = None
 
     def __init__(
         self,
@@ -2619,7 +2623,7 @@ class SeafileClient:
                 if isinstance(size, int) and not isinstance(size, bool) and size > total:
                     return "corrupt"          # the last chunk was stored one byte too long
                 if held == total:
-                    limit = max(limit, int(assembly_wait_seconds(total, observed_bytes_per_second) / 5))   # all of it is there, being put together
+                    limit = max(limit, int(min(assembly_wait_seconds(total, observed_bytes_per_second), self.assembly_wait_cap or float("inf")) / 5))   # all of it is there, being put together
                 else:
                     idle += 1
                     if idle >= 4:

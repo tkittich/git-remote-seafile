@@ -48,7 +48,7 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("a refused re-read gives back", B + "overlay_gc.py", 'everything = verdict == "refuse" or bool(pinned)', "everything = bool(pinned)"),
     ("already-there waits for puts in flight", B + "cli_put.py", "_already_there(view0, plan, known) and not _put_in_flight(store, st0)", "_already_there(view0, plan, known)"),
     ("the collector needs its run's witness", B + "overlay_gc.py", '        raise freshness.NotFresh("the run file written by this run', '        return root\n        raise freshness.NotFresh("the run file written by this run'),
-    ("only the right bytes are renamed back", B + "overlay_gc.py", "or sha not in report.keep or not _is_the_object(hk, path, sha)", "or sha not in report.keep"),
+    ("only the right bytes are renamed back", B + "overlay_gc.py", "if not _is_the_object(hk, path, sha):", "if False:"),
     ("a recent restore blocks freeing", B + "overlay_hk.py", "report.blocked = True                                   # a library restore", "report.blocked = False                                  # a library restore"),
     ("a duplicate tombstone needs the same file id", B + "overlay_gc.py", 'and entry.get("id") and twin.get("id") == entry.get("id"))', ")"),
     ("delete looks at every layer", B + "overlay_ops.py", "if before - later:", "if before and not later:"),

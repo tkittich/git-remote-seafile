@@ -16,7 +16,6 @@ What the pins say is read through the freshness chain (``pins.read_all_verified`
 from __future__ import annotations
 
 import re
-from pathlib import Path
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -122,6 +121,8 @@ def trash_answers(store: "Store") -> bool:
 
 
 #: How many chunks of the library's trash a restore reads (the server's ``scan_stat`` cursor; 50 items a chunk or one whole commit: 10,000 or more of the newest deleted items).  An object older than that is still in the server's trash for its owner to restore on the web.
+#: Entries of one object in the trash that are reverted and hashed before giving up (each revert is a commit).
+TRASH_TRIES = 3
 TRASH_MAX_PAGES = 200
 
 
@@ -132,34 +133,35 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
     Housekeeping deletes **tombstones** (``<sha>.gc-<run>``), so those are what the trash holds; a trash item named ``<sha>`` itself is an object a put deleted
     *because it was damaged*, and is never brought back.  The tombstone is reverted **under its own name**, its bytes are streamed and hashed, and only a file whose sha256 is ``sha`` is renamed
     to ``<sha>`` (the same rename as ``recover``).  ``True`` when ``<sha>`` is listed again afterwards."""
-    import hashlib
-    import os
-    import tempfile
     from urllib.parse import quote
     client = store.client
     ask = getattr(client, "_json_or_none", None)
     if ask is None:
         return False
     folder = f"{store.root}/blobs/{sha[:2]}"
-    hit = None
+    hits: "list[dict]" = []
     scan_stat: "str | None" = None
-    for _page in range(1, TRASH_MAX_PAGES + 1):                           # the newest first; the server answers 50 an item page whatever per_page says and does not filter by path (CE 13.0.29, round 28 probe: a 2,000-file delete left the first 700 beyond 10 pages)
-        # The next page is named by the ``scan_stat`` the last answer carried; a ``page`` number is ignored (CE 13.0.29, round 28: every page answered the first chunk, and a delete of 1,200 files in
+    for _page in range(1, TRASH_MAX_PAGES + 1):                           # the newest first; the server answers 50 an item page whatever per_page says and does not filter by path (CE 13.0.29: a 2,000-file delete left the first 700 beyond 10 pages)
+        # The next page is named by the ``scan_stat`` the last answer carried; a ``page`` number is ignored (CE 13.0.29: every page answered the first chunk, and a delete of 1,200 files in
         # a few commits could not be read past its first answer).  A chunk may hold more than ``per_page`` items: one commit's items come whole.
         data = ask(f"/api/v2.1/repos/{store.repo_id}/trash/?path={quote(folder)}&per_page=100" + (f"&scan_stat={quote(str(scan_stat))}" if scan_stat else ""))
         items = data.get("data") if isinstance(data, dict) else None
         if not isinstance(items, list):
-            return False                                                 # no answer is not "nothing there": the caller says the bytes are gone only for lack of one
+            break                                                        # no answer is not "nothing there": the caller says the bytes are gone only for lack of one
         for i in items:
             m = TOMBSTONE.match(str(i.get("obj_name", ""))) if isinstance(i, dict) else None
             if m and m.group(1) == sha and not i.get("is_dir") and i.get("commit_id"):
-                hit = i
-                break
+                hits.append(i)
         scan_stat = data.get("scan_stat") if isinstance(data, dict) else None
-        if hit is not None or not (isinstance(data, dict) and data.get("more") and scan_stat):
+        if not (isinstance(data, dict) and data.get("more") and scan_stat):
             break
-    if hit is None:
-        return False
+    return any(_revert_one(store, folder, sha, hit) for hit in hits[:TRASH_TRIES])        # an entry that does not hash right does not end the search
+
+
+def _revert_one(store: "Store", folder: str, sha: str, hit: dict) -> bool:
+    import hashlib
+    import os
+    client = store.client
     name = str(hit["obj_name"])
     try:
         resp = client.session.put(f"{client.server_url}/api2/repos/{store.repo_id}/file/revert/", params={"p": f"{folder}/{name}"},
@@ -175,17 +177,10 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
     if any(e.get("name") == sha for e in listing.entries):               # something is under the object's own name: not ours to replace
         return False
     h = hashlib.sha256()
-    fd, tmp = tempfile.mkstemp(prefix="sfblob-trash-")
-    os.close(fd)
     try:
-        ok = client.download_file_to(store.repo_id, f"{folder}/{name}", Path(tmp), hasher=h)
+        ok = client.download_file_to(store.repo_id, f"{folder}/{name}", os.devnull, hasher=h)         # hashed as it arrives, written nowhere
     except Exception:  # noqa: BLE001 - not proved: the tombstone stays where it is
-        ok = False
-    finally:
-        try:
-            os.unlink(tmp)
-        except OSError:
-            pass
+        return False
     if not ok or h.hexdigest() != sha:
         return False
     report = Recovery()
