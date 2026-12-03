@@ -19,6 +19,7 @@ import socket
 import stat
 import time
 import sys
+import threading
 import unicodedata
 from collections.abc import Callable
 from dataclasses import dataclass, field
@@ -56,6 +57,7 @@ class Printer:
         self.json, self.out, self.err = as_json, out, err
         self.lines: "list[str]" = []
         self._noted: "set[str]" = set()
+        self._lock = threading.Lock()                # the progress thread writes notes while the command writes
 
     def line(self, text: str) -> None:
         if not self.json:
@@ -63,9 +65,15 @@ class Printer:
         self.lines.append(text)
 
     def note(self, text: str) -> None:
-        if not self.json and text not in self._noted:                    # the same sentence twice in one command is said once (a non-owner's status said it three times)
-            self._noted.add(text)
-            self.err.write(text + "\n")
+        with self._lock:
+            if not self.json and text not in self._noted:                # the same sentence twice in one command is said once (a non-owner's status said it three times)
+                self._noted.add(text)
+                self.err.write(text + "\n")
+
+    def progress(self, text: str) -> None:
+        """A "still working" line: for a person at a terminal only, never into a pipe or a log (round 34, Opus E3)."""
+        if getattr(self.err, "isatty", lambda: False)():
+            self.note(text)
 
     def result(self, payload: "dict[str, Any]") -> None:
         if self.json:
@@ -201,6 +209,7 @@ class Machine:
     open_vault: "Callable[[str], Store] | None" = None            # address -> a vault's payload, read-only (``migrate --from-payload-vault``); ``None``: the 0.11 opener
     now: "Callable[[], float] | None" = None
     wsl_mounts: "dict[str, str] | None" = None
+    git_config: "Callable[[str], str | None] | None" = None   # a key of this machine's git config (``machine_here`` sets it: a test never reads the real one)
     dry_run: bool = False                    # set by ``run`` from the command line; every store opened gets it
     open_caches: "list[MetaCache]" = field(default_factory=list)  # the record caches a command opened: closed when it ends (a locked file on Windows otherwise)
     confirm: "Callable[[str], bool] | None" = None                # asks one yes/no question; ``None``: no terminal, so ``--yes`` is required
@@ -469,6 +478,8 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         why = "interrupted: what a run left is adopted by the next one"
     p.line(f"store {sess.name}: freed {_n(total_objects, 'object')} ({_size(total_bytes)}) in {_n(len(runs), 'run')}; {why}")
     p.result({"store": sess.name, "runs": runs, "objects": total_objects, "bytes": total_bytes, "stopped": why})
+    if why.startswith("interrupted"):
+        return 130
     return 0 if why == "nothing is due" or why.startswith("--max-time") else 1
 
 
@@ -772,7 +783,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     # each source is hashed once, from the cache where it cannot have changed (BACKLOG 11n): the "already there" check and the put share the answers
     hash_all = hashcache.hasher(m.cache_dir / hashcache.CACHE_NAME if m.cache_dir else None, bool(getattr(args, "rehash", False)), sha256_file)
     known: "dict[Path, tuple[str, int]]" = {}
-    with progress.Heartbeat(p.note) as beat:
+    with progress.Heartbeat(p.progress) as beat:
         try:
             st0 = writer.read_store()
         except (StoreError, SeafileAPIError):
@@ -810,6 +821,8 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         except (StoreError, SeafileAPIError) as exc:
             raise Refusal("put", str(exc)) from None
     if not result.stored:
+        if result.outcome == "unknown":                       # nobody can tell whether it landed: that is "run it again", not "refused"
+            raise Refusal("unknown", result.why or "it is not known whether the put was stored", "run the same command again: it says `already there` if it was", EXIT_TRANSPORT)
         raise Refusal("put", result.why or "the put was not stored", "run it again")
     total = plan.bytes
     for w in writer.notes:
@@ -1174,10 +1187,10 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         cmd = f"sfblob undo --at {d.target[:12]}" if d.layer else f"sfblob undo {d.target}"
         if d.tied:
             p.line(f"NOT confirmed: {what} may still be in the view (a layer listed in the same second as the delete shows it, and that cannot be told from another machine's put a moment later): run `sfblob ls` and delete again if it is there")
+        elif d.hidden and not d.proved:                       # success is said only of what was proved (round 34, Gemini D7)
+            p.line(f"NOT confirmed: the delete of {what} is written, and the store could not be read back to prove it is hidden: run `sfblob ls`; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
         elif d.hidden:
             p.line(f"deleted {what}; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
-            if not d.proved:
-                p.note(f"Note: the store could not be read back through a proved root, so it is not confirmed that {what} is hidden: run `sfblob ls` to see")
         else:
             p.line(f"NOT deleted: {what} is still in the view after the delete was written twice (a layer listed before it still shows it): run " + (f"`sfblob ls --at {d.target[:12]}`" if d.layer else f"`sfblob ls {_quote(what)}`") + " and try again")
         out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "retried": d.retried, "proved": d.proved, "tied": d.tied})
@@ -1190,7 +1203,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(f"housekeeping is {mode_name}: nothing is freed until `sfblob config housekeeping auto`; the files are hidden and `undo` brings them back until the date above")
     hk_done = _housekeep_daily(m, p, sess)
     p.result({"store": name, "deleted": out_docs, "housekeeping": mode_name, **({"ran": hk_done} if hk_done else {})})
-    return 0 if all(d.hidden and not d.tied for d in done) else 1
+    return 0 if all(d.hidden and d.proved and not d.tied for d in done) else 1
 
 
 _AGE = re.compile(r"^(\d{1,4})(d|w|h|min)$")
@@ -1244,7 +1257,7 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 except overlay_ops.OpsRefusal:
                     hits = []
         if not hits:
-            raise Refusal("nothing", f"no delete record or layer {args.at} can be undone", "sfblob ls --deleted")
+            raise Refusal("nothing", f"no delete of record or layer {args.at} can be undone (a file deleted by its path is undone by its path)", "sfblob ls --deleted")
         targets = hits
     elif not args.paths:
         if not live:
@@ -1544,6 +1557,14 @@ def _paths(m: Machine, p: Printer) -> int:
     return 0
 
 
+def _address_011(m: Machine) -> "str | None":
+    """The store address 0.11's commands would use here (its variable, else its git config), so that a machine coming from 0.11 is not told it has nothing."""
+    given = m.env.get("SFBLOB_STORE") or ""
+    if not given.startswith("seafile://") and m.git_config is not None:
+        given = m.git_config("seafile.blob.store") or ""
+    return given if given.startswith("seafile://") else None
+
+
 def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if args.paths:
         return _paths(m, p)
@@ -1553,7 +1574,10 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     chosen = [args.store] if args.store else sorted(stores)
     if not chosen:
         p.line("no store is set up on this machine")
-        p.line("next: sfblob init seafile://LIBRARY/FOLDER")
+        old = _address_011(m)
+        if old:
+            p.line(f"0.11's commands use {old}: set the new ones up with that address, then `sfblob migrate` names what it holds")
+        p.line("next: sfblob init seafile://LIBRARY/FOLDER" if not old else "next: `sfblob init` with that address")
         p.result({"stores": [], "roots": m.roots.load()})
         return 0
     problem = False
@@ -1871,6 +1895,11 @@ def _libraries_here() -> "list[str]":
     return sorted(str(r.get("name")) for r in rows if isinstance(r, dict) and r.get("name") and not r.get("encrypted"))
 
 
+def _git_config_here(key: str) -> "str | None":
+    from ..git_util import get_git_config
+    return get_git_config(key)
+
+
 def machine_here() -> Machine:
     """The real machine: home, the config and cache folders, a terminal to ask on, the account, the WSL mounts."""
     from .. import appdirs
@@ -1885,7 +1914,7 @@ def machine_here() -> Machine:
             mounts = names.parse_wsl_mounts(Path("/proc/mounts").read_text(encoding="utf-8", errors="replace")) or None
         except OSError:
             mounts = None
-    return Machine(home=home, config_dir=cfg, cache_dir=appdirs.cache_dir() / "meta", wsl_mounts=mounts, libraries=_libraries_here,
+    return Machine(git_config=_git_config_here, home=home, config_dir=cfg, cache_dir=appdirs.cache_dir() / "meta", wsl_mounts=mounts, libraries=_libraries_here,
                    confirm=_ask_on_a_terminal if sys.stdin.isatty() else None)
 
 

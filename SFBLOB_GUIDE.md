@@ -65,7 +65,7 @@ You never type a hash or a library path. A file's name is made from where it is 
 ## 4. Delete, undo, and getting space back
 
 ```
-sfblob delete photos/2019            # hidden now; asks first; --yes to skip the question (it reads the store again and says `deleted` only when the path is hidden; if not, `NOT deleted` and exit 1)
+sfblob delete photos/2019            # hidden now; asks first; --yes to skip the question (it reads the store again and says `deleted` only when the path is hidden; if not, `NOT deleted` and exit 1; if the store cannot be read back to prove it either way, `NOT confirmed` and exit 1)
 sfblob undo photos/2019              # brings it back, until the date `delete` printed
 sfblob config                        # the two settings of the store
 sfblob config wait 14d               # how long a delete can be undone (default 7d, at least 2h)
@@ -182,7 +182,7 @@ Two kinds, in the places your operating system keeps them, under a folder called
 
 ## 8. Scripts, and 0.11's commands
 
-0.11's commands (`path`, `cat`, `exists`, `stat`, `pin`, `unpin`, `gc`, `verify`, `usage`, `log`, `cache`, `payload-record`, and 0.11's own `put`, `get`, `ls`, `init`, `status`) live under `sfblob raw ...`: `sfblob raw pin ...`. **They are deprecated and might be removed in 0.13.** Every command of this guide takes `--json` and prints one document with `"schema": 1` and `"ok": true|false` (false whenever the exit code is not 0); a refusal has `code`, `reason` and `hint`. Exit codes: `0` done, `1` refused or failed (the hint is a command that works; a server error answers `1` too), `2` a mistake on the command line (it prints no document), `3` the network could not be reached or dropped the connection (run the same command again), `4` part of a `get` or an `undo` could not be done. A command that cannot be sure does nothing and says why.
+0.11's commands (`path`, `cat`, `exists`, `stat`, `pin`, `unpin`, `gc`, `verify`, `usage`, `log`, `cache`, `payload-record`, and 0.11's own `put`, `get`, `ls`, `init`, `status`) live under `sfblob raw ...`: `sfblob raw pin ...`. **They are deprecated and might be removed in 0.13.** Every command of this guide takes `--json` and prints one document with `"schema": 1` and `"ok": true|false` (false whenever the exit code is not 0); a refusal has `code`, `reason` and `hint`. Exit codes: `0` done, `1` refused or failed (the hint is a command that works; a server error answers `1` too), `2` a mistake on the command line (it prints no document, except for a `--dry-run` a command does not have), `3` the network could not be reached or dropped the connection (run the same command again), `4` part of a `get` or an `undo` could not be done. A command that cannot be sure does nothing and says why.
 
 ## 9. What to know before you rely on it
 

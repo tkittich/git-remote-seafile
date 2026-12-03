@@ -311,8 +311,9 @@ class TheProvedDelete(_Cli):
         overlay_ops.proved_read = flaky
         self.addCleanup(setattr, overlay_ops, "proved_read", real_proved)
         code, out, err = self.sf("delete", "a.txt", "--yes")
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("could not be read back through a proved root", out + err)
+        self.assertEqual(code, 1, out + err)                              # not proved is not "deleted" (round 34, Gemini D7); nor "NOT deleted"
+        self.assertNotIn("NOT deleted", out)
+        self.assertIn("NOT confirmed: the delete of", out)
         self.assertNotIn("a.txt", self.writer.read_store().view())
 
     def test_a_proved_read_that_does_not_list_our_own_record_is_not_believed(self):
@@ -333,8 +334,9 @@ class TheProvedDelete(_Cli):
         type(self.writer).read_proved = lagging                          # type: ignore[method-assign]
         self.addCleanup(setattr, type(self.writer), "read_proved", real_read)
         code, out, err = self.sf("delete", "a.txt", "--yes")
-        self.assertEqual(code, 0, out + err)
-        self.assertIn("could not be read back through a proved root", out + err)
+        self.assertEqual(code, 1, out + err)                              # not proved is not "deleted" (round 34, Gemini D7); nor "NOT deleted"
+        self.assertNotIn("NOT deleted", out)
+        self.assertIn("NOT confirmed: the delete of", out)
         self.assertEqual(len(self.writer.read_store().deletes), 1, "no spurious second record on a replica that merely lags")
         del freshness
 

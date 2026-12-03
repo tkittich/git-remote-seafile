@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- `delete` says it is done only when it could read the store back and prove it; otherwise "NOT confirmed", exit 1.
+- A `put` whose outcome is unknown is exit 3, Ctrl-C in `free` is 130, progress lines go to a terminal only, and `status` on a machine 0.11 set up names the store.
 - Repairing one store no longer hides another store's missing object (`status --verify --repair` exited 0).
 - `SFBLOB_STORE` set to an address, as 0.11 uses it, picks that store.
 - Options before a new command are refused with the line to type; commands only 0.11 has still accept that order.

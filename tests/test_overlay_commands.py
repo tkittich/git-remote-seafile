@@ -13,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import overlay_cli, sfblob  # noqa: E402
+from git_remote_seafile.blob import freshness, overlay_cli, overlay_hk, overlay_ops, overlay_put, sfblob  # noqa: E402
 
 #: verb -> command lines tried (in a store with files, a deleted file, an undone one, a quarantined object, an unreadable record and an old 0.11 pin)
 LINES: "dict[str, list[tuple[str, ...]]]" = {
@@ -103,6 +103,44 @@ class Commands(_Cli):
         code, _out, err = self.sf("ls")
         self.assertEqual(code, 1)
         self.assertIn("sfblob init seafile://lib/nowhere", err)
+
+    def test_a_delete_that_could_not_be_proved_is_not_called_deleted(self):
+        self.stub.clock += 5
+        with mock.patch.object(overlay_ops, "proved_read", side_effect=freshness.NotFresh("a replica lags")):
+            code, out, _err = self.sf("delete", "docs/a.txt", "--yes")
+        self.assertEqual(code, 1, out)
+        self.assertIn("NOT confirmed: the delete of", out)
+
+    def test_a_put_whose_outcome_nobody_knows_is_exit_3(self):
+        self.write("docs/new.txt", b"new bytes")
+        with mock.patch.object(overlay_put.OverlayWriter, "put", return_value=overlay_put.PutResult("unknown", why="the answer was lost")):
+            code, _out, err = self.sf("put", "docs/new.txt")
+        self.assertEqual(code, 3, err)
+        self.assertIn("run the same command again", err)
+
+    def test_ctrl_c_in_free_is_130(self):
+        self.ok("config", "housekeeping", "auto")
+        with mock.patch.object(overlay_hk.Housekeeper, "report", side_effect=KeyboardInterrupt):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 130, (out, err))
+
+    def test_progress_lines_stay_out_of_a_pipe(self):
+        pipe, terminal = io.StringIO(), io.StringIO()
+        terminal.isatty = lambda: True                                          # type: ignore[method-assign]
+        for err, said in ((pipe, ""), (terminal, "put: reading (5 s)\n")):
+            overlay_cli.Printer(False, io.StringIO(), err).progress("put: reading (5 s)")
+            self.assertEqual(err.getvalue(), said)
+
+    def test_a_machine_0_11_set_up_is_told_its_store(self):
+        empty = overlay_cli.Machine(home=str(self.home), config_dir=self.work / "none", cwd=lambda: self.cwd, env={"SFBLOB_STORE": ADDRESS}, label="m2", open_store=lambda a: self.store, now=self.now)
+        code, out, _err = self.sf("status", machine=empty)
+        self.assertEqual(code, 0)
+        self.assertIn(f"commands use {ADDRESS}", out)
+
+    def test_undo_at_a_layer_whose_file_was_deleted_by_path_says_how(self):
+        code, _out, err = self.sf("undo", "--at", "abcdef012345")
+        self.assertEqual(code, 1)
+        self.assertIn("a file deleted by its path is undone by its path", err)
 
 
 class OptionsBeforeTheCommand(unittest.TestCase):
