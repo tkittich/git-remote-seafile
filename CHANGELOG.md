@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Bringing an object back from the library's trash tries every trash entry of it, not only the newest; neither that nor `status --verify --deep` writes the object to a temporary file.
+- The weekly sweep no longer downloads a numbered copy too large to check within a run; it names it.
+- A `git push` waits at most 15 minutes for a server whose last reply was lost (it could wait hours).
+- Control characters in stored names and server messages are shown escaped.
+
+### Added
+- `status --repair` offers to remove late layers older than a week that nothing builds on (never when they outnumber the valid ones).
+- A threat model of the store (`THREAT_MODEL.md`).
+
 ### Changed
 - `get` takes an object's size from the layer that names it: one request less for each file that is not fetched by zip.
 - The batched upload asks for one upload link a folder, not one a request.
