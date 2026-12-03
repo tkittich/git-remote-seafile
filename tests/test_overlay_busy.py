@@ -11,6 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_hk import _WithAStore  # noqa: E402
 
+from git_remote_seafile.blob import freshness  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
@@ -125,6 +126,33 @@ class ARunTooShortForTheStore(_Busy):
         self.assertEqual(rep.deleted, [])
         self.assertTrue(any("reading this store takes longer than a run is allowed" in n for n in rep.notes), rep.notes)
 
+
+class ANewRootThatCannotBeProvedOnce(_Busy):
+    FILES = 3
+
+    def test_it_is_a_try_that_proved_nothing_not_the_end(self):
+        """The retry's own new root is a proof too: one failure of it escaped the loop at once."""
+        writer = op.OverlayWriter(self.store, "m1", now=self.now)
+        digests = sorted(k.rsplit("/", 1)[1] for k in self.objects())
+        real = writer.proved_presence
+        calls = {"presence": 0, "root": 0}
+
+        def moved_once(*a, **k):
+            calls["presence"] += 1
+            if calls["presence"] == 1:
+                raise freshness.NotFresh("another writer")
+            return real(*a, **k)
+
+        def stale_once():
+            calls["root"] += 1
+            if calls["root"] == 1:
+                raise freshness.NotFresh("a hiccup")
+            return writer.fresh_root()
+
+        with mock.patch.object(writer, "proved_presence", moved_once):
+            sizes = writer.presence_folder_by_folder(digests, writer.fresh_root(), stale_once, gave_up="gave up")
+        self.assertEqual(sorted(sizes), digests)
+        self.assertEqual(calls["root"], 2)
 
 if __name__ == "__main__":
     unittest.main()

@@ -114,10 +114,15 @@ for rnd in range(ROUNDS):
 
     def run_hk() -> None:
         gate.wait()
+        began = time.monotonic()
         while True:                                                             # runs back to back while the puts go on (a run the folder changed under refuses: that is the proved-root rule at work)
             hk_store = open_store(address)
+            at = time.monotonic()
             rep = hk.Housekeeper(hk_store, "race-hk", local_now=time.time, writer=overlay_cli.OverlayWriter(hk_store, "race-hk", now=time.time, cache=hk_cache)).report()
             outcome["hk"].append((len(rep.tombstoned), len(rep.deleted), len(rep.rescued), rep.refused[:40], (rep.blocked_why or "")[:80], len(rep.due)))
+            if len(outcome["hk"]) <= 12 or rep.tombstoned or rep.refused:           # what each run did: a round that freed nothing could not be explained without it
+                print(f"      run {len(outcome['hk'])} at {time.monotonic() - began:.0f}s ({time.monotonic() - at:.1f}s): due {len(rep.due)}, tombstoned {len(rep.tombstoned)}, deleted {len(rep.deleted)}, "
+                      f"puts done {len(outcome.get('done', []))}; refused={rep.refused[:160]!r}; notes={[n[:120] for n in rep.notes]}", flush=True)
             if done.is_set():
                 break
             time.sleep(0.3)
@@ -129,6 +134,7 @@ for rnd in range(ROUNDS):
         for rel in files:
             code, out, err = sf(B, "put", rel)
             codes.append(code)
+            outcome.setdefault("done", []).append(rel)
             if code:
                 failed[rel] = f"exit {code}: {(out + err).strip()[-600:]}"
             time.sleep(0.05 + (hash(rel) % 100) / 400)                          # 0.05 to 0.3 s between puts: the runs interleave with them

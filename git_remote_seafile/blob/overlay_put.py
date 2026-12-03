@@ -649,15 +649,17 @@ class OverlayWriter:
         section 2: an object folder answers about its own objects only).  Gives up after ``ROOT_TRIES`` roots in a row that proved nothing more."""
         folders = {} if folders is None else folders
         stalled = 0
+        current: "freshness.Listing | None" = root
         while True:
             held = len(folders)
             try:
-                return self.proved_presence(objects, root, folders, listed)
+                current = current if current is not None else new_root()         # a new root that cannot be proved counts as a try that proved nothing, like a folder
+                return self.proved_presence(objects, current, folders, listed)
             except freshness.NotFresh as exc:
                 stalled = 0 if len(folders) > held else stalled + 1
                 if stalled >= ROOT_TRIES:
                     raise freshness.NotFresh(f"{gave_up} ({exc})") from None
-                root = new_root()
+                current = None
 
     def proved_entries(self, root: "freshness.Listing", xx: str) -> "dict[str, dict[str, Any]]":
         """The files of ``blobs/<xx>`` as listed **through the root** (entries with their file ids), for the duplicate rule of slice 3c; a folder that is not there holds nothing.  Raises ``NotFresh``."""
