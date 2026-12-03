@@ -21,6 +21,9 @@ include ROADMAP.md
 include SNAPSHOT.md
 include PAYLOAD.md
 include CODE_OF_CONDUCT.md
+include THREAT_MODEL.md
+include SFBLOB_GUIDE.md
+include BLOB_GUIDE.md
 include pyproject.toml
 
 # The typing marker (PEP 561): without it a downstream type checker reads
@@ -55,6 +58,9 @@ include tools/measure_pathspec_cost.py
 include tools/realserver_ci.py
 include tools/drills.py
 include tools/proof_model.py
+include tools/batch_model.py
+include tools/dates_property.py
+include tools/simulate.py
 include tools/release_check.py
 include tools/mutate_check.py
 include tools/guard_mutations.py
