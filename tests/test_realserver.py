@@ -1351,6 +1351,7 @@ class SharedUserTests(_RealServerFixture):
 
 
 @unittest.skipUnless(_LIBRARY, "set SEAFILE_TEST_LIBRARY to a scratch library to run these")
+@unittest.skipIf(os.environ.get("GRS_CI_SKIP_LARGE_LISTING"), "left out of a quick drill run: tools/drills.py --full runs them")
 class LargeListingTests(_RealServerFixture):
     """ROADMAP S1 / Z36: is a directory listing complete above 5,000 entries?
 

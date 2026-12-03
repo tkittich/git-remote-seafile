@@ -8,7 +8,9 @@ Round 33 found a rule (the witness of the batch confirm) that could be removed w
 """
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -52,9 +54,20 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
 ]
 
 
+#: the test files a row is judged by, and the local note of which one caught it
+SUITES = ("test_overlay", "test_batch", "test_client_boundary")
+HINTS = ROOT / ".mutation-hints.json"
+
+
+def _run(copy: Path, filters: "list[str]") -> "subprocess.CompletedProcess[str]":
+    return subprocess.run([sys.executable, str(copy / "tools" / "run_tests_parallel.py"), "-j", "12", *filters], cwd=copy,
+                          env={**os.environ, "GRS_MUTATED_COPY": "1"}, capture_output=True, text=True, timeout=900)
+
+
 def main(argv: "list[str]") -> int:
     only = {int(a) for a in argv}
     problems: "list[str]" = []
+    hints: "dict[str, str]" = json.loads(HINTS.read_text(encoding="utf-8")) if HINTS.is_file() else {}
     with tempfile.TemporaryDirectory() as tmp:
         copy = Path(tmp) / "tree"
         shutil.copytree(ROOT, copy, ignore=shutil.ignore_patterns(".git", "__pycache__", "*.egg-info", ".*_cache"))
@@ -70,9 +83,16 @@ def main(argv: "list[str]") -> int:
                 continue
             path.write_bytes(flat.replace(old, new).encode("utf-8"))
             try:
-                r = subprocess.run([sys.executable, str(copy / "tools" / "run_tests_parallel.py"), "-j", "12", "-k", "test_overlay", "-k", "test_batch", "-k", "test_client_boundary"], cwd=copy, env={**os.environ, "GRS_MUTATED_COPY": "1"},
-                                   capture_output=True, text=True, timeout=900)
-                red = r.returncode != 0
+                red = False
+                if what in hints:                                       # what caught this row last time, alone: seconds instead of the whole set
+                    red = _run(copy, ["-k", hints[what]]).returncode != 0
+                if not red:
+                    r = _run(copy, [a for k in SUITES for a in ("-k", k)])
+                    red = r.returncode != 0
+                    caught = re.search(r"^  (test_\w+)\.", r.stdout, re.M)
+                    if red and caught:
+                        hints[what] = caught.group(1)
+                        HINTS.write_text(json.dumps(hints, indent=0, sort_keys=True), encoding="utf-8")
                 print(f"{n:2d} {'RED' if red else 'GREEN <-- survived'}: {what}", flush=True)
                 if not red:
                     problems.append(f"{n} survived")

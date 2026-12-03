@@ -68,6 +68,10 @@ run never lands on `main`. That replaces the local Debian run before a push; kee
 for a change to environment handling (git config, locale, paths), where a local answer
 is faster than a CI round trip.
 
+**Server drills** (`python tools/drills.py --changed <last drilled commit>`): only what the changes can reach, one race round, no large-listing tests (about 30 minutes or less).
+`--full` adds three race rounds and the large-listing tests (about 75 minutes): for a release, or a change to the listing code. The mutation check
+(`tools/mutations_overlay.py`) first runs the test file that caught a row last time; its first run on a machine is the slow one.
+
 Also worth one run per release: the suite with an empty git config
 (`GIT_CONFIG_GLOBAL=<empty file> GIT_CONFIG_NOSYSTEM=1`), because CI runners have no
 identity and the first CI failures of a release have always been environmental.

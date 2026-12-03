@@ -61,6 +61,15 @@ class TheEditions(unittest.TestCase):
         self.assertNotIn("SEAFILE_IMAGE", envs[0])
         self.assertIn("seafile-pro-mc", envs[1]["SEAFILE_IMAGE"])
 
+    def test_a_quick_run_leaves_out_the_slow_parts_and_a_full_one_does_not(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            quick, full = drills.environment("ce", Path(tmp), {}), drills.environment("ce", Path(tmp), {}, full=True)
+        self.assertIn(drills.SKIP_LARGE, quick)
+        self.assertNotIn(drills.SKIP_LARGE, full)
+        self.assertIn(drills.SKIP_LARGE, (_ROOT / "tests" / "test_realserver.py").read_text(encoding="utf-8"))
+        self.assertEqual(drills.command("probe_race")[-1], "1")
+        self.assertEqual(drills.command("probe_race", full=True)[-1], "3")
+
     def test_the_compose_file_takes_the_address_and_keeps_its_default(self):
         compose = (_ROOT / ".github" / "seafile-ci.yml").read_text(encoding="utf-8")
         self.assertIn('"${GRS_CI_PUBLISH:-80:80}"', compose)
