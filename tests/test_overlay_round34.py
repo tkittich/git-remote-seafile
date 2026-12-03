@@ -145,6 +145,9 @@ class WhatTheFormatAccepts(unittest.TestCase):
         for value in (False, True, "7d", -1, 2 ** 70):
             self.bad(value=value)
         self.bad(name="housekeeping", value=1)
+        for word in ('a"b', "a\b", "a
+b", "café"):
+            self.bad(name="a-later-name", value=word)
         fmt.encode("setting", dict(self.SETTING, name="a-later-name", value="x"))
 
     def test_a_setting_has_a_sequence_number_and_integers_are_bounded(self):
