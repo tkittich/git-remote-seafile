@@ -10,11 +10,12 @@ the maintainer says so.  Until then ``python -m git_remote_seafile.blob.sfblob``
 
 from __future__ import annotations
 
+import json
 import sys
 
 from . import cli, overlay_cli
 
-NEW_VERBS = frozenset(overlay_cli.VERBS)
+NEW_VERBS = frozenset(overlay_cli.COMMANDS)
 
 HELP = """usage: sfblob <command> [args]
 
@@ -85,14 +86,26 @@ def main(argv: "list[str] | None" = None) -> int:
         why = _overlay_store_refusal(rest)
         if why:
             sys.stderr.write(f"Error: {why}\n")
+            if "--json" in rest:                                       # one document also for a refusal made here (round 34, Gemini D14)
+                sys.stdout.write(json.dumps({"schema": 1, "ok": False, "code": "overlay-store", "reason": why, "hint": "sfblob status"}, sort_keys=True) + "\n")
             return 1
     if verb == "raw":
         return cli.main(args[1:])
     if verb in NEW_VERBS:
         return overlay_cli.main(args)
     if verb.startswith("-"):
-        sys.stderr.write(f"Error: {verb} is not an option of sfblob\nHint: sfblob --help\n")
-        return 2
+        word = _first_word(args)
+        if word == "raw":
+            return cli.main([a for i, a in enumerate(args) if i != args.index("raw")])
+        if word in NEW_VERBS:                                       # the new commands take options after the command; a 0.11 line must not run one by accident (decided 2026-12-03)
+            at = args.index(word)
+            sys.stderr.write(f"Error: options go after the command\nHint: sfblob {' '.join([word, *args[:at], *args[at + 1:]])}   (0.11's own `{word}` is `sfblob raw ... {word}`)\n")
+            return 2
+        if word is None:
+            sys.stderr.write(f"Error: {verb} is not an option of sfblob\nHint: sfblob --help\n")
+            return 2
+        sys.stderr.write(f"Note: `{word}` is a 0.11 command; it lives under `sfblob raw` now\n")
+        return cli.main(args)                                       # a command only 0.11 has: its own option order still works
     sys.stderr.write(f"Note: `{verb}` is a 0.11 command; it lives under `sfblob raw {verb}` now\n")
     return cli.main(args)
 

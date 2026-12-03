@@ -32,6 +32,7 @@ from ..snapshot.common import SnapshotError
 from . import cache as cache_mod
 from . import hashcache
 from . import progress
+from . import pins as pins_mod
 from . import format_v1 as fmt
 from . import names, overlay_hk as hk_mod, overlay_ops, recover, refs, settings as settings_mod
 from . import record as record_mod
@@ -1594,7 +1595,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 plain = not (args.dry_run or args.verify or args.deep or args.repair or args.accept_revert)          # this very command may run it, below
                 how = (f": the next automatic run may come after {overlay_ops.iso(nxt)} (a run that left work: an hour after it)" if nxt > now_ts
                        else (": a run is due" if plain else ": the next command that can write runs it")) + "; `sfblob free` frees them now"
-            if any(e.get("type") == "dir" for e in doc["_store"]._list(f"{doc['_store'].root}/pins")):
+            if pins_mod.read_all(doc["_store"]):                  # the same meaning of "has pins" as the housekeeper's: an empty pin folder is none
                 how = ": they stay while the store has 0.11 pins (remove them once no 0.11 machine uses this store: the guide, section 7)"
             p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
         if doc["dead_runs"]:
@@ -1606,8 +1607,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if doc["too_new"]:
             p.note("Warning: this store was written by a newer version: this one only reads it")
         bad = [x for x in doc["invalid"]]
+        wrong = bool(bad)                       # what is wrong with **this** store: another store's repair never clears it (round 34, Gemini D6)
         if bad:
-            problem = True
             for x in bad[:5]:
                 p.line(f"  unreadable file: {x['path']} ({_size(x['size'])}, listed {overlay_ops.iso(x['listed'])})")
             p.line("  next: sfblob status --repair   (deletes the unreadable files that are ours, by name, after a yes)")
@@ -1627,12 +1628,13 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             problems = _verify(m, p, doc, bool(args.deep), _subset_of(args.subset), bool(args.dry_run))
             for pr in problems:
                 p.line(f"  PROBLEM: {pr}")
-            problem = problem or bool(problems)
+            wrong = wrong or bool(problems)
             doc["problems"] = problems
         if args.repair:
             doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))
-            if doc["repaired"] and doc["repaired"] >= len(bad) and not doc.get("problems") and not any("error" in d for d in docs):
-                problem = False                                                 # everything that was wrong was unreadable files, and they are gone: the run's exit says so
+            if doc["repaired"] and doc["repaired"] >= len(bad) and not doc.get("problems"):
+                wrong = False                                                   # everything that was wrong was unreadable files, and they are gone: the run's exit says so
+        problem = problem or wrong
         if not args.dry_run and not (args.verify or args.deep or args.repair or args.accept_revert):
             ran = _housekeep_when_due(m, p, name, doc["_sess"])                      # a plain status: the commands that check or repair are not the ones that free
             if ran:

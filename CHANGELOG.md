@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Repairing one store no longer hides another store's missing object (`status --verify --repair` exited 0).
+- `SFBLOB_STORE` set to an address, as 0.11 uses it, picks that store.
+- Options before a new command are refused with the line to type; commands only 0.11 has still accept that order.
 - `status --verify --dry-run` renamed and restored objects on the server. A dry run now cannot write: the client refuses to send anything that would.
 - A file on this machine that cannot be read or written (locked, gone) is a message and exit 1, not a Python traceback.
 - A lost connection ends every blob command with exit 3 ("run it again"). Many commands exited 1 with a message about the account or the edition, `status` exited 1, `get` exited 4, and a download cut inside a zip was not counted as a lost connection.

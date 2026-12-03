@@ -205,7 +205,13 @@ def session_of(m: "Machine", name: str, entry: "dict[str, Any]") -> Session:
 
 def open_session(m: "Machine", given: "str | None") -> Session:
     stores = load_config(m)["stores"]
-    name = given or m.env.get("SFBLOB_STORE") or (next(iter(stores)) if len(stores) == 1 else None)
+    name = given or m.env.get("SFBLOB_STORE")
+    if not given and name and name.startswith("seafile://"):          # 0.11 reads the variable as the store's address: here it picks the store set up for that address (round 34, Opus F5)
+        found = [n for n, e in stores.items() if e["address"] == name]
+        if not found:
+            raise Refusal("unknown-store", f"SFBLOB_STORE names {name}, which is not set up on this machine", f"sfblob init {name}")
+        name = found[0]
+    name = name or (next(iter(stores)) if len(stores) == 1 else None)
     if name is None:
         if not stores:
             raise Refusal("no-store", "no store is set up on this machine", "sfblob init seafile://LIBRARY/FOLDER")

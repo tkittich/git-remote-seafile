@@ -2,16 +2,18 @@
 the exit code, with a store in any state.  A new command fails ``test_every_command_is_in_the_table``."""
 from __future__ import annotations
 
+import io
 import json
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import overlay_cli  # noqa: E402
+from git_remote_seafile.blob import overlay_cli, sfblob  # noqa: E402
 
 #: verb -> command lines tried (in a store with files, a deleted file, an undone one, a quarantined object, an unreadable record and an old 0.11 pin)
 LINES: "dict[str, list[tuple[str, ...]]]" = {
@@ -85,6 +87,41 @@ class Commands(_Cli):
     def test_a_dry_run_verify_says_what_a_real_one_would_bring_back(self):
         _code, out, err = self.sf("status", "--verify", "--dry-run")
         self.assertIn("a run without --dry-run brings back", out + err)
+
+    def test_repairing_one_store_does_not_clear_another_stores_problem(self):
+        self.ok("init", "seafile://lib/zz-second")                          # sorted after the first: the order that hid it
+        import hashlib
+        sha = hashlib.sha256(b"content of a").hexdigest()
+        del self.stub.files[self.rid][f"{self.store.root}/blobs/{sha[:2]}/{sha}"]
+        code, out, _err = self.sf("status", "--verify", "--repair", "--yes", "--json")
+        self.assertEqual((code, json.loads(out)["ok"]), (1, False), out)
+
+    def test_sfblob_store_may_be_an_address_as_0_11_reads_it(self):
+        self.machine.env["SFBLOB_STORE"] = ADDRESS
+        self.ok("ls")
+        self.machine.env["SFBLOB_STORE"] = "seafile://lib/nowhere"
+        code, _out, err = self.sf("ls")
+        self.assertEqual(code, 1)
+        self.assertIn("sfblob init seafile://lib/nowhere", err)
+
+
+class OptionsBeforeTheCommand(unittest.TestCase):
+    def run_main(self, *argv):
+        out, err = io.StringIO(), io.StringIO()
+        with mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err), mock.patch.object(sfblob.cli, "main", return_value=7) as old, \
+                mock.patch.object(sfblob.overlay_cli, "main", return_value=8) as new:
+            code = sfblob.main(list(argv))
+        return code, err.getvalue(), old.call_count, new.call_count
+
+    def test_a_new_command_is_not_run_and_the_line_to_type_is_shown(self):
+        code, err, old, new = self.run_main("--json", "status")
+        self.assertEqual((code, old, new), (2, 0, 0))
+        self.assertIn("sfblob status --json", err)
+        self.assertIn("options go after the command", err)
+
+    def test_a_command_only_0_11_has_keeps_its_order(self):
+        code, _err, old, new = self.run_main("--json", "path", "sha256:ab")
+        self.assertEqual((code, old, new), (7, 1, 0))
 
 
 if __name__ == "__main__":
