@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0rc8] - 2026-12-04
+
 - Overlay housekeeping could delete an object a layer names when a rename request landed very late and two housekeepers ran (round 36): every rename now makes a quarantine name of its own (`<sha>.gc-<run><nn>`), and the weekly sweep adopts a run only if a run list newer than what it saw does not know it. Do not run `housekeeping auto` with `0.12.0rc4` to `rc7`, and do not mix them with newer builds.
 - `status --repair` could delete a good record after one cut download: a short download is now a failed read, and each file is read again before it is deleted.
 - A delete of a damaged object is decided from a fresh listing.
@@ -2498,6 +2500,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0rc8]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc7...0.12.0rc8
 [0.12.0rc7]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc6...0.12.0rc7
 [0.12.0rc6]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc5...0.12.0rc6
 [0.12.0rc5]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc4...0.12.0rc5
