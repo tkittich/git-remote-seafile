@@ -106,7 +106,8 @@ for m in (A, B):
     code, out, err = sf(m, "init", address)
     check(f"init on {m.label}", code == 0, (out + err).strip()[:80])
 w = overlay_cli.OverlayWriter(st, "drill", now=time.time)
-w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "5" * 16, "name": "housekeeping", "value": "auto", "machine": "drill"})
+def housekeeping(value: str, seq: int) -> None:
+    w.write_record("setting", {"v": 1, "kind": "setting", "seq": seq, "nonce": f"{seq:016x}", "name": "housekeeping", "value": value, "machine": "drill"})
 w.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "6" * 16, "name": "wait", "value": 3, "machine": "drill"})
 client.set_history_limit(rid, -1)
 
@@ -119,9 +120,11 @@ for rnd in range(ROUNDS):
         pb = pathlib.Path(B.home) / rel
         pb.parent.mkdir(parents=True, exist_ok=True)
         pb.write_bytes(data)
+    housekeeping("report-only", 2 * rnd + 1)                                    # nothing may be freed before the race: a run at the end of ``delete`` used up the due objects (rc7, Pro, round 2)
     check(f"round {rnd}: put {N} files", sf(A, "put", f"race/r{rnd}")[0] == 0)
     check(f"round {rnd}: delete them", sf(A, "delete", f"race/r{rnd}", "--yes")[0] == 0)
     time.sleep(6)                                                               # past the wait, the drift and the daily gate: every object is due
+    housekeeping("auto", 2 * rnd + 2)
     outcome: "dict[str, Any]" = {"hk": []}
     gate = threading.Barrier(2)
     done = threading.Event()
@@ -173,7 +176,7 @@ for rnd in range(ROUNDS):
     failed_puts = outcome["failed"]
     inside = sum(t for who, t, _d in EVERY if who != "probe-hk")
     print(f"  round {rnd}: all housekeepers tombstoned {sum(t for _w, t, _d in EVERY)} ({inside} by the puts' own runs), deleted {sum(d for _w, _t, d in EVERY)}", flush=True)
-    check(f"round {rnd}: the race happened (some housekeeper tombstoned something while the puts ran)", tomb + inside > 0, tomb + inside)      # every round
+    check(f"round {rnd}: the race happened (housekeepers tombstoned at least half the objects while the puts ran)", tomb + inside >= N // 2, f"{tomb + inside} of {N}")      # every round
     check(f"round {rnd}: every put exited 0", set(puts) == {0}, sorted(set(puts)))
     for rel, said in failed_puts.items():
         print(f"    failed put {rel}: {said}", flush=True)
