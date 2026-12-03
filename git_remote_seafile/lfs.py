@@ -154,8 +154,9 @@ class LFSTransferAgent:
             for name in copies:
                 self.client.delete_entry(self.repo_id, f"{parent_dir}/{name}")
             return held
+        # Only our own copy when the rename said where it landed: two uploaders moving the same one deleted each other's repair and left nothing under the name.
         right = next((str(e["name"]) for e in listed
-                      if str(e.get("name", "")).startswith(marker) and e.get("size") == size), None)
+                      if str(e.get("name", "")).startswith(marker) and e.get("size") == size and (ours is None or e.get("name") == ours)), None)
         if right is None:
             return held
         if held is not None and held.get("type") == "dir":
@@ -170,7 +171,8 @@ class LFSTransferAgent:
                 for name in copies:
                     self.client.delete_entry(self.repo_id, f"{parent_dir}/{name}")
                 return again
-            self.client.delete_entry(self.repo_id, f"{parent_dir}/{filename}")
+            if again is not None:                # gone since the first listing: nothing to delete, and a delete by name could take what another writer is putting there
+                self.client.delete_entry(self.repo_id, f"{parent_dir}/{filename}")
         if not self.client.rename_entry(self.repo_id, f"{parent_dir}/{right}", filename):
             # The damaged object is already gone.  Nothing may be deleted now: the right copy
             # under its numbered name is the only whole one, and the caller reports the object
