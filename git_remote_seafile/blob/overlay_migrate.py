@@ -29,6 +29,7 @@ class Layer:
     folder: str
     files: "dict[str, tuple[str, int]]" = field(default_factory=dict)
     already: bool = False                                    # the view already holds exactly this under the folder
+    meta: "dict[str, tuple[int, bool]]" = field(default_factory=dict)      # path -> (mtime_ns, executable), where the source says them (a payload manifest); else the time of the migration
 
 
 @dataclass
@@ -154,6 +155,6 @@ def write_plan(writer: OverlayWriter, plan: Plan, *, now_ns: "int | None" = None
     for layer in plan.layers:
         if layer.already:
             continue
-        specs = [FileSpec(path, None, when, False, digest=h, size=s) for path, (h, s) in sorted(layer.files.items())]
+        specs = [FileSpec(path, None, *layer.meta.get(path, (when, False)), digest=h, size=s) for path, (h, s) in sorted(layer.files.items())]
         out.append((layer, writer.put(specs, complete=(layer.folder,))))
     return out

@@ -56,3 +56,8 @@ def records_from_manifest(manifest: "dict[str, Any]") -> "list[record.Entry]":
     for item in manifest.get("files", []):
         entries.append(record.Entry(str(item["path"]), int(item["size"]), refs.full(f"sha256:{item['sha256']}")))
     return entries
+
+
+def times_from_manifest(manifest: "dict[str, Any]") -> "dict[str, tuple[int, bool]]":
+    """``path -> (mtime_ns, executable)`` of a payload manifest's files (the manifest was validated when it was read)."""
+    return {str(item["path"]): (int(item["mtime_ns"]), item["mode"] == "100755") for item in manifest.get("files", []) if "mtime_ns" in item and "mode" in item}

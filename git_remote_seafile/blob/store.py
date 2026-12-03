@@ -598,7 +598,7 @@ class Store:
     # -- get --------------------------------------------------------------------------------------------------------
 
     def get(self, ref: refs.Ref, *, keep: bool = True, use_cache: bool = True,
-            progress: "Callable[[int, int], None] | None" = None) -> "tuple[Path, bool]":
+            progress: "Callable[[int, int], None] | None" = None, size: "int | None" = None) -> "tuple[Path, bool]":
         """The cached, verified file for *ref* and whether it came from the cache.
 
         A hit costs no request.  A miss downloads into the cache's partial folder, hashes, and only then renames
@@ -606,6 +606,9 @@ class Store:
         the returned temporary file.  With ``use_cache=False`` (``verify --deep``, which must judge the server's
         bytes and not a copy that was good once) the cache is not looked at: the object is always downloaded, and
         ``keep`` must be ``False``.
+
+        *size* is for a caller that already knows it from a record (a layer names it): no listing is made to learn it.  The download is cut at it and the bytes are hashed as always; an object
+        that is not there answers the same refusal.
         """
         if not use_cache:
             if keep:
@@ -625,7 +628,8 @@ class Store:
         hit = self.cache.lookup(full)
         if hit is not None:
             return hit, True
-        size = self.stat(full)
+        if size is None or not ref.is_full:
+            size = self.stat(full)
         if size is None:
             raise StoreError(f"{full} is not in the store")
         hit = self.cache.lookup(full, size)
@@ -757,9 +761,9 @@ class Store:
         return admitted
 
     def get_to(self, ref: refs.Ref, destination: Path,
-               progress: "Callable[[int, int], None] | None" = None) -> Path:
+               progress: "Callable[[int, int], None] | None" = None, size: "int | None" = None) -> Path:
         """Copy the verified object to *destination*, which must not exist (R4: ``get`` never overwrites)."""
-        source, _ = self.get(ref, progress=progress)
+        source, _ = self.get(ref, progress=progress, size=size)
         destination = Path(destination)
         if destination.exists() or destination.is_symlink():
             raise DestinationExists(f"{destination} already exists; get does not overwrite")

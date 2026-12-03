@@ -564,27 +564,28 @@ def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[],
 _ALL = tuple(f"{i:02x}" for i in range(256))
 
 
-def _is_done_body(data: bytes) -> bool:
+def _done_info(data: "bytes | None") -> "dict[str, Any] | None":
     try:
-        info = json.loads(data.decode("utf-8"))
-    except ValueError:
-        return False
-    return isinstance(info, dict) and isinstance(info.get("tombstones"), dict)
-
-
-def _body(hk: "Housekeeper", e: "dict[str, Any]") -> "dict[str, Any] | None":
-    """The body of a done file (write-once: the cache has it by file id), or ``None`` when it has none this version can read."""
-    writer = hk.writer
-    data = writer.cache.body(e.get("id"), e.get("size")) if writer.cache is not None else None
-    if data is None:
-        data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"), max_bytes=fmt.MAX_COMPRESSED)
-        if data is not None and writer.cache is not None and _is_done_body(data):
-            writer.cache.put_body(e.get("id"), e.get("size"), data)
-    try:
-        info = json.loads(data.decode("utf-8")) if data and _is_done_body(data) else None
+        info = json.loads(data.decode("utf-8")) if data else None
     except ValueError:
         return None
     return info if isinstance(info, dict) and isinstance(info.get("tombstones"), dict) else None
+
+
+def _body(hk: "Housekeeper", e: "dict[str, Any]") -> "dict[str, Any] | None":
+    """The body of a done file (write-once: the cache has it by file id), or ``None`` when it has none this version can read.  It is used and cached only when it checks out: the size its
+    listing gave and a done body this version reads (BACKLOG 11c; a cut download or a file swapped after its listing is not kept under this id)."""
+    writer = hk.writer
+    data = writer.cache.body(e.get("id"), e.get("size")) if writer.cache is not None else None
+    if data is not None:
+        return _done_info(data)
+    data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"), max_bytes=fmt.MAX_COMPRESSED)
+    if data is None or (isinstance(e.get("size"), int) and len(data) != e["size"]):
+        return None
+    info = _done_info(data)
+    if info is not None and writer.cache is not None:
+        writer.cache.put_body(e.get("id"), e.get("size"), data)
+    return info
 
 
 def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outcome, why: str) -> None:
@@ -708,7 +709,7 @@ def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str
     """What the earlier runs left: the fan-out folders the inventory lists (this batch's, and those the earlier runs' done files name; ``None``, every folder, when a run has no done file
     or its done file has no body: a dead run, a 0.11 run) and the runs a finished run **adopted to the last tombstone** (``"adopted"`` in its done body): closed, so they are not adopted
     again and do not widen the inventory.  The bodies are write-once: they come from the cache when it has them."""
-    store, writer = hk.store, hk.writer
+    store = hk.store
     folders: "set[str] | None" = {h[:2] for h in batch}
     closed: set[str] = set()
     entries = store._list(f"{store.root}/gc/runs", fresh=True)
@@ -726,16 +727,7 @@ def _earlier(hk: "Housekeeper", run: str, batch: "list[str]") -> "tuple[list[str
         finished.add(name)
         if name in bodies:
             continue
-        data = writer.cache.body(e.get("id"), e.get("size")) if writer.cache is not None else None
-        if data is None:
-            data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"), max_bytes=fmt.MAX_COMPRESSED)
-            if data is not None and writer.cache is not None and _is_done_body(data):
-                writer.cache.put_body(e.get("id"), e.get("size"), data)
-        try:
-            info = json.loads(data.decode("utf-8")) if data else None
-        except ValueError:
-            info = None
-        bodies[name] = info if isinstance(info, dict) and isinstance(info.get("tombstones"), dict) else None
+        bodies[name] = _body(hk, e)
     leftovers: set[str] = set()                                         # finished runs whose done body lists a tombstone: the ``auto`` run adopts them (round 26, ONE)
     for name, info in bodies.items():
         if name == run:

@@ -2891,14 +2891,25 @@ class SeafileClient:
         """Several small files into one folder in **one POST** (several ``file`` parts; one library commit whatever the number: PROTOCOL F36), ``replace=0``: a taken name is stored numbered.
         The folder must exist (a missing one answers 400).  Returns the HTTP status; the caller lists the folder to learn what is there."""
         clean_parent = ("/" + parent_dir.strip("/")).rstrip("/") or "/"
-        link_url = f"{self.server_url}/api2/repos/{repo_id}/upload-link/?p={quote(clean_parent, safe='/')}"
-        resp = self.session.get(link_url, timeout=self.timeout)
-        if resp.status_code != 200:
-            raise SeafileAPIError(f"Failed to get upload link for {clean_parent}: HTTP {resp.status_code} {self._said(resp.text)}" + _denied_hint(resp, "write"))
-        url = self._adjust_url(resp.text.strip().strip('"'))
+        # the same folder takes several POSTs: one link serves them (as ``_upload``'s own cache; asked again after any refusal)
+        links: "dict[tuple[str, str], tuple[str, float]]" = self.__dict__.setdefault("_upload_links", {})
+        key = (repo_id, clean_parent)
+        held = links.get(key) if self.reuse_upload_links else None
+        if held is not None and time.monotonic() - held[1] < UPLOAD_LINK_MAX_AGE:
+            url = held[0]
+        else:
+            link_url = f"{self.server_url}/api2/repos/{repo_id}/upload-link/?p={quote(clean_parent, safe='/')}"
+            resp = self.session.get(link_url, timeout=self.timeout)
+            if resp.status_code != 200:
+                raise SeafileAPIError(f"Failed to get upload link for {clean_parent}: HTTP {resp.status_code} {self._said(resp.text)}" + _denied_hint(resp, "write"))
+            url = self._adjust_url(resp.text.strip().strip('"'))
+            if self.reuse_upload_links:
+                links[key] = (url, time.monotonic())
         timeout = self._upload_timeout(None)
         content_type, body = _multipart_parts({"parent_dir": clean_parent, "replace": "0"}, parts)
         posted = self._send_waiting_out_a_throttle(lambda: self._xfer("post", url, data=body, headers={"Content-Type": content_type}, timeout=timeout))
+        if posted.status_code != 200:
+            links.pop(key, None)
         return posted.status_code
 
     def move_entries(self, repo_id: str, src_parent: str, names: "list[str]", dst_parent: str) -> bool:

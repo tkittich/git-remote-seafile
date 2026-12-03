@@ -45,7 +45,7 @@ def _listing(store: Store, path: str) -> "dict[str, int]":
     return out
 
 
-def make_plan(store: Store, vault: Store, st: Any, entries: "list[record.Entry]", name: str) -> ImportPlan:
+def make_plan(store: Store, vault: Store, st: Any, entries: "list[record.Entry]", name: str, times: "dict[str, tuple[int, bool]] | None" = None) -> ImportPlan:
     """What would be copied and named.  The vault's sizes come from fresh listings of the fan-out folders the snapshot uses; the store's from its whole ``blobs/`` listing."""
     if vault.repo_id != store.repo_id:
         raise StoreError("the vault and the store are in different libraries: a server-side copy works inside one library. Put the store in the vault's library, "
@@ -68,6 +68,7 @@ def make_plan(store: Store, vault: Store, st: Any, entries: "list[record.Entry]"
     if bad:
         raise StoreError(f"the snapshot holds {len(bad)} name(s) the store cannot hold (for example {bad[0]!r}): nothing was copied")
     entries = fixed
+    said = {unicodedata.normalize("NFC", path): value for path, value in (times or {}).items()}
     folder = f"payload/{name}"
     try:                                                                # the same rules as the layer write, BEFORE a copy: two paths that are one name once in NFC (round 34, Gemini D12), a file and a folder of one name
         overlay_put.tree_of([(overlay_put.FileSpec(f"{folder}/{e.path}", None, 0), e.ref.hex, e.size) for e in entries], [folder])
@@ -99,11 +100,15 @@ def make_plan(store: Store, vault: Store, st: Any, entries: "list[record.Entry]"
             wanted[h] = e.size
         plan.layer.files[f"{folder}/{e.path}"] = (h, e.size)
         plan.sizes[h] = e.size
+        if e.path in said:
+            plan.layer.meta[f"{folder}/{e.path}"] = said[e.path]
     for h in wanted:
         plan.to_copy.setdefault(h[:2], []).append(h)
     view = st.view_entries()
-    have = {p: v[0] for p, v in view.items() if p.startswith(folder + "/")}
-    plan.layer.already = have == {p: h for p, (h, _s) in plan.layer.files.items()}
+    have = {p: v for p, v in view.items() if p.startswith(folder + "/")}
+    meta = plan.layer.meta
+    plan.layer.already = set(have) == set(plan.layer.files) and all(
+        v[0] == plan.layer.files[p][0] and (p not in meta or (v[2], v[3]) == meta[p]) for p, v in have.items())          # names an earlier build gave without times are named again
     return plan
 
 

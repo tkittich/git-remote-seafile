@@ -139,7 +139,7 @@ sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT              # copie
 sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV --name backup
 ```
 
-The vault must be in the store's own library (a server-side copy works inside one library). Seafile counts a copy against the account's quota in full, though the disk shares the blocks; `--dry-run` says how much before anything starts. The vault is never changed or freed from. A file the vault's own `payload gc` pruned is reported and not named; a file the snapshot keeps in git rather than in the payload is not here. Run again, it copies only what is missing, and the folder holds the newest snapshot's names. `--name` is one folder name (no `/`). Every name is checked before anything is copied; a copy that does not finish names nothing, exits `1` and leaves an earlier snapshot's names as they were. Every file gets the time of the migration and is not executable (the manifest's times and modes are not carried over yet).
+The vault must be in the store's own library (a server-side copy works inside one library). Seafile counts a copy against the account's quota in full, though the disk shares the blocks; `--dry-run` says how much before anything starts. The vault is never changed or freed from. A file the vault's own `payload gc` pruned is reported and not named; a file the snapshot keeps in git rather than in the payload is not here. Run again, it copies only what is missing, and the folder holds the newest snapshot's names. `--name` is one folder name (no `/`). Every name is checked before anything is copied; a copy that does not finish names nothing, exits `1` and leaves an earlier snapshot's names as they were. Each file keeps the modification time and the executable bit the manifest recorded.
 
 ## Files that have not changed
 
@@ -231,7 +231,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 **Where it was tried**
 - Seafile CE and Professional 13.0.29, and one real server on 13.0.30; other versions are untried.
 - Windows is exercised. The Linux and WSL paths and macOS are tested only as code, with no real run yet.
-- The payload bridge copies inside one library, counts the copy against the quota in full, drops the manifest's times and modes, and is untried at 50,000 objects.
+- The payload bridge copies inside one library, counts the copy against the quota in full, and is untried at 50,000 objects.
 
 ## 10. Commands
 

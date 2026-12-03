@@ -163,7 +163,7 @@ def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Ses
         vault.check_root(create=False)
         manifest, other = blob_cli._manifest_of_vault(url, args.snapshot)
         entries = payload_view.records_from_manifest(manifest)
-        plan = overlay_payload.make_plan(store, vault, st, entries, folder)
+        plan = overlay_payload.make_plan(store, vault, st, entries, folder, payload_view.times_from_manifest(manifest))
     except (StoreError, SeafileAPIError, blob_cli.UsageError, record_mod.RecordError, OSError, SnapshotError, refs.RefError) as exc:
         raise Refusal("payload-vault", str(exc), "name a vault in the store's own library: seafile://LIBRARY/VAULT; the snapshot must have a payload manifest") from None
     if other:

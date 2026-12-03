@@ -87,7 +87,7 @@ def _destination(m: Machine, entry: "dict[str, Any]", tgt: "_Target", args: argp
     return str(base_dir), names.restore_path([*rest, *suffix], str(base_dir), flavor)
 
 
-def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite: bool) -> None:
+def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite: bool, size: "int | None" = None) -> None:
     """Download and prove *h* into *tpath*.  An existing file is replaced **only after** the new one is proved (``--overwrite`` used to unlink first and lose the file when the download failed)."""
     ref = refs.full(f"sha256:{h}")
     dest = tpath
@@ -95,7 +95,7 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
         dest = tpath.with_name(f".sfblob-new-{os.urandom(6).hex()}")
     try:
         try:
-            store.get_to(ref, dest)
+            store.get_to(ref, dest, size=size)
         except StoreError as exc:
             if "not in the store" in str(exc) and _rescue_any(store, h):
                 p.note(f"Note: {stored}: housekeeping had quarantined the object; it was brought back")
@@ -212,7 +212,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             try:
                 names.make_dirs_under(dest_root, tpath.parent)
                 names.ensure_contained(dest_root, str(tpath.parent))
-                _fetch(store, p, stored, h, tpath, bool(args.overwrite))
+                _fetch(store, p, stored, h, tpath, bool(args.overwrite), size=size)
                 names.ensure_contained(dest_root, str(tpath))                               # re-checked after the download, not only before
                 try:
                     os.utime(tpath, ns=(mtime_ns, mtime_ns))

@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- `get` takes an object's size from the layer that names it: one request less for each file that is not fetched by zip.
+- The batched upload asks for one upload link a folder, not one a request.
+- `migrate --from-payload-vault` keeps the manifest's modification times and executable bits.
+
 ## [0.12.0rc8] - 2026-12-04
 
 - Overlay housekeeping could delete an object a layer names when a rename request landed very late and two housekeepers ran (round 36): every rename now makes a quarantine name of its own (`<sha>.gc-<run><nn>`), and the weekly sweep adopts a run only if a run list newer than what it saw does not know it. Do not run `housekeeping auto` with `0.12.0rc4` to `rc7`, and do not mix them with newer builds.

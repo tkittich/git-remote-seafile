@@ -58,6 +58,17 @@ class TheBridge(_Vault):
         self.ok("get", "payload/vault/photos/a.jpg", "-o", str(got) + "/")
         self.assertEqual(next(got.rglob("a.jpg")).read_bytes(), b"alpha " * 50)
 
+    def test_the_manifests_times_and_modes_are_kept_and_an_import_without_them_is_named_again(self):
+        self.ok("init", ADDRESS)
+        self.vault_file("run.sh", b"echo " * 40)
+        self.ok("migrate", "--from-payload-vault", URL, "--yes")                       # a manifest with no times: the migration's own
+        self.manifest["files"][0].update(mtime_ns=1_600_000_000_000_000_000, mode="100755")     # type: ignore[index]
+        out = self.ok("migrate", "--from-payload-vault", URL, "--yes")
+        self.assertNotIn("already there", out)
+        entry = self.writer.read_store().view_entries()["payload/vault/run.sh"]
+        self.assertEqual((entry[2], entry[3]), (1_600_000_000_000_000_000, True))
+        self.assertIn("already there", self.ok("migrate", "--from-payload-vault", URL, "--yes"))
+
     def test_a_second_run_copies_nothing_and_says_already_there(self):
         self.ok("init", ADDRESS)
         self.vault_file("a.txt", b"one " * 30)
