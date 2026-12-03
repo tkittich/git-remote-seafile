@@ -384,7 +384,7 @@ def _commit_object(
         # The listing above is stale by now if another writer settled the same damage: read
         # the name again right before it goes, and move only a copy that has our size
         # (gemini-4-hydrogen-E1; the server has no compare-and-delete, so this narrows the race).
-        entries = client.list_dir(rid, directory, fresh=True)             # the delete below is decided from this one
+        entries = client.list_dir(rid, directory)
         existing = next((e for e in entries if isinstance(e, dict) and e.get("name") == sha), None)
         if existing is not None and existing.get("size") == size:
             _sweep(_duplicates(entries))
