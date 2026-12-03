@@ -1,7 +1,7 @@
 """A random fault simulator for the overlay store: two machines put, delete and free on the test stub while requests misbehave; after every step nothing a reading needs may be gone.
 
 **How far it is a net:** with round 36's two repair fixes removed, ``--faults cut`` finds the loss within a few seeds (2026-12-04).  With either fix of round 35 removed, 80 seeds found no loss (2026-12-03):
-for the housekeeper's proof a clean run says little.
+for the housekeeper's proof a clean run says little (stale answers steered to witnessed states did not change that, 2026-12-04).
 
     python tools/simulate.py [--seeds N] [--first S] [--steps K] [--faults late,lost,drop,stale,kill,cut,interleave]
 
@@ -87,6 +87,7 @@ class World(_WithAStore):
         self.depth = 0
         self.active = False
         self.after_witness = False
+        self.witnessed: "list[dict]" = []                           # states right after a witness was written: the stale answers a proof has to survive
         self.layers: "set[str]" = set()
         real_send = requests.adapters.HTTPAdapter.send
 
@@ -119,7 +120,7 @@ class World(_WithAStore):
             self.after_witness = moment == "witness" or (after and write)
             if self.stale_for == 0 and self.old and not write and self.hit("stale", "witness" if after else ""):
                 self.stale_for = rng.randint(2, 20)
-                snap = rng.choice(self.old[-8:])
+                snap = self.witnessed[-1] if self.witnessed and rng.random() < 0.6 else rng.choice(self.old[-8:])
                 files = f"{self.store.root}/"
                 self.stub.lagging_replica(snap, lambda p, actor, files=files: not p.startswith(f"{files}pending/"))
                 self.log.append("    stale listings begin")
@@ -133,6 +134,8 @@ class World(_WithAStore):
                 response._content, response._content_consumed = body[:len(body) // 2], True
             if write:
                 self.old.append(self.stub.snapshot())
+                if moment == "witness":
+                    self.witnessed.append(self.old[-1])
                 if self.hit("lost"):
                     raise requests.ReadTimeout("simulated: the answer was lost")
             return response
