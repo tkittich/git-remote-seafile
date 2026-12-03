@@ -172,5 +172,33 @@ class ARunWhoseObjectsAnotherRunTook(_Busy):
         self.assertFalse(any("longer than a run is allowed" in n for n in rep.notes), rep.notes)
 
 
+class AStoreThatMovesSeveralTimesInARow(_Busy):
+    FILES = 3
+
+    def test_the_proof_waits_it_out(self):
+        """Docker, Pro: ``blobs/`` changed between the root and its listing three times running, and three puts gave up."""
+        writer = op.OverlayWriter(self.store, "m1", now=self.now)
+        digests = sorted(k.rsplit("/", 1)[1] for k in self.objects())
+        real = writer.proved_presence
+        calls = [0]
+
+        def moving(*a, **k):
+            calls[0] += 1
+            if calls[0] <= 5:
+                raise freshness.NotFresh("blobs/ moved")
+            return real(*a, **k)
+
+        with mock.patch.object(writer, "proved_presence", moving), mock.patch.object(op.time, "sleep") as slept:
+            sizes = writer.presence_folder_by_folder(digests, writer.fresh_root(), writer.fresh_root, gave_up="gave up")
+        self.assertEqual(sorted(sizes), digests)
+        self.assertEqual(slept.call_count, 5)
+
+        calls[0] = -100                                       # for ever: it still ends, and says why
+        with mock.patch.object(writer, "proved_presence", side_effect=freshness.NotFresh("for ever")), mock.patch.object(op.time, "sleep"):
+            with self.assertRaises(freshness.NotFresh) as caught:
+                writer.presence_folder_by_folder(digests, writer.fresh_root(), writer.fresh_root, gave_up="gave up")
+        self.assertIn("gave up", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()

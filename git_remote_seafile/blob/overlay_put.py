@@ -55,6 +55,10 @@ from .store import Store, StoreError
 DEFAULT_TTL = LEASE                                             # a pending file's ``ttl`` (``settings.LEASE``: not a setting any more, D111)
 LARGE_UPLOADS = 4          # large objects in flight at most: more is unmeasured here (round 32); ``SFBLOB_WORKERS`` overrides
 ZIP_READS = not transfer.switched_off("SFBLOB_NO_ZIP")         # cold record reads by zip task (round 29, slice 2a); ``SFBLOB_NO_ZIP=1`` turns them off
+#: Per-folder proofs beside steady writers: ``blobs/`` must be listed with no write between the root and it, which a busy store denies several times in a row (Docker, Pro, 2026-12-03:
+#: three puts gave up beside a housekeeper's renames).  Tries in a row that proved nothing, and the pause before each, growing (about 4 seconds in all).
+STALL_TRIES = 8
+STALL_PAUSE = 0.15
 ZIP_MIN = 6                                                     # fewer cold files in a folder than this are read one by one: a zip task is three requests and a second listing
 ROOT_TRIES = 3                                                  # how often a decision's root is taken again when another actor changed a folder under it (D55)
 
@@ -657,8 +661,9 @@ class OverlayWriter:
                 return self.proved_presence(objects, current, folders, listed)
             except freshness.NotFresh as exc:
                 stalled = 0 if len(folders) > held else stalled + 1
-                if stalled >= ROOT_TRIES:
+                if stalled >= STALL_TRIES:
                     raise freshness.NotFresh(f"{gave_up} ({exc})") from None
+                time.sleep(STALL_PAUSE * stalled)              # let the writer finish its commit
                 current = None
 
     def proved_entries(self, root: "freshness.Listing", xx: str) -> "dict[str, dict[str, Any]]":

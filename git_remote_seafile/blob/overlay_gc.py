@@ -32,6 +32,7 @@ import json
 import os
 import re
 import threading
+import time
 from dataclasses import dataclass, field
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any
@@ -42,7 +43,7 @@ from . import freshness
 from . import overlay as ov
 from . import recover
 from . import runs as runs_mod
-from .overlay_put import ROOT_TRIES
+from .overlay_put import ROOT_TRIES, STALL_PAUSE, STALL_TRIES
 from .settings import PENDING_MARGIN, SWEEP_EVERY
 from .store import StoreError, _CountingHash
 
@@ -646,8 +647,10 @@ def _settle(hk: "Housekeeper", hashes: "list[str]", run: str, witness: str) -> "
         except freshness.NotFresh as exc:
             last = exc
         stalled = 0 if len(todo) < done else stalled + 1
-        if stalled >= ROOT_TRIES:
-            raise DeadRun(f"the listing after the renames could not be proved after {ROOT_TRIES} roots ({last}): this run ends here and a later run adopts its tombstones")
+        if stalled >= STALL_TRIES:
+            raise DeadRun(f"the listing after the renames could not be proved after {STALL_TRIES} roots ({last}): this run ends here and a later run adopts its tombstones")
+        if stalled:
+            time.sleep(STALL_PAUSE * stalled)
     return state
 
 
