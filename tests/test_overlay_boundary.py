@@ -119,6 +119,22 @@ class LostConnection(_Cli):
     def test_migrate(self):
         self.sweep("migrate")
 
+    def test_a_file_on_this_machine_that_cannot_be_read_is_a_refusal_not_a_traceback(self):
+        self.write("docs/locked.txt", b"held by another program")
+        real = pathlib.Path.open
+        builtin = open
+
+        def held(path, *a, **k):
+            if str(path).endswith("locked.txt"):
+                raise PermissionError(13, "The process cannot access the file because it is being used by another process", str(path))
+            return builtin(path, *a, **k)
+
+        with mock.patch("builtins.open", held), mock.patch.object(pathlib.Path, "open", lambda p, *a, **k: held(p) if str(p).endswith("locked.txt") else real(p, *a, **k)):
+            code, out, _err = self.sf("put", "docs", "--json")
+        document = json.loads(out)
+        self.assertEqual((code, document["ok"]), (1, False), out)
+        self.assertIn("locked.txt", out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1831,6 +1831,9 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
             return EXIT_TRANSPORT
         p.refusal(Refusal("store", str(exc)))
         return EXIT_REFUSED
+    except OSError as exc:                              # this machine's own files: locked, gone, no space (round 34, Opus E1).  After the network's clauses: their errors are OSErrors too
+        p.refusal(Refusal("local", f"a file on this machine could not be used: {exc}", "close what holds it or check the folder, then run the same command again"))
+        return EXIT_REFUSED
     except KeyboardInterrupt:
         p.refusal(Refusal("interrupted", "interrupted", "run the same command again: what was already stored is kept", 130))
         return 130

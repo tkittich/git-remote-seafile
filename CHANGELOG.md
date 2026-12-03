@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- A file on this machine that cannot be read or written (locked, gone) is a message and exit 1, not a Python traceback.
 - A lost connection ends every blob command with exit 3 ("run it again"). Many commands exited 1 with a message about the account or the edition, `status` exited 1, `get` exited 4, and a download cut inside a zip was not counted as a lost connection.
 
 ## [0.12.0rc5] - 2026-12-03
