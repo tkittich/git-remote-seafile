@@ -699,7 +699,7 @@ class OverlayWriter:
                 batch_put.drop_copies(self, listed, moved)
         sent = self._upload_large(hashed, presence)
         for index, (spec, digest, size) in enumerate(hashed):
-            if digest in sent:
+            if sent.get(digest) is spec:                          # this file was the one uploaded, and checked there; another of the same bytes is read again below
                 continue
             if digest not in presence:
                 self.status(f"storing files one at a time: {index:,} of {len(hashed):,}")
@@ -714,13 +714,13 @@ class OverlayWriter:
                 raise StoreError(f"{spec.path} changed while it was being put; nothing was stored, run again")
             presence[digest] = size
 
-    def _upload_large(self, hashed: "list[tuple[FileSpec, str, int]]", presence: "dict[str, int]") -> "set[str]":
+    def _upload_large(self, hashed: "list[tuple[FileSpec, str, int]]", presence: "dict[str, int]") -> "dict[str, FileSpec]":
         """Absent objects of ``batch_put.SMALL`` bytes or more go **several at a time**, the count found at run time from the bytes that move (``climb.run_climbing``, as payload uploads; BACKLOG
-        11m), each by ``Store.put`` on a store of its own thread.  Their fan-out folders are made first, together: two threads making one folder would leave a numbered copy.  Returns the digests
-        stored; without a way to make a store for a thread, or with fewer than two, none (the ordinary loop does them)."""
+        11m), each by ``Store.put`` on a store of its own thread.  Their fan-out folders are made first, together: two threads making one folder would leave a numbered copy.  Returns, per digest
+        stored, the file that was uploaded for it; without a way to make a store for a thread, or with fewer than two, none (the ordinary loop does them)."""
         todo = {d: (spec, size) for spec, d, size in hashed if spec.source is not None and size >= batch_put.SMALL and presence.get(d) != size}
         if len(todo) < 2 or getattr(self.store, "_factory", None) is None:
-            return set()
+            return {}
         self.uploaded = True
         self.client.mkdir_many(self.repo, f"{self.store.root}/{self.store.OBJECTS}", sorted({d[:2] for d in todo}))
         meter = climb._ByteMeter()
@@ -772,7 +772,7 @@ class OverlayWriter:
             raise StoreError(gave_up[0])
         for digest in done:
             presence[digest] = todo[digest][1]
-        return done
+        return {digest: todo[digest][0] for digest in done}
 
     # ---- one put ---------------------------------------------------------------------------------------------------------------------------------
     def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3, skipped: "tuple[str, ...]" = ()) -> PutResult:

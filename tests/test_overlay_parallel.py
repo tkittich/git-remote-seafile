@@ -89,6 +89,33 @@ class TheLargeUploadIsChecked(_Large):
         self.assertIn("changed while it was being put", out + err)
 
 
+class ADuplicateLargeFileIsCheckedToo(_Large):
+    """One upload stands for every file of the same bytes: each of those files is still read again (promise 12)."""
+
+    def test_either_of_two_equal_files_changing_after_its_hash_fails_the_put(self):
+        from git_remote_seafile.blob import overlay_put as op
+        real = op.OverlayWriter._ensure_objects
+        self.write("big/same.bin", self.bodies[0])
+        for name in ("f0.bin", "same.bin"):
+            with self.subTest(changed=name):
+                def change_then(writer, hashed, *a, name=name, **k):
+                    for spec, _d, _n in hashed:
+                        if spec.source is not None and spec.source.name == name:
+                            spec.source.write_bytes(b"changed " * (len(self.bodies[0]) // 8 + 1))
+                    return real(writer, hashed, *a, **k)
+
+                layers = {k for k in self.stub.files[self.rid] if "/layers/" in k}
+                with unittest.mock.patch.object(op.OverlayWriter, "_ensure_objects", change_then):
+                    code, out, err = self.sf("put", "big")
+                self.assertNotEqual(code, 0, out + err)
+                self.assertIn("changed while it was being put", out + err)
+                self.assertEqual({k for k in self.stub.files[self.rid] if "/layers/" in k}, layers)
+                self.write(f"big/{name}", self.bodies[0])
+                for key in [k for k in self.stub.files[self.rid] if "/blobs/" in k]:      # the next round uploads again
+                    del self.stub.files[self.rid][key]
+                    self.stub.touch(self.rid, key)
+
+
 class TheLargeUploadStops(_Large):
     def test_a_failure_ends_the_others_at_their_next_block(self):
         """Through the real upload path: the client swallows every exception of a progress callback but ``TransferAborted``."""

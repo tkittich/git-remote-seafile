@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Overlay: when several files of 1 MiB or more had the same bytes, only the one uploaded was checked again; `put` could say `stored` although another of them had changed while it ran. Every file is read again now.
+
 - Overlay: a `delete` that another machine undid while it ran no longer writes a second record over the undo (`delete --at`), and no longer says `deleted`: it says the delete was undone and exits 1.
 
 ## [0.12.0rc6] - 2026-12-03
