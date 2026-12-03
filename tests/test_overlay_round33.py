@@ -1,4 +1,4 @@
-"""Round 33 (batch A): 0.11 pins stop freeing; the batch confirm's witness; "already there" beside a put in flight; large numbered copies; the throttle patience; two writers.  Run with ``unittest``."""
+"""Round 33 (batch A): 0.11 pins stop freeing; the batch confirm's witness; "already there" beside a put in flight; the throttle patience; two writers.  Run with ``unittest``."""
 
 from __future__ import annotations
 
@@ -12,10 +12,9 @@ import unittest.mock
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
-import test_overlay_leftovers as leftovers  # noqa: E402
 from test_overlay_migrate import _Old  # noqa: E402
 from git_remote_seafile import client as client_mod  # noqa: E402
-from git_remote_seafile.blob import batch_put, overlay_gc, overlay_hk, pins, refs  # noqa: E402
+from git_remote_seafile.blob import batch_put, overlay_hk, pins, refs  # noqa: E402
 from git_remote_seafile.blob import format_v1 as fmt  # noqa: E402
 
 
@@ -122,17 +121,6 @@ class AlreadyThereInFlight(_Cli):
     def other_machine(self):
         from git_remote_seafile.blob.overlay_put import OverlayWriter
         return OverlayWriter(self.store, machine="elsewhere")
-
-
-class LargeCopies(leftovers._Left):
-    collect = leftovers.TheNumberedCopies.collect
-
-    def test_a_large_copy_nothing_needs_is_left_and_said_without_a_download(self):
-        sha = hashlib.sha256(b"delta").hexdigest()
-        self.seed(self.key(sha) + " (1)", b"delta")
-        with unittest.mock.patch.object(overlay_gc, "COPY_JUDGE_BYTES", 3),                 unittest.mock.patch.object(overlay_gc, "_is_the_object", side_effect=AssertionError("downloaded")):
-            self.collect(set())
-        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
 
 
 class ThePatience(unittest.TestCase):

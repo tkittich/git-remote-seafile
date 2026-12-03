@@ -66,7 +66,7 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
                 why = str(exc)
                 break
             if status == 413 and limit > POST_FLOOR and len(batch) > 1:           # a proxy's body limit: smaller requests (round 32)
-                limit //= 2
+                limit = max(min(limit, sum(len(data) for _, data in parts)) // 2, POST_FLOOR)          # half of what was refused, not of the old limit (round 33)
                 queue = _batches(batch + [item for later in queue for item in later], limit)
                 continue
             if status != 200:

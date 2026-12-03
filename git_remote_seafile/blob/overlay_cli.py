@@ -25,6 +25,8 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePath
 from typing import Any, TextIO
 
+import requests
+
 from ..client import SeafileAPIError, SeafileConnectionError
 from ..snapshot.common import SnapshotError
 from . import cache as cache_mod
@@ -410,6 +412,8 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     """``sfblob free``: housekeeping run after run until nothing is due (round 28).  Each run is the ordinary one (bounded by its time budget, every guard kept, a run that dies is adopted by
     the next); this only asks for the next without waiting for the next command or the next day.  It stops when nothing is due, when a run makes no progress (and says why), at ``--max-time``,
     or at Ctrl-C."""
+    if getattr(args, "dry_run", False):
+        raise Refusal("no-dry-run", "`free` has no --dry-run: nothing was done", "`sfblob status` shows what is due to be freed", EXIT_USAGE)
     sess = open_session(m, args.store)
     sess.require_write()
     store, writer = sess.store, sess.writer
@@ -1041,7 +1045,10 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 names.ensure_contained(dest_root, str(tpath.parent))
                 _fetch(store, p, stored, h, tpath, bool(args.overwrite))
                 names.ensure_contained(dest_root, str(tpath))                               # re-checked after the download, not only before
-                os.utime(tpath, ns=(mtime_ns, mtime_ns))
+                try:
+                    os.utime(tpath, ns=(mtime_ns, mtime_ns))
+                except (OverflowError, ValueError):                                          # a record may carry any integer (round 33)
+                    p.note(f"Note: {stored}: its stored time is not one this system can set; the file is restored with the time of now")
                 if executable and flavor == "posix":
                     tpath.chmod(tpath.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
             except (SeafileConnectionError, StoreTransportError) as exc:
@@ -1605,8 +1612,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             doc["problems"] = problems
         if args.repair:
             doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))
-            if doc["repaired"]:
-                problem = False                                                 # what was unreadable is gone: the run's exit says so
+            if doc["repaired"] and doc["repaired"] >= len(bad) and not doc.get("problems") and not any("error" in d for d in docs):
+                problem = False                                                 # everything that was wrong was unreadable files, and they are gone: the run's exit says so
         if not args.dry_run and not (args.verify or args.deep or args.repair or args.accept_revert):
             ran = _housekeep_when_due(m, p, name, doc["_sess"])                      # a plain status: the commands that check or repair are not the ones that free
             if ran:
@@ -1793,7 +1800,7 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
     except Refusal as r:
         p.refusal(r)
         return r.exit_code
-    except (SeafileConnectionError, StoreTransportError) as exc:
+    except (SeafileConnectionError, StoreTransportError, requests.RequestException) as exc:
         p.refusal(Refusal("transport", f"the connection failed: {exc}", "check your network connection and run the same command again", EXIT_TRANSPORT))
         return EXIT_TRANSPORT
     except fmt.FormatError as exc:

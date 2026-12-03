@@ -38,7 +38,7 @@ GONE_WAITS = (0.2, 0.5, 1.0, 2.0)    # between downloads when the server has no 
 
 def switched_off(name: str) -> bool:
     """Whether the environment switch *name* is set; ``0``, ``false`` and ``no`` mean it is not (round 32: ``SFBLOB_NO_BATCH=0`` turned batching off)."""
-    return os.environ.get(name, "").strip().lower() not in ("", "0", "false", "no")
+    return os.environ.get(name, "").strip().lower() not in ("", "0", "false", "no", "off")
 
 
 ENABLED = not switched_off("SFBLOB_NO_ZIP")         # ``SFBLOB_NO_ZIP=1`` turns every zip read off: records, ``get`` and the read-back of staging

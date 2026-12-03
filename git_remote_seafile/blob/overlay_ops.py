@@ -178,29 +178,31 @@ def _state(st: ov.Store, d: "Deleted") -> str:
     if rec is None:
         return "unproved"
     gone = st.gone_layers()
-    shown_before = shown_tied = False
+    later: "set[str]" = set()                                           # per path: a later put of one path says nothing about another (round 33, Gemini B1)
+    before: "set[str]" = set()
+    tied: "set[str]" = set()
     for layer in st.valid_layers():
         if layer.id in gone:
             continue
         if d.layer:
             if layer.id != d.target:
                 continue
-            hits = True
+            paths = {""}
         else:
-            hits = any(ov.under(p, d.target) and not st.hiding(layer, p) for p in ov.files_of(layer))
-        if not hits:
+            paths = {p for p in ov.files_of(layer) if ov.under(p, d.target) and not st.hiding(layer, p)}
+        if not paths:
             continue
         if not d.layer and layer.key < rec.key:
             continue                                                    # outranked by our record: shown only because an undo cancelled it
         if layer.mtime > d.record.listed:
-            return "ok"                                                 # a later put by another machine is meant to show, and it shadows what a stale layer under it shows
-        if layer.mtime == d.record.listed:
-            shown_tied = True
+            later |= paths                                              # a later put by another machine is meant to show, and it shadows what a stale layer under it shows
+        elif layer.mtime == d.record.listed:
+            tied |= paths
         else:
-            shown_before = True
-    if shown_before:
+            before |= paths
+    if before - later:
         return "stale"
-    return "tied" if shown_tied else "ok"
+    return "tied" if tied - later else "ok"
 
 
 def proved_read(writer: OverlayWriter, tries: int = 3, witnesses: "Iterable[str]" = ()) -> ov.Store:

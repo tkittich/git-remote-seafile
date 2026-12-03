@@ -41,11 +41,11 @@ class TheNumberedCopies(_Left):
             h.writer.write_named("gc/runs", "0a1b2c3d.json", b"{}")           # the run's witness
         self.assertTrue(gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: False))
 
-    def test_a_copy_beside_its_original_with_the_same_bytes_goes(self):
+    def test_a_copy_beside_its_original_stays(self):
         sha = hashlib.sha256(b"alpha").hexdigest()
         self.seed(self.key(sha) + " (1)", b"alpha")
         self.collect({sha})
-        self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
         self.assertIn(self.key(sha), self.stub.files[self.rid])
 
     def test_a_file_with_other_bytes_under_a_numbered_name_stays(self):
@@ -61,21 +61,21 @@ class TheNumberedCopies(_Left):
         self.assertEqual(self.stub.files[self.rid].get(self.key(sha)), b"gamma")
         self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
 
-    def test_an_unkept_copy_of_a_gone_object_goes_only_when_it_is_really_that_object(self):
+    def test_an_unkept_copy_of_a_gone_object_stays(self):
         sha, other = hashlib.sha256(b"delta").hexdigest(), hashlib.sha256(b"epsilon").hexdigest()
         self.seed(self.key(sha) + " (1)", b"delta")
         self.seed(self.key(other) + " (1)", b"not epsilon")
         self.collect(set())
-        self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
         self.assertIn(self.key(other) + " (1)", self.stub.files[self.rid])
 
     def test_one_sweep_takes_every_folder(self):
-        shas = [hashlib.sha256(x).hexdigest() for x in (b"alpha", b"bravo")]
+        shas = [hashlib.sha256(x).hexdigest() for x in (b"gamma", b"delta")]          # neither is stored under its own name
         self.assertNotEqual(shas[0][:2], shas[1][:2])
-        self.seed(self.key(shas[0]) + " (1)", b"alpha")
-        self.seed(self.key(shas[1]) + " (1)", b"bravo")
+        self.seed(self.key(shas[0]) + " (1)", b"gamma")
+        self.seed(self.key(shas[1]) + " (1)", b"delta")
         self.collect(set(shas))
-        self.assertEqual([k for k in self.stub.files[self.rid] if k.endswith(" (1)") and "/blobs/" in k], [])
+        self.assertEqual([self.stub.files[self.rid].get(self.key(h)) for h in shas], [b"gamma", b"delta"])
 
     def test_a_kept_name_is_never_given_to_a_copy_with_other_bytes(self):
         sha = hashlib.sha256(b"theta").hexdigest()
@@ -112,12 +112,13 @@ class TheNumberedCopies(_Left):
         report = hk.Report(run="0a1b2c3d", mode="auto")
         self.assertFalse(gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: True))
 
-    def test_the_weekly_sweep_of_an_auto_run_collects_them(self):
+    def test_the_weekly_sweep_of_an_auto_run_says_how_many_are_left(self):
         sha = hashlib.sha256(b"alpha").hexdigest()
         self.seed(self.key(sha) + " (1)", b"alpha")
         self.ok("config", "housekeeping", "auto")
-        self.ok("free")
-        self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+        code, out, err = self.sf("free")
+        self.assertIn("numbered copy(ies) in blobs/ that nothing needs are left", out + err)
+        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
 
 
 class TheStagingFolderIsSeen(_Left):

@@ -120,7 +120,7 @@ def _inside_scope(url: str, scope: str) -> bool:
     from urllib.parse import unquote, urlsplit
 
     try:
-        parts = urlparse(url)
+        parts = urlsplit(url)                  # never urlparse: it moves the last segment's ";..." out of the path
         base = urlsplit(scope)
     except ValueError:
         return False

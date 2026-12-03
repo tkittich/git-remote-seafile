@@ -13,6 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The numbered-copy sweep no longer downloads a large copy that nothing needs.
 - The minute of waiting out a throttle is for the blob commands only, not for git push.
 - Two machines putting at once no longer make each other fail the presence check.
+- The account token could be sent to an address outside the server's own path (a `;` in the last part of a link; introduced in `0.12.0rc3`).
+- `free --dry-run` freed objects; it is refused now.
+- The numbered-copy sweep deletes nothing any more: it reports the copies and gives a stored object its name back.
+- `delete` of a folder could say deleted while files stayed in view.
+- `status --verify --repair` exited 0 with a missing object.
+- No traceback for a broken connection in a listing or zip read, or for a file time the system cannot set; smaller fixes to batch sizes after HTTP 413, blocked runs, cached run files, and `SFBLOB_NO_*=off`.
 
 ## [0.12.0rc3] - 2026-12-03
 

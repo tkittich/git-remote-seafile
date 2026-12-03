@@ -154,7 +154,7 @@ A `put` that takes more than a few seconds says on standard error what it is doi
 A `put` of many small files sends them several to a request through a temporary folder, `staging/`, in the store, then moves them into place; `get` and the other commands fetch many small files as
 zip archives. Anything that cannot be proved this way goes one file at a time, as before. `staging/` is removed when the put ends. If a put is killed it stays: `status` shows it and its size, and
 a housekeeper run in `housekeeping auto` removes it about eight days later. Batches are used for eight or more absent files under 1 MiB. A proxy that refuses a large request (HTTP 413) gets smaller
-ones; if batches still do not work, `put` says so and goes one file at a time. A batch that was interrupted can leave a numbered copy (`<hash> (1)`) in `blobs/`; the weekly sweep of `auto` removes it.
+ones; if batches still do not work, `put` says so and goes one file at a time. A batch that was interrupted can leave a numbered copy (`<hash> (1)`) in `blobs/`; the weekly sweep of `auto` says how many are left (delete them in the web interface to free the space).
 
 | Variable | What it does |
 |---|---|

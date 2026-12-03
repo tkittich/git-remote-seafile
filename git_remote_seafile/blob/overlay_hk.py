@@ -281,7 +281,7 @@ class Housekeeper:
         if report.renamed and report.started and self.local_now() - report.started > overlay_gc.BUDGET:
             report.notes.append("this run used its whole time budget: what it could not delete is listed in its done file and the next run adopts it")      # round 28 (Opus): it finishes, it does not die:
                                                                         # every phase has returned, and the tombstones left are named in the done body (a dead run would be adopted whole, and the gate would never close)
-        more = report.mode == "auto" and (bool(any(left.values())) or len(report.due) > len(report.tombstoned))      # tombstones left, or due objects this run did not reach (round 28: the next run may come after CATCH_UP, not a day)
+        more = report.mode == "auto" and (bool(any(left.values())) or len(report.due) > len(report.tombstoned) and not report.blocked)      # tombstones left, or due objects this run did not reach (round 28: the next run may come after CATCH_UP, not a day)
         body = json.dumps({"tombstones": left, "adopted": sorted(closed), **({"swept": True} if self.swept else {}), **({"more": True} if more else {})}, sort_keys=True).encode("utf-8")      # the tombstones this run leaves, by folder: the next run's inventory (a 0.11 done file has no body)
         try:
             done = self.writer.write_named("gc/runs", f"{run}.done", body)   # only on a normal exit: decided, or refused past the run file

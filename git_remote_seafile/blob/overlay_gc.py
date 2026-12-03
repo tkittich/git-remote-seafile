@@ -443,9 +443,6 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
         out.pending_deleted.append(pf.path)
 
 
-#: A numbered copy larger than this, whose original is gone, is downloaded to be judged only when the keep set names the object (that gives a stored file back); otherwise it is left and said:
-#: the sweep runs inside an ordinary ``status``, ``put`` or ``delete`` (round 33, Opus C2).
-COPY_JUDGE_BYTES = 256 * 1024 * 1024
 _COPY = re.compile(r"([0-9a-f]{64}) \((\d+)\)")
 
 
@@ -466,27 +463,25 @@ def _is_the_object(hk: "Housekeeper", path: str, sha: str) -> bool:
 
 
 def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", inventory: "dict[str, dict[str, dict[str, Any]]]", out_of_time: "Callable[[], bool]") -> bool:
-    """**Numbered copies ``<sha> (N)`` in ``blobs/`` (design 11 B4 and 12.2; model ``tools/batch_model.py``).**  The server makes one when two writes meet a taken name; no writer relies on it.
-    *inventory* (unproved) only says which folders to look in; each is listed again **through a root that shows this run's file** and decided from that listing:
+    """**Numbered copies ``<sha> (N)`` in ``blobs/``.**  The server makes one when two writes meet a taken name; no writer relies on it.  **Nothing is deleted here** (round 33: every way of
+    proving a listing new enough to delete from was wrong once, and what is at stake is only space):
 
-    * ``<sha>`` is listed with **the same file id**: the copy is deleted (the same bytes stay, F8);
-    * ``<sha>`` is not listed and no tombstone of it is: the copy is downloaded and hashed, and **only a copy that is that object** is touched: renamed back when the keep set names it,
-      deleted when it does not.  Anything else under such a name is left.
+    * a copy that is the **only file of an object the keep set names** is downloaded, hashed and renamed back (a rename onto a name that exists only makes another copy);
+    * any other copy is left, and the run says how many there are.
 
-    ``False`` when a folder was not looked at to the end (time, or no fresh root): the sweep is then not done."""
+    ``False`` when a folder was not looked at to the end (time, no fresh root, a failed request): the sweep is then not done."""
     store, client = hk.store, hk.client
     folders = sorted(xx for xx, names in inventory.items() if any(_COPY.fullmatch(n) for n in names))
-    removed = restored = 0
-    large: "list[str]" = []
+    restored = 0
+    spare: "list[str]" = []
     complete = True
     for xx in folders:
         if out_of_time():
             complete = False
             break
         try:
-            # a root of its own for every folder: our own delete or rename changes the ids above it, so a root taken before the last folder proves nothing here (round 31, Opus: one folder a week)
+            # a root of its own for every folder: our own rename changes the ids above it (round 31, Opus: one folder a week)
             entries = hk.writer.proved_entries(_witnessed_root(hk, report.run), xx)
-            taken: "set[str]" = set()
             renamed: "list[str]" = []
             for name in sorted(entries):
                 m = _COPY.fullmatch(name)
@@ -496,35 +491,22 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
                     complete = False
                     break
                 sha, path = m.group(1), f"{store.blob_dir(m.group(1))}/{name}"
-                own = entries.get(sha)
-                if own is not None:
-                    if own.get("type") != "dir" and entries[name].get("id") and own.get("id") == entries[name].get("id"):
-                        client.delete_file_checked(store.repo_id, path)
-                        removed += 1
+                if sha in entries or sha in renamed or _tombs(entries, sha) or sha not in report.keep or not _is_the_object(hk, path, sha):
+                    spare.append(path)
                     continue
-                if sha not in report.keep and int(entries[name].get("size") or 0) > COPY_JUDGE_BYTES and sha not in taken and not _tombs(entries, sha):
-                    large.append(path)
-                    continue
-                if sha in taken or _tombs(entries, sha) or not _is_the_object(hk, path, sha):
-                    continue
-                if sha in report.keep:
-                    client.rename_entry_result(store.repo_id, path, sha)
-                    taken.add(sha)
-                    renamed.append(sha)
-                else:
-                    client.delete_file_checked(store.repo_id, path)
-                    removed += 1
+                client.rename_entry_result(store.repo_id, path, sha)
+                renamed.append(sha)
             if renamed:                                             # the answer to a rename is a hint: the listing says what landed (PROTOCOL F6)
                 after = hk.writer.proved_entries(_witnessed_root(hk, report.run), xx)
                 restored += sum(1 for sha in renamed if sha in after)
         except freshness.NotFresh:
             complete = False
         except (SeafileAPIError, StoreError):
-            continue                                                # the next weekly sweep takes this folder again
-    if removed or restored:
-        out.notes.append(f"numbered copies in blobs/: removed {removed}, gave {restored} back their name")
-    if large:
-        out.notes.append(f"{len(large)} large numbered copy(ies) in blobs/ that no stored file needs were left unread (delete in the web interface to free the space): {large[0]}")
+            complete = False                                        # round 33 (Qwen): a failed request is not a finished sweep
+    if restored:
+        out.notes.append(f"numbered copies in blobs/: gave {restored} object(s) back their name")
+    if spare:
+        out.notes.append(f"{len(spare)} numbered copy(ies) in blobs/ that nothing needs are left (to free the space, delete them in the web interface), for example {spare[0]}")
     return complete
 
 
@@ -576,7 +558,7 @@ def _body(hk: "Housekeeper", e: "dict[str, Any]") -> "dict[str, Any] | None":
     data = writer.cache.body(e.get("id"), e.get("size")) if writer.cache is not None else None
     if data is None:
         data = hk.client.get_file_bytes(hk.repo, writer._folder(f"gc/runs/{e['name']}"))
-        if data is not None and writer.cache is not None:
+        if data is not None and writer.cache is not None and _is_done_body(data):
             writer.cache.put_body(e.get("id"), e.get("size"), data)
     try:
         info = json.loads(data.decode("utf-8")) if data and _is_done_body(data) else None
