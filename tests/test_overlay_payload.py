@@ -157,6 +157,21 @@ class TheBridgeRound28(_Vault):
         self.assertIn("already there", out)
         self.assertEqual(len(self.writer.read_store().layers), 1)
 
+    def test_two_manifest_paths_that_are_one_name_in_the_store_are_refused_before_a_byte_is_copied(self):
+        """Round 34 (Gemini D12): the second silently replaced the first, and the snapshot was named without one of its files."""
+        for label, first, second in (("one name in NFC and NFD", "caf\u00e9.txt", "cafe\u0301.txt"), ("a file and a folder", "foo", "foo/bar")):
+            with self.subTest(label):
+                self.manifest["files"] = []
+                self.vault_file(first, b"first " * 20)
+                self.vault_file(second, b"second " * 20)
+                if not self.writer.read_store().layers and not self.blobs():
+                    self.sf("init", ADDRESS)
+                code, out, err = self.sf("migrate", "--from-payload-vault", URL, "--yes")
+                self.assertEqual(code, 1, out + err)
+                self.assertIn("nothing was copied", out + err)
+                self.assertEqual(self.blobs(), set())
+                self.assertEqual(self.writer.read_store().layers, [])
+
     def test_record_is_refused_and_a_snapshot_with_nothing_to_name_is_refused_not_already_there(self):
         self.ok("init", ADDRESS)
         code, out, err = self.sf("migrate", "--from-payload-vault", URL, "--record", "x.txt")

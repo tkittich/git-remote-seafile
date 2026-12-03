@@ -13,7 +13,7 @@ import unicodedata
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import names, overlay_migrate, record
+from . import names, overlay_migrate, overlay_put, record
 from .store import Store, StoreError
 
 BATCH = 50                                                 # object names in one server-side copy request
@@ -69,6 +69,10 @@ def make_plan(store: Store, vault: Store, st: Any, entries: "list[record.Entry]"
         raise StoreError(f"the snapshot holds {len(bad)} name(s) the store cannot hold (for example {bad[0]!r}): nothing was copied")
     entries = fixed
     folder = f"payload/{name}"
+    try:                                                                # the same rules as the layer write, BEFORE a copy: two paths that are one name once in NFC (round 34, Gemini D12), a file and a folder of one name
+        overlay_put.tree_of([(overlay_put.FileSpec(f"{folder}/{e.path}", None, 0), e.ref.hex, e.size) for e in entries], [folder])
+    except StoreError as exc:
+        raise StoreError(f"the snapshot holds names the store cannot hold together ({exc}): nothing was copied; restore it with `git seafile-snapshot restore`, rename, and `sfblob put` the folder") from None
     plan = ImportPlan(overlay_migrate.Layer(folder))
     by_dir: "dict[str, list[record.Entry]]" = {}
     for e in entries:
