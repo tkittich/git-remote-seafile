@@ -2071,7 +2071,7 @@ class SeafileClient:
             # (gemini-4-hydrogen-G0.2).
             kind = (
                 SeafileConnectionError
-                if isinstance(ex, (SeafileConnectionError, requests.ConnectionError, requests.Timeout))
+                if isinstance(ex, (SeafileConnectionError, requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError))
                 else SeafileAPIError
             )
             raise kind(
@@ -3022,14 +3022,11 @@ class SeafileClient:
             if resp.status_code != 200:
                 return "error"
             total = 0
-            try:
-                for chunk in resp.iter_content(1 << 16):
-                    total += len(chunk)
-                    if total > max_bytes:
-                        return "big"
-                    out.write(chunk)
-            except requests.RequestException as ex:          # a body that broke off: as any transfer error, with the link scrubbed
-                raise SeafileAPIError(f"{type(ex).__name__} during GET {self._error_origin(url)}: {_scrub_transfer_error(ex, url)}") from None
+            for chunk in self._stream_chunks(resp, url, 1 << 16):          # a body that broke off is a connection error here as everywhere (round 34, Gemini D9)
+                total += len(chunk)
+                if total > max_bytes:
+                    return "big"
+                out.write(chunk)
             return "ok"
         finally:
             resp.close()
