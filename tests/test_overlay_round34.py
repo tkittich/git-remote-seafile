@@ -221,6 +221,20 @@ class TheRunFileIsProved(_WithAStore):
         self.assertEqual({k for k in self.files() if "/blobs/" in k}, before)
 
 
+class ARunRefusedBecauseTheStoreWasMoving(_WithAStore):
+    """Round 34, Opus 2 and Gemini D2: its done file said nothing, so the next try was a day later; on a busy store that was for ever."""
+
+    def test_it_says_there_is_more_so_the_next_try_is_soon(self):
+        self.assertTrue(self.writer.put([self.spec]).stored)
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "seq": 1, "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
+        run = hk.Housekeeper(self.store, "m1", local_now=self.now)
+        with mock.patch.object(run, "_attempt", side_effect=freshness.NotFresh("another machine wrote")):
+            rep = run.report()
+        self.assertTrue(rep.refused and rep.moved, rep)
+        body = json.loads(self.stub.files[self.rid][f"{self.store.root}/gc/runs/{rep.run}.done"])
+        self.assertIs(body.get("more"), True)
+
+
 class NoRecordIsReadWithoutACap(unittest.TestCase):
     """R1, round 34 Gemini D16: a huge file under ``layers/`` or ``gc/runs/`` must not be read into memory.  Every download in the blob package names its limit."""
 
