@@ -8,6 +8,7 @@ Round 33 found a rule (the witness of the batch confirm) that could be removed w
 """
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
 import sys
@@ -30,6 +31,9 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("a dry run's client sends nothing that writes", "git_remote_seafile/client.py", '        raise WriteRefused(', '        return\n        raise WriteRefused('),
     ("a dry run's verify rescues nothing", B + "cli_status.py", "            if dry_run:                                       # a rescue", "            if False:                                         # a rescue"),
     ("the re-read's root is newer than every rename", B + "overlay_gc.py", '    if witness not in freshness._child(hk.store, gc, "runs", "gc/runs").names():', "    if False:"),
+    ("the re-read is witnessed after the tombstones were seen", B + "overlay_gc.py", "    if wanted_all:\n        witness = _settle_witness(hk, run)", "    if False:\n        witness = _settle_witness(hk, run)"),
+    ("a vanished pending file stops the re-read", B + "overlay_gc.py", '                elif top == "pending":                            #', '                elif False:                            #'),
+    ("the record folders come from one root", B + "overlay_gc.py", '        listing = freshness._child(store, root, top, f"the {top} folder")', '        listing = freshness._child(store, writer.fresh_root(), top, f"the {top} folder")'),
     ("a busy folder is asked again, not guessed", B + "overlay_gc.py", "                        last = exc\n                        continue\n", "                        last = exc\n"),
     ("batch confirm is witnessed", B + "overlay_put.py", "after = self.witness(pending)", "after = self.fresh_root()"),
     ("a 0.11 pin blocks freeing", B + "overlay_hk.py", "        if pinned:\n", "        if False:\n"),
@@ -66,7 +70,7 @@ def main(argv: "list[str]") -> int:
                 continue
             path.write_bytes(flat.replace(old, new).encode("utf-8"))
             try:
-                r = subprocess.run([sys.executable, str(copy / "tools" / "run_tests_parallel.py"), "-j", "12", "-k", "test_overlay", "-k", "test_batch", "-k", "test_client_boundary"], cwd=copy,
+                r = subprocess.run([sys.executable, str(copy / "tools" / "run_tests_parallel.py"), "-j", "12", "-k", "test_overlay", "-k", "test_batch", "-k", "test_client_boundary"], cwd=copy, env={**os.environ, "GRS_MUTATED_COPY": "1"},
                                    capture_output=True, text=True, timeout=900)
                 red = r.returncode != 0
                 print(f"{n:2d} {'RED' if red else 'GREEN <-- survived'}: {what}", flush=True)

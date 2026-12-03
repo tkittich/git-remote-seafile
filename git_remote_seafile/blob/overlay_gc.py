@@ -259,9 +259,11 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     st2: "ov.Store | None" = None
     pinned: "list[str]" = []
     wanted_all = sorted(set(out.tombstoned) | set(out.adopted))
+    if wanted_all:
+        witness = _settle_witness(hk, run)                         # after the tombstones were SEEN: a rename can land long after it was sent (round 35, L1)
     for i in range(ROOT_TRIES):
         try:
-            # one root for the four record folders and the pins (never split: tools/proof_model.py), newer than every rename
+            # one root for the four record folders and the pins (never split: tools/proof_model.py), newer than every tombstone this run may delete
             root = _root_showing(hk, witness) if witness else hk.writer.fresh_root()
             st2 = _read_through(hk, root)
             pinned = hk.pins_held(root)                                 # a 0.11 pin written since the decision (its put saw the object before the rename): every tombstone goes back
@@ -592,8 +594,9 @@ def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outc
 
 
 def _settle_witness(hk: "Housekeeper", run: str) -> str:
-    """Write ``gc/runs/settle-<run>-<random>`` **after the last rename was sent**: a root that shows it is newer than every rename, whatever folder is then listed through it
-    (specs HOUSEKEEPING_PROOF.md section 3).  ``runs.files_of`` removes it with the run."""
+    """Write ``gc/runs/settle-<run>-<random>``: a root that shows it is newer than everything that had **landed** when it was written, whatever folder is then listed through it.
+    Written after each round of sends (for the settle) and once more after the settle has seen the tombstones (for the re-read): a sent rename is not a landed one (specs
+    HOUSEKEEPING_PROOF.md section 3).  ``runs.files_of`` removes it with the run."""
     name = f"settle-{run}-{os.urandom(6).hex()}"
     hk.writer.write_named("gc/runs", name, os.urandom(16).hex().encode("ascii"))
     return name
@@ -606,17 +609,6 @@ def _root_showing(hk: "Housekeeper", witness: str) -> freshness.Listing:
     if witness not in freshness._child(hk.store, gc, "runs", "gc/runs").names():
         raise freshness.NotFresh("the witness written after the renames is not in the proved gc/runs listing: nothing is decided from it")
     return root
-
-
-def _settled_root(hk: "Housekeeper", witness: str) -> freshness.Listing:
-    """``_root_showing``, taken again up to ``ROOT_TRIES`` times."""
-    for i in range(ROOT_TRIES):
-        try:
-            return _root_showing(hk, witness)
-        except freshness.NotFresh as exc:
-            if i == ROOT_TRIES - 1:
-                raise DeadRun(f"no root shows the witness written after the renames ({exc}): this run ends here and a later run adopts its tombstones") from None
-    raise AssertionError("unreachable")
 
 
 def _settle(hk: "Housekeeper", hashes: "list[str]", run: str, witness: str) -> "dict[str, Seen]":
@@ -680,6 +672,8 @@ def _read_through(hk: "Housekeeper", root: "freshness.Listing") -> ov.Store:
                 got = writer._read(f"{top}/{e['name']}", e)
                 if got is not None:
                     files.append(got)
+                elif top == "pending":                            # its put may have written the layer after this listing: neither would be read (round 35, L2)
+                    raise freshness.NotFresh(f"pending/{e['name']} is listed through the re-read root and is gone: the listing is older than the file")
         writer._admit_held(top, listing.oid)
     return ov.load(files)
 

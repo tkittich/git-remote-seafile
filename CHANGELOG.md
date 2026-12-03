@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Overlay housekeeping could delete an object a layer names, with a server or proxy that answers from older states (round 35). Do not use `0.12.0rc6` with `housekeeping auto`: the re-read now has a witness written after the quarantined names were seen (a rename can land after its request timed out), and a pending file that is listed and gone makes it read again (also in `0.12.0rc4` and `rc5`).
+
 - Overlay: `migrate --from-payload-vault` no longer drops one of two files whose names are the same once normalised (NFC and NFD): the snapshot is refused before anything is copied, as is a file and a folder of one name.
 
 - Overlay: when several files of 1 MiB or more had the same bytes, only the one uploaded was checked again; `put` could say `stored` although another of them had changed while it ran. Every file is read again now.

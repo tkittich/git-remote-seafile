@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import pathlib
 import sys
 import unittest
@@ -235,6 +236,7 @@ class ARunRefusedBecauseTheStoreWasMoving(_WithAStore):
         self.assertIs(body.get("more"), True)
 
 
+@unittest.skipIf(os.environ.get("GRS_MUTATED_COPY"), "inside a mutated copy every row would fail this, whatever it removed (round 35)")
 class TheMutationRowsStillPointAtCode(unittest.TestCase):
     """The mutation check is run by hand, so a row whose code moved went unnoticed (three, in the split of 2026-12-03)."""
 
