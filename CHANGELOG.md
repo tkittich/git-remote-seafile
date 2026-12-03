@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0rc4] - 2026-12-03
+
+**An internal release candidate** (not a public release). Use it instead of `0.12.0rc3`, which can send the account token outside the server's address.
+
 ### Fixed (from the review of `0.12.0rc3`)
 - **Housekeeping frees nothing while the store has a 0.11 pin** (it deleted a pinned object once its overlay name was deleted). Remove pins with `sfblob raw unpin` when no 0.11 machine uses the store.
 - "Already there" is not said while another put is in flight.
@@ -2449,6 +2453,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0rc4]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc3...0.12.0rc4
 [0.12.0rc3]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc2...0.12.0rc3
 [0.12.0rc1]: https://github.com/tkittich/git-remote-seafile/compare/v0.11.2...v0.12.0rc1
 [0.11.2]: https://github.com/tkittich/git-remote-seafile/compare/v0.11.1...v0.11.2
