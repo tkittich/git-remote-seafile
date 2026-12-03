@@ -154,5 +154,23 @@ class ANewRootThatCannotBeProvedOnce(_Busy):
         self.assertEqual(sorted(sizes), digests)
         self.assertEqual(calls["root"], 2)
 
+class ARunWhoseObjectsAnotherRunTook(_Busy):
+    FILES = 3
+
+    def test_it_is_not_told_that_the_store_is_too_large_for_a_run(self):
+        """The Docker race probe, 2026-12-03: a ``put``'s own housekeeping freed the objects first, and the run said it had spent its time before its first rename."""
+        client = self.store.client
+        real = client.rename_entry_result
+
+        def taken(repo_id, path, new_name):
+            self.stub.files[self.rid].pop(path, None)                    # another run's delete got there first
+            return real(repo_id, path, new_name)
+
+        with mock.patch.object(client, "rename_entry_result", side_effect=taken):
+            rep = hk.Housekeeper(self.store, "m1", local_now=self.now).report()
+        self.assertTrue(rep.dropped, rep.notes)
+        self.assertFalse(any("longer than a run is allowed" in n for n in rep.notes), rep.notes)
+
+
 if __name__ == "__main__":
     unittest.main()

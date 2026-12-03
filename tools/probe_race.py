@@ -74,6 +74,20 @@ def check(label: str, ok: bool, detail: object = "") -> None:
     bad += 0 if ok else 1
 
 
+#: what **every** housekeeper of this process did, by thread: ``put`` and ``delete`` run one themselves, so counting the probe's own runs alone read "nothing was freed" when a put's run had freed it
+EVERY: "list[tuple[str, int, int]]" = []
+_report = hk.Housekeeper.report
+
+
+def _counted(self: "hk.Housekeeper") -> "hk.Report":
+    rep = _report(self)
+    EVERY.append((threading.current_thread().name, len(rep.tombstoned), len(rep.deleted)))
+    return rep
+
+
+hk.Housekeeper.report = _counted                                                # type: ignore[method-assign]
+
+
 def blob_names() -> "list[str]":
     out: "list[str]" = []
     for d in client.list_dir_checked(rid, f"{ROOT}/blobs", fresh=True) or []:
@@ -142,7 +156,8 @@ for rnd in range(ROUNDS):
         outcome["puts"] = codes
         done.set()
 
-    ta, tb = threading.Thread(target=run_hk), threading.Thread(target=run_puts)
+    del EVERY[:]
+    ta, tb = threading.Thread(target=run_hk, name="probe-hk"), threading.Thread(target=run_puts, name="puts")
     ta.start()
     tb.start()
     ta.join()
@@ -156,7 +171,9 @@ for rnd in range(ROUNDS):
     print("  first runs:", [(r[5], r[0], r[3] or r[4]) for r in runs[:3]], flush=True)
     print(f"  round {rnd}: {len(runs)} housekeeper runs: tombstoned {tomb}, deleted {deleted}, rescued {rescued}, refused {refused}; puts exit codes {sorted(set(puts))}", flush=True)
     failed_puts = outcome["failed"]
-    check(f"round {rnd}: the race happened (the housekeeper tombstoned something)", tomb > 0, tomb)      # every round: puts beside it must not stop a run (specs HOUSEKEEPING_PROOF.md)
+    inside = sum(t for who, t, _d in EVERY if who != "probe-hk")
+    print(f"  round {rnd}: all housekeepers tombstoned {sum(t for _w, t, _d in EVERY)} ({inside} by the puts' own runs), deleted {sum(d for _w, _t, d in EVERY)}", flush=True)
+    check(f"round {rnd}: the race happened (some housekeeper tombstoned something while the puts ran)", tomb + inside > 0, tomb + inside)      # every round
     check(f"round {rnd}: every put exited 0", set(puts) == {0}, sorted(set(puts)))
     for rel, said in failed_puts.items():
         print(f"    failed put {rel}: {said}", flush=True)

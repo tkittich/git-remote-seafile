@@ -75,6 +75,7 @@ class Report:
     tombstoned: "list[str]" = field(default_factory=list)   # slice 2: objects renamed to ``<sha>.gc-<run>`` this run (before the rescue)
     rescued: "list[str]" = field(default_factory=list)      # ... and renamed back because a reading names them
     adopted: "list[str]" = field(default_factory=list)      # ... tombstones of a provably dead run taken over
+    dropped: bool = False                                    # objects of the batch were gone by the time of the settle: another run took them
     moved: bool = False                                     # refused because another actor kept writing: worth another try soon, not tomorrow
     dead: bool = False                                      # the run made a tombstone and could not prove its re-read: no done file
     renamed: bool = False                                   # the run has made (or tried) its first rename: from here an exception ends it dead (round 22, F1)
@@ -280,7 +281,7 @@ class Housekeeper:
                 report.refused, report.dead = f"{exc} (after the first rename: this run ends here and a later run adopts its tombstones)", True
                 return report
             report.refused = str(exc)
-        if report.decided and report.mode in ("tombstone", "auto") and report.due and not report.refused and not report.blocked and not (report.tombstoned or report.deleted or report.rescued or report.adopted):
+        if report.decided and report.mode in ("tombstone", "auto") and report.due and not report.refused and not report.blocked and not (report.tombstoned or report.deleted or report.rescued or report.adopted or report.dropped):
             report.notes.append(f"nothing was freed: {len(report.due)} object(s) are due, and this run had spent its share of the time budget before its first rename (if this repeats, reading this store takes longer than a run is allowed: please report it)")      # round 28 (DeepSeek R28-1, A28-2): a run must never be silent about that
         if report.renamed and report.started and self.local_now() - report.started > overlay_gc.BUDGET:
             report.notes.append("this run used its whole time budget: what it could not delete is listed in its done file and the next run adopts it")      # round 28 (Opus): it finishes, it does not die:
@@ -312,6 +313,7 @@ class Housekeeper:
         out = overlay_gc.quarantine(self, report, st, report.sizes, now)
         report.tombstoned, report.rescued, report.adopted = out.tombstoned, out.rescued, out.adopted
         report.deleted, report.freed_bytes = out.deleted, out.freed_bytes
+        report.dropped = bool(out.dropped)
         report.pending_deleted = out.pending_deleted
         report.duplicates_deleted = out.duplicates
         report.orphans_adopted = out.orphans
