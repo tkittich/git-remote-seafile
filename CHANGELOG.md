@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.12.0rc5] - 2026-12-03
+
+**An internal release candidate** (not a public release): the data-safety and format fixes from the review of `0.12.0rc4`. Stores made by earlier release candidates are not supported.
+
 ### Changed (the format, before any release of it)
 - A setting record carries a sequence number; the newest is the highest. Stores made by earlier release candidates are not supported: their settings read as invalid.
 - `wait` and `housekeeping` are typed (`false` was read as a wait of 0, a string crashed `config`); every integer fits 64 bits.
@@ -2466,6 +2470,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0rc5]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc4...0.12.0rc5
 [0.12.0rc4]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc3...0.12.0rc4
 [0.12.0rc3]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc2...0.12.0rc3
 [0.12.0rc1]: https://github.com/tkittich/git-remote-seafile/compare/v0.11.2...v0.12.0rc1
