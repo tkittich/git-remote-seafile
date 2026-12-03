@@ -64,7 +64,7 @@ def remove(store: "Store", name: str) -> bool:
     """Remove a pin: each file in its folder **by its exact name**.  ``False`` when there was none (a pin another run removed is not an error).
 
     **The folder is left, empty.**  Deleting it, however recently it was listed as empty, takes a pin file that a concurrent ``pin`` wrote and read back in between
-    (round 9, Opus P3; round 34, sift 1).  An empty folder is no pin."""
+    .  An empty folder is no pin."""
     folder = pin_folder(store, name)
     store.require_writable(removes_old=True)
     present = [e for e in store._list(f"{store.root}/{PINS}") if e.get("name") == name]

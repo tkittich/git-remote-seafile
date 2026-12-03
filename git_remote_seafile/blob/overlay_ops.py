@@ -3,7 +3,7 @@ this module writes the records and says what happened, so the rules are tested w
 
 * **A delete is one write-once record per target** (a path or a layer id): it hides the path in every layer older than itself; its ``free-after`` is **its own listed time plus its ``wait``**.  Nothing is
   freed here: housekeeping frees, after ``free-after``, what nothing else names.
-* **An undo is one more write-once record per delete record it cancels, and no pending file** (round 21, D102): it counts only if it is **listed at or before the record's deadline**,
+* **An undo is one more write-once record per delete record it cancels, and no pending file**: it counts only if it is **listed at or before the record's deadline**,
   ``D(R) = R.listed + R.wait - drift`` (the record's ``free-after`` a drift earlier).  The undo is written, then listed, and it says "back" only after a fresh read shows the path in the view; one that
   was listed late counts for nobody and is deleted by exact name.  What an undo is told is judged by listed times; the newest listed time of what it read (never a client clock) only decides whether to try."""
 
@@ -170,7 +170,7 @@ def _own_record(st: ov.Store, d: "Deleted") -> "Rec | None":
 
 
 def _state(st: ov.Store, d: "Deleted") -> str:
-    """What a proved read says of one delete (D82/D109, round 28): ``unproved`` (the read does not list our own record: a consistent lagging replica passes every id check, only a record
+    """What a proved read says of one delete: ``unproved`` (the read does not list our own record: a consistent lagging replica passes every id check, only a record
     we know we wrote can show it is not behind), ``undone`` (a counting ``undo`` cancels our record, whole or in part: someone's choice, and no
     second record is written over it), ``stale`` (a layer **listed before** the record still shows what it should hide and the record's ``(seq, id)`` does not outrank it: the read the
     ``seq`` came from was stale), ``tied`` (the same, listed in the record's own second: another machine's later put cannot be told from a stale read, so nothing is claimed), or ``ok``.
@@ -183,7 +183,7 @@ def _state(st: ov.Store, d: "Deleted") -> str:
     if any(u.obj["paths"] == "all" or not d.layer for u in cancels):    # a list-form undo of a layer delete cancels nothing (the format)
         return "undone"
     gone = st.gone_layers()
-    later: "set[str]" = set()                                           # per path: a later put of one path says nothing about another (round 33, Gemini B1)
+    later: "set[str]" = set()                                           # per path: a later put of one path says nothing about another
     before: "set[str]" = set()
     tied: "set[str]" = set()
     for layer in st.valid_layers():
@@ -212,9 +212,9 @@ def _state(st: ov.Store, d: "Deleted") -> str:
 
 def proved_read(writer: OverlayWriter, tries: int = proof.ROOT_TRIES, witnesses: "Iterable[str]" = ()) -> ov.Store:
     """The store read **through a proved root** (each folder is the one its parent named: ``OverlayWriter.read_proved``), taken again when the root moves under it.  Raises ``freshness.NotFresh``
-    when no proved read could be had: a caller that judges a write by what it reads back must not judge it by a read that can be as stale as the one it checks (round 28, Opus 3).  *witnesses*:
+    when no proved read could be had: a caller that judges a write by what it reads back must not judge it by a read that can be as stale as the one it checks.  *witnesses*:
     the ids of records this caller wrote; a read that does not list every one of them is a consistent replica from before the write (every ``oid`` matches inside a stale snapshot) and is taken
-    again (round 28, Gemini 2.1)."""
+    again."""
     want = set(witnesses)
 
     def read() -> ov.Store:
@@ -227,7 +227,7 @@ def proved_read(writer: OverlayWriter, tries: int = proof.ROOT_TRIES, witnesses:
 
 
 def _prove_hidden(writer: OverlayWriter, out: "list[Deleted]", machine: str, wait: int) -> None:
-    """D82/D109 (round 27, 28): a proved read after the writes (it must list our records) must show every target hidden.  One that a layer listed before its record still shows (the read the
+    """D82/D109: a proved read after the writes (it must list our records) must show every target hidden.  One that a layer listed before its record still shows (the read the
     ``seq`` came from was stale) gets **one** more record with a ``seq`` from the proved read (the first is harmless: it hides what it hides); one still shown after that, or shown by a layer
     in the record's own second, is reported as not hidden, never as deleted."""
     try:
@@ -329,7 +329,7 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
         written.append((res, w, rec, wanted))
     if written:
         try:
-            fresh = proved_read(writer, witnesses=[w.id for _res, w, _rec, _wanted in written])    # round 28 (Opus 3, Gemini 2.1): what is back is judged by a proved read, not by one that can be as stale as the read the undo started from
+            fresh = proved_read(writer, witnesses=[w.id for _res, w, _rec, _wanted in written])    # what is back is judged by a proved read, not by one that can be as stale as the read the undo started from
         except freshness.NotFresh:
             fresh = writer.read_store()
         view = fresh.view_entries()

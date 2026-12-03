@@ -1,4 +1,4 @@
-"""The one session opener of the overlay commands (round 25, B5): **every verb opens its store through here**, so the store handle, the answer to "what does the server say about this
+"""The one session opener of the overlay commands: **every verb opens its store through here**, so the store handle, the answer to "what does the server say about this
 account and library", the record cache (keyed by the store's marker id) and the writer are made once per command and are the same for every verb.  Before this, ``status`` read the
 marker before the cache was keyed and ``put`` did not, and the two keys never met.
 
@@ -35,7 +35,7 @@ class Refusal(Exception):
 
 @dataclass
 class Access:
-    """What the server says about this account and the library (round 24, B10): the owner, whether this account owns it, its permission (``rw`` or ``r``) and who else it is shared with.
+    """What the server says about this account and the library: the owner, whether this account owns it, its permission (``rw`` or ``r``) and who else it is shared with.
     Nothing is configured here: sharing is Seafile's own, done in its web UI.  Unknown (a server that did not answer) is "no restriction": the server still refuses what it refuses."""
 
     owner: "str | None" = None
@@ -59,7 +59,7 @@ class Access:
 
 
 def library_access(store: Store) -> Access:
-    """What the server says about this library and this account: asked **once per command** (the answer is kept on the store handle), not once per check (round 25)."""
+    """What the server says about this library and this account: asked **once per command** (the answer is kept on the store handle), not once per check."""
     kept = getattr(store, "_sfblob_access", None)
     if isinstance(kept, Access):
         return kept
@@ -90,7 +90,7 @@ def library_access(store: Store) -> Access:
 
 def require_write(store: Store) -> Access:
     """Every refusal a write deserves, **before** any prompt, dry run or request that writes: a read-only share (the server would refuse with a 403 later) and, on Seafile Professional, a
-    non-owner whose view of the library may be cut by a folder permission (the pins/objects guard).  Round 25: one place for both, so ``--dry-run`` and a question to the person never
+    non-owner whose view of the library may be cut by a folder permission (the pins/objects guard).  One place for both, so ``--dry-run`` and a question to the person never
     predict a success the real run refuses."""
     acc = library_access(store)
     if acc.permission == "r":
@@ -140,7 +140,7 @@ def open_address(m: Machine, address: str) -> Store:
 
 
 def _meta_cache(m: Machine, store: Store, entry: "dict[str, Any] | None" = None) -> "MetaCache | None":
-    """The machine's record cache for this store (round 22, D104/D119): one file per schema (``meta-v2.sqlite``: two installed versions never rebuild each other's), keyed by server,
+    """The machine's record cache for this store: one file per schema (``meta-v2.sqlite``: two installed versions never rebuild each other's), keyed by server,
     library, folder and account.  A convenience: missing, locked or wrong costs requests and never correctness.  ``None`` when the machine names no cache folder."""
     if m.cache_dir is None:
         return None
@@ -148,7 +148,7 @@ def _meta_cache(m: Machine, store: Store, entry: "dict[str, Any] | None" = None)
         m.cache_dir.mkdir(parents=True, exist_ok=True)
         if getattr(store, "marker", None) is None:
             try:
-                store.check_root(create=False)                          # every verb keys the cache by the store's marker id: status read it first and put did not, and the two never met (round 25)
+                store.check_root(create=False)                          # every verb keys the cache by the store's marker id: status read it first and put did not, and the two never met
             except (StoreError, SeafileAPIError):
                 pass
         marker = getattr(store, "marker", None)
@@ -206,7 +206,7 @@ def session_of(m: "Machine", name: str, entry: "dict[str, Any]") -> Session:
 def open_session(m: "Machine", given: "str | None") -> Session:
     stores = load_config(m)["stores"]
     name = given or m.env.get("SFBLOB_STORE")
-    if not given and name and name.startswith("seafile://"):          # 0.11 reads the variable as the store's address: here it picks the store set up for that address (round 34, Opus F5)
+    if not given and name and name.startswith("seafile://"):          # 0.11 reads the variable as the store's address: here it picks the store set up for that address
         found = [n for n, e in stores.items() if e["address"] == name]
         if not found:
             raise Refusal("unknown-store", f"SFBLOB_STORE names {name}, which is not set up on this machine", f"sfblob init {name}")

@@ -23,7 +23,7 @@ from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _SUBSET, _ask, _house
 
 # ---- status -------------------------------------------------------------------------------------------------------------------------------------------
 def _staging(store: Store) -> "dict[str, int]":
-    """The folders under ``staging/`` and the bytes in them (round 30: a killed batched put leaves one, and nothing else showed it).  A listing that cannot be had counts as none."""
+    """The folders under ``staging/`` and the bytes in them.  A listing that cannot be had counts as none."""
     folders = size = 0
     try:
         for e in store.client.list_dir_checked(store.repo_id, f"{store.root}/staging", fresh=True) or []:
@@ -54,17 +54,17 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     wait = overlay_ops.store_wait(st)
     days = store.client.get_history_limit(store.repo_id) if hasattr(store.client, "get_history_limit") else None
     ok, why = hk_mod.history_allows(days, max([wait] + [d.obj["wait"] for d in live]))
-    space = mode == "auto" and ok                                       # round 27 (Gemini 3.2.7): no space date while the history guard blocks freeing
+    space = mode == "auto" and ok                                       # no space date while the history guard blocks freeing
     dates = hk_mod.Housekeeper._dates(st, lambda hs: {}, int(now), space=space)
     by_record = {d["record"]: d for d in dates}
     rows = []
     for d in live:
         row = by_record.get(d.id, {})
         rows.append({"id": d.id, "target": _what(d), "cmd": f"sfblob undo --at {d.id[:12]}" if d.obj["path"] is None else f"sfblob undo {_quote(d.obj['path'])}", "deleted": d.mtime, "undo_until": d.mtime + d.obj["wait"] - ov.DRIFT, "space_back": row.get("space_back")})
-    keep, due_now = st.keep_set(int(now))                               # round 27 (Gemini Cut 2 #4, Opus 5a): what a run would free now, from the records already read
+    keep, due_now = st.keep_set(int(now))                               # what a run would free now, from the records already read
     sizes = {h: size for layer in st.valid_layers() for h, size, _m, _x in ov.entries_of(layer).values()}
     due = {h: sizes[h] for h in due_now if h in sizes}
-    try:                                                                # round 28 (Gemini 4.3): the records say an object is due for ever, so what an ``auto`` run already deleted is dropped: only objects still listed under their own name are due
+    try:                                                                # the records say an object is due for ever, so what an ``auto`` run already deleted is dropped: only objects still listed under their own name are due
         present: "set[str]" = set()
         for xx in sorted({h[:2] for h in due}):
             listing = store._listing(f"{store.root}/blobs/{xx}", fresh=True)
@@ -111,7 +111,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
     only housekeeping's tombstone holds is renamed back first (section 4 (6))."""
     store: Store = doc["_store"]
     st = doc["_st"]
-    keep, _cand = st.keep_set(int(overlay_ops.server_now(store, st)))   # the server's time (its listed records, its ``Date`` header), never this machine's clock (round 25: a clock 30 days fast hid a lost object undo still promises); round 27 (Gemini C1): not the newest record alone, or an object ``auto`` freed on a quiet store was "still kept" and ``--verify`` pulled it back out of the trash
+    keep, _cand = st.keep_set(int(overlay_ops.server_now(store, st)))   # the server's time (its listed records, its ``Date`` header), never this machine's clock; round 27 (Gemini C1): not the newest record alone, or an object ``auto`` freed on a quiet store was "still kept" and ``--verify`` pulled it back out of the trash
     where: "dict[str, str]" = {}
     objs: "dict[str, int]" = {}
     for layer in st.valid_layers():
@@ -167,7 +167,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     for x in ours:
         p.line(f"  unreadable: {x['path']} ({_size(x['size'])})")
     writer: OverlayWriter = doc["_writer"]
-    require_write(doc["_store"])                                        # before a dry run too (round 27, Gemini 6.3): it must not predict a success the real run refuses
+    require_write(doc["_store"])                                        # before a dry run too: it must not predict a success the real run refuses
     if dry_run:
         p.line(f"  would delete {_n(len(ours), 'unreadable file')} by name")
         return 0
@@ -178,7 +178,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     _ask(m, f"delete {_n(len(ours), 'unreadable file')} by name?", yes)
     deleted = 0
     for x in ours:
-        why = _still_unreadable(writer, x)                              # read again, past every cache: a delete is not decided by one transfer (round 36)
+        why = _still_unreadable(writer, x)                              # read again, past every cache: a delete is not decided by one transfer
         if why:
             p.line(f"  left alone: {x['path']} ({why})")
             continue
@@ -275,7 +275,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.note(f"Note: {doc['history_note']}")
         if doc["due"]["objects"]:
             how = "" if doc["housekeeping"] == "auto" else ": housekeeping is " + doc["housekeeping"] + ", so they stay; `sfblob config housekeeping auto` frees them"
-            if doc["housekeeping"] == "auto" and doc.get("last_run"):          # round 28 (Gemini, Opus): say when the next automatic run may come, so "due" is not a mystery
+            if doc["housekeeping"] == "auto" and doc.get("last_run"):          # say when the next automatic run may come, so "due" is not a mystery
                 nxt = doc["last_run"] + hk_mod.DAY - ov.DRIFT
                 plain = not (args.dry_run or args.verify or args.deep or args.repair or args.accept_revert)          # this very command may run it, below
                 how = (f": the next automatic run may come after {overlay_ops.iso(nxt)} (a run that left work: an hour after it)" if nxt > now_ts
@@ -292,7 +292,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if doc["too_new"]:
             p.note("Warning: this store was written by a newer version: this one only reads it")
         bad = [x for x in doc["invalid"]]
-        wrong = bool(bad)                       # what is wrong with **this** store: another store's repair never clears it (round 34, Gemini D6)
+        wrong = bool(bad)                       # what is wrong with **this** store: another store's repair never clears it
         if bad:
             for x in bad[:5]:
                 p.line(f"  unreadable file: {x['path']} ({_size(x['size'])}, listed {overlay_ops.iso(x['listed'])})")

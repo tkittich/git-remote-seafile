@@ -1,4 +1,4 @@
-"""Many small files of one folder in one transfer: the zip read (round 29, slices 1 and 2a).
+"""Many small files of one folder in one transfer: the zip read.
 
 ``Zip.fetch(repo, folder, wanted)`` returns the bytes of the files it could get through zip tasks (``GET .../zip-task/``, a poll, ``GET /seafhttp/zip/<token>``; PROTOCOL F30, F32).  It
 never decides what a missing file means: a name it did not return is for the caller to read singly (that read answers "gone" for good).  The failure table, one row per way the server
@@ -37,7 +37,7 @@ GONE_WAITS = (0.2, 0.5, 1.0, 2.0)    # between downloads when the server has no 
 
 
 def switched_off(name: str) -> bool:
-    """Whether the environment switch *name* is set; ``0``, ``false`` and ``no`` mean it is not (round 32: ``SFBLOB_NO_BATCH=0`` turned batching off)."""
+    """Whether the environment switch *name* is set; ``0``, ``false`` and ``no`` mean it is not."""
     return os.environ.get(name, "").strip().lower() not in ("", "0", "false", "no", "off")
 
 
@@ -64,7 +64,7 @@ class Zip:
         self.stats = ZipStats()
         self._sleep = sleep
         self._dead = 0
-        self._lock = threading.Lock()                # ``Store.prefetch_zip`` reads several folders at once through one session state (round 32)
+        self._lock = threading.Lock()                # ``Store.prefetch_zip`` reads several folders at once through one session state
 
     @property
     def usable(self) -> bool:
@@ -162,7 +162,7 @@ class Zip:
         with self._lock:
             self.max_zip = max(MIN_ZIP, min(self.max_zip, asked) // 2)
         self.stats.events.append(f"task failed: archive limit now {self.max_zip}")
-        if asked <= MIN_ZIP:                           # too small to be too big: something else is wrong, and a few of these stop zipping (round 32, Gemini 3.3)
+        if asked <= MIN_ZIP:                           # too small to be too big: something else is wrong, and a few of these stop zipping
             return self._dead_end("zip tasks keep failing")
         return "split"
 

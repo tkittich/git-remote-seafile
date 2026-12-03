@@ -46,7 +46,7 @@ def render(entries: "list[Entry]") -> str:
     for entry in entries:
         key = normalise_path(entry.path)
         # A record cannot name one path twice, equal bytes or not: two files that differ only in Unicode form
-        # would otherwise become one line and be restored as one file (round 5, DeepSeek N8).
+        # would otherwise become one line and be restored as one file.
         if key in seen:
             raise RecordError(f"{key!r} appears twice (paths that differ only in Unicode form are one path)")
         seen[key] = Entry(key, entry.size, refs.full(str(entry.ref)))
@@ -58,7 +58,7 @@ def parse(text: str) -> "list[Entry]":
     """The entries of a record file; a bad line, a duplicated path or a path that is not normal is an error that names it."""
     entries: "dict[str, Entry]" = {}
     # Split on the line feed only: ``str.splitlines`` also breaks at U+0085, U+2028 and U+2029, which are legal in a file
-    # name, so a record written for such a path could not be read back (review R6 N10).  A CR before the LF is a CRLF file.
+    # name, so a record written for such a path could not be read back.  A CR before the LF is a CRLF file.
     for number, raw in enumerate((line.removesuffix("\r") for line in text.lstrip("\ufeff").split("\n")), 1):
         if not raw.strip():
             continue

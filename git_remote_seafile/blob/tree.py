@@ -27,7 +27,7 @@ class _Workers:
     """One store (one client, one set of connections and upload links) per worker thread, closed at the end of the run.
 
     A client is not shared across threads, but one per *file* (the first version) meant a new login, new sessions and a
-    new upload link for every file at ``--jobs`` above 1 (review R6 N5: 601 clients and 601 link requests for 600 files).
+    new upload link for every file at ``--jobs`` above 1.
     """
 
     def __init__(self, base: Store, jobs: int) -> None:
@@ -147,7 +147,7 @@ def put_tree(
     if not directory.is_dir():
         raise StoreError(f"{directory} is not a folder")
     files, skipped, walk_problems = _walk(directory)
-    # A stage file an interrupted ``get`` left in this folder is not data (review R8 Opus P12).
+    # A stage file an interrupted ``get`` left in this folder is not data.
     stages = [p for p in files if p.name.startswith(".sfblob-part-")]
     skipped.extend(f"{p.relative_to(directory).as_posix()}: an unfinished stage file of sfblob" for p in stages)
     files = [p for p in files if p not in stages]
@@ -254,7 +254,7 @@ def _in_place(target: Path, entry: record.Entry, listings: "_Listings | None" = 
         if target.is_symlink() or not target.is_file() or target.stat().st_size != entry.size:
             return False
         # The volume may fold case where the destination's root does not: a file found under *another* spelling is not this
-        # path (review R7 P3, R8 Gemini P9: and neither is one found under a folder spelled otherwise).
+        # path.
         if below is not None:
             here = payload_restore.extended_path(below[0])
             for part in below[1].split("/")[:-1]:
@@ -288,7 +288,7 @@ def _case_collisions(entries: "list[record.Entry]", dest: Path, dry_run: bool) -
     """``path -> reason`` for every path that shares a name with another once case is folded, on a volume that folds it.
 
     The restore would place one and call the other "something else is already there" (or, with equal bytes, count it as
-    in place and lose it silently), so neither is restored and both are named (review R6 G4, D7, Q1).
+    in place and lose it silently), so neither is restored and both are named.
     """
     found: "dict[str, str]" = {}
     # A path that is also a folder of another path (``foo`` and ``foo/bar``) cannot be restored on any volume.
@@ -379,7 +379,7 @@ def get_tree(
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
             # ``get_to`` stages beside the target under a name of its own and places it without replacing: staging here as well
-            # copied every file three times on a volume without hard links (review R8 DeepSeek P10, Gemini P8).
+            # copied every file three times on a volume without hard links.
             worker.get_to(entry.ref, target)
             size = target.stat().st_size
             if size != entry.size:

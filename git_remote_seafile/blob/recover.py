@@ -39,7 +39,7 @@ def run_of(suffix: str) -> str:
 
 
 def tombstone_name(sha: str, run: str, send: int) -> str:
-    """A name used by one rename request and no other: a request that lands late cannot recreate a name its run, having seen another one, is about to delete (round 36)."""
+    """A name used by one rename request and no other: a request that lands late cannot recreate a name its run, having seen another one, is about to delete."""
     return f"{sha}.gc-{run}{send % 256:02x}"
 
 
@@ -91,7 +91,7 @@ def recover(store: "Store", witness: "str | None" = None) -> Recovery:
                 continue
             done = len(report.renamed_back)
             _rename_back(store, folder, name, sha, entry, report)
-            if len(report.renamed_back) > done:                          # ``<sha>`` is taken now: a second tombstone of the same object is a duplicate, not a rename onto it (round 19, Gemini)
+            if len(report.renamed_back) > done:                          # ``<sha>`` is taken now: a second tombstone of the same object is a duplicate, not a rename onto it
                 by_name.pop(name, None)
                 by_name[sha] = entry
     return report
@@ -109,8 +109,8 @@ def _delete_duplicate(store: "Store", folder: str, name: str, report: Recovery) 
 
 
 def trash_answers(store: "Store") -> bool:
-    """Does the library's trash answer for this account?  The trash is the safety net of every delete a housekeeper makes (D12): a library whose trash route does not answer (another edition, a
-    non-owner, a server that dropped the route) must not be freed from, so the history guard asks once per run and fails closed (round 26, Opus).  One request, the smallest page."""
+    """Does the library's trash answer for this account?  The trash is the safety net of every delete a housekeeper makes: a library whose trash route does not answer (another edition, a
+    non-owner, a server that dropped the route) must not be freed from, so the history guard asks once per run and fails closed.  One request, the smallest page."""
     from urllib.parse import quote
     ask = getattr(store.client, "_json_or_none", None)
     if ask is None:
@@ -127,7 +127,7 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
     """Bring an object back from the library's own **trash** when nothing else holds it (a tombstone is the first way; this is the second: the server keeps a deleted file until its history
     expires, and ``file/revert`` puts it back: measured on CE and Pro 13.0.29, tools/probe_reuse.py).
 
-    Round 25 (all three reviewers): housekeeping deletes **tombstones** (``<sha>.gc-<run>``), so those are what the trash holds; a trash item named ``<sha>`` itself is an object a put deleted
+    Housekeeping deletes **tombstones** (``<sha>.gc-<run>``), so those are what the trash holds; a trash item named ``<sha>`` itself is an object a put deleted
     *because it was damaged*, and is never brought back.  The tombstone is reverted **under its own name**, its bytes are streamed and hashed, and only a file whose sha256 is ``sha`` is renamed
     to ``<sha>`` (the same rename as ``recover``).  ``True`` when ``<sha>`` is listed again afterwards."""
     import hashlib
@@ -202,11 +202,11 @@ def _rename_back(store: "Store", folder: str, name: str, sha: str, entry: "dict"
     names = {str(e.get("name")): e for e in after.entries}
     back = names.get(sha)
     # ``<sha>`` listed with the tombstone's id means the bytes are under their own name; then a ``<sha> (N)`` with that id (a rename that landed numbered) is a duplicate, ours to remove.
-    # When ``<sha>`` is another file (a damaged or cut object that appeared between the listing and the rename) the numbered copy is the only good one and stays (round 24, Opus).
+    # When ``<sha>`` is another file (a damaged or cut object that appeared between the listing and the rename) the numbered copy is the only good one and stays.
     same = back is not None and back.get("id") == entry.get("id") and back.get("type") != "dir"
     if same:
         for other, other_entry in names.items():
-            if other != name and numbering.is_numbered_copy(sha, other) and other_entry.get("id") == entry.get("id") and other_entry.get("type") != "dir":      # never the tombstone being renamed (round 23)
+            if other != name and numbering.is_numbered_copy(sha, other) and other_entry.get("id") == entry.get("id") and other_entry.get("type") != "dir":      # never the tombstone being renamed
                 try:
                     store.client.delete_file_checked(store.repo_id, f"{folder}/{other}")
                 except SeafileAPIError:

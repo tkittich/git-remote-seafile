@@ -65,7 +65,7 @@ def _restore_rel(stored: str, name: str, contents: bool) -> "list[str]":
 
 def _destination(m: Machine, entry: "dict[str, Any]", tgt: "_Target", args: argparse.Namespace, stored: str, single: bool,
                  own: "tuple[PurePath, list[str]] | None") -> "tuple[str, PurePath]":
-    """**The one place a ``get`` decides where a file goes** (round 24, A1): ``(safe root, target)`` for the typed path, a typed name (into this machine's own place) and ``-o DIR`` / ``-o FILE``
+    """**The one place a ``get`` decides where a file goes**: ``(safe root, target)`` for the typed path, a typed name (into this machine's own place) and ``-o DIR`` / ``-o FILE``
     alike.  Every component of what is below the root passes ``names.restore_path``; the root is where the person said, or home, or the folder of a known root, never a link-resolved parent."""
     flavor = m.flavor
     suffix = stored.split("/") if tgt.name == "" else ([] if stored == tgt.name else stored[len(tgt.name):].lstrip("/").split("/"))
@@ -114,7 +114,7 @@ def _fetch(store: Store, p: Printer, stored: str, h: str, tpath: Path, overwrite
 
 def _prefetch_small(m: Machine, entry: "dict[str, Any]", store: Store, tgt: "_Target", args: argparse.Namespace, matched: "list[str]", view: "dict[str, Any]", single: bool,
                     own: "tuple[PurePath, list[str]] | None") -> None:
-    """Round 29, slice 2b: the small objects this ``get`` will fetch come into the cache by zip task first (about a task a fan-out folder instead of three requests an object); every object is then
+    """The small objects this ``get`` will fetch come into the cache by zip task first (about a task a fan-out folder instead of three requests an object); every object is then
     taken from the cache by the ordinary path, which still proves, rescues and reports.  A file that is already there and is not replaced is not fetched; any failure here is silent."""
     wanted: "list[tuple[str, int]]" = []
     for stored in matched:
@@ -162,7 +162,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             except NamesError as exc:
                 raise Refusal("name", str(exc), exc.hint) from None
             if own is not None and tgt.name.startswith("+") and not os.path.isdir(own[0]):
-                first = tgt.name.split("/")[0]                          # a root whose registered folder is gone (moved or renamed): never recreate the old path (round 25)
+                first = tgt.name.split("/")[0]                          # a root whose registered folder is gone (moved or renamed): never recreate the old path
                 raise Refusal("root-moved", f"the folder this machine registered for {first} is not there ({own[0]})", f"sfblob root {first[1:]} NEWFOLDER   or   sfblob get {tgt.typed} -o DIR")
             if own is None:
                 first = tgt.name.split("/")[0]
@@ -216,7 +216,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 names.ensure_contained(dest_root, str(tpath))                               # re-checked after the download, not only before
                 try:
                     os.utime(tpath, ns=(mtime_ns, mtime_ns))
-                except (OverflowError, ValueError):                                          # a record may carry any integer (round 33)
+                except (OverflowError, ValueError):                                          # a record may carry any integer
                     p.note(f"Note: {stored}: its stored time is not one this system can set; the file is restored with the time of now")
                 if executable and flavor == "posix":
                     tpath.chmod(tpath.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)

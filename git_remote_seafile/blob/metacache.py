@@ -1,17 +1,17 @@
-"""The local cache of an overlay store's records and folder listings, **stage 1** (round 21, D104; round 22, D119; DESIGN_REVIEW_TRIAGE_R21.md and R22.md).
+"""The local cache of an overlay store's records and folder listings, **stage 1**.
 
 A put reads every record: 2,074 requests at 1,000 delete records.  Records are write-once, so a body is cacheable forever; a folder listing is cacheable **by its id** (the ``oid``
 the parent's entry carries: PROTOCOL I9, F7), because a folder whose id is the same has the same content.  What this module will not do:
 
 * **no ``blobs/`` listing, ever** (a corrupt local row would make a put skip an upload and commit a layer naming nothing: presence is always proved live), and no ``gc/``.  The rule is
-  about the folder's place **in the store** (its first segment), never about the library path: a store rooted at ``/blobs`` caches its ``layers/`` (round 22, Gemini C1);
+  about the folder's place **in the store** (its first segment), never about the library path: a store rooted at ``/blobs`` caches its ``layers/``;
 * **no folder listing for a reader that decides to free** (the housekeeper) or for a non-owner on Pro (F24: the same ``oid`` with a shard stripped): the caller passes ``dirs=False``;
 * **no ``oid=`` conditional request** (F16): the cache is keyed by the id the *parent* gave, never by an answer to "has it changed";
 * **no invalid file**, no listed ``mtime`` (a ` (1)` copy carries its own): bodies are keyed by ``(file id, size)`` (F8: equal ids are equal bytes), admitted only after they decode as a
   valid record, and **served only if their checksum holds** (a flipped byte is evicted and fetched again: round 22, Gemini C2); a listing is stored with its own checksum too.
 
 It is a convenience: a cache that is missing, locked, corrupt or wrong costs requests and never correctness, because every decision that matters is re-proved through the witness root.
-**A locked database is skipped, never rebuilt** (round 22, Gemini C3: ``OperationalError`` is a ``DatabaseError``, and rebuilding deleted the other process's live file); a database that is
+**A locked database is skipped, never rebuilt**; a database that is
 not one is closed, deleted and made again.  A hit writes nothing (a read must not take a write lock).  ``seen_layers`` is **the ids of the valid layers the cache has seen** (never the files: a
 finished put deletes its pending file): the verdict refuses to free, and a put refuses, when one of them is no longer listed (a library reverted).
 """
@@ -33,7 +33,7 @@ def _sha(text: "str | bytes") -> str:
 
 
 def store_key(server: str, repo_id: str, root: str, marker_id: str, account: str) -> str:
-    """The key of one store on one account: another store (or a store recreated at the same path, which has another marker id) never reads these rows (round 22, Gemini C4)."""
+    """The key of one store on one account: another store (or a store recreated at the same path, which has another marker id) never reads these rows."""
     return "\x1f".join((server.rstrip("/"), repo_id, root.rstrip("/"), marker_id or "", account or ""))
 
 

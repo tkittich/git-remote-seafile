@@ -6,7 +6,7 @@ and **whether housekeeping may free at all** (``verdict``).  Every instant compa
 reads a clock except the one sanity check in ``verdict``.  The tests check the view against the exhaustive model (``tools/view_model.py``) and the keep rules
 against ``tools/pending_model.py``.
 
-Round 16: the view is a path trie (``O(entries x depth)``, not quadratic); a file the reader cannot use is counted **per folder** and stops freeing; one keep
+The view is a path trie (``O(entries x depth)``, not quadratic); a file the reader cannot use is counted **per folder** and stops freeing; one keep
 rule: an entry is freeable when **some** record hiding it is past ``wait + drift`` counted from the later of the record's and the entry's listed time (the
 **earliest** rule: the undo date a person is told is the earliest; ``tools/records_nested_model.py`` shows that the latest rule promises a date the bytes did not
 live to when a second delete is written after the first one's wait has passed: BROKEN).
@@ -24,7 +24,7 @@ from . import settings
 
 #: Housekeeping judges a pending file expired only after ``expires + DRIFT`` seconds, and a delete record's ``free-after`` is honoured only ``DRIFT`` later
 #: (design section 4 (4); PROTOCOL F25, F29): an allowance against a server clock that steps back and against two nodes whose clocks differ.
-DRIFT = settings.DRIFT                # one definition (round 21, D107)
+DRIFT = settings.DRIFT                # one definition
 #: A run file listed this far from the local clock stops freeing (a gross clock error: a VM resume, a dead RTC battery).
 CLOCK_SANITY = 6 * 3600
 _FOLDER = {"layer": "layers", "pending": "pending", "delete": "deletes", "undo": "deletes", "setting": "settings"}
@@ -129,7 +129,7 @@ class Store:
     undos: "list[Rec]" = field(default_factory=list)
     settings: "list[Rec]" = field(default_factory=list)
     invalid: "dict[str, int]" = field(default_factory=dict)    # files under layers/, pending/, deletes/, settings/ that are not valid records, by folder
-    invalid_files: "list[tuple[str, int, int]]" = field(default_factory=list)   # (path, size, listed time) of each of those files: ``status`` names them (round 18, W6)
+    invalid_files: "list[tuple[str, int, int]]" = field(default_factory=list)   # (path, size, listed time) of each of those files: ``status`` names them
     too_new: bool = False                                       # a later format was met: read-only, frees nothing
     too_new_in: "set[str]" = field(default_factory=set)
     name_seq: int = 0                                           # the largest ``seq`` in the name of any file under the four folders, valid or not
@@ -229,7 +229,7 @@ class Store:
 
     def ancestors(self, layer_id: str) -> "set[str]":
         """The layer and every layer it had seen, through ``parents``.  The walk goes through a parent that is late or unreadable-as-valid as long as its record
-        parsed, so a hole in the middle never hides the layers behind it (round 16, Opus D4); an id that is not a valid layer raises ``UnknownLayer``."""
+        parsed, so a hole in the middle never hides the layers behind it; an id that is not a valid layer raises ``UnknownLayer``."""
         by_id = {x.id: x for x in self.layers}
         valid = {x.id for x in self.valid_layers()}
         if layer_id not in valid:
@@ -284,11 +284,11 @@ class Store:
                 yield (h, "entry", p, t)
         for pf in self.pending:
             yield from ((h, "pending", None, pf.mtime + pf.obj["ttl"] + drift + 1) for h in pf.obj["objects"])      # freeable when ``now > mtime + ttl + drift``
-        for late in self.late_layers():                                 # a late layer names nothing, so what only it names is a candidate: no reading returns it (round 19, D60)
+        for late in self.late_layers():                                 # a late layer names nothing, so what only it names is a candidate: no reading returns it
             yield from ((h, "late", late.id, -math.inf) for h in files_of(late).values())
 
     def fates(self, *, drift: int = DRIFT) -> "dict[str, float]":
-        """**The free date of every object** (round 21, D100): the latest date among all its namings (``entry_dates``), ``math.inf`` while any naming still keeps it.  An object is a
+        """**The free date of every object**: the latest date among all its namings (``entry_dates``), ``math.inf`` while any naming still keeps it.  An object is a
         candidate at ``now`` when ``now >= fates[h]``.  ``keep_set``, the rows ``_dates`` prints and ``ls --long`` read this one table, so the date a person is told is the date the
         keep set acts on (GLM, round 21: a row's date came from its own records and ignored a second name a later delete hid)."""
         out: "dict[str, float]" = {}
@@ -311,7 +311,7 @@ class Store:
         return keep, cand
 
     def candidates_in_use(self, cand: "set[str]", now: int, *, drift: int = DRIFT) -> "list[str]":
-        """The cheap structural check a production run makes in place of ``keep_set_slow`` (round 25, B2): the candidates that a reading still returns (a hash in ``view_entries``)
+        """The cheap structural check a production run makes in place of ``keep_set_slow``: the candidates that a reading still returns (a hash in ``view_entries``)
         or that an unexpired pending file names.  Both must be empty; a run that frees refuses and names the object otherwise.  One pass over the view and the pending files."""
         used = {v[0] for v in self.view_entries().values()}
         for pf in self.pending:
@@ -320,7 +320,7 @@ class Store:
         return sorted(cand & used)
 
     def keep_set_slow(self, now: int, *, drift: int = DRIFT) -> "tuple[set[str], set[str]]":
-        """The same answer as ``keep_set`` by a **deliberately dumb second route** (round 15's gate, round 17 DeepSeek: shipped code, not a test): no trie, no index, no cache,
+        """The same answer as ``keep_set`` by a **deliberately dumb second route**: no trie, no index, no cache,
         every rule written out per entry.  Housekeeping frees only what **both routes** call a candidate and refuses, naming the object, when they disagree."""
         live = [u for u in self.undos if u.mtime <= u.obj["expires"]]
         by_path: dict[str, list[Rec]] = {}                              # the path deletes by their exact path: a plain dict, no trie; an entry looks at its own prefixes (round 20, D90: the scan
@@ -331,7 +331,7 @@ class Store:
         cand: set[str] = set()
         for layer in self.layers:
             if layer.mtime > layer.obj["expires"]:
-                for node in layer.obj["tree"].values():                 # a late layer: what only it names is a candidate (round 19, D60)
+                for node in layer.obj["tree"].values():                 # a late layer: what only it names is a candidate
                     cand.update(e[5] for e in node["entries"] if e[1] == "f")
                 continue
             whole = [d for d in self.deletes if d.obj["layer"] == layer.id
@@ -362,7 +362,7 @@ class Store:
 
     # ---- may housekeeping free at all? ------------------------------------------------------------------------------------------------------------
     def verdict(self, now: "int | None", *, cache_valid_layers: int = 0, layers_seen: "Iterable[str]" = (), local_now: "int | None" = None) -> "tuple[str, str]":
-        """``("free", "")`` or ``("refuse", reason)``: the fail-closed rules in the one function every caller shares (round 16).
+        """``("free", "")`` or ``("refuse", reason)``: the fail-closed rules in the one function every caller shares.
 
         Refuses on: a later format; **any file under ``layers/``, ``pending/``, ``deletes/`` or ``settings/`` that is not a valid record** (named per folder: an
         unreadable pending file stops the run, section 4 (6)); fewer valid layers than the cache knew; **late layers that make a copied store** (any late layer and no
@@ -378,7 +378,7 @@ class Store:
         valid, late = len(self.valid_layers()), len(self.late_layers())
         if valid < cache_valid_layers:
             return "refuse", f"{valid} valid layers listed, {cache_valid_layers} known before"
-        gone = set(layers_seen) - {x.id for x in self.valid_layers()}          # the ids, not the count: a revert followed by a new put keeps the count (round 22, Gemini C5)
+        gone = set(layers_seen) - {x.id for x in self.valid_layers()}          # the ids, not the count: a revert followed by a new put keeps the count
         if gone:
             return "refuse", f"{len(gone)} layer(s) this machine saw are no longer listed (a library reverted?); nothing is freed until that is accepted"
         if late and (valid == 0 or late > max(5, (valid + late) // 20)):
@@ -411,7 +411,7 @@ def load(files: "Iterable[tuple[str, int, bytes]]") -> Store:
             st.invalid[folder] = st.invalid.get(folder, 0) + 1
             st.invalid_files.append((path, len(data), mtime))
             continue
-        if parsed[1] is not None and parsed[1] < fmt.MAX_SEQ:   # a name at the top of the range orders nothing a writer can claim above (round 19, D58)
+        if parsed[1] is not None and parsed[1] < fmt.MAX_SEQ:   # a name at the top of the range orders nothing a writer can claim above
             st.name_seq = max(st.name_seq, parsed[1])
         groups.setdefault((parsed[0], parsed[2]), []).append((path, mtime, data))
     bucket = {"layer": st.layers, "pending": st.pending, "delete": st.deletes, "undo": st.undos, "setting": st.settings}

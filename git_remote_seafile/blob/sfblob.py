@@ -1,4 +1,4 @@
-"""``sfblob``: the dispatcher of the switch (round 24, B11; `DESIGN_REVIEW_TRIAGE_R24.md`).
+"""``sfblob``: the dispatcher of the switch.
 
 * ``sfblob raw ...`` runs **0.11's command line unchanged** (``cli.main``): every 0.11 verb and flag, and the 0.11 tests that call it.
 * The ten verbs of the overlay store (``init``, ``root``, ``put``, ``get``, ``ls``, ``delete``, ``undo``, ``free``, ``status``, ``config``) run ``overlay_cli``.
@@ -86,7 +86,7 @@ def main(argv: "list[str] | None" = None) -> int:
         why = _overlay_store_refusal(rest)
         if why:
             sys.stderr.write(f"Error: {why}\n")
-            if "--json" in rest:                                       # one document also for a refusal made here (round 34, Gemini D14)
+            if "--json" in rest:                                       # one document also for a refusal made here
                 sys.stdout.write(json.dumps({"schema": 1, "ok": False, "code": "overlay-store", "reason": why, "hint": "sfblob status"}, sort_keys=True) + "\n")
             return 1
     if verb == "raw":

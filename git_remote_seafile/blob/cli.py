@@ -84,7 +84,7 @@ def open_store(url: str, cache_dir: "str | None") -> store.Store:
         if "id" not in known:
             known["id"] = client.get_repo_id(parsed.library_name)
         # Decided from the server the client actually uses, not from the URL's text: ``seafile://lib/folder`` names no
-        # server, and the one in the configuration may be plain http (review R6 G3, D2).
+        # server, and the one in the configuration may be plain http.
         plain_http = str(client.server_url or "").lower().startswith("http://")
         if _PAYLOAD_VAULT:
             from .payload_view import PayloadView

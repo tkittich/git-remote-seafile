@@ -262,7 +262,7 @@ def _abs_parts(p: PurePath, flavor: Flavor, wsl_mounts: "Mapping[str, str] | Non
         raise NamesError(f"{p} has no drive: give the full path", "use a path that starts with a drive letter")
     parts = list(p.parts[1:])
     on_a_mount = bool(wsl_mounts) and any(m != "/" and (str(p) == m or str(p).startswith(m + "/")) for m in (wsl_mounts or {}))
-    if parts and not on_a_mount and ((len(parts[0]) == 1 and parts[0].isascii() and parts[0].isalpha()) or parts[0].lower() == "unc"):      # round 27 (Gemini C3): a file ``/e`` too, and not ``/é``
+    if parts and not on_a_mount and ((len(parts[0]) == 1 and parts[0].isascii() and parts[0].isalpha()) or parts[0].lower() == "unc"):      # a file ``/e`` too, and not ``/é``
         raise NamesError(f"{p}: a top-level folder called {parts[0]!r} would share its stored name with a Windows {'drive' if len(parts[0]) == 1 else 'network path'}",
                          "put it from a root instead: sfblob root NAME FOLDER")
     if wsl_mounts:

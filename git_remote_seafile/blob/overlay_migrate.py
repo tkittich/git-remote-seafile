@@ -75,7 +75,7 @@ def _names_from(records: "list[Path]", store: Store, notes: "list[str]") -> "dic
 
 
 def _clash(leaf: str, taken: "set[str]") -> bool:
-    """A name that is taken, or a file where a folder of the same path is (``foo`` beside ``foo/bar``): one put cannot hold both (round 27, Gemini 4.2.2)."""
+    """A name that is taken, or a file where a folder of the same path is (``foo`` beside ``foo/bar``): one put cannot hold both."""
     if leaf in taken:
         return True
     parts = leaf.split("/")
@@ -95,7 +95,7 @@ def _short(h: str, taken: "set[str]") -> str:
 def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | None" = None) -> Plan:
     """What would be written, from the store as it is now: pins read strictly (a vanished pin stops the plan), object sizes from the whole ``blobs/`` listing, and the view of the overlay
     to tell what is already named.  *every* (default: while the store is not locked) names under ``_unpinned/`` every object no ``migrated/`` name holds, **also one another layer or a
-    pending file already names**: 0.11 may refer to it from outside the store, and naming too much costs nothing (round 34, Opus 1)."""
+    pending file already names**: 0.11 may refer to it from outside the store, and naming too much costs nothing."""
     every = not store.locked if every is None else every
     plan = Plan()
     report = gcreport.scan(store)

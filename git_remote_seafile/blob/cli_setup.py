@@ -88,7 +88,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if args.snapshot or args.name:
         raise Refusal("usage", "--snapshot and --name go with --from-payload-vault", "sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV")
     st = sess.writer.read_store()
-    for given in args.record:                                           # a flag typed on the command line is checked strictly (round 27, Gemini 4.2.4): a typo must not write sha256- names with exit 0
+    for given in args.record:                                           # a flag typed on the command line is checked strictly: a typo must not write sha256- names with exit 0
         try:
             record_mod.parse(Path(given).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, record_mod.RecordError) as exc:
@@ -185,7 +185,7 @@ def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Ses
     if plan.copy_count:
         _ask(m, f"store {name}: {quota}. Copy?", bool(args.yes))
         failed = overlay_payload.copy_objects(store, vault, plan)
-        if failed:                                                       # round 28 (Gemini 3.1, DeepSeek R28-7): nothing is named from a copy that did not finish, and an earlier snapshot's names are not replaced by a partial one
+        if failed:                                                       # nothing is named from a copy that did not finish, and an earlier snapshot's names are not replaced by a partial one
             p.line(f"store {name}: {_n(len(failed), 'object')} of {plan.copy_count} did not arrive at the right size: nothing was named; run the command again (the {plan.copy_count - len(failed)} that arrived are kept)")
             p.result({"store": name, "folder": plan.layer.folder, "files": 0, "copied": plan.copy_count - len(failed), "failed": len(failed), "gone": len(plan.gone), "wrong_size": len(plan.wrong_size)})
             return 1
@@ -199,7 +199,7 @@ def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Ses
 
 # ---- free ----------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    """``sfblob free``: housekeeping run after run until nothing is due (round 28).  Each run is the ordinary one (bounded by its time budget, every guard kept, a run that dies is adopted by
+    """``sfblob free``: housekeeping run after run until nothing is due.  Each run is the ordinary one (bounded by its time budget, every guard kept, a run that dies is adopted by
     the next); this only asks for the next without waiting for the next command or the next day.  It stops when nothing is due, when a run makes no progress (and says why), at ``--max-time``,
     or at Ctrl-C."""
     sess = open_session(m, args.store)

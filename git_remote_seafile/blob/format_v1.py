@@ -58,7 +58,7 @@ def record_id(obj) -> str:
     return hashlib.sha256(canon(obj)).hexdigest()
 
 
-#: Every integer in a record fits a signed 64-bit one: file times are nanoseconds, and a reader in another language must be able to hold them (round 34).
+#: Every integer in a record fits a signed 64-bit one: file times are nanoseconds, and a reader in another language must be able to hold them.
 MAX_INT = 2 ** 63 - 1
 
 
@@ -215,10 +215,10 @@ def _validate(o, kind) -> None:
         if not (isinstance(o.get("name"), str) and SETTING_NAME.match(o["name"])) or type(o.get("value")) not in (str, int, bool):
             raise FormatError("setting fields")
         if type(o["value"]) is str and not all(" " <= c <= "~" and c not in '"\\' for c in o["value"]):
-            raise FormatError("a setting word is printable ASCII without a quote or a backslash")   # so that no reader's way of escaping can matter (round 34, Opus A2)
+            raise FormatError("a setting word is printable ASCII without a quote or a backslash")   # so that no reader's way of escaping can matter
         if type(o["value"]) is int and not _is_int(o["value"]):
             raise FormatError("setting value")
-        if o["name"] == "wait" and not _bounded(o["value"], MAX_WAIT):          # ``false`` was read as a wait of 0, a string crashed ``config`` (round 34)
+        if o["name"] == "wait" and not _bounded(o["value"], MAX_WAIT):          # ``false`` was read as a wait of 0, a string crashed ``config``
             raise FormatError("setting wait is a number of seconds")
         if o["name"] == "housekeeping" and type(o["value"]) is not str:
             raise FormatError("setting housekeeping is a word")
@@ -313,7 +313,7 @@ def encode(kind: str, o: dict) -> "tuple[str, bytes, str]":
     """``(path, file bytes, id)`` of a record.  Raises FormatError (and nothing else) when the record is not valid, is not in NFC, or is too large for one file.
 
     A writer writes names in NFC (a byte rule: it decides which bytes hash to which id); ``encode`` **refuses** a name that is not, it does not normalise (the id would
-    cover a name the caller never built).  A reader compares exactly and does not check (round 16, DeepSeek DS1)."""
+    cover a name the caller never built).  A reader compares exactly and does not check."""
     validate(o, kind)
     for n in _names_of(kind, o):
         if unicodedata.normalize("NFC", n) != n:

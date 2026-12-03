@@ -89,7 +89,7 @@ def runs(store: "Store") -> "dict[str, Run]":
         m = _RUN_FILE.match(str(entry.get("name", "")))
         if m is None or entry.get("type") == "dir" or not isinstance(mtime, int) or isinstance(mtime, bool):
             continue
-        table = started if m.group("kind") == "json" else finished          # a ` (1)` copy is the same file, listed at the earliest copy (round 17)
+        table = started if m.group("kind") == "json" else finished          # a ` (1)` copy is the same file, listed at the earliest copy
         table[m.group("run")] = min(mtime, table.get(m.group("run"), mtime))
     return {r: Run(r, started.get(r), finished.get(r)) for r in sorted(set(started) | set(finished))}
 
@@ -121,7 +121,7 @@ def adoptable(store: "Store", this_run: str, min_age: int) -> "set[str]":
 
 def files_of(store: "Store", run: str) -> "list[str]":
     """The exact names ``gc/runs/`` lists for *run* (its run file, its done file, and any ` (n)` copy of either), from one fresh listing, **run file first**: the files are removed in this order,
-    because a run file with no done file looks dead (a later run lists every folder for it) while a done file alone is only deletable (round 23, Opus F-C, Gemini 1.3.5)."""
+    because a run file with no done file looks dead (a later run lists every folder for it) while a done file alone is only deletable."""
     out = []
     for entry in store._list(_folder(store), fresh=True):
         name = str(entry.get("name", ""))

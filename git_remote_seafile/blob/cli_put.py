@@ -27,7 +27,7 @@ from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _housekeep_daily, _me
 
 def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str | None", limit: int = 5, known: "dict[Path, tuple[str, int]] | None" = None) -> "list[str]":
     """Warnings for the paths this put replaces whose newest stored version another account wrote (a shared library is one namespace: told, not blocked; history keeps both).
-    Round 25: the layer that gave each path its current version is found in **one pass** over the layers, and the server is asked once per such layer, never once per path."""
+    The layer that gave each path its current version is found in **one pass** over the layers, and the server is asked once per such layer, never once per path."""
     if me is None:
         return []
     view = st.view_entries()
@@ -79,7 +79,7 @@ def _is_place(name: str) -> bool:
     parts = name.split("/") if name else []
     if not parts:
         return True
-    if parts[0] == "+abs":                                              # round 27 (Gemini C2): stated here, not read off ``anchor_length`` (which keeps the leaf of ``+abs/foo.txt``)
+    if parts[0] == "+abs":                                              # stated here, not read off ``anchor_length`` (which keeps the leaf of ``+abs/foo.txt``)
         if len(parts) == 1:
             return True
         if parts[1] == "unc":
@@ -106,7 +106,7 @@ def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan",
         v = view.get(sp.path)
         if sp.source is None or v is None or v[1] != sp.source.stat().st_size or v[2] != sp.mtime_ns or v[3] != sp.executable:
             return False
-        if (known[sp.source][0] if sp.source in known else _sha256(sp.source)) != v[0]:          # size and time can agree for different bytes (round 25: an in-place edit inside one mtime tick, two machines' exports)
+        if (known[sp.source][0] if sp.source in known else _sha256(sp.source)) != v[0]:          # size and time can agree for different bytes
             return False
     for c in set(plan.complete):
         stored = {x for x in view if x == c or x.startswith(c + "/")}
@@ -117,7 +117,7 @@ def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan",
 
 
 def _put_in_flight(store: Store, st: Any) -> bool:
-    """Whether another put has an unexpired pending file: what it lands may replace what the view shows now, so "already there" would leave this put without a say (round 13 F5; round 33)."""
+    """Whether another put has an unexpired pending file: what it lands may replace what the view shows now, so "already there" would leave this put without a say."""
     now = overlay_ops.server_now(store, st, local_fallback=True)
     return any(pf.obj["for"] == "put" and now <= pf.mtime + pf.obj["ttl"] + ov.DRIFT for pf in st.pending)
 
@@ -207,7 +207,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                     full = os.path.join(dirpath, f)
                     sub = f"{here}/{f}" if here else f
                     if f == names.MARKER:
-                        continue                                        # a root's marker belongs to this machine's folder: restoring it elsewhere would make that folder a root (round 25)
+                        continue                                        # a root's marker belongs to this machine's folder: restoring it elsewhere would make that folder a root
                     if _excluded(patterns, f, sub):
                         plan.excluded.append(sub)
                         continue
@@ -283,7 +283,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
             if _already_there(view0, plan, known) and not _put_in_flight(store, st0):
                 p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
-                ran = _housekeep_daily(m, p, sess)                          # round 27 (Gemini C8): a cron that puts an unchanged folder every night is a command like any other
+                ran = _housekeep_daily(m, p, sess)                          # a cron that puts an unchanged folder every night is a command like any other
                 p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped, **({"housekeeping": ran} if ran else {})})
                 return 0
             if not st0.layers and not st0.pending:

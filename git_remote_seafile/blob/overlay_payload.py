@@ -56,7 +56,7 @@ def make_plan(store: Store, vault: Store, st: Any, entries: "list[record.Entry]"
         raise StoreError(f"--name {name!r} is not a folder name ({exc}): nothing was copied") from None
     bad = []
     fixed: "list[record.Entry]" = []
-    for e in entries:                                                   # every name is checked (and made NFC, as the store writes it) BEFORE a byte is copied: a copy is quota (round 28, Gemini 3.2, 3.3)
+    for e in entries:                                                   # every name is checked (and made NFC, as the store writes it) BEFORE a byte is copied: a copy is quota
         path = unicodedata.normalize("NFC", e.path)
         try:
             for comp in path.split("/"):
@@ -70,7 +70,7 @@ def make_plan(store: Store, vault: Store, st: Any, entries: "list[record.Entry]"
     entries = fixed
     said = {unicodedata.normalize("NFC", path): value for path, value in (times or {}).items()}
     folder = f"payload/{name}"
-    try:                                                                # the same rules as the layer write, BEFORE a copy: two paths that are one name once in NFC (round 34, Gemini D12), a file and a folder of one name
+    try:                                                                # the same rules as the layer write, BEFORE a copy: two paths that are one name once in NFC, a file and a folder of one name
         overlay_put.tree_of([(overlay_put.FileSpec(f"{folder}/{e.path}", None, 0), e.ref.hex, e.size) for e in entries], [folder])
     except StoreError as exc:
         raise StoreError(f"the snapshot holds names the store cannot hold together ({exc}): nothing was copied; restore it with `git seafile-snapshot restore`, rename, and `sfblob put` the folder") from None

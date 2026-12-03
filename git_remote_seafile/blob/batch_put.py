@@ -1,4 +1,4 @@
-"""Batched upload of small objects (round 29, slice 3; ``DESIGN_BATCHED_TRANSFER.md`` sections 11 and 12; model ``tools/batch_model.py``).
+"""Batched upload of small objects.
 
 Option B: the objects are POSTed, several to a request, into the put's own folder ``staging/<pending id>/``, listed there, and moved out a fan-out folder at a time.  **Nothing here decides that an
 object is stored**: the caller proves presence through a fresh root afterwards, and every object that is not then present at its size goes the single-file way (``Store.put``), which repairs and
@@ -65,8 +65,8 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
             except SeafileAPIError as exc:
                 why = str(exc)
                 break
-            if status == 413 and limit > POST_FLOOR and len(batch) > 1:           # a proxy's body limit: smaller requests (round 32)
-                limit = max(min(limit, sum(len(data) for _, data in parts)) // 2, POST_FLOOR)          # half of what was refused, not of the old limit (round 33)
+            if status == 413 and limit > POST_FLOOR and len(batch) > 1:           # a proxy's body limit: smaller requests
+                limit = max(min(limit, sum(len(data) for _, data in parts)) // 2, POST_FLOOR)          # half of what was refused, not of the old limit
                 queue = _batches(batch + [item for later in queue for item in later], limit)
                 continue
             if status != 200:
@@ -106,7 +106,7 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
             client.delete_entry(repo, staging)
         except Exception:                                          # noqa: BLE001 - best effort: the housekeeper removes it
             pass
-    if len(moved) < len(items):                                    # said, not silent: the rest goes one request a file (round 32)
+    if len(moved) < len(items):                                    # said, not silent: the rest goes one request a file
         writer.notes.append(f"Note: {len(items) - len(moved):,} of {len(items):,} small files could not be sent in batches" + (f" ({why[:120]})" if why else "") + "; they go one at a time, which is slower")
     return moved
 

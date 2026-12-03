@@ -188,7 +188,7 @@ class Cache:
             try:
                 # A sealed file is read-only and Windows will not replace it; elsewhere a rename replaces it as it is.
                 # A link at the name is never followed (``chmod`` would change its target), and the old file is sealed
-                # again if the replacement fails (review R6 G8, G15).
+                # again if the replacement fails.
                 if os.name == "nt" and stat.S_ISREG(_lstat_mode(final)):
                     os.chmod(final, stat.S_IWRITE | stat.S_IREAD)
                     unsealed = True

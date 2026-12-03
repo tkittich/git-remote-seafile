@@ -14,7 +14,7 @@ from .freshness import NotFresh
 
 T = TypeVar("T")
 
-ROOT_TRIES = 3          # how often a decision's root is taken again when another actor changed a folder under it (D55)
+ROOT_TRIES = 3          # how often a decision's root is taken again when another actor changed a folder under it
 #: Per-folder proofs beside steady writers: ``blobs/`` must be listed with no write between the root and it, which a busy store denies several times in a row (Docker, Pro, 2026-12-03:
 #: three puts gave up beside a housekeeper's renames).  Tries in a row that proved nothing, and the pause before each, growing (about 4 seconds in all).
 STALL_TRIES = 8

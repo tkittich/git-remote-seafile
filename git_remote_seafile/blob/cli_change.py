@@ -63,7 +63,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.line(f"NOT deleted: the delete of {what} was undone while this command ran (another machine, or another window), and the undo is left as it is: run `sfblob ls`, and delete again if you meant it")
         elif d.tied:
             p.line(f"NOT confirmed: {what} may still be in the view (a layer listed in the same second as the delete shows it, and that cannot be told from another machine's put a moment later): run `sfblob ls` and delete again if it is there")
-        elif d.hidden and not d.proved:                       # success is said only of what was proved (round 34, Gemini D7)
+        elif d.hidden and not d.proved:                       # success is said only of what was proved
             p.line(f"NOT confirmed: the delete of {what} is written, and the store could not be read back to prove it is hidden: run `sfblob ls`; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
         elif d.hidden:
             p.line(f"deleted {what}; undo until {overlay_ops.iso(d.undo_until)}: {cmd}")
@@ -72,7 +72,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "retried": d.retried, "proved": d.proved, "tied": d.tied, "undone": d.undone})
     can_free, why_not = hk_mod.history_allows(store.client.get_history_limit(store.repo_id), wait)
     if mode_name == "auto" and not can_free:
-        p.line(f"the bytes cannot be freed from this account yet: {why_not}")           # round 28 (DeepSeek R28-3, Gemini 5.1): never a date for a promise nothing keeps
+        p.line(f"the bytes cannot be freed from this account yet: {why_not}")           # never a date for a promise nothing keeps
     elif mode_name == "auto":
         p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT)} at the earliest (the bytes go at the first housekeeping run after it, and your quota returns as soon as they are deleted)")
     else:

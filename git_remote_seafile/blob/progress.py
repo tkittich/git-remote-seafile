@@ -1,4 +1,4 @@
-"""A progress line on standard error for a long transfer (round 5: all four reviewers asked for it).
+"""A progress line on standard error for a long transfer.
 
 The tool exists for objects of tens of gigabytes; a command that prints nothing for an hour looks hung and gets
 killed, and a killed upload starts again.  The line is drawn only when standard error is a terminal (a pipe, a log
@@ -57,7 +57,7 @@ EVERY = 5.0          # and between lines
 
 
 class Heartbeat:
-    """What a long ``put`` of the store is doing (round 32: minutes of an empty terminal).  ``set(text)`` names the step; while the block runs, a thread passes the newest text to *emit* with the
+    """What a long ``put`` of the store is doing.  ``set(text)`` names the step; while the block runs, a thread passes the newest text to *emit* with the
     seconds since the start.  A command that ends within ``FIRST`` seconds prints nothing."""
 
     def __init__(self, emit: "Callable[[str], None]") -> None:

@@ -34,7 +34,7 @@ MARKER = ".seafile-store"
 MARKER_MAX_BYTES = 64 * 1024          # a marker is a few dozen bytes; a planted large file is not read whole
 #: Feature names this version understands, by list.  Empty in format 1; a later version adds names here.
 #: The marker feature of a store the overlay may free from: 0.11 reads it and cannot write to it (its ``require_writable``).  A 0.11 object is referenced from outside the store
-#: (a record file in git), so nothing in the store can show it is unneeded: **without this nothing is renamed or deleted** (round 34, FIX_DESIGN_R34 section 2).
+#: (a record file in git), so nothing in the store can show it is unneeded: **without this nothing is renamed or deleted**.
 LOCK = "overlay"
 KNOWN_FEATURES: "dict[str, tuple[str, ...]]" = {"incompat": (), "ro_compat": (LOCK,), "compat": ()}
 FORMAT = 1
@@ -280,7 +280,7 @@ class Store:
         """Every reason (STORE.md D2) a folder with no marker may not become a store; changes nothing.
 
         ``check_root`` calls it before writing the marker and ``would_put`` (``put --dry-run``) calls it so that a dry
-        run refuses what the real run refuses (review R7).
+        run refuses what the real run refuses.
         """
         holds_git = sorted(names & _GIT_ENTRIES)
         if holds_git:
@@ -355,8 +355,8 @@ class Store:
             self.client.upload_file(self.repo_id, self.root or "/", MARKER, body, replace=False)
         except SeafileAPIError as exc:
             raise StoreError(f"could not write the store marker: {exc}") from None
-        # Two first puts race (D18 row 6): the loser's bytes land as a ``(N)`` copy and the name holds the winner's marker, so
-        # the proof is "a valid marker is there", never "my bytes are" (review R7 Gemini P3, DeepSeek P1).  A marker stored
+        # Two first puts race: the loser's bytes land as a ``(N)`` copy and the name holds the winner's marker, so
+        # the proof is "a valid marker is there", never "my bytes are".  A marker stored
         # one byte long is a CR, which is JSON whitespace and reads fine; anything that does not parse fails here.
         self._read_marker()
 
@@ -376,7 +376,7 @@ class Store:
             value = data.get(key, [])
             if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
                 # A feature value this version cannot read as a list of names must not read as "no features": that is how a
-                # later version's lever against older writers would fail open (review R8 Opus P2).
+                # later version's lever against older writers would fail open.
                 raise StoreError(f"{self.root}/{MARKER} has a {key!r} this version cannot read (not a list of names); "
                                  "use a newer sfblob")
         unknown = {key: [n for n in data.get(key, []) if n not in KNOWN_FEATURES.get(key, ())]
@@ -480,7 +480,7 @@ class Store:
             except ReadBackMismatch:
                 # Wrong bytes under the hash name at the right size: the next ``put`` would see it present and skip it.
                 # Only a *proven* mismatch deletes: a read that merely failed proves nothing, and the object under the name
-                # may be another writer's, already verified (review R7 P1).
+                # may be another writer's, already verified.
                 self._drop_object(directory, ref)
                 raise
         return Put(ref, size, uploaded=True)
@@ -561,7 +561,7 @@ class Store:
     def _drop_object(self, directory: str, ref: refs.Ref) -> None:
         """Remove the file under the hash name (a directory there is never deleted); best effort."""
         try:
-            for entry in self._list(directory, fresh=True):                     # a delete is never decided from a cached listing (round 36)
+            for entry in self._list(directory, fresh=True):                     # a delete is never decided from a cached listing
                 if entry.get("name") == ref.hex and entry.get("type") != "dir":
                     self.client.delete_entry(self.repo_id, f"{directory}/{ref.hex}")
         except Exception:
@@ -589,7 +589,7 @@ class Store:
         if seen.size < size:
             # A body that ended early is a read that failed, not proof that the stored bytes are wrong (a connection that
             # closed cleanly, a proxy that cut the response): the object under the name may be another writer's, already
-            # verified, so nothing is deleted (round 9, Opus P5).  ``put`` and ``verify --deep`` can be run again.
+            # verified, so nothing is deleted.  ``put`` and ``verify --deep`` can be run again.
             raise StoreError(f"only {seen.size} of {size} bytes of {ref} came back to prove it; the object was left as it is: "
                              f"run `sfblob raw verify --deep {ref}`")
         if seen.size != size or seen.hexdigest() != ref.hex:
@@ -648,7 +648,7 @@ class Store:
         """Download, check size and hash, and admit into the cache (or, for ``cat``, hand back the proved temporary)."""
         # One name per object for a kept fetch, so a later run continues what an interrupted one left (RESUME.md D4);
         # the lock makes it one writer.  ``cat`` takes a private name in the system temporary folder, outside the cache,
-        # so ``cache --clear`` and ``cache --size`` neither delete nor count it (review R6 G17).
+        # so ``cache --clear`` and ``cache --size`` neither delete nor count it.
         if keep:
             partial_dir = self.cache.partial_dir()
             partial_dir.mkdir(parents=True, exist_ok=True)
@@ -706,7 +706,7 @@ class Store:
         return path
 
     def prefetch_zip(self, wanted: "Iterable[tuple[str, int]]", *, small: "int | None" = None, minimum: "int | None" = None) -> int:
-        """Bring small objects into the cache by zip task (round 29, slice 2b): *wanted* is ``(hex, size the stored name says)``.  What is already cached, what is not listed at that size in its fan-out
+        """Bring small objects into the cache by zip task: *wanted* is ``(hex, size the stored name says)``.  What is already cached, what is not listed at that size in its fan-out
         folder (one listing per folder) and what is over *small* are left to the single path, which also decides what a missing object means (the rescue).  A member is admitted **only** when it is
         the listed size and hashes to its name, one object at a time under its fetch lock.  Folders with fewer than *minimum* such objects are not zipped.  Returns the number admitted; never raises
         for a refusal."""
@@ -721,7 +721,7 @@ class Store:
                 continue
             by_folder.setdefault(self.blob_dir(hex_digest), []).append(hex_digest)
         zipper = transfer.Zip(self.client)
-        # only folders with something to zip go through the ramp: one that returns at once would read as throughput (round 32, Gemini 1.2)
+        # only folders with something to zip go through the ramp: one that returns at once would read as throughput
         by_folder = {folder: hexes for folder, hexes in by_folder.items() if len(hexes) >= minimum}
 
         def one_folder(item: "tuple[str, list[str]]") -> int:
@@ -769,7 +769,7 @@ class Store:
             raise DestinationExists(f"{destination} already exists; get does not overwrite")
         # Staged under a name of our own beside the destination, then placed in one act that refuses a taken name: a
         # failed copy, a kill or a power cut leaves a stage file (ours, deleted on every path out we control), never half a
-        # file under the name the caller asked for (review R7 DeepSeek P3, Gemini).
+        # file under the name the caller asked for.
         stage = destination.with_name(f".sfblob-part-{os.urandom(8).hex()}")
         try:
             with open(source, "rb") as src, open(stage, "xb") as dst:

@@ -60,7 +60,7 @@ class Printer:
                 self.err.write(_shown(text) + "\n")
 
     def progress(self, text: str) -> None:
-        """A "still working" line: for a person at a terminal only, never into a pipe or a log (round 34, Opus E3)."""
+        """A "still working" line: for a person at a terminal only, never into a pipe or a log."""
         if getattr(self.err, "isatty", lambda: False)():
             self.note(text)
 
@@ -134,7 +134,7 @@ def _modifier_of(store: Store, layer: Any) -> "tuple[str, str, int] | None":
 
 
 def _who_wrote(store: Store, st: Any, path: str, h: str) -> "tuple[str, str, int] | None":
-    """Who the server says wrote the newest stored version of *path* (the layer whose entry has hash *h*): ``get`` says it when it leaves a different local file alone (round 25)."""
+    """Who the server says wrote the newest stored version of *path* (the layer whose entry has hash *h*): ``get`` says it when it leaves a different local file alone."""
     for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
         ent = ov.entries_of(layer).get(path)
         if ent is not None and ent[0] == h:
@@ -158,7 +158,7 @@ class Machine:
     env: "dict[str, str]" = field(default_factory=lambda: dict(os.environ))
     label: str = field(default_factory=default_label)
     open_store: "Callable[[str], Store] | None" = None            # address -> Store; ``None``: the 0.11 opener (a real server)
-    objects_dir: "Path | None" = None                              # the 0.11 object cache (``None``: its default, which ``$SFBLOB_CACHE`` moves); NOT the record cache ``cache_dir`` (round 28, Gemini 4.4)
+    objects_dir: "Path | None" = None                              # the 0.11 object cache (``None``: its default, which ``$SFBLOB_CACHE`` moves); NOT the record cache ``cache_dir``
     open_vault: "Callable[[str], Store] | None" = None            # address -> a vault's payload, read-only (``migrate --from-payload-vault``); ``None``: the 0.11 opener
     now: "Callable[[], float] | None" = None
     wsl_mounts: "dict[str, str] | None" = None
@@ -193,7 +193,7 @@ def _name_of(m: Machine, entry: "dict[str, Any]", real: str) -> str:
 
 # ---- init ---------------------------------------------------------------------------------------------------------------------------------------------
 def _store_made_by_011(store: Store) -> "str | None":
-    """Say what a 0.11 store looks like (round 27, DeepSeek 7.7: only a store with pins was recognised, and a bare 0.11 ``put`` writes none): pins, or objects and no ``layers/`` or ``pending/``.
+    """Say what a 0.11 store looks like: pins, or objects and no ``layers/`` or ``pending/``.
     Costs one or two listings; ``None`` for an overlay store, an empty store, or when the server does not answer."""
     try:
         names_here = {str(e.get("name")) for e in store._list(store.root)}
@@ -225,7 +225,7 @@ def _more_to_do(store: Store, runs: "dict[str, Any]", last: int) -> bool:
 
 
 def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] | None":
-    """Round 25 (A8): the housekeeper runs by itself, **at most once a day, at the end of a put or a delete**, and only when the store's setting is ``tombstone`` or ``auto`` (the default,
+    """The housekeeper runs by itself, **at most once a day, at the end of a put or a delete**, and only when the store's setting is ``tombstone`` or ``auto`` (the default,
     ``report-only``, and ``off`` run nothing).  "A day" is by the store's own listed times (the newest finished run against the newest record), never this machine's clock.  A failure is a
     note, never a failure of the command that was asked for."""
     try:
@@ -235,13 +235,13 @@ def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] |
         if mode not in ("tombstone", "auto"):
             return None
         if not st.layers and not st.pending:
-            return None                                                 # round 27 (Gemini 3.2.2): a store with nothing in it has nothing to housekeep, and is "not an overlay store" until its first put
+            return None                                                 # a store with nothing in it has nothing to housekeep, and is "not an overlay store" until its first put
         runs = runs_mod.runs(store)
         last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
         now_hint = overlay_ops.server_now(store, st, local_fallback=True)       # only decides whether to *try*; the run's own decisions use its run file's listed time
         if last is not None and last > now_hint + hk_mod.DAY:
             p.note("Note: the newest housekeeping run is listed in the future (the server's clock was ahead?): it is ignored")
-            last = None                                                 # round 27 (Opus 2c): a done file stamped ahead would shut the gate until then
+            last = None                                                 # a done file stamped ahead would shut the gate until then
         if last is not None and now_hint - last < hk_mod.DAY - ov.DRIFT:        # a day less the drift: the done file is written seconds after the command started, so "the same time every day" is a day minus those seconds (Opus 2a)
             if not (now_hint - last >= hk_mod.CATCH_UP and _more_to_do(store, runs, last)):
                 return None                                             # ... unless the last run left work: then an hour is enough
@@ -262,7 +262,7 @@ def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] |
 
 
 def _housekeep_when_due(m: Machine, p: Printer, given: "str | None", sess: "Session | None" = None) -> "dict[str, Any] | None":
-    """Round 26: a plain ``status`` runs the daily housekeeper too (not ``ls``, which only reads; the guide: "from any command when due, but only when the account can write").  A person who deletes and walks away
+    """A plain ``status`` runs the daily housekeeper too (not ``ls``, which only reads; the guide: "from any command when due, but only when the account can write").  A person who deletes and walks away
     must still get the quota back: the run at the end of the ``delete`` found nothing due (the wait had not passed), so without this nothing would run until the next ``put`` or ``delete``.
     A read-only share, a store that is not set up, or a failure is silence: the command that was asked for is not this one's to fail."""
     try:

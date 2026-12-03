@@ -1,6 +1,6 @@
-"""A local log of what this machine put, so a lost reference can be found again by its file name (round 5, E2).
+"""A local log of what this machine put, so a lost reference can be found again by its file name.
 
-The store keeps no names (D12 is backlog: two writers can set one name differently), so a person who closes the terminal
+The store keeps no names, so a person who closes the terminal
 holds a 71-character hash and no memory of which file it was.  This log is one writer per machine, one JSON line per
 file, appended; it never goes to the server, and it is not the cache (clearing the cache keeps it).  It holds local
 paths: ``--no-log`` (or ``SFBLOB_LOG=off``) writes nothing.

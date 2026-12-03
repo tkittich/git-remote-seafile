@@ -53,8 +53,8 @@ from .settings import LEASE, TTL_CAP
 from .store import Store, StoreError
 
 DEFAULT_TTL = LEASE                                             # a pending file's ``ttl`` (``settings.LEASE``: not a setting any more, D111)
-LARGE_UPLOADS = 4          # large objects in flight at most: more is unmeasured here (round 32); ``SFBLOB_WORKERS`` overrides
-ZIP_READS = not transfer.switched_off("SFBLOB_NO_ZIP")         # cold record reads by zip task (round 29, slice 2a); ``SFBLOB_NO_ZIP=1`` turns them off
+LARGE_UPLOADS = 4          # large objects in flight at most: more is unmeasured here; ``SFBLOB_WORKERS`` overrides
+ZIP_READS = not transfer.switched_off("SFBLOB_NO_ZIP")         # cold record reads by zip task; ``SFBLOB_NO_ZIP=1`` turns them off
 ZIP_MIN = 6                                                     # fewer cold files in a folder than this are read one by one: a zip task is three requests and a second listing
 
 
@@ -65,7 +65,7 @@ class LostWrite(StoreError):
 
 
 class _Ledger:
-    """Every write this put made that it may have to remove, and the one fact that decides what stays (round 21, D113: five flags, set in six places, met in P4).
+    """Every write this put made that it may have to remove, and the one fact that decides what stays.
 
     ``pending``: every pending file written, including the placeholder (``listed`` 0) of a write that was answered and never listed; ``late``: layers listed after their ``expires``
     (ignored by every reader, removed on every exit); ``in_flight``: a layer write is under way, its answer not yet known.  ``settle`` is the **one exit rule**."""
@@ -78,7 +78,7 @@ class _Ledger:
     def settle(self, writer: "OverlayWriter", outcome: str, uploaded: bool) -> None:
         """Remove what must go; keep what must stay.  A late layer always goes.  When the layer's answer is **unknown** every pending file stays (the layer may land; they expire on
         their own).  When the put **stored**, the pending files go.  Otherwise (not stored) they go too, except that when objects were uploaded the newest **listed** pending file stays:
-        it names them until it expires (D60), and a placeholder of a lost write is not a lease (P4)."""
+        it names them until it expires, and a placeholder of a lost write is not a lease (P4)."""
         for lw in self.late:
             writer.delete_copies(lw)
         if outcome == "unknown" or self.in_flight:
@@ -197,19 +197,19 @@ class OverlayWriter:
         self.store, self.machine, self.ttl, self.now, self.token = store, machine, ttl, now, token
         store.overlay_writer = True                     # the overlay's writer may put into a locked store (``store.LOCK``)
         self._risk: "bool | None" = None
-        self.cache = cache                                      # record bodies by file id, folder listings by id (D104, stage 1): a convenience, every decision is re-proved
+        self.cache = cache                                      # record bodies by file id, folder listings by id: a convenience, every decision is re-proved
         self.last_root: "freshness.Listing | None" = None      # the root listing that showed this writer's newest witnessed pending file
         self.last_pending: "Written | None" = None             # ... and that file
         self._zip: "transfer.Zip | None" = None                  # the zip reader of this writer (its ceilings and whether the server refused it last for the whole session)
         self._zipped: "dict[tuple[str, object, object], bytes]" = {}      # bodies a zip task returned, by (path, listed size), taken by ``_read`` in place of one request each
-        self._held: "list[tuple[str, str | None, int, bytes]]" = []       # bodies read cold and decoded, not yet in the cache: admitted when their folder is listed again and is unchanged (round 29, D-admission)
-        self._bodies: "dict[tuple[str, object, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new (D77)
+        self._held: "list[tuple[str, str | None, int, bytes]]" = []       # bodies read cold and decoded, not yet in the cache: admitted when their folder is listed again and is unchanged
+        self._bodies: "dict[tuple[str, object, object], bytes]" = {}   # record bodies this writer has read, by (path, listed size): the after-read and a retry read only what is new
         self._pending_listing: "freshness.Listing | None" = None   # the ``pending/`` listing the witness proved through ``last_root`` (reused by the stale-read check, D77)
         self.hasher: "Callable[[list[Path]], dict[Path, tuple[str, int]]] | None" = None    # the sources' hashes, with a cache of what cannot have changed (BACKLOG 11n); ``None``: read every file
         self.notes: "list[str]" = []                          # what the person should be told after the put
         self.new_objects: "dict[str, int]" = {}               # digest -> size of what this put found absent and stored
         self.status: "Callable[[str], None]" = lambda _text: None      # what the put is doing now, for a progress line
-        self.uploaded = False                                  # this put uploaded at least one object (round 19, D60: then its pending file is not deleted on a failure)
+        self.uploaded = False                                  # this put uploaded at least one object
         self._missing: "dict[str, dict[str, Any]]" = {}        # the entries of the names the newest ``stale_reads`` found that the read did not see
         self.client = store.client
         self.repo = store.repo_id
@@ -252,12 +252,12 @@ class OverlayWriter:
         return entries
 
     def read_store(self, *, dirs: bool = True) -> ov.Store:
-        """Every file under ``layers/``, ``pending/``, ``deletes/`` and ``settings/``, read and loaded.  Listings are fresh; with a cache (D104) a folder whose id the **root listing** gives is
+        """Every file under ``layers/``, ``pending/``, ``deletes/`` and ``settings/``, read and loaded.  Listings are fresh; with a cache a folder whose id the **root listing** gives is
         taken from it when stored, and record bodies come from it by file id.  *dirs* ``False`` (the housekeeper, which decides to free) lists every folder."""
         files: list[tuple[str, int, bytes]] = []
         self._held = []
-        ids: "dict[str, str | None]" = {}                                # the id of every folder this read listed: the witness root is compared with them (D95)
-        use_cache = dirs and self.cache is not None and not self._hidden_risk()        # a Pro non-owner's stripped listing carries the owner's id (F24): never cached (round 22, Gemini C4)
+        ids: "dict[str, str | None]" = {}                                # the id of every folder this read listed: the witness root is compared with them
+        use_cache = dirs and self.cache is not None and not self._hidden_risk()        # a Pro non-owner's stripped listing carries the owner's id (F24): never cached
         root_entries: "dict[str, dict[str, Any]]" = {}
         if use_cache:
             root = self.client.list_dir_listing(self.repo, self.store.root, fresh=True)
@@ -265,7 +265,7 @@ class OverlayWriter:
         seen_before = frozenset(self.cache.seen_layers()[1]) if self.cache is not None else frozenset()
         for top in fmt.READ_ORDER:
             if use_cache and top not in root_entries:
-                ids[top] = None                                          # the root does not list it: no request for a folder that is not there (round 22, Gemini C6)
+                ids[top] = None                                          # the root does not list it: no request for a folder that is not there
                 continue
             top_entries = self._folder_entries(top, (root_entries.get(top) or {}).get("id"), ids, use_cache)
             for e in top_entries:
@@ -273,13 +273,13 @@ class OverlayWriter:
                     inner_entries = self._folder_entries(f"{top}/{e['name']}", e.get("id"), ids, use_cache)
                     self._prefetch(f"{top}/{e['name']}", inner_entries)
                     if ids.get(f"{top}/{e['name']}") != e.get("id"):
-                        ids[top] = None                                  # the shard's listing is not the folder its parent named (a replica that lags, or a write between the two requests): the parent's id proves nothing about it (round 22, Opus F4)
+                        ids[top] = None                                  # the shard's listing is not the folder its parent named (a replica that lags, or a write between the two requests): the parent's id proves nothing about it
                     for f in inner_entries:
                         if f.get("type") != "dir":
                             got = self._read(f"{top}/{e['name']}/{f['name']}", f)
                             if got is not None:
                                 files.append(got)
-                        else:                                            # files only: a folder inside a shard is counted as an invalid file (round 18, DS-r18-6)
+                        else:                                            # files only: a folder inside a shard is counted as an invalid file
                             files.append((f"{top}/{e['name']}/{f['name']}", int(f.get("mtime") or 0), b""))
                     self._admit_held(f"{top}/{e['name']}", ids.get(f"{top}/{e['name']}"))
                 else:
@@ -343,9 +343,9 @@ class OverlayWriter:
     def _read(self, rel: str, entry: "dict[str, Any]") -> "tuple[str, int, bytes] | None":
         """The file as listed.  ``None`` only for a **pending** file that is gone (its writer deleted it between the listing and this read, round 20, D79): a vanished file is not a corrupt one.
         A listed layer, delete or setting is permanent: one that cannot be read makes the whole read incomplete (``NotFresh``), because leaving it out lets what it keeps be deleted
-        (round 34, Gemini D1).  Every reader of the records comes through here."""
+        .  Every reader of the records comes through here."""
         size = entry.get("size")
-        key = (rel, entry.get("id"), size)                   # the file id too: another file under the name is another body (round 30, Gemini 6.1, 6.4)
+        key = (rel, entry.get("id"), size)                   # the file id too: another file under the name is another body
         data = self._bodies.get(key) if isinstance(size, int) else None
         if data is None and isinstance(size, int):
             data = self._zipped.pop(key, None)                 # by a zip task (``_prefetch``)
@@ -355,7 +355,7 @@ class OverlayWriter:
                 except fmt.TooNew:
                     data = None                                # a later format is judged before its id: read the file by itself, so that what is kept is the file's own bytes
                 except fmt.FormatError:
-                    data = None                                # a member that is not the record: read the file by itself, which judges it (round 30, Gemini 5.3)
+                    data = None                                # a member that is not the record: read the file by itself, which judges it
                 else:
                     self._bodies[key] = data
                     if self.cache is not None:
@@ -369,10 +369,10 @@ class OverlayWriter:
                 if rel.startswith("pending/"):
                     return None
                 raise freshness.NotFresh(f"{rel} is listed and cannot be read: nothing is decided from a read with a record missing (run it again; if it stays, `status` and the server's logs say why)")
-            if isinstance(size, int) and len(data) != size:     # a cut or stale transfer is not the file's content: never judged, never repaired away (round 36)
+            if isinstance(size, int) and len(data) != size:     # a cut or stale transfer is not the file's content: never judged, never repaired away
                 raise freshness.NotFresh(f"{rel} came back as {len(data)} bytes where {size} are listed: the transfer was cut or the listing is old; run it again")
             if isinstance(size, int):
-                self._bodies[key] = data                    # a record is write-once and named by its own hash: the same name at the same size is the same bytes (D77)
+                self._bodies[key] = data                    # a record is write-once and named by its own hash: the same name at the same size is the same bytes
                 if self.cache is not None:
                     try:
                         fmt.decode(rel, data)
@@ -423,8 +423,8 @@ class OverlayWriter:
             lost = LostWrite(f"{path} was written and is not listed at {len(data)} bytes: it did not land")
             lost.written = Written(path, rid, 0, (path,), len(data))
             raise lost
-        if self.cache is not None and kind in ("layer", "delete", "undo", "setting") and len(copies) == 1 and not cut:      # beside another copy the id may be that copy's (round 30, Gemini 6.2)
-            self.cache.put_body(sf_id, len(data), data)              # our own record: the next command on this machine does not download it (round 22, Gemini C6)
+        if self.cache is not None and kind in ("layer", "delete", "undo", "setting") and len(copies) == 1 and not cut:      # beside another copy the id may be that copy's
+            self.cache.put_body(sf_id, len(data), data)              # our own record: the next command on this machine does not download it
         return Written(path, rid, min(listed), tuple(copies), len(data), sf_id)
 
     def write_named(self, folder: str, name: str, data: bytes) -> Written:
@@ -488,7 +488,7 @@ class OverlayWriter:
                 w = self.write_record("pending", obj)
             except LostWrite as exc:
                 if written is not None and exc.written is not None:
-                    written.append(exc.written)           # it may be on the server unlisted: the cleanup deletes it by exact name (round 19, D56)
+                    written.append(exc.written)           # it may be on the server unlisted: the cleanup deletes it by exact name
                 continue
             if written is not None:
                 written.append(w)
@@ -498,7 +498,7 @@ class OverlayWriter:
                 broken.append(w)
                 continue
             for b in broken:
-                self.delete_copies(b, written)                       # a file that did not read back is not a lease: it leaves the ledger too (round 22, Opus)
+                self.delete_copies(b, written)                       # a file that did not read back is not a lease: it leaves the ledger too
             return w, w.listed + ttl
         raise StoreError("the pending file would not land after three tries")
 
@@ -525,7 +525,7 @@ class OverlayWriter:
     def descend(self, fn: "Callable[[freshness.Listing], Any]", root: "freshness.Listing | None" = None) -> Any:
         """Run *fn* on the root that showed the pending file.  When a folder under it no longer matches its entry (**another actor wrote** between the root and that listing, or a
         replica lags) the root is taken again, and it must again show the pending file (PROTOCOL I9: any such root is a witness); after ``ROOT_TRIES`` the put fails closed.
-        Round 19 (D55): the one-root rule alone made two honest writers fail each other."""
+        The one-root rule alone made two honest writers fail each other."""
         root = root if root is not None else self.last_root
         assert root is not None and self.last_pending is not None
         pending, holder = self.last_pending, [root]
@@ -540,7 +540,7 @@ class OverlayWriter:
         """Names in these folders, listed **through the root that showed the pending file** (or run file), that the read of ``st`` did not see: the read was stale (the claim of
         ``seq`` and the ``parents`` came from it).  An empty list is a fresh read.
 
-        Round 21 (D95; PROTOCOL I9 step 1): the read kept the id of every folder it listed.  A folder whose entry in the proved root carries the same id has not changed since,
+        The read kept the id of every folder it listed.  A folder whose entry in the proved root carries the same id has not changed since,
         so it is not listed again; one whose id differs is listed (proved against its parent), and so is each shard whose id differs, **in any shard** (the top-two-shards window of
         round 20 missed a layer a long put claimed early: Opus P2).  A read without ids (a ``Store`` built by hand) lists the top two shards, or every shard with *all_shards*.
         The entries of the names found are kept in ``self._missing`` (a restart or the after-read reads their bodies)."""
@@ -556,7 +556,7 @@ class OverlayWriter:
             path = f"{top}/{shard}/{e['name']}" if shard is not None else f"{top}/{e['name']}"
             parsed = fmt.parse_path(path)
             if path not in unreadable and (parsed is None and fmt.is_ours(path) or parsed is not None and parsed[2] not in known):
-                missing.append(path)                                   # a name the read did not see, even one that is not a record (D59)
+                missing.append(path)                                   # a name the read did not see, even one that is not a record
                 self._missing[path] = e
 
         for top in folders:
@@ -566,7 +566,7 @@ class OverlayWriter:
             if ids is not None and ids.get(top) is not None and ids[top] == top_entry.get("id"):
                 continue                                               # the same folder the read listed: nothing in it changed since
             if top == "pending" and root is self.last_root and self._pending_listing is not None:
-                listing = self._pending_listing                       # the witness already proved it through this very root: no second request (round 20, D77)
+                listing = self._pending_listing                       # the witness already proved it through this very root: no second request
             else:
                 listing = freshness._child(self.store, root, top, f"the {top} folder")
             shards = sorted((str(e["name"]) for e in listing.entries if e.get("type") == "dir" and str(e["name"]).isdigit()), key=int)
@@ -588,7 +588,7 @@ class OverlayWriter:
         """The listed size of every object of these hashes that is in the store, from ``blobs/`` and each fan-out folder **proved fresh through the root that showed the
         pending file** (never the 30-second cache of ``Store.put``).  A folder that is not there holds nothing."""
         if not objects:
-            return {}                                                       # nothing to ask: no listing of ``blobs/`` (round 21, GLM F6)
+            return {}                                                       # nothing to ask: no listing of ``blobs/``
         root = root if root is not None else self.fresh_root()
         if root.entry("blobs") is None:
             return {}
@@ -602,7 +602,7 @@ class OverlayWriter:
             elif blobs.entry(xx) is not None:
                 todo.append(xx)
             else:
-                folders[xx] = {}                    # no request: it must not go through the ramp (round 32)
+                folders[xx] = {}                    # no request: it must not go through the ramp
 
         def look(xx: str) -> "tuple[dict[str, Any], ...] | freshness.NotFresh":
             try:
@@ -661,18 +661,18 @@ class OverlayWriter:
 
     def _ensure_objects(self, hashed: "list[tuple[FileSpec, str, int]]", root: "freshness.Listing | None" = None, pending: "Written | None" = None) -> None:
         """Every object present on a proved listing, uploaded if absent (0.11's ``Store.put``: upload, commit, read-back).  The pending file already protects them.  There is **no renewal**
-        (round 22: GLM measured that a put longer than its lease restarts once and stores): an upload that outlasts the lease lists its layer late, and the put starts again and finds every
+        : an upload that outlasts the lease lists its layer late, and the put starts again and finds every
         object it uploaded present."""
         root = root if root is not None else self.last_root
         presence = self.presence_by_folder([d for _, d, _ in hashed], root)
         for spec, digest, size in hashed:
             if spec.source is not None and digest not in presence:
                 self.new_objects[digest] = size
-        if pending is not None:                                  # small absent objects go several to a POST (round 29, slice 3); whatever is not proved present afterwards goes singly below
+        if pending is not None:                                  # small absent objects go several to a POST; whatever is not proved present afterwards goes singly below
             moved = batch_put.upload(self, [(s, d, n) for s, d, n in hashed if s.source is not None and d not in presence], pending.id)
             if moved:
                 # The confirm (a 200 that moved nothing is not believed) is read through a **witness**: a root that shows this put's pending file, so it is from after that file was listed and
-                # cannot show an object that was quarantined before (round 30, Opus: a bare fresh root let a lagging replica confirm one).  It is believed only for what was moved; everything
+                # cannot show an object that was quarantined before.  It is believed only for what was moved; everything
                 # else keeps the answer the witness root gave before the batch.
                 after = self.witness(pending)
                 wanted = set(moved)
@@ -724,7 +724,7 @@ class OverlayWriter:
 
             def progress(now: int, _total: int) -> None:
                 if stop.is_set():
-                    # ``TransferAborted``: the client swallows every other exception a progress callback raises (round 32, Gemini 1.1)
+                    # ``TransferAborted``: the client swallows every other exception a progress callback raises
                     raise TransferAborted("stopped: another upload of this put failed, or it was interrupted")
                 meter.add(max(now - at[0], 0))
                 at[0] = now
@@ -802,14 +802,14 @@ class OverlayWriter:
                     st, from_held = self.read_store(), False
                 if st.too_new:                                   # a later format: read-only (an unreadable file under pending/ or settings/ only stops *freeing*)
                     raise StoreError("this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade before writing")
-                # D37 (round 18, Opus): a file that does not decode counts for no reader and orders nothing anyone can read (a later version's record is ``too_new``, refused above), so
+                # D37: a file that does not decode counts for no reader and orders nothing anyone can read (a later version's record is ``too_new``, refused above), so
                 # the put goes on with a note; ``verdict`` stays the gate that stops freeing.  The note never advises removing a file whose *name* does not parse (it may be a later
                 # version's): ``status --repair`` names only v1-named files whose content does not decode.
                 result.notes = [f"{v} file(s) under {k}/ are not valid records: nothing is freed until they are removed (`sfblob status --repair`)"
                                 for k, v in sorted(st.invalid.items()) if v]
-                ttl = self.ttl if self.ttl is not None else DEFAULT_TTL          # the lease is fixed (D111): a ``pending-expiry`` setting an older version wrote is ignored
+                ttl = self.ttl if self.ttl is not None else DEFAULT_TTL          # the lease is fixed: a ``pending-expiry`` setting an older version wrote is ignored
                 if ttl > TTL_CAP:
-                    ttl = TTL_CAP                                 # a test's or caller's ttl is never above ``TTL_CAP`` (D43)
+                    ttl = TTL_CAP                                 # a test's or caller's ttl is never above ``TTL_CAP``
                 try:
                     seq, parents = st.next_seq(), st.tips()
                 except ValueError as exc:
@@ -818,13 +818,13 @@ class OverlayWriter:
                 self.delete_copies(previous, written)            # only now: the new file is read back
                 previous = None
                 try:
-                    root = self.witness(pending)                 # the one root listing every later decision of this attempt descends from (D33)
+                    root = self.witness(pending)                 # the one root listing every later decision of this attempt descends from
                     mine = frozenset(w.id for w in written)
                     def look(r: "freshness.Listing", mine: "frozenset[str]" = mine, st: ov.Store = st) -> "list[str]":
                         return self.stale_reads(st, r, own=mine)
 
                     if not from_held:                            # a second attempt read from the root that showed the first pending file: that root holds every record landed before it
-                        names = self.descend(look, root)         # was visible, and one that landed after is concurrent with the claim that file has held all along (D78)
+                        names = self.descend(look, root)         # was visible, and one that landed after is concurrent with the claim that file has held all along
                         if any(self._stale_matters(n, seq) or self._too_new(n, self._missing.get(n)) for n in names):
                             held = self._with_missing(st)
                             raise _Restart("stale")
@@ -858,8 +858,8 @@ class OverlayWriter:
                 self.delete_copies(pending, written)
                 result.outcome, result.layer, result.seq = "stored", layer, seq
                 paths = [s.path for s, _, _ in hashed]
-                try:                                             # the put is stored: a failing look for a delete made during it is a note, never a failed put (round 18, E4)
-                    after = self._read_after(st, layer)              # round 19, D57: proved through a root that shows the layer just written
+                try:                                             # the put is stored: a failing look for a delete made during it is a note, never a failed put
+                    after = self._read_after(st, layer)              # proved through a root that shows the layer just written
                     result.hidden_by = [d.id for d in after.deletes if d.obj["path"] is not None and (seq, layer.id) < d.key
                                         and any(ov.under(p, d.obj["path"]) for p in paths)]
                 except (StoreError, SeafileAPIError):
@@ -880,7 +880,7 @@ class OverlayWriter:
     @staticmethod
     def _stale_matters(name: str, claim: int) -> bool:
         """A record the read did not see changes this put only if it is a layer (its ``parents``), a setting (a fence), or has a ``seq`` at or above the claim; a delete or a
-        pending file below the claim orders nothing about this layer (round 18, E5)."""
+        pending file below the claim orders nothing about this layer."""
         parsed = fmt.parse_path(name)
         if parsed is None:
             return True
@@ -911,7 +911,7 @@ class OverlayWriter:
                     for f in inner.entries:
                         rel = f"{top}/{name}/{f['name']}"
                         if f.get("type") == "dir":
-                            files.append((rel, int(f.get("mtime") or 0), b""))     # a folder inside a shard counts as an invalid file (round 18, DS-r18-6)
+                            files.append((rel, int(f.get("mtime") or 0), b""))     # a folder inside a shard counts as an invalid file
                         else:
                             got = self._read(rel, f)
                             if got is not None:
@@ -936,19 +936,19 @@ class OverlayWriter:
         for rel, entry in self._missing.items():
             if rel in have:
                 continue
-            if entry.get("type") == "dir":                              # a folder inside a shard is counted as an invalid file, as ``read_store`` does (round 23, Gemini 1.3.3)
+            if entry.get("type") == "dir":                              # a folder inside a shard is counted as an invalid file, as ``read_store`` does
                 files.append((rel, int(entry.get("mtime") or 0), b""))
                 continue
             got = self._read(rel, entry)
             if got is not None:
                 files.append(got)
         out = ov.load(files)
-        out.files, out.folder_ids, out.layers_seen = files, st.folder_ids, st.layers_seen      # the guard of the cache survives the hold (round 22, Gemini C5)
+        out.files, out.folder_ids, out.layers_seen = files, st.folder_ids, st.layers_seen      # the guard of the cache survives the hold
         return out
 
     def _read_after(self, st: ov.Store, layer: Written) -> ov.Store:
         """The store of this attempt plus the delete records written since its read, with ``deletes/`` proved through a root listing that **shows the layer** (the layer is its own
-        witness: a replica that has it is at least that new), so ``hidden_by`` cannot be empty because a lagging replica served ``deletes/`` (round 19, Opus O3).  Round 21 (D95): it
+        witness: a replica that has it is at least that new), so ``hidden_by`` cannot be empty because a lagging replica served ``deletes/``.  It
         reads nothing again: ``deletes/`` is listed only when its id differs from the one the attempt's read saw, and only the new records are read."""
         shard, name = layer.path.split("/")[1:3]
 
@@ -963,18 +963,18 @@ class OverlayWriter:
         return proof.again(look)
 
     def _too_new(self, name: str, entry: "dict[str, Any] | None" = None) -> bool:
-        """A record the read missed that this version cannot read (a later format) matters whatever its ``seq``: writing beside it is writing blind (round 19, D59).  A name
+        """A record the read missed that this version cannot read (a later format) matters whatever its ``seq``: writing beside it is writing blind.  A name
         that cannot be read at all is treated the same; a file that is simply not a valid record counts for no reader and does not."""
         try:
             if entry is not None:
-                got = self._read(name, entry)                       # through the body memo: a name read here is not read again by the held restart (round 21, Opus)
+                got = self._read(name, entry)                       # through the body memo: a name read here is not read again by the held restart
                 data = got[2] if got is not None else None
             else:
                 data = self.client.get_file_bytes(self.repo, self._folder(name), max_bytes=fmt.MAX_COMPRESSED)
         except SeafileAPIError:
             return True
         if data is None:
-            return not name.startswith("pending/")                  # a pending file that vanished is a put that finished (D79); any other missing name is read as too new
+            return not name.startswith("pending/")                  # a pending file that vanished is a put that finished; any other missing name is read as too new
         try:
             fmt.decode(name, data)
         except fmt.TooNew:

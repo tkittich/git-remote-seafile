@@ -37,7 +37,7 @@ def _load(path: Path) -> "dict[str, dict[str, Any]]":
 
 def _save(path: Path, entries: "dict[str, dict[str, Any]]", current: "frozenset[str]" = frozenset()) -> None:
     if len(entries) > ENTRIES_MAX:
-        entries = {key: entries[key] for key in current if key in entries}          # round 32: not saving at all froze the file for good, dead paths and all
+        entries = {key: entries[key] for key in current if key in entries}          # not saving at all froze the file for good, dead paths and all
         if len(entries) > ENTRIES_MAX:
             return
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
@@ -96,7 +96,7 @@ def hasher(cache_file: "Path | None", rehash: bool, plain: "Callable[[Path], tup
                 rel = entry["path"]
                 path = Path(anchor) / rel
                 now = _candidate(path)
-                if now is None or now != candidates[rel]:          # every field of the key (round 32: size and time alone let a swapped file's hash in)
+                if now is None or now != candidates[rel]:          # every field of the key
                     cache.pop(anchor + rel, None)                    # changed under us: read again below, and not cached
                     continue
                 out[path] = (str(entry["sha256"]), int(entry["size"]))
