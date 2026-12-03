@@ -21,6 +21,14 @@ class WhatMayBeProvedSeparately(unittest.TestCase):
         for name in ("record folders from separate roots after the witness", "one root that shows a tombstone, no witness"):
             self.assertTrue(model.losses(model.RULES[name]), name)
 
+    def test_a_witness_must_follow_what_was_seen_not_what_was_sent(self):
+        self.assertTrue(model.late_losses(model.LATE_RULES[0]))
+        self.assertEqual(model.late_losses(model.LATE_RULES[1]), [])
+
+    def test_a_vanished_pending_file_must_stop_the_read(self):
+        self.assertTrue(model.vanished_losses(model.VANISHED[0]))
+        self.assertEqual(model.vanished_losses(model.VANISHED[1]), [])
+
 
 if __name__ == "__main__":
     unittest.main()

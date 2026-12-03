@@ -5,6 +5,9 @@ through listings that may be **any state of the server not older than what the r
 of Y's bytes: writes its pending file, looks whether Y is there (uploads it if not), writes its layer, removes its pending file.  **Loss:** at the end the layer names Y and Y is nowhere
 under its name or its tombstone.
 
+The second half (round 35) adds what the first assumed away.  A rename may **land after it was sent** (its answer lost to a timeout), and the housekeeper deletes what its settle **saw**
+(``LATE_RULES``).  A record's **listing and body are two reads**: a pending file listed and then gone (``VANISHED``).
+
 Rules (``RULES``): what the record reads must be newer than, and whether ``pending/`` and ``layers/`` come from the same state."""
 from __future__ import annotations
 
@@ -94,7 +97,80 @@ def _ending(at_delete: State, rest, order: "list[str]", i: int, j: int) -> str:
     return f"{' > '.join(order)}; pending read at {i}, layers at {j}" if lost else ""
 
 
+# ---- a rename that lands after its send, and the settle that observes it (round 35, L1) -------------------------------------------------------------------
+LATE_HK = ("send", "witness", "settle", "read", "delete")            # "land", the commit of the rename of Y, comes at any moment after "send"
+LATE_RULES = ("a root that shows the witness written after the send", "a root that shows a witness written after the settle")
+
+
+def _interleave(a: "tuple[str, ...]", b: "tuple[str, ...]"):
+    if not a or not b:
+        yield a + b
+        return
+    for rest in _interleave(a[1:], b):
+        yield (a[0],) + rest
+    for rest in _interleave(a, b[1:]):
+        yield (b[0],) + rest
+
+
+def late_losses(rule: str) -> "list[str]":
+    after_settle = rule == LATE_RULES[1]
+    hk = LATE_HK[:3] + (("witness2",) if after_settle else ()) + LATE_HK[3:]
+    found: "list[str]" = []
+    for base in _interleave(hk, PUT):
+        for at in range(base.index("send") + 1, len(base) + 1):
+            order = base[:at] + ("land",) + base[at:]
+            history, index = [State(own=frozenset("Y"))], {}
+            for step in order:
+                s = history[-1]
+                if step == "land" and "Y" in s.own:
+                    s = replace(s, own=s.own - {"Y"}, tomb=s.tomb | {"Y"})
+                elif step in PUT:
+                    s = put_step(s, step)
+                history.append(s)
+                index[step] = len(history) - 1
+            floor = index["witness2" if after_settle else "witness"]
+            seen = any("Y" in history[i].tomb for i in range(index["witness"], index["settle"] + 1))
+            if not seen:
+                continue                                              # the settle never saw the tombstone: it is not deleted
+            for r in range(floor, index["read"] + 1):
+                if history[r].pending or history[r].layer:
+                    continue
+                done = [x for x in order[:order.index("delete")] if x in PUT]
+                if _ending(history[index["delete"]], None, done + [x for x in order if x == "delete"], r, r):
+                    found.append(f"{' > '.join(order)}; records read at {r}")
+    return found
+
+
+# ---- a pending file listed and gone before its body is read (round 35, L2) --------------------------------------------------------------------------------
+VANISHED = ("a listed pending file that is gone is skipped", "a listed pending file that is gone stops the read")
+
+
+def vanished_losses(rule: str) -> "list[str]":
+    """The listings (``pending/`` and ``layers/``) are of state *i*, not older than the housekeeper's witness; the pending file's body is read from the live server."""
+    states = [State(own=frozenset(), tomb=frozenset("Y"))]            # Y is quarantined after the put saw it
+    states[0] = replace(states[0], pending=True, saw=True)
+    states.append(replace(states[0], layer=True))
+    states.append(replace(states[1], pending=False))
+    found: "list[str]" = []
+    for listed in range(len(states)):
+        for live in range(listed, len(states)):
+            s = states[listed]
+            if s.pending and not states[live].pending:
+                if rule == VANISHED[1]:
+                    continue                                          # another root is taken
+                named = s.layer
+            else:
+                named = s.pending or s.layer
+            if not named:
+                found.append(f"listed at {listed}, bodies at {live}")
+    return found
+
+
 if __name__ == "__main__":
     for name, rule in RULES.items():
         bad = losses(rule)
         print(f"{name}: {'SAFE' if not bad else f'LOSES ({len(bad)} cases), e.g. {bad[0]}'}")
+    for rules, check in ((LATE_RULES, late_losses), (VANISHED, vanished_losses)):
+        for name in rules:
+            bad = check(name)
+            print(f"{name}: {'SAFE' if not bad else f'LOSES ({len(bad)} cases), e.g. {bad[0]}'}")

@@ -101,6 +101,9 @@ A bug fix is aimed at what made the bug possible, not only at the reported input
 looked at; fix it there, so those are covered (a local patch needs a stated reason and a backlog entry); add a test on the real code path that has been **seen to fail** without the fix,
 over every member of the class where there is one (every command, every client method); and say why the tests and gates missed it, closing that gap too.
 
+Two causes that have recurred in deletion code: **silence or absence read as evidence** (a failed or missing read taken as "nothing there"), and **"sent" trusted as "landed"** (a request
+whose answer was lost may commit later). A proof orders itself after what was *observed*, never after what was sent.
+
 ## Things that have bitten before
 
 - **POSIX vs Windows.** CI is ubuntu/windows/macos × Python 3.10–3.14. Windows-only
