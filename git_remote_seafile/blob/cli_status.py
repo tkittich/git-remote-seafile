@@ -186,6 +186,43 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     return deleted
 
 
+#: a late layer younger than this is left: its put may still be reporting, and a person may still want to look
+LATE_AGE = 7 * 86400
+
+
+def _old_late_layers(st: Any, now: float) -> "list[Any]":
+    """The late layers ``--repair`` may offer to remove.  No reader counts one, but removal cannot be taken back here, so: none when late layers outnumber valid ones (a store copied by
+    upload loses its timestamps and **every** layer reads late: that is the store's content, not litter), none a layer names as a parent (the history walk goes through it), none younger
+    than ``LATE_AGE``."""
+    late = st.late_layers()
+    if len(late) > len(st.valid_layers()):
+        return []
+    parents = {p for x in st.layers for p in x.obj["parents"]}
+    return [x for x in late if x.id not in parents and now - x.mtime >= LATE_AGE]
+
+
+def _repair_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: bool) -> int:
+    writer: OverlayWriter = doc["_writer"]
+    old = _old_late_layers(doc["_st"], writer.now())
+    if not old:
+        return 0
+    require_write(doc["_store"])
+    for x in old:
+        p.line(f"  late layer {x.id[:12]} from {x.obj['machine']}, listed {overlay_ops.iso(x.mtime)}: no reader counts it")
+    if dry_run:
+        p.line(f"  would delete {_n(len(old), 'late layer')}")
+        return 0
+    try:
+        overlay_ops._gate(writer)
+    except overlay_ops.OpsRefusal as exc:
+        raise Refusal(exc.code, exc.reason, exc.hint) from None
+    _ask(m, f"delete {_n(len(old), 'late layer')}? (what they stored never counted)", yes)
+    for x in old:
+        writer.client.delete_file_checked(writer.repo, writer._folder(x.path))
+        p.line(f"  deleted {x.path}")
+    return len(old)
+
+
 def _still_unreadable(writer: OverlayWriter, found: "dict[str, Any]") -> str:
     """Why a file reported unreadable is **not** to be deleted, or ``""``: a second download of the whole listed size that still does not decode."""
     data = writer.client.get_file_bytes(writer.repo, writer._folder(found["path"]), max_bytes=fmt.MAX_COMPRESSED)
@@ -314,7 +351,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             wrong = wrong or bool(problems)
             doc["problems"] = problems
         if args.repair:
-            doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))
+            doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run)) + _repair_late(m, p, doc, bool(args.yes), bool(args.dry_run))
             if doc["repaired"] and doc["repaired"] >= len(bad) and not doc.get("problems"):
                 wrong = False                                                   # everything that was wrong was unreadable files, and they are gone: the run's exit says so
         problem = problem or wrong
