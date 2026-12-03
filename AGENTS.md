@@ -95,6 +95,12 @@ identity and the first CI failures of a release have always been environmental.
   one that exists. Run `tools/verify_docs_guards.py` after editing `PAYLOAD.md`,
   `USER_GUIDE.md` or `ROADMAP.md`.
 
+## Fix the cause, not the case
+
+A bug fix is aimed at what made the bug possible, not only at the reported input. Before it counts as fixed: name the cause; search for other places the same cause acts and say what was
+looked at; fix it there, so those are covered (a local patch needs a stated reason and a backlog entry); add a test on the real code path that has been **seen to fail** without the fix,
+over every member of the class where there is one (every command, every client method); and say why the tests and gates missed it, closing that gap too.
+
 ## Things that have bitten before
 
 - **POSIX vs Windows.** CI is ubuntu/windows/macos × Python 3.10–3.14. Windows-only
