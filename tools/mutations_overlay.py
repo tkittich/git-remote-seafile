@@ -25,6 +25,8 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("a later record is judged before its spelling", B + "format_v1.py", "        _refuse_later(obj)                                                    #", "        #"),
     ("a wait is a number", B + "format_v1.py", 'if o["name"] == "wait" and not _bounded(o["value"], MAX_WAIT):', "if False:"),
     ("the newest setting is by sequence", B + "overlay.py", 'key=lambda x: (x.obj["seq"], x.mtime, x.id)', "key=lambda x: (x.mtime, x.id)"),
+    ("a lost connection a handler reworded is still exit 3", B + "overlay_cli.py", "        if not r.diagnosed and lost_connection(r):", "        if False:"),
+    ("a lost connection is not an answer about the library", "git_remote_seafile/client.py", "        except SeafileConnectionError:\n            if lost_raises:\n                raise\n", "        except SeafileConnectionError:\n"),
     ("batch confirm is witnessed", B + "overlay_put.py", "after = self.witness(pending)", "after = self.fresh_root()"),
     ("a 0.11 pin blocks freeing", B + "overlay_hk.py", "        if pinned:\n", "        if False:\n"),
     ("a pin seen at the re-read gives back", B + "overlay_gc.py", 'everything = verdict == "refuse" or bool(pinned)', 'everything = verdict == "refuse"'),
@@ -60,7 +62,7 @@ def main(argv: "list[str]") -> int:
                 continue
             path.write_bytes(flat.replace(old, new).encode("utf-8"))
             try:
-                r = subprocess.run([sys.executable, str(copy / "tools" / "run_tests_parallel.py"), "-j", "12", "-k", "test_overlay", "-k", "test_batch"], cwd=copy,
+                r = subprocess.run([sys.executable, str(copy / "tools" / "run_tests_parallel.py"), "-j", "12", "-k", "test_overlay", "-k", "test_batch", "-k", "test_client_boundary"], cwd=copy,
                                    capture_output=True, text=True, timeout=900)
                 red = r.returncode != 0
                 print(f"{n:2d} {'RED' if red else 'GREEN <-- survived'}: {what}", flush=True)

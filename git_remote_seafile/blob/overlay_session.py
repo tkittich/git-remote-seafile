@@ -27,9 +27,10 @@ EXIT_REFUSED = 1
 class Refusal(Exception):
     """Something this command will not do, with the command that works.  ``code`` is a short stable word for scripts."""
 
-    def __init__(self, code: str, reason: str, hint: str = "", exit_code: int = EXIT_REFUSED) -> None:
+    def __init__(self, code: str, reason: str, hint: str = "", exit_code: int = EXIT_REFUSED, *, diagnosed: bool = False) -> None:
         super().__init__(reason)
         self.code, self.reason, self.hint, self.exit_code = code, reason, hint, exit_code
+        self.diagnosed = diagnosed          # the cause behind a lost connection is known (a full quota cuts it): not "run it again" (``store.lost_connection``)
 
 
 @dataclass
@@ -65,8 +66,8 @@ def library_access(store: Store) -> Access:
     ask = getattr(store.client, "_json_or_none", None)
     if ask is None:
         return Access()
-    basic = ask(f"/api2/repos/{store.repo_id}/")
-    detail = ask(f"/api/v2.1/repos/{store.repo_id}/")
+    basic = ask(f"/api2/repos/{store.repo_id}/", lost_raises=True)
+    detail = ask(f"/api/v2.1/repos/{store.repo_id}/", lost_raises=True)
     owner_raw = (detail.get("owner_email") if isinstance(detail, dict) else None) or (basic.get("owner") if isinstance(basic, dict) else None)
     group_owned = isinstance(owner_raw, str) and ("seafile_group" in owner_raw or "@seafile_group" in str((basic or {}).get("owner", "") if isinstance(basic, dict) else ""))
     mine = not (isinstance(basic, dict) and basic.get("owner") == "share") and not group_owned
@@ -76,7 +77,7 @@ def library_access(store: Store) -> Access:
     users = groups = 0
     if mine:
         for kind in ("user", "group"):
-            rows = ask(f"/api2/repos/{store.repo_id}/dir/shared_items/?p=/&share_type={kind}")
+            rows = ask(f"/api2/repos/{store.repo_id}/dir/shared_items/?p=/&share_type={kind}", lost_raises=True)
             n = len(rows) if isinstance(rows, list) else 0
             users, groups = (users + n, groups) if kind == "user" else (users, groups + n)
     acc = Access(owner, mine, perm if isinstance(perm, str) else None, users, groups, group_owned)
@@ -94,7 +95,7 @@ def require_write(store: Store) -> Access:
     acc = library_access(store)
     if acc.permission == "r":
         raise Refusal("read-only", f"this library is shared with you read-only{f' by {acc.owner}' if acc.owner else ''}", "ask its owner for read-write, or use a library of your own: sfblob init seafile://LIBRARY/FOLDER")
-    risk = store.client.hidden_history_risk(store.repo_id, "objects") if hasattr(store.client, "hidden_history_risk") else None
+    risk = store.client.hidden_history_risk(store.repo_id, "objects", lost_raises=True) if hasattr(store.client, "hidden_history_risk") else None
     if risk:
         raise Refusal("risk", risk, "put into a library of your own: sfblob init seafile://LIBRARY/FOLDER")
     return acc
@@ -102,7 +103,7 @@ def require_write(store: Store) -> Access:
 
 def read_warning(store: Store, p: "Printer") -> None:
     """A Pro non-owner may be shown a library with parts left out (folder permissions): a read still works, but the person is told that what it shows may be incomplete."""
-    risk = store.client.hidden_history_risk(store.repo_id, "objects") if hasattr(store.client, "hidden_history_risk") else None
+    risk = store.client.hidden_history_risk(store.repo_id, "objects", lost_raises=True) if hasattr(store.client, "hidden_history_risk") else None
     if risk:
         p.note(f"Warning: {risk}; what is listed or restored here may be incomplete")
 

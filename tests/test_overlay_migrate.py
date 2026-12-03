@@ -189,7 +189,7 @@ class TheMigration(_Old):
     def test_a_read_only_share_refuses_before_writing(self):
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
-        def answer(path: str):
+        def answer(path: str, **_kw):
             if path.startswith("/api2/server-info"):
                 return {"features": []}
             if path.startswith("/api/v2.1/repos/"):

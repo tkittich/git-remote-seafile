@@ -225,7 +225,7 @@ class Housekeeper:
         try:
             self.store.check_root(create=False)
             self.store.require_writable()                               # a later version's feature in the marker: read-only (BLOB_FORMAT_V1 section 6.2)
-            risk = self.client.hidden_history_risk(self.repo, "objects") if hasattr(self.client, "hidden_history_risk") else None
+            risk = self.client.hidden_history_risk(self.repo, "objects", lost_raises=True) if hasattr(self.client, "hidden_history_risk") else None
             if risk:
                 report.refused = risk
                 return None

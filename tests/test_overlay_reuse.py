@@ -22,7 +22,7 @@ class TheRestoreRecord(_Auto):
     def history(self, time_: object, description: str = "Reverted library to status at 2026-12-01 05:47:00.") -> None:
         real = self.store.client._json_or_none
 
-        def answer(path: str):
+        def answer(path: str, **_kw):
             if "/history/" in path:
                 return {"data": [{"commit_id": "c" * 40, "description": description, "time": time_}, {"commit_id": "b" * 40, "description": 'Added "x".', "time": 1}], "more": False}
             return real(path)
@@ -53,23 +53,23 @@ class TheRestoreRecord(_Auto):
 
     def test_a_commit_time_may_be_an_iso_string_and_a_bad_one_is_ignored(self):
         client = mock.Mock()
-        client._json_or_none = lambda path: {"data": [{"description": hk.REVERT_PREFIX + " x", "time": "2026-12-01T05:47:00+00:00"}, {"description": hk.REVERT_PREFIX, "time": "garbage"}]}
+        client._json_or_none = lambda path, **_kw: {"data": [{"description": hk.REVERT_PREFIX + " x", "time": "2026-12-01T05:47:00+00:00"}, {"description": hk.REVERT_PREFIX, "time": "garbage"}]}
         self.assertEqual(hk.last_revert(client, "r"), 1796104020)
-        client._json_or_none = lambda path: None
+        client._json_or_none = lambda path, **_kw: None
         with self.assertRaises(hk.HistoryUnanswered):
             hk.last_revert(client, "r")
 
     def test_a_restore_behind_the_first_page_is_found(self):
         client = mock.Mock()
         pages = {1: {"data": [{"description": "x", "time": 5000}] * 100, "more": True}, 2: {"data": [{"description": hk.REVERT_PREFIX, "time": 4000}], "more": False}}
-        client._json_or_none = lambda path: pages[int(path.split("page=")[1].split("&")[0])]
+        client._json_or_none = lambda path, **_kw: pages[int(path.split("page=")[1].split("&")[0])]
         self.assertEqual(hk.last_revert(client, "r"), 4000)
 
     def test_a_history_that_does_not_answer_blocks_freeing_with_the_reason(self):
         self.put_and_delete()
         self.due_time()
         real = self.store.client._json_or_none
-        self.store.client._json_or_none = lambda path: None if "/history/" in path else real(path)      # type: ignore[method-assign]
+        self.store.client._json_or_none = lambda path, **_kw: None if "/history/" in path else real(path)      # type: ignore[method-assign]
         r = self.hk.report()
         self.assertTrue(r.blocked)
         self.assertTrue(any("gave no answer" in n for n in r.notes), r.notes)
@@ -94,7 +94,7 @@ class TheTrash(_Cli):
         calls: "list[tuple[str, dict]]" = []
         real = self.store.client._json_or_none
 
-        def answer(path: str):
+        def answer(path: str, **_kw):
             if "/trash/" in path:
                 return {"data": [{"obj_name": name, "is_dir": False, "commit_id": "d" * 40, "size": len(self.bytes)}], "more": False}
             return real(path)
@@ -148,7 +148,7 @@ class TheTrash(_Cli):
         self.assertIn(f"{self.sha}.{self.TOMB}", names)
 
     def test_a_trash_that_does_not_answer_is_false(self):
-        self.store.client._json_or_none = lambda path: None                          # type: ignore[method-assign]
+        self.store.client._json_or_none = lambda path, **_kw: None                          # type: ignore[method-assign]
         self.assertFalse(recover.restore_from_trash(self.store, self.sha))
 
     def test_no_trash_answer_means_false(self):

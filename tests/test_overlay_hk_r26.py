@@ -156,7 +156,7 @@ class TheServersTimeIsNotTheNewestRecord(_Auto):
     def history(self, time_: object) -> None:
         real = self.store.client._json_or_none
 
-        def answer(path: str):
+        def answer(path: str, **_kw):
             if "/history/" in path:
                 return {"data": [{"commit_id": "c" * 40, "description": "Reverted library to status at 2026-12-01 05:47:00.", "time": time_}, {"commit_id": "b" * 40, "description": 'Added "x".', "time": 1}], "more": False}
             return real(path)

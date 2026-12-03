@@ -124,7 +124,7 @@ class TheOpener(_Cli):
         self.assertLess(sum(1 for c in calls if "/layers" in c), 6, calls)
 
     def test_a_department_library_is_not_mine_and_is_called_by_its_name(self):
-        def answer(path: str):
+        def answer(path: str, **_kw):
             if path.startswith("/api2/server-info"):
                 return {"features": []}
             if path.startswith("/api/v2.1/repos/"):
@@ -143,7 +143,7 @@ class TheOpener(_Cli):
     def test_a_pro_non_owner_is_told_that_a_listing_may_be_incomplete(self):
         self.write("a.txt")
         self.ok("put", "a.txt")
-        self.store.client.hidden_history_risk = lambda repo, noun="refs": "this account is not the owner and a folder permission may hide part of it"      # type: ignore[method-assign]
+        self.store.client.hidden_history_risk = lambda repo, noun="refs", **_kw: "this account is not the owner and a folder permission may hide part of it"      # type: ignore[method-assign]
         code, _o, err = self.sf("ls")
         self.assertEqual(code, 0, err)
         self.assertIn("what is listed or restored here may be incomplete", err)
@@ -263,7 +263,7 @@ class TheDailyHousekeeping(_Cli):
     def test_a_read_only_share_runs_nothing_from_status(self):
         self.delete_and_walk_away()
 
-        def answer(path: str):
+        def answer(path: str, **_kw):
             if path.startswith("/api2/server-info"):
                 return {"features": []}
             if path.startswith("/api/v2.1/repos/"):

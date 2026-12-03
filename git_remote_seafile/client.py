@@ -1419,16 +1419,21 @@ class SeafileClient:
                 f"proxy's error page?): {self._said(getattr(resp, 'text', ''))}"
             ) from None
 
-    def _json_or_none(self, path: str) -> Any:
+    def _json_or_none(self, path: str, *, lost_raises: bool = False) -> Any:
         """``GET <server><path>`` as JSON, or ``None`` for any failure (a question
-        with a safe default, never a reason to stop on its own)."""
+        with a safe default, never a reason to stop on its own).  With *lost_raises* a lost connection is not an answer: it raises ``SeafileConnectionError``, so that the command
+        ends with "run it again" and not with whatever the default would have said."""
         try:
             resp = self.session.get(f"{self.server_url}{path}", timeout=self.timeout)
             return resp.json() if resp.status_code == 200 else None
+        except SeafileConnectionError:
+            if lost_raises:
+                raise
+            return None
         except (requests.RequestException, ValueError):
             return None
 
-    def hidden_history_risk(self, repo_id: str, noun: str = "refs") -> str | None:
+    def hidden_history_risk(self, repo_id: str, noun: str = "refs", *, lost_raises: bool = False) -> str | None:
         """Why this account may not see the library's whole history; ``None`` when it does.
 
         On Seafile Professional a folder permission can hide part of a library from
@@ -1445,9 +1450,9 @@ class SeafileClient:
         # risk, not CE -- a proxy blocking that one URL switched the guard off (review
         # 06cc623, deepseek G2.2 and glm G2.2).  Asked twice, since a refusal costs a
         # rerun on CE.
-        info = self._json_or_none("/api2/server-info/")
+        info = self._json_or_none("/api2/server-info/", lost_raises=lost_raises)
         if not isinstance(info, dict) or not isinstance(info.get("features"), list):
-            info = self._json_or_none("/api2/server-info/")
+            info = self._json_or_none("/api2/server-info/", lost_raises=lost_raises)
         features = info.get("features") if isinstance(info, dict) else None
         if not isinstance(features, list):
             return ("the server did not say which edition it runs (/api2/server-info/ gave no "
@@ -1455,8 +1460,8 @@ class SeafileClient:
                     f"{noun} from an account that is not the owner")
         if "seafile-pro" not in features:
             return None
-        account = self._json_or_none("/api2/account/info/")
-        library = self._json_or_none(f"/api2/repos/{repo_id}/")
+        account = self._json_or_none("/api2/account/info/", lost_raises=lost_raises)
+        library = self._json_or_none(f"/api2/repos/{repo_id}/", lost_raises=lost_raises)
         email = account.get("email") if isinstance(account, dict) else None
         owner = library.get("owner") if isinstance(library, dict) else None
         # For its owner the library's info answers ``"owner": "self"``, not the email (measured on Pro
@@ -1467,7 +1472,7 @@ class SeafileClient:
         # it cannot say who does own the library or that a group does (measured on Pro 13.0.29,
         # ROADMAP Z22).  The v2.1 detail names the owner: a real email, or ``<id>@seafile_group``
         # for a group (department) library, the same to a member and to the admin who made it.
-        detail = self._json_or_none(f"/api/v2.1/repos/{repo_id}/")
+        detail = self._json_or_none(f"/api/v2.1/repos/{repo_id}/", lost_raises=lost_raises)
         named = detail.get("owner_email") if isinstance(detail, dict) else None
         if isinstance(named, str) and named:
             owner = named

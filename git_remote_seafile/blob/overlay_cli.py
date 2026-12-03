@@ -42,7 +42,7 @@ from .metacache import MetaCache
 from .overlay_put import FileSpec, OverlayWriter, sha256_file
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import Store, StoreError, StoreTransportError
+from .store import Store, StoreError, StoreTransportError, lost_connection
 from .tree import is_link_or_junction
 
 EXIT_USAGE, EXIT_TRANSPORT, EXIT_PARTIAL = 2, 3, 4
@@ -805,7 +805,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         except (SeafileConnectionError, StoreTransportError):
             full = _quota_full(store)
             if full:                                                        # a library over its quota cuts the upload: the server aborts the connection (measured), which is not a network fault
-                raise Refusal("quota", f"the upload was cut and the library's quota looks full ({full})", "free space (sfblob delete PATH) or ask for more quota, then run the same command again; what was stored is kept") from None
+                raise Refusal("quota", f"the upload was cut and the library's quota looks full ({full})", "free space (sfblob delete PATH) or ask for more quota, then run the same command again; what was stored is kept", diagnosed=True) from None
             raise
         except (StoreError, SeafileAPIError) as exc:
             raise Refusal("put", str(exc)) from None
@@ -1554,6 +1554,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.result({"stores": [], "roots": m.roots.load()})
         return 0
     problem = False
+    lost: "list[str]" = []                       # stores this run could not reach
     docs = []
     for name in chosen:
         entry = stores[name]
@@ -1561,6 +1562,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             doc = _store_status(m, name, entry)
         except (Refusal, StoreError, SeafileAPIError) as exc:
             problem = True
+            if lost_connection(exc):
+                lost.append(name)
             p.line(f"store {name} ({entry['address']}): could not be read: {exc}")
             docs.append({"store": name, "error": str(exc)})
             continue
@@ -1637,7 +1640,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if roots:
         p.line("roots on this machine: " + ", ".join(f"+{k} -> {v}" for k, v in sorted(roots.items())))
     p.result({"stores": docs, "roots": roots})
-    return EXIT_REFUSED if problem else 0
+    return EXIT_TRANSPORT if lost else EXIT_REFUSED if problem else 0
 
 
 # ---- ls -----------------------------------------------------------------------------------------------------------------------------------------------
@@ -1812,6 +1815,8 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
         p.finish(code)
         return code
     except Refusal as r:
+        if not r.diagnosed and lost_connection(r):      # a handler worded it: the exit is still the network's
+            r = Refusal("transport", r.reason, "check your network connection and run the same command again", EXIT_TRANSPORT)
         p.refusal(r)
         return r.exit_code
     except (SeafileConnectionError, StoreTransportError, requests.RequestException) as exc:
@@ -1821,6 +1826,9 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
         p.refusal(Refusal("format", f"this does not fit the store's format: {exc}", "see `sfblob config` for the limits"))
         return EXIT_REFUSED
     except (StoreError, SeafileAPIError) as exc:
+        if lost_connection(exc):
+            p.refusal(Refusal("transport", f"the connection failed: {exc}", "check your network connection and run the same command again", EXIT_TRANSPORT))
+            return EXIT_TRANSPORT
         p.refusal(Refusal("store", str(exc)))
         return EXIT_REFUSED
     except KeyboardInterrupt:

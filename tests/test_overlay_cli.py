@@ -293,7 +293,7 @@ class TheLibrarysOwnSharing(_Cli):
     """Round 24, B10 (measured on CE and Pro, tools/probe_sharing.py): nobody is named in the store; the server's permission and the writer it records are used."""
 
     def serve(self, *, mine: bool = True, permission: str = "rw", shared_with: int = 0, owner: str = "ci@grs.invalid") -> None:
-        def answer(path: str):
+        def answer(path: str, **_kw):
             if path.startswith("/api2/server-info"):
                 return {"features": []}                                              # Community Edition: the non-owner guard of Pro does not apply
             if path.endswith("/dir/shared_items/?p=/&share_type=user"):

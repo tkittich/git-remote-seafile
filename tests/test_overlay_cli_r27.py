@@ -66,7 +66,7 @@ class TheStatusAndRepair(_Cli):
         self.ok("put", "a.txt")
         self.stub.files[self.rid][f"{self.store.root}/layers/0/0000000001-{'a' * 64}"] = b"x"      # a v1 name with no valid body: ours, so repair reaches its write check (round 28: with a name that is not ours it answered "nothing to repair" first and the test passed for the wrong reason)
 
-        def answer(path: str):
+        def answer(path: str, **_kw):
             if path.startswith("/api2/server-info"):
                 return {"features": []}
             if path.startswith("/api/v2.1/repos/"):

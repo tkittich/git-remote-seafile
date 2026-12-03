@@ -234,7 +234,7 @@ class OverlayWriter:
     def _hidden_risk(self) -> bool:
         """Whether this account may not see the whole library (a Pro non-owner: F24); asked once per writer."""
         if self._risk is None:
-            self._risk = bool(self.client.hidden_history_risk(self.repo, "objects")) if hasattr(self.client, "hidden_history_risk") else False
+            self._risk = bool(self.client.hidden_history_risk(self.repo, "objects", lost_raises=True)) if hasattr(self.client, "hidden_history_risk") else False
         return self._risk
 
     def _folder_entries(self, rel: str, wanted: "str | None", ids: "dict[str, str | None]", use_cache: bool) -> "list[dict[str, Any]]":
@@ -764,7 +764,7 @@ class OverlayWriter:
         """Plan, claim, protect, store the objects, write the layer, list it in time, release the pending file (the module docstring has the steps)."""
         self.store.check_root(create=True)
         self.store.require_writable()
-        risk = self.client.hidden_history_risk(self.repo, "objects") if hasattr(self.client, "hidden_history_risk") else None
+        risk = self.client.hidden_history_risk(self.repo, "objects", lost_raises=True) if hasattr(self.client, "hidden_history_risk") else None
         if risk:
             raise StoreError(risk)
         self._skipped = sorted({unicodedata.normalize("NFC", x) for x in skipped})          # the layer remembers what a folder put skipped (draft 12 section 3)

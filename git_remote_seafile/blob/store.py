@@ -66,6 +66,18 @@ class StoreTransportError(StoreError):
     for it, and 1 for a fact about the store (an object that is not there, a marker it will not use)."""
 
 
+def lost_connection(exc: "BaseException | None") -> bool:
+    """Was *exc*, or what it was raised from or while handling, the network? (R2: **one** judge of exit 3, so a handler that turns an error into its own message cannot lose it.)"""
+    from ..client import SeafileConnectionError
+    seen: "set[int]" = set()
+    while exc is not None and id(exc) not in seen:
+        if isinstance(exc, (SeafileConnectionError, StoreTransportError)):
+            return True
+        seen.add(id(exc))
+        exc = exc.__cause__ or exc.__context__
+    return False
+
+
 def _failure(what: str, exc: Exception) -> StoreError:
     from ..client import SeafileConnectionError
     return (StoreTransportError if isinstance(exc, SeafileConnectionError) else StoreError)(what)
@@ -655,7 +667,9 @@ class Store:
         else:
             part.unlink(missing_ok=True)
         last = ""
+        broke: "Exception | None" = None
         for _attempt in range(3):
+            broke = None
             try:
                 held = part.stat().st_size if part.exists() else 0
                 if not self.client.download_file_to(self.repo_id, self.blob_path(full), part, progress_callback=progress,
@@ -674,13 +688,13 @@ class Store:
             except StoreError:
                 raise
             except Exception as exc:       # a dropped transfer: the next attempt continues the partial
-                last = f"{type(exc).__name__}: {exc}"
+                last, broke = f"{type(exc).__name__}: {exc}", exc
         else:
             if not keep:
                 part.unlink(missing_ok=True)
             # A kept partial stays when only the transfer failed, so the next run continues from it (RESUME.md D4);
             # a size or hash mismatch removed it above.
-            raise StoreError(f"could not fetch {full}: {last}")
+            raise (StoreTransportError if lost_connection(broke) else StoreError)(f"could not fetch {full}: {last}")
         if not keep:
             return part
         path = self.cache.admit(full, part)

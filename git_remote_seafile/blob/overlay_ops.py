@@ -60,7 +60,7 @@ class Undone:
 def _gate(writer: OverlayWriter) -> None:
     writer.store.check_root(create=False)
     writer.store.require_writable()
-    risk = writer.client.hidden_history_risk(writer.repo, "objects") if hasattr(writer.client, "hidden_history_risk") else None
+    risk = writer.client.hidden_history_risk(writer.repo, "objects", lost_raises=True) if hasattr(writer.client, "hidden_history_risk") else None
     if risk:
         raise OpsRefusal("risk", risk)
 
