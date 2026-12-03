@@ -214,7 +214,7 @@ def _validate(o, kind) -> None:
     elif kind == "setting":
         if not (isinstance(o.get("name"), str) and SETTING_NAME.match(o["name"])) or type(o.get("value")) not in (str, int, bool):
             raise FormatError("setting fields")
-        if type(o["value"]) is str and not all(" " <= c <= "~" and c not in '"\' for c in o["value"]):
+        if type(o["value"]) is str and not all(" " <= c <= "~" and c not in '"\\' for c in o["value"]):
             raise FormatError("a setting word is printable ASCII without a quote or a backslash")   # so that no reader's way of escaping can matter (round 34, Opus A2)
         if type(o["value"]) is int and not _is_int(o["value"]):
             raise FormatError("setting value")
