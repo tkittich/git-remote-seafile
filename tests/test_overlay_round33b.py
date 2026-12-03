@@ -69,7 +69,7 @@ class DeleteLooksAtEveryLayer(unittest.TestCase):
                 return []
 
         class Record:
-            listed, key = 10, (1, "d")
+            id, listed, key = "r", 10, (1, "d")
 
         d = type("D", (), {"layer": False, "target": "docs", "record": Record()})()
         with unittest.mock.patch.object(overlay_ops, "_own_record", lambda st, x: Record()), unittest.mock.patch.object(overlay_ops.ov, "files_of", lambda layer: layer.files):
