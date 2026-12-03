@@ -31,6 +31,14 @@ from .store import Store, StoreError, StoreTransportError
 EXIT_USAGE, EXIT_TRANSPORT, EXIT_PARTIAL = 2, 3, 4
 
 
+#: C0 (but tab and newline), DEL and C1: a stored file name or a server's words must not drive the terminal that shows them (THREAT_MODEL.md row 3)
+_CONTROLS = re.compile("[\x00-\x08\x0b-\x1f\x7f-\x9f]")
+
+
+def _shown(text: str) -> str:
+    return _CONTROLS.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
+
+
 class Printer:
     """The one place output is made: plain lines, or (``--json``) one document."""
 
@@ -42,14 +50,14 @@ class Printer:
 
     def line(self, text: str) -> None:
         if not self.json:
-            self.out.write(text + "\n")
+            self.out.write(_shown(text) + "\n")
         self.lines.append(text)
 
     def note(self, text: str) -> None:
         with self._lock:
             if not self.json and text not in self._noted:                # the same sentence twice in one command is said once (a non-owner's status said it three times)
                 self._noted.add(text)
-                self.err.write(text + "\n")
+                self.err.write(_shown(text) + "\n")
 
     def progress(self, text: str) -> None:
         """A "still working" line: for a person at a terminal only, never into a pipe or a log (round 34, Opus E3)."""
