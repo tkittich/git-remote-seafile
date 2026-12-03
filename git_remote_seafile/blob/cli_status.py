@@ -153,6 +153,17 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
     return problems
 
 
+def _gate_or_refuse(writer: OverlayWriter) -> None:
+    try:
+        overlay_ops._gate(writer)
+    except overlay_ops.OpsRefusal as exc:
+        raise Refusal(exc.code, exc.reason, exc.hint) from None
+
+
+def _delete_by_name(writer: OverlayWriter, path: str) -> None:
+    writer.client.delete_file_checked(writer.repo, writer._folder(path))
+
+
 def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: bool = False) -> int:
     """Delete by exact name the unreadable files whose names are ours (they stop all freeing): never a name that does not parse (a later version may own it)."""
     ours = [x for x in doc["invalid"] if x["ours"]]
@@ -169,10 +180,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     if dry_run:
         p.line(f"  would delete {_n(len(ours), 'unreadable file')} by name")
         return 0
-    try:
-        overlay_ops._gate(writer)
-    except overlay_ops.OpsRefusal as exc:
-        raise Refusal(exc.code, exc.reason, exc.hint) from None
+    _gate_or_refuse(writer)
     _ask(m, f"delete {_n(len(ours), 'unreadable file')} by name?", yes)
     deleted = 0
     for x in ours:
@@ -180,7 +188,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
         if why:
             p.line(f"  left alone: {x['path']} ({why})")
             continue
-        writer.client.delete_file_checked(writer.repo, writer._folder(x["path"]))
+        _delete_by_name(writer, x["path"])
         p.line(f"  deleted {x['path']}")
         deleted += 1
     return deleted
@@ -212,13 +220,10 @@ def _repair_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_r
     if dry_run:
         p.line(f"  would delete {_n(len(old), 'late layer')}")
         return 0
-    try:
-        overlay_ops._gate(writer)
-    except overlay_ops.OpsRefusal as exc:
-        raise Refusal(exc.code, exc.reason, exc.hint) from None
+    _gate_or_refuse(writer)
     _ask(m, f"delete {_n(len(old), 'late layer')}? (what they stored never counted)", yes)
     for x in old:
-        writer.client.delete_file_checked(writer.repo, writer._folder(x.path))
+        _delete_by_name(writer, x.path)
         p.line(f"  deleted {x.path}")
     return len(old)
 
