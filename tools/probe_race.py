@@ -150,8 +150,7 @@ for rnd in range(ROUNDS):
     print("  first runs:", [(r[5], r[0], r[3] or r[4]) for r in runs[:3]], flush=True)
     print(f"  round {rnd}: {len(runs)} housekeeper runs: tombstoned {tomb}, deleted {deleted}, rescued {rescued}, refused {refused}; puts exit codes {sorted(set(puts))}", flush=True)
     failed_puts = outcome["failed"]
-    if rnd == 0:
-        check("round 0: the race happened (the housekeeper tombstoned something)", tomb > 0, tomb)
+    check(f"round {rnd}: the race happened (the housekeeper tombstoned something)", tomb > 0, tomb)      # every round: puts beside it must not stop a run (specs HOUSEKEEPING_PROOF.md)
     check(f"round {rnd}: every put exited 0", set(puts) == {0}, sorted(set(puts)))
     for rel, said in failed_puts.items():
         print(f"    failed put {rel}: {said}", flush=True)

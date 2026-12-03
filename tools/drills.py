@@ -33,9 +33,9 @@ BLOB_SUITE = "suite-blob"                                 # the suite's blob cla
 BLOB_CLASSES = ("tests.test_realserver.BlobStoreRealServerTests",)
 PROBES = ("probe_auto", "probe_b1", "probe_leftover", "probe_migrate", "probe_trash", "probe_payload_bridge", "probe_zip_read", "probe_batch_put", "probe_race")
 EDITIONS = {"ce": ("grs-realserver", "127.0.0.1"), "pro": ("grs-realserver-pro", "127.0.0.2")}
-STEP_SECONDS = 3600
-#: one round of the race probe, not its three: a round takes about 13 minutes, and in the later ones the housekeeper never got a listing it could prove while puts ran, so they raced nothing
-PROBE_ARGS = {"probe_race": ("100", "1")}
+STEP_SECONDS = 4500
+#: the race probe's three rounds: each must tombstone something while puts run (about 10 minutes a round)
+PROBE_ARGS = {"probe_race": ("100", "3")}
 
 #: a change here changes the drills themselves: everything runs
 _HARNESS = {".github/seafile-ci.yml", ".github/workflows/realserver.yml", "tools/drills.py", "tools/realserver_ci.py", "tools/ci_unthrottle.py", "tests/test_realserver.py", "pyproject.toml"}
