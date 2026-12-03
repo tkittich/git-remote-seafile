@@ -3,6 +3,7 @@
 ``python tools/drills.py``                 everything, CE and Pro side by side
 ``python tools/drills.py ce``              one edition
 ``python tools/drills.py --changed BASE``  only what the files changed since BASE can reach (a release still runs everything)
+``python tools/drills.py pro --step probe_race``  one step alone
 ``python tools/drills.py --list``          print what would run, start nothing
 
 CE answers on 127.0.0.1 and Pro on 127.0.0.2, each in its own compose project, so they share nothing.  Each container is made new, has its request limit removed and its web workers raised
@@ -152,10 +153,11 @@ def main(argv: "list[str] | None" = None) -> int:
     parser.add_argument("editions", nargs="*", choices=[*EDITIONS, []], help="default: both, side by side")
     parser.add_argument("--changed", metavar="BASE", help="only what the changes since BASE can reach")
     parser.add_argument("--list", action="store_true", help="print what would run")
+    parser.add_argument("--step", action="append", choices=[SUITE, BLOB_SUITE, *PROBES], help="run only this step (repeatable)")
     parser.add_argument("--out", help="folder for the logs")
     args = parser.parse_args(argv)
     editions = list(dict.fromkeys(args.editions)) or list(EDITIONS)
-    steps = select(changed_files(args.changed)) if args.changed else [SUITE, *PROBES]
+    steps = args.step or (select(changed_files(args.changed)) if args.changed else [SUITE, *PROBES])
     say(f"editions: {', '.join(editions)}; steps: {', '.join(steps) or 'none (nothing changed reaches a server)'}")
     if args.list or not steps:
         return 0
