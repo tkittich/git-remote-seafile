@@ -29,6 +29,11 @@ class WhatMayBeProvedSeparately(unittest.TestCase):
         self.assertTrue(model.vanished_losses(model.VANISHED[0]))
         self.assertEqual(model.vanished_losses(model.VANISHED[1]), [])
 
+    def test_a_reused_quarantine_name_loses_and_a_repeated_request_is_what_is_left(self):
+        self.assertTrue(model.reuse_losses(model.REUSE[0]))
+        self.assertEqual(model.reuse_losses(model.REUSE[1]), [])
+        self.assertTrue(model.reuse_losses(model.REUSE[2]))          # no server request is conditional: recorded in specs PROMISES.md, not fixed
+
 
 if __name__ == "__main__":
     unittest.main()

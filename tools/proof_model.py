@@ -166,11 +166,51 @@ def vanished_losses(rule: str) -> "list[str]":
     return found
 
 
+# ---- a quarantine name that is used again, and a second housekeeper (round 36, L1) ------------------------------------------------------------------------
+# A's first rename of Y is slow; A sends it again.  A deletes the name its settle saw.  Meanwhile B may free whatever is quarantined, and a put may then bring Y back and name it.
+REUSE = ("both sends use one name", "a name for every send", "a name for every send, and a request repeated on the way")
+A = ("settle", "read", "delete")
+OTHERS = ("B frees", "upload", "layer")
+
+
+def reuse_losses(rule: str) -> "list[str]":
+    first, second = ("N", "N") if rule == REUSE[0] else ("N1", "N2")
+    requests = [("resent lands", second), ("slow lands", first)] + ([("repeat lands", second)] if rule == REUSE[2] else [])
+    found: "list[str]" = []
+    for base in _interleave(A, OTHERS):
+        for slots in product(range(len(base) + 1), repeat=len(requests)):
+            order: "list[tuple[str, str]]" = []
+            for i in range(len(base) + 1):
+                order += [r for r, at in zip(requests, slots) if at == i]
+                order += [(base[i], "")] if i < len(base) else []
+            own, tombs, layer = True, frozenset(), False
+            seen: "frozenset[str]" = frozenset()
+            named_at_read = False
+            for step, name in order:
+                if step.endswith("lands") and own:
+                    own, tombs = False, tombs | {name}
+                elif step == "B frees":
+                    tombs = frozenset()
+                elif step == "upload":
+                    own = True
+                elif step == "layer" and own:               # the put names Y only while it sees it under its own name
+                    layer = True
+                elif step == "settle":
+                    seen = tombs
+                elif step == "read":
+                    named_at_read = layer
+                elif step == "delete" and not named_at_read:
+                    tombs = tombs - seen
+            if layer and not own and not tombs and seen:
+                found.append(" > ".join(f"{s} {n}".strip() for s, n in order))
+    return found
+
+
 if __name__ == "__main__":
     for name, rule in RULES.items():
         bad = losses(rule)
         print(f"{name}: {'SAFE' if not bad else f'LOSES ({len(bad)} cases), e.g. {bad[0]}'}")
-    for rules, check in ((LATE_RULES, late_losses), (VANISHED, vanished_losses)):
+    for rules, check in ((LATE_RULES, late_losses), (VANISHED, vanished_losses), (REUSE, reuse_losses)):
         for name in rules:
             bad = check(name)
             print(f"{name}: {'SAFE' if not bad else f'LOSES ({len(bad)} cases), e.g. {bad[0]}'}")

@@ -1,8 +1,9 @@
 """A random fault simulator for the overlay store: two machines put, delete and free on the test stub while requests misbehave; after every step nothing a reading needs may be gone.
 
-**Not yet proved to be a net:** with either fix of round 35 removed, 80 seeds found no loss (2026-12-03). Until it does, a clean run says little.
+**How far it is a net:** with round 36's two repair fixes removed, ``--faults cut`` finds the loss within a few seeds (2026-12-04).  With either fix of round 35 removed, 80 seeds found no loss (2026-12-03):
+for the housekeeper's proof a clean run says little.
 
-    python tools/simulate.py [--seeds N] [--first S] [--steps K] [--faults late,lost,drop,stale,kill,interleave]
+    python tools/simulate.py [--seeds N] [--first S] [--steps K] [--faults late,lost,drop,stale,kill,cut,interleave]
 
 Everything is drawn from the seed, so a failing seed replays.  Faults sit between the client and the stub (``HTTPAdapter.send``):
 
@@ -10,10 +11,11 @@ Everything is drawn from the seed, so a failing seed replays.  Faults sit betwee
 * ``lost``  a write lands and its answer does not arrive
 * ``drop``  a request never reaches the server
 * ``stale`` for a stretch of requests, listings are answered from an earlier state while file bodies are live (PROTOCOL I9; round 35, L2)
+* ``cut``   a file download arrives short (round 36, L2); ``status --repair`` is one of the commands
 * ``kill``  the process dies at a request: nothing after it runs
 * ``interleave``  the other machine runs a whole command in the middle of this one
 
-The check, made with faults off: every object a stored layer still needs (in the view, or inside an undo window) is listed, under its own name or quarantined."""
+The check, made with faults off: every object a stored layer still needs (in the view, or inside an undo window) is listed, under its own name or quarantined, and no layer that was ever listed is gone."""
 from __future__ import annotations
 
 import argparse
@@ -33,6 +35,7 @@ sys.path.insert(0, str(ROOT / "tests"))
 from test_overlay_hk import _WithAStore  # type: ignore[import-not-found]  # noqa: E402
 
 from git_remote_seafile.blob import cache as cache_mod  # noqa: E402
+from git_remote_seafile.blob import cli_status  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import overlay_ops  # noqa: E402
@@ -40,8 +43,8 @@ from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 from git_remote_seafile.blob import store as store_mod  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
-FAULTS = ("late", "lost", "drop", "stale", "kill", "interleave")
-RATE = {"late": 0.01, "lost": 0.01, "drop": 0.003, "stale": 0.003, "kill": 0.002, "interleave": 0.01}
+FAULTS = ("late", "lost", "drop", "stale", "kill", "cut", "interleave")
+RATE = {"late": 0.01, "lost": 0.01, "drop": 0.003, "stale": 0.003, "kill": 0.002, "cut": 0.02, "interleave": 0.01}
 #: aimed: the moments a proof turns on.  A rename of an object (quarantine), a write under ``gc/runs`` (a witness)
 AIMED = {("late", "rename"): 0.15, ("interleave", "witness"): 0.35, ("interleave", "rename"): 0.05, ("stale", "witness"): 0.25}
 BODIES = [bytes([65 + i]) * (40 + i) for i in range(5)]        # few contents, so a put often finds what a delete just made due
@@ -56,6 +59,13 @@ def _head(request) -> bytes:
     """The start of a write's URL and body, to see what it writes."""
     body = request.body if isinstance(request.body, (bytes, str)) else b""
     return request.path_url.encode() + (body.encode() if isinstance(body, str) else body)[:600]
+
+
+class _Quiet:
+    def line(self, *_a: object) -> None:
+        pass
+
+    note = line
 
 
 class World(_WithAStore):
@@ -77,6 +87,7 @@ class World(_WithAStore):
         self.depth = 0
         self.active = False
         self.after_witness = False
+        self.layers: "set[str]" = set()
         real_send = requests.adapters.HTTPAdapter.send
 
         def send(adapter, request, **kwargs):
@@ -117,6 +128,9 @@ class World(_WithAStore):
                 if self.stale_for == 0:
                     self.stub.lag.clear()
             response = real_send(adapter, request, **kwargs)
+            if not write and "/api" not in request.path_url and self.hit("cut"):
+                body = response.content
+                response._content, response._content_consumed = body[:len(body) // 2], True
             if write:
                 self.old.append(self.stub.snapshot())
                 if self.hit("lost"):
@@ -160,7 +174,7 @@ class World(_WithAStore):
     def command(self, who: str, inside: bool = False) -> None:
         rng = self.rng
         writer = op.OverlayWriter(self.machines[who], who, ttl=100, now=self.now)
-        kind = rng.choice(("put", "put", "delete", "delete", "undo", "free", "free", "free"))
+        kind = rng.choice(("put", "put", "delete", "delete", "undo", "free", "free", "free", "repair"))
         if kind == "free" and not inside and rng.random() < 0.7:
             self.stub.clock += 4 * ov.DRIFT + 100                 # past the wait: something is due
         self.log.append(f"{'  inside: ' if inside else ''}{who} {kind} at {self.stub.clock}")
@@ -183,6 +197,11 @@ class World(_WithAStore):
                 live = [d for d in st.deletes if d.obj["path"] is not None]
                 if live:
                     overlay_ops.undo(writer, [(rng.choice(live), "all")], machine=who, now=float(self.stub.clock))
+            elif kind == "repair":
+                st = writer.read_store()
+                invalid = [{"path": pth, "size": size, "ours": True} for pth, size, _t in st.invalid_files]
+                n = cli_status._repair(None, _Quiet(), {"invalid": invalid, "_writer": writer, "_store": self.machines[who]}, True) if invalid else 0      # type: ignore[arg-type]
+                self.log.append(f"    {len(invalid)} unreadable, {n} deleted")
             else:
                 report = hk.Housekeeper(self.machines[who], who, local_now=self.now, writer=writer).report()
                 self.log.append(f"    tombstoned {len(report.tombstoned)}, deleted {len(report.deleted)}, due {len(report.due)}; {report.refused[:90]} {report.blocked_why[:90] if report.blocked else ''}")
@@ -202,6 +221,9 @@ class World(_WithAStore):
             keep, _ = dataclasses.replace(st, pending=[]).keep_set(int(self.stub.clock))      # what stored layers need; a pending file may name what never arrived
             names = {k.rsplit("/", 1)[1] for k in self.files() if f"{self.store.root}/blobs/" in k}
             gone = sorted(h for h in keep if h not in names and not any(n.startswith(f"{h}.gc-") for n in names))
+            layers = {k for k in self.files() if f"{self.store.root}/layers/" in k}
+            gone += sorted(k.rsplit("/", 1)[1] for k in self.layers - layers)         # nothing here removes a layer
+            self.layers |= layers
             if gone:
                 self.lost = gone
                 self.log.append(f"LOSS {when}: {[g[:12] for g in gone]}")
