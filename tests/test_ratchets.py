@@ -15,11 +15,8 @@ LIMITS = {"long functions": 20, "private names of another module": 223, "catch-a
 def count(source: str) -> "dict[str, int]":
     tree = ast.parse(source)
     got = dict.fromkeys(LIMITS, 0)
-    modules: "set[str]" = set()                 # names bound to another module of this package
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom) and node.level:
-            if node.module is None or node.module == "":
-                modules.update(a.asname or a.name for a in node.names)
             got["private names of another module"] += sum(1 for a in node.names if a.name.startswith("_") and not a.name.startswith("__"))
     for node in ast.walk(tree):
         if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)) and (node.end_lineno or 0) - node.lineno + 1 > LONG:
