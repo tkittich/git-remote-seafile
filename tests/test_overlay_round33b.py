@@ -109,6 +109,23 @@ class ATimeTheSystemCannotSet(_Cli):
         self.assertIn("is not one this system can set", err)
 
 
+class ThePendingFileMustShow(_Cli):
+    def test_a_listing_without_the_pending_file_decides_nothing(self):
+        from git_remote_seafile.blob import freshness
+        from git_remote_seafile.blob.overlay_put import OverlayWriter
+        self.ok("init", ADDRESS)
+        writer = OverlayWriter(self.store, machine="m")
+        written, _ = writer.write_pending(1, ["0" * 64], 3600)
+        writer.write_pending(2, ["1" * 64], 3600)                             # pending/ still exists once the first file is gone
+        gone = [k for k in self.stub.files[self.rid] if any(k.endswith(c.rpartition("/")[2]) for c in written.copies)]
+        self.assertTrue(gone)
+        for key in gone:
+            del self.stub.files[self.rid][key]
+            self.stub.touch(self.rid, key)
+        with self.assertRaises(freshness.NotFresh):
+            writer.witness(written)
+
+
 class OffIsOff(unittest.TestCase):
     def test_off_does_not_switch_a_feature_off(self):
         with unittest.mock.patch.dict("os.environ", {"SFBLOB_NO_ZIP": "off"}):
