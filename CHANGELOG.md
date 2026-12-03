@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed (the format, before any release of it)
+- A setting record carries a sequence number; the newest is the highest. Stores made by earlier release candidates are not supported: their settings read as invalid.
+- `wait` and `housekeeping` are typed (`false` was read as a wait of 0, a string crashed `config`); every integer fits 64 bits.
+- A record of a later format is never taken for a damaged one, which `status --repair` deletes.
+
 ### Deprecated
 - The 0.11 blob commands (`sfblob raw ...`) are deprecated and might be removed in 0.13.
 
