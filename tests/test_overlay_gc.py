@@ -57,7 +57,7 @@ class TheOneRun(_Slice2):
         self.assertTrue(report.decided, report.refused)
         self.assertEqual(report.tombstoned, [h])
         self.assertEqual(self.names_in(h), [f"{h}.gc-{report.run}"])
-        self.assertEqual(len(self.files() - before), 3, "the run file, the done file and the tombstone are the only new names")
+        self.assertEqual(len(self.files() - before), 4, "the run file, the done file, the witness written after the renames and the tombstone are the only new names")
         self.assertEqual(before - self.files(), {self.blob(h)}, "the object's own name is the only one gone: renamed, not deleted")
         self.assertEqual(self.stub.files[self.rid][self.blob(h) + f".gc-{report.run}"], b"alpha")
 

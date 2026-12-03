@@ -281,7 +281,7 @@ class Housekeeper:
                 return report
             report.refused = str(exc)
         if report.decided and report.mode in ("tombstone", "auto") and report.due and not report.refused and not report.blocked and not (report.tombstoned or report.deleted or report.rescued or report.adopted):
-            report.notes.append(f"nothing was freed: {len(report.due)} object(s) are due, and this run had spent its share of the time budget before its first rename (a later run goes on)")      # round 28 (DeepSeek R28-1, A28-2): a run must never be silent about that
+            report.notes.append(f"nothing was freed: {len(report.due)} object(s) are due, and this run had spent its share of the time budget before its first rename (if this repeats, reading this store takes longer than a run is allowed: please report it)")      # round 28 (DeepSeek R28-1, A28-2): a run must never be silent about that
         if report.renamed and report.started and self.local_now() - report.started > overlay_gc.BUDGET:
             report.notes.append("this run used its whole time budget: what it could not delete is listed in its done file and the next run adopts it")      # round 28 (Opus): it finishes, it does not die:
                                                                         # every phase has returned, and the tombstones left are named in the done body (a dead run would be adopted whole, and the gate would never close)
@@ -408,7 +408,9 @@ class Housekeeper:
         folders: "dict[str, dict[str, int]]" = {}       # the fan-out folders this root listed: one proof per root, whoever asks (round 21, GLM F6)
 
         def sizes_of(hashes: "list[str]") -> "dict[str, int]":
-            return self.writer.proved_presence(hashes, root, folders)
+            # folder by folder: one root for every fan-out folder let any writer anywhere refuse the run (round 34); the run file is the witness each new root must show
+            return self.writer.presence_folder_by_folder(hashes, root, lambda: overlay_gc._witnessed_root(self, report.run), folders=folders,
+                                                         gave_up="another machine kept writing to the store while this run looked for what is due")
 
         sizes = sizes_of(sorted(cand))
         due = [h for h in sorted(cand) if h in sizes]   # an object the store does not list is not due: there is nothing to rename or to count (GLM F7)

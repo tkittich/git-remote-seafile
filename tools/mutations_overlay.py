@@ -29,6 +29,8 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("a lost connection is not an answer about the library", "git_remote_seafile/client.py", "        except SeafileConnectionError:\n            if lost_raises:\n                raise\n", "        except SeafileConnectionError:\n"),
     ("a dry run's client sends nothing that writes", "git_remote_seafile/client.py", '        raise WriteRefused(', '        return\n        raise WriteRefused('),
     ("a dry run's verify rescues nothing", B + "cli_status.py", "            if dry_run:                                       # a rescue", "            if False:                                         # a rescue"),
+    ("the re-read's root is newer than every rename", B + "overlay_gc.py", '    if witness not in freshness._child(hk.store, gc, "runs", "gc/runs").names():', "    if False:"),
+    ("a busy folder is asked again, not guessed", B + "overlay_gc.py", "                        last = exc\n                        continue\n", "                        last = exc\n"),
     ("batch confirm is witnessed", B + "overlay_put.py", "after = self.witness(pending)", "after = self.fresh_root()"),
     ("a 0.11 pin blocks freeing", B + "overlay_hk.py", "        if pinned:\n", "        if False:\n"),
     ("a pin seen at the re-read gives back", B + "overlay_gc.py", 'everything = verdict == "refuse" or bool(pinned)', 'everything = verdict == "refuse"'),

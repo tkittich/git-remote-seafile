@@ -204,8 +204,8 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
         folders = sorted(set(folders) | {h[:2] for h in wanted})
     if not wanted and folders == []:
         return out                                                      # nothing to make and nothing earlier left: no re-read
-    root = hk.writer.fresh_root()
     state: "dict[str, Seen]" = {}
+    witness = ""
     todo = list(batch)
     attempted: "set[str]" = set()                                      # the objects whose rename was sent: only those are settled again and named in the done body (round 28, Gemini 1.1)
     gate = threading.Lock()
@@ -240,7 +240,8 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
             break
         if state and sent == 0:
             break                                                       # nothing was sent this round (the share is spent): a settle would list every folder again to learn nothing new
-        root, state = _settle(hk, wanted, run)
+        witness = _settle_witness(hk, run)                         # after the sends of this round
+        state = _settle(hk, wanted, run, witness)
         todo = [h for h in batch if not state[h].tombs and state[h].own]    # no tombstone and still under its own name: the rename did not land
         if not todo:
             break
@@ -259,15 +260,14 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     wanted_all = sorted(set(out.tombstoned) | set(out.adopted))
     for i in range(ROOT_TRIES):
         try:
+            # one root for the four record folders and the pins (never split: tools/proof_model.py), newer than every rename
+            root = _root_showing(hk, witness) if witness else hk.writer.fresh_root()
             st2 = _read_through(hk, root)
             pinned = hk.pins_held(root)                                 # a 0.11 pin written since the decision (its put saw the object before the rename): every tombstone goes back
             break
         except freshness.NotFresh as exc:
             if i == ROOT_TRIES - 1:
                 raise DeadRun(f"the re-read could not be proved after {ROOT_TRIES} roots ({exc}): this run ends here and a later run adopts its tombstones") from None
-            root, state = _settle(hk, wanted_all, run)                  # another actor wrote between two requests: a new root, which must show the tombstones again
-            if any(not state[h].tombs for h in wanted_all):
-                raise DeadRun("the tombstones this run made are not all shown by a later root: this run ends here and a later run adopts them") from None
     assert st2 is not None
     # The re-read is structural only: ``verdict(None)`` skips the clock checks (round 22, the first run on a real server: a put that wrote a file a second after the run file made
     # ``now < newest`` read as "the server's clock stepped back" and sent every tombstone back).  Those checks were made at step (3), on the read the decision came from.
@@ -590,30 +590,65 @@ def _give_back(hk: "Housekeeper", report: "Report", shas: "list[str]", out: Outc
     out.left = dict(sorted(out.left.items()))
 
 
-def _settle(hk: "Housekeeper", hashes: "list[str]", run: str) -> "tuple[freshness.Listing, dict[str, Seen]]":
-    """One new root, and through it ``blobs/`` and each fan-out folder holding one of these objects: for each object its tombstones of this run and whether its own name is listed.  A folder
-    that no longer matches the id its parent gave means another actor wrote between the two requests: the root is taken again (``ROOT_TRIES``)."""
-    store, writer = hk.store, hk.writer
-    last: "freshness.NotFresh | None" = None
-    for _ in range(ROOT_TRIES):
+def _settle_witness(hk: "Housekeeper", run: str) -> str:
+    """Write ``gc/runs/settle-<run>-<random>`` **after the last rename was sent**: a root that shows it is newer than every rename, whatever folder is then listed through it
+    (specs HOUSEKEEPING_PROOF.md section 3).  ``runs.files_of`` removes it with the run."""
+    name = f"settle-{run}-{os.urandom(6).hex()}"
+    hk.writer.write_named("gc/runs", name, os.urandom(16).hex().encode("ascii"))
+    return name
+
+
+def _root_showing(hk: "Housekeeper", witness: str) -> freshness.Listing:
+    """A new root that leads to a ``gc/runs`` listing showing *witness*; ``NotFresh`` otherwise."""
+    root = hk.writer.fresh_root()
+    gc = freshness._child(hk.store, root, "gc", "the gc folder")
+    if witness not in freshness._child(hk.store, gc, "runs", "gc/runs").names():
+        raise freshness.NotFresh("the witness written after the renames is not in the proved gc/runs listing: nothing is decided from it")
+    return root
+
+
+def _settled_root(hk: "Housekeeper", witness: str) -> freshness.Listing:
+    """``_root_showing``, taken again up to ``ROOT_TRIES`` times."""
+    for i in range(ROOT_TRIES):
         try:
-            root = writer.fresh_root()
-            if root.entry("blobs") is None:
-                return root, {h: Seen() for h in hashes}
-            blobs = freshness._child(store, root, "blobs", "the blobs folder")
-            state: "dict[str, Seen]" = {}
-            for xx in sorted({h[:2] for h in hashes}):
+            return _root_showing(hk, witness)
+        except freshness.NotFresh as exc:
+            if i == ROOT_TRIES - 1:
+                raise DeadRun(f"no root shows the witness written after the renames ({exc}): this run ends here and a later run adopts its tombstones") from None
+    raise AssertionError("unreachable")
+
+
+def _settle(hk: "Housekeeper", hashes: "list[str]", run: str, witness: str) -> "dict[str, Seen]":
+    """For each object its tombstones of this run and whether its own name is listed, **each fan-out folder through any root that shows the settle witness** (one root for all of them
+    let a writer anywhere undo the run: round 34).  Gives up after ``ROOT_TRIES`` roots in a row that proved no further folder."""
+    store = hk.store
+    state: "dict[str, Seen]" = {}
+    todo = sorted({h[:2] for h in hashes})
+    stalled = 0
+    last: "freshness.NotFresh | None" = None
+    while todo:
+        done = len(todo)
+        try:
+            root = _root_showing(hk, witness)
+            blobs = freshness._child(store, root, "blobs", "the blobs folder") if root.entry("blobs") is not None else None
+            for xx in list(todo):
                 names: "dict[str, dict[str, Any]]" = {}
-                if blobs.entry(xx) is not None:
-                    names = {str(e.get("name")): e for e in freshness._child(store, blobs, xx, f"the fan-out folder {xx}").entries}
+                if blobs is not None and blobs.entry(xx) is not None:
+                    try:
+                        names = {str(e.get("name")): e for e in freshness._child(store, blobs, xx, f"the fan-out folder {xx}").entries}
+                    except freshness.NotFresh as exc:       # another writer in this folder: it is asked again, the others are kept
+                        last = exc
+                        continue
                 for h in (x for x in hashes if x[:2] == xx):
                     tombs = _tombs(names, h, run)
                     state[h] = Seen(tombs, h in names, {t: names[t] for t in tombs}, names.get(h))
-            return root, state
+                todo.remove(xx)
         except freshness.NotFresh as exc:
             last = exc
-    assert last is not None
-    raise DeadRun(f"the listing after the renames could not be proved after {ROOT_TRIES} roots ({last}): this run ends here and a later run adopts its tombstones")
+        stalled = 0 if len(todo) < done else stalled + 1
+        if stalled >= ROOT_TRIES:
+            raise DeadRun(f"the listing after the renames could not be proved after {ROOT_TRIES} roots ({last}): this run ends here and a later run adopts its tombstones")
+    return state
 
 
 def _read_through(hk: "Housekeeper", root: "freshness.Listing") -> ov.Store:

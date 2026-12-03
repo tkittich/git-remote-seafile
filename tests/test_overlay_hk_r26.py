@@ -48,11 +48,11 @@ class TheOwnDeleteHonoursTheModeAndHasItsOwnLimit(_Auto):
         self.due_time()
         real, landed = gc._settle, []
 
-        def switched(hk_, wanted, run):
+        def switched(hk_, wanted, run, witness):
             if not landed:
                 landed.append(1)
                 self.mode("tombstone")                                   # lands after the decision, before the settle root the re-read descends from
-            return real(hk_, wanted, run)
+            return real(hk_, wanted, run, witness)
 
         gc._settle = switched                                            # type: ignore[assignment]
         try:

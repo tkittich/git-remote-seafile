@@ -638,8 +638,16 @@ class OverlayWriter:
         A folder another writer changed is listed again under a new witnessed root; the ones already proved stay (round 33, Opus B2: one root for ~170 folders made two machines' puts fail
         each other).  Gives up after ``ROOT_TRIES`` roots in a row that proved nothing more."""
         root = root if root is not None else self.last_root
-        assert root is not None and self.last_pending is not None
-        folders: "dict[str, dict[str, int]]" = {}
+        pending = self.last_pending
+        assert root is not None and pending is not None
+        return self.presence_folder_by_folder(objects, root, lambda: self.witness(pending), listed,
+                                              gave_up="another machine kept writing to the store while this put checked it: nothing was stored; run it again")
+
+    def presence_folder_by_folder(self, objects: "list[str]", root: "freshness.Listing", new_root: "Callable[[], freshness.Listing]",
+                                  listed: "dict[str, dict[str, dict[str, Any]]] | None" = None, folders: "dict[str, dict[str, int]] | None" = None, *, gave_up: str) -> "dict[str, int]":
+        """``proved_presence`` where each fan-out folder may come through its own root, **every one from *new_root*, which must show the caller's witness** (specs HOUSEKEEPING_PROOF.md
+        section 2: an object folder answers about its own objects only).  Gives up after ``ROOT_TRIES`` roots in a row that proved nothing more."""
+        folders = {} if folders is None else folders
         stalled = 0
         while True:
             held = len(folders)
@@ -648,8 +656,8 @@ class OverlayWriter:
             except freshness.NotFresh as exc:
                 stalled = 0 if len(folders) > held else stalled + 1
                 if stalled >= ROOT_TRIES:
-                    raise freshness.NotFresh(f"another machine kept writing to the store while this put checked it: nothing was stored; run it again ({exc})") from None
-                root = self.witness(self.last_pending)
+                    raise freshness.NotFresh(f"{gave_up} ({exc})") from None
+                root = new_root()
 
     def proved_entries(self, root: "freshness.Listing", xx: str) -> "dict[str, dict[str, Any]]":
         """The files of ``blobs/<xx>`` as listed **through the root** (entries with their file ids), for the duplicate rule of slice 3c; a folder that is not there holds nothing.  Raises ``NotFresh``."""

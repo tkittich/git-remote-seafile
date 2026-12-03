@@ -124,7 +124,10 @@ def files_of(store: "Store", run: str) -> "list[str]":
     because a run file with no done file looks dead (a later run lists every folder for it) while a done file alone is only deletable (round 23, Opus F-C, Gemini 1.3.5)."""
     out = []
     for entry in store._list(_folder(store), fresh=True):
-        m = _RUN_FILE.match(str(entry.get("name", "")))
+        name = str(entry.get("name", ""))
+        m = _RUN_FILE.match(name)
         if m is not None and m.group("run") == run and entry.get("type") != "dir":
-            out.append((m.group("kind") != "json", str(entry["name"])))
+            out.append((1 if m.group("kind") != "json" else 0, name))
+        elif name.startswith(f"settle-{run}-") and entry.get("type") != "dir":          # the witnesses written after the renames go last
+            out.append((2, name))
     return [name for _, name in sorted(out)]
