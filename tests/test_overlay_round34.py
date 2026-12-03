@@ -1,6 +1,7 @@
 """Round 34: nothing is deleted on missing evidence."""
 from __future__ import annotations
 
+import json
 import pathlib
 import sys
 import unittest
@@ -10,10 +11,11 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_hk import _WithAStore  # noqa: E402
 
-from git_remote_seafile.blob import freshness  # noqa: E402
+from git_remote_seafile.blob import freshness, pins, refs  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
+from git_remote_seafile.blob import store  # noqa: E402
 
 
 class AListedRecordThatCannotBeRead(_WithAStore):
@@ -64,6 +66,67 @@ class AListedRecordThatCannotBeRead(_WithAStore):
             for rel in ("layers/0/x", "deletes/x", "settings/x"):
                 with self.assertRaises(freshness.NotFresh, msg=rel):
                     self.writer._read(rel, entry)
+
+
+class AStoreThat011MayWriteIsNeverFreedFrom(_WithAStore):
+    """Round 34, Opus 1: a 0.11 object is referred to from outside the store."""
+
+    def due_object(self) -> "set[str]":
+        self.assertTrue(self.writer.put([self.spec]).stored)
+        self.writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": "b" * 16, "name": "housekeeping", "value": "auto", "machine": "m1"})
+        self.delete("docs/a.txt")
+        self.stub.clock += 100 + ov.DRIFT + 10
+        return {k for k in self.files() if "/blobs/" in k}
+
+    def unlock(self) -> None:
+        marker = next(k for k in self.files() if k.endswith("/.seafile-store"))
+        data = json.loads(self.stub.files[self.rid][marker])
+        del data["ro_compat"]
+        self.stub.files[self.rid][marker] = json.dumps(data).encode("utf-8")
+        self.store._marker_checked = False
+        self.store.check_root(create=False)
+
+    def test_without_the_lock_nothing_is_renamed_or_deleted_and_it_is_said(self):
+        before = self.due_object()
+        self.unlock()
+        rep = hk.Housekeeper(self.store, "m1", local_now=self.now).report()
+        self.assertEqual((rep.tombstoned, rep.deleted), ([], []))
+        self.assertTrue(rep.blocked)
+        self.assertIn("sfblob migrate", rep.blocked_why)
+        self.assertEqual({k for k in self.files() if "/blobs/" in k}, before)
+
+    def test_a_locked_store_refuses_the_0_11_commands_of_this_version_but_lets_a_pin_go(self):
+        old = store.Store(self.store.client, self.store.repo_id, self.store.root, self.store.cache)
+        old.check_root(create=False)
+        self.assertTrue(old.locked)
+        with self.assertRaises(store.StoreError):
+            old.put(self.src)
+        old.require_writable(removes_old=True)
+
+    def test_a_workers_copy_of_the_store_may_write_what_its_owner_may(self):
+        self.store.overlay_writer = True
+        self.store._factory = lambda: store.Store(self.store.client, self.store.repo_id, self.store.root, self.store.cache)
+        self.store.clone().require_writable()
+
+
+class APinWrittenWhileUnpinRuns(_WithAStore):
+    """Round 34, sift 1: ``unpin`` listed the folder empty, a ``pin`` wrote into it, and the folder's delete took the new pin."""
+
+    def test_it_stays(self):
+        ref = refs.parse("sha256:" + "ab" * 32)
+        pins.write(self.store, "keep", [ref])
+        real = self.store.client.delete_entry
+        other = f"{self.store.root}/pins/keep"
+
+        def delete_then_pin(repo_id, path, *a, **k):
+            done = real(repo_id, path, *a, **k)
+            if path.startswith(other + "/"):                    # the last pin file is gone; another machine pins under the same name before anything else is deleted
+                self.store.client.upload_file(repo_id, other, "later.refs", ("sha256:" + "cd" * 32 + chr(10)).encode("ascii"), replace=False)
+            return done
+
+        with mock.patch.object(self.store.client, "delete_entry", side_effect=delete_then_pin):
+            self.assertTrue(pins.remove(self.store, "keep"))
+        self.assertEqual(list(pins.read_all(self.store)), ["keep"])
 
 
 if __name__ == "__main__":

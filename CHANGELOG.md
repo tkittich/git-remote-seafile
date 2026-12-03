@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed (data safety, from the review of `0.12.0rc4`)
+- **A 0.11 object without a pin could be freed.** Now nothing is freed while 0.11 may write to the store: `migrate` names every object it holds and then locks the store (0.11 can read it and no longer write to it); a store `init` makes is locked from the start.
+- **A layer, delete or setting that was listed and could not be read was left out**, and what it kept could be deleted. Such a read now stops.
+- A pin written while `unpin` ran under the same name could be lost; `unpin` now leaves the empty folder.
+
 ## [0.12.0rc4] - 2026-12-03
 
 **An internal release candidate** (not a public release). Use it instead of `0.12.0rc3`, which can send the account token outside the server's address.

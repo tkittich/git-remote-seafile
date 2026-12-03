@@ -46,6 +46,7 @@ class PinsStopFreeing(_Old):
         self.assertNotIn(a, self.objects(), "with no pin left the deleted object is freed")
 
     def test_a_pin_written_after_the_decision_sends_the_tombstones_back(self):
+        self.store.lock()                                   # a store the overlay frees from
         self.write("x.txt", b"same bytes")
         self.ok("put", "x.txt")
         h = self.objects()[0]

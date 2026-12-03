@@ -91,9 +91,11 @@ def _short(h: str, taken: "set[str]") -> str:
     return f"sha256-{h}"
 
 
-def make_plan(store: Store, st: Any, records: "list[Path]") -> Plan:
+def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | None" = None) -> Plan:
     """What would be written, from the store as it is now: pins read strictly (a vanished pin stops the plan), object sizes from the whole ``blobs/`` listing, and the view of the overlay
-    to tell what is already named."""
+    to tell what is already named.  *every* (default: while the store is not locked) names under ``_unpinned/`` every object no ``migrated/`` name holds, **also one another layer or a
+    pending file already names**: 0.11 may refer to it from outside the store, and naming too much costs nothing (round 34, Opus 1)."""
+    every = not store.locked if every is None else every
     plan = Plan()
     report = gcreport.scan(store)
     held = pins.read_all(store, strict=True)
@@ -119,8 +121,8 @@ def make_plan(store: Store, st: Any, records: "list[Path]") -> Plan:
             plan.empty_pins.append(name)
             continue
         plan.layers.append(Layer(f"{PREFIX}/{name}", files))
-    in_overlay = set(st.fates())                                         # an object an overlay record names (even one hidden by a delete still inside its wait) is not "unpinned"
-    loose = [h for h in report.unused if h not in in_overlay]
+    under = {v[0] for p, v in view.items() if p.startswith(f"{PREFIX}/")}
+    loose = [h for h in report.unused if h not in under] if every else []
     earlier = {p: (v[0], v[1]) for p, v in view.items() if p.startswith(f"{PREFIX}/{UNPINNED}/")}      # what an earlier run named: the layer is complete for the folder, so it must name them again
     if loose or earlier:
         files = dict(earlier)

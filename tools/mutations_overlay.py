@@ -17,6 +17,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 B = "git_remote_seafile/blob/"
 M = [   # (what the rule is, file, text that occurs once, its removal)
+    ("a listed permanent record must be read", B + "overlay_put.py", '                if rel.startswith("pending/"):\n', "                if True:\n"),
+    ("a store 0.11 may write is never freed from", B + "overlay_hk.py", "        if not self.store.locked:", "        if False:"),
+    ("migrate names what another record holds", B + "overlay_migrate.py", "    every = not store.locked if every is None else every", "    every = False"),
+    ("an unfinished migration does not lock", B + "overlay_cli.py", "    if not failed and not store.locked:", "    if not store.locked:"),
+    ("unpin leaves the folder", B + "pins.py", "        for entry in files:\n", "        store.client.delete_entry(store.repo_id, folder)\n        for entry in []:\n"),
     ("batch confirm is witnessed", B + "overlay_put.py", "after = self.witness(pending)", "after = self.fresh_root()"),
     ("a 0.11 pin blocks freeing", B + "overlay_hk.py", "        if pinned:\n", "        if False:\n"),
     ("a pin seen at the re-read gives back", B + "overlay_gc.py", 'everything = verdict == "refuse" or bool(pinned)', 'everything = verdict == "refuse"'),

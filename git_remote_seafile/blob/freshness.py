@@ -63,7 +63,7 @@ def _child(store: "Store", parent: Listing, name: str, what: str) -> Listing:
 
 def write_witness(store: "Store", run: str) -> str:
     """Write a file with a unique name under ``gc/`` and return the name; the root listing a run decides from must show it."""
-    store.require_writable()
+    store.require_writable(removes_old=True)
     name = f"witness-{run}-{os.urandom(8).hex()}"
     try:
         store.client.upload_file(store.repo_id, f"{store.root}/{GC}", name, os.urandom(16).hex().encode("ascii"), replace=False)

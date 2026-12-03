@@ -33,7 +33,10 @@ PREFETCH_MIN = 2                                  # a zip task costs 4 requests 
 MARKER = ".seafile-store"
 MARKER_MAX_BYTES = 64 * 1024          # a marker is a few dozen bytes; a planted large file is not read whole
 #: Feature names this version understands, by list.  Empty in format 1; a later version adds names here.
-KNOWN_FEATURES: "dict[str, tuple[str, ...]]" = {"incompat": (), "ro_compat": (), "compat": ()}
+#: The marker feature of a store the overlay may free from: 0.11 reads it and cannot write to it (its ``require_writable``).  A 0.11 object is referenced from outside the store
+#: (a record file in git), so nothing in the store can show it is unneeded: **without this nothing is renamed or deleted** (round 34, FIX_DESIGN_R34 section 2).
+LOCK = "overlay"
+KNOWN_FEATURES: "dict[str, tuple[str, ...]]" = {"incompat": (), "ro_compat": (LOCK,), "compat": ()}
 FORMAT = 1
 #: How long, **inside one folder run** (``Store.presence_cached``), a listing of a fan-out folder answers "is the object
 #: there?" for an upload.  The proofs that follow an upload (the listing after it, the rename's own listing) are always
@@ -159,6 +162,8 @@ class Store:
         self._factory = factory
         self._marker_checked = False
         self._read_only_because: "list[str]" = []          # ``ro_compat`` features of the marker this version lacks
+        self.overlay_writer = False                        # set by the overlay commands and writer: only they put into a locked store
+        self.made_here = False                             # this object wrote the marker: the store did not exist before
         self.marker: "dict[str, Any]" = {}          # the marker as last read (``status`` shows it)
         #: fan-out folder -> (when it was listed, {object name: size}); shared with the clones a folder run makes
         self._presence: "dict[str, tuple[float, dict[str, int]]]" = {}
@@ -193,6 +198,7 @@ class Store:
         other._marker_checked = self._marker_checked
         other._read_only_because = self._read_only_because
         other.marker = self.marker
+        other.overlay_writer = self.overlay_writer
         other._presence = self._presence
         other._presence_ttl = self._presence_ttl
         return other
@@ -255,6 +261,7 @@ class Store:
                     f"{self.root or '/'} is not a blob store (no {MARKER}); put something in it first with `put`")
             self._refuse_unfit_root(entries, names)
             self._write_marker()
+            self.made_here = True
             self._marker_checked = True
 
     def _refuse_unfit_root(self, entries: "list[dict[str, Any]]", names: "set[str]") -> None:
@@ -298,13 +305,37 @@ class Store:
                     raise StoreError(f"{self.root} is under {'/' + '/'.join(parts[:depth + 1])}, the view folder of the "
                                      f"vault {sibling}; a payload view replaces it. Choose another folder")
 
-    def require_writable(self) -> None:
-        """Refuse a write to a store whose marker asks for features this version lacks (``ro_compat``)."""
+    @property
+    def locked(self) -> bool:
+        """Does the marker keep 0.11 writers out (``LOCK``)?"""
+        if not self._marker_checked:
+            self.check_root(create=False)
+        return LOCK in self.marker.get("ro_compat", [])
+
+    def lock(self) -> None:
+        """Put ``LOCK`` into the marker, and prove it by reading the marker back."""
+        if self.locked:
+            return
+        self.require_writable()
+        marker = dict(self.marker, ro_compat=sorted([*self.marker.get("ro_compat", []), LOCK]))
+        try:
+            self.client.upload_file(self.repo_id, self.root or "/", MARKER, json.dumps(marker).encode("utf-8"), replace=True)
+        except SeafileAPIError as exc:
+            raise _failure(f"could not lock the store against 0.11 writers: {exc}", exc) from None
+        self._read_marker()
+        if LOCK not in self.marker.get("ro_compat", []):
+            raise StoreError(f"{self.root}/{MARKER} does not show the lock written a moment ago: run the command again")
+
+    def require_writable(self, *, removes_old: bool = False) -> None:
+        """Refuse a write to a store whose marker asks for features this version lacks (``ro_compat``).  A locked store takes no new object or pin from the 0.11 commands of this
+        version either (*removes_old*: ``unpin`` and ``gc --recover``, the ways out, are allowed)."""
         if not self._marker_checked:
             self.check_root(create=False)          # the marker's feature lists are read before anything is written (R8 Gemini P5)
         if self._read_only_because:
             raise StoreError(f"{self.root}/{MARKER} needs features this version does not have "
                              f"({', '.join(self._read_only_because)}): it may read this store but not write to it; use a newer sfblob")
+        if not (self.overlay_writer or removes_old) and LOCK in self.marker.get("ro_compat", []):
+            raise StoreError(f"{self.root} is used by the new sfblob commands: the 0.11 commands may read it but not add to it (use `sfblob put`)")
 
     def _write_marker(self) -> None:
         body = json.dumps({"format": FORMAT, "id": uuid.uuid4().hex}).encode("utf-8")

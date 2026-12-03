@@ -38,6 +38,9 @@ DAY = settings.DAY
 CATCH_UP = 3600                                                     # a run that left work (its done body says ``more``) lets the next command run one again after this long, not a day (round 28: a delete of 2,000 files took four days)
 
 
+UNLOCKED = "nothing is freed: 0.11 may still write to this store, and what it refers to cannot be seen from here; stop 0.11 machines writing to it and run `sfblob migrate`"
+
+
 def pins_message(pinned: "list[str]") -> str:
     shown = ", ".join(pinned[:5]) + (f" and {len(pinned) - 5} more" if len(pinned) > 5 else "")
     return (f"this store has 0.11 pins ({shown}), which keep files for 0.11 clients: nothing is freed while they exist; when no 0.11 machine uses this store, "
@@ -393,6 +396,10 @@ class Housekeeper:
             report.blocked = True
             report.blocked_why = pins_message(pinned)
             notes.append(report.blocked_why)
+        if not self.store.locked:                       # round 34: a 0.11 object is referenced from outside the store, so while 0.11 may write here nothing is known to be unneeded
+            report.blocked = True
+            report.blocked_why = UNLOCKED
+            notes.append(UNLOCKED)
         disagreement: list[str] = st.candidates_in_use(cand, now)      # round 25, B2: a cheap structural check; the dumb second route stays as the test oracle only
         if disagreement:                                # report-only prints the disagreement and goes on (nothing is freed); a run that frees refuses (round 18, DS-r18-12)
             notes.append(f"this run found a disagreement in its own bookkeeping ({len(disagreement)} object(s), e.g. {disagreement[0][:12]}) and frees nothing; nothing was lost, please report this line")

@@ -21,6 +21,7 @@ class _WithAStore(StoreCase):
     def setUp(self) -> None:
         super().setUp()
         self.store.check_root(create=True)
+        self.store.lock()                                    # a store the overlay may free from
         self.stub.faults["listing_ids"] = 1
         self.stub.faults["replace_copies"] = 1
         self.stub.clock = 1000

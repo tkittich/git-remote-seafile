@@ -61,24 +61,23 @@ def write(store: "Store", name: str, wanted: "list[refs.Ref]") -> str:
 
 
 def remove(store: "Store", name: str) -> bool:
-    """Remove a pin: each file in its folder **by its exact name**, then the folder only if it is empty.  ``False`` when there was none
-    (a pin another run removed is not an error).
+    """Remove a pin: each file in its folder **by its exact name**.  ``False`` when there was none (a pin another run removed is not an error).
 
-    Deleting the folder as a whole lost a pin that a concurrent ``pin`` had written and read back after this listing (round 9, Opus P3):
-    a pin file written after the listing survives, and keeps the folder."""
+    **The folder is left, empty.**  Deleting it, however recently it was listed as empty, takes a pin file that a concurrent ``pin`` wrote and read back in between
+    (round 9, Opus P3; round 34, sift 1).  An empty folder is no pin."""
     folder = pin_folder(store, name)
-    store.require_writable()
+    store.require_writable(removes_old=True)
     present = [e for e in store._list(f"{store.root}/{PINS}") if e.get("name") == name]
     if not present:
         return False
     if present[0].get("type") != "dir":
         raise StoreError(f"{PINS}/{name} is not a pin folder; it is left alone")
     try:
-        for entry in store._list(folder):
-            if entry.get("type") != "dir":
-                store.client.delete_entry(store.repo_id, f"{folder}/{entry.get('name')}")
-        if not store._list(folder, fresh=True):
-            store.client.delete_entry(store.repo_id, folder)          # empty: nothing a later pin wrote can be inside it
+        files = [e for e in store._list(folder) if e.get("type") != "dir"]
+        if not files:
+            return False
+        for entry in files:
+            store.client.delete_entry(store.repo_id, f"{folder}/{entry.get('name')}")
     except SeafileAPIError as exc:
         raise StoreError(f"could not remove the pin {name!r}: {exc}") from None
     return True
@@ -113,6 +112,8 @@ def read_all(store: "Store", *, strict: bool = False) -> "dict[str, list[refs.Re
         if folder.get("type") != "dir":
             continue          # not ours: reported by the caller as foreign, never read
         inside = store._list_or_none(f"{store.root}/{PINS}/{name}", fresh=strict)
+        if inside is not None and not any(e.get("type") != "dir" for e in inside):
+            continue                                            # an empty folder is what ``remove`` leaves: no pin
         if inside is None:
             if strict:
                 raise StoreError(f"the pin folder {PINS}/{name} was listed and is gone: a pin was removed while this ran, "

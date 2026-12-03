@@ -196,6 +196,7 @@ class OverlayWriter:
     def __init__(self, store: Store, machine: str, *, ttl: "int | None" = None, now: "Callable[[], float]" = time.time, actor: "str | None" = None,
                  token: "Callable[[], str]" = lambda: os.urandom(8).hex(), cache: "MetaCache | None" = None) -> None:
         self.store, self.machine, self.ttl, self.now, self.token = store, machine, ttl, now, token
+        store.overlay_writer = True                     # the overlay's writer may put into a locked store (``store.LOCK``)
         self._risk: "bool | None" = None
         self.cache = cache                                      # record bodies by file id, folder listings by id (D104, stage 1): a convenience, every decision is re-proved
         self.last_root: "freshness.Listing | None" = None      # the root listing that showed this writer's newest witnessed pending file

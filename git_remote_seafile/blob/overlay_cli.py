@@ -277,7 +277,10 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(f"store {name}: would be set up here ({args.address}); nothing is written")
         p.result({"store": name, "created": False, "dry_run": True})
         return 0
+    store.made_here = False
     store.check_root(create=True)
+    if store.made_here:
+        store.lock()                                    # a new store: no 0.11 object can be in it
     entry: "dict[str, Any]" = {"address": args.address}
     stores[name] = entry
     _save(m, data)
@@ -321,18 +324,29 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if args.dry_run:
         for layer in plan.layers:
             p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))
-        p.line(f"store {name}: would migrate {_n(len(todo), 'folder')}, {_n(sum(len(x.files) for x in todo), 'file')}; nothing is written")
+        p.line(f"store {name}: would migrate {_n(len(todo), 'folder')}, {_n(sum(len(x.files) for x in todo), 'file')}"
+               + ("" if store.locked else " and then stop 0.11 machines from writing to it") + "; nothing is written")
         p.result({"store": name, "dry_run": True, "folders": len(todo), "files": sum(len(x.files) for x in todo), "holes": len(plan.holes)})
         return 0
     written = 0
     failed: "list[str]" = []
-    for layer, result in overlay_migrate.write_plan(sess.writer, plan):
-        if result.outcome == "stored":
-            written += 1
-            p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}")
-        else:
-            failed.append(layer.folder)
-            p.note(f"Note: {layer.folder}/ was not written: {result.why or result.outcome}")
+
+    def write(what: "overlay_migrate.Plan") -> None:
+        nonlocal written
+        for layer, result in overlay_migrate.write_plan(sess.writer, what):
+            if result.outcome == "stored":
+                written += 1
+                p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}")
+            else:
+                failed.append(layer.folder)
+                p.note(f"Note: {layer.folder}/ was not written: {result.why or result.outcome}")
+
+    write(plan)
+    if not failed and not store.locked:
+        # Everything is named: keep 0.11 writers out, then name once more what a 0.11 machine added while this ran (one already past its marker check can still be writing).
+        store.lock()
+        write(overlay_migrate.make_plan(store, sess.writer.read_store(), [Path(x) for x in args.record], every=True))
+        p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob migrate` once more if one was)")
     if plan.holes:
         by_pin: "dict[str, int]" = {}
         for pin, _h in plan.holes:

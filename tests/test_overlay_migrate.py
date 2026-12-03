@@ -6,12 +6,14 @@ from __future__ import annotations
 import json
 import pathlib
 import sys
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import pins, refs  # noqa: E402
+from git_remote_seafile.blob import overlay_cli, overlay_migrate, overlay_put, pins, refs  # noqa: E402
+from git_remote_seafile.blob import store as store_mod  # noqa: E402
 
 
 class _Old(_Cli):
@@ -19,7 +21,16 @@ class _Old(_Cli):
 
     def setUp(self) -> None:
         super().setUp()
+        self.unlock()                                       # the store is 0.11's before this machine sets it up
         self.ok("init", ADDRESS)
+
+    def unlock(self) -> None:
+        """Take the lock out of the marker: stands for a first run that did not finish (after a finished one no 0.11 machine can add an object)."""
+        marker = next(k for k in self.stub.files[self.rid] if k.endswith("/.seafile-store"))
+        data = json.loads(self.stub.files[self.rid][marker])
+        data.pop("ro_compat", None)
+        self.stub.files[self.rid][marker] = json.dumps(data).encode("utf-8")
+        self.store._marker_checked = False
 
     def old_put(self, name: str, data: bytes) -> str:
         path = self.write(name, data, base=self.elsewhere)
@@ -27,6 +38,56 @@ class _Old(_Cli):
 
     def blob_names(self) -> "list[str]":
         return sorted(k for k in self.stub.files.get(self.rid, {}) if "/blobs/" in k)
+
+
+class TheLock(_Old):
+    """Round 34, Opus 1: after ``migrate`` every object 0.11 could refer to has a name, and 0.11 writes no more."""
+
+    def old_client(self) -> "store_mod.Store":
+        old = store_mod.Store(self.store.client, self.store.repo_id, self.store.root, self.store.cache)
+        old.check_root(create=False)
+        return old
+
+    def test_an_object_a_dead_put_names_is_named_by_migrate_too(self):
+        x = self.old_put("x.txt", b"referred to from git")
+        writer = overlay_put.OverlayWriter(self.store, "m1")
+        writer.write_pending(writer.read_store().next_seq(), [x], 100)       # a 0.12 put of the same bytes that died before its layer
+        self.ok("migrate")
+        self.assertIn(f"sha256-{x[:12]}", self.ok("ls", "migrated/_unpinned"))
+
+    def test_an_object_a_0_12_name_holds_is_named_by_migrate_too(self):
+        y = self.old_put("y.txt", b"both old and new")
+        self.write("mine.txt", b"both old and new")
+        self.ok("put", "mine.txt")
+        self.ok("migrate")
+        self.assertIn(f"sha256-{y[:12]}", self.ok("ls", "migrated/_unpinned"))
+
+    def test_migrate_locks_and_a_dry_run_does_not(self):
+        self.old_put("a.txt", b"alpha")
+        self.assertIn("stop 0.11 machines", self.ok("migrate", "--dry-run"))
+        self.assertFalse(self.old_client().locked)
+        self.ok("migrate")
+        old = self.old_client()
+        self.assertTrue(old.locked)
+        with self.assertRaises(store_mod.StoreError):
+            old.put(self.write("late.txt", b"late", base=self.elsewhere))
+
+    def test_a_migration_that_did_not_finish_does_not_lock(self):
+        self.old_put("a.txt", b"alpha")
+        failed = [(overlay_migrate.Layer("migrated/_unpinned", {}), overlay_put.PutResult("failed", why="no"))]
+        with mock.patch.object(overlay_migrate, "write_plan", return_value=failed):
+            code, _out, _err = self.sf("migrate")
+        self.assertEqual(code, 1)
+        self.assertFalse(self.old_client().locked)
+
+    def test_init_locks_a_store_it_makes(self):
+        for key in [k for k in self.stub.files[self.rid] if k.endswith("/.seafile-store")]:
+            del self.stub.files[self.rid][key]
+        self.store._marker_checked = False
+        self.cfg = self.work / "cfg2"
+        self.machine = overlay_cli.Machine(home=str(self.home), config_dir=self.cfg, cwd=lambda: self.cwd, env={}, label="m2", open_store=lambda address: self.store, now=self.now)
+        self.ok("init", ADDRESS)
+        self.assertTrue(self.old_client().locked)
 
 
 class TheMigration(_Old):
@@ -76,7 +137,8 @@ class TheMigration(_Old):
         a, c = self.old_put("a.txt", b"alpha"), self.old_put("c.txt", b"loose")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
         self.ok("migrate")
-        d = self.old_put("d.txt", b"another loose one")             # a bare 0.11 put from another machine, after the first migration
+        self.unlock()
+        d = self.old_put("d.txt", b"another loose one")             # a bare 0.11 put from another machine, between two runs
         self.ok("migrate")
         listing = self.ok("ls", "migrated/_unpinned")
         for h in (c, d):
@@ -108,14 +170,14 @@ class TheMigration(_Old):
         self.assertIn("would migrate 1 folder", out)
         self.assertEqual(len(self.writer.read_store().layers), layers)
 
-    def test_an_object_an_overlay_put_stored_is_not_called_unpinned(self):
+    def test_an_object_an_overlay_put_stored_is_named_under_unpinned_too(self):
         self.write("n.txt", b"overlay bytes")
         self.ok("put", "n.txt")
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
         code, out, err = self.sf("migrate", "--json")
         self.assertEqual(code, 0, err)
-        self.assertEqual(json.loads(out)["folders"], 1, "only the pin: the object of the overlay put is named already")
+        self.assertEqual(json.loads(out)["folders"], 2, "0.11 may refer to those bytes from outside the store: naming too much costs nothing (round 34)")
 
     def test_init_says_a_store_with_pins_is_a_0_11_store(self):
         a = self.old_put("a.txt", b"alpha")
@@ -156,6 +218,7 @@ class TheRound27Findings(_Old):
         """Gemini 4.2.1: the taken names were the last component only, so a second ``sub/a.txt`` replaced the first in the view."""
         one = self.old_put("one.txt", b"first")
         self.ok("migrate", "--record", str(self.record_for("sub/a.txt", one)))
+        self.unlock()
         two = self.old_put("two.txt", b"second")
         self.ok("migrate", "--record", str(self.record_for("sub/a.txt", two, 6)))
         self.assertIn("a.txt  5 bytes", self.ok("ls", "migrated/_unpinned/sub", "--long"), "the first file keeps the name it has (it was replaced by the second before)")

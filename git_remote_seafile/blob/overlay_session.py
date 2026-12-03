@@ -117,10 +117,14 @@ def load_config(m: Machine) -> "dict[str, Any]":
 
 def open_address(m: Machine, address: str) -> Store:
     if m.open_store is not None:
-        return m.open_store(address)
+        store = m.open_store(address)
+        store.overlay_writer = True
+        return store
     from . import cli
     try:
-        return cli.open_store(address, str(m.objects_dir) if m.objects_dir else None)
+        store = cli.open_store(address, str(m.objects_dir) if m.objects_dir else None)
+        store.overlay_writer = True
+        return store
     except cli.UsageError as exc:
         raise Refusal("bad-address", str(exc), "sfblob init seafile://LIBRARY/FOLDER") from None
 

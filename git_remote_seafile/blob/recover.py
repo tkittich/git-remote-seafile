@@ -53,7 +53,7 @@ def _fanout_folders(store: "Store") -> "list[str]":
 
 def recover(store: "Store", witness: "str | None" = None) -> Recovery:
     """Rename back every pinned tombstone whose object is absent; report the rest (see the module text)."""
-    store.require_writable()
+    store.require_writable(removes_old=True)
     held = pins.read_all_verified(store, witness)
     pinned = {r.hex for wanted in held.values() for r in wanted}
     report = Recovery()

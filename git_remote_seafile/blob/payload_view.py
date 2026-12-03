@@ -40,7 +40,7 @@ class PayloadView(Store):
                                  "(--payload-vault reads <vault>/payload/objects)")
             self._marker_checked = True
 
-    def require_writable(self) -> None:
+    def require_writable(self, *, removes_old: bool = False) -> None:
         raise StoreError(READ_ONLY.format(what="a write"))
 
     def put(self, *args: Any, **kwargs: Any) -> Any:
