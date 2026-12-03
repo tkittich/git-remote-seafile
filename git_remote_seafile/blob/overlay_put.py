@@ -341,8 +341,9 @@ class OverlayWriter:
                 self.cache.put_body(sf_id, size, data)
 
     def _read(self, rel: str, entry: "dict[str, Any]") -> "tuple[str, int, bytes] | None":
-        """The file as listed, or ``None`` when it is gone (its writer deleted it between the listing and this read): a vanished file is not a corrupt one, so it is left out of
-        the read, and the stale-read check sees it again if the proved root still shows it (round 20, D79; DeepSeek)."""
+        """The file as listed.  ``None`` only for a **pending** file that is gone (its writer deleted it between the listing and this read, round 20, D79): a vanished file is not a corrupt one.
+        A listed layer, delete or setting is permanent: one that cannot be read makes the whole read incomplete (``NotFresh``), because leaving it out lets what it keeps be deleted
+        (round 34, Gemini D1).  Every reader of the records comes through here."""
         size = entry.get("size")
         key = (rel, entry.get("id"), size)                   # the file id too: another file under the name is another body (round 30, Gemini 6.1, 6.4)
         data = self._bodies.get(key) if isinstance(size, int) else None
@@ -366,7 +367,9 @@ class OverlayWriter:
         if data is None:
             data = self.client.get_file_bytes(self.repo, self._folder(rel))
             if data is None:
-                return None
+                if rel.startswith("pending/"):
+                    return None
+                raise freshness.NotFresh(f"{rel} is listed and cannot be read: nothing is decided from a read with a record missing (run it again; if it stays, `status` and the server's logs say why)")
             if isinstance(size, int) and len(data) == size:
                 self._bodies[key] = data                    # a record is write-once and named by its own hash: the same name at the same size is the same bytes (D77)
                 if self.cache is not None:
