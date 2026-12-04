@@ -17,7 +17,7 @@ from .config import RemoteConfig
 from .git_util import PACK_BIG_FILE_THRESHOLD, clean_git_env, run_git_checked
 from .lock import RemoteLock, describe_ownership_failure
 from .packs import fetch_pack_artifact, is_valid_pack_name
-from .refs import REF_NAMESPACES, is_conflict_copy, is_valid_ref_name, iter_refs
+from .refs import REF_NAMESPACES, is_conflict_copy, is_numbered_copy, is_valid_ref_name, iter_refs
 from .units import format_bytes
 
 #: Ref prefixes the mirror in :func:`compact_repository` carries into the
@@ -124,6 +124,8 @@ def refs_outside_namespaces(client: SeafileClient, repo_id: str, repo_path: str)
                         f"{full} (a Seafile conflict copy -- see RUNBOOK.md, \"Conflict Artifacts\"; "
                         "`git-remote-seafile doctor <url>` lists every one)"
                     )
+                elif is_numbered_copy(name) and is_valid_ref_name(f"refs/{prefix}x"):
+                    continue          # never a ref (the ref walk names it and skips it), and gc removes no object
                 elif not is_valid_ref_name(full):
                     problems.append(f"{full} (not a valid git ref name)")
             else:

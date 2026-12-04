@@ -70,8 +70,13 @@ class TestAPushNeverReplacesAFolderOfRefs(E2ETestCase):
         files["/copy/refs/heads/main (1)"] = files["/copy/refs/heads/main"]
         files["/copy/refs/heads/v1 (1).0"] = files["/copy/refs/heads/main"]
         self.assertEqual(self._refs("copy"), ["refs/heads/main", "refs/heads/v1.0"])
-        proc = run_helper(["gc", self.url("copy")], src, self.env, check=False)
-        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        commit_file(src, "b.txt", "two\n", "c2", self.env)
+        run_git(["push", "origin", "main"], src, self.env)          # a second pack, so gc has work to do
+        proc = run_helper(["gc", self.url("copy"), "--min-packs", "2"], src, self.env, check=False)
+        said = proc.stdout + proc.stderr
+        self.assertEqual(proc.returncode, 0, said)
+        self.assertNotIn("Refusing", said)
+        self.assertEqual(len([p for p in self.stub.packs("/copy") if p.endswith(".pack")]), 1, said)
 
     def test_a_folder_that_appears_after_the_check_is_not_replaced_by_a_new_branch(self):
         src = self._repo("late")

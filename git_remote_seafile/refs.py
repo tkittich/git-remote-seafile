@@ -62,6 +62,11 @@ CONFLICT_MARKER = " (SFConflict "
 _NUMBERED_COPY = re.compile(r" \(\d+\)(\.[^.]*)?$")
 
 
+def is_numbered_copy(name: str) -> bool:
+    """True for ``<name> (N)``, which no ref can be called."""
+    return _NUMBERED_COPY.search(name) is not None
+
+
 def is_conflict_copy(name: str) -> bool:
     """True for a file Seafile created to hold the loser of a concurrent write."""
     return CONFLICT_MARKER in name
@@ -327,7 +332,7 @@ def iter_refs(
                     )
                     sys.stderr.flush()
                     continue
-                if _NUMBERED_COPY.search(name):
+                if is_numbered_copy(name):
                     # Left by a create that was sent twice or lost a race.  It is not a ref;
                     # stopping gc over it would help nobody (gc removes no object).
                     sys.stderr.write(
