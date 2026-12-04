@@ -251,9 +251,9 @@ The six alternatives people reach for first — a live working tree in a synced 
 ### Recommended: an isolated tool install
 `uv` and `pipx` each install the package into its own environment and put `git-remote-seafile` and `git-seafile-snapshot` on your `PATH`, which is where Git has to find the helper:
 ```bash
-uv tool install git+https://github.com/tkittich/git-remote-seafile.git
+uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.8
 # or
-pipx install git+https://github.com/tkittich/git-remote-seafile.git
+pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.8
 ```
 To upgrade, repeat the command with `--force`. Then run `git-remote-seafile doctor` to check the login. The two sections below install from a checkout, for development.
 
@@ -280,7 +280,7 @@ Upgrade by reinstalling. There is no migration step and no state stored outside 
 
 ```bash
 # installed with uv or pipx: repeat the install command with --force
-uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git
+uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.8
 
 # installed from a checkout:
 cd /path/to/your/checkout
@@ -682,7 +682,7 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 **Recommended setup:**
 
 - **One writer at a time**, finished before the next starts: not two machines, two terminals or a scheduled job beside you. One person is safer, not automatically safe.
-- **Connect directly to one Seafile server**, with no caching proxy in front of the API or file downloads. Single CE and Pro 13.0 containers are what has been tested; clusters and other storage backends have not.
+- **Connect directly to one Seafile server**, with no caching proxy in front of the API or file downloads (the tool asks for fresh answers; a cache that ignores that still breaks the lock). Single CE and Pro 13.0 containers are what has been tested; clusters and other storage backends have not.
 - **Keep library history** (a period of days, or everything; section 8.0.1). It is the only undo on the server. With "Don't keep history" a loss is final.
 - **Keep another full clone** somewhere else. Any complete clone can push lost commits again.
 - **Upgrade every machine** that uses a repository. One client older than v0.10.8 brings the old risks back for everyone.
