@@ -1,4 +1,4 @@
-"""Two uploaders repair one damaged object at once, listings fresh: an object must end under its name, whatever the order of their requests (LFS and payload settle)."""
+"""Two uploaders repair one damaged object at once, listings fresh: an object must end under its name, whatever the order of their requests (LFS and payload settle).."""
 from __future__ import annotations
 
 import pathlib
@@ -10,6 +10,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "tools"))
 sys.path.insert(0, str(ROOT / "tests"))
 
+import seafile_snapshot as snap  # noqa: E402
 from test_settle_parity import DIR, NAME, SIZE, _Server  # noqa: E402
 
 from git_remote_seafile.lfs import LFSTransferAgent  # noqa: E402
@@ -76,6 +77,52 @@ class TwoWritersOfOneDamagedObject(unittest.TestCase):
             order = "".join("AB"[(n >> i) & 1] for i in range(8))
             with self.subTest(order=order):
                 self.assertEqual(self.run_order(order).get(NAME), SIZE)
+
+
+class _Landing(_Server):
+    """Says where a rename landed, as the real client does."""
+
+    def rename_entry_result(self, repo, path, new):
+        before = set(self.files)
+        if not self.rename_entry(repo, path, new):
+            return 404, None
+        return 200, next(iter(set(self.files) - before))
+
+
+class _LandingView(_View):
+    def rename_entry_result(self, repo, path, new):
+        return self.turn.go(self.me, lambda: self.server.rename_entry_result(repo, path, new))
+
+
+class TwoWritersOfOneDamagedPayloadObject(unittest.TestCase):
+    def test_every_order_of_the_first_ten_requests(self):
+        for n in range(1024):
+            order = "".join("AB"[(n >> i) & 1] for i in range(10))
+            server, turn = _Landing({NAME: 9, "tA": SIZE, "tB": SIZE}), _Turn(order)
+
+            def writer(me: str, server: "_Landing" = server, turn: _Turn = turn) -> None:
+                try:
+                    snap._commit_object(_LandingView(server, me, turn), "rid", DIR, "t" + me, NAME, SIZE)
+                finally:
+                    with turn.cv:
+                        turn.done.add(me)
+                        turn.cv.notify_all()
+
+            threads = [threading.Thread(target=writer, args=(me,)) for me in "AB"]
+            for t in threads:
+                t.start()
+            for t in threads:
+                t.join(30)
+            with self.subTest(order=order):
+                self.assertEqual(server.files.get(NAME), SIZE)
+
+
+class ASuccessThatNamesNoLanding(unittest.TestCase):
+    def test_the_payload_reports_it_and_deletes_nothing(self):
+        server = _Landing({NAME: 9, f"{NAME} (1)": SIZE, "t": SIZE})
+        server.rename_entry_result = lambda repo, path, new: (200, None)          # type: ignore[method-assign]
+        self.assertFalse(snap._commit_object(server, "rid", DIR, "t", NAME, SIZE))
+        self.assertEqual(server.deleted, [])
 
 
 if __name__ == "__main__":

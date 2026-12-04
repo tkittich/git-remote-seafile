@@ -7,8 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- **A full `gc` could delete the only pack holding the newest commits** when a ref was answered from an older state or written very late. It now keeps unreachable objects (`repack -k`), so it no longer removes the objects of deleted or force-pushed branches. Also in 0.10.7 and earlier.
-- A rename answered by a redirect that names no landing counts as done (nothing else is deleted); a push whose upload check failed removes no name the check did not list.
+- `gc` gives its output packs a name of their own run: a delete from an earlier run that arrived late could remove a later pack of the same bytes.
+
+- **A full `gc` could delete the only pack holding the newest commits** when a ref was answered from an older state or written very late. It now keeps unreachable objects (`repack -k`), so it no longer removes the objects of deleted or force-pushed branches. The bug is in 0.10.7 and earlier.
+- A rename answered by a redirect that names no landing is reported as a failed upload and deletes nothing; a push whose upload check failed removes no name the check did not list.
 
 - Folder times: `put` records the time of every folder it reads whole, and keeps empty folders (they were dropped silently); `get` makes them and sets the times last, only on folders it made or wrote into. A change to a folder's time alone is stored.
 - The guard against a copied store missed small stores and was switched off by later puts. It now also refuses on a late layer that others were built on, and on the new store's first record (`origin`) being listed after a later record's deadline; late layers a `put` replaced itself are no longer counted.

@@ -108,6 +108,21 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         self.assertIn("error", resp)
         self.assertEqual(self.stored(), {self.path: self.DATA})
 
+    def test_a_damaged_object_is_repaired_with_the_own_copy_and_another_writers_copy_stays(self):
+        theirs = self.path + " (1)"
+        self.stub.files.setdefault(REPO_ID, {}).update({self.path: b"x" * 9, theirs: self.DATA})
+        resp = self.upload()
+        self.assertNotIn("error", resp)
+        self.assertEqual(self.stored(), {self.path: self.DATA, theirs: self.DATA})
+
+    def test_a_rename_that_names_no_landing_is_an_error_and_touches_no_other_name(self):
+        theirs = self.path + " (1)"
+        self.stub.files.setdefault(REPO_ID, {}).update({self.path: b"x" * 9, theirs: self.DATA})
+        with patch.object(self.client, "rename_entry_result", return_value=(200, None)):
+            resp = self.upload()
+        self.assertIn("did not say where the object landed", resp["error"]["message"])
+        self.assertEqual((self.stored()[self.path], self.stored()[theirs]), (b"x" * 9, self.DATA))
+
     def test_a_local_object_that_does_not_hash_to_the_oid_replaces_nothing(self):
         self.stub.files.setdefault(REPO_ID, {})[self.path] = self.DATA
         Path(self.local).write_bytes(self.DATA[:400])    # no size in the request: the hash decides

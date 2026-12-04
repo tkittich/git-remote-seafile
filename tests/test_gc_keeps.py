@@ -35,6 +35,8 @@ class AnOldRefAnswer(unittest.TestCase):
         stub.files[REPO_ID][ref] = values[0]          # what gc is told: the value before the second push
         result = gc.compact_repository(SeafileClient(server_url=stub.base_url, token="e2e-token"), REPO_ID, "/gcrepo", verbose=False, allow_low_disk=True)
         self.assertEqual(result["status"], "ok", result)
+        made = [p.rsplit("/", 1)[-1] for p in stub.packs("/gcrepo") if p.endswith(".pack")]
+        self.assertRegex(" ".join(made), r"^pack-gc[0-9a-f]{8}-[0-9a-f]{40}\.pack$", "a name of this run, never one an earlier run could have deleted (r44)")
         stub.files[REPO_ID][ref] = values[1]
         clone = run_git(["clone", "-q", "seafile://testlib/gcrepo", str(work / "clone")], work, env, check=False)
         self.assertEqual(clone.returncode, 0, clone.stderr)
