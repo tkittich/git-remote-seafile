@@ -726,7 +726,7 @@ def _cmd_gc(rest: list[str]) -> int:
     try:
         from .config import RemoteConfig, remote_name_for_url
         helper = RemoteHelper("gc", url)
-        # A full gc keeps only what the refs it can list reach.  On Pro a folder
+        # A full gc mirrors only the refs it can list.  On Pro a folder
         # permission can hide refs from an account that is not the owner (ROADMAP
         # B2, measured); the tail merge prunes nothing, so only this path asks.
         risk = None if "--allow-non-owner" in rest else helper.client.hidden_history_risk(
@@ -735,7 +735,7 @@ def _cmd_gc(rest: list[str]) -> int:
             from .client import owner_advice
             advice = owner_advice(risk, "--allow-non-owner")
             return _error(
-                f"Compaction refused: {risk}; gc would delete the objects only those refs "
+                f"Compaction refused: {risk}; gc cannot see the refs "
                 f"reach. Nothing was changed. For gc, {advice}."
             )
         from .gc import compact_repository, describe_size_delta

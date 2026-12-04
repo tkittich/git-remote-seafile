@@ -23,6 +23,9 @@ class TheReply(unittest.TestCase):
             with self.subTest(location):
                 self.assertEqual(answer(301, location), (200, None))
 
+    def test_a_landing_of_dot_dot_names_nothing(self):
+        self.assertEqual(answer(301, "http://s/api2/repos/r/file/?p=/d/.."), (200, None))
+
     def test_a_307_renamed_nothing(self):
         self.assertEqual(answer(307, "https://s/api2/repos/r/file/?p=/d/tmp"), (307, None))
 

@@ -117,5 +117,13 @@ class TwoWritersOfOneDamagedPayloadObject(unittest.TestCase):
                 self.assertEqual(server.files.get(NAME), SIZE)
 
 
+class ASuccessThatNamesNoLanding(unittest.TestCase):
+    def test_the_payload_reports_it_and_deletes_nothing(self):
+        server = _Landing({NAME: 9, f"{NAME} (1)": SIZE, "t": SIZE})
+        server.rename_entry_result = lambda repo, path, new: (200, None)          # type: ignore[method-assign]
+        self.assertFalse(snap._commit_object(server, "rid", DIR, "t", NAME, SIZE))
+        self.assertEqual(server.deleted, [])
+
+
 if __name__ == "__main__":
     unittest.main()

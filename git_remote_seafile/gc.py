@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import sys
@@ -795,7 +796,7 @@ def tail_merge(
             res = run_git_checked(
                 ["-C", str(bare_repo), "-c", f"core.bigFileThreshold={PACK_BIG_FILE_THRESHOLD}",
                  "pack-objects", "-q", f"--max-pack-size={cfg.max_pack_bytes}",
-                 str(local_pack_dir / "pack-tail")],
+                 str(local_pack_dir / f"pack-tail-{os.urandom(4).hex()}")],
                 scratch_env,
                 input="\n".join(shas) + "\n",
                 text=True,
@@ -1153,6 +1154,12 @@ def compact_repository(
             maybe_renew()
             if res.returncode != 0:
                 raise RuntimeError(f"git repack failed: {res.stderr}")
+
+            # A gc's output gets a name no pack ever had.  git names a pack after its bytes, so an output could take the name of one an earlier gc deleted, and that delete,
+            # arriving late or twice, removed it (reproduced, review r44).
+            run = os.urandom(4).hex()
+            for made in list(local_pack_dir.glob("pack-*.*")):
+                made.replace(made.with_name(f"pack-gc{run}-{made.name[len('pack-'):]}"))
 
             # 6. Locate the consolidated packfile
             new_packs = list(local_pack_dir.glob("pack-*.pack"))

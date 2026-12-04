@@ -200,6 +200,19 @@ class TestSplitOnRefusal(unittest.TestCase):
         deleted = [c.args[1] for c in self.h.client.delete_entry.call_args_list]
         self.assertEqual(deleted, [f"/git-repo/objects/pack/{idx}"])
 
+    def test_a_new_pack_neither_listing_showed_is_not_removed(self):
+        """A pack folder answered short or 404 twice: another push's same-named pack looks new and then missing."""
+        idx = f"pack-{'a' * 40}.idx"
+        self.h.client.list_dir.side_effect = lambda rid, path: (
+            [] if "objects/pack" not in path or not self.h.client.upload_file.called else [{"name": idx, "size": 5}])
+        self.h.client.upload_file.side_effect = None
+        with patch("git_remote_seafile.helper.get_objects_to_push", return_value=["x"]), \
+                patch("git_remote_seafile.helper.create_packfile", return_value=("a" * 40, b"P" * PACK, b"idx")), \
+                patch("sys.stderr", io.StringIO()):
+            with self.assertRaises(_PackVerifyFailed):
+                self.h._upload_push_pack(self.lock, self.pending, None)
+        self.assertEqual([c.args[1] for c in self.h.client.delete_entry.call_args_list], [f"/git-repo/objects/pack/{idx}"])
+
     def test_a_pack_the_remote_already_holds_is_not_uploaded_again(self):
         """fable-B1 (AA37): ``replace=True`` over a held name, landing truncated, destroyed it."""
         names = [f"pack-{'a' * 40}.idx", f"pack-{'a' * 40}.pack"]
