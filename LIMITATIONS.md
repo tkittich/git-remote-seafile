@@ -9,7 +9,7 @@ This page is about **v0.10.8**. A Seafile server stores files and runs no git. I
 | Setup | Status |
 |---|---|
 | One Seafile server (CE or Pro 13.0), reached directly; one person or several, including pushes at the same moment | Supported: the lock makes them take turns |
-| Several users, behind an unusual network (below) or slow enough to lose the lock | See "Rare cases": the lock is not an absolute guarantee |
+| Unusual timing or networks (a very slow or stalling link, a machine that sleeps mid-push) | Mostly works; see "Rare cases": the lock is not an absolute guarantee |
 | Another server version, a cluster, another storage backend | Untested |
 | A caching proxy in front of the API or file downloads | **Not supported** |
 | Seafile desktop sync on the library that holds the remote | **Not supported** |
@@ -47,7 +47,7 @@ These need unusual timing or an unusual setup. They are listed so that you know 
 ## To keep your work safe
 
 1. Use v0.10.8 or later on every machine; do not use 0.11 (not released).
-2. One writer at a time where you can.
+2. Several people can push; do not use `unlock --force` unless that other push has really stopped, and do not keep the remote's library in desktop sync or edit it in the web interface.
 3. Connect directly to one Seafile server.
 4. Keep library history (7 to 30 days or more).
 5. Keep another full clone somewhere else.
