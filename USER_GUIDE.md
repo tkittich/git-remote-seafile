@@ -681,7 +681,7 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 
 **Recommended setup:**
 
-- **One writer at a time**, finished before the next starts: not two machines, two terminals or a scheduled job beside you. One person is safer, not automatically safe.
+- **Several people can push**, also at the same moment: the lock makes them take turns. It is not an absolute guarantee under unusual conditions (a stalling network, a machine that sleeps mid-push; see [LIMITATIONS.md](LIMITATIONS.md)).
 - **Connect directly to one Seafile server**, with no caching proxy in front of the API or file downloads (the tool asks for fresh answers; a cache that ignores that still breaks the lock). Single CE and Pro 13.0 containers are what has been tested; clusters and other storage backends have not.
 - **Keep library history** (a period of days, or everything; section 8.0.1). It is the only undo on the server. With "Don't keep history" a loss is final.
 - **Keep another full clone** somewhere else. Any complete clone can push lost commits again.
@@ -690,13 +690,25 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 | What you do | Safe? |
 |---|---|
 | `clone`, `fetch` | Yes: they delete nothing. An old answer from a cache can make one fail or show an older state. |
-| `push`, one writer | Yes under the setup above. |
-| Two pushes at the same time | **Not guaranteed**: one branch update can be lost. Its commits stay in the pusher's clone, and `gc` does not remove them from the remote. |
+| `push`, also several at the same time | Yes under the setup above: the lock makes them take turns. |
+| A push under unusual conditions (old answers from a cache, a stalling network, a machine that sleeps) | **Not guaranteed**: one branch update can be lost. Its commits stay in the pusher's clone, and `gc` does not remove them from the remote. |
 | `gc`, `gc --tail`, automatic tail merge | Yes: they remove no object. |
 | `push origin :branch` (deleting a remote branch) | **Not guaranteed** if the request is delayed or repeated: it can remove a branch pushed again in the meantime. |
 | `unlock --force` | Only when you know no push is running; nothing checks it. |
 | Git LFS upload | Yes under the setup above, including two machines repairing one damaged object when the server's answers are current. |
 | `git seafile-snapshot payload gc` with deletion | **Not guaranteed** while another machine snapshots into the same vault: it can remove an object that machine has just reused. Run it when no other machine is writing. |
+
+### Supported setups
+
+| Setup | Status |
+|---|---|
+| One Seafile server (CE or Pro 13.0), reached directly; one person or several, including pushes at the same moment | Supported: the lock makes them take turns |
+| The lock under unusual conditions | Not an absolute guarantee (see above) |
+| A cluster of several Seafile nodes, or another storage backend | Untested |
+| A caching proxy in front of the API or file downloads | **Not supported**: it can let two pushes both hold the lock |
+| Seafile desktop sync on the library that holds the remote | **Not supported**: the sync client rewrites files underneath git |
+| Clients older than v0.10.8 on the same repository | **Not supported** |
+| Editing, deleting or restoring the repository's files in the web interface while it is in use | **Not supported** |
 
 ---
 

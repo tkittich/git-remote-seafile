@@ -12,7 +12,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 A fixes-only release of the 0.10 line: data-safety fixes.
 
 ### Documented
-- What is safe and what is not guaranteed when several things write at once, and the recommended setup (User Guide section 9).
+- What is safe, what is not guaranteed, supported setups (LIMITATIONS.md), and the recommended setup (User Guide section 9).
 
 ### Fixed
 - **Every listing and file read now asks the server afresh** (a one-off query parameter and `Cache-Control: no-cache`). Behind a proxy that caches by URL, an old answer could let two pushes both hold the lock.
