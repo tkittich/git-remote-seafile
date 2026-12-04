@@ -78,6 +78,8 @@ identity and the first CI failures of a release have always been environmental.
 
 ## Rules that are enforced by tests (so you will hit them)
 
+- **Deletes are listed and designed first.** Every server delete, rename and overwrite outside the blob store is a row of
+  `tests/test_delete_inventory.py` with its pattern and verdict. A new one, small repairs included, needs a design review before the code.
 - **The snapshot tool is a package** (`git_remote_seafile/snapshot/`, ordinary modules; until 0.11 it was one
   generated file built from parts, and that machinery is gone). A top-level name is defined in exactly one
   module; a module reaches another **through the module** (`gitrun.git(...)`, after `from . import gitrun`),
