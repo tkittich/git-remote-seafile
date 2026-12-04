@@ -31,8 +31,8 @@ The full table and the recommended setup: [User Guide, v0.10.8](https://github.c
 
 ```bash
 # 1. Install (the snapshot tool comes with it; both land on your PATH)
-uv tool install git+https://github.com/tkittich/git-remote-seafile.git
-#    or: pipx install git+https://github.com/tkittich/git-remote-seafile.git
+uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.8
+#    or: pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.8
 
 # 2. Check the login and the destination. With the Seafile desktop client
 #    installed and signed in there is nothing to configure.
