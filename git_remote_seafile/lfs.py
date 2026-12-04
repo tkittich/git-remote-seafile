@@ -306,6 +306,8 @@ class LFSTransferAgent:
                         raise RuntimeError("the server accepted the rename but did not say where the object landed; "
                                            "nothing was stored, push again")
                     ours = landing if landing and landing != filename else None
+                    if status not in (200, 201):
+                        ours = temp          # nothing was renamed: no numbered copy is ours to move or delete
                 else:
                     self.client.rename_entry(self.repo_id, f"{parent_dir}/{temp}", filename)
                 # A 2xx is an acknowledgement, not a proof: a proxy that answers success for a

@@ -17,7 +17,8 @@ from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
 from .store import Store, StoreError, StoreTransportError
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _rescue_any, _sha256, _size, _view_at, _what, _who_wrote)
+from .tree import is_link_or_junction
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _rescue_any, _sha256, _size, reading_at, _view_at, _what, _who_wrote)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -136,12 +137,51 @@ def _prefetch_small(m: Machine, entry: "dict[str, Any]", store: Store, tgt: "_Ta
         pass
 
 
+class _FolderTimes:
+    """The folder times a ``get`` restores: only on folders it made or wrote into, below the destination, after everything else."""
+
+    def __init__(self) -> None:
+        self.changed: "set[str]" = set()
+        self._want: "dict[str, tuple[str, str, int]]" = {}          # case-folded target -> (target, safe root, mtime_ns; 0: leave it)
+        self._root: "dict[str, str]" = {}
+
+    def making(self, root: str, folder: Path) -> None:
+        """Before ``make_dirs_under``: what does not exist yet is changed, and so is the folder the first of them goes into."""
+        at = Path(folder)
+        while not at.exists() and at != at.parent:
+            self.changed.update((str(at), str(at.parent)))
+            at = at.parent
+
+    def wanted(self, root: str, target: Path, stored: str, mtime_ns: int) -> None:
+        if os.path.normcase(str(target)) == os.path.normcase(str(Path(root))):
+            return
+        key = str(target).casefold()
+        if self._root.setdefault(key, stored) != stored:          # two stored folders, one target on this volume: neither time
+            mtime_ns = 0
+        self._want[key] = (str(target), root, mtime_ns)
+
+    def apply(self) -> "list[str]":
+        unset: "list[str]" = []
+        for target, root, mtime_ns in sorted(self._want.values(), key=lambda x: -len(x[0])):
+            if not mtime_ns or target not in self.changed:
+                continue
+            try:
+                if os.path.islink(target) or is_link_or_junction(Path(target)):          # Windows cannot set a time without following a link
+                    raise OSError("is a link now")
+                names.ensure_contained(root, target)
+                os.utime(target, ns=(mtime_ns, mtime_ns))
+            except (OSError, OverflowError, ValueError, NamesError) as exc:
+                unset.append(f"{target}: {exc}")
+        return unset
+
+
 def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store
     read_warning(store, p)
     st = sess.writer.read_store()
-    view = _view_at(st, args.at, overlay_ops.server_now(store, st))
+    view, folders = reading_at(st, args.at, overlay_ops.server_now(store, st))
+    known: "dict[str, Any]" = {**dict.fromkeys(folders), **view}          # a name that is only an empty folder can be asked for
     flavor = m.flavor
     home = m.realpath(m.home)
     restored = skipped = failed = 0
@@ -151,7 +191,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     results: "list[dict[str, Any]]" = []
     folded: "dict[str, str]" = {}
     fold = _folds_case(m)
-    plans = [(typed, _resolve(m, entry, view, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
+    times = _FolderTimes()
+    plans = [(typed, _resolve(m, entry, known, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
     for typed, tgt in plans:
         if tgt.route == "name":                                                                 # a path needs no comment; a stored name says what it was taken for
             p.line(f"{typed}: used as a stored name ({tgt.name or 'the whole store'})")
@@ -173,6 +214,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 raise Refusal("needs-output", f"{tgt.name} is a name from outside your own place: it is not written anywhere by itself", f"sfblob get {tgt.typed} -o DIR")
         matched = _under(view, tgt.name, home=not tgt.top)
         single = len(matched) == 1 and matched[0] == tgt.name
+        inside = [] if single else _under(folders, tgt.name, home=not tgt.top)
         if not args.dry_run and len(matched) >= 2:
             _prefetch_small(m, entry, store, tgt, args, matched, view, single, own)
         for stored in matched:
@@ -212,6 +254,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     failed += 1
                     continue
             try:
+                times.making(dest_root, tpath.parent)
                 names.make_dirs_under(dest_root, tpath.parent)
                 names.ensure_contained(dest_root, str(tpath.parent))
                 _fetch(store, p, stored, h, tpath, bool(args.overwrite), size=size)
@@ -232,12 +275,32 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 failed += 1
                 results.append({"path": stored, "to": str(tpath), "status": "failed"})
                 continue
+            times.changed.add(str(tpath.parent))
             p.line(line)
             restored += 1
             total += size
             results.append({"path": stored, "to": str(tpath), "status": "restored"})
         if transport:
             break
+        for stored in inside:
+            if stored == tgt.name and (tgt.contents or tgt.top):          # asked for what is in it: the folder itself is the destination, not ours to set
+                continue
+            try:
+                dest_root, target = _destination(m, entry, tgt, args, stored, False, own)
+                if args.dry_run:
+                    continue
+                tpath = Path(str(target))
+                if not tpath.exists() and not tpath.is_symlink():
+                    times.making(dest_root, tpath)
+                    names.make_dirs_under(dest_root, tpath)
+                times.wanted(dest_root, tpath, stored, folders[stored])
+            except (NamesError, OSError) as exc:
+                problems.append(f"{stored}/: {exc}")
+                failed += 1
+    if not args.dry_run and not transport:          # last, after every write into them (a run again after a break sets them)
+        unset = times.apply()
+        if unset:
+            p.note(f"Note: some folder times were not set: {len(unset)} (first: {unset[0]})")
     for pr in problems:
         p.note(f"Skipped: {pr}")
     if transport:

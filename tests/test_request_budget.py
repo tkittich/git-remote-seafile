@@ -11,7 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 #: requests of each command, run in this order on one store (20 small files in one folder)
-BUDGET = {"put (new)": 135, "put (unchanged)": 18, "ls": 8, "status": 22, "get (cold)": 48, "delete": 44, "undo": 32}
+BUDGET = {"put (new)": 149, "put (unchanged)": 20, "ls": 10, "status": 22, "get (cold)": 48, "delete": 44, "undo": 32}
 SLACK = 0.10
 
 

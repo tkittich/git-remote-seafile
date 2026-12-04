@@ -145,12 +145,13 @@ def sha256_file(path: Path) -> "tuple[str, int]":
     return h.hexdigest(), n
 
 
-def tree_of(specs: "list[tuple[FileSpec, str, int]]", complete: "list[str]") -> "dict[str, Any]":
-    """The layer's ``tree`` object per folder from ``(spec, hash, size)`` rows and the folders the layer is complete for.  A duplicate path, or a file and a folder of one name,
+def tree_of(specs: "list[tuple[FileSpec, str, int]]", complete: "list[str]", folders: "dict[str, int] | None" = None) -> "dict[str, Any]":
+    """The layer's ``tree`` object per folder from ``(spec, hash, size)`` rows, the folders the layer is complete for and the *folders* it read (path -> mtime_ns; empty ones too).  A duplicate path, or a file and a folder of one name,
     raises ``StoreError`` here, before anything is written."""
     t: dict[str, dict[str, list]] = {"": {}}
     files: set[str] = set()
-    for c in complete:
+    times = folders or {}
+    for c in (*complete, *(f for f in times if f)):
         parts = c.split("/")
         for i in range(len(parts)):
             t.setdefault("/".join(parts[:i + 1]), {})
@@ -159,6 +160,8 @@ def tree_of(specs: "list[tuple[FileSpec, str, int]]", complete: "list[str]") -> 
         if spec.path in files:
             raise StoreError(f"{spec.path} is named twice in one put")
         files.add(spec.path)
+        if spec.path in times:
+            raise StoreError(f"{spec.path} is a file and a folder in one put")
         parts = spec.path.split("/")
         for i in range(len(parts) - 1):
             t.setdefault("/".join(parts[:i + 1]), {})
@@ -175,7 +178,7 @@ def tree_of(specs: "list[tuple[FileSpec, str, int]]", complete: "list[str]") -> 
         if folder == "" and not ents:
             continue
         rows = [[n, "d"] if e == ["d"] else [n, "f", *e[1:]] for n, e in sorted(ents.items(), key=lambda kv: kv[0].encode("utf-8"))]
-        tree[folder] = {"mtime_ns": 0, "entries": rows}
+        tree[folder] = {"mtime_ns": times.get(folder, 0), "entries": rows}
     return tree
 
 
@@ -758,7 +761,8 @@ class OverlayWriter:
         return {digest: todo[digest][0] for digest in done}
 
     # ---- one put ---------------------------------------------------------------------------------------------------------------------------------
-    def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3, skipped: "tuple[str, ...]" = ()) -> PutResult:
+    def put(self, files: "list[FileSpec]", *, complete: "tuple[str, ...]" = (), attempts: int = 3, skipped: "tuple[str, ...]" = (),
+            folders: "dict[str, int] | None" = None) -> PutResult:
         """Plan, claim, protect, store the objects, write the layer, list it in time, release the pending file (the module docstring has the steps)."""
         self.store.check_root(create=True)
         self.store.require_writable()
@@ -779,7 +783,7 @@ class OverlayWriter:
             digest, size = known[spec.source] if spec.source in known else sha256_file(spec.source)
             hashed.append((spec, digest, size))
         objects = [d for _, d, _ in hashed]
-        tree = tree_of(hashed, comp)
+        tree = tree_of(hashed, comp, {unicodedata.normalize("NFC", k): v for k, v in (folders or {}).items()})
         try:                                                    # the cap is found before anything is written
             fmt.encode("layer", {"v": 1, "kind": "layer", "seq": 0, "parents": [], "expires": 0, "machine": self.machine, "complete": comp,
                                  "links": {"skipped": self._skipped, "followed": []}, "tree": tree})
@@ -799,6 +803,9 @@ class OverlayWriter:
                     st, from_held, held = held, True, None
                 else:
                     st, from_held = self.read_store(), False
+                    if not (st.layers or st.undos or st.too_new or st.setting("origin")):          # a new store: say when it began, before its first layer (``Store.verdict``)
+                        self.write_record("setting", {"v": 1, "kind": "setting", "nonce": self.token(), "seq": st.next_seq(), "name": "origin", "value": self.token(), "machine": self.machine})
+                        st = self.read_store()
                 if st.too_new:                                   # a later format: read-only (an unreadable file under pending/ or settings/ only stops *freeing*)
                     raise StoreError("this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade before writing")
                 # D37: a file that does not decode counts for no reader and orders nothing anyone can read (a later version's record is ``too_new``, refused above), so
@@ -833,6 +840,8 @@ class OverlayWriter:
                                          "`sfblob status --accept-revert` (this machine forgets the layers it has seen) and put again")
                     self._ensure_objects(hashed, root, pending)
                     layer_obj = self.layer_obj(seq, parents, expires, comp, tree)
+                    if late:
+                        layer_obj["supersedes"] = sorted(w.id for w in late)          # born late and replaced by this one: the guard does not count them
                     try:                                         # the real layer (its parents, seq and expires), before the flag: a layer that cannot be encoded was never written
                         fmt.encode("layer", layer_obj)
                     except fmt.FormatError as exc:

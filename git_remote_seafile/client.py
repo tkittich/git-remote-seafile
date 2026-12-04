@@ -2839,8 +2839,8 @@ class SeafileClient:
                     leaf = ""
             except Exception:
                 leaf = ""
-            # A redirect with a landing name is the success answer: reported as 200, as the callers expect.
-            return (200, leaf) if leaf else (resp.status_code, None)
+            # The redirect **is** the success answer.  One that names no landing still renamed: "applied, landing unknown", never "refused" (a caller's way out of a refusal deletes).
+            return 200, (leaf or None)
         if resp.status_code not in (200, 201):
             return resp.status_code, None
         try:

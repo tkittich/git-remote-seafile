@@ -910,7 +910,7 @@ class LandingNameTests(unittest.TestCase):
 
     def test_a_landing_that_is_not_a_plain_name_is_refused(self):
         for bad in ("/blobs/ab/..", "/blobs/ab/.", "/", "", "/d/a%2Fb"):
-            self.assertEqual(self._answer(f"http://h/api2/repos/r/file/?p={bad}"), (301, None), bad)
+            self.assertEqual(self._answer(f"http://h/api2/repos/r/file/?p={bad}"), (200, None), bad)          # renamed, landing unknown
 
 
 class RenameRedirectTests(unittest.TestCase):
@@ -941,13 +941,13 @@ class RenameRedirectTests(unittest.TestCase):
         self.assertEqual(client.rename_entry_result("r", "/dir/tmp.bin", "name.bin"), (200, "name (1).bin"))
         self.assertIs(seen.get("allow_redirects"), False)
 
-    def test_a_301_with_no_usable_location_is_not_a_success(self):
+    def test_a_301_with_no_usable_location_renamed_and_names_nothing(self):
         class Resp:
             status_code = 301
             headers: "dict[str, str]" = {}
             text = ""
 
-        self.assertEqual(self._client(Resp()).rename_entry_result("r", "/d/a", "b"), (301, None))
+        self.assertEqual(self._client(Resp()).rename_entry_result("r", "/d/a", "b"), (200, None))
 
 
 class RestoreCostTests(TreeCase):

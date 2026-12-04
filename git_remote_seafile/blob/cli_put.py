@@ -72,6 +72,7 @@ class _Plan:
     nested: "list[str]" = field(default_factory=list)
     bytes: int = 0
     excluded: "list[str]" = field(default_factory=list)
+    folders: "dict[str, int]" = field(default_factory=dict)               # every folder read whole, with its time (a place's own folder is not one)
 
 
 def _is_place(name: str) -> bool:
@@ -100,7 +101,7 @@ def _excluded(patterns: "list[str]", leaf: str, stored: str) -> bool:
     return any(fnmatch.fnmatchcase(leaf, nfc(pat)) or fnmatch.fnmatchcase(stored, nfc(pat)) for pat in patterns)
 
 
-def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", known: "dict[Path, tuple[str, int]]") -> bool:
+def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", known: "dict[Path, tuple[str, int]]", folders: "dict[str, int]") -> bool:
     """The view already holds exactly what this put would store (the same size, time and executable bit for every file, and nothing more under a folder it is complete for): no layer is written."""
     for sp in plan.specs:
         v = view.get(sp.path)
@@ -111,9 +112,16 @@ def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan",
     for c in set(plan.complete):
         stored = {x for x in view if x == c or x.startswith(c + "/")}
         mine = {sp.path for sp in plan.specs if sp.path == c or sp.path.startswith(c + "/")}
-        if stored != mine:
+        under_c = {f for f in folders if f == c or f.startswith(c + "/")}
+        if stored != mine or under_c != {f for f in map(_nfc, plan.folders) if f == c or f.startswith(c + "/")}:
             return False
-    return bool(plan.specs)                                             # a new empty folder is something to store
+    if any(folders.get(_nfc(f)) != t for f, t in plan.folders.items()):          # a folder's time alone is a change to store
+        return False
+    return bool(plan.specs or plan.folders)
+
+
+def _nfc(path: str) -> str:
+    return unicodedata.normalize("NFC", path)
 
 
 def _put_in_flight(store: Store, st: Any) -> bool:
@@ -179,6 +187,8 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
             for dirpath, dirnames, filenames in os.walk(real):
                 rel_dir = os.path.relpath(dirpath, real)
                 here = top if rel_dir == "." else (f"{top}/{rel_dir.replace(os.sep, '/')}" if top else rel_dir.replace(os.sep, "/"))
+                if here and not (rel_dir == "." and _is_place(top)):
+                    plan.folders[here] = os.stat(dirpath).st_mtime_ns
                 keep = []
                 for d in sorted(dirnames):
                     full = os.path.join(dirpath, d)
@@ -239,6 +249,11 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
         if key in seen and seen[key] != s.path:
             raise Refusal("name-clash", f"{seen[key]} and {s.path} would have one stored name", "rename one of them; nothing was uploaded")
         seen[key] = s.path
+    for f in plan.folders:
+        key = _nfc(f).casefold() if fold else _nfc(f)
+        if key in seen and seen[key] != f:
+            raise Refusal("name-clash", f"{seen[key]} and {f} would have one stored name", "rename one of them; nothing was uploaded")
+        seen[key] = f
     return plan
 
 
@@ -281,7 +296,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             view0 = st0.view_entries()
             beat.set(f"reading {_n(len(plan.specs), 'file')}, {_size(plan.bytes)}")
             known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
-            if _already_there(view0, plan, known) and not _put_in_flight(store, st0):
+            if _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0):
                 p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
                 ran = _housekeep_daily(m, p, sess)                          # a cron that puts an unchanged folder every night is a command like any other
                 p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped, **({"housekeeping": ran} if ran else {})})
@@ -301,7 +316,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         writer.status = beat.set
         try:
             writer.hasher = (lambda paths: {path: known[path] if path in known else hash_all([path])[path] for path in paths}) if known else hash_all
-            result = writer.put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped))
+            result = writer.put(plan.specs, complete=tuple(sorted(set(plan.complete))), skipped=tuple(plan.skipped), folders=plan.folders)
         except (SeafileConnectionError, StoreTransportError):
             full = _quota_full(store)
             if full:                                                        # a library over its quota cuts the upload: the server aborts the connection (measured), which is not a network fault

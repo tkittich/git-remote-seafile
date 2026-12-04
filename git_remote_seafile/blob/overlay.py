@@ -87,11 +87,11 @@ class _Trie:
     __slots__ = ("root",)
 
     def __init__(self) -> None:
-        self.root: list = [None, {}]
+        self.root: list = [None, {}, 0]                   # file value, children, folder time (0: none recorded)
 
     def clear(self, folder: str) -> None:
         if folder == "":
-            self.root = [None, {}]
+            self.root = [None, {}, 0]
             return
         node, parts = self.root, folder.split("/")
         for part in parts[:-1]:
@@ -104,10 +104,31 @@ class _Trie:
         node = self.root
         node[0] = None
         for part in path.split("/"):
-            node = node[1].setdefault(part, [None, {}])
+            node = node[1].setdefault(part, [None, {}, 0])
             node[0] = None                                 # a file above is shadowed by an entry below
         node[1] = {}                                       # a file shadows everything below it
-        node[0] = value
+        node[0], node[2] = value, 0
+
+    def folder(self, path: str, mtime_ns: int) -> None:
+        """A folder a layer recorded.  It never hides a file (so the file view is what it was without folders); the newest time that is not 0 wins."""
+        node = self.root
+        for part in path.split("/"):
+            node = node[1].setdefault(part, [None, {}, 0])
+            if node[0] is not None:
+                return
+        if mtime_ns:
+            node[2] = mtime_ns
+
+    def folders(self) -> "dict[str, int]":
+        out: "dict[str, int]" = {}
+        stack = [("", self.root)]
+        while stack:
+            prefix, node = stack.pop()
+            if prefix and node[0] is None:
+                out[prefix] = node[2]
+            for name, child in node[1].items():
+                stack.append((f"{prefix}/{name}" if prefix else name, child))
+        return out
 
     def items(self) -> "dict[str, Any]":
         out: dict[str, Any] = {}
@@ -200,7 +221,12 @@ class Store:
     # ---- the view ------------------------------------------------------------------------------------------------------------------------------------
     def view_entries(self, *, at_date: "int | None" = None, upto: "str | None" = None) -> "dict[str, tuple[str, int, int, bool]]":
         """The same reading as ``view`` with what a restore needs: path -> (hash, size, mtime_ns, executable)."""
-        return self._view(at_date, upto, True)
+        return self._view(at_date, upto, True).items()
+
+    def reading(self, *, at_date: "int | None" = None, upto: "str | None" = None) -> "tuple[dict[str, tuple[str, int, int, bool]], dict[str, int]]":
+        """``(view_entries, folders)``: the folders are every folder of the reading with its recorded time (0: none)."""
+        trie = self._view(at_date, upto, True)
+        return trie.items(), trie.folders()
 
     def view(self, *, at_date: "int | None" = None, upto: "str | None" = None) -> "dict[str, str]":
         """The files a reading returns: path -> hash.
@@ -210,9 +236,9 @@ class Store:
         hides a path in layers older than itself; a complete folder clears what older layers stored under it; a newer file at ``p`` shadows everything under ``p/``
         and a newer entry at ``p/c`` shadows an older file at ``p`` (the view is always a tree).
         """
-        return self._view(at_date, upto, False)
+        return self._view(at_date, upto, False).items()
 
-    def _view(self, at_date: "int | None", upto: "str | None", detail: bool) -> "dict[str, Any]":
+    def _view(self, at_date: "int | None", upto: "str | None", detail: bool) -> "_Trie":
         gone = self.gone_layers()
         keep_ids = self.ancestors(upto) if upto is not None else None
         undos, index = self._undos_by_record(), self._path_deletes()
@@ -222,10 +248,14 @@ class Store:
                 continue
             for c in layer.obj["complete"]:
                 trie.clear(c)
+            if detail:
+                for q, node in layer.obj["tree"].items():
+                    if q and not (index and self.hiding(layer, q, _undos=undos, _index=index)):
+                        trie.folder(q, node["mtime_ns"])
             for p, h in (entries_of(layer) if detail else files_of(layer)).items():
                 if not (index and self.hiding(layer, p, _undos=undos, _index=index)):
                     trie.set(p, h)
-        return trie.items()
+        return trie
 
     def ancestors(self, layer_id: str) -> "set[str]":
         """The layer and every layer it had seen, through ``parents``.  The walk goes through a parent that is late or unreadable-as-valid as long as its record
@@ -375,7 +405,17 @@ class Store:
         if bad:
             first = f"; e.g. {self.invalid_files[0][0]} ({self.invalid_files[0][1]} bytes)" if self.invalid_files else ""
             return "refuse", "files that are not valid records, so nothing is freed: " + ", ".join(f"{v} in {k}/" for k, v in sorted(bad.items())) + first
-        valid, late = len(self.valid_layers()), len(self.late_layers())
+        valid, lates = len(self.valid_layers()), self.late_layers()
+        # A layer born late is never anybody's parent (``tips`` takes valid ones): a late parent once counted, so its listed time moved (a copy, a sync).
+        named = {p for x in self.layers for p in x.obj["parents"]}
+        if any(x.id in named for x in lates):
+            return "refuse", "a layer that others were built on is listed after its expires (a store copied by upload or sync loses its timestamps)"
+        # ``origin`` is written once, before the first layer: listed at or after any layer's deadline, the store was listed again as a whole.
+        born = min((x.mtime for x in self.settings if x.obj["name"] == "origin"), default=None)
+        if born is not None and any(born >= x.obj["expires"] for x in (*self.layers, *self.undos)):
+            return "refuse", "the store's first record is listed after a later record's expires (a store copied by upload or sync loses its timestamps)"
+        known = {i for x in self.layers for i in x.obj.get("supersedes", ())}          # late layers their own writer replaced: litter, not a sign of a copy
+        late = sum(1 for x in lates if x.id not in known)
         if valid < cache_valid_layers:
             return "refuse", f"{valid} valid layers listed, {cache_valid_layers} known before"
         gone = set(layers_seen) - {x.id for x in self.valid_layers()}          # the ids, not the count: a revert followed by a new put keeps the count

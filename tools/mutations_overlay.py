@@ -46,7 +46,7 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("a 0.11 pin blocks freeing", B + "overlay_hk.py", "        if pinned:\n", "        if False:\n"),
     ("a pin seen at the re-read gives back", B + "overlay_gc.py", 'everything = verdict == "refuse" or bool(pinned)', 'everything = verdict == "refuse"'),
     ("a refused re-read gives back", B + "overlay_gc.py", 'everything = verdict == "refuse" or bool(pinned)', "everything = bool(pinned)"),
-    ("already-there waits for puts in flight", B + "cli_put.py", "_already_there(view0, plan, known) and not _put_in_flight(store, st0)", "_already_there(view0, plan, known)"),
+    ("already-there waits for puts in flight", B + "cli_put.py", "_already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0)", "_already_there(view0, plan, known)"),
     ("the collector needs its run's witness", B + "overlay_gc.py", '        raise freshness.NotFresh("the run file written by this run', '        return root\n        raise freshness.NotFresh("the run file written by this run'),
     ("only the right bytes are renamed back", B + "overlay_gc.py", "if not _is_the_object(hk, path, sha):", "if False:"),
     ("a recent restore blocks freeing", B + "overlay_hk.py", "report.blocked = True                                   # a library restore", "report.blocked = False                                  # a library restore"),
@@ -56,6 +56,14 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("a listing must be the folder its parent named", B + "freshness.py", "    if listing.oid != wanted:\n", "    if False:\n"),
     ("the run file is proved before deciding", B + "overlay_hk.py", 'if not any(c.rpartition("/")[2] in runs.names() for c in run_file.copies):', "if False:"),
     ("the pending file is proved before use", B + "overlay_put.py", 'if not any(c.rpartition("/")[2] in names for c in w.copies):', "if False:"),
+    # rounds 40 and 41: the copied-store guard and folder times
+    ("a late parent refuses", B + "overlay.py", "if any(x.id in named for x in lates):", "if False:"),
+    ("an origin listed after a deadline refuses", B + "overlay.py", 'if born is not None and any(born >= x.obj["expires"]', 'if False and any(born >= x.obj["expires"]'),
+    ("replaced late layers are not counted", B + "overlay.py", "late = sum(1 for x in lates if x.id not in known)", "late = len(lates)"),
+    ("a folder never hides a file", B + "overlay.py", "            if node[0] is not None:\n                return\n", "            node[0] = None\n"),
+    ("the newest recorded folder time wins over none", B + "overlay.py", "        if mtime_ns:\n            node[2] = mtime_ns", "        node[2] = mtime_ns"),
+    ("a folder time alone is a change", B + "cli_put.py", "if any(folders.get(_nfc(f)) != t for f, t in plan.folders.items()):", "if False:"),
+    ("a get sets only folders it changed", B + "cli_read.py", "if not mtime_ns or target not in self.changed:", "if not mtime_ns:"),
 ]
 
 

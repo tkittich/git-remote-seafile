@@ -58,6 +58,7 @@ class ARestartedPut(_Base):
     def put_beside_a_landing(self, land_on_call: int):
         w = self.writer()
         other = self.writer(machine="m2")
+        other.put([self.file("seed.txt", b"seed")])          # not a new store: no ``origin`` to write and read back
         reads = {"n": 0}
         real_read = w.read_store
 

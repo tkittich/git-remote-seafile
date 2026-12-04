@@ -142,6 +142,8 @@ def _validate(o, kind) -> None:
         if not _is_int(o.get("expires")):
             raise FormatError("layer.expires")
         _sorted_distinct(o.get("parents"), _check_hex, "parents")
+        if "supersedes" in o:
+            _sorted_distinct(o["supersedes"], _check_hex, "supersedes")
         comp, tree = o.get("complete"), o.get("tree")
         _sorted_distinct(comp, _check_path, "complete")
         if not isinstance(tree, dict) or not tree:

@@ -411,7 +411,7 @@ def _commit_object(
                 return False                     # N4: never delete a folder
             client.delete_entry(rid, temp_path)
             return True
-    if not client.delete_entry(rid, stale):
+    if not any(e.get("name") == sha for e in client.list_dir(rid, directory)) or not client.delete_entry(rid, stale):          # never delete a name not seen
         return False
     if not client.rename_entry(rid, temp_path, sha):
         return False

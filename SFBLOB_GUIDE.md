@@ -50,6 +50,8 @@ sfblob get photos/a.jpg --at 2d     # as it was two days ago (an age, a date or 
 - `get` never overwrites: a file that differs is reported and left; `--overwrite` replaces it. Every file it writes is checked against its hash before it is handed over.
 - `ls PATH --long` adds the time of each entry and, for a folder, what deleting it (with its older versions) would free; `ls --history PATH` lists the versions of one path; `ls --deleted` lists what a delete hid and until when `undo` works.
 
+**Folders.** `put` of a folder also records the time of every folder in it and keeps empty folders. `get` makes them and sets the times after everything else, only on folders it made or wrote into; one it cannot set is a `Note:`. A single file put alone does not update its folder's time: put the folder. A change to a folder's time alone (an editor's lock file coming and going is enough) is stored, with no upload.
+
 ## 3. Names
 
 You never type a hash or a library path. A file's name is made from where it is on your machine:
@@ -194,6 +196,8 @@ Two kinds, in the places your operating system keeps them, under a folder called
 - **One store is one folder.** Do not point two stores at one folder, or a store at a vault or a git remote.
 
 ### Known limits
+
+- A store copied by upload or sync loses its timestamps, and housekeeping then refuses to free. The guard cannot see every such copy: a store made before this version with no history to speak of, or a re-upload of only a few of the newest records, may pass. Do not copy a store by hand; use the library's own history or `migrate`.
 
 What the tool does not do, or does only within bounds. Where a number is given it was measured on a Seafile CE 13.0.29 container on a fast local disk; a real server will be slower.
 

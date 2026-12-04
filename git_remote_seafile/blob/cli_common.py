@@ -350,24 +350,28 @@ _AGE = re.compile(r"^(\d{1,4})(d|w|h|min)$")
 
 
 def _view_at(st: Any, text: "str | None", now: "int | None" = None) -> "dict[str, tuple[str, int, int, bool]]":
+    return reading_at(st, text, now)[0]
+
+
+def reading_at(st: Any, text: "str | None", now: "int | None" = None) -> "tuple[dict[str, tuple[str, int, int, bool]], dict[str, int]]":
     """The namespace as ``--at`` says: a **layer id** (6 or more hex digits: that layer and the layers it had seen), an **age** (``30d``, ``2w``, ``6h``, ``90min``: by the server's own newest
     listed time, never the client's clock) or an **ISO date** (a date alone is the end of that day).  Every delete record applies in every reading (delete removes from history)."""
     if text is None:
-        return st.view_entries()
+        return st.reading()
     if overlay_ops.ID_PREFIX.match(text):
         try:
-            return st.view_entries(upto=overlay_ops.resolve_layer(st, text))
+            return st.reading(upto=overlay_ops.resolve_layer(st, text))
         except overlay_ops.OpsRefusal as exc:
             raise Refusal(exc.code, exc.reason, exc.hint) from None
     age = _AGE.match(text)
     if age:
-        return st.view_entries(at_date=int((now if now is not None else overlay_ops.server_floor(st)) - int(age.group(1)) * {"d": 86400, "w": 7 * 86400, "h": 3600, "min": 60}[age.group(2)]))
+        return st.reading(at_date=int((now if now is not None else overlay_ops.server_floor(st)) - int(age.group(1)) * {"d": 86400, "w": 7 * 86400, "h": 3600, "min": 60}[age.group(2)]))
     try:
         from datetime import datetime, time as dtime
         when = datetime.fromisoformat(text.replace(" ", "T"))
         if len(text) == 10:
             when = datetime.combine(when.date(), dtime(23, 59, 59))
-        return st.view_entries(at_date=int(when.timestamp()))
+        return st.reading(at_date=int(when.timestamp()))
     except ValueError:
         raise Refusal("bad-at", f"{text!r} is not a layer id, an age or a date", "an id is 6 or more hex digits (the id put printed); an age is 30d, 2w, 6h or 90min; a date is 2026-11-01 or 2026-11-01T10:30") from None
 
