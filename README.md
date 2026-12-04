@@ -22,32 +22,32 @@ Three tools, one login: the Git remote helper itself, `git seafile-snapshot` (wh
 | Another server version, a cluster, another storage backend | Untested |
 | A caching proxy in front of Seafile | **Not supported** |
 | Seafile desktop sync on the library that holds the remote | **Not supported** |
-| Clients older than v0.10.8 on the same repository | **Not supported** |
+| Clients older than v0.10.9 on the same repository | **Not supported** |
 | Editing or restoring the repository's files in the web interface while in use | **Not supported** |
 
 It is not a git server: read [what it cannot guarantee](LIMITATIONS.md) before relying on it.
 
 ## Before you rely on it: what is not safe
 
-**Do not use 0.11.** It is not released. If `uv tool list`, `pipx list` or `pip show git-remote-seafile` reports 0.11 (the unpinned install command installed it from `main`), uninstall it and install v0.10.8. v0.10.8 does not have the commands 0.11 added (`seafile-blob`, `sfblob`, `sfsnap`); the snapshot tool is there as `git seafile-snapshot`.
+**Do not use 0.11.** It is not released. If `uv tool list`, `pipx list` or `pip show git-remote-seafile` reports 0.11 (the unpinned install command installed it from `main`), uninstall it and install v0.10.9. v0.10.9 does not have the commands 0.11 added (`seafile-blob`, `sfblob`, `sfsnap`); the snapshot tool is there as `git seafile-snapshot`.
 
-**Install [v0.10.8](https://github.com/tkittich/git-remote-seafile/releases/tag/v0.10.8) or later, on every machine that uses a repository.** With v0.10.7 or older, a full `gc` can delete commits, and two machines repairing one damaged object can lose it. **The code on this branch does not have those fixes** and is not released: do not install from it.
+**Install [v0.10.9](https://github.com/tkittich/git-remote-seafile/releases/tag/v0.10.9) or later, on every machine that uses a repository.** With v0.10.8 or older, pushing a branch or tag `a` while the remote holds `a/...` **deletes all of those** and reports success ([how to get them back](https://github.com/tkittich/git-remote-seafile/blob/v0.10.9/RUNBOOK.md)). v0.10.7 and older can also lose commits in a full `gc`. **The code on this branch does not have those fixes** and is not released: do not install from it.
 
 A Seafile server stores files and runs no git, so even with the fixes:
 
 - **Several people can push**; the lock makes them take turns. It is not an absolute guarantee under unusual conditions.
 - **Do not put a caching proxy in front of Seafile.**
-- **Not guaranteed:** deleting a remote branch when a request is delayed or repeated; `unlock --force` while a push may be running; `payload gc` with deletion while another machine writes to the same vault.
+- **Not guaranteed:** deleting a remote branch when a request is delayed or repeated; `unlock --force` while a push may be stalled; `payload gc` with deletion while another machine writes to the same vault.
 - **Keep library history and another full clone.**
 
-All limitations, read them before relying on this tool: [LIMITATIONS.md](LIMITATIONS.md). The full table and recommended setup: [User Guide, v0.10.8](https://github.com/tkittich/git-remote-seafile/blob/v0.10.8/USER_GUIDE.md#what-is-safe-and-the-recommended-setup).
+All limitations, read them before relying on this tool: [LIMITATIONS.md](LIMITATIONS.md). The full table and recommended setup: [User Guide, v0.10.9](https://github.com/tkittich/git-remote-seafile/blob/v0.10.9/USER_GUIDE.md#what-is-safe-and-the-recommended-setup).
 
 ## Quick Start
 
 ```bash
 # 1. Install (the snapshot tool comes with it; both land on your PATH)
-uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.8
-#    or: pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.8
+uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.9
+#    or: pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.9
 
 # 2. Check the login and the destination. With the Seafile desktop client
 #    installed and signed in there is nothing to configure.
