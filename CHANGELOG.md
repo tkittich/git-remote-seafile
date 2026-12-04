@@ -11,6 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 A fixes-only release of the 0.10 line: data-safety fixes.
 
+### Documented
+- What is safe and what is not guaranteed when several things write at once, and the recommended setup (User Guide section 9).
+
 ### Fixed
 - `gc` gives its output packs a name of their own run: a delete from an earlier run that arrived late could remove a later pack of the same bytes.
 - **A full `gc` could delete the only pack holding the newest commits** when a ref was answered from an older state or written very late. It now keeps unreachable objects (`repack -k`), so it no longer removes the objects of deleted or force-pushed branches. The bug is in 0.10.7 and earlier.

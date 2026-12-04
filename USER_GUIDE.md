@@ -675,6 +675,30 @@ git push origin main
    > copy rather than as a silent loss. Six clients pushing at once through the
    > lock produced no copies.
 
+### What is safe, and the recommended setup
+
+A Seafile server stores files and runs no git. It has no "change this only if nothing else has changed", it can be answered through a cache or a lagging cluster node, and a request can arrive after the client gave up on it. The lock described above is a file that clients agree to respect: it prevents most collisions and is **not** a guarantee. "Safe" below means no way to lose data is known, not that one is proved.
+
+**Recommended setup:**
+
+- **One writer at a time**, finished before the next starts: not two machines, two terminals or a scheduled job beside you. One person is safer, not automatically safe.
+- **Connect directly to one Seafile server**, with no caching proxy in front of the API or file downloads. Single CE and Pro 13.0 containers are what has been tested; clusters and other storage backends have not.
+- **Keep library history** (a period of days, or everything; section 8.0.1). It is the only undo on the server. With "Don't keep history" a loss is final.
+- **Keep another full clone** somewhere else. Any complete clone can push lost commits again.
+- **Upgrade every machine** that uses a repository. One client older than v0.10.8 brings the old risks back for everyone.
+- After a push or `gc` that timed out or was interrupted, wait a few minutes before retrying, so a request still on its way can land first.
+
+| What you do | Safe? |
+|---|---|
+| `clone`, `fetch` | Yes: they delete nothing. An old answer from a cache can make one fail or show an older state. |
+| `push`, one writer | Yes under the setup above. |
+| Two pushes at the same time | **Not guaranteed**: one branch update can be lost. Its commits stay in the pusher's clone, and `gc` does not remove them from the remote. |
+| `gc`, `gc --tail`, automatic tail merge | Yes: they remove no object. |
+| `push origin :branch` (deleting a remote branch) | **Not guaranteed** if the request is delayed or repeated: it can remove a branch pushed again in the meantime. |
+| `unlock --force` | Only when you know no push is running; nothing checks it. |
+| Git LFS upload | Yes under the setup above, including two machines repairing one damaged object when the server's answers are current. |
+| `git seafile-snapshot payload gc` with deletion | **Not guaranteed** while another machine snapshots into the same vault: it can remove an object that machine has just reused. Run it when no other machine is writing. |
+
 ---
 
 ## 10. Remote Packfile Compaction & Auto-GC (`git-remote-seafile gc`)
