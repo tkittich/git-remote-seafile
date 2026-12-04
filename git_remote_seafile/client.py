@@ -1343,7 +1343,7 @@ class SeafileClient:
             )
         raise RefusedWrite(
             f"cannot tell whether {clean_path} is a folder (HTTP {resp.status_code} "
-            f"{self._said(resp.text)}), so nothing was written"
+            f"{self._said(resp.text)}), so nothing was written" + _denied_hint(resp, "see")
         )
 
     def evict_known_dir(self, repo_id: str, dir_path: str) -> None:
@@ -1903,6 +1903,8 @@ class SeafileClient:
                         _landed, got = wrong          # never deleted: a reply does not prove which file is ours
                         last_error = f"the server stored {got} bytes of {filename}, not {expected_size}"
                         up_resp = None
+                        if not replace:
+                            break          # sending it again would only add a numbered copy
                         continue
                     return True
                 last_error = (

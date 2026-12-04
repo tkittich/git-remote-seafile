@@ -336,6 +336,33 @@ class RealServerTests(unittest.TestCase):
         after = self._git(["ls-remote", url], self.tmp)
         self.assertIn("refs/heads/main", after.stdout)
 
+    def test_a_push_never_replaces_a_folder_of_refs_nor_makes_a_folder_over_a_ref(self):
+        """0.10.8 deleted ``feature/*`` on a push of ``feature`` (haiwen/seafile#3130), and
+        ``solo/child`` over ``solo`` left a folder that stopped every listing."""
+        name = "dfref"
+        url = self._url(name)
+        src = self._repo(f"src_{name}")
+        self._commit(src, "a.txt", "one\n", "c1")
+        self._git(["remote", "add", "origin", url], src)
+        self._git(["push", "-q", "origin", "main", "main:refs/heads/feature/login",
+                   "main:refs/heads/solo"], src)
+        before = self._git(["ls-remote", url], self.tmp).stdout
+        for spec in ("main:refs/heads/feature", "main:refs/heads/solo/child"):
+            for options in ([], ["--force"]):
+                with self.subTest(spec=spec, options=options):
+                    refused = self._git(["push", *options, "origin", spec], src, check=False)
+                    self.assertNotEqual(refused.returncode, 0, refused.stderr)
+        self.assertEqual(self._git(["ls-remote", url], self.tmp).stdout, before)
+        # The folder an older client leaves is ignored, and the server still numbers it that way.
+        heads = f"/{self.base}/{name}/refs/heads"
+        self.assertIn(self._api("POST", "dir", heads + "/solo", data={"operation": "mkdir"}).status_code, (200, 201))
+        self.assertIn("solo (1)", [e["name"] for e in self.client.list_dir(self.rid, heads)])
+        self.assertEqual(self._git(["ls-remote", url], self.tmp).stdout, before)
+        # What the new-ref write rests on: replace=0 onto a folder leaves it alone.
+        self.client.upload_file(self.rid, heads, "feature", b"x\n", replace=False)
+        kinds = {e["name"]: e["type"] for e in self.client.list_dir(self.rid, heads)}
+        self.assertEqual((kinds.get("feature"), kinds.get("feature (1)")), ("dir", "file"))
+
     def test_a_missing_folder_lists_as_404_and_its_files_read_as_absent(self):
         """What the issue 6 fix rests on, on the server itself.
 

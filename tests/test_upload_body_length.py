@@ -99,12 +99,15 @@ class AgainstTheServersRuleTests(unittest.TestCase):
         self.assertTrue(self.client.upload_file(self.rid, "/d", "obj.bin", data, replace=True))
         self.assertEqual(self.stub.files[self.rid]["/d/obj.bin"], data)
 
-    def test_a_wrong_sized_copy_that_a_retry_would_not_replace_is_removed_first(self):
+    def test_a_wrong_size_without_replace_fails_and_deletes_nothing(self):
+        # A reply does not prove which file is ours, so none is removed; and sending it
+        # again would only add a numbered copy.
         data = os.urandom(5000)
         self.stub.faults["store_plus_one"] = 1
-        self.assertTrue(self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(data), replace=False))
-        names = sorted(n for n in self.stub.files[self.rid] if n.startswith("/d/obj"))
-        self.assertEqual([self.stub.files[self.rid][n] for n in names], [data])          # one copy, the right one
+        with self.assertRaises(SeafileAPIError):
+            self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(data), replace=False)
+        names = [n for n in self.stub.files[self.rid] if n.startswith("/d/obj")]
+        self.assertEqual(names, ["/d/obj.bin"])
 
     def test_a_400_is_sent_again_with_a_different_framing_and_lands(self):
         data = os.urandom(5000)

@@ -57,6 +57,11 @@ _INVALID_REF_CHARS = re.compile(r"[\s\x00-\x1f\x7f~^:?*\[\\]|\.\.|//|\.lock$|@\{
 CONFLICT_MARKER = " (SFConflict "
 
 
+#: ``main (1)``, ``v1 (1).0``: how Seafile names a second file of a taken name (``replace=0``).
+#: No ref name holds a space, so such a file is never a ref.
+_NUMBERED_COPY = re.compile(r" \(\d+\)(\.[^.]*)?$")
+
+
 def is_conflict_copy(name: str) -> bool:
     """True for a file Seafile created to hold the loser of a concurrent write."""
     return CONFLICT_MARKER in name
@@ -319,6 +324,14 @@ def iter_refs(
                         f"Warning: '{ref_name}' is a Seafile conflict copy -- two clients wrote the "
                         f"same ref at once. It is ignored; delete it once you have decided which "
                         f"commit is right (RUNBOOK.md, \"Conflict Artifacts\").\n"
+                    )
+                    sys.stderr.flush()
+                    continue
+                if _NUMBERED_COPY.search(name):
+                    # Left by a create that was sent twice or lost a race.  It is not a ref;
+                    # stopping gc over it would help nobody (gc removes no object).
+                    sys.stderr.write(
+                        f"Warning: ignoring '{ref_name}', a numbered copy Seafile made; delete it in the web UI\n"
                     )
                     sys.stderr.flush()
                     continue

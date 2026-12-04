@@ -164,8 +164,10 @@ choose another name, or delete the branches under it first.
 **With 0.10.8 or older** the push of `feature` is not refused: it replaces the folder and every
 branch under it with one file, and reports success. To get them back, push them again from a clone
 that has them (delete the branch `feature` first, with 0.10.9), or restore the folder
-`refs/heads/feature` from the library's history after the file `feature` is gone. The restore has not
-been tried by us: restoring onto a name that is taken replaces what is there.
+`refs/heads/feature` from the library's history **after** the file `feature` is gone. We have not
+tried this restore. Do it in that order: restoring onto a taken name does not put things back (by the
+server's source a folder then comes back as `feature (1)`, which git cannot see; a restored file
+replaces what is there).
 
 **What the helper does.** Deleting a nested ref prunes the newly-empty parent directories up to
 `refs/heads` and evicts them from the client's directory cache, so the conflict does not accumulate

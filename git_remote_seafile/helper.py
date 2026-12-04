@@ -1485,6 +1485,23 @@ class RemoteHelper:
         except Exception:
             return False
 
+    def _warn_numbered_copies(self, dst: str, parent: str, name: str) -> bool:
+        """Name any ``<name> (N)`` file a ``replace=0`` write left beside the ref; True if there is one."""
+        try:
+            copies = [str(e.get("name")) for e in self.client.list_dir(self.repo_id, parent)
+                      if isinstance(e, dict) and e.get("type") == "file"
+                      and _is_seafile_copy_of(name, str(e.get("name")))]
+        except Exception:
+            return False
+        if copies:
+            sys.stderr.write(
+                f"Warning: {', '.join(copies)} is beside {dst} (the request was sent twice, or "
+                "something else took the name at the same moment). It is not a ref and is ignored; "
+                "delete it in the web UI.\n"
+            )
+            sys.stderr.flush()
+        return bool(copies)
+
     def _publish_ref(self, dst: str, local_sha: str, expected_remote_sha: str | None, force: bool,
                      lock: Any = None) -> bool:
         """Move one remote ref and report it; True when ``ok`` was written.
@@ -1505,7 +1522,9 @@ class RemoteHelper:
         self.client.refuse_folder(self.repo_id, self._full_path(dst))
         # A ref the server does not hold is written so that it cannot replace anything that
         # appeared since: the server then stores "<name> (1)", and the read-back below fails.
-        creating = current_remote is None
+        # "Does not hold" needs both reads to say so: a forced push whose second read failed
+        # must still replace the ref, not leave a copy beside it and report ok.
+        creating = current_remote is None and expected_remote_sha is None
         # One attempt and a short wait.  The fence that proved ownership is
         # moments old; a write that is resent after a timeout may land after a
         # competitor's, and one the server takes minutes to answer is not worth
@@ -1559,6 +1578,8 @@ class RemoteHelper:
         else:
             if isinstance(landed, str) and landed != local_sha:
                 _proto_error(dst, "fetch first")
+                if creating:
+                    self._warn_numbered_copies(dst, dst_parent, dst_filename)
                 sys.stderr.write(
                     f"\nPush error for {dst}: the remote ref holds "
                     f"{landed} after this push wrote {local_sha} -- "
@@ -1571,6 +1592,9 @@ class RemoteHelper:
                 # "Not readable" is a warning, but a folder where the ref should be is proof.
                 if self._listed_as_folder(dst_parent, dst_filename):
                     _proto_error(dst, "the ref was not written: a folder with that name appeared")
+                    return False
+                if creating and self._warn_numbered_copies(dst, dst_parent, dst_filename):
+                    _proto_error(dst, "the ref was not written: something else holds that name")
                     return False
                 sys.stderr.write(
                     f"Warning: {dst} was not visible immediately after "
@@ -1616,17 +1640,9 @@ class RemoteHelper:
             siblings = self.client.list_dir(self.repo_id, dst_parent)
             copies = conflict_copies_of(siblings, dst_filename)
         except Exception:
-            siblings, copies = [], []
-        numbered = [str(e.get("name")) for e in siblings if isinstance(e, dict)
-                    and e.get("type") == "file" and _is_seafile_copy_of(dst_filename, str(e.get("name")))
-                    ] if creating and isinstance(siblings, list) else []
-        if numbered:
-            sys.stderr.write(
-                f"Warning: {', '.join(numbered)} is beside {dst} (the request was sent twice, or "
-                "something else took the name at the same moment). It is not a ref; delete it in "
-                "the web UI, or gc will refuse to run.\n"
-            )
-            sys.stderr.flush()
+            copies = []
+        if creating:
+            self._warn_numbered_copies(dst, dst_parent, dst_filename)
         if copies:
             sys.stderr.write(
                 f"Warning: another client wrote {dst} at the same time; Seafile "

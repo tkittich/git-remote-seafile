@@ -14,7 +14,8 @@ A fixes-only release of the 0.10 line: a push could delete branches.
 ### Fixed
 - **Pushing a branch or tag named like a folder of others deleted all of them and reported success.** With `feature/login` on the remote, a push of `feature` replaced the folder with a file (Seafile does that for an overwriting upload, haiwen/seafile#3130). Such a push is now refused, and a new ref is written so that it cannot replace anything. The bug is in 0.10.8 and earlier; **one older client can still do it**.
 - **Pushing `solo/child` over a branch `solo` made the repository unreadable** until a folder `solo (1)` was deleted in the web interface. The push is now refused before anything is created, and the empty folder an older client left is ignored.
-- An upload no longer deletes a file named by the server's reply (a path no current caller used).
+- An upload never deletes a file named by the server's reply; one with the wrong stored size that must not overwrite now fails at once.
+- A numbered copy of a ref (`main (1)`), left by a request sent twice, is ignored with a warning instead of stopping `gc`.
 
 ### Changed
 - **`unlock --force` watches the lock before breaking it**, for up to the ticket's lease (60 s by default, at most 10 minutes). If a ticket is renewed or a new one appears it deletes nothing and exits with an error. A push stalled for a whole lease still looks abandoned.

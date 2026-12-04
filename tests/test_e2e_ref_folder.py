@@ -14,7 +14,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from e2e_harness import REPO_ID, commit_file, init_repo, run_git  # noqa: E402
+from e2e_harness import REPO_ID, commit_file, init_repo, run_git, run_helper  # noqa: E402
 from test_e2e import E2ETestCase  # noqa: E402
 
 
@@ -63,6 +63,15 @@ class TestAPushNeverReplacesAFolderOfRefs(E2ETestCase):
         self.stub.dirs.setdefault(REPO_ID, set()).add("/left/refs/heads/solo (1)")
         self.assertEqual(self._refs("left"), ["refs/heads/main", "refs/heads/solo"])
         self.assertEqual(self._push(src, "main:refs/heads/other").returncode, 0)
+
+    def test_a_numbered_copy_of_a_ref_does_not_stop_gc_or_the_listing(self):
+        src = self._repo("copy", "v1.0")
+        files = self.stub.files[REPO_ID]
+        files["/copy/refs/heads/main (1)"] = files["/copy/refs/heads/main"]
+        files["/copy/refs/heads/v1 (1).0"] = files["/copy/refs/heads/main"]
+        self.assertEqual(self._refs("copy"), ["refs/heads/main", "refs/heads/v1.0"])
+        proc = run_helper(["gc", self.url("copy")], src, self.env, check=False)
+        self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
 
     def test_a_folder_that_appears_after_the_check_is_not_replaced_by_a_new_branch(self):
         src = self._repo("late")
