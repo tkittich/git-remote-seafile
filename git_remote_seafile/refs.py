@@ -284,6 +284,13 @@ def iter_refs(
                 continue
             kind = entry.get("type")
             if kind == "dir":
+                if (not is_valid_ref_name(f"{ns}/{prefix}{name}/x")
+                        and client.list_dir(repo_id, f"{dir_path}/{name}") == []):
+                    # "solo (1)", which an older client's push of "solo/child" over a branch
+                    # "solo" leaves: no ref can be under it, so it is not a read failure.
+                    sys.stderr.write(f"Warning: ignoring the empty folder {ns}/{prefix}{name}\n")
+                    sys.stderr.flush()
+                    continue
                 stack.append((f"{dir_path}/{name}", f"{prefix}{name}/", True, depth + 1))
             elif kind == "file":
                 ref_name = f"{ns}/{prefix}{name}"

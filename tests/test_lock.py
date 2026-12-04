@@ -1950,6 +1950,14 @@ class ForceUnlockWatchesTheQueueTest(unittest.TestCase):
         self.assertIn(self.A, store.files)
         self.assertIn(self.B, store.files)
 
+    def test_a_listed_ticket_that_cannot_be_read_while_watched_stops_the_sweep(self):
+        store = _SharedLockStore()
+        store.put_ticket(self.A, self._live("a"))
+        result, _ = self._run(store, lambda count: store.files.__setitem__(self.A, b""))
+        self.assertIsInstance(result, RepositoryLockedError)
+        self.assertIn("could not be read", str(result))
+        self.assertIn(self.A, store.files)
+
     def test_a_lock_released_while_watched_is_nothing_to_release(self):
         store = _SharedLockStore()
         store.put_ticket(self.A, self._live("a"))

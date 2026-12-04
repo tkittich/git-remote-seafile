@@ -12,10 +12,12 @@ from typing import Any, Callable, NamedTuple
 
 from .client import (
     REF_WRITE_READ_TIMEOUT_SECONDS,
+    RefusedWrite,
     SeafileClient,
     SeafileAPIError,
     SeafilePermanentError,
     TransferAborted,
+    _is_seafile_copy_of,
     is_listed_file,
     read_listed_text,
 )
@@ -1475,6 +1477,14 @@ class RemoteHelper:
             except Exception:
                 return
 
+    def _listed_as_folder(self, parent: str, name: str) -> bool:
+        """True only when *parent*'s listing shows *name* as a folder."""
+        try:
+            return any(isinstance(e, dict) and e.get("name") == name and e.get("type") == "dir"
+                       for e in self.client.list_dir(self.repo_id, parent))
+        except Exception:
+            return False
+
     def _publish_ref(self, dst: str, local_sha: str, expected_remote_sha: str | None, force: bool,
                      lock: Any = None) -> bool:
         """Move one remote ref and report it; True when ``ok`` was written.
@@ -1491,6 +1501,11 @@ class RemoteHelper:
 
         dst_parent = self._full_path(os.path.dirname(dst))
         dst_filename = os.path.basename(dst)
+        # Before anything is created: a ref must never replace a folder of refs.
+        self.client.refuse_folder(self.repo_id, self._full_path(dst))
+        # A ref the server does not hold is written so that it cannot replace anything that
+        # appeared since: the server then stores "<name> (1)", and the read-back below fails.
+        creating = current_remote is None
         # One attempt and a short wait.  The fence that proved ownership is
         # moments old; a write that is resent after a timeout may land after a
         # competitor's, and one the server takes minutes to answer is not worth
@@ -1502,10 +1517,13 @@ class RemoteHelper:
                 dst_parent,
                 dst_filename,
                 f"{local_sha}\n".encode("utf-8"),
-                replace=True,
+                replace=not creating,
                 attempts=1,
                 read_timeout=REF_WRITE_READ_TIMEOUT_SECONDS,
             )
+        except RefusedWrite:
+            self._drop_empty_folders(made, lock)
+            raise
         except SeafileAPIError as ex:
             self._drop_empty_folders(made, lock)
             raise SeafileAPIError(
@@ -1550,6 +1568,10 @@ class RemoteHelper:
                 sys.stderr.flush()
                 return False
             if landed is None:
+                # "Not readable" is a warning, but a folder where the ref should be is proof.
+                if self._listed_as_folder(dst_parent, dst_filename):
+                    _proto_error(dst, "the ref was not written: a folder with that name appeared")
+                    return False
                 sys.stderr.write(
                     f"Warning: {dst} was not visible immediately after "
                     "writing it; the write is unverified.\n"
@@ -1594,7 +1616,17 @@ class RemoteHelper:
             siblings = self.client.list_dir(self.repo_id, dst_parent)
             copies = conflict_copies_of(siblings, dst_filename)
         except Exception:
-            copies = []
+            siblings, copies = [], []
+        numbered = [str(e.get("name")) for e in siblings if isinstance(e, dict)
+                    and e.get("type") == "file" and _is_seafile_copy_of(dst_filename, str(e.get("name")))
+                    ] if creating and isinstance(siblings, list) else []
+        if numbered:
+            sys.stderr.write(
+                f"Warning: {', '.join(numbered)} is beside {dst} (the request was sent twice, or "
+                "something else took the name at the same moment). It is not a ref; delete it in "
+                "the web UI, or gc will refuse to run.\n"
+            )
+            sys.stderr.flush()
         if copies:
             sys.stderr.write(
                 f"Warning: another client wrote {dst} at the same time; Seafile "

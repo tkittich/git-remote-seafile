@@ -281,6 +281,9 @@ class _Handler(BaseHTTPRequestHandler):
                     stem, dot, ext = leaf.rpartition(".")
                     copy = f"{stem} (1).{ext}" if dot and stem else f"{leaf} (1)"
                     self.stub.files.setdefault(rid, {})[f"{parent}/{copy}/dup"] = b""
+                elif p in self.stub.files.get(rid, {}):
+                    # mkdir onto a file's name makes a numbered folder beside it (measured, CE and Pro 13.0.29).
+                    self.stub.dirs.setdefault(rid, set()).add(self.stub.numbered(rid, p))
                 elif self.stub.explicit_dirs:
                     self.stub.dirs.setdefault(rid, set()).add(p)
             return self._send(200, b"{}")
@@ -397,6 +400,8 @@ class _Handler(BaseHTTPRequestHandler):
                 filedata = filedata + b"\r"          # the server's parser stored one byte too many (measured on CE 13.0)
             if self.stub.faults.pop("upload_400_once", None):
                 return self._send(400, b'{"error": "Bad request.\\n"}')
+            target = self.stub.place(rid, target, replace=fields.get("replace") == "1")
+            filename = target.rpartition("/")[2]
             self.stub.files.setdefault(rid, {})[target] = filedata
             if self.stub.faults.get("upload_lost_answer") and self.stub.faults["upload_lost_answer"] in target:
                 # The write landed and the answer did not (a proxy timeout): outcome unknown.
@@ -513,6 +518,32 @@ class SeafileStub:
         prefix = _norm(path).rstrip("/") + "/"
         return (any(k.startswith(prefix) for k in self.files.get(repo_id, {}))
                 or any(d == prefix[:-1] or d.startswith(prefix) for d in self.dirs.get(repo_id, ())))
+
+    def numbered(self, repo_id: str, path: str) -> str:
+        """The first free ``stem (N).ext`` beside *path*, as the server numbers a taken name."""
+        parent, _, leaf = path.rpartition("/")
+        stem, dot, ext = leaf.rpartition(".")
+        if not (dot and stem):
+            stem, dot, ext = leaf, "", ""
+        n = 1
+        while True:
+            candidate = f"{parent}/{stem} ({n}){dot}{ext}"
+            if candidate not in self.files.get(repo_id, {}) and not self.has_under(repo_id, candidate):
+                return candidate
+            n += 1
+
+    def place(self, repo_id: str, target: str, *, replace: bool) -> str:
+        """Where an upload lands (measured, CE and Pro 13.0.29): ``replace=1`` takes the name even from a
+        **folder**, which goes with everything in it (haiwen/seafile#3130); ``replace=0`` never destroys
+        anything and numbers a taken name."""
+        files = self.files.setdefault(repo_id, {})
+        if replace:
+            for key in [k for k in files if k.startswith(target + "/")]:
+                del files[key]
+            made = self.dirs.get(repo_id, set())
+            made.difference_update({d for d in made if d == target or d.startswith(target + "/")})
+            return target
+        return self.numbered(repo_id, target) if target in files or self.has_under(repo_id, target) else target
 
     def list_dir(self, repo_id: str, path: str) -> list[dict]:
         prefix = _norm(path).rstrip("/") + "/"

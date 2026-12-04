@@ -34,6 +34,7 @@ A Seafile server stores files and runs no git, so this tool cannot give the guar
 - **Not guaranteed:** deleting a remote branch when a request is delayed or repeated; `unlock --force` while a push may be running; `payload gc` with deletion while another machine writes to the same vault.
 - **Keep library history and another full clone.**
 - **Do not use 0.11.** It is not released. If `uv tool list`, `pipx list` or `pip show git-remote-seafile` reports 0.11 (the unpinned install command installed it from `main`), uninstall it and install v0.10.8. v0.10.8 does not have the commands 0.11 added (`seafile-blob`, `sfblob`, `sfsnap`); the snapshot tool is there as `git seafile-snapshot`.
+- **v0.10.8 and older delete branches in one case:** pushing a branch or tag `a` while the remote holds `a/...` removes all of those. Upgrade every machine; until then do not use such names.
 - **Using v0.10.7 or older? Upgrade every machine.** There, full `gc` can delete commits, and two machines repairing one damaged object can lose it.
 
 All limitations: [LIMITATIONS.md](LIMITATIONS.md). The full table and the recommended setup: [User Guide section 9](USER_GUIDE.md#what-is-safe-and-the-recommended-setup).

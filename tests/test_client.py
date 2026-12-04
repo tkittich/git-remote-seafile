@@ -2702,6 +2702,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
             ("git_remote_seafile/helper.py", "_warn_if_head_dangles"): "a warning only",
             ("git_remote_seafile/helper.py", "_publish_ref"): "CAS read: a None is 'ref absent'; read-back: None is a warning",
             ("git_remote_seafile/lock.py", "_scan_tickets"): "re-lists a listed ticket itself",
+            ("git_remote_seafile/lock.py", "_read_queue"): "a listed ticket read as None or empty refuses the unlock",
             ("git_remote_seafile/lock.py", "_refresh_lease"): "a ticket the folder lists is UNKNOWN, one it does not is LOST",
             ("git_remote_seafile/packs.py", "fetch_pack_artifact"): "None is an error there",
             ("git_remote_seafile/refs.py", "iter_refs"): "paired with its listing",

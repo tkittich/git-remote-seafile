@@ -1283,7 +1283,9 @@ class RemoteLock:
                 name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
                 if name.endswith(".json"):
                     body = self.client.get_file_text(self.repo_id, f"{self.lock_dir}/{name}")
-                    queue[name] = str(body or "")
+                    if not body:     # listed and unreadable: a renewal could not be seen
+                        raise RuntimeError(f"the lock ticket {name} is listed but could not be read")
+                    queue[name] = str(body)
         except Exception as ex:
             raise RepositoryLockedError(
                 f"Could not list the lock queue to force-unlock ({ex}); nothing was deleted."

@@ -158,6 +158,15 @@ and a directory with the same name, and one of them cannot exist.
 **Cause.** `refs/heads/feature/auth` is stored as a directory `feature` containing a file `auth`.
 Creating a plain branch `feature` would need `feature` to be a file.
 
+**From 0.10.9** the push is refused (`... is a folder on the server`, or `a file has that name`):
+choose another name, or delete the branches under it first.
+
+**With 0.10.8 or older** the push of `feature` is not refused: it replaces the folder and every
+branch under it with one file, and reports success. To get them back, push them again from a clone
+that has them (delete the branch `feature` first, with 0.10.9), or restore the folder
+`refs/heads/feature` from the library's history after the file `feature` is gone. The restore has not
+been tried by us: restoring onto a name that is taken replaces what is there.
+
 **What the helper does.** Deleting a nested ref prunes the newly-empty parent directories up to
 `refs/heads` and evicts them from the client's directory cache, so the conflict does not accumulate
 on its own.

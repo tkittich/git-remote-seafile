@@ -216,6 +216,10 @@ class SeafileAPIError(Exception):
     pass
 
 
+class RefusedWrite(SeafileAPIError):
+    """Nothing was written: doing so would have destroyed or shadowed something else."""
+
+
 class SeafileConnectionError(SeafileAPIError, requests.RequestException):
     """The connection dropped, timed out or was refused before the server answered.
 
@@ -1318,6 +1322,30 @@ class SeafileClient:
             + _denied_hint(resp, "see")
         )
 
+    def refuse_folder(self, repo_id: str, path: str) -> None:
+        """Raise unless the server says *path* is not a folder.
+
+        An upload with ``replace=1`` onto a folder replaces it, and everything in it, with the
+        file (haiwen/seafile#3130; measured, CE and Pro 13.0.29).  Asked afresh, about the path
+        itself: Pro answers 403 for a folder this account may not see, which a listing of the
+        parent leaves out.  Only a 404 allows the write.  The folder can still appear after this.
+        """
+        clean_path = "/" + path.strip("/")
+        url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
+        resp = self._ask_now(url)
+        if resp.status_code == 404:
+            return
+        if resp.status_code == 200:
+            raise RefusedWrite(
+                f"{clean_path} is a folder on the server, and writing a file there would delete "
+                "everything in it. A branch or tag cannot have the name of a folder that holds "
+                "others ('a' beside 'a/b'); if the folder is empty, delete it in the web UI"
+            )
+        raise RefusedWrite(
+            f"cannot tell whether {clean_path} is a folder (HTTP {resp.status_code} "
+            f"{self._said(resp.text)}), so nothing was written"
+        )
+
     def evict_known_dir(self, repo_id: str, dir_path: str) -> None:
         """Forget a cached directory (the caller deleted it on the server)."""
         clean_path = ("/" + dir_path.strip("/")).rstrip("/")
@@ -1346,11 +1374,17 @@ class SeafileClient:
             # set unknown, and then nothing is removed.
             parent = current.rpartition("/")[0] or "/"
             try:
-                before: set[str] | None = {
-                    str(e.get("name")) for e in self.list_dir(repo_id, parent)
-                }
+                held = self.list_dir(repo_id, parent)
+                before: set[str] | None = {str(e.get("name")) for e in held}
             except (SeafileAPIError, requests.RequestException):
-                before = None
+                held, before = [], None
+            if any(e.get("name") == part and e.get("type") == "file" for e in held):
+                # mkdir onto a file's name answers success and makes "<name> (1)" (measured, CE
+                # and Pro 13.0.29): under refs/ that empty folder stopped every later listing.
+                raise RefusedWrite(
+                    f"cannot create the folder {current}: a file has that name (a branch 'a' "
+                    "and a branch 'a/b' cannot both exist)"
+                )
             url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(current, safe='/')}"
             # A 429 refuses before acting, so it is waited out and the create sent again; a
             # timeout may have landed and is not (AA23: the AA18 listing run died here).
@@ -1864,15 +1898,10 @@ class SeafileClient:
                     if wrong is not None:
                         # The server's upload parser can store a body one byte longer than it was sent, and answer 200
                         # (measured on CE 13.0, same bug as the 400 in StreamingMultipartFile: it depends on where the
-                        # network ends a read); its reply names the size it stored, so a wrong one is caught here, the
-                        # copy is removed when a retry would not replace it, and the retry is framed differently.
-                        landed, got = wrong
+                        # network ends a read); its reply names the size it stored, so a wrong one is caught here and
+                        # the retry is framed differently.
+                        _landed, got = wrong          # never deleted: a reply does not prove which file is ours
                         last_error = f"the server stored {got} bytes of {filename}, not {expected_size}"
-                        if not replace:
-                            try:
-                                self.delete_entry(repo_id, f"{clean_parent}/{landed}")
-                            except SeafileAPIError:
-                                pass
                         up_resp = None
                         continue
                     return True

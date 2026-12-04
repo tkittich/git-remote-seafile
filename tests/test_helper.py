@@ -2997,6 +2997,9 @@ class _FakeRemote:
     def list_dir(self, repo_id, path):
         return []
 
+    def refuse_folder(self, repo_id, path):
+        return None          # this remote holds no folders
+
 
 class TestPushRefReadBack(unittest.TestCase):
     """The push re-reads every ref it wrote (N-1, extended).

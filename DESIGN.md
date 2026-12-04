@@ -194,6 +194,8 @@ Fetch and enumeration details:
 
 ### 4.2 Remote Repository Layout
 
+**A ref never replaces a folder, nor a folder a ref.** Seafile's `replace=1` upload onto a folder replaces the folder with the file (haiwen/seafile#3130), and `mkdir` onto a file's name makes `<name> (1)`. So before a ref write the server is asked whether the ref's own path is a folder (anything but 404 refuses); a ref the server does not hold is written with `replace=0`; `mkdir_p` refuses over a file; and a push reports success only if no folder is listed where the ref should be. An empty folder whose name no ref can have (`solo (1)`) is ignored by readers. The question and the write are two requests: for an update, a folder made in between is still replaced.
+
 Within the designated Seafile library (created via the Seafile Web UI, such as an unsynced dedicated library like `code`, or an ignored subfolder of a synced library), each Git repository is stored in a clean, bare-like layout:
 
 ```text
