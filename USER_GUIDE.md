@@ -686,7 +686,6 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 - **Keep library history** (a period of days, or everything; section 8.0.1). It is the only undo on the server. With "Don't keep history" a loss is final.
 - **Keep another full clone** somewhere else. Any complete clone can push lost commits again.
 - **Upgrade every machine** that uses a repository. One client older than v0.10.8 brings the old risks back for everyone.
-- After a push or `gc` that timed out or was interrupted, wait a few minutes before retrying, so a request still on its way can land first.
 
 | What you do | Safe? |
 |---|---|
