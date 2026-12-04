@@ -16,6 +16,8 @@ Three tools, one login: the Git remote helper itself, `git seafile-snapshot` (wh
 
 ## Before you rely on it: what is not safe
 
+**Do not use 0.11.** It is not released. If `uv tool list`, `pipx list` or `pip show git-remote-seafile` reports 0.11 (the unpinned install command installed it from `main`), uninstall it and install v0.10.8. v0.10.8 does not have the `seafile-blob`/`sfblob` commands.
+
 **Install [v0.10.8](https://github.com/tkittich/git-remote-seafile/releases/tag/v0.10.8) or later, on every machine that uses a repository.** With v0.10.7 or older, a full `gc` can delete commits, and two machines repairing one damaged object can lose it. **The code on this branch does not have those fixes** and is not released: do not install from it.
 
 A Seafile server stores files and runs no git, so even with the fixes:
