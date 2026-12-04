@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.9] - 2026-12-05
+
+A fixes-only release of the 0.10 line: a push could delete branches.
+
 ### Fixed
 - **Pushing a branch or tag named like a folder of others deleted all of them and reported success.** With `feature/login` on the remote, a push of `feature` replaced the folder with a file (Seafile does that for an overwriting upload, haiwen/seafile#3130). Such a push is now refused, and a new ref is written so that it cannot replace anything. The bug is in 0.10.8 and earlier; **one older client can still do it**.
 - **Pushing `solo/child` over a branch `solo` made the repository unreadable** until a folder `solo (1)` was deleted in the web interface. The push is now refused before anything is created, and the empty folder an older client left is ignored.
@@ -2338,6 +2342,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.9]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.7...v0.10.8
 [0.10.7]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.5...v0.10.6

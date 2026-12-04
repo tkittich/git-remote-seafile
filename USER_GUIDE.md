@@ -251,9 +251,9 @@ The six alternatives people reach for first — a live working tree in a synced 
 ### Recommended: an isolated tool install
 `uv` and `pipx` each install the package into its own environment and put `git-remote-seafile` and `git-seafile-snapshot` on your `PATH`, which is where Git has to find the helper:
 ```bash
-uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.8
+uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.9
 # or
-pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.8
+pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.9
 ```
 To upgrade, repeat the command with `--force`. Then run `git-remote-seafile doctor` to check the login. The two sections below install from a checkout, for development.
 
@@ -280,7 +280,7 @@ Upgrade by reinstalling. There is no migration step and no state stored outside 
 
 ```bash
 # installed with uv or pipx: repeat the install command with --force
-uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.8
+uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.9
 
 # installed from a checkout:
 cd /path/to/your/checkout
@@ -685,7 +685,7 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 - **Connect directly to one Seafile server**, with no caching proxy in front of the API or file downloads (the tool asks for fresh answers; a cache that ignores that still breaks the lock). Single CE and Pro 13.0 containers are what has been tested; clusters and other storage backends have not.
 - **Keep library history** (a period of days, or everything; section 8.0.1). It is the only undo on the server. With "Don't keep history" a loss is final.
 - **Keep another full clone** somewhere else. Any complete clone can push lost commits again.
-- **Upgrade every machine** that uses a repository. One client older than v0.10.8 brings the old risks back for everyone.
+- **Upgrade every machine** that uses a repository. One client older than v0.10.9 brings the old risks back for everyone, among them a push that deletes every branch under a folder.
 
 | What you do | Safe? |
 |---|---|
@@ -707,7 +707,7 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 | A cluster of several Seafile nodes, or another storage backend | Untested |
 | A caching proxy in front of the API or file downloads | **Not supported**: it can let two pushes both hold the lock |
 | Seafile desktop sync on the library that holds the remote | **Not supported**: the sync client rewrites files underneath git |
-| Clients older than v0.10.8 on the same repository | **Not supported** |
+| Clients older than v0.10.9 on the same repository | **Not supported** |
 | Editing, deleting or restoring the repository's files in the web interface while it is in use | **Not supported** |
 
 ---
@@ -1000,11 +1000,15 @@ The table below covers the common failures. For a repository that is unreadable,
 | `lfs-transfer`: `the server accepted the upload but lists <oid> ...` | The server or a proxy answered success for an LFS upload it did not store whole | Push again; if it repeats, check the proxy's request-size limit and the library's quota. |
 | `Warning: <path> (1) appeared beside <path> as it was created ... it is left for you to delete in the web UI` | Two clients created the same folder at once (two first pushes to one new path); Seafile then makes a numbered copy. The helper removes such a copy only of its own folders (`.git-lock.d`, `refs`, `pack` ...), not of a folder you named | Nothing uses the copy. Delete it in the web UI when it is empty; the repository is the folder without the number. |
 | `refusing to compact ...: git reads back N of M mirrored refs` / `... was listed by its parent directory but is now missing (404)` | `gc` could not prove it knows every ref, so it stopped before deleting anything | Nothing was deleted. Re-run once the listing is stable; it is the guard working. |
+| `... is a folder on the server, and writing a file there would delete everything in it` | You pushed a branch or tag `a` while the remote holds `a/...` | Choose another name, or delete the branches under `a/` first. |
+| `cannot create the folder ...: a file has that name` | You pushed `a/b` while the remote holds a branch or tag `a` | Choose another name, or delete `a` first. |
 | `fatal: bad object <sha>` on clone or checkout | A ref names objects no remote packfile carries — a pack was removed out of band, or an upload was interrupted after the ref landed | From a clone that holds the objects (`git fsck --full` proves it): `git-remote-seafile repair <url> --dry-run` names the broken refs, and re-running without `--dry-run` uploads what they need. It never deletes and never rewrites a ref; the manual alternative is [RUNBOOK.md](RUNBOOK.md) §3.2. `repair` downloads every remote pack first and refuses, naming what it needs, when the temporary directory cannot hold about twice them (`--allow-low-disk` starts anyway). |
 | `the server returned a transfer link with an unreadable host` | A download or upload link had a backslash, userinfo or control character in its host | The helper will not send anything to it. Check the server's `SERVICE_URL` / `FILE_SERVER_ROOT` settings. |
 | `N director(ies) could not be read, so what is under them is not in the snapshot` | The snapshot tool met a directory it cannot open (a permission, an ACL) | Make it readable, or `--exclude` it on purpose. |
 
 ### Known Limitations and What They Mean for You
+
+The short list of what is supported and what is not guaranteed is [LIMITATIONS.md](LIMITATIONS.md).
 
 These are the places where the tool, Git, or Seafile stops short. None is hidden: each is either reported at run time or listed here with what to do. "Measured" means observed on a real server (Seafile CE 13.0.28 or 13.0.29, and Pro 13.0.29 where a row says so) rather than inferred; see [DESIGN.md](DESIGN.md) §4.3.1 for the evidence.
 

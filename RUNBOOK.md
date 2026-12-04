@@ -175,6 +175,13 @@ on its own.
 repository's `refs/heads/` and delete the *directory* (e.g. `feature`), then re-push the branch you
 actually want. Deleting a directory removes every ref beneath it, so check what is inside first.
 
+**Empty folder with a number** (`refs/heads/solo (1)`, left by 0.10.8 or older pushing `solo/child`
+over a branch `solo`): 0.10.9 ignores it; older versions fail on every listing until it is deleted in
+the web UI.
+
+**A Git LFS or snapshot object only under a numbered name** (`<hash> (1)`, after two machines
+repaired it at once): run `git lfs push --all <remote>` or the snapshot again from one machine.
+
 ### 3.2 A ref points at an object that is not there
 
 **Symptom.** `fatal: bad object HEAD`, or a clone that succeeds and then cannot check out.

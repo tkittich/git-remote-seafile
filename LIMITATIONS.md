@@ -1,6 +1,6 @@
 # Limitations: read this before deciding to use this tool
 
-This page is about **v0.10.8**. A Seafile server stores files and runs no git. It has no "change this only if nothing else changed", no lock it enforces, and no deadline for a request already sent. This tool does what a client can do on top of that. It **cannot give the guarantees of a git server**. If you need those, use a git server.
+This page is about **v0.10.9**. A Seafile server stores files and runs no git. It has no "change this only if nothing else changed", no lock it enforces, and no deadline for a request already sent. This tool does what a client can do on top of that. It **cannot give the guarantees of a git server**. If you need those, use a git server.
 
 "Not guaranteed" means a way to lose something is known. "No known loss" is not a proof.
 
@@ -13,7 +13,7 @@ This page is about **v0.10.8**. A Seafile server stores files and runs no git. I
 | Another server version, a cluster, another storage backend | Untested |
 | A caching proxy in front of the API or file downloads | **Not supported** |
 | Seafile desktop sync on the library that holds the remote | **Not supported** |
-| Clients older than v0.10.8 on the same repository | **Not supported** |
+| Clients older than v0.10.9 on the same repository | **Not supported** |
 | Editing, deleting or restoring the repository's files in the web interface while in use | **Not supported** |
 
 ## What was tested
@@ -47,7 +47,7 @@ These need unusual timing or an unusual setup. They are listed so that you know 
 
 ## To keep your work safe
 
-1. Use v0.10.8 or later on every machine; do not use 0.11 (not released).
+1. Use v0.10.9 or later on every machine; do not use 0.11 (not released).
 2. Several people can push; do not use `unlock --force` unless that other push has really stopped, and do not keep the remote's library in desktop sync or edit it in the web interface.
 3. Connect directly to one Seafile server.
 4. Keep library history (7 to 30 days or more).
