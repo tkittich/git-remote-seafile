@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import hashlib
 import io
+import http.client
 import json
 import zipfile
 import os
@@ -36,7 +37,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
-from urllib.parse import quote, urlparse, parse_qs
+from urllib.parse import quote, urlparse, parse_qs, unquote
 from git_remote_seafile import numbering
 
 REPO_ID = "testlib-id"
@@ -506,8 +507,20 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(500, b"injected write failure")
         return hit
 
+    def _captured(self, method: str, body: bytes) -> bool:
+        """``stub.capture``: remember this request; True when it is **held back** (answered with a failure, not applied)."""
+        for held in list(self.stub.captures):
+            if held.request is None and held.method == method and held.contains in unquote(self.path) + body.decode("latin-1"):
+                held.request = (method, self.path, {k: v for k, v in self.headers.items()}, body)
+                if held.answer is not None:
+                    self._send(held.answer, b"injected: the proxy gave up; the request is still on its way")
+                    return True
+        return False
+
     def do_POST(self):
         body = self._read_body()
+        if self._captured("POST", body):
+            return
         self._run_hooks("POST")
         if self._write_fault():
             return
@@ -734,6 +747,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         body = self._read_body()
+        if self._captured("DELETE", body):
+            return
         self._run_hooks("DELETE")
         if self._write_fault():
             return
@@ -803,6 +818,27 @@ def _drop_tree(self, rid: str, p: str, files: "dict[str, bytes]", made: "set[str
 
 
 _Handler._drop_tree = _drop_tree  # type: ignore[attr-defined]
+
+
+class Captured:
+    """A request the server keeps (``SeafileStub.capture``) and can apply later or again with ``deliver``."""
+
+    def __init__(self, stub: "SeafileStub", method: str, contains: str, answer: "int | None") -> None:
+        self.stub, self.method, self.contains, self.answer = stub, method, contains, answer
+        self.request: "tuple[str, str, dict, bytes] | None" = None
+
+    def deliver(self) -> int:
+        """The request lands now: the late apply of a held one, or the duplicate of one already applied."""
+        assert self.request is not None, "no request matched"
+        method, path, headers, body = self.request
+        connection = http.client.HTTPConnection("127.0.0.1", self.stub.port, timeout=30)
+        try:
+            connection.request(method, path, body=body, headers=headers)
+            response = connection.getresponse()
+            response.read()
+            return response.status
+        finally:
+            connection.close()
 
 
 class Pause:
@@ -905,6 +941,7 @@ class SeafileStub:
         self.explicit_dirs = False
         self.dirs: dict[str, set[str]] = {}
         self.get_hooks: list[tuple[Any, Any]] = []
+        self.captures: "list[Captured]" = []
         #: ``(method, predicate on the request path, function)`` run before a request is handled (``pause``, ``on_request``).
         self.request_hooks: list[tuple[str, Any, Any]] = []
         #: ``(repo, path)`` -> the bytes of the last file renamed away from it (``rename_both_win``).
@@ -965,6 +1002,7 @@ class SeafileStub:
         self.raw_hits.clear()
         self.get_hooks.clear()
         self.request_hooks.clear()
+        self.captures.clear()
         self.recent_rename.clear()
         self.partial.clear()
         self.explicit_dirs = False
@@ -976,6 +1014,13 @@ class SeafileStub:
         self.recent_mstamp.clear()
 
     # -- interleavings ----------------------------------------------------
+    def capture(self, method: str, contains: str, *, answer: "int | None" = None) -> "Captured":
+        """Keep the next request of *method* whose path or body contains *contains*.  With *answer* the client gets that status and nothing happens until ``deliver()`` (a late apply
+        after the client was answered); without, it is applied now and ``deliver()`` applies it again (duplicate delivery)."""
+        held = Captured(self, method, contains, answer)
+        self.captures.append(held)
+        return held
+
     def pause(self, method: str, contains: str, *, once: bool = True, actor: "str | None" = None) -> Pause:
         """Hold the next request of *method* whose path contains *contains* (and, with *actor*, that a client with that ``X-GRS-Actor`` header makes); run something
         else; ``release()`` it.  ``method="UPLOAD"`` matches the stored path of an upload (``layers/0/0000000001-<id>``)."""
