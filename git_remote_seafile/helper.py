@@ -167,11 +167,11 @@ class _PackListingFailed(Exception):
 
 
 class _PackVerifyFailed(RuntimeError):
-    """The listing was read and *bad* names are missing or at the wrong size."""
+    """The listing was read and some names are missing or at the wrong size.  *wrong* are the ones it **showed** at another size; only those are proved bad."""
 
-    def __init__(self, message: str, bad: set[str]) -> None:
+    def __init__(self, message: str, wrong: set[str], unlisted: "set[str] | None" = None) -> None:
         super().__init__(message)
-        self.bad = bad
+        self.wrong, self.unlisted = wrong, unlisted or set()
 
 
 class _UploadRefused(Exception):
@@ -1332,8 +1332,8 @@ class RemoteHelper:
                 # What the listing showed wrong is a landmine whoever put it there; the rest
                 # goes only when the pre-upload listing says it was not there before.
                 ours = sorted(
-                    verify_failure.bad
-                    | {n for n in landed if held_before is not None and n not in held_before}
+                    verify_failure.wrong
+                    | {n for n in landed if held_before is not None and n not in held_before and n not in verify_failure.unlisted}          # a name the check did not show is not deleted
                 )
                 for name in ours:
                     if not self._lease_allows_cleanup(lock, name):
@@ -1408,6 +1408,7 @@ class RemoteHelper:
         }
         problems: list[str] = []
         bad: set[str] = set()
+        unlisted: set[str] = set()
         for name, size in sorted(expected.items()):
             got = remote.get(name)
             try:
@@ -1416,7 +1417,8 @@ class RemoteHelper:
                 got_int = None
             if got_int is None:
                 problems.append(f"{name} is not listed on the remote with a readable size")
-                bad.add(name)
+                if name not in remote:
+                    unlisted.add(name)
             elif got_int != size:
                 problems.append(f"{name} is {got_int} bytes on the remote but {size} locally")
                 bad.add(name)
@@ -1426,6 +1428,7 @@ class RemoteHelper:
                 + "; ".join(problems)
                 + "); no ref was updated",
                 bad,
+                unlisted,
             )
 
     def _absent_ref_folders(self, folder: str) -> list[str]:

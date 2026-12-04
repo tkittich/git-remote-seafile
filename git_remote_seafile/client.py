@@ -14,7 +14,7 @@ import time
 from collections.abc import Iterator
 from typing import Any, Callable
 import uuid
-from urllib.parse import quote, urlparse, urlunparse
+from urllib.parse import quote, unquote, urlparse, urlunparse
 
 import requests
 from requests.adapters import HTTPAdapter
@@ -2149,15 +2149,54 @@ class SeafileClient:
     def rename_entry(self, repo_id: str, path: str, new_name: str) -> bool:
         """Rename a file or directory in place (same parent).  False when refused,
         which includes a name already taken."""
+        return self.rename_entry_result(repo_id, path, new_name)[0] in (200, 201)
+
+    def rename_entry_result(self, repo_id: str, path: str, new_name: str) -> "tuple[int, str | None]":
+        """Rename, and say what the server answered: ``(status, landing name)``.
+
+        The landing name is where the bytes now are: *new_name*, or ``new_name (1)`` when that name was
+        taken (measured on CE 13.0.29: the reply is a download URL whose last segment, percent-encoded, is
+        the name).  ``None`` when the reply names nothing parseable, which a caller treats as a failure of
+        the object, never as the name being free (RESUME.md D1 step 4, round 4).
+        """
         clean_path = "/" + path.strip("/")
         url = f"{self.server_url}/api2/repos/{repo_id}/file/?p={quote(clean_path, safe='/')}"
         # A 429 is waited out, as a DELETE's is: the rename that publishes a payload or LFS object
         # answered a bare False for it, and the caller read that as "a name already taken"
         # (review 134c8af, fable-E2).
+        # Not followed: Seafile answers a rename with ``301`` whose ``Location`` names the landing (measured on CE 13.0.29, review
+        # R7 Opus P4 and Gemini).  Following it made a second request, minted a download token, and behind a proxy that
+        # emits an ``http://`` Location dropped the Authorization header and answered 401 *after the rename had succeeded*.
         resp = self._send_waiting_out_a_throttle(lambda: self.session.post(
-            url, data={"operation": "rename", "newname": new_name}, timeout=self.timeout
+            url, data={"operation": "rename", "newname": new_name}, timeout=self.timeout, allow_redirects=False
         ))
-        return resp.status_code in (200, 201)
+        if resp.status_code in (301, 302):
+            try:
+                # ``unquote``, not ``parse_qs``: a literal ``+`` in a file name is not a space (review R8 Gemini P10), and the
+                # landing is a *name*: an empty one, ``.``, ``..`` or one holding a slash is refused, because a caller deletes by it
+                # (DeepSeek P2: ``p=/blobs/ab/..`` would have named the folder above).
+                query = urlparse(resp.headers.get("Location", "")).query
+                where = unquote(next((part[2:] for part in query.split("&") if part.startswith("p=")), ""))
+                leaf = where.rstrip("/").rpartition("/")[2]
+                folder = "/".join(x for x in where.rstrip("/").rpartition("/")[0].split("/") if x)
+                asked = "/".join(x for x in clean_path.rstrip("/").rpartition("/")[0].split("/") if x)
+                # a rename keeps the folder: a landing in another one is not an answer to this rename
+                if leaf in ("", ".", "..") or "/" in leaf or "\\" in leaf or folder != asked:
+                    leaf = ""
+            except Exception:
+                leaf = ""
+            # The redirect **is** the success answer.  One that names no landing still renamed: "applied, landing unknown", never "refused" (a caller's way out of a refusal deletes).
+            return 200, (leaf or None)
+        if resp.status_code not in (200, 201):
+            return resp.status_code, None
+        try:
+            said = resp.text.strip().strip('"')
+            leaf = unquote(urlparse(said).path.rpartition("/")[2]) if said.startswith(("http://", "https://")) else ""
+            if leaf in (".", "..") or "/" in leaf or "\\" in leaf:
+                leaf = ""
+        except Exception:
+            leaf = ""
+        return resp.status_code, (leaf or None)
 
     def copy_entries(self, repo_id: str, src_parent: str, names: list[str], dst_parent: str) -> bool:
         """Copy files or directories server-side, within one library.

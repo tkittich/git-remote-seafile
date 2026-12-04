@@ -2472,10 +2472,14 @@ class PayloadRetentionTests(_PayloadFixture):
             self.stub.files[REPO_ID].pop(path, None)
             return True
 
-        with unittest.mock.patch.object(SeafileClient, "rename_entry", lossy_rename):
+        def lossy_result(client, rid, path, new_name):
+            self.stub.files[REPO_ID].pop(path, None)
+            return 200, new_name
+
+        with unittest.mock.patch.object(SeafileClient, "rename_entry", lossy_rename), unittest.mock.patch.object(SeafileClient, "rename_entry_result", lossy_result):
             rc, out, err = self.snapshot("--payload-jobs", "1")
         self.assertNotEqual(rc, 0)
-        self.assertIn("missing or the wrong size", out + err)
+        self.assertIn("the server would not name the object", out + err)
 
     def test_a_lying_listing_is_a_message_not_a_traceback(self):
         self.assertEqual(self.snapshot()[0], 0)

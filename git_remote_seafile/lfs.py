@@ -131,7 +131,7 @@ class LFSTransferAgent:
         except Exception:
             pass
 
-    def _settle_object_name(self, parent_dir: str, filename: str, size: int) -> dict | None:
+    def _settle_object_name(self, parent_dir: str, filename: str, size: int, ours: "str | None" = None) -> dict | None:
         """List the folder after the rename and leave exactly one object, at *size*, if it can.
 
         Seafile's rename onto a taken name answers success and leaves a "<name> (1)" copy
@@ -144,14 +144,18 @@ class LFSTransferAgent:
         listed = [e for e in entries if isinstance(e, dict)]
         held = next((e for e in listed if e.get("name") == filename), None)
         copies = [str(e.get("name")) for e in listed if str(e.get("name", "")).startswith(marker)]
+        if ours is not None:
+            # The rename said where our bytes landed: another writer's "(N)" copy is not ours to judge or delete -- it may be the only whole object.
+            copies = [name for name in copies if name == ours]
         if not copies:
             return held
         if held is not None and held.get("size") == size:
             for name in copies:
                 self.client.delete_entry(self.repo_id, f"{parent_dir}/{name}")
             return held
+        # Only our own copy when the rename said where it landed: two uploaders moving the same one deleted each other's repair and left nothing under the name.
         right = next((str(e["name"]) for e in listed
-                      if str(e.get("name", "")).startswith(marker) and e.get("size") == size), None)
+                      if str(e.get("name", "")).startswith(marker) and e.get("size") == size and (ours is None or e.get("name") == ours)), None)
         if right is None:
             return held
         if held is not None and held.get("type") == "dir":
@@ -166,7 +170,8 @@ class LFSTransferAgent:
                 for name in copies:
                     self.client.delete_entry(self.repo_id, f"{parent_dir}/{name}")
                 return again
-            self.client.delete_entry(self.repo_id, f"{parent_dir}/{filename}")
+            if again is not None:                # gone since the first listing: nothing to delete, and a delete by name could take what another writer is putting there
+                self.client.delete_entry(self.repo_id, f"{parent_dir}/{filename}")
         if not self.client.rename_entry(self.repo_id, f"{parent_dir}/{right}", filename):
             # The damaged object is already gone.  Nothing may be deleted now: the right copy
             # under its numbered name is the only whole one, and the caller reports the object
@@ -269,13 +274,25 @@ class LFSTransferAgent:
                     self.repo_id, parent_dir, temp, Path(local_path), replace=True,
                     progress_callback=throttle.callback,
                 )
-                self.client.rename_entry(self.repo_id, f"{parent_dir}/{temp}", filename)
+                ours = None
+                landed = getattr(self.client, "rename_entry_result", None)
+                outcome = landed(self.repo_id, f"{parent_dir}/{temp}", filename) if callable(landed) else None
+                if isinstance(outcome, tuple) and len(outcome) == 2:
+                    status, landing = outcome
+                    if status in (200, 201) and landing is None:
+                        raise RuntimeError("the server accepted the rename but did not say where the object landed; "
+                                           "nothing was stored, push again")
+                    ours = landing if landing and landing != filename else None
+                    if status not in (200, 201):
+                        ours = temp          # nothing was renamed: no numbered copy is ours to move or delete
+                else:
+                    self.client.rename_entry(self.repo_id, f"{parent_dir}/{temp}", filename)
                 # A 2xx is an acknowledgement, not a proof: a proxy that answers success for a
                 # failed upload made git-lfs record the object as pushed, and `git lfs prune`
                 # may then remove the only copy.  Every other transfer reads back; so does
                 # this one, with the listing the skip above already trusts (review 4f1cdd4,
                 # glm-5.3 G6.1, first reported at v0.9.12).
-                listed = self._settle_object_name(parent_dir, filename, local_size)
+                listed = self._settle_object_name(parent_dir, filename, local_size, ours)
             except Exception:
                 self._drop_part(parent_dir, temp)
                 raise

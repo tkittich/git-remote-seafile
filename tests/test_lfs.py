@@ -164,7 +164,7 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         self.assertEqual(self.stored(), {})
 
     def test_a_rename_the_server_does_not_perform_is_an_error_and_leaves_no_part_file(self):
-        with patch.object(self.client, "rename_entry", return_value=False):
+        with patch.object(self.client, "rename_entry", return_value=False), patch.object(self.client, "rename_entry_result", return_value=(500, None)):
             resp = self.upload()
         self.assertIn("the server accepted the upload but lists", resp["error"]["message"])
         self.assertEqual(self.stored(), {})

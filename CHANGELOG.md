@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.8] - 2026-12-04
+
+A fixes-only release of the 0.10 line: data-safety fixes.
+
+### Fixed
+- **A full `gc` could delete the only pack holding the newest commits** when a ref was answered from an older state or written very late. It now keeps unreachable objects (`repack -k`), so it no longer removes the objects of deleted or force-pushed branches. Also in 0.10.7 and earlier.
+- A rename answered by a redirect that names no landing counts as done (nothing else is deleted); a push whose upload check failed removes no name the check did not list.
+- **Two machines repairing one damaged object at the same moment could leave nothing under its name**, while one of them reported it stored. This affected Git LFS objects and the snapshot tool's payload objects. The rename's reply is now read for the name the upload landed under, and a repair moves and deletes only that copy. The server has no compare-and-delete, so this narrows what two writers can do to each other; it does not make them one.
+- **A push whose upload check failed no longer deletes a pack the check merely did not list.** A pack the remote held before the push is removed only when it is listed at the wrong size.
+
 ## [0.10.7] - 2026-11-25
 
 A fixes-only release (soft maintenance mode): two ways an upload failed, both found by measuring a real server. A chunked upload that ran longer than an hour failed (the upload link expires an hour after it was issued), and about one upload in a few thousand was refused with `400` because of where the network happened to end its body. Each fix has tests that fail without it and was checked against a real server.
@@ -2311,6 +2321,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.8]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.7...v0.10.8
 [0.10.7]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.6...v0.10.7
 [0.10.6]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.5...v0.10.6
 [0.10.5]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.4...v0.10.5

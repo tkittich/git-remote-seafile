@@ -1141,7 +1141,9 @@ def compact_repository(
             if verbose:
                 sys.stderr.write("  Repacking objects with delta compression...\n")
             res = run_git_checked(
-                ["-C", str(bare_repo), "repack", "-a", "-d", "-l",
+                # -k: nothing is judged garbage.  The refs and the pack list come from separate requests; a ref answered from an older state (a cache, a late write) made repack
+                # drop the newest commits and the deletes below removed the only pack holding them (reproduced, review r42).  A re-read repeats the request and proves nothing.
+                ["-C", str(bare_repo), "repack", "-a", "-d", "-k", "-l",
                  f"--max-pack-size={cfg.max_pack_bytes}"],
                 scratch_env,
                 capture_output=True,

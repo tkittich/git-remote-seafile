@@ -6219,45 +6219,43 @@ def _unchanged(source: Path, rel: str, size: int, mtime_ns: int) -> bool:
     return st.st_size == size and payload_mtime(st.st_mtime_ns) == mtime_ns
 
 
-def _commit_object(
-    client: Any, rid: str, directory: str, temp: str, sha: str, size: int
-) -> bool:
-    """Give the verified temporary file its hash name.
+def _commit_object(client: Any, rid: str, directory: str, temp: str, sha: str, size: int) -> bool:
+    """Give the verified temporary file its hash name.  A rename onto a taken name makes ``<sha> (1)`` (CE 13.0.28), so the folder is listed after it.
 
-    The server's rename is *create-or-duplicate*: on a taken name it answers
-    success and leaves the target untouched with a ``<sha> (1)`` copy beside it
-    (measured on CE 13.0.28 -- the stub models it since 0.9.13; the old code
-    assumed the refusal the stub used to answer, so a damaged object blocked
-    every later snapshot that needed the content, each retry leaving another
-    full-size copy; REVIEW.sonnet-5.5 E7).  So after every rename the directory
-    is listed once, and:
-
-    * no duplicate -- the rename landed on a free name, done;
-    * a duplicate and the existing ``<sha>`` at the *right* size -- another
-      writer stored the same bytes a moment ago (the temporary's digest was
-      proved equal to ``sha`` before any rename), so the copy is dropped;
-    * a duplicate and ``<sha>`` at the *wrong* size -- damage (R3 carve-out): the stale
-      object is deleted and the rename retried once, the copies swept either way; a
-      *folder* under the name is never deleted (N4), the object is reported not stored.
+    The same bytes there already: the copy is dropped.  A wrong size there: damage, replaced.  A folder there is never deleted.
     """
     marker, stale, temp_path = f"{sha} (", f"{directory}/{sha}", f"{directory}/{temp}"
 
     def _duplicates(entries: list) -> list[str]:
+        # Only a *file* named exactly ``<name> (N)``.
         return [str(e.get("name")) for e in entries
-                if isinstance(e, dict) and str(e.get("name", "")).startswith(marker)]
+                if isinstance(e, dict) and e.get("type") != "dir"
+                and re.fullmatch(re.escape(marker) + r"\d+\)", str(e.get("name", "")))]
 
     def _sweep(dups: list[str]) -> None:
-        for dup in dups:
+        # Only our own copy, when the rename said where it landed: another writer's may be the only whole object left.
+        for dup in ([ours] if ours else dups):
             client.delete_entry(rid, f"{directory}/{dup}")
 
-    if client.rename_entry(rid, temp_path, sha):
+    ours: "str | None" = None
+    with_landing = getattr(client, "rename_entry_result", None)
+    if with_landing is not None:
+        status, landing = with_landing(rid, temp_path, sha)
+        renamed = status in (200, 201)
+        if renamed and landing is None:
+            return False          # a success that names no landing place: nothing may be swept or kept on trust
+        ours = landing if landing and landing != sha else None
+    else:
+        renamed = bool(client.rename_entry(rid, temp_path, sha))
+    if renamed:
         entries = client.list_dir(rid, directory)
         dups = _duplicates(entries)
         if not dups:
-            return True
-        existing = next(
-            (e for e in entries if isinstance(e, dict) and e.get("name") == sha), None
-        )
+            # A rename that answered success must have left the name, as a file, at our size: a dropped
+            # request or another actor's delete would otherwise certify an absent object (RESUME.md D1 step 5).
+            return any(isinstance(e, dict) and e.get("name") == sha and e.get("type") != "dir"
+                       and e.get("size") == size for e in entries)
+        existing = next((e for e in entries if isinstance(e, dict) and e.get("name") == sha), None)
         if existing is not None and existing.get("size") == size:
             # Same bytes under the name already (content addressing): the
             # duplicate copy the rename left is redundant, not evidence.
@@ -6274,7 +6272,7 @@ def _commit_object(
         if existing is not None and existing.get("size") == size:
             _sweep(_duplicates(entries))
             return True
-        whole = next((d for d in _duplicates(entries)
+        whole = next((d for d in ([ours] if ours else _duplicates(entries))
                       if next((e.get("size") for e in entries
                                if isinstance(e, dict) and e.get("name") == d), None) == size), None)
         if whole is None:
@@ -6285,7 +6283,8 @@ def _commit_object(
             client.delete_entry(rid, stale)      # another writer may have removed it: the move below says if the name is free
         if not client.rename_entry(rid, f"{directory}/{whole}", sha):
             return False
-        _sweep(_duplicates(client.list_dir(rid, directory)))
+        if not ours:
+            _sweep(_duplicates(client.list_dir(rid, directory)))
         return True
     # The rename was refused outright (a deployment that does fail on a taken
     # name): fall back to judging the existing object by its size.
@@ -6295,11 +6294,12 @@ def _commit_object(
                 return False                     # N4: never delete a folder
             client.delete_entry(rid, temp_path)
             return True
-    if not client.delete_entry(rid, stale):
+    if not any(e.get("name") == sha for e in client.list_dir(rid, directory)) or not client.delete_entry(rid, stale):          # never delete a name not seen
         return False
     if not client.rename_entry(rid, temp_path, sha):
         return False
-    _sweep(_duplicates(client.list_dir(rid, directory)))
+    if with_landing is None:      # a client that cannot say where its bytes landed sweeps, as before
+        _sweep(_duplicates(client.list_dir(rid, directory)))
     return True
 
 

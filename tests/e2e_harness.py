@@ -116,6 +116,12 @@ class _Handler(BaseHTTPRequestHandler):
         self._read_body()
 
     # -- endpoints --------------------------------------------------------
+    def _landing_reply(self, landed: str) -> bytes:
+        """What the real server answers to a rename: a download URL whose last segment, percent-encoded, is
+        the name the bytes landed under (measured on CE 13.0.29)."""
+        leaf = landed.rpartition("/")[2]
+        return json.dumps(f"http://127.0.0.1:{self.stub.port}/seafhttp/files/uuid/{quote(leaf, safe='')}").encode("utf-8")
+
     def do_GET(self):
         self._drain()
         path = urlparse(self.path).path
@@ -305,9 +311,9 @@ class _Handler(BaseHTTPRequestHandler):
                         n += 1
                         dup = f"{parent}{slash}{stem} ({n}){suffix}"
                     files[dup] = files.pop(p)
-                    return self._send(200, b'"success"')
+                    return self._send(200, self._landing_reply(dup))
                 files[new] = files.pop(p)
-                return self._send(200, b'"success"')
+                return self._send(200, self._landing_reply(new))
         if path == "/api/v2.1/repos/sync-batch-copy-item/":
             req = json.loads(body.decode("utf-8") or "{}")
             rid = req["src_repo_id"]
