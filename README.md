@@ -14,6 +14,19 @@ Three tools, one login: the Git remote helper itself, `git seafile-snapshot` (wh
 
 ---
 
+## Before you rely on it: what is not safe
+
+**Install [v0.10.8](https://github.com/tkittich/git-remote-seafile/releases/tag/v0.10.8) or later, on every machine that uses a repository.** With v0.10.7 or older, a full `gc` can delete commits, and two machines repairing one damaged object can lose it. **The code on this branch does not have those fixes** and is not released: do not install from it.
+
+A Seafile server stores files and runs no git, so even with the fixes:
+
+- **Use one writer at a time.** Two pushes at once can lose one branch update; the lock is not a guarantee.
+- **Do not put a caching proxy in front of Seafile.**
+- **Not guaranteed:** deleting a remote branch when a request is delayed or repeated; `unlock --force` while a push may be running; `payload gc` with deletion while another machine writes to the same vault.
+- **Keep library history and another full clone.**
+
+The full table and the recommended setup: [User Guide, v0.10.8](https://github.com/tkittich/git-remote-seafile/blob/v0.10.8/USER_GUIDE.md#what-is-safe-and-the-recommended-setup).
+
 ## Quick Start
 
 ```bash
