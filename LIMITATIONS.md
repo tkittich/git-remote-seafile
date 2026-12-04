@@ -40,7 +40,7 @@ These need unusual timing or an unusual setup. They are listed so that you know 
 - **A machine that sleeps in the middle of a push** can wake after another push took the lock, and its pending write can still land.
 - **Pushes that remove the last branch under a folder** (`feature/x`) also remove the folder; a repeated request can remove a branch created there since.
 - **A failed upload check** removes packs the push believes are its own, judged from one listing.
-- **Git LFS repair of a damaged object** relies on current answers.
+- **Two machines repairing one damaged object at exactly the same moment** (Git LFS or snapshot payload) can, in v0.10.8, still leave it only under a numbered name such as `... (1)`: the server can tell both that they got the same name. The bytes stay on the server; run the push or snapshot again from one machine. The repair also relies on current answers from the server.
 - **A push whose connection dies** may report an error although it succeeded: fetch before retrying.
 - **A library restored to an older state** takes branches back with it; clones that have the newer commits can push them again.
 
