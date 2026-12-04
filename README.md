@@ -27,7 +27,7 @@ A Seafile server stores files and runs no git, so even with the fixes:
 - **Not guaranteed:** deleting a remote branch when a request is delayed or repeated; `unlock --force` while a push may be running; `payload gc` with deletion while another machine writes to the same vault.
 - **Keep library history and another full clone.**
 
-The full table and the recommended setup: [User Guide, v0.10.8](https://github.com/tkittich/git-remote-seafile/blob/v0.10.8/USER_GUIDE.md#what-is-safe-and-the-recommended-setup).
+All limitations, read them before relying on this tool: [LIMITATIONS.md](LIMITATIONS.md). The full table and recommended setup: [User Guide, v0.10.8](https://github.com/tkittich/git-remote-seafile/blob/v0.10.8/USER_GUIDE.md#what-is-safe-and-the-recommended-setup).
 
 ## Quick Start
 
