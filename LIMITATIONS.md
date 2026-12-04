@@ -8,8 +8,8 @@ This page is about **v0.10.8**. A Seafile server stores files and runs no git. I
 
 | Setup | Status |
 |---|---|
-| One Seafile server (CE or Pro 13.0), reached directly; one person, or a few who push at different moments | Supported |
-| Two pushes that overlap | Handled by the lock; not a guarantee |
+| One Seafile server (CE or Pro 13.0), reached directly; one person or several, including pushes at the same moment | Supported: the lock makes them take turns |
+| Several users, behind an unusual network (below) or slow enough to lose the lock | See "Rare cases": the lock is not an absolute guarantee |
 | Another server version, a cluster, another storage backend | Untested |
 | A caching proxy in front of the API or file downloads | **Not supported** |
 | Seafile desktop sync on the library that holds the remote | **Not supported** |
