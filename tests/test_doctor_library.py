@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from git_remote_seafile.cli import main
+from git_remote_seafile.helper import RemoteHelper
 from git_remote_seafile.client import SeafileClient, SeafilePermanentError, SeafileAPIError
 from git_remote_seafile.library_setup import (
     RECOMMENDED_HISTORY_DAYS,
@@ -244,6 +245,24 @@ class TestClientLibraryCalls(unittest.TestCase):
         self.client.session.put.return_value = MagicMock(status_code=403)
         self.assertFalse(self.client.set_history_limit("rid", 30))
 
+
+
+
+class PushWarnsWithoutHistoryTest(unittest.TestCase):
+    def _said(self, answer) -> str:
+        helper = MagicMock()
+        if isinstance(answer, Exception):
+            helper.client.get_history_limit.side_effect = answer
+        else:
+            helper.client.get_history_limit.return_value = answer
+        with patch("sys.stderr", io.StringIO()) as err:
+            RemoteHelper._warn_without_history(helper)
+        return err.getvalue()
+
+    def test_only_a_library_without_history_is_named(self):
+        self.assertIn("keeps no history", self._said(0))
+        for answer in (30, -1, None, False, MagicMock(), RuntimeError("403")):
+            self.assertEqual(self._said(answer), "", repr(answer))
 
 if __name__ == "__main__":
     unittest.main()

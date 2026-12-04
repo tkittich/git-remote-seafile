@@ -70,7 +70,7 @@ git-remote-seafile unlock seafile://code/myproject
 git-remote-seafile unlock seafile://code/myproject --force
 ```
 
-**`--force` is not free.** It removes the fence that stops a stale writer from clobbering a live
+**`--force` is not free.** It watches the queue for the tickets' lease (at most 10 minutes) and deletes nothing if one is renewed or a new one appears, but a push stalled that long renews nothing. It removes the fence that stops a stale writer from clobbering a live
 push. Use it when you are confident the other client is dead — a machine that was shut down
 mid-push, a CI runner that was killed — and not merely slow. If another client is genuinely
 mid-push and you force-unlock, both pushes proceed and the fast-forward and read-back checks are

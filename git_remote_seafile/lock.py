@@ -51,6 +51,11 @@ def describe_ownership_failure(state: str) -> str:
     return "lock ownership could not be verified"
 
 
+#: ``unlock --force`` watches the queue for the tickets' lease, at most this long
+#: (a running push renews every 20 s or less), looking again every step.
+_FORCE_WATCH_CAP_SECONDS = 600.0
+_FORCE_WATCH_STEP_SECONDS = 5.0
+
 #: How often a *waiting* client re-sends its ticket to keep the lease fresh.
 #: Bounded by a third of the lease, so a queue that is slow to drain cannot let
 #: a waiter's own ticket expire out from under it.
@@ -1182,9 +1187,10 @@ class RemoteLock:
         whose next scan would otherwise conclude its lease lapsed -- and the
         nonce discipline this module keeps everywhere else ("only our own
         ticket is ever deleted") is preserved.  ``--force`` is the emergency
-        break-the-glass path: it sweeps every ticket in the directory, which
-        is what recovering from an abandoned queue requires, and why it is
-        gated behind an explicit flag.
+        break-the-glass path: it clears the whole queue, which is what
+        recovering from an abandoned one requires -- after watching it (see
+        ``_watch_queue``), so that a ticket somebody is still renewing stops
+        the sweep instead of relying on the operator having checked.
         """
         status = self.get_status()
         if status.get("locked") is None:
@@ -1254,26 +1260,8 @@ class RemoteLock:
             self.acquired = False
             return True
 
-        # Force: sweep every ticket in the directory.  The listing gets its
-        # own error handling so that a queue we could not read is reported as
-        # that, rather than as "nothing to release".
-        try:
-            entries = self.client.list_dir(self.repo_id, self.lock_dir)
-        except Exception as ex:
-            raise RepositoryLockedError(
-                f"Could not list the lock queue to force-unlock ({ex}); nothing was deleted."
-            ) from ex
-        if not isinstance(entries, list):
-            raise RepositoryLockedError(
-                "Could not list the lock queue to force-unlock (unexpected response); "
-                "nothing was deleted."
-            )
-
-        names = [
-            str(entry.get("name", ""))
-            for entry in entries
-            if isinstance(entry, dict) and str(entry.get("name", "")).endswith(".json")
-        ]
+        # Force: sweep the queue, once it has been seen to stand still.
+        names = self._watch_queue()
         if not names:
             # The status check saw a holder but the queue is now empty: another
             # client released it in between.  "Nothing to release" is the
@@ -1283,6 +1271,68 @@ class RemoteLock:
         self._delete_tickets(names)
         self.acquired = False
         return True
+
+    def _read_queue(self) -> dict[str, str]:
+        """``name -> body`` for every ticket; raises when that cannot be read."""
+        try:
+            entries = self.client.list_dir(self.repo_id, self.lock_dir)
+            if not isinstance(entries, list):
+                raise RuntimeError("unexpected response")
+            queue: dict[str, str] = {}
+            for entry in entries:
+                name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
+                if name.endswith(".json"):
+                    body = self.client.get_file_text(self.repo_id, f"{self.lock_dir}/{name}")
+                    queue[name] = str(body or "")
+        except Exception as ex:
+            raise RepositoryLockedError(
+                f"Could not list the lock queue to force-unlock ({ex}); nothing was deleted."
+            ) from ex
+        return queue
+
+    def _watch_seconds(self, queue: dict[str, str]) -> float:
+        """The longest lease among the tickets still in force; 0 when none is."""
+        now = self._get_server_time()
+        longest = 0.0
+        for body in queue.values():
+            try:
+                info = json.loads(body)
+                if self._is_lock_active(info, now, quiet=True):
+                    longest = max(longest, float(info.get("lease", self.lease)))
+            except Exception:
+                longest = max(longest, float(self.lease))     # unreadable: not known to be dead
+        return min(longest, _FORCE_WATCH_CAP_SECONDS)
+
+    def _watch_queue(self) -> list[str]:
+        """The ticket names ``unlock --force`` may delete.
+
+        A push renews its ticket as it works and a queued push re-sends its own, so a
+        ticket that changes, or one that appears, within a full lease means somebody is
+        there: nothing is deleted.  Tickets whose lease is over (or whose local process is
+        gone) are not waited for: a plain push reaps them.  This narrows the risk and does
+        not remove it: a push stalled for a whole lease renews nothing and looks abandoned.
+        """
+        first = self._read_queue()
+        wait = self._watch_seconds(first)
+        latest = first
+        if wait > 0:
+            sys.stderr.write(
+                f"Watching the lock for {int(wait)}s before breaking it: nothing is deleted "
+                "if a push renews its ticket or another one queues.\n"
+            )
+            sys.stderr.flush()
+        waited = 0.0
+        while waited < wait:
+            step = min(_FORCE_WATCH_STEP_SECONDS, wait - waited)
+            time.sleep(step)
+            waited += step
+            latest = self._read_queue()
+            if any(first.get(name) != seen for name, seen in latest.items()):
+                raise RepositoryLockedError(
+                    "A lock ticket was renewed or a new one appeared, so a push is running or "
+                    "waiting; nothing was deleted. Wait for it, or stop it and run this again."
+                )
+        return list(latest)
 
     def _delete_tickets(self, names: list[str]) -> None:
         """Delete lock tickets by name, raising if any of them survives.

@@ -700,6 +700,7 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         self.assertTrue(lock.unlock())
         self.assertNotIn("/path/.git-lock.d/live.json", store.files)
 
+    @patch("git_remote_seafile.lock.time.sleep", lambda seconds: None)
     def test_plain_unlock_refuses_a_lock_from_another_install(self):
         """Same owner and hostname, different install: staleness cannot be judged here.
 
@@ -967,6 +968,7 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         self.assertTrue(lock.unlock(force=False))
         self.assertEqual([k for k in store.files if ".git-lock.d" in k], [])
 
+    @patch("git_remote_seafile.lock.time.sleep", lambda seconds: None)
     def test_force_unlock_sweeps_the_whole_queue(self):
         """--force is the break-the-glass path: every ticket goes."""
         store = _SharedLockStore()
@@ -979,6 +981,7 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         self.assertTrue(lock.unlock(force=True))
         self.assertEqual([k for k in store.files if ".git-lock.d" in k], [])
 
+    @patch("git_remote_seafile.lock.time.sleep", lambda seconds: None)
     def test_force_unlock_reports_a_refused_delete(self):
         """A delete the server refuses must not be reported as a successful unlock.
 
@@ -1005,6 +1008,7 @@ class TestConcurrencyAndLocking(unittest.TestCase):
             "the ticket survived, so the unlock must not have claimed it went",
         )
 
+    @patch("git_remote_seafile.lock.time.sleep", lambda seconds: None)
     def test_force_unlock_reports_a_partial_sweep(self):
         """A sweep that removed one ticket and not the other says exactly that.
 
@@ -1036,6 +1040,7 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         self.assertEqual([k for k in store.files if ".git-lock.d" in k],
                          ["/path/.git-lock.d/b.json"])
 
+    @patch("git_remote_seafile.lock.time.sleep", lambda seconds: None)
     def test_force_unlock_succeeds_when_the_ticket_is_already_gone(self):
         """A ticket another client removed is not a failure.
 
@@ -1049,16 +1054,15 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         store = _SharedLockStore()
         lock = RemoteLock(store.client("token123"), "repo1", "/path", timeout=5, lease=60, settle=0)
         locked = {"locked": True, "owner": "alice", "machine": "nodeA", "nonce": "a"}
-        entry = [{"type": "file", "name": "a.json", "mtime": int(time.time())}]
 
-        # The sweep lists the ticket; by the time the refused delete is checked,
+        # The sweep deletes the watched name; by the time the refused delete is checked,
         # another client has removed it and the folder no longer lists it.
-        listings = iter([entry])
-        with patch.object(RemoteLock, "get_status", return_value=locked), \
-                patch.object(lock.client, "list_dir", side_effect=lambda *a: next(listings, [])), \
+        with patch.object(RemoteLock, "get_status", return_value=locked),                patch.object(RemoteLock, "_watch_queue", return_value=["a.json"]), \
+                patch.object(lock.client, "list_dir", return_value=[]), \
                 patch.object(lock.client, "delete_entry", return_value=False):
             self.assertTrue(lock.unlock(force=True))
 
+    @patch("git_remote_seafile.lock.time.sleep", lambda seconds: None)
     def test_force_unlock_over_a_listed_ticket_that_cannot_be_read_is_a_failure(self):
         """Review 06cc623 (gemini G2.1b): the check asked for the ticket's *content*,
         so a ticket the file host would not serve read as gone and ``unlock --force``
@@ -1076,6 +1080,7 @@ class TestConcurrencyAndLocking(unittest.TestCase):
                 lock.unlock(force=True)
         self.assertIn("a.json", str(ctx.exception))
 
+    @patch("git_remote_seafile.lock.time.sleep", lambda seconds: None)
     def test_force_unlock_raises_when_the_queue_cannot_be_listed(self):
         """A queue we could not read is 'nothing was deleted', not a success.
 
@@ -1096,6 +1101,7 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         self.assertIn("listing blew up", message)
         self.assertIn("nothing was deleted", message)
 
+    @patch("git_remote_seafile.lock.time.sleep", lambda seconds: None)
     def test_force_unlock_says_nothing_to_release_when_the_queue_is_empty(self):
         """An empty queue is 'nothing to release', not a successful sweep.
 
@@ -1885,6 +1891,84 @@ class TestLockAcquireFailurePaths(unittest.TestCase):
 
         self.assertIn("Failed to confirm lock ownership", str(ctx.exception))
 
+
+
+
+class ForceUnlockWatchesTheQueueTest(unittest.TestCase):
+    """``unlock --force`` deletes only a queue that stood still for a lease."""
+
+    A = "/path/.git-lock.d/a.json"
+    B = "/path/.git-lock.d/b.json"
+
+    def _live(self, nonce: str, **overrides) -> dict:
+        overrides.setdefault("timestamp", time.time())
+        return json.loads(_ticket(nonce, **overrides))
+
+    def _run(self, store, during=None):
+        """Force-unlock; *during* happens at each sleep.  Returns (result or error, seconds slept)."""
+        lock = RemoteLock(store.client("token123"), "repo1", "/path", timeout=5, lease=60, settle=0)
+        slept: list[float] = []
+
+        def sleep(seconds):
+            slept.append(seconds)
+            if during:
+                during(len(slept))
+
+        with patch("git_remote_seafile.lock.time.sleep", side_effect=sleep), patch("sys.stderr", io.StringIO()):
+            try:
+                return lock.unlock(force=True), sum(slept)
+            except RepositoryLockedError as ex:
+                return ex, sum(slept)
+
+    def test_a_live_ticket_nobody_renews_is_deleted_after_a_whole_lease(self):
+        store = _SharedLockStore()
+        store.put_ticket(self.A, self._live("a"))
+        result, slept = self._run(store)
+        self.assertIs(result, True)
+        self.assertEqual(slept, 60)
+        self.assertNotIn(self.A, store.files)
+
+    def test_a_renewed_ticket_stops_the_sweep(self):
+        store = _SharedLockStore()
+        store.put_ticket(self.A, self._live("a"))
+
+        def renew(count):
+            if count == 3:
+                store.put_ticket(self.A, self._live("a", timestamp=time.time() + 1))
+
+        result, slept = self._run(store, renew)
+        self.assertIsInstance(result, RepositoryLockedError)
+        self.assertIn("nothing was deleted", str(result))
+        self.assertLess(slept, 60)
+        self.assertIn(self.A, store.files)
+
+    def test_a_ticket_that_appears_stops_the_sweep(self):
+        store = _SharedLockStore()
+        store.put_ticket(self.A, self._live("a"))
+        result, _ = self._run(store, lambda count: store.put_ticket(self.B, self._live("b")))
+        self.assertIsInstance(result, RepositoryLockedError)
+        self.assertIn(self.A, store.files)
+        self.assertIn(self.B, store.files)
+
+    def test_a_lock_released_while_watched_is_nothing_to_release(self):
+        store = _SharedLockStore()
+        store.put_ticket(self.A, self._live("a"))
+        result, _ = self._run(store, lambda count: store.files.pop(self.A, None))
+        self.assertIs(result, False)
+
+    def test_an_expired_ticket_is_not_waited_for(self):
+        store = _SharedLockStore()
+        store.put_ticket(self.A, json.loads(_ticket("a", timestamp=time.time() - 3600)))
+        result, slept = self._run(store)
+        self.assertIs(result, True)
+        self.assertEqual(slept, 0)
+
+    def test_the_watch_is_capped(self):
+        store = _SharedLockStore()
+        store.put_ticket(self.A, self._live("a", lease=10**9))
+        result, slept = self._run(store)
+        self.assertIs(result, True)
+        self.assertEqual(slept, 600)
 
 if __name__ == "__main__":
     unittest.main()

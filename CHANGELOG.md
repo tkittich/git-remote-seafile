@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- **`unlock --force` watches the lock before breaking it**, for up to the ticket's lease (60 s by default, at most 10 minutes). If a ticket is renewed or a new one appears it deletes nothing and exits with an error. A push stalled for a whole lease still looks abandoned.
+- **A push warns when the library keeps no history** (only the library's owner can read the setting).
+
+### Documented
+- **Correction to 0.10.8:** it said a repair of a damaged Git LFS or payload object moves and deletes only the copy it uploaded. It cannot be sure of that: the server can give two renames made at the same moment the same name in its replies. Two repairs at exactly the same moment are not guaranteed; run again from one machine (LIMITATIONS.md).
+
 ## [0.10.8] - 2026-12-04
 
 A fixes-only release of the 0.10 line: data-safety fixes.

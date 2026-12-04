@@ -24,7 +24,7 @@ On single CE and Pro 13.0.29 containers, from one machine: pushes at once to dif
 
 | What | Limit |
 |---|---|
-| `unlock --force` | Overrides a lock without checking that its push has stopped. A push still running can then collide with yours |
+| `unlock --force` | Watches the lock for one lease and refuses if it is renewed. A push stalled for that long still looks abandoned and can then collide with yours |
 | `push origin :branch` (delete a remote branch) | If the request is delayed or repeated, it can remove a branch pushed again under that name |
 | `git seafile-snapshot payload gc` with deletion | While another machine snapshots into the same vault, it can remove an object that machine has just reused |
 | `gc` | Removes no unused objects: a repository does not shrink after branches are deleted or history rewritten, and **secrets pushed once stay**. To shed them, push into a new, empty folder and remove the old one |
@@ -40,7 +40,7 @@ These need unusual timing or an unusual setup. They are listed so that you know 
 - **A machine that sleeps in the middle of a push** can wake after another push took the lock, and its pending write can still land.
 - **Pushes that remove the last branch under a folder** (`feature/x`) also remove the folder; a repeated request can remove a branch created there since.
 - **A failed upload check** removes packs the push believes are its own, judged from one listing.
-- **Git LFS repair of a damaged object** relies on current answers.
+- **Two machines repairing one damaged object at exactly the same moment** (Git LFS or snapshot payload) can still leave it only under a numbered name such as `... (1)`, or report it not stored: the server can tell both that they got the same name, so a reply does not prove which copy is whose (the replies are measured; the loss is reasoned, not reproduced). Run the push or snapshot again from one machine. The repair also relies on current answers from the server.
 - **A push whose connection dies** may report an error although it succeeded: fetch before retrying.
 - **A library restored to an older state** takes branches back with it; clones that have the newer commits can push them again.
 

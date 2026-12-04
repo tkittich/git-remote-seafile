@@ -1737,6 +1737,24 @@ class RemoteHelper:
             sys.stderr.write(f"Auto tail-merge skipped: {_flatten(ex)}\n")
             sys.stderr.flush()
 
+    def _warn_without_history(self) -> None:
+        """Say once per push when the library keeps no history, the only undo on the server.
+
+        Only the library's owner can read the setting; for anyone else, and on any error,
+        nothing is said.
+        """
+        try:
+            days = self.client.get_history_limit(self.repo_id)
+        except Exception:
+            return
+        if type(days) is int and days == 0:
+            sys.stderr.write(
+                "Warning: this library keeps no history, so nothing deleted or overwritten on "
+                "the server can be restored. See Library settings -> History Setting, or "
+                "git-remote-seafile doctor <url> --set-history 30\n"
+            )
+            sys.stderr.flush()
+
     def cmd_push(self, push_specs: list[str]) -> None:
         """Process push instructions."""
         sweep_stale_scratch()
@@ -1798,6 +1816,7 @@ class RemoteHelper:
             # Loaded once and reused for the push lock and the post-lock tail
             # merge, so these values resolve through one documented dataclass.
             session_config = RemoteConfig.load(self.remote_name)
+            self._warn_without_history()
             with RemoteLock(self.client, self.repo_id, self.repo_path, config=session_config) as lock:
                 pending = self._stage_updates(lock, push_specs, reported)
 

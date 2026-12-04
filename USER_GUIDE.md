@@ -694,8 +694,8 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 | A push under unusual conditions (old answers from a cache, a stalling network, a machine that sleeps) | **Not guaranteed**: one branch update can be lost. Its commits stay in the pusher's clone, and `gc` does not remove them from the remote. |
 | `gc`, `gc --tail`, automatic tail merge | Yes: they remove no object. |
 | `push origin :branch` (deleting a remote branch) | **Not guaranteed** if the request is delayed or repeated: it can remove a branch pushed again in the meantime. |
-| `unlock --force` | Only when you know no push is running; nothing checks it. |
-| Git LFS upload | Yes under the setup above, including two machines repairing one damaged object when the server's answers are current. |
+| `unlock --force` | It refuses when a push renews the lock while it watches (one lease). A push stalled for a whole lease still looks abandoned. |
+| Git LFS upload | Yes under the setup above, except two machines repairing one damaged object at the same moment: **not guaranteed** (see [LIMITATIONS.md](LIMITATIONS.md)); run the push again from one machine. |
 | `git seafile-snapshot payload gc` with deletion | **Not guaranteed** while another machine snapshots into the same vault: it can remove an object that machine has just reused. Run it when no other machine is writing. |
 
 ### Supported setups
@@ -921,7 +921,8 @@ Release a stale lock held by your machine, or forcibly break an abandoned lock:
 git-remote-seafile unlock seafile://code/myproject
 # Output: Unlocked repository at seafile://code/myproject.
 
-# Forcibly break any active lock (emergency recovery)
+# Forcibly break an abandoned lock (emergency recovery). It first watches the lock
+# for up to its lease (60 s by default) and deletes nothing if a push renews it
 git-remote-seafile unlock seafile://code/myproject --force
 # Output: Forcibly unlocked repository at seafile://code/myproject.
 
