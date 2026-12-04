@@ -14,6 +14,19 @@ Three tools, one login: the Git remote helper itself, `git seafile-snapshot` (wh
 
 ---
 
+## Supported setups
+
+| Your setup | |
+|---|---|
+| One Seafile server (CE or Pro 13.0), reached directly; one person or several, even pushing at the same moment | **Supported** |
+| Another server version, a cluster, another storage backend | Untested |
+| A caching proxy in front of Seafile | **Not supported** |
+| Seafile desktop sync on the library that holds the remote | **Not supported** |
+| Clients older than v0.10.8 on the same repository | **Not supported** |
+| Editing or restoring the repository's files in the web interface while in use | **Not supported** |
+
+It is not a git server: read [what it cannot guarantee](LIMITATIONS.md) before relying on it.
+
 ## Before you rely on it: what is not safe
 
 **Do not use 0.11.** It is not released. If `uv tool list`, `pipx list` or `pip show git-remote-seafile` reports 0.11 (the unpinned install command installed it from `main`), uninstall it and install v0.10.8. v0.10.8 does not have the commands 0.11 added (`seafile-blob`, `sfblob`, `sfsnap`); the snapshot tool is there as `git seafile-snapshot`.
@@ -22,7 +35,7 @@ Three tools, one login: the Git remote helper itself, `git seafile-snapshot` (wh
 
 A Seafile server stores files and runs no git, so even with the fixes:
 
-- **Use one writer at a time.** Two pushes at once can lose one branch update; the lock is not a guarantee.
+- **Several people can push**; the lock makes them take turns. It is not an absolute guarantee under unusual conditions.
 - **Do not put a caching proxy in front of Seafile.**
 - **Not guaranteed:** deleting a remote branch when a request is delayed or repeated; `unlock --force` while a push may be running; `payload gc` with deletion while another machine writes to the same vault.
 - **Keep library history and another full clone.**
