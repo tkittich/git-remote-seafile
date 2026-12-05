@@ -694,13 +694,16 @@ class RealServerTests(unittest.TestCase):
         self.assertEqual((again / "small.txt").read_bytes(), b"changed\n")
 
     def test_payload_gc_removes_only_the_unreferenced_object_after_the_grace_period(self):
-        """Mark, wait out the grace period, delete -- the delete path on a real server.
+        """Set aside, wait out the grace period, delete -- the delete path on a real server.
 
-        The scratch library is the only place this may run (AGENTS.md); the
-        orphan is uploaded here and the pending list is back-dated by rewriting
-        it, which is all a grace period is.
+        The scratch library is the only place this may run (AGENTS.md).  The server writes
+        every time the run compares, so this run's own time is moved forward in the test,
+        which is all a grace period is.
         """
-        import json
+        import hashlib
+        from unittest import mock
+
+        from git_remote_seafile import snapshot_tool as snap
 
         src = self._payload_source("gc_src")
         vault, remote = self.tmp / "gc_vault", self._url("gcvault")
@@ -709,33 +712,46 @@ class RealServerTests(unittest.TestCase):
         kept = self._objects("gcvault")
         self.assertEqual(len(kept), 2)
 
-        import hashlib
-
         orphan = os.urandom(2048)
         sha = hashlib.sha256(orphan).hexdigest()
-        objects = f"/{self.base}/gcvault/payload/objects"
-        self.client.mkdir_p(self.rid, f"{objects}/{sha[:2]}")
-        self.client.upload_file(self.rid, f"{objects}/{sha[:2]}", sha, orphan, replace=True)
+        folder = f"/{self.base}/gcvault/payload/objects/{sha[:2]}"
+        self.client.mkdir_p(self.rid, folder)
+        self.client.upload_file(self.rid, folder, sha, orphan, replace=True)
 
         gc = ("--payload-gc", "--remote", remote, "--payload-delete",
               "--payload-grace-days", "1", "--payload-no-vault")
-        self.assertEqual(self._snap(*gc), 0)
-        self.assertIn(sha, self._objects("gcvault"), "the first run may only mark")
+        start = snap._start_run
 
-        pending = f"/{self.base}/gcvault/payload/gc-pending.json"
-        marks = json.loads(self.client.get_file_text(self.rid, pending))
-        self.assertEqual(list(marks), [sha])
-        old = {key: value - 2 * 86400 for key, value in marks.items()}
-        self.client.upload_file(
-            self.rid, pending.rsplit("/", 1)[0], "gc-pending.json",
-            json.dumps(old).encode(), replace=True,
-        )
+        def later(days):
+            def started(*args):
+                run, times = start(*args)
+                times[run] += days * 86400
+                return run, times
+            return mock.patch.object(snap, "_start_run", started)
+
+        def names():
+            return [e["name"] for e in self.client.list_dir(self.rid, folder)]
+
         self.assertEqual(self._snap(*gc), 0)
+        self.assertIn(sha, names(), "a fresh object is left alone")
+        with later(2):
+            self.assertEqual(self._snap(*gc), 0)
+        self.assertNotIn(sha, names())
+        self.assertEqual(len([n for n in names() if n.startswith(f"{sha}.gc-")]), 1)
+        with later(4):
+            self.assertEqual(self._snap(*gc), 0)
+        self.assertEqual([n for n in names() if n.startswith(sha)], [])
         self.assertEqual(self._objects("gcvault"), kept)
 
+        # A referenced object that is set aside: a restore reads it there, the next run renames it back.
+        used = sorted(kept)[0].rsplit("/", 1)[-1]
+        used_folder = f"/{self.base}/gcvault/payload/objects/{used[:2]}"
+        self.assertTrue(self.client.rename_entry(self.rid, f"{used_folder}/{used}", f"{used}.gc-{'a' * 16}"))
         into = self.tmp / "gc_restored"
         self.assertEqual(self._snap("--restore", "--remote", remote, "--into", into), 0)
         self.assertEqual(self._tree(into), self._tree(src))
+        self.assertEqual(self._snap(*gc), 0)
+        self.assertEqual(self._objects("gcvault"), kept)
 
 
 

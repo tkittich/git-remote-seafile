@@ -316,6 +316,8 @@ class _Handler(BaseHTTPRequestHandler):
                     files[dup] = files.pop(p)
                     return self._send(200, self._landing_reply(dup))
                 files[new] = files.pop(p)
+                if (rid, p) in self.stub.mtimes:      # a rename keeps the file's time
+                    self.stub.mtimes[(rid, new)] = self.stub.mtimes.pop((rid, p))
                 return self._send(200, self._landing_reply(new))
         if path == "/api/v2.1/repos/sync-batch-copy-item/":
             req = json.loads(body.decode("utf-8") or "{}")
@@ -452,6 +454,7 @@ class SeafileStub:
 
     def __init__(self):
         self.files: dict[str, dict[str, bytes]] = {}
+        self.mtimes: dict = {}      # (repo, path) -> a file's listed mtime; "now" when absent
         self.faults: dict[str, int] = {}
         #: Directory listings answered since the last reset (``dir_fail_nth`` counts them).
         self.dir_calls = 0
@@ -560,7 +563,7 @@ class SeafileStub:
                     out.append({"type": "dir", "name": d, "mtime": now_ts})
             else:
                 file_bytes = self.files.get(repo_id, {}).get(key, b"")
-                out.append({"type": "file", "name": rest, "mtime": now_ts, "size": len(file_bytes)})
+                out.append({"type": "file", "name": rest, "mtime": self.mtimes.get((repo_id, key), now_ts), "size": len(file_bytes)})
         for d in sorted(self.dirs.get(repo_id, ())):
             if d.startswith(prefix):
                 name = d[len(prefix):].split("/")[0]

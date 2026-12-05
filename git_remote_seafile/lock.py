@@ -1192,6 +1192,16 @@ class RemoteLock:
         ``_watch_queue``), so that a ticket somebody is still renewing stops
         the sweep instead of relying on the operator having checked.
         """
+        if force:
+            # No status check first: it is strict, so one unreadable ticket made ``--force``
+            # fail with advice to use ``--force``.  The watch below is the check.
+            names = self._watch_queue()
+            if not names:
+                return False
+            self._delete_tickets(names)
+            self.acquired = False
+            return True
+
         status = self.get_status()
         if status.get("locked") is None:
             # "Could not tell" must not read as "nothing to release": the
@@ -1204,71 +1214,58 @@ class RemoteLock:
         if not status.get("locked"):
             return False
 
-        if not force:
-            owner = self._owner_id()
-            hostname = socket.gethostname()
-            if status.get("owner") != owner or status.get("machine") != hostname:
-                raise RepositoryLockedError(
-                    f"Repository is locked by '{status.get('owner')}' on '{status.get('machine')}'. "
-                    "Use --force to break the lock."
-                )
-            # "Release a stale lock" is the promise; acquire() reclaims a
-            # ticket whose local process is gone, and so must this.  A live
-            # holder on this machine (a scheduled push mid-flight) loses its
-            # ticket to a plain unlock otherwise, and fails at its next fence.
-            try:
-                holder_pid = int(status.get("pid") or 0)
-            except (TypeError, ValueError):
-                holder_pid = 0
-            holder_mid = status.get("machine_id")
-            same_machine = holder_mid is None or str(holder_mid) == _LOCAL_MACHINE_ID
-            holder_install = status.get("install_id")
-            if holder_install and holder_install != _local_install_id():
-                # A ticket naming an install id other than ours was written
-                # from another PID namespace even if hostname and MAC match
-                # (the shared-bridge container case): liveness here proves
-                # nothing, so a plain unlock refuses rather than delete a
-                # live lock it cannot judge.  --force is the deliberate
-                # override, exactly as for a lock on another machine.
-                raise RepositoryLockedError(
-                    "The lock was taken by a different install of git-remote-seafile "
-                    "on a machine that reports this hostname, so it cannot be "
-                    "verified stale from here. Use --force to break the lock."
-                )
-            if (
-                not status.get("stale")
-                and same_machine
-                and holder_pid > 0
-                and holder_pid != os.getpid()
-                and _is_pid_alive(holder_pid)
-            ):
-                raise RepositoryLockedError(
-                    f"The lock is held by a live process (PID {holder_pid}) on this machine, "
-                    "so it is not stale. Wait for it, stop it, or use --force to break the lock."
-                )
-            # Owner proven: delete only the winning ticket, not the queue.
-            winner_nonce = status.get("nonce")
-            if not winner_nonce:
-                # The queue reports a holder but names no ticket to delete.
-                # Saying "unlocked" here would be a claim with nothing behind
-                # it, which is the whole point of this method's contract.
-                raise RepositoryLockedError(
-                    "The lock queue reports a holder but names no ticket, so there is "
-                    "nothing to delete. Use --force to clear the queue."
-                )
-            self._delete_tickets([status.get("ticket_name") or f"{winner_nonce}.json"])
-            self.acquired = False
-            return True
-
-        # Force: sweep the queue, once it has been seen to stand still.
-        names = self._watch_queue()
-        if not names:
-            # The status check saw a holder but the queue is now empty: another
-            # client released it in between.  "Nothing to release" is the
-            # honest answer, and the CLI prints exactly that.
-            return False
-
-        self._delete_tickets(names)
+        owner = self._owner_id()
+        hostname = socket.gethostname()
+        if status.get("owner") != owner or status.get("machine") != hostname:
+            raise RepositoryLockedError(
+                f"Repository is locked by '{status.get('owner')}' on '{status.get('machine')}'. "
+                "Use --force to break the lock."
+            )
+        # "Release a stale lock" is the promise; acquire() reclaims a
+        # ticket whose local process is gone, and so must this.  A live
+        # holder on this machine (a scheduled push mid-flight) loses its
+        # ticket to a plain unlock otherwise, and fails at its next fence.
+        try:
+            holder_pid = int(status.get("pid") or 0)
+        except (TypeError, ValueError):
+            holder_pid = 0
+        holder_mid = status.get("machine_id")
+        same_machine = holder_mid is None or str(holder_mid) == _LOCAL_MACHINE_ID
+        holder_install = status.get("install_id")
+        if holder_install and holder_install != _local_install_id():
+            # A ticket naming an install id other than ours was written
+            # from another PID namespace even if hostname and MAC match
+            # (the shared-bridge container case): liveness here proves
+            # nothing, so a plain unlock refuses rather than delete a
+            # live lock it cannot judge.  --force is the deliberate
+            # override, exactly as for a lock on another machine.
+            raise RepositoryLockedError(
+                "The lock was taken by a different install of git-remote-seafile "
+                "on a machine that reports this hostname, so it cannot be "
+                "verified stale from here. Use --force to break the lock."
+            )
+        if (
+            not status.get("stale")
+            and same_machine
+            and holder_pid > 0
+            and holder_pid != os.getpid()
+            and _is_pid_alive(holder_pid)
+        ):
+            raise RepositoryLockedError(
+                f"The lock is held by a live process (PID {holder_pid}) on this machine, "
+                "so it is not stale. Wait for it, stop it, or use --force to break the lock."
+            )
+        # Owner proven: delete only the winning ticket, not the queue.
+        winner_nonce = status.get("nonce")
+        if not winner_nonce:
+            # The queue reports a holder but names no ticket to delete.
+            # Saying "unlocked" here would be a claim with nothing behind
+            # it, which is the whole point of this method's contract.
+            raise RepositoryLockedError(
+                "The lock queue reports a holder but names no ticket, so there is "
+                "nothing to delete. Use --force to clear the queue."
+            )
+        self._delete_tickets([status.get("ticket_name") or f"{winner_nonce}.json"])
         self.acquired = False
         return True
 
@@ -1283,8 +1280,12 @@ class RemoteLock:
                 name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
                 if name.endswith(".json"):
                     body = self.client.get_file_text(self.repo_id, f"{self.lock_dir}/{name}")
-                    if not body:     # listed and unreadable: a renewal could not be seen
-                        raise RuntimeError(f"the lock ticket {name} is listed but could not be read")
+                    if not body:
+                        # Listed and unreadable: the listing entry stands for the content.  A holder
+                        # that renews changes it; one that cannot read its own ticket stops by itself.
+                        if not entry.get("id") or entry.get("mtime") is None:
+                            raise RuntimeError(f"the lock ticket {name} is listed but could not be read")
+                        body = f"unreadable {entry['id']} {entry['mtime']} {entry.get('size')}"
                     queue[name] = str(body)
         except Exception as ex:
             raise RepositoryLockedError(
@@ -1302,7 +1303,7 @@ class RemoteLock:
                 if self._is_lock_active(info, now, quiet=True):
                     longest = max(longest, float(info.get("lease", self.lease)))
             except Exception:
-                longest = max(longest, float(self.lease))     # unreadable: not known to be dead
+                longest = _FORCE_WATCH_CAP_SECONDS     # unreadable: its lease is unknown
         return min(longest, _FORCE_WATCH_CAP_SECONDS)
 
     def _watch_queue(self) -> list[str]:

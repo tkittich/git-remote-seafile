@@ -226,8 +226,7 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     A marker that is *there* but unreadable or unparseable is an error, not an
     empty history: treating it as ``{}`` erased the history-rewrite fence, and
     a delete run then marked objects that rewritten snapshots still need
-    (ROADMAP S3, read half).  The remedy names the file, like the reader for
-    ``gc-pending.json`` beside it.  "There" is what the folder lists: a listed
+    (ROADMAP S3, read half).  The remedy names the file.  "There" is what the folder lists: a listed
     file the file host answers 404 for, or serves empty, raises too (review
     06cc623: it read as a first run, and even a report-only run rewrote it).
     """
@@ -369,16 +368,6 @@ def require_complete_history(repo: Path, *, walk: bool) -> None:
         )
 
 
-#: A retention run refuses to delete when the server's clock and this machine's differ
-#: by more than this: one of them has stepped, and a step is exactly what turns "marked
-#: seconds ago" into "marked a week ago" (PAYLOAD D9).  An hour, not a day: a step the
-#: check cannot see shortens the grace period by as much, unseen, and two clocks kept
-#: by NTP agree to well under a second (review 4f1cdd4, deepseek-v4.1-flash D1;
-#: ROADMAP B3).  The offset is the client's median over the replies' ``Date``
-#: headers, which have one-second resolution, so an hour is far above its noise.
-_MAX_CLOCK_SKEW_SECONDS = 3600.0
-
-
 def _require_whole_history(client: Any, rid: str, delete: bool, *, check: bool = True) -> bool:
     """Refuse a deletion by an account that may not see the whole history (ROADMAP B2).
 
@@ -408,41 +397,6 @@ def _require_whole_history(client: Any, rid: str, delete: bool, *, check: bool =
     return False
 
 
-def _require_server_clock(client: Any, delete: bool) -> None:
-    """Refuse a deletion whose grace period would not be timed on a sane server clock.
-
-    A server that sends no ``Date`` leaves only this machine's clock, the one thing
-    the grace period must not depend on; a server whose clock is an hour or more away
-    from this machine's has stepped (an NTP correction, a restored VM snapshot, a
-    proxy rewriting ``Date``) or this machine has.  A report may go on either way
-    (it deletes nothing); a deletion stops (REVIEW.be01e37 deepseek E1, sonnet D2).
-    """
-    if not delete:
-        return
-    if not getattr(client, "server_time_measured", True):
-        raise SnapshotError(
-            "the server sent no Date header, so there is no server clock to time the grace "
-            "period on, and this machine's clock is exactly what it must not depend on; "
-            "nothing was deleted. Run the report (without --payload-delete), or put a proxy "
-            "that adds Date in front of the server"
-        )
-    try:
-        skew = abs(float(client.get_server_time()) - time.time())
-    except Exception as exc:
-        # Passing here skipped the hour bound without a word (review 06cc623, opus G4.1).
-        raise SnapshotError(
-            f"the server's clock could not be read ({type(exc).__name__}: {exc}), so the grace "
-            "period cannot be timed on it; nothing was deleted. Run again, or run the report "
-            "(without --payload-delete)"
-        ) from None
-    if skew > _MAX_CLOCK_SKEW_SECONDS:
-        raise SnapshotError(
-            f"the server's clock and this machine's differ by {skew / 3600:.1f} hours; one of them "
-            "has stepped, and a step is what turns an object marked seconds ago into one marked "
-            "hours or days ago. Nothing was deleted. Correct the clock that is wrong and run again"
-        )
-
-
 def _rule_text(rule: Any, min_size: Any, ratio: Any) -> str:
     if rule == "auto":
         return "auto" + (f", ratio {float(ratio):g}" if isinstance(ratio, (int, float)) else "")
@@ -458,21 +412,3 @@ def _rule_differs(previous: dict[str, Any], rule: str, min_size: Any, ratio: Any
     theirs = previous.get("ratio")
     return (isinstance(theirs, (int, float)) and not isinstance(theirs, bool)
             and isinstance(ratio, (int, float)) and abs(float(theirs) - float(ratio)) > 1e-9)
-
-
-def encode_pending(fresh: dict[str, Any]) -> bytes:
-    """The mark list as it is written, refused when the next run could not read it back.
-
-    It is read with ``_PENDING_MAX_BYTES``; writing a list past that left a state the next run
-    refused with advice that led to the same list (review 9fe723f, fable-E2).  Nothing is
-    written then, and the list already there stays.
-    """
-    data = json.dumps(fresh, sort_keys=True).encode("ascii")
-    if len(data) > _PENDING_MAX_BYTES:
-        raise SnapshotError(
-            f"the mark list would hold {len(fresh)} unused objects ({human_bytes(len(data))}), more "
-            f"than the {human_bytes(_PENDING_MAX_BYTES)} a later run reads; it was not written and "
-            "the list already on the server is unchanged. Delete the objects that are due first "
-            "(--payload-gc --payload-delete) so fewer remain on the list"
-        )
-    return data

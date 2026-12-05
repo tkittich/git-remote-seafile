@@ -100,6 +100,7 @@ class _SharedLockStore:
                     "type": "file",
                     "name": name,
                     "mtime": self.mtime_override.get(key, int(time.time())),
+                    "id": hashlib.sha1(self.files[key]).hexdigest(),
                 })
         return out
 
@@ -1955,7 +1956,25 @@ class ForceUnlockWatchesTheQueueTest(unittest.TestCase):
         store.put_ticket(self.A, self._live("a"))
         result, _ = self._run(store, lambda count: store.files.__setitem__(self.A, b""))
         self.assertIsInstance(result, RepositoryLockedError)
-        self.assertIn("could not be read", str(result))
+        self.assertIn("nothing was deleted", str(result))
+        self.assertIn(self.A, store.files)
+
+    def test_an_unreadable_ticket_that_stands_still_is_deleted_after_the_longest_watch(self):
+        """``--force`` used to fail on it at its own status check, advising ``--force``."""
+        store = _SharedLockStore()
+        store.files[self.A] = b""
+        store.mtime_override[self.A] = 1_700_000_000
+        result, slept = self._run(store)
+        self.assertIs(result, True)
+        self.assertEqual(slept, 600, "its lease is unknown, so the longest watch")
+        self.assertNotIn(self.A, store.files)
+
+    def test_an_unreadable_ticket_that_is_rewritten_stops_the_sweep(self):
+        store = _SharedLockStore()
+        store.files[self.A] = b""
+        store.mtime_override[self.A] = 1_700_000_000
+        result, _ = self._run(store, lambda count: store.mtime_override.__setitem__(self.A, 1_700_000_000 + count))
+        self.assertIsInstance(result, RepositoryLockedError)
         self.assertIn(self.A, store.files)
 
     def test_a_lock_released_while_watched_is_nothing_to_release(self):

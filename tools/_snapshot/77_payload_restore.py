@@ -47,6 +47,18 @@ def walk_long(root: "Path | str", onerror: "Callable[[OSError], Any] | None" = N
         yield dirpath, dirnames, filenames
 
 
+def _download_aside(client: Any, rid: str, source_path: str, part: Path, size: int) -> bool:
+    """Read a copy a retention run set aside (``<sha>.gc-<run>``).  Read only; the caller checks the bytes."""
+    folder, _, sha = source_path.rpartition("/")
+    for entry in client.list_dir(rid, folder):
+        name = str(entry.get("name", ""))
+        match = _ASIDE_NAME.match(name)
+        if match and match.group(1) == sha:
+            if client.download_file_to(rid, f"{folder}/{name}", part, max_bytes=size):
+                return True
+    return False
+
+
 def _download_verified(
     client: Any, rid: str, source_path: str, dest: Path, item: dict[str, Any], scratch: Path
 ) -> str | None:
@@ -62,7 +74,8 @@ def _download_verified(
     verified = False
     for _attempt in range(3):
         try:
-            if not client.download_file_to(rid, source_path, part, max_bytes=item["size"]):
+            if not (client.download_file_to(rid, source_path, part, max_bytes=item["size"])
+                    or _download_aside(client, rid, source_path, part, item["size"])):
                 part.unlink(missing_ok=True)
                 return "object not found on the server"
             if part.stat().st_size != item["size"]:

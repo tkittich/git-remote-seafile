@@ -150,16 +150,34 @@ class _PayloadFixture(unittest.TestCase):
             entry["at"] -= seconds * 1_000_000_000
         cache_path.write_text(json.dumps(cache))
 
-    def backdate_pending(self, days: float) -> None:
-        key = f"{self.base}/gc-pending.json"
-        state = json.loads(self.stub.files[REPO_ID][key])
-        old = time.time() - days * DAY
-        self.stub.files[REPO_ID][key] = json.dumps({sha: old for sha in state}).encode()
+    def _marked_orphan(self):
+        """An orphan a first run has set aside; returns its name."""
+        self.assertEqual(self.snapshot()[0], 0)
+        orphan = self.orphan()
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        return orphan
+
+    def age_runs(self, days: float) -> None:
+        """Make every retention run file look *days* old: what is set aside has waited that long."""
+        self._age(f"{self.base}/gc-runs/", days)
+
+    def age_objects(self, days: float = 30) -> None:
+        self._age(f"{self.base}/objects/", days)
+
+    def _age(self, prefix: str, days: float) -> None:
+        for key in self.stub.files[REPO_ID]:
+            if key.startswith(prefix):
+                self.stub.mtimes[(REPO_ID, key)] = int(time.time() - days * DAY)
+
+    def aside(self, key: str) -> "list[str]":
+        return [k for k in self.server_files() if k.startswith(key + ".gc-")]
 
     def orphan(self, content: bytes = b"orphaned object") -> str:
         sha = _sha(content)
         key = f"{self.objects}/{sha[:2]}/{sha}"
         self.stub.files.setdefault(REPO_ID, {})[key] = content
+        self.stub.mtimes[(REPO_ID, key)] = int(time.time() - 30 * DAY)      # old enough to be set aside
         return key
 
     # -- change detection (R4, R6, D6) --------------------------------------------
@@ -1717,50 +1735,16 @@ class PayloadHistoryReadTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
 
     # -- the state the delete decision rests on (REVIEW.af9e9e1 T2.1, T2.2, T8.1) -------
-    def _marked_orphan(self):
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertEqual(rc, 0, out + err)
-        return orphan, f"{self.base}/gc-pending.json"
-
-    def test_a_mark_list_that_is_not_an_object_is_refused_not_read_as_empty(self):
-        orphan, key = self._marked_orphan()
-        for text in (b"[]", b'"x"', b"null", b"7"):
-            self.stub.files[REPO_ID][key] = text
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertEqual(rc, 1, (text, out, err))
-            self.assertIn("is not an object", err)
-            self.assertIn("run again", err)
-            self.assertEqual(self.stub.files[REPO_ID][key], text, "a refusal must not rewrite the file")
-            self.assertIn(orphan, self.server_files())
-
-    def test_a_mark_without_a_usable_time_is_marked_afresh_not_treated_as_due(self):
-        """A stamp of -1 made `now - stamp` exceed any grace period: deleted on the next run."""
-        orphan, key = self._marked_orphan()
-        sha = orphan.rsplit("/", 1)[-1]
-        for bad in (-1, 0, True, 4102444800, "yesterday", None):
-            self.stub.files[REPO_ID][key] = json.dumps({sha: bad}).encode()
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertEqual(rc, 0, (bad, out, err))
-            self.assertIn("hold no usable time", out, bad)
-            self.assertIn(orphan, self.server_files(), f"a mark of {bad!r} deleted the object")
-            fresh = json.loads(self.stub.files[REPO_ID][key])[sha]
-            self.assertAlmostEqual(fresh, time.time(), delta=300, msg=bad)
-        self.backdate_pending(2)
-        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertEqual(rc, 0, out + err)
-        self.assertNotIn(orphan, self.server_files(), "a genuine old mark must still be honoured")
 
     def test_a_fence_baseline_that_is_not_an_object_stops_the_delete(self):
         """The wrong-shape half of S3; the unparseable half is tested in PayloadRetentionTests."""
-        orphan, _key = self._marked_orphan()
+        orphan = self._marked_orphan()
         self.stub.files[REPO_ID][f"{self.base}/gc-seen.json"] = b"[]"
-        self.backdate_pending(2)
+        self.age_runs(2)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("is not an object", out + err)
-        self.assertIn(orphan, self.server_files(), "nothing may be deleted without the fence")
+        self.assertTrue(self.aside(orphan), "nothing may be deleted without the fence")
 
 
 class PayloadRetentionTests(_PayloadFixture):
@@ -1779,20 +1763,52 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn(orphan, self.server_files())
         self.assertNotIn(f"{self.base}/gc-pending.json", self.server_files())
 
-    def test_gc_marks_first_and_deletes_only_after_the_grace_period(self):
+    def test_gc_sets_aside_first_and_deletes_only_after_the_grace_period(self):
         self.assertEqual(self.snapshot()[0], 0)
         orphan = self.orphan()
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("marked 1 newly unreferenced", out)
-        self.assertIn(orphan, self.server_files(), "first run must only mark")
+        self.assertIn("set aside 1 unused object(s); deleted 0", out)
+        self.assertNotIn(orphan, self.server_files())
+        self.assertEqual(len(self.aside(orphan)), 1)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertIn(orphan, self.server_files(), "not yet unreferenced for the grace period")
-        self.backdate_pending(2)
+        self.assertEqual(len(self.aside(orphan)), 1, "not yet aside for the grace period")
+        self.age_runs(2)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 0, out + err)
-        self.assertNotIn(orphan, self.server_files())
+        self.assertEqual(self.aside(orphan), [])
+        self.assertIn("deleted 1 object(s)", out)
         self.assertEqual(self.object_count(), 2)
+
+    def test_a_young_object_is_left_alone(self):
+        """It may belong to a snapshot run that is still working."""
+        self.assertEqual(self.snapshot()[0], 0)
+        orphan = self.orphan()
+        del self.stub.mtimes[(REPO_ID, orphan)]
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn(orphan, self.server_files())
+
+    def test_an_aside_object_whose_run_file_is_gone_starts_waiting_again(self):
+        orphan = self._marked_orphan()
+        for key in [k for k in self.server_files() if "/gc-runs/" in k]:
+            del self.stub.files[REPO_ID][key]
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.aside(orphan)), 1, "an unknown age is not an old one")
+        self.age_runs(2)
+        self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
+        self.assertEqual(self.aside(orphan), [])
+        self.assertEqual([k for k in self.server_files() if "/gc-runs/" in k], [])
+
+    def test_a_local_clock_jump_deletes_nothing(self):
+        """Both times a deletion compares are the server's, on the run files."""
+        orphan = self._marked_orphan()
+        later = time.time() + 30 * DAY
+        with unittest.mock.patch("time.time", lambda: later):
+            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.aside(orphan)), 1)
 
     def test_a_delete_by_a_non_owner_on_pro_is_refused_and_a_report_still_runs(self):
         """ROADMAP B2: an invisible folder hides snapshots from a non-owner's history."""
@@ -1808,13 +1824,13 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(pack_reads, [], "the refusal came after the history was downloaded (E1)")
         self.assertIn("is not the library's owner", out + err)
         self.assertIn("--payload-allow-non-owner", out + err)
-        self.assertNotIn(f"{self.base}/gc-pending.json", self.server_files())
+        self.assertIn(orphan, self.server_files())
         rc, out, err = self.gc()
         self.assertEqual(rc, 0, out + err)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1",
                                "--payload-allow-non-owner")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn(orphan, self.server_files(), "the first delete run only marks")
+        self.assertTrue(self.aside(orphan), "the first delete run only sets aside")
         rc, out, err = self.run_tool("--payload-gc", "--remote", self.remote,
                                      "--payload-allow-non-owner")
         self.assertNotEqual(rc, 0)
@@ -1896,7 +1912,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def mkdir_p(self, rid, base):
                 pass
 
-            def upload_file(self, rid, base, name, body):
+            def upload_file(self, rid, base, name, body, replace):
                 return True
 
             def get_file_text(self, rid, path):
@@ -1916,7 +1932,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def mkdir_p(self, rid, base):
                 pass
 
-            def upload_file(self, rid, base, name, body):
+            def upload_file(self, rid, base, name, body, replace):
                 return True
 
             def get_file_text(self, rid, path):
@@ -1998,131 +2014,6 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(out.count("hashing ["), 0, out)
         self.assertEqual(out.count("written by another machine"), 0)
 
-    def test_a_mark_list_beyond_the_read_limit_names_the_way_out(self):
-        """The mark list used to share the 16 MiB text limit (about 190,000 entries) and
-        died with a message that named no remedy (ROADMAP S8)."""
-        self.assertEqual(self.snapshot()[0], 0)
-        key = f"{self.base}/gc-pending.json"
-        marks = json.dumps({_sha(str(i).encode()): 1.0 for i in range(100)}).encode()
-        self.stub.files[REPO_ID][key] = marks
-        with unittest.mock.patch.object(snap, "_PENDING_MAX_BYTES", len(marks) + 1):
-            rc, out, err = self.gc("--payload-delete")
-        self.assertEqual(rc, 0, out + err)
-        self.stub.files[REPO_ID][key] = marks
-        with unittest.mock.patch.object(snap, "_PENDING_MAX_BYTES", len(marks) - 1):
-            rc, out, err = self.gc("--payload-delete")
-        self.assertEqual(rc, 1, out + err)
-        self.assertIn("Remove it and run again", err)
-        self.assertIn("gc-pending.json", err)
-        self.assertEqual(self.stub.files[REPO_ID][key], marks)
-
-    def test_a_mark_list_past_the_read_limit_is_not_written(self):
-        """fable-E2 (AA44): it was written without the bound it is read with, and the next run's
-        advice ("Remove it and run again") led to the same list."""
-        marks = {_sha(str(i).encode()): 1.0 for i in range(100)}
-        size = len(json.dumps(marks, sort_keys=True).encode("ascii"))
-        with unittest.mock.patch.object(snap, "_PENDING_MAX_BYTES", size):
-            self.assertEqual(len(snap.encode_pending(marks)), size)
-        with unittest.mock.patch.object(snap, "_PENDING_MAX_BYTES", size - 1):
-            with self.assertRaises(snap.SnapshotError) as cm:
-                snap.encode_pending(marks)
-        self.assertIn("it was not written", str(cm.exception))
-
-    def test_the_mark_list_limit_is_far_above_the_text_limit_it_replaced(self):
-        """About 88 bytes an entry: 16 MiB was ~190,000 unused objects, too few."""
-        self.assertGreaterEqual(snap._PENDING_MAX_BYTES, 4 * 16 * 1024 * 1024)
-
-    def test_the_grace_clock_is_the_server_estimate_not_the_local_wall_clock(self):
-        """A local clock jump between the mark and the delete must not delete.
-
-        The wall clock of whichever machine runs the delete decided both ends
-        of the grace comparison: a jump of +8 days deleted an object marked
-        seconds before (REVIEW.sonnet-5.5 D3, reproduced).  The mark and the
-        comparison now run on the server's `Date` estimate, which does not
-        jump with either machine.
-        """
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        server_now = {"t": 50_000_000.0}
-        with unittest.mock.patch.object(snap, "_grace_now", lambda c: server_now["t"]):
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertEqual(rc, 0, out + err)
-        self.assertIn("marked 1 newly unreferenced", out)
-        # The mark was written in the server's clock, not the local one.
-        pending = json.loads(self.stub.files[REPO_ID][f"{self.base}/gc-pending.json"])
-        self.assertEqual(list(pending.values()), [50_000_000.0])
-        # Five server-seconds later, while the local wall clock jumps eight
-        # days: the object must still be inside its grace period.
-        server_now["t"] += 5.0
-        local_before = time.time()
-        jumped = lambda: local_before + 8 * DAY  # noqa: E731
-        with unittest.mock.patch.object(snap, "_grace_now", lambda c: server_now["t"]), \
-                unittest.mock.patch("time.time", jumped):
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertEqual(rc, 0, out + err)
-        self.assertIn(orphan, self.server_files(),
-                      "the local clock jump reached the grace comparison")
-
-    def test_a_delete_is_refused_when_the_server_gave_no_clock(self):
-        """A server with no ``Date`` leaves only this machine's clock, which the grace
-        period must not depend on (REVIEW.be01e37 deepseek E1).  A report still runs."""
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        no_clock = unittest.mock.patch.object(
-            SeafileClient, "server_time_measured",
-            new_callable=unittest.mock.PropertyMock, return_value=False)
-        with no_clock:
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertNotEqual(rc, 0, out + err)
-            self.assertIn("there is no server clock", out + err)
-            self.assertIn(orphan, self.server_files())
-            self.assertNotIn(f"{self.base}/gc-pending.json", self.server_files())
-            rc, out, err = self.gc()
-            self.assertEqual(rc, 0, out + err)
-
-    def test_a_delete_is_refused_when_the_server_clock_is_more_than_an_hour_away(self):
-        """A server clock step collapses a 7-day grace period (REVIEW.be01e37 sonnet D2);
-        one under the bound shortens it unseen, so the bound is an hour (ROADMAP B3)."""
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        real_now = time.time
-        stepped = unittest.mock.patch.object(
-            SeafileClient, "get_server_time", lambda self_: real_now() + 8 * DAY)
-        with stepped:
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertNotEqual(rc, 0, out + err)
-            self.assertIn("differ by 192.0 hours", out + err)
-            self.assertIn(orphan, self.server_files())
-            self.assertNotIn(f"{self.base}/gc-pending.json", self.server_files())
-            rc, out, err = self.gc()                       # the report still runs
-            self.assertEqual(rc, 0, out + err)
-        two_hours = unittest.mock.patch.object(
-            SeafileClient, "get_server_time", lambda self_: real_now() - 2 * 3600)
-        with two_hours:                                    # a day was the old bound
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertNotEqual(rc, 0, out + err)
-            self.assertIn("differ by 2.0 hours", out + err)
-            self.assertIn(orphan, self.server_files())
-            self.assertNotIn(f"{self.base}/gc-pending.json", self.server_files())
-        slightly = unittest.mock.patch.object(
-            SeafileClient, "get_server_time", lambda self_: real_now() + 1800)
-        with slightly:                                     # half an hour is not refused
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertEqual(rc, 0, out + err)
-
-    def test_a_delete_is_refused_when_the_server_clock_cannot_be_read(self):
-        # Review 06cc623 (opus G4.1): a failed clock read skipped the hour bound silently.
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-
-        def broken(self_):
-            raise RuntimeError("no Date")
-        with unittest.mock.patch.object(SeafileClient, "get_server_time", broken):
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("clock could not be read", out + err)
-        self.assertIn(orphan, self.server_files())
-
     def test_a_report_run_seeds_the_fence_baseline(self):
         """The first delete run had nothing to compare against (ROADMAP S2).
 
@@ -2144,24 +2035,6 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         self.assertEqual(self.stub.files[REPO_ID][seen_key], before,
                          "the vault-only report rewrote the fence baseline")
-
-    def test_a_snapshot_that_reuses_a_marked_object_drops_its_mark(self):
-        """fable-D1 (review 134c8af): the grace period is counted from the mark, so an object
-        marked long ago that a snapshot started to depend on was deleted soon after, before that
-        snapshot was pushed.  A snapshot that finds the object stored and names it clears the mark."""
-        self.assertEqual(self.snapshot()[0], 0)
-        objects = sorted(k for k in self.server_files() if "/objects/" in k and len(k.rsplit("/", 1)[1]) == 64)
-        self.assertTrue(objects)
-        used = objects[0].rsplit("/", 1)[1]
-        stranger = "e" * 64
-        pending_key = f"{self.base}/gc-pending.json"
-        self.stub.files[REPO_ID][pending_key] = json.dumps(
-            {used: time.time() - 6 * 86400, stranger: time.time() - 6 * 86400}).encode()
-        (self.src / "small.txt").write_bytes(b"a change, so a snapshot is made\n")
-        self.assertEqual(self.snapshot()[0], 0)
-        marks = json.loads(self.stub.files[REPO_ID][pending_key])
-        self.assertNotIn(used, marks, "the mark of an object the snapshot names was kept")
-        self.assertIn(stranger, marks, "a mark of an unrelated object was dropped")
 
     def test_a_report_that_may_not_see_the_whole_history_seeds_no_baseline(self):
         """gemini-4-hydrogen-E6 (review 134c8af): a Pro non-owner's report goes on, and a baseline
@@ -2189,14 +2062,14 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         orphan = self.orphan()
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertEqual(rc, 0, out + err)   # the delete run marks and writes the baseline
+        self.assertEqual(rc, 0, out + err)   # the delete run sets aside and writes the baseline
         self.stub.files[REPO_ID][f"{self.base}/gc-seen.json"] = b"not json"
-        self.backdate_pending(2)
+        self.age_runs(2)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("gc-seen.json is unreadable", out + err)
         self.assertIn("Remove the file", out + err)
-        self.assertIn(orphan, self.server_files(), "nothing may be deleted without the fence")
+        self.assertTrue(self.aside(orphan), "nothing may be deleted without the fence")
 
     def test_a_listed_fence_baseline_the_file_host_will_not_serve_is_not_a_first_run(self):
         """Review 06cc623 (opus G2.2, deepseek G2.3, gemini G2.1a): a `gc-seen.json` the
@@ -2221,40 +2094,47 @@ class PayloadRetentionTests(_PayloadFixture):
                 finally:
                     self.stub.faults.pop(fault, None)
 
-    def test_a_listed_mark_list_the_file_host_will_not_serve_stops_the_delete(self):
-        """The mark list's sibling (gemini G2.1a): read as "no marks", the write-back
-        restarted every grace period.  Safe in direction, but the same misreading."""
+    def test_a_snapshot_that_lands_while_gc_is_deciding_loses_nothing(self):
+        """The 0.10.9 loss: gc read the refs, another machine pushed a snapshot reusing the object
+        and checked it was there, and gc then deleted it.  Both runs ended with success."""
         self.assertEqual(self.snapshot()[0], 0)
-        self.orphan()
-        self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
-        key = f"{self.base}/gc-pending.json"
-        before = self.stub.files[REPO_ID][key]
-        self.stub.faults["raw_404_on"] = "/gc-pending.json"
-        try:
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        finally:
-            self.stub.faults.pop("raw_404_on", None)
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("listed but its content could not be read", out + err)
-        self.assertEqual(self.stub.files[REPO_ID][key], before)
+        reuse = os.urandom(2500)
+        key = self.orphan(reuse)
+        real, done = snap._hashes_in_history, {}
 
-    def test_a_push_that_lands_while_gc_is_deciding_stops_the_deletion(self):
+        def read_then_another_machine_snapshots(*args, **kwargs):
+            history = real(*args, **kwargs)                  # gc has decided from the old refs
+            if not done:
+                done["x"] = None
+                (self.src / "reuse.bin").write_bytes(reuse)
+                done["writer"] = self.snapshot()
+            return history
+
+        with unittest.mock.patch.object(snap, "_hashes_in_history", read_then_another_machine_snapshots):
+            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(done["writer"][0], 0, done["writer"])
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.aside(key)), 1, "set aside, never deleted in the same run")
+        rc, out, err, into = self.restore("while-aside")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "reuse.bin").read_bytes(), reuse)
+        self.age_runs(2)
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("renamed back 1", out)
+        self.assertIn(key, self.server_files())
+        self.assertEqual(self.aside(key), [])
+
+    def test_an_object_in_use_and_set_aside_is_verified_where_it_is(self):
         self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
-        self.backdate_pending(2)
-        real = snap._remote_tips
-
-        def moved(remote):
-            tips = dict(real(remote))
-            tips["refs/heads/snapshot"] = "f" * 40  # somebody pushed since the history was read
-            return tips
-
-        with unittest.mock.patch.object(snap, "_remote_tips", moved):
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("nothing was deleted", out + err)
-        self.assertIn(orphan, self.server_files())
+        key = self.object_key(self.big1)
+        self.stub.files[REPO_ID][f"{key}.gc-{'a' * 16}"] = self.stub.files[REPO_ID].pop(key)
+        rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote)
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = self.gc("--payload-grace-days", "1")
+        self.assertIn("set-aside object(s) are in use again", out)
+        self.assertNotIn("NOT on the server", out)
+        self.assertNotIn(key, self.server_files(), "a report changes nothing")
 
     def test_an_object_deleted_between_the_check_and_the_push_is_put_back(self):
         """A retention run on another machine removes an object after this run
@@ -2276,46 +2156,16 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn("went missing during the push", out)
         self.assertIn(victim, self.server_files())
 
-    def test_a_push_that_lands_during_the_deletion_loop_stops_it(self):
-        """The refs are read once before the loop and again every few objects:
-        a snapshot pushed mid-loop used to be noticed by nobody."""
-        self.assertEqual(self.snapshot()[0], 0)
-        keys = [self.orphan(os.urandom(2500 + i)) for i in range(30)]
-        self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
-        self.backdate_pending(2)
-        real = snap._remote_tips
-        calls = {"n": 0}
-
-        def moved_after_the_first_look(remote):
-            calls["n"] += 1
-            tips = dict(real(remote))
-            if calls["n"] > 1:
-                tips["refs/heads/snapshot"] = "f" * 40
-            return tips
-
-        with unittest.mock.patch.object(snap, "_remote_tips", moved_after_the_first_look):
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("stopped after", out + err)
-        left = [k for k in keys if k in self.server_files()]
-        self.assertTrue(left, "the loop did not stop")
-        self.assertLess(len(left), len(keys), "nothing was deleted before the recheck")
-        # What was not deleted stays marked, so the next run decides it afresh.
-        self.assertIn(f"{self.base}/gc-pending.json", self.server_files())
-
     def test_an_object_referenced_again_before_the_second_phase_is_kept(self):
-        # The object a run reused, between the mark and the delete.
+        # Set aside, then named by a new snapshot: it is uploaded again and the aside copy goes later.
         self.assertEqual(self.snapshot()[0], 0)
-        (self.src / "big1.bin").write_bytes(os.urandom(6000))
-        self.assertEqual(self.snapshot()[0], 0)
-        # Drop the first snapshot's reference by moving the branch back is not
-        # possible here; instead mark an object, then name it in a new manifest.
         reuse = os.urandom(2500)
         key = self.orphan(reuse)
         self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
-        self.backdate_pending(2)
+        self.age_runs(2)
         (self.src / "reuse.bin").write_bytes(reuse)
         self.assertEqual(self.snapshot()[0], 0)
+        self.assertIn(key, self.server_files(), "a writer does not count a set-aside copy")
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 0, out + err)
         self.assertIn(key, self.server_files())
@@ -2328,13 +2178,14 @@ class PayloadRetentionTests(_PayloadFixture):
             self.assertNotEqual(self.snapshot()[0], 0)
         key = self.object_key(s2)
         self.assertIn(key, self.server_files())
+        self.age_objects()
         for _ in range(2):
             self.gc("--payload-delete", "--payload-grace-days", "1", "--vault", self.vault)
-            self.backdate_pending(2) if f"{self.base}/gc-pending.json" in self.server_files() else None
+            self.age_runs(2)
         self.assertIn(key, self.server_files(), "the local vault's snapshot must protect its object")
         # Without --vault the same object is unreferenced, which is the point.
         self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.backdate_pending(2)
+        self.age_runs(2)
         self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertNotIn(key, self.server_files())
 
@@ -2352,8 +2203,7 @@ class PayloadRetentionTests(_PayloadFixture):
         self.stub.files[REPO_ID][part] = b"y"
         for _ in range(2):
             self.gc("--payload-delete", "--payload-grace-days", "1")
-            if f"{self.base}/gc-pending.json" in self.server_files():
-                self.backdate_pending(2)
+            self.age_runs(2)
         self.assertIn(stranger, self.server_files())
         self.assertIn(part, self.server_files())
         rc, out, err = self.gc("--payload-grace-days", "1")
@@ -2509,8 +2359,7 @@ class PayloadRetentionTests(_PayloadFixture):
         key = self.object_key(s2)
         for _ in range(2):
             self.gc("--payload-delete", "--payload-grace-days", "1", "--vault", self.vault)
-            if f"{self.base}/gc-pending.json" in self.server_files():
-                self.backdate_pending(2)
+            self.age_runs(2)
         self.assertIn(key, self.server_files(), "an object named only from a tag was collected")
 
     def test_gc_refuses_a_manifest_that_is_not_json(self):
@@ -2540,12 +2389,14 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         part = f"{self.objects}/cc/{'c' * 64}.part-1234"   # a temporary lives beside its object
         self.stub.files[REPO_ID][part] = b"half an object"
+        self.age_objects()
         self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertIn(part, self.server_files(), "marked first, not deleted")
-        self.backdate_pending(2)
+        self.assertTrue(self.aside(part), "set aside first, not deleted")
+        self.age_runs(2)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn(part, self.server_files())
+        self.assertEqual(self.aside(part), [])
         self.assertEqual(self.object_count(), 2)
 
     def test_restore_sets_the_recorded_mode_and_mtime(self):
@@ -2891,8 +2742,9 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertIn("unused : 0 object(s)", out)
         args = ("--payload-delete", "--payload-grace-days", "1", "--payload-keep", "1",
                 "--payload-accept-loss")
+        self.age_objects()
         self.assertEqual(self.gc(*args)[0], 0)
-        self.backdate_pending(2)
+        self.age_runs(2)
         rc, out, err = self.gc(*args)
         self.assertEqual(rc, 0, out + err)
         files = self.server_files()
@@ -2944,8 +2796,9 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         args = ("--payload-delete", "--payload-grace-days", "1", "--payload-keep", "1",
                 "--payload-accept-loss")
+        self.age_objects()
         self.assertEqual(self.gc(*args)[0], 0)
-        self.backdate_pending(2)
+        self.age_runs(2)
         rc, out, err = self.gc(*args)
         self.assertEqual(rc, 0, out + err)
         files = self.server_files()

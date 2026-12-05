@@ -110,7 +110,7 @@ _RELATIVE = re.compile(r"^[ \t]*from \.(\w*) import (?:\(([^)]*)\)|([\w ,]+))", 
 _SNAPSHOT_TESTS = ["test_snapshot_tool", "test_snapshot_payload", "test_snapshot_runreport",
                    "test_snapshot_climb", "test_snapshot_history_guard", "test_snapshot_build",
                    "test_snapshot_walk_long", "test_snapshot_flag_coverage", "test_snapshot_crashes", "test_snapshot_ignored_options", "test_fault_injection_snapshot",
-                   "test_incremental_property", "test_launcher", "test_docs_consistency",
+                   "test_incremental_property", "test_launcher", "test_docs_consistency", "test_realserver",
                    # Read the parts or the generated file by path, which no import scan sees
                    # (review 9fe723f, gemini G0.2): the raw-read guard and the env-scrub pin.
                    "test_client", "test_git_util", "test_mutate_sweep"]

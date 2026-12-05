@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`--payload-gc --payload-delete` could delete an object a snapshot had just reused, and both runs reported success.** A run now only sets unused objects aside (`<name>.gc-<run>`); a later run deletes what it listed before reading the history, that the history does not name and that has stayed aside for the grace period. `restore` and `--payload-verify` read a set-aside copy. Every machine that runs retention must be updated: an older one still deletes at once.
+
+- **`unlock --force` failed on a lock ticket that could not be read, advising `--force`.** It now watches that ticket's listing entry for 10 minutes and deletes it only if it stands still.
+
+### Changed
+- The grace period is timed on the server's run files, so a retention run no longer refuses over a clock difference or a missing `Date` header, and `payload/gc-pending.json` is no longer used.
+
 ## [0.10.9] - 2026-12-05
 
 A fixes-only release of the 0.10 line: a push could delete branches.
