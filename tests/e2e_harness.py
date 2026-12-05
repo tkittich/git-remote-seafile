@@ -118,7 +118,7 @@ class _Handler(BaseHTTPRequestHandler):
     # -- endpoints --------------------------------------------------------
     def _landing_reply(self, landed: str) -> bytes:
         """What the real server answers to a rename: a download URL whose last segment, percent-encoded, is
-        the name the bytes landed under (measured on CE 13.0.29, RESUME.md section 1)."""
+        the name the bytes landed under (measured on CE 13.0.29)."""
         leaf = landed.rpartition("/")[2]
         return json.dumps(f"http://127.0.0.1:{self.stub.port}/seafhttp/files/uuid/{quote(leaf, safe='')}").encode("utf-8")
 
@@ -146,9 +146,6 @@ class _Handler(BaseHTTPRequestHandler):
             return self._json([{"id": REPO_ID, "name": REPO_NAME}])
 
         if path == "/api2/account/info/":
-            if f.get("quota"):          # (usage, total) in bytes: the account's quota, as the real server reports it
-                usage, total = f["quota"]
-                return self._json({"email": "e2e@example.com", "usage": usage, "total": total})
             return self._json({"email": "e2e@example.com"})
 
         if path == "/api2/server-info/":
@@ -223,17 +220,6 @@ class _Handler(BaseHTTPRequestHandler):
             link = f"http://127.0.0.1:{self.stub.port}/upload/{rid}?t={self.stub.link_serial}"
             return self._send(200, json.dumps(link).encode("utf-8"))
 
-        if path.startswith("/api/v2.1/repos/") and path.endswith("/file-uploaded-bytes/"):
-            # Measured on CE 13.0.29: the bytes held while an upload is in progress, and 0 once it is
-            # complete -- the same answer as for a name that never existed (RESUME.md section 1).
-            if f.get("uploaded_bytes"):
-                return self._send(f["uploaded_bytes"], b"injected failure")
-            rid = path.split("/")[4]
-            q = parse_qs(urlparse(self.path).query)
-            target = _norm((q.get("parent_dir") or ["/"])[0] + "/" + (q.get("file_name") or [""])[0])
-            held = len(self.stub.partial.get((rid, target), b""))
-            return self._send(200, json.dumps({"uploadedBytes": held}).encode("utf-8"))
-
         if path.startswith("/raw/"):
             rid, p = path.split("/")[2], _norm(self._query_p())
             self.stub.raw_hits.append(p)
@@ -295,6 +281,9 @@ class _Handler(BaseHTTPRequestHandler):
                     stem, dot, ext = leaf.rpartition(".")
                     copy = f"{stem} (1).{ext}" if dot and stem else f"{leaf} (1)"
                     self.stub.files.setdefault(rid, {})[f"{parent}/{copy}/dup"] = b""
+                elif p in self.stub.files.get(rid, {}):
+                    # mkdir onto a file's name makes a numbered folder beside it (measured, CE and Pro 13.0.29).
+                    self.stub.dirs.setdefault(rid, set()).add(self.stub.numbered(rid, p))
                 elif self.stub.explicit_dirs:
                     self.stub.dirs.setdefault(rid, set()).add(p)
             return self._send(200, b"{}")
@@ -358,7 +347,7 @@ class _Handler(BaseHTTPRequestHandler):
             if len(body) % 4096 == 2:
                 return self._send(400, b'{"error": "Bad request. "}')
             # ``expire_link_after``: a link answers this many chunk POSTs and then ``403 Access token not found``,
-            # as the server's absolute token lifetime does (SEAFILE_SERVER.md); a new link starts afresh.
+            # as the server's absolute token lifetime does; a new link starts afresh.
             token = parse_qs(urlparse(self.path).query).get("t", ["0"])[0]
             used = self.stub.link_uses[token] = self.stub.link_uses.get(token, 0) + 1
             if self.stub.faults.get("expire_link_after") and used > self.stub.faults["expire_link_after"]:
@@ -399,41 +388,20 @@ class _Handler(BaseHTTPRequestHandler):
                 # in which case every chunk simply replaces the file.
                 start, end, total = (int(g) for g in rng.groups())
                 buf = self.stub.partial.setdefault((rid, target), bytearray())
-                if self.stub.faults.get("chunk_400_at") == start:
-                    del self.stub.faults["chunk_400_at"]
-                    return self._send(400, b'{"error": "Bad request.\n"}')          # refused, nothing stored (the body-length case)
                 if start != len(buf):
                     return self._send(400, b'{"error":"unexpected offset"}')
                 buf.extend(filedata)
-                if self.stub.faults.get("chunk_plus_one_at") == start:
-                    del self.stub.faults["chunk_plus_one_at"]
-                    buf.extend(b"\r")          # the server's parser stored this chunk one byte too long (measured on CE 13.0)
-                # ``lost_reply_start``: the chunk that starts here is stored and its reply is lost (a proxy
-                # timeout), once -- the case a resend answers ``400`` for (measured on CE 13.0.29).
-                lose = self.stub.faults.get("lost_reply_start") == start
-                if lose:
-                    del self.stub.faults["lost_reply_start"]
                 if end + 1 < total:
-                    return self._send(500, b"injected: reply lost") if lose else self._send(200, b'{"success": true}')
+                    return self._send(200, b'{"success": true}')
                 self.stub.files.setdefault(rid, {})[target] = bytes(self.stub.partial.pop((rid, target)))
-                if lose:
-                    return self._send(500, b"injected: reply lost")
                 body = '[{"id":"uploaded","name":"%s","size":%d}]' % (filename, total)
                 return self._send(200, body.encode())
-            if (self.stub.faults.get("replace_copies") and fields.get("replace") == "0"
-                    and target in self.stub.files.get(rid, {})):
-                # ``replace=0`` onto a taken name: the server keeps the old file and stores this one as ``<stem> (1).<ext>``
-                # (the number goes before the last dot; measured on CE 13.0.29), answering with that name.
-                folder, _, leaf = target.rpartition("/")
-                stem, dot, ext = leaf.rpartition(".")
-                filename = f"{stem} (1){dot}{ext}" if dot else f"{leaf} (1)"
-                target = f"{folder}/{filename}"
-            if (self.stub.faults.get("store_long_for") or "\x00") in target:
-                filedata = filedata + b"\r"          # every upload to a matching name is stored one byte long, every attempt
             if self.stub.faults.pop("store_plus_one", None):
                 filedata = filedata + b"\r"          # the server's parser stored one byte too many (measured on CE 13.0)
             if self.stub.faults.pop("upload_400_once", None):
                 return self._send(400, b'{"error": "Bad request.\\n"}')
+            target = self.stub.place(rid, target, replace=fields.get("replace") == "1")
+            filename = target.rpartition("/")[2]
             self.stub.files.setdefault(rid, {})[target] = filedata
             if self.stub.faults.get("upload_lost_answer") and self.stub.faults["upload_lost_answer"] in target:
                 # The write landed and the answer did not (a proxy timeout): outcome unknown.
@@ -449,8 +417,6 @@ class _Handler(BaseHTTPRequestHandler):
                 copy = f"{folder}/{stem}{tag}.{ext}" if dot and stem else f"{target}{tag}"
                 self.stub.files[rid][copy] = filedata
                 self.stub.conflict_copies.append(copy)
-            if self.stub.faults.pop("reply_without_name", None) and "ret-json=1" in self.path:
-                return self._send(200, b'[{"id": "0000", "size": 1}]')          # a broken proxy or server: a size, no name
             if "ret-json=1" not in self.path:
                 return self._send(200, b'"e14654ea2bd7646d541370d2f47ee8afd1165762"')          # a bare file id, as the server answers
             return self._send(200, ('[{"id":"uploaded","name":"%s","size":%d}]' % (filename, len(filedata))).encode())
@@ -552,6 +518,32 @@ class SeafileStub:
         prefix = _norm(path).rstrip("/") + "/"
         return (any(k.startswith(prefix) for k in self.files.get(repo_id, {}))
                 or any(d == prefix[:-1] or d.startswith(prefix) for d in self.dirs.get(repo_id, ())))
+
+    def numbered(self, repo_id: str, path: str) -> str:
+        """The first free ``stem (N).ext`` beside *path*, as the server numbers a taken name."""
+        parent, _, leaf = path.rpartition("/")
+        stem, dot, ext = leaf.rpartition(".")
+        if not (dot and stem):
+            stem, dot, ext = leaf, "", ""
+        n = 1
+        while True:
+            candidate = f"{parent}/{stem} ({n}){dot}{ext}"
+            if candidate not in self.files.get(repo_id, {}) and not self.has_under(repo_id, candidate):
+                return candidate
+            n += 1
+
+    def place(self, repo_id: str, target: str, *, replace: bool) -> str:
+        """Where an upload lands (measured, CE and Pro 13.0.29): ``replace=1`` takes the name even from a
+        **folder**, which goes with everything in it (haiwen/seafile#3130); ``replace=0`` never destroys
+        anything and numbers a taken name."""
+        files = self.files.setdefault(repo_id, {})
+        if replace:
+            for key in [k for k in files if k.startswith(target + "/")]:
+                del files[key]
+            made = self.dirs.get(repo_id, set())
+            made.difference_update({d for d in made if d == target or d.startswith(target + "/")})
+            return target
+        return self.numbered(repo_id, target) if target in files or self.has_under(repo_id, target) else target
 
     def list_dir(self, repo_id: str, path: str) -> list[dict]:
         prefix = _norm(path).rstrip("/") + "/"

@@ -140,8 +140,7 @@ class TestClientCredentials(unittest.TestCase):
                  patch("sys.stderr", new_callable=io.StringIO) as mock_err:
                 client = SeafileClient()
                 self.assertEqual(client.token, "json-tok")
-                self.assertNotIn("Warning:", mock_err.getvalue())
-                self.assertNotIn("accessible by others", mock_err.getvalue())
+                self.assertEqual(mock_err.getvalue(), "")
 
     def test_load_credentials_from_accounts_db(self):
         with tempfile.TemporaryDirectory() as td:
@@ -353,7 +352,7 @@ class TestClientAPI(unittest.TestCase):
                 self.assertFalse(self.client.download_file_to("repo1", "/newrepo/refs/heads/main", dest))
                 # The listing asked about is the file's own folder, nothing wider.
                 listings = [u for u in self.calls if "/dir/" in u]
-                self.assertTrue(listings and all(u.endswith("p=/newrepo/refs/heads") for u in listings), listings)
+                self.assertTrue(listings and all(u.split("&_=")[0].endswith("p=/newrepo/refs/heads") for u in listings), listings)
 
     def test_a_403_under_a_folder_that_exists_stays_an_error_that_names_the_permissions(self):
         for dir_status, dir_text in ((200, "[]"), (403, '{"error_msg":"Permission denied."}')):
@@ -1933,7 +1932,8 @@ class TestSeafileClientOperations(unittest.TestCase):
             before = [e for e in siblings if "(" not in e["name"]]
         parent_listings = []
 
-        def get(url, timeout=None):
+        def get(url, timeout=None, **_kw):
+            url = url.split("&_=")[0]          # the one-off every listing carries
             if f"p=/r/{leaf}" in url and "(" not in url and "%28" not in url:
                 return MagicMock(status_code=404)  # the directory does not exist yet
             if not url.endswith("p=/r") and copy_status != 200:
@@ -2702,17 +2702,18 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
             ("git_remote_seafile/helper.py", "_warn_if_head_dangles"): "a warning only",
             ("git_remote_seafile/helper.py", "_publish_ref"): "CAS read: a None is 'ref absent'; read-back: None is a warning",
             ("git_remote_seafile/lock.py", "_scan_tickets"): "re-lists a listed ticket itself",
+            ("git_remote_seafile/lock.py", "_read_queue"): "a listed ticket read as None or empty refuses the unlock",
             ("git_remote_seafile/lock.py", "_refresh_lease"): "a ticket the folder lists is UNKNOWN, one it does not is LOST",
             ("git_remote_seafile/packs.py", "fetch_pack_artifact"): "None is an error there",
             ("git_remote_seafile/refs.py", "iter_refs"): "paired with its listing",
             ("git_remote_seafile/refs.py", "_fetch_ref"): "paired with its listing",
-            ("git_remote_seafile/snapshot/payload_guards.py", "_read_json_marker"): "verified.json, a note",
-            ("git_remote_seafile/snapshot/payload_guards.py", "_write_json_marker"): "read-back warning",
+            ("tools/_snapshot/72_payload_guards.py", "_read_json_marker"): "verified.json, a note",
+            ("tools/_snapshot/72_payload_guards.py", "_write_json_marker"): "read-back warning",
         }
         root = Path(__file__).resolve().parent.parent
         files = [p for p in (root / "git_remote_seafile").glob("*.py")
-                 if p.name != "client.py"]
-        files += list((root / "git_remote_seafile" / "snapshot").glob("*.py"))
+                 if p.name not in ("client.py", "snapshot_tool.py")]
+        files += list((root / "tools" / "_snapshot").glob("*.py"))
         found: dict[tuple[str, str], int] = {}
         for path in files:
             tree = ast.parse(path.read_text(encoding="utf-8"))

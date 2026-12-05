@@ -70,7 +70,7 @@ git-remote-seafile unlock seafile://code/myproject
 git-remote-seafile unlock seafile://code/myproject --force
 ```
 
-**`--force` is not free.** It removes the fence that stops a stale writer from clobbering a live
+**`--force` is not free.** It watches the queue for the tickets' lease (at most 10 minutes) and deletes nothing if one is renewed or a new one appears, but a push stalled that long renews nothing. It removes the fence that stops a stale writer from clobbering a live
 push. Use it when you are confident the other client is dead — a machine that was shut down
 mid-push, a CI runner that was killed — and not merely slow. If another client is genuinely
 mid-push and you force-unlock, both pushes proceed and the fast-forward and read-back checks are
@@ -158,6 +158,17 @@ and a directory with the same name, and one of them cannot exist.
 **Cause.** `refs/heads/feature/auth` is stored as a directory `feature` containing a file `auth`.
 Creating a plain branch `feature` would need `feature` to be a file.
 
+**From 0.10.9** the push is refused (`... is a folder on the server`, or `a file has that name`):
+choose another name, or delete the branches under it first.
+
+**With 0.10.8 or older** the push of `feature` is not refused: it replaces the folder and every
+branch under it with one file, and reports success. To get them back, push them again from a clone
+that has them (delete the branch `feature` first, with 0.10.9), or restore the folder
+`refs/heads/feature` from the library's history **after** the file `feature` is gone. We have not
+tried this restore. Do it in that order: restoring onto a taken name does not put things back (by the
+server's source a folder then comes back as `feature (1)`, which git cannot see; a restored file
+replaces what is there).
+
 **What the helper does.** Deleting a nested ref prunes the newly-empty parent directories up to
 `refs/heads` and evicts them from the client's directory cache, so the conflict does not accumulate
 on its own.
@@ -165,6 +176,13 @@ on its own.
 **Manual fix**, if a conflict is already present: in the Seafile Web UI, navigate to the
 repository's `refs/heads/` and delete the *directory* (e.g. `feature`), then re-push the branch you
 actually want. Deleting a directory removes every ref beneath it, so check what is inside first.
+
+**Empty folder with a number** (`refs/heads/solo (1)`, left by 0.10.8 or older pushing `solo/child`
+over a branch `solo`): 0.10.9 ignores it; older versions fail on every listing until it is deleted in
+the web UI.
+
+**A Git LFS or snapshot object only under a numbered name** (`<hash> (1)`, after two machines
+repaired it at once): run `git lfs push --all <remote>` or the snapshot again from one machine.
 
 ### 3.2 A ref points at an object that is not there
 

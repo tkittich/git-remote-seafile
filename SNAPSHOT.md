@@ -1,8 +1,8 @@
 # SNAPSHOT.md — full-tree backup to Seafile, `.gitignore`d files included
 
 > **Status: shipped in v0.8.0; payload mode and the installed command in v0.9.0.**
-> The implementation is the package `git_remote_seafile/snapshot/` (`tools/seafile_snapshot.py` is a
-> wrapper);
+> The implementation is `git_remote_seafile/snapshot_tool.py` (generated from
+> `tools/_snapshot/`; `tools/seafile_snapshot.py` is a wrapper);
 > the tests are `tests/test_snapshot_tool.py` (101 cases across 24 classes), and
 > the tool is documented in `SNAPSHOT_GUIDE.md`, `DESIGN.md` §4.10 and
 > `CHANGELOG.md`'s 0.8.0 entry. Everything below describes the tool **as it
@@ -279,38 +279,25 @@ silent it refuses instead:
 - **A failing vault-config write is an error**, not a silent divergence between
   what the run believes it remembered and what the vault holds.
 
-### Commands, and the options each one reads
+### Options by mode, and options a mode ignores
 
-Since 0.11 the tool has commands, named by the first word: `git seafile-snapshot` (a bare run is `snapshot`),
-`restore`, `drill`, `status`, `maintain` and `payload gc|verify|view`. They replace the mode flags `--restore`,
-`--restore-drill`, `--status`, `--maintain`, `--payload-gc`, `--payload-verify` and `--payload-view`, which still choose
-their command in 0.11 and print a `Notice:` on stderr; from 0.12 they are refused (UPGRADING). A directory named like a
-command is given as `--source restore` or `snapshot ./restore`.
+A snapshot run reads every option. The other modes read a subset; the rest are either refused (`Error: --x does not
+apply to --restore`, exit 2) or, for the few listed below, accepted and ignored for as long as the tool has existed.
+`tests/test_snapshot_flag_coverage.py` lists what each mode accepts today, so a new option cannot slip into a mode
+without a decision.
 
-A snapshot run reads every option except the ones that belong to another command. The other commands read a subset, and
-the rest is refused: `Error: --x does not apply to restore (it is an option of: snapshot)`, exit 2. The table is
-`subcommands.ALLOWED`; `--help` of a command lists only what the command reads, and
-`tests/test_snapshot_flag_coverage.py` checks the table against what each command accepts, so a new option cannot slip
-into a command without a decision. Until 0.10.x the options in the last column below were accepted and ignored (0.10.1
-to 0.10.4 warned about them); since 0.11 they are refused too.
-
-| Command | Reads (beyond `--json`, `--exit-warnings`) | Refused since 0.11 (warned in 0.10.x) |
+| Mode | Reads (beyond `--json`, `--exit-warnings`) | Accepted and ignored: warned in 0.10.x, refused from 0.11 |
 | :--- | :--- | :--- |
-| `restore` | `--remote`, `--into`, `--branch`, `--ref`, `--only`, `--verify`, `--allow-synced`, `--allow-low-disk` | `--payload-jobs` |
-| `drill [N]` | `--remote`, `--branch`, `--ref`, `--allow-synced`, `--allow-low-disk` | `--payload-jobs`, `--no-payload`, `--payload-auto-ratio`, `--payload-skip-changing`, `--payload-report-days` |
-| `status` | `--source`, `--vault`, `--branch`, `--remote`, `--code-remote`, `--exclude`, `--default-excludes`, `--payload-min-size`, `--no-payload`, `--payload-auto-ratio`, `--allow-synced` | `--message`, `--allow-low-disk`, `--payload-report-days` |
-| `maintain` | `--source`, `--vault`, `--allow-synced`, `--no-object-compression`, `--full-repack` | `--remote`, `--branch`, `--allow-low-disk`, `--payload-jobs` |
-| `payload gc`, `payload verify [N\|all]` | `--remote`, `--vault`, `--allow-low-disk`, and the options of the command itself | `--source`, `--branch`, `--code-remote`, `--default-excludes`, `--message`, `--reset-to-remote`, `--no-repack`, `--no-object-compression`, `--rebuild-index` |
-| `payload view [REF]` | `--remote`, `--vault`, `--payload-view-name`, `--payload-view-replace` | `--source`, `--branch`, `--code-remote`, `--exclude`, `--default-excludes`, `--message`, `--reset-to-remote`, `--no-repack`, `--no-object-compression`, `--rebuild-index`, `--allow-low-disk`, `--payload-jobs`, `--payload-rehash`, `--payload-skip-changing`, `--payload-report-days` |
-| `snapshot --no-push` | everything else | `--payload-jobs`, `--payload-auto-ratio`, `--payload-skip-changing`, `--payload-rehash` |
+| `--restore` | `--remote`, `--into`, `--branch`, `--ref`, `--verify`, `--allow-synced`, `--allow-low-disk` | `--payload-jobs` |
+| `--restore-drill` | `--remote`, `--branch`, `--ref`, `--allow-synced`, `--allow-low-disk` | `--payload-jobs`, `--no-payload`, `--payload-auto-ratio`, `--payload-skip-changing`, `--payload-report-days` |
+| `--status` | `--source`, `--vault`, `--branch`, `--remote`, `--code-remote`, `--exclude`, `--default-excludes`, `--payload-min-size`, `--no-payload`, `--payload-auto-ratio`, `--allow-synced` | `--message`, `--allow-low-disk`, `--payload-report-days` |
+| `--maintain` | `--source`, `--vault`, `--allow-synced`, `--no-object-compression`, `--full-repack` | `--remote`, `--branch`, `--allow-low-disk`, `--payload-jobs` |
+| `--payload-gc`, `--payload-verify` | `--remote`, `--vault`, `--allow-low-disk`, and the options of the command itself | `--source`, `--branch`, `--code-remote`, `--default-excludes`, `--message`, `--reset-to-remote`, `--no-repack`, `--no-object-compression`, `--rebuild-index` |
+| `--payload-view` | `--remote`, `--vault`, `--payload-view-name`, `--payload-view-replace` | `--source`, `--branch`, `--code-remote`, `--exclude`, `--default-excludes`, `--message`, `--reset-to-remote`, `--no-repack`, `--no-object-compression`, `--rebuild-index`, `--allow-low-disk`, `--payload-jobs`, `--payload-rehash`, `--payload-skip-changing`, `--payload-report-days` |
+| snapshot run with `--no-push` | everything else | `--payload-jobs`, `--payload-auto-ratio`, `--payload-skip-changing`, `--payload-rehash` |
 
-Each of them ends the run before it starts with `Error: the arguments do not make sense together: --x does not apply
-to <command>` and exit 2 (`tests/test_snapshot_unused_options.py`). Drop the option; the run it was passed to never read
-it. The old mode flags and the commands are tested in `tests/test_snapshot_commands.py`.
-
-`--no-embedded-repos` records a nested repository as a gitlink, its commit id and not its files, so a restore gives an
-empty directory. Since 0.11 it is refused unless `--allow-gitlinks` is given too; `--allow-gitlinks` alone is refused as
-well, as is either in a command other than a snapshot run.
+Each ignored option prints `Warning: --x has no effect with --mode and will be refused from 0.11; drop it.` before the
+run, which is a `Warning:` like any other (`--exit-warnings` exits 3 on it). The run itself is unchanged.
 
 ### Exit codes and `--json`
 
@@ -855,11 +842,7 @@ internally consistent but not a point-in-time image of the whole tree.
 credentials, and Git history is forever. The first run, and any run where the set
 of credential-shaped paths changes, lists the ones it captured (a later run with the
 same set stays quiet, exit 0), so the choice of remote is made with that in view. Push it
-only to a library only you can read. `--refuse-secrets` (0.11, opt-in: nothing changes without it) turns the
-warning into a refusal on every run: once the tree is staged, and before the branch moves or anything is
-pushed, a captured credential-shaped path ends the run with `Error: --refuse-secrets: ...` (exit 1) and names
-the paths; `--exclude` them to go on. It is refused in every mode but a snapshot run (exit 2), and a
-`--dry-run` refuses too.
+only to a library only you can read.
 
 **File modes and symlinks** — Git for Windows does not reliably record the
 executable bit (`core.fileMode`), so a restore elsewhere may not reproduce file
@@ -1175,7 +1158,7 @@ Borg, and changes nothing for the helper or the vault.
 | Candidate | Verdict |
 | :--- | :--- |
 | A `webdav-url` subcommand printing the SeafDAV URL | **Plausible, deliberately not built.** Only useful where the admin enabled WebDAV, which the helper cannot discover. |
-| Widening `REF_NAMESPACES` to `refs/notes/*` or custom namespaces | **No.** The allowlist is not only a push guard — it also decides what compaction mirrors for reachability, and a ref the compactor cannot see makes its objects look like garbage for `repack -a -d` to delete permanently. (Since v0.8.0, compaction *refuses* when such refs exist, rather than deleting.) Widening a least-privilege boundary three subsystems share, to enable metadata the commit message already carries, is a bad trade. |
+| Widening `REF_NAMESPACES` to `refs/notes/*` or custom namespaces | **No.** The allowlist is not only a push guard — it also decides what compaction mirrors for reachability, and a ref the compactor cannot see made its objects look like garbage for `repack -a -d` to delete permanently (a full gc now keeps every object). (Since v0.8.0, compaction *refuses* when such refs exist, rather than deleting.) Widening a least-privilege boundary three subsystems share, to enable metadata the commit message already carries, is a bad trade. |
 
 ## 15. Future work and deliberate non-goals
 

@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from .client import UPLOAD_RESTARTS, HashingReader, SeafileClient, UploadCorruptedError
+from .client import SeafileClient
 
 #: An upload lands under ``<oid>.part-<token>`` and is renamed onto ``<oid>``.
 PART_SUFFIX = ".part-"
@@ -145,8 +145,7 @@ class LFSTransferAgent:
         held = next((e for e in listed if e.get("name") == filename), None)
         copies = [str(e.get("name")) for e in listed if str(e.get("name", "")).startswith(marker)]
         if ours is not None:
-            # The rename said where our bytes landed: another writer's "(N)" copy is not ours to judge or
-            # delete -- it may be the only whole object (RESUME.md D1 revision 3).
+            # The rename said where our bytes landed: another writer's "(N)" copy is not ours to judge or delete -- it may be the only whole object.
             copies = [name for name in copies if name == ours]
         if not copies:
             return held
@@ -154,8 +153,9 @@ class LFSTransferAgent:
             for name in copies:
                 self.client.delete_entry(self.repo_id, f"{parent_dir}/{name}")
             return held
+        # Only our own copy when the rename said where it landed: two uploaders moving the same one deleted each other's repair and left nothing under the name.
         right = next((str(e["name"]) for e in listed
-                      if str(e.get("name", "")).startswith(marker) and e.get("size") == size), None)
+                      if str(e.get("name", "")).startswith(marker) and e.get("size") == size and (ours is None or e.get("name") == ours)), None)
         if right is None:
             return held
         if held is not None and held.get("type") == "dir":
@@ -170,7 +170,8 @@ class LFSTransferAgent:
                 for name in copies:
                     self.client.delete_entry(self.repo_id, f"{parent_dir}/{name}")
                 return again
-            self.client.delete_entry(self.repo_id, f"{parent_dir}/{filename}")
+            if again is not None:                # gone since the first listing: nothing to delete, and a delete by name could take what another writer is putting there
+                self.client.delete_entry(self.repo_id, f"{parent_dir}/{filename}")
         if not self.client.rename_entry(self.repo_id, f"{parent_dir}/{right}", filename):
             # The damaged object is already gone.  Nothing may be deleted now: the right copy
             # under its numbered name is the only whole one, and the caller reports the object
@@ -268,33 +269,11 @@ class LFSTransferAgent:
             # the loser as "<oid> (SFConflict ...)" beside it (ROADMAP Z30, gemini A6).
             # The payload does the same (PAYLOAD.md D5).
             temp = f"{filename}{PART_SUFFIX}{os.urandom(4).hex()}"
-            # A real git-lfs oid is the SHA-256 of the object: hash what is sent and refuse to publish bytes
-            # that are not the oid (RESUME.md D1 step 2).  Other oids (a test's, a hand-made one) are not checked.
-            checked = re.fullmatch(r"[0-9a-f]{64}", oid) is not None
             try:
-                for restart in range(UPLOAD_RESTARTS + 1):
-                    try:
-                        with open(local_path, "rb") as source:
-                            reader = HashingReader(source, local_size) if checked else None
-                            self.client.upload_file(
-                                self.repo_id, parent_dir, temp, reader if reader is not None else Path(local_path),
-                                replace=True, progress_callback=throttle.callback,
-                            )
-                        break
-                    except UploadCorruptedError:
-                        # The server stored a chunk one byte too long: upload the object again under a new name.
-                        try:
-                            self.client.delete_entry(self.repo_id, f"{parent_dir}/{temp}")
-                        except Exception:
-                            pass
-                        if restart == UPLOAD_RESTARTS:
-                            raise
-                        temp = f"{filename}{PART_SUFFIX}{os.urandom(4).hex()}"
-                if reader is not None:
-                    vouched = (_sha256_of(local_path) == oid) if reader.rewound else (
-                        reader.complete and reader.hexdigest() == oid)
-                    if not vouched:
-                        raise RuntimeError("the file changed while it was being uploaded; nothing was stored, push again")
+                self.client.upload_file(
+                    self.repo_id, parent_dir, temp, Path(local_path), replace=True,
+                    progress_callback=throttle.callback,
+                )
                 ours = None
                 landed = getattr(self.client, "rename_entry_result", None)
                 outcome = landed(self.repo_id, f"{parent_dir}/{temp}", filename) if callable(landed) else None
@@ -304,6 +283,8 @@ class LFSTransferAgent:
                         raise RuntimeError("the server accepted the rename but did not say where the object landed; "
                                            "nothing was stored, push again")
                     ours = landing if landing and landing != filename else None
+                    if status not in (200, 201):
+                        ours = temp          # nothing was renamed: no numbered copy is ours to move or delete
                 else:
                     self.client.rename_entry(self.repo_id, f"{parent_dir}/{temp}", filename)
                 # A 2xx is an acknowledgement, not a proof: a proxy that answers success for a

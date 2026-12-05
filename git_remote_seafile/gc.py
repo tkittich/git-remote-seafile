@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import os
 import re
 import shutil
 import sys
@@ -11,12 +12,12 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .client import SeafileAPIError, SeafileClient, UploadCorruptedError
+from .client import SeafileAPIError, SeafileClient
 from .config import RemoteConfig
 from .git_util import PACK_BIG_FILE_THRESHOLD, clean_git_env, run_git_checked
 from .lock import RemoteLock, describe_ownership_failure
 from .packs import fetch_pack_artifact, is_valid_pack_name
-from .refs import REF_NAMESPACES, is_conflict_copy, is_valid_ref_name, iter_refs
+from .refs import REF_NAMESPACES, is_conflict_copy, is_numbered_copy, is_valid_ref_name, iter_refs
 from .units import format_bytes
 
 #: Ref prefixes the mirror in :func:`compact_repository` carries into the
@@ -123,6 +124,8 @@ def refs_outside_namespaces(client: SeafileClient, repo_id: str, repo_path: str)
                         f"{full} (a Seafile conflict copy -- see RUNBOOK.md, \"Conflict Artifacts\"; "
                         "`git-remote-seafile doctor <url>` lists every one)"
                     )
+                elif is_numbered_copy(name) and is_valid_ref_name(f"refs/{prefix}x"):
+                    continue          # never a ref (the ref walk names it and skips it), and gc removes no object
                 elif not is_valid_ref_name(full):
                     problems.append(f"{full} (not a valid git ref name)")
             else:
@@ -297,22 +300,6 @@ def _upload_new_packs(
     follows still compares what is listed to the local file.
     """
     uploaded: set[str] = set()      # every name that now holds the new content, sent or held
-    sent: list[str] = []            # the names this call wrote (not the held ones)
-    try:
-        return _send_new_packs(client, repo_id, pack_dir, new_packs, on_upload_progress, held, uploaded, sent)
-    except UploadCorruptedError:
-        # The server stored one of them with other bytes under its final name: left there, every fetch and the next
-        # gc would die in index-pack on it (R6 N2).  Only what this call wrote is removed; held names are untouched.
-        for name in sent:
-            try:
-                client.delete_entry(repo_id, f"{pack_dir}/{name}")
-            except Exception:
-                pass
-        raise
-
-
-def _send_new_packs(client: SeafileClient, repo_id: str, pack_dir: str, new_packs: list[Path],
-                    on_upload_progress: Any, held: Any, uploaded: set[str], sent: list[str]) -> set[str]:
     for np in new_packs:
         n_idx = np.with_suffix(".idx")
         # Kept by the caller's cleanup either way: a held name is also a candidate to delete.
@@ -325,13 +312,11 @@ def _send_new_packs(client: SeafileClient, repo_id: str, pack_dir: str, new_pack
         # names, so an interrupted publish leaves an inert orphan `.idx`
         # rather than a pack whose index never landed.
         if n_idx.is_file() and n_idx.name not in held:
-            sent.append(n_idx.name)
             client.upload_file(
                 repo_id, pack_dir, n_idx.name, n_idx, replace=True, progress_callback=on_upload_progress
             )
         if np.name in held:
             continue
-        sent.append(np.name)
         client.upload_file(
             repo_id, pack_dir, np.name, np, replace=True, progress_callback=on_upload_progress
         )
@@ -813,7 +798,7 @@ def tail_merge(
             res = run_git_checked(
                 ["-C", str(bare_repo), "-c", f"core.bigFileThreshold={PACK_BIG_FILE_THRESHOLD}",
                  "pack-objects", "-q", f"--max-pack-size={cfg.max_pack_bytes}",
-                 str(local_pack_dir / "pack-tail")],
+                 str(local_pack_dir / f"pack-tail-{os.urandom(4).hex()}")],
                 scratch_env,
                 input="\n".join(shas) + "\n",
                 text=True,
@@ -1159,7 +1144,9 @@ def compact_repository(
             if verbose:
                 sys.stderr.write("  Repacking objects with delta compression...\n")
             res = run_git_checked(
-                ["-C", str(bare_repo), "repack", "-a", "-d", "-l",
+                # -k: nothing is judged garbage.  The refs and the pack list come from separate requests; a ref answered from an older state (a cache, a late write) made repack
+                # drop the newest commits and the deletes below removed the only pack holding them (reproduced, review r42).  A re-read repeats the request and proves nothing.
+                ["-C", str(bare_repo), "repack", "-a", "-d", "-k", "-l",
                  f"--max-pack-size={cfg.max_pack_bytes}"],
                 scratch_env,
                 capture_output=True,
@@ -1169,6 +1156,12 @@ def compact_repository(
             maybe_renew()
             if res.returncode != 0:
                 raise RuntimeError(f"git repack failed: {res.stderr}")
+
+            # A gc's output gets a name no pack ever had.  git names a pack after its bytes, so an output could take the name of one an earlier gc deleted, and that delete,
+            # arriving late or twice, removed it (reproduced, review r44).
+            run = os.urandom(4).hex()
+            for made in list(local_pack_dir.glob("pack-*.*")):
+                made.replace(made.with_name(f"pack-gc{run}-{made.name[len('pack-'):]}"))
 
             # 6. Locate the consolidated packfile
             new_packs = list(local_pack_dir.glob("pack-*.pack"))

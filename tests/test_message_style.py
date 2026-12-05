@@ -9,7 +9,8 @@ printed as ``292.4 GB`` by one function and ``9 GiB`` by another; the helper's
 
 The scan reads the *source* with ``ast`` -- string literals only, so comments and
 docstrings are free to say "KB" when they talk about something else -- over the
-package, the snapshot tool's modules included.
+snapshot tool's parts and the package (not the generated ``snapshot_tool.py``,
+which would only repeat the parts).
 """
 
 from __future__ import annotations
@@ -40,7 +41,11 @@ _BASELINE = pathlib.Path(__file__).with_name("untested_messages.txt")
 
 
 def _sources() -> list[pathlib.Path]:
-    return sorted((_ROOT / "git_remote_seafile").rglob("*.py"))
+    parts = sorted((_ROOT / "tools" / "_snapshot").glob("*.py"))
+    package = sorted(
+        p for p in (_ROOT / "git_remote_seafile").rglob("*.py") if p.name != "snapshot_tool.py"
+    )
+    return parts + package
 
 
 def _literals(path: pathlib.Path):

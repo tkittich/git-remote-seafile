@@ -1,16 +1,16 @@
 name: Mutate
 
-# tools/mutate_sweep.py on a Linux runner: one change at a time to a module of the snapshot tool, the tests run
+# tools/mutate_sweep.py on a Linux runner: one change at a time to a part of the snapshot tool, the tests run
 # for each, and the changes no test noticed listed in the job summary.  A process (and git) starts much faster
 # here than on Windows, so a sweep that takes hours on a desktop takes a fraction of that.  Started by hand
 # after a change to a part with guards; nothing in a release waits on it.
 #
-#   gh workflow run mutate.yml --ref <branch> -f part=git_remote_seafile/snapshot/embedded.py
+#   gh workflow run mutate.yml --ref <branch> -f part=tools/_snapshot/71_embedded.py
 on:
   workflow_dispatch:
     inputs:
       part:
-        description: "The module to mutate, e.g. git_remote_seafile/snapshot/embedded.py"
+        description: "The part to mutate, e.g. tools/_snapshot/71_embedded.py"
         required: true
       tests:
         description: "Test targets that should notice (module or class names, space separated)"

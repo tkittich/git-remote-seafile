@@ -2997,6 +2997,9 @@ class _FakeRemote:
     def list_dir(self, repo_id, path):
         return []
 
+    def refuse_folder(self, repo_id, path):
+        return None          # this remote holds no folders
+
 
 class TestPushRefReadBack(unittest.TestCase):
     """The push re-reads every ref it wrote (N-1, extended).
@@ -3035,6 +3038,17 @@ class TestPushRefReadBack(unittest.TestCase):
         self.assertNotIn("unverified", err.getvalue())
         # And the ref really did land in the fake remote.
         self.assertEqual(remote.files["/git-repo/refs/heads/main"], "localsha1")
+
+    def test_a_forced_update_whose_second_read_fails_still_overwrites(self):
+        # Written with replace=0 it would land beside the ref, read back as nothing and report ok.
+        remote = _FakeRemote()
+        sent = []
+        remote.upload_file = lambda repo, parent, name, body, **kw: sent.append(kw["replace"]) if name != "HEAD" else None
+        h = self._helper(remote)
+        with patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+            h._publish_ref("refs/heads/main", "localsha1", "oldsha", True)
+            h._publish_ref("refs/heads/new", "localsha1", None, False)
+        self.assertEqual(sent, [True, False])
 
     def test_a_ref_clobbered_after_the_write_is_reported_as_an_error(self):
         """The point of the read-back: a lost update must not read as ok."""

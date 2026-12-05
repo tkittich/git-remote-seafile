@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections import Counter
 import difflib
-import hashlib
 import io
 import json
 import os
@@ -22,7 +21,6 @@ from requests.adapters import HTTPAdapter
 from urllib3.util import parse_url as _urllib3_parse_url
 from urllib3.util.retry import Retry
 
-from . import gitcred
 from .git_util import get_git_config_bool
 from .seafile_paths import get_candidate_db_paths
 from .url import is_loopback_host, normalize_netloc
@@ -56,17 +54,13 @@ _LAYOUT_DIR_NAMES = frozenset({
 
 _HEX2 = re.compile(r"[0-9a-f]{2}")
 
-#: Folders of a blob store (``<store>/blobs/<xx>``, ``<store>/pins/<name>``), recognised only when the client says it is
-#: working in a store root, so a repository that happens to hold a ``blobs`` or ``pins`` folder is unaffected.
-_STORE_LAYOUT = re.compile(r"blobs|pins|blobs/[0-9a-f]{2}|pins/[^/]+")
-
 #: Where a fan-out folder may sit, relative to the repository's own path: ``lfs/xx`` and
 #: ``lfs/xx/yy`` (the LFS store), ``payload/objects/xx`` and ``objects/xx``.  A branch
 #: namespace such as ``refs/heads/ab/cd`` is not one of them (review dfd2269, gemini C2).
 _FAN_OUT = re.compile(r"(?:lfs/[0-9a-f]{2}(?:/[0-9a-f]{2})?|(?:payload/)?objects/[0-9a-f]{2})")
 
 
-def _is_layout_dir(parent: str, name: str, root: str | None = None, store: bool = False) -> bool:
+def _is_layout_dir(parent: str, name: str, root: str | None = None) -> bool:
     """True for a folder the helper or the snapshot tool lays out itself.
 
     The fixed names, and the two-hex fan-out folders under ``lfs/`` (two levels)
@@ -77,15 +71,13 @@ def _is_layout_dir(parent: str, name: str, root: str | None = None, store: bool 
     """
     if root is not None:
         path = f"{parent.rstrip('/')}/{name}"
-        prefix = ("/" + root.strip("/")).rstrip("/") + "/"          # "/" for a root at the library's top
-        if not path.startswith(prefix):
+        top = "/" + root.strip("/")
+        if not path.startswith(top.rstrip("/") + "/"):
             return False
     if name in _LAYOUT_DIR_NAMES:
         return True
     if root is not None:
-        rel = path[len(prefix):]
-        if store and _STORE_LAYOUT.fullmatch(rel) is not None:
-            return True          # the blob store's own folders, and only under a store root (STORE.md D2, R9)
+        rel = f"{parent.rstrip('/')}/{name}"[len("/" + root.strip("/")) + 1:]
         return _FAN_OUT.fullmatch(rel) is not None
     above = parent.rstrip("/").rpartition("/")[2]
     return _HEX2.fullmatch(name) is not None and (
@@ -224,13 +216,8 @@ class SeafileAPIError(Exception):
     pass
 
 
-class UploadCorruptedError(SeafileAPIError):
-    """The server stored a chunk of an upload one byte too long (its multipart parser, measured on CE 13.0).
-
-    The temporary cannot be repaired or restarted under the same name (the server keeps the partial by name and
-    answers ``400 Upload offset is invalid`` to a restart), so the *caller*, which chose the name, starts the object
-    again under a new one.
-    """
+class RefusedWrite(SeafileAPIError):
+    """Nothing was written: doing so would have destroyed or shadowed something else."""
 
 
 class SeafileConnectionError(SeafileAPIError, requests.RequestException):
@@ -266,92 +253,6 @@ class TransferAborted(Exception):
     """
 
 
-class UploadSourceChangedError(Exception):
-    """The bytes a chunk was sent with were not the same on every attempt: the file changed while uploading.
-
-    Deliberately **not** a ``SeafileAPIError``: ``_upload`` retries those, and this must reach the caller,
-    which routes it to "changed while uploading" and not to "the server failed" (RESUME.md D1 8(d)).
-    """
-
-
-class HashingReader:
-    """A read-only file object that hashes the bytes handed to the uploader (RESUME.md D1 step 2).
-
-    Only a *forward-contiguous* first read is hashed, so the digest is that of the bytes the server received,
-    in order.  A chunked upload also drives the attempt protocol: ``begin_attempt`` restores the running hash to
-    the copy taken at the last accepted boundary, and ``accept`` -- called when the server is known to hold the
-    chunk -- requires that **every attempt which read the whole span read the same bytes** (the server may have
-    kept the first attempt although the second is the one that was answered).  The digest then describes what
-    the server holds.  A reader that is rewound some other way keeps the old ``rewound`` flag.
-    """
-
-    def __init__(self, fh: Any, size: int, meter: Any = None) -> None:
-        self._fh = fh
-        self._size = size
-        self._meter = meter
-        self._hash = hashlib.sha256()
-        self._hashed = 0
-        #: True once any byte was read a second time outside the attempt protocol.
-        self.rewound = False
-        self._boundary: "tuple[int, Any]" = (0, self._hash.copy())
-        self._span_end: "int | None" = None
-        self._pending_end = 0
-        self._attempts: list[Any] = []
-
-    def read(self, size: int = -1) -> bytes:
-        at = self._fh.tell()
-        data = self._fh.read(size)
-        if data and self._meter is not None:
-            self._meter.add(len(data))
-        if data and at < self._hashed:
-            self.rewound = True
-        if data and at == self._hashed:
-            self._hash.update(data)
-            self._hashed += len(data)
-        return data
-
-    def seek(self, offset: int, whence: int = 0) -> int:
-        return int(self._fh.seek(offset, whence))
-
-    def tell(self) -> int:
-        return int(self._fh.tell())
-
-    @property
-    def complete(self) -> bool:
-        return self._hashed == self._size
-
-    def hexdigest(self) -> str:
-        return self._hash.hexdigest()
-
-    def _close_attempt(self) -> None:
-        if self._span_end is not None and self._hashed == self._span_end:
-            self._attempts.append(self._hash.copy())
-        self._span_end = None
-
-    def begin_attempt(self, offset: int, length: int) -> None:
-        """A send of ``[offset, offset+length)`` is about to start (the first, or a retry)."""
-        self._close_attempt()
-        at, saved = self._boundary
-        if at != offset:
-            self.rewound = True      # not a position this reader can restore: the caller re-reads, as before
-            return
-        self._hash = saved.copy()
-        self._hashed = at
-        self._span_end = self._pending_end = offset + length
-
-    def accept(self) -> None:
-        """The server holds the span: every attempt that read all of it must have read the same bytes."""
-        self._close_attempt()
-        attempts, self._attempts = self._attempts, []
-        if len({h.hexdigest() for h in attempts}) != 1:
-            # none read the whole span, or two read different bytes: the digest cannot vouch for what is stored
-            raise UploadSourceChangedError("the file changed while it was being uploaded")
-        end = self._pending_end
-        self._boundary = (end, attempts[0].copy())    # the boundary moves to the end of the accepted span
-        self._hash = attempts[0].copy()
-        self._hashed = end
-
-
 def _force_file_host_enabled() -> bool:
     """Should returned download/upload links be forced onto the API server?
 
@@ -381,11 +282,6 @@ def _sanitize_header_param(val: str) -> str:
 def _with_ret_json(url: str) -> str:
     """The upload link with ``ret-json=1``: the reply then names each stored file and its size, which the client checks."""
     return url + ("&" if "?" in url else "?") + "ret-json=1"
-
-
-def _is_our_landing(landed: str, filename: str) -> bool:
-    """Whether *landed*, the name an upload reply gives, is the file this upload wrote: ``name`` or ``name (N)``."""
-    return bool(landed) and (landed == filename or re.fullmatch(re.escape(filename) + r" \(\d+\)", landed) is not None)
 
 
 #: The upload endpoint refuses a body whose last network read is only the final CRLF; a body this residue modulo this number can
@@ -438,7 +334,6 @@ class StreamingMultipartFile:
             self.total_len = len(self.header) + file_size + len(self.footer)
             if boundary is not None or self.total_len % REFUSED_BODY_MODULUS != REFUSED_BODY_RESIDUE:
                 break
-        self.pad_used = pad          # a retry starts above it: the same length would repeat the same read splits
         self._pos = 0
 
     def _frame(self, fields: dict[str, str], file_field: str, filename: str) -> "tuple[bytes, bytes]":
@@ -565,13 +460,8 @@ UPLOAD_CHUNK_BYTES = 128 * 1024 * 1024
 #: the size.  The connect timeout stays short.
 UPLOAD_READ_TIMEOUT_SECONDS = 600
 
-#: The rate the wait after a last chunk assumes the server assembles at (see ``_chunk_verdict``); an assumption.
-ASSEMBLY_BYTES_PER_SECOND = 100 * 1024 * 1024
-
 #: Attempts per chunk (the first plus retries) before the upload is abandoned.
 UPLOAD_CHUNK_ATTEMPTS = 3
-#: How many times a caller starts an object again under a new temporary name after the server stored a chunk wrongly.
-UPLOAD_RESTARTS = 2
 #: Fresh upload links one upload may ask for after a failed chunk (a link lives an hour; 8 covers a week-long upload).
 UPLOAD_LINK_REFRESHES = 8
 #: A link older than this is replaced before the next chunk is sent.  The server's default lifetime is 3600 s and an
@@ -693,9 +583,6 @@ class _CappedRetry(Retry):
 class SeafileClient:
     """Lightweight HTTP client for Seafile Web API v2.1."""
 
-    #: Ask for one upload link per folder and reuse it (a caller that sends many small files into one folder).
-    reuse_upload_links = False
-
     def __init__(
         self,
         server_url: str | None = None,
@@ -707,10 +594,6 @@ class SeafileClient:
         self.server_url = (server_url or "").rstrip("/")
         self.token = token
         self.username = username
-        self._git_credential_note = ""
-        self._config_wants_git = False
-        self._git_credential_username: str | None = None  # set only when the token came from git's store
-        self._git_credential_confirmed = False
         self.timeout = timeout
         self._force_file_host: bool | None = None  # resolved lazily; see below
         self._server_time_offset: float | None = None
@@ -743,8 +626,6 @@ class SeafileClient:
         #: The repository path whose inside the caller lays out (the helper and the
         #: LFS agent set it); ``None`` judges a folder by its name alone.
         self.layout_root: str | None = None
-        #: True when ``layout_root`` is a blob store's root (the blob command sets it).
-        self.store_layout = False
 
         # `require_credentials=False` is for commands that need to know which
         # server they are talking about but never authenticate -- `desktop-url`
@@ -848,20 +729,6 @@ class SeafileClient:
         )
         sys.stderr.flush()
 
-    def _note_plaintext_token(self, config_path: Path) -> None:
-        """Say once that a token kept in the config file is deprecated in favour of git's credential store.
-
-        A ``Notice:``, not a ``Warning:``: the token still works and a job run with ``--exit-warnings``
-        must not start failing for it.  Deprecation policy: announced in 0.11, the file token is kept
-        working until a later release says otherwise.
-        """
-        sys.stderr.write(
-            f"Notice: the token in {config_path} is stored as plain text, which is deprecated. "
-            "Run 'git-remote-seafile login --store credential' to keep it in git's credential store "
-            "instead; the file token still works in 0.11.\n"
-        )
-        sys.stderr.flush()
-
     def _load_credentials(self, require_token: bool = True) -> None:
         """Find a server and token: environment, then config file, then the
         Seafile desktop client's accounts.db.
@@ -877,14 +744,7 @@ class SeafileClient:
         found, cfg_server, cfg_token = self._credentials_from_config_file(config_path, require_token)
         if found:
             return
-        # A file that says "credential_store": "git" for this server asks git first, so the desktop
-        # client's account for the same server cannot outrank what `login --store credential` wrote.
-        asked_git = self._config_wants_git
-        if asked_git and self._credentials_from_git(require_token):
-            return
         if self._credentials_from_accounts_db(require_token):
-            return
-        if not asked_git and self._credentials_from_git(require_token):          # not twice: each is a `git credential fill`
             return
         if not self.server_url or (require_token and not self.token):
             raise SeafileAuthError(
@@ -956,22 +816,13 @@ class SeafileClient:
             cfg_server = cfg.get("server")
             cfg_token = cfg.get("token")
             cfg_user = cfg.get("username") or cfg.get("user")
-            # The account name belongs to the server the file names (CREDENTIAL.md D2): a file
-            # written for server A must not make a lookup for server B ask under A's account.
-            if cfg_user and not self.username and (not cfg_server or self._may_replace_server_url(cfg_server)):
+            if cfg_user and not self.username:
                 self.username = cfg_user
             if cfg_server and (cfg_token or not require_token):
                 if self._may_replace_server_url(cfg_server):
                     self.server_url = cfg_server.rstrip("/")
                     self._adopt_token(cfg_token, f"the token in {config_path}")
-                    if cfg_token:
-                        self._note_plaintext_token(config_path)
                     return True, cfg_server, cfg_token
-            elif cfg_server and not cfg_token and cfg.get("credential_store") == "git":
-                # `login --store credential` wrote this: the host is known, the token is in git's store.
-                if self._may_replace_server_url(cfg_server):
-                    self.server_url = cfg_server.rstrip("/")
-                    self._config_wants_git = True
         except Exception as ex:
             # Not fatal -- accounts.db may still authenticate -- but silence
             # here means a user who mistyped a token in this file gets a bare
@@ -982,62 +833,6 @@ class SeafileClient:
             )
             sys.stderr.flush()
         return False, cfg_server, cfg_token
-
-    def _credentials_from_git(self, require_token: bool) -> bool:
-        """The last source: ``git credential fill`` (CREDENTIAL.md).
-
-        Only when a server is known (a git answer names no server of its own: the
-        host and path of the request are the server, and git matched them) and a
-        token is wanted.  Never prompts (see :mod:`gitcred`); any failure is a
-        silent "nothing found" with a note for the error message.
-        """
-        self._git_credential_note = ""
-        if not (self.server_url and require_token and not self.token):
-            return False
-        try:
-            outcome = gitcred.fill(self.server_url, self.username)
-        except gitcred.CredentialRequestError as ex:
-            self._git_credential_note = f"git credential helper not asked: {ex}"
-            return False
-        if outcome.found is None:
-            tried = ", ".join(outcome.tried)
-            self._git_credential_note = f"git credential helper had nothing under {tried}" + (
-                f" ({outcome.note})" if outcome.note else ""
-            )
-            return False
-        self._adopt_token(outcome.found.token, "the token from the git credential helper")
-        self._git_credential_username = outcome.found.username
-        return True
-
-    def _git_credential_worked(self) -> None:
-        """Tell git's store the token it gave us authenticated (``approve``, once per client).
-
-        Only for a token that came from git under our own name (R5): a token from the
-        environment or a file is not git's to store."""
-        if self._git_credential_username is None or self._git_credential_confirmed or not self.token:
-            return
-        self._git_credential_confirmed = True
-        try:
-            gitcred.approve(self.server_url, self._git_credential_username, self.token)
-        except gitcred.CredentialRequestError:
-            pass
-
-    def _git_credential_failed(self) -> None:
-        """The server answered ``401`` for a token git gave us: erase that entry (``reject``).
-
-        Never for any other source, and never for a ``403`` (a valid token without permission)."""
-        username = self._git_credential_username
-        if username is None:
-            return
-        self._git_credential_username = None
-        try:
-            if not gitcred.reject(self.server_url, username):
-                sys.stderr.write(
-                    f"Warning: could not erase the stale credential '{username}' from git's store; "
-                    "remove it with your credential manager.\n"
-                )
-        except gitcred.CredentialRequestError:
-            pass
 
     def _account_row(self, con: Any) -> tuple[str | None, str | None, str | None] | None:
         """The ``(url, token, username)`` row to use from an open accounts.db.
@@ -1124,8 +919,6 @@ class SeafileClient:
                     f"{config_path} holds a token but no \"server\", so the token was "
                     "not used: a token is only sent to the server it names"
                 )
-            if getattr(self, "_git_credential_note", ""):
-                skipped.append(self._git_credential_note)
             detail = " (" + "; ".join(skipped) + ")" if skipped else ""
             return (
                 f"Could not find Seafile credentials for '{self.server_url}'{detail}. "
@@ -1298,7 +1091,7 @@ class SeafileClient:
         except (requests.RequestException, ValueError):
             return None
 
-    def hidden_history_risk(self, repo_id: str, noun: str = "refs") -> str | None:
+    def hidden_history_risk(self, repo_id: str) -> str | None:
         """Why this account may not see the library's whole history; ``None`` when it does.
 
         On Seafile Professional a folder permission can hide part of a library from
@@ -1308,7 +1101,7 @@ class SeafileClient:
         account would delete what only that ref reaches.  Community Edition has no
         folder permissions, and the owner is never restricted by them.  On Pro, an
         account or owner the server does not report is a risk too: cannot tell is
-        not "safe".  *noun* is what the warning says is hidden ("refs" for a Git remote, "pins" for the blob store).
+        not "safe".
         """
         # Only an answer that names the edition settles it: a server-info that failed
         # or came back without a feature list is "cannot tell", which on this path is a
@@ -1322,7 +1115,7 @@ class SeafileClient:
         if not isinstance(features, list):
             return ("the server did not say which edition it runs (/api2/server-info/ gave no "
                     "feature list), and on Seafile Professional a folder permission can hide "
-                    f"{noun} from an account that is not the owner")
+                    "refs from an account that is not the owner")
         if "seafile-pro" not in features:
             return None
         account = self._json_or_none("/api2/account/info/")
@@ -1347,14 +1140,14 @@ class SeafileClient:
                 return None
         if isinstance(owner, str) and is_group_owner(owner):
             return (f"this library is owned by a group ({owner}), so no account is its owner, "
-                    f"and on Seafile Professional a folder permission can hide {noun} from any "
+                    "and on Seafile Professional a folder permission can hide refs from any "
                     "member")
         if not (isinstance(email, str) and email and isinstance(owner, str) and owner):
             return ("the server did not say which account owns this library, and on Seafile "
-                    f"Professional a folder permission can hide {noun} from an account that is not "
+                    "Professional a folder permission can hide refs from an account that is not "
                     "the owner")
         return (f"this account ({email}) is not the library's owner ({owner}), and on Seafile "
-                f"Professional a folder permission can hide {noun} from it (an 'invisible' folder "
+                "Professional a folder permission can hide refs from it (an 'invisible' folder "
                 "is left out of its listing)")
 
     def get_repo_id(self, name_or_id: str) -> str:
@@ -1380,11 +1173,7 @@ class SeafileClient:
 
         url = f"{self.server_url}/api2/repos/"
         resp = self.session.get(url, timeout=self.timeout)
-        if resp.status_code == 200:
-            self._git_credential_worked()
         if resp.status_code != 200:
-            if resp.status_code == 401:
-                self._git_credential_failed()
             if resp.status_code in (401, 403):
                 detail = self._said(resp.text) or "Unauthorized"
                 raise SeafilePermanentError(
@@ -1478,11 +1267,16 @@ class SeafileClient:
             f"Please specify the library UUID in the remote URL (seafile://<uuid>/...)."
         )
 
+    def _ask_now(self, url: str) -> requests.Response:
+        """A GET that a cache keyed on the URL cannot answer from before a write: a one-off ``_`` and ``Cache-Control: no-cache``.  Listings and file reads, because the git
+        helper decides from them (who holds the lock, what a ref says); Seafile ignores the parameter.  Not a proof: a cache that ignores the nonce still answers."""
+        return self.session.get(f"{url}&_={os.urandom(8).hex()}", timeout=self.timeout, headers={"Cache-Control": "no-cache"})
+
     def list_dir(self, repo_id: str, path: str = "/") -> list[dict[str, Any]]:
         """List entries in a directory. Returns empty list if directory does not exist."""
         clean_path = ("/" + path.strip("/")).rstrip("/") or "/"
         url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
-        resp = self.session.get(url, timeout=self.timeout)
+        resp = self._ask_now(url)
         if resp.status_code == 404:
             return []
         if resp.status_code != 200:
@@ -1512,7 +1306,7 @@ class SeafileClient:
         if (repo_id, clean_path) in self._known_dirs:
             return True
         url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
-        resp = self.session.get(url, timeout=self.timeout)
+        resp = self._ask_now(url)
         if resp.status_code == 200:
             self._known_dirs.add((repo_id, clean_path))
             return True
@@ -1526,6 +1320,30 @@ class SeafileClient:
         raise SeafileAPIError(
             f"Failed to check dir {clean_path}: HTTP {resp.status_code} {self._said(resp.text)}"
             + _denied_hint(resp, "see")
+        )
+
+    def refuse_folder(self, repo_id: str, path: str) -> None:
+        """Raise unless the server says *path* is not a folder.
+
+        An upload with ``replace=1`` onto a folder replaces it, and everything in it, with the
+        file (haiwen/seafile#3130; measured, CE and Pro 13.0.29).  Asked afresh, about the path
+        itself: Pro answers 403 for a folder this account may not see, which a listing of the
+        parent leaves out.  Only a 404 allows the write.  The folder can still appear after this.
+        """
+        clean_path = "/" + path.strip("/")
+        url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
+        resp = self._ask_now(url)
+        if resp.status_code == 404:
+            return
+        if resp.status_code == 200:
+            raise RefusedWrite(
+                f"{clean_path} is a folder on the server, and writing a file there would delete "
+                "everything in it. A branch or tag cannot have the name of a folder that holds "
+                "others ('a' beside 'a/b'); if the folder is empty, delete it in the web UI"
+            )
+        raise RefusedWrite(
+            f"cannot tell whether {clean_path} is a folder (HTTP {resp.status_code} "
+            f"{self._said(resp.text)}), so nothing was written" + _denied_hint(resp, "see")
         )
 
     def evict_known_dir(self, repo_id: str, dir_path: str) -> None:
@@ -1556,11 +1374,17 @@ class SeafileClient:
             # set unknown, and then nothing is removed.
             parent = current.rpartition("/")[0] or "/"
             try:
-                before: set[str] | None = {
-                    str(e.get("name")) for e in self.list_dir(repo_id, parent)
-                }
+                held = self.list_dir(repo_id, parent)
+                before: set[str] | None = {str(e.get("name")) for e in held}
             except (SeafileAPIError, requests.RequestException):
-                before = None
+                held, before = [], None
+            if any(e.get("name") == part and e.get("type") == "file" for e in held):
+                # mkdir onto a file's name answers success and makes "<name> (1)" (measured, CE
+                # and Pro 13.0.29): under refs/ that empty folder stopped every later listing.
+                raise RefusedWrite(
+                    f"cannot create the folder {current}: a file has that name (a branch 'a' "
+                    "and a branch 'a/b' cannot both exist)"
+                )
             url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(current, safe='/')}"
             # A 429 refuses before acting, so it is waited out and the create sent again; a
             # timeout may have landed and is not (AA23: the AA18 listing run died here).
@@ -1605,7 +1429,7 @@ class SeafileClient:
                         )
                         sys.stderr.flush()
                         continue
-                    if not _is_layout_dir(parent, part, self.layout_root, self.store_layout):
+                    if not _is_layout_dir(parent, part, self.layout_root):
                         sys.stderr.write(
                             f"Warning: {copy_path} appeared beside {current} as it was created "
                             "(Seafile makes a numbered copy when two clients create a folder at "
@@ -1760,7 +1584,7 @@ class SeafileClient:
         """
         clean_path = "/" + file_path.strip("/")
         url = f"{self.server_url}/api2/repos/{repo_id}/file/?p={quote(clean_path, safe='/')}"
-        resp = self.session.get(url, timeout=self.timeout)
+        resp = self._ask_now(url)
         if resp.status_code == 404:
             return None
         if resp.status_code != 200:
@@ -1959,17 +1783,8 @@ class SeafileClient:
         clean_parent = ("/" + parent_dir.strip("/")).rstrip("/") or "/"
         self.mkdir_p(repo_id, clean_parent)
 
-        # 1. Get upload link.  An upload token is reusable (read from the server's source), so a caller that sends
-        # many small files into one folder (the blob store) asks for it once per folder and reuses it until it is
-        # older than UPLOAD_LINK_MAX_AGE; a refused or failed upload asks again (*force*).
-        link_cache: "dict[tuple[str, str], tuple[str, float]]" = self.__dict__.setdefault("_upload_links", {})
-
-        def _get_upload_url(force: bool = False) -> str:
-            key = (repo_id, clean_parent)
-            if self.reuse_upload_links and not force:
-                hit = link_cache.get(key)
-                if hit is not None and time.monotonic() - hit[1] < UPLOAD_LINK_MAX_AGE:
-                    return hit[0]
+        # 1. Get upload link
+        def _get_upload_url() -> str:
             link_url = f"{self.server_url}/api2/repos/{repo_id}/upload-link/?p={quote(clean_parent, safe='/')}"
             resp = self.session.get(link_url, timeout=self.timeout)
             if resp.status_code != 200:
@@ -1977,10 +1792,7 @@ class SeafileClient:
                     f"Failed to get upload link for {clean_parent}: HTTP {resp.status_code} "
                     f"{self._said(resp.text)}" + _denied_hint(resp, "write")
                 )
-            fresh = self._adjust_url(resp.text.strip().strip('"'))
-            if self.reuse_upload_links:
-                link_cache[key] = (fresh, time.monotonic())
-            return fresh
+            return self._adjust_url(resp.text.strip().strip('"'))
 
         upload_url = _get_upload_url()
 
@@ -1996,7 +1808,7 @@ class SeafileClient:
             if file_size >= CHUNKED_UPLOAD_MIN_BYTES:
                 return self._upload_chunked(
                     repo_id, clean_parent, filename, payload, file_size, replace,
-                    upload_url, progress_callback, refresh_url=lambda: _get_upload_url(True),
+                    upload_url, progress_callback, refresh_url=_get_upload_url,
                 )
 
         is_rewindable = (hasattr(payload, "read") and hasattr(payload, "seek")) or isinstance(
@@ -2015,25 +1827,16 @@ class SeafileClient:
 
         up_resp = None
         last_error = ""
-        fresh_link_retry = 1
-        pad_floor = 0
-        wrong_last = False          # the last attempt was answered 200 with a stored size other than the one sent
         for attempt in range(max_attempts):
-            wrong_last = False
             if attempt:
                 time.sleep(0.3 * attempt)
                 try:
-                    upload_url = _get_upload_url(True)
+                    upload_url = _get_upload_url()
                 except Exception as ex:
                     last_error = f"Failed to refresh upload link: {ex}"
                     continue
             if hasattr(payload, "seek"):
                 payload.seek(start_cur)
-            begin_attempt = getattr(payload, "begin_attempt", None)
-            if begin_attempt is not None and hasattr(payload, "read") and hasattr(payload, "seek"):
-                begin_attempt(start_cur, file_size)     # one digest per attempt, as for a chunk (RESUME.md D1 step 2)
-            else:
-                begin_attempt = None
 
             try:
                 if hasattr(payload, "read") and hasattr(payload, "seek"):
@@ -2044,9 +1847,8 @@ class SeafileClient:
                         file_obj=payload,
                         file_size=file_size,
                         progress_callback=progress_callback,
-                        boundary_pad=pad_floor,          # a retry is framed with a longer boundary: other read splits
+                        boundary_pad=attempt,          # a retry is framed with a longer boundary: other read splits
                     )
-                    pad_floor = mp.pad_used + 1
                     headers = {
                         "Content-Type": mp.content_type,
                         "Content-Length": str(len(mp)),
@@ -2063,9 +1865,8 @@ class SeafileClient:
                         file_obj=bio,
                         file_size=len(payload),
                         progress_callback=progress_callback,
-                        boundary_pad=pad_floor,
+                        boundary_pad=attempt,
                     )
-                    pad_floor = mp.pad_used + 1
                     headers = {
                         "Content-Type": mp.content_type,
                         "Content-Length": str(len(mp)),
@@ -2097,33 +1898,20 @@ class SeafileClient:
                     if wrong is not None:
                         # The server's upload parser can store a body one byte longer than it was sent, and answer 200
                         # (measured on CE 13.0, same bug as the 400 in StreamingMultipartFile: it depends on where the
-                        # network ends a read); its reply names the size it stored, so a wrong one is caught here, the
-                        # copy is removed when a retry would not replace it, and the retry is framed differently.
-                        landed, got = wrong
-                        wrong_last = True
+                        # network ends a read); its reply names the size it stored, so a wrong one is caught here and
+                        # the retry is framed differently.
+                        _landed, got = wrong          # never deleted: a reply does not prove which file is ours
                         last_error = f"the server stored {got} bytes of {filename}, not {expected_size}"
-                        if not replace and _is_our_landing(landed, filename):
-                            # Only a name that is ours: a reply entry with another or no name must never reach
-                            # ``delete_entry`` (an empty name is the parent folder, and that call removes folders).
-                            try:
-                                self.delete_entry(repo_id, f"{clean_parent}/{landed}")
-                            except SeafileAPIError:
-                                pass
                         up_resp = None
+                        if not replace:
+                            break          # sending it again would only add a numbered copy
                         continue
-                    if begin_attempt is not None:
-                        payload.accept()    # every attempt that read the whole file must have read the same bytes
                     return True
                 last_error = (
                     f"HTTP {up_resp.status_code} "
                     f"(POST {self._error_origin(upload_url)}) "
                     f"{self._said(up_resp.text, *self._link_secrets(upload_url))}"
                 )
-                if up_resp.status_code == 403 and fresh_link_retry and attempt + 1 < max_attempts:
-                    # A refused upload is tried once more on a new link: a reused link may have expired (a 403 for a
-                    # small body; a large one hangs instead).  A 400 is retried below, framed with a longer boundary.
-                    fresh_link_retry -= 1
-                    continue
                 if up_resp.status_code == 400 and attempt + 1 < max_attempts:
                     continue          # the next attempt is framed with a different length (see StreamingMultipartFile)
                 if up_resp.status_code < 500:
@@ -2140,13 +1928,6 @@ class SeafileClient:
                     f"HTTP {up_resp.status_code} "
                     f"(POST {self._error_origin(upload_url)}) "
                     f"{self._said(up_resp.text, *self._link_secrets(upload_url))}"
-                )
-            if wrong_last:
-                # Not a transport failure: the server answered 200 and holds other bytes under the name.  A caller that
-                # uploaded straight onto a final name must remove it; one that chose a temporary name starts again.
-                raise UploadCorruptedError(
-                    f"Failed to upload {filename} to {clean_parent}: {last_error} "
-                    f"(POST {self._error_origin(upload_url)})"
                 )
             raise SeafileAPIError(
                 f"Failed to upload {filename} to {clean_parent}: {last_error} "
@@ -2202,7 +1983,6 @@ class SeafileClient:
         the transfer times out.  The partial is kept by path, not by token, so a fresh link continues it.  With
         *refresh_url* the client replaces a link older than ``UPLOAD_LINK_MAX_AGE`` before sending the next chunk, and
         after a chunk failed by timeout, reset or ``403``, before sending it again.
-        The probe has said a chunk is not held before it is sent again.
 
         The server assembles the chunks under *filename* and the file appears
         when the last one lands.  A server (or proxy) that ignores
@@ -2220,7 +2000,7 @@ class SeafileClient:
         issued = time.monotonic()
 
         def renew() -> None:
-            nonlocal upload_url, url, session, issued
+            nonlocal upload_url, url, session, issued, refreshes
             try:
                 fresh = refresh_url() if refresh_url is not None else upload_url
             except SeafileAPIError:
@@ -2235,12 +2015,8 @@ class SeafileClient:
             last_error = ""
             if refresh_url is not None and time.monotonic() - issued > UPLOAD_LINK_MAX_AGE:
                 renew()
-            pad_floor = 0
             for _attempt in range(UPLOAD_CHUNK_ATTEMPTS):
                 fh.seek(start0 + offset)
-                begin_attempt = getattr(fh, "begin_attempt", None)
-                if begin_attempt is not None:
-                    begin_attempt(start0 + offset, length)    # one digest per attempt (RESUME.md D1 step 2)
 
                 def chunk_progress(done: int, total: int, _base: int = offset) -> None:
                     if progress_callback is not None:
@@ -2258,16 +2034,13 @@ class SeafileClient:
                     file_obj=fh,
                     file_size=length,
                     progress_callback=chunk_progress,
-                    boundary_pad=pad_floor,          # a chunk that was refused is framed with a longer boundary
                 )
-                pad_floor = mp.pad_used + 1
                 headers = {
                     "Content-Type": mp.content_type,
                     "Content-Length": str(len(mp)),
                     "Content-Range": f"bytes {offset}-{offset + length - 1}/{file_size}",
                     "Content-Disposition": f'attachment; filename="{safe_name}"',
                 }
-                resp = None
                 try:
                     # No redirect is followed: a chunk is not re-sent where a 3xx points (as in _xfer), and
                     # the 3xx falls to the status check below as the failure it is (review dfd2269,
@@ -2278,56 +2051,19 @@ class SeafileClient:
                     )
                 except requests.RequestException as ex:
                     last_error = f"{type(ex).__name__}: {_scrub_transfer_error(ex, upload_url)}"
-                if resp is not None:
-                    if resp.status_code == 200:
-                        last_error = ""
-                        if begin_attempt is not None:
-                            fh.accept()
-                        if offset + length < file_size:
-                            # A chunk's reply carries no size, and the server can store a chunk one byte too long and still
-                            # answer 200: ask how much it holds now (one request per chunk) and stop at once, not at the end.
-                            held = self.uploaded_bytes(repo_id, parent_dir, filename)
-                            if held is not None and held > offset + length:
-                                raise UploadCorruptedError(
-                                    f"Failed to upload {filename} to {parent_dir}: after the chunk ending at byte "
-                                    f"{offset + length} of {file_size} the server holds {held} bytes (it stored the chunk "
-                                    f"one byte too long); the upload must start again under a new name "
-                                    f"(POST {self._error_origin(upload_url)})"
-                                )
-                        break
-                    last_error = f"HTTP {resp.status_code} {self._said(resp.text, *self._link_secrets(upload_url))}"
-                # The chunk failed or went unanswered, and the server may hold it all the same: a resend of a
-                # chunk it holds answers 400 (measured on CE 13.0.29, RESUME.md section 1).  Ask before any
-                # resend, and act on the answer, never on a guess.
-                offset_refused = resp is not None and resp.status_code == 400 and "offset" in (resp.text or "").lower()
-                verdict = self._chunk_verdict(repo_id, parent_dir, filename, offset, length, file_size,
-                                              offset_refused=offset_refused)
-                if verdict == "stored":
-                    last_error = ""
-                    if begin_attempt is not None:
-                        fh.accept()
-                    break
-                if verdict == "corrupt":
-                    raise UploadCorruptedError(
-                        f"Failed to upload {filename} to {parent_dir}: the server holds more than the chunk ending at byte "
-                        f"{offset + length} of {file_size} (it stored the chunk one byte too long); the upload must start again "
-                        f"under a new name (POST {self._error_origin(upload_url)})"
-                    )
-                if verdict == "unknown":
-                    raise SeafileAPIError(
-                        f"Failed to upload {filename} to {parent_dir}: chunk bytes "
-                        f"{offset}-{offset + length - 1} of {file_size}: {last_error}; and the server could not say "
-                        "whether it holds the chunk, so it was not sent again (the half-sent temporary is left "
-                        f"for the collector) (POST {self._error_origin(upload_url)})"
-                    )
-                if (refresh_url is not None and verdict == "absent" and refreshes < UPLOAD_LINK_REFRESHES
-                        and (resp is None or resp.status_code == 403)):
-                    refreshes += 1
-                    renew()          # the link expired (a large body to one is not read: a timeout, or a 403)
+                    if refresh_url is not None and refreshes < UPLOAD_LINK_REFRESHES:
+                        refreshes += 1
+                        renew()          # an expired link hangs a large body: ask for another before sending it again
                     continue
-                if resp is not None and resp.status_code == 400 and verdict == "absent" and _attempt + 1 < UPLOAD_CHUNK_ATTEMPTS:
-                    continue          # refused and nothing stored (the body-length case): framed with a longer boundary
-                if resp is not None and resp.status_code < 500:
+                if resp.status_code == 200:
+                    last_error = ""
+                    break
+                last_error = f"HTTP {resp.status_code} {self._said(resp.text, *self._link_secrets(upload_url))}"
+                if resp.status_code == 403 and refresh_url is not None and refreshes < UPLOAD_LINK_REFRESHES:
+                    refreshes += 1
+                    renew()          # the link expired: this chunk was refused before it was read
+                    continue
+                if resp.status_code < 500:
                     break
             if last_error:
                 raise SeafileAPIError(
@@ -2340,64 +2076,12 @@ class SeafileClient:
         entries = self.list_dir(repo_id, parent_dir)
         landed = next((e for e in entries if e.get("name") == filename), None)
         got = landed.get("size") if landed else None
-        if isinstance(got, int) and got > file_size:
-            raise UploadCorruptedError(
-                f"Chunked upload of {filename} to {parent_dir} finished but the server holds {got} bytes instead of "
-                f"{file_size} (a chunk was stored one byte too long); the upload must start again under a new name."
-            )
         if got != file_size:
             raise SeafileAPIError(
                 f"Chunked upload of {filename} to {parent_dir} finished but the server holds "
                 f"{got} bytes instead of {file_size}; the server may not support Content-Range."
             )
         return True
-
-    def _chunk_verdict(
-        self, repo_id: str, parent_dir: str, filename: str, offset: int, length: int, total: int,
-        offset_refused: bool = False,
-    ) -> str:
-        """After a chunk failed or went unanswered: ``stored``, ``absent``, ``corrupt`` or ``unknown`` (RESUME.md D1 step 2).
-
-        The answers are measured (CE 13.0.29): in the middle of an upload the count advances by exactly the chunk
-        when it was stored; after the **last** chunk it is 0 and the file is already listed at the total, or the
-        total while the server assembles and the name is not yet listed.  A probe that cannot answer after one
-        retry is ``unknown`` -- not "short" -- and the caller does not resend.  ``corrupt`` is a count above what was
-        sent (the server stored a chunk one byte too long); so is a count that is neither the chunk's offset nor its end
-        after the server refused the offset (*offset_refused*): the bytes it holds are not the ones sent, and waiting
-        does not change that.
-        """
-        end = offset + length
-        last = end >= total
-        # After the last chunk the server assembles the file, and that takes longer the bigger the file is: the wait grows
-        # with *total* (5 s more per 500 MiB, at most the upload reply timeout), so a big object is not called ``unknown``
-        # only because the server was still working.  The rate is an assumption, not a measurement: nobody could run a
-        # 50 GiB upload here (PLAN_0.12), and a wait that is too long costs time only after a failed last chunk.
-        extra_rounds = int(min(total / ASSEMBLY_BYTES_PER_SECOND, UPLOAD_READ_TIMEOUT_SECONDS) / 5) if last else 0
-        for tries in range(6 + extra_rounds):
-            held = self.uploaded_bytes(repo_id, parent_dir, filename)
-            if held is None:
-                held = self.uploaded_bytes(repo_id, parent_dir, filename)      # one retry
-                if held is None:
-                    return "unknown"
-            if last and held in (0, total):
-                # 0 is also what a completed upload answers: only the listing tells the two apart
-                listed = next((e for e in self.list_dir(repo_id, parent_dir)
-                               if isinstance(e, dict) and e.get("name") == filename), None)
-                if listed is not None and listed.get("size") == total:
-                    return "stored"
-                size = listed.get("size") if listed is not None else None
-                if isinstance(size, int) and not isinstance(size, bool) and size > total:
-                    return "corrupt"          # the last chunk was stored one byte too long
-            if (not last and held > end) or (last and held > total):
-                return "corrupt"          # more than was sent: the server stored a chunk one byte too long
-            if held == offset:
-                return "absent"
-            if not last and held == end:
-                return "stored"
-            if offset_refused and not last and held != offset and held != end:
-                return "corrupt"          # the server refused our offset and holds neither it nor the chunk's end
-            time.sleep(min(0.5 * (tries + 1), 5.0))        # in flight or assembling: wait and ask again
-        return "unknown"
 
     def download_file_to(
         self,
@@ -2406,8 +2090,6 @@ class SeafileClient:
         dest: Any,
         progress_callback: Any = None,
         max_bytes: int | None = None,
-        resume_from: int = 0,
-        hasher: Any = None,
     ) -> bool:
         """Stream a remote file to *dest* without holding it in memory.
 
@@ -2430,36 +2112,8 @@ class SeafileClient:
         be (a restore from a manifest): the stream is cut off the moment it goes
         past that, so a hostile manifest that declares a small size for a huge
         object cannot fill the disk before the size is compared.
-
-        ``resume_from`` continues a partial *dest* of exactly that many bytes
-        (RESUME.md D2): a ``Range: bytes=N-`` request whose answer must be ``206``
-        with a ``Content-Range`` of ``N-<size-1>/<size>``.  A server that ignores
-        the header (``200``) or answers another range makes the download start
-        again from byte 0, never a guess.  The partial is proved only by the
-        caller's own hash at the end.  No ``Range`` is sent for 0, and none when
-        the partial is already as large as the declared object (``max_bytes``):
-        that answers ``416`` for a complete object, which would throw the file
-        away, so the call returns at once and the caller's hash decides.  The
-        declared size bounds the whole object, as ``resume_from + transferred``.
-
-        ``hasher`` (anything with ``update(bytes)``) is fed every byte as it arrives, so a caller that wants only the
-        digest can pass ``os.devnull`` as *dest* and need no scratch space.  It sees the whole body or nothing it can
-        trust: with ``resume_from`` it would miss the partial's bytes, so that combination is refused.
         """
-        if hasher is not None and resume_from:
-            raise ValueError("hasher cannot be combined with resume_from: it would not see the bytes already held")
         clean_path = "/" + file_path.strip("/")
-        dest_path = Path(dest)
-        resume = max(0, int(resume_from or 0))
-        if resume:
-            try:
-                held = dest_path.stat().st_size
-            except OSError:
-                held = -1
-            if held != resume or (max_bytes is not None and resume > max_bytes):
-                resume = 0   # the partial is not what the caller says: start again, never guess
-            elif max_bytes is not None and resume == max_bytes:
-                return True  # complete already: the caller's hash decides, no request
         url = f"{self.server_url}/api2/repos/{repo_id}/file/?p={quote(clean_path, safe='/')}"
         resp = self.session.get(url, timeout=self.timeout)
         if resp.status_code == 404:
@@ -2470,31 +2124,11 @@ class SeafileClient:
             raise self._download_link_error(clean_path, resp)
 
         dl_url = self._adjust_url(resp.text.strip().strip('"'))
-        headers = dict(_IDENTITY_ENCODING)
-        if resume:
-            headers["Range"] = f"bytes={resume}-"
-        file_resp = self._xfer("get", dl_url, timeout=self.timeout, stream=True, headers=headers)
+        file_resp = self._xfer("get", dl_url, timeout=self.timeout, stream=True, headers=_IDENTITY_ENCODING)
         try:
             if file_resp.status_code == 404:
                 return False
-            append = False
-            expected_total = 0
-            if resume and file_resp.status_code == 206:
-                said_range = str(file_resp.headers.get("Content-Range", "")).strip()
-                match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", said_range, re.IGNORECASE)   # RFC 9110: the unit is case-insensitive
-                body_says = file_resp.headers.get("Content-Length")
-                if match and int(match.group(1)) == resume and int(match.group(2)) == int(match.group(3)) - 1 >= resume and (
-                    body_says is None or str(body_says).strip() == str(int(match.group(3)) - resume)
-                ):
-                    append = True
-                    expected_total = int(match.group(3))
-                else:
-                    file_resp.close()   # another range than the one asked for: never appended
-                    return self.download_file_to(repo_id, file_path, dest, progress_callback, max_bytes, 0, hasher=hasher)
-            elif resume and file_resp.status_code == 416:
-                file_resp.close()
-                return self.download_file_to(repo_id, file_path, dest, progress_callback, max_bytes, 0, hasher=hasher)
-            elif file_resp.status_code != 200:
+            if file_resp.status_code != 200:
                 said = self._said(self._body_sample(file_resp), *self._link_secrets(dl_url))
                 raise SeafileAPIError(
                     f"Failed to download {clean_path}: HTTP {file_resp.status_code} "
@@ -2502,9 +2136,10 @@ class SeafileClient:
                 )
 
             self._refuse_encoded_body(file_resp, clean_path, dl_url)
+            dest_path = Path(dest)
             dest_path.parent.mkdir(parents=True, exist_ok=True)
-            total_size = expected_total
-            if not append and "Content-Length" in file_resp.headers:
+            total_size = 0
+            if "Content-Length" in file_resp.headers:
                 try:
                     total_size = int(file_resp.headers["Content-Length"])
                 except Exception:
@@ -2514,28 +2149,16 @@ class SeafileClient:
                     f"{clean_path} is {total_size} bytes on the server, more than the "
                     f"{max_bytes} expected; not downloading it"
                 )
-            transferred = resume if append else 0
-            if append:
-                try:
-                    unchanged = dest_path.stat().st_size == resume   # the partial moved under us while the request ran
-                except OSError:
-                    unchanged = False
-                if not unchanged:
-                    file_resp.close()
-                    return self.download_file_to(repo_id, file_path, dest, progress_callback, max_bytes, 0, hasher=hasher)
-            # The declared size bounds the stream; when the caller gave none, the server's own total does.
-            cap = max_bytes if max_bytes is not None else (expected_total if append else None)
-            with open(dest_path, "ab" if append else "wb") as fh:
+            transferred = 0
+            with open(dest_path, "wb") as fh:
                 for chunk in self._stream_chunks(file_resp, dl_url, 1024 * 1024):
                     if chunk:
-                        if cap is not None and transferred + len(chunk) > cap:
+                        if max_bytes is not None and transferred + len(chunk) > max_bytes:
                             raise SeafileAPIError(
-                                f"{clean_path} is larger than the {cap} bytes expected; "
+                                f"{clean_path} is larger than the {max_bytes} bytes expected; "
                                 "download stopped"
                             )
                         fh.write(chunk)
-                        if hasher is not None:
-                            hasher.update(chunk)
                         transferred += len(chunk)
                         if progress_callback:
                             try:
@@ -2598,8 +2221,8 @@ class SeafileClient:
                     leaf = ""
             except Exception:
                 leaf = ""
-            # A redirect with a landing name is the success answer: reported as 200, as the callers expect.
-            return (200, leaf) if leaf else (resp.status_code, None)
+            # The redirect **is** the success answer.  One that names no landing still renamed: "applied, landing unknown", never "refused" (a caller's way out of a refusal deletes).
+            return 200, (leaf or None)
         if resp.status_code not in (200, 201):
             return resp.status_code, None
         try:
@@ -2610,25 +2233,6 @@ class SeafileClient:
         except Exception:
             leaf = ""
         return resp.status_code, (leaf or None)
-
-    def uploaded_bytes(self, repo_id: str, parent_dir: str, file_name: str) -> "int | None":
-        """Bytes the server holds of a chunked upload in progress under *file_name*; ``None`` when unanswered.
-
-        Measured on CE 13.0.29: the count while the upload is in progress, **0 once it is complete**, and
-        0 for a name that never existed -- so 0 is never proof that nothing is stored (RESUME.md section 1).
-        A failed or malformed answer is ``None``, never 0: "unknown" and "nothing" lead to different actions.
-        """
-        url = f"{self.server_url}/api/v2.1/repos/{repo_id}/file-uploaded-bytes/"
-        try:
-            resp = self.session.get(
-                url, params={"parent_dir": "/" + parent_dir.strip("/"), "file_name": file_name}, timeout=self.timeout
-            )
-            if resp.status_code != 200:
-                return None
-            held = resp.json().get("uploadedBytes")
-        except (requests.RequestException, ValueError, AttributeError):
-            return None
-        return held if isinstance(held, int) and not isinstance(held, bool) and held >= 0 else None
 
     def copy_entries(self, repo_id: str, src_parent: str, names: list[str], dst_parent: str) -> bool:
         """Copy files or directories server-side, within one library.

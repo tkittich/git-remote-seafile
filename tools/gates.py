@@ -19,6 +19,15 @@ echoed before it runs, output is streamed rather than captured (the suite's
 progress lines are the point of running it), and the first failure stops the
 run carrying that step's own exit code.
 
+``build_snapshot.py --check`` is deliberately not a step: the build step has
+just rewritten the generated file, so the check cannot fail here, and neither
+can ``tests/test_snapshot_build.py``, which runs it against the file *on disk*.
+What CI checks is the committed file, and a rebuilt one left out of the commit
+passes every local gate.  So after the build the driver compares the generated
+file with ``HEAD`` and, when they differ, says so after the build and again at
+the end: commit it with its parts (a warning, not a failure -- mid-change they
+differ on purpose).
+
 ``--changed`` runs every step but narrows the suite to the test modules the
 changed files can reach (``suite_for_changes`` below holds the map).  Shared
 code, the stub, the test helpers and any file the map does not know run the
@@ -49,10 +58,15 @@ _ROOT = Path(__file__).resolve().parent.parent
 
 _PY = sys.executable
 
+#: The file the first step generates, relative to the repository root.
+GENERATED = "git_remote_seafile/snapshot_tool.py"
+
 #: The gates, in order.  A label names the step in the failure line; the argv
 #: is what runs.  Kept as data (not a chain of calls) so ``--list`` and the
 #: test suite can read the sequence without executing it.
 STEPS: list[tuple[str, list[str]]] = [
+    ("build the snapshot tool from its parts",
+     [_PY, str(_ROOT / "tools" / "build_snapshot.py")]),
     ("ruff", [_PY, "-m", "ruff", "check", "."]),
     ("mypy", [_PY, "-m", "mypy"]),
     ("mypy as CI checks Linux on 3.11",
@@ -78,12 +92,12 @@ _SHARED = {
     "git_remote_seafile/client.py", "git_remote_seafile/git_util.py",
     "git_remote_seafile/url.py", "git_remote_seafile/__init__.py",
     "git_remote_seafile/__main__.py", "tests/e2e_harness.py", "tests/_helpers.py",
-    "pyproject.toml",
+    "pyproject.toml", "tools/build_snapshot.py",
 }
 #: Checked by the suite on any code change: message rules, the suite's shape, the
 #: generated tool, versions.
 _ALWAYS = ["test_message_style", "test_message_coverage", "test_suite_shape",
-           "test_snapshot_package", "test_version_consistency"]
+           "test_snapshot_build", "test_version_consistency"]
 #: Package modules that everything imports: a change that reaches one of them, through
 #: any chain of imports, runs the whole suite.
 _SHARED_STEMS = {"client", "git_util", "url"}
@@ -94,18 +108,19 @@ _PKG_DOTTED = re.compile(r"git_remote_seafile[./](\w+)")
 _PKG_FROM = re.compile(r"from git_remote_seafile import (?:\(([^)]*)\)|([\w ,]+))")
 _RELATIVE = re.compile(r"^[ \t]*from \.(\w*) import (?:\(([^)]*)\)|([\w ,]+))", re.MULTILINE)
 _SNAPSHOT_TESTS = ["test_snapshot_tool", "test_snapshot_payload", "test_snapshot_runreport",
-                   "test_snapshot_climb", "test_snapshot_history_guard", "test_snapshot_package",
-                   "test_snapshot_walk_long", "test_snapshot_flag_coverage", "test_snapshot_crashes", "test_snapshot_unused_options", "test_fault_injection_snapshot",
+                   "test_snapshot_climb", "test_snapshot_history_guard", "test_snapshot_build",
+                   "test_snapshot_walk_long", "test_snapshot_flag_coverage", "test_snapshot_crashes", "test_snapshot_ignored_options", "test_fault_injection_snapshot",
                    "test_incremental_property", "test_launcher", "test_docs_consistency",
                    # Read the parts or the generated file by path, which no import scan sees
                    # (review 9fe723f, gemini G0.2): the raw-read guard and the env-scrub pin.
-                   "test_client", "test_git_util", "test_blob_round6b"]
+                   "test_client", "test_git_util", "test_mutate_sweep"]
 #: Modules whose change reaches the helper process, which the snapshot tests drive.
 _HELPER_SIDE = frozenset({"helper", "packs", "gc", "diagnose"})
 _TOOL_TESTS = {
     "tools/gates.py": ["test_gates"],
     "tools/run_tests_parallel.py": ["test_runner_discovery", "test_gates", "test_suite_shape"],
     "tools/release_check.py": ["test_release_check"],
+    "tools/mutate_sweep.py": ["test_mutate_sweep"],
     "tools/realserver_ci.py": ["test_realserver_ci"],
     "tools/seafile_doctor.py": ["test_seafile_doctor", "test_doctor_library"],
     "tools/verify_docs_guards.py": [],
@@ -172,7 +187,7 @@ def _importers(reached: set[str], root: Path) -> tuple[set[str], bool]:
     tests = {p.stem for p in (root / "tests").glob("test_*.py")
              if _names_in(p.read_text(encoding="utf-8"), reached)}
     snapshot = any(_names_in(p.read_text(encoding="utf-8"), reached)
-                   for p in (root / "git_remote_seafile" / "snapshot").glob("*.py"))
+                   for p in (root / "tools" / "_snapshot").glob("*.py"))
     for tool, mods in _TOOL_TESTS.items():
         script = root / tool
         if script.exists() and _names_in(script.read_text(encoding="utf-8"), reached):
@@ -203,26 +218,6 @@ def _with_test_importers(modules: set[str], root: Path) -> set[str]:
     return found
 
 
-def _blob_tests(root: Path) -> list[str]:
-    return sorted(p.stem for p in (root / "tests").glob("test_blob*.py"))
-
-
-_BLOB_UP_IMPORT = re.compile(r"^[ \t]*from \.\.(\w*) import (?:\(([^)]*)\)|([\w ,]+))", re.MULTILINE)
-
-
-def _blob_imports(root: Path) -> set[str]:
-    """The top-level package modules the blob package imports (``from ..units import ...``): an edit of one of them can break
-    the blob store, and the import graph does not scan ``blob/`` (review R8 Opus P11)."""
-    found: set[str] = set()
-    for path in (root / "git_remote_seafile" / "blob").glob("*.py"):
-        for module, *names in _BLOB_UP_IMPORT.findall(path.read_text(encoding="utf-8")):
-            if module:
-                found.add(module)
-            else:
-                found.update(_split_names("".join(names)))
-    return found
-
-
 def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
     """The test modules the changed *paths* can reach; ``None`` means the whole suite.
 
@@ -245,15 +240,8 @@ def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
         code = True
         if path.startswith("git_remote_seafile/") and path.endswith(".py"):
             stem = name[:-3]
-            if path.startswith("git_remote_seafile/blob/"):
-                # The blob store is a sub-package: its stems ("cli", "refs") collide with top-level modules in the import graph,
-                # which mapped an edit of blob/cli.py to the *helper's* tests and none of the blob ones (review R7 Gemini P4).
-                modules.update(_blob_tests(root))
-                modules.update({"test_entry_points", "test_docs_consistency"})
-                continue
-            if path.startswith("git_remote_seafile/snapshot/"):
+            if stem == "snapshot_tool":
                 modules.update(_SNAPSHOT_TESTS)
-                modules.update(_blob_tests(root))          # the blob store imports snapshot code (payload_upload and others)
                 continue
             if graph is None:
                 graph = _package_graph(root)
@@ -262,8 +250,6 @@ def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
             reached = _reached_by(stem, graph)
             if reached & _SHARED_STEMS:
                 return None
-            if reached & _blob_imports(root):
-                modules.update(_blob_tests(root))
             tests, snapshot = _importers(reached, root)
             # The end-to-end runs drive the helper as a process, so they import
             # nothing by name and still reach every helper-side module.
@@ -274,7 +260,7 @@ def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
                 modules.update({"test_snapshot_tool", "test_snapshot_payload"})
             if snapshot:
                 modules.update(_SNAPSHOT_TESTS)
-        elif path == "tools/seafile_snapshot.py":
+        elif path.startswith("tools/_snapshot/") or path == "tools/seafile_snapshot.py":
             modules.update(_SNAPSHOT_TESTS)
         elif path in _TOOL_TESTS:
             modules.update(_TOOL_TESTS[path])
@@ -311,6 +297,35 @@ def changed_paths(base: str, root: Path = _ROOT) -> list[str] | None:
             return None
         out.extend(line.strip() for line in proc.stdout.splitlines() if line.strip())
     return sorted(set(out))
+
+
+def generated_differs_from_head(root: Path = _ROOT, path: str = GENERATED) -> str | None:
+    """A warning when *path* differs from its copy in ``HEAD``, else ``None``.
+
+    ``None`` too when git cannot tell (no repository, no ``HEAD`` yet, git
+    missing): the note is a reminder, and a reminder that cannot be computed
+    must not stop the gates.
+    """
+    # Outside a repository `git diff` exits 1 as well (it falls back to
+    # --no-index usage), so HEAD has to resolve first.
+    def git(*args: str) -> int:
+        return subprocess.run(
+            ["git", *args], cwd=str(root),
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        ).returncode
+
+    try:
+        if git("rev-parse", "--verify", "-q", "HEAD") != 0:
+            return None
+        differs = git("diff", "--quiet", "HEAD", "--", path)
+    except OSError:
+        return None
+    if differs != 1:
+        return None
+    return (
+        f"gates: note -- {path} was rebuilt and differs from the committed copy; "
+        "commit it with its parts (CI checks the committed file)."
+    )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -368,6 +383,7 @@ def main(argv: list[str] | None = None) -> int:
     # root, so the driver behaves the same wherever it was invoked from.
     os.chdir(_ROOT)
 
+    note: str | None = None
     try:
         for index, (label, command) in enumerate(steps, 1):
             print(f"gates: [{index}/{len(steps)}] {_pretty(command)}", flush=True)
@@ -379,11 +395,17 @@ def main(argv: list[str] | None = None) -> int:
                     file=sys.stderr,
                 )
                 return code
+            if command[1:] == [str(_ROOT / "tools" / "build_snapshot.py")]:
+                note = generated_differs_from_head()
+                if note:
+                    print(note, file=sys.stderr, flush=True)
     except KeyboardInterrupt:
         # Same contract as run_tests_parallel.py: an interrupted run is 130,
         # not a traceback.
         return 130
 
+    if note:
+        print(note, file=sys.stderr)
     print("gates: all green")
     return 0
 

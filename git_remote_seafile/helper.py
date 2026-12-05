@@ -12,11 +12,12 @@ from typing import Any, Callable, NamedTuple
 
 from .client import (
     REF_WRITE_READ_TIMEOUT_SECONDS,
+    RefusedWrite,
     SeafileClient,
     SeafileAPIError,
     SeafilePermanentError,
     TransferAborted,
-    UploadCorruptedError,
+    _is_seafile_copy_of,
     is_listed_file,
     read_listed_text,
 )
@@ -168,11 +169,11 @@ class _PackListingFailed(Exception):
 
 
 class _PackVerifyFailed(RuntimeError):
-    """The listing was read and *bad* names are missing or at the wrong size."""
+    """The listing was read and some names are missing or at the wrong size.  *wrong* are the ones it **showed** at another size; only those are proved bad."""
 
-    def __init__(self, message: str, bad: set[str]) -> None:
+    def __init__(self, message: str, wrong: set[str], unlisted: "set[str] | None" = None) -> None:
         super().__init__(message)
-        self.bad = bad
+        self.wrong, self.unlisted = wrong, unlisted or set()
 
 
 class _UploadRefused(Exception):
@@ -1282,11 +1283,9 @@ class RemoteHelper:
                     raise
                 except Exception as ex:
                     status = size_refusal(ex, up_size)
-                    stored_wrong = isinstance(ex, UploadCorruptedError)
-                    if status is None and not stored_wrong:
+                    if status is None:
                         raise
-                    # Nothing of this attempt may stay: the retry's packs have other names (and a copy the server
-                    # stored with other bytes under its final name would break every fetch: R6 N2).
+                    # Nothing of this attempt may stay: the retry's packs have other names.
                     # Only while this push still holds the lease: a name another push adopted
                     # since the listing is not ours (fable-A1).
                     for name in [*landed, idx_name, pack_name]:
@@ -1298,8 +1297,6 @@ class RemoteHelper:
                             self.client.delete_entry(self.repo_id, f"{pack_dir}/{name}")
                         except Exception:
                             pass
-                    if status is None:
-                        raise          # stored wrong, not refused for its size: no split to try
                     raise _UploadRefused(up_size, status, ex) from ex
                 if not have_pack:
                     sent_bytes += up_size
@@ -1337,8 +1334,8 @@ class RemoteHelper:
                 # What the listing showed wrong is a landmine whoever put it there; the rest
                 # goes only when the pre-upload listing says it was not there before.
                 ours = sorted(
-                    verify_failure.bad
-                    | {n for n in landed if held_before is not None and n not in held_before}
+                    verify_failure.wrong
+                    | {n for n in landed if held_before is not None and n not in held_before and n not in verify_failure.unlisted}          # a name the check did not show is not deleted
                 )
                 for name in ours:
                     if not self._lease_allows_cleanup(lock, name):
@@ -1413,6 +1410,7 @@ class RemoteHelper:
         }
         problems: list[str] = []
         bad: set[str] = set()
+        unlisted: set[str] = set()
         for name, size in sorted(expected.items()):
             got = remote.get(name)
             try:
@@ -1421,7 +1419,8 @@ class RemoteHelper:
                 got_int = None
             if got_int is None:
                 problems.append(f"{name} is not listed on the remote with a readable size")
-                bad.add(name)
+                if name not in remote:
+                    unlisted.add(name)
             elif got_int != size:
                 problems.append(f"{name} is {got_int} bytes on the remote but {size} locally")
                 bad.add(name)
@@ -1431,6 +1430,7 @@ class RemoteHelper:
                 + "; ".join(problems)
                 + "); no ref was updated",
                 bad,
+                unlisted,
             )
 
     def _absent_ref_folders(self, folder: str) -> list[str]:
@@ -1477,6 +1477,31 @@ class RemoteHelper:
             except Exception:
                 return
 
+    def _listed_as_folder(self, parent: str, name: str) -> bool:
+        """True only when *parent*'s listing shows *name* as a folder."""
+        try:
+            return any(isinstance(e, dict) and e.get("name") == name and e.get("type") == "dir"
+                       for e in self.client.list_dir(self.repo_id, parent))
+        except Exception:
+            return False
+
+    def _warn_numbered_copies(self, dst: str, parent: str, name: str) -> bool:
+        """Name any ``<name> (N)`` file a ``replace=0`` write left beside the ref; True if there is one."""
+        try:
+            copies = [str(e.get("name")) for e in self.client.list_dir(self.repo_id, parent)
+                      if isinstance(e, dict) and e.get("type") == "file"
+                      and _is_seafile_copy_of(name, str(e.get("name")))]
+        except Exception:
+            return False
+        if copies:
+            sys.stderr.write(
+                f"Warning: {', '.join(copies)} is beside {dst} (the request was sent twice, or "
+                "something else took the name at the same moment). It is not a ref and is ignored; "
+                "delete it in the web UI.\n"
+            )
+            sys.stderr.flush()
+        return bool(copies)
+
     def _publish_ref(self, dst: str, local_sha: str, expected_remote_sha: str | None, force: bool,
                      lock: Any = None) -> bool:
         """Move one remote ref and report it; True when ``ok`` was written.
@@ -1493,6 +1518,13 @@ class RemoteHelper:
 
         dst_parent = self._full_path(os.path.dirname(dst))
         dst_filename = os.path.basename(dst)
+        # Before anything is created: a ref must never replace a folder of refs.
+        self.client.refuse_folder(self.repo_id, self._full_path(dst))
+        # A ref the server does not hold is written so that it cannot replace anything that
+        # appeared since: the server then stores "<name> (1)", and the read-back below fails.
+        # "Does not hold" needs both reads to say so: a forced push whose second read failed
+        # must still replace the ref, not leave a copy beside it and report ok.
+        creating = current_remote is None and expected_remote_sha is None
         # One attempt and a short wait.  The fence that proved ownership is
         # moments old; a write that is resent after a timeout may land after a
         # competitor's, and one the server takes minutes to answer is not worth
@@ -1504,10 +1536,13 @@ class RemoteHelper:
                 dst_parent,
                 dst_filename,
                 f"{local_sha}\n".encode("utf-8"),
-                replace=True,
+                replace=not creating,
                 attempts=1,
                 read_timeout=REF_WRITE_READ_TIMEOUT_SECONDS,
             )
+        except RefusedWrite:
+            self._drop_empty_folders(made, lock)
+            raise
         except SeafileAPIError as ex:
             self._drop_empty_folders(made, lock)
             raise SeafileAPIError(
@@ -1543,6 +1578,8 @@ class RemoteHelper:
         else:
             if isinstance(landed, str) and landed != local_sha:
                 _proto_error(dst, "fetch first")
+                if creating:
+                    self._warn_numbered_copies(dst, dst_parent, dst_filename)
                 sys.stderr.write(
                     f"\nPush error for {dst}: the remote ref holds "
                     f"{landed} after this push wrote {local_sha} -- "
@@ -1552,6 +1589,13 @@ class RemoteHelper:
                 sys.stderr.flush()
                 return False
             if landed is None:
+                # "Not readable" is a warning, but a folder where the ref should be is proof.
+                if self._listed_as_folder(dst_parent, dst_filename):
+                    _proto_error(dst, "the ref was not written: a folder with that name appeared")
+                    return False
+                if creating and self._warn_numbered_copies(dst, dst_parent, dst_filename):
+                    _proto_error(dst, "the ref was not written: something else holds that name")
+                    return False
                 sys.stderr.write(
                     f"Warning: {dst} was not visible immediately after "
                     "writing it; the write is unverified.\n"
@@ -1597,6 +1641,8 @@ class RemoteHelper:
             copies = conflict_copies_of(siblings, dst_filename)
         except Exception:
             copies = []
+        if creating:
+            self._warn_numbered_copies(dst, dst_parent, dst_filename)
         if copies:
             sys.stderr.write(
                 f"Warning: another client wrote {dst} at the same time; Seafile "
@@ -1739,6 +1785,24 @@ class RemoteHelper:
             sys.stderr.write(f"Auto tail-merge skipped: {_flatten(ex)}\n")
             sys.stderr.flush()
 
+    def _warn_without_history(self) -> None:
+        """Say once per push when the library keeps no history, the only undo on the server.
+
+        Only the library's owner can read the setting; for anyone else, and on any error,
+        nothing is said.
+        """
+        try:
+            days = self.client.get_history_limit(self.repo_id)
+        except Exception:
+            return
+        if type(days) is int and days == 0:
+            sys.stderr.write(
+                "Warning: this library keeps no history, so nothing deleted or overwritten on "
+                "the server can be restored. See Library settings -> History Setting, or "
+                "git-remote-seafile doctor <url> --set-history 30\n"
+            )
+            sys.stderr.flush()
+
     def cmd_push(self, push_specs: list[str]) -> None:
         """Process push instructions."""
         sweep_stale_scratch()
@@ -1800,6 +1864,7 @@ class RemoteHelper:
             # Loaded once and reused for the push lock and the post-lock tail
             # merge, so these values resolve through one documented dataclass.
             session_config = RemoteConfig.load(self.remote_name)
+            self._warn_without_history()
             with RemoteLock(self.client, self.repo_id, self.repo_path, config=session_config) as lock:
                 pending = self._stage_updates(lock, push_specs, reported)
 

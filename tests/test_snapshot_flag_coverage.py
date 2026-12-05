@@ -1,10 +1,10 @@
-"""Every option of the snapshot tool belongs to the commands that read it, and each command's table matches what it does.
+"""Every option of the snapshot tool is either checked against the modes it does not apply to, or says why not.
 
 The review rounds kept finding a flag that one mode silently ignored (``--status --reset-to-remote``,
-``drill --no-repack``): each fix added the flag to a hand-kept list, and the next new flag was forgotten the
-same way.  Since 0.11 one table (``subcommands.ALLOWED``) says what each command reads and
-``cli_checks.options_for_other_commands`` refuses the rest, so the shape is closed by construction; this file
-checks the table against the parser and, command by command, against what ``validate_args`` accepts.
+``--restore-drill --no-repack``): each fix added the flag to a hand-kept list, and the next new flag was
+forgotten the same way.  This closes the shape.  An option the validation modules never mention
+(``args.<name>``) must be in ``APPLIES_TO_EVERY_MODE`` with the reason, so adding an option without
+deciding what it means in ``--status``, ``--restore``, ``--restore-drill`` and ``--maintain`` fails here.
 """
 
 from __future__ import annotations
@@ -15,37 +15,54 @@ import io
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT / "tools"))
 
 import seafile_snapshot as snap  # noqa: E402
 
+#: The parts that decide which options a mode refuses.
+VALIDATION_PARTS = ("96_cli_checks", "82_status", "76_payload_gc", "78_payload_cli", "79_payload_view", "73_mtimes")
 
-class TestTheTableAndTheParserAgree(unittest.TestCase):
-    def test_every_option_the_parser_defines_is_read_by_some_command(self):
-        flags = frozenset(snap.option_table().values())
-        self.assertGreater(len(flags), 40, "the parser was not found")
-        read = set()
-        for mode in snap.subcommands.BY_MODE:
-            read |= snap.subcommands.allowed(mode, flags)
-        self.assertEqual(sorted(flags - read), [], "an option no command reads can never be given")
+APPLIES_TO_EVERY_MODE = {
+    "json": "the run report (SNAPSHOT.md, exit codes): every mode prints one",
+    "exit_warnings": "the exit status of every mode; it only changes 0 into 3 when a warning was said",
+}
 
-    def test_the_table_names_only_options_that_exist(self):
-        flags = set(snap.option_table().values())
-        named = set(snap.subcommands.NOT_SNAPSHOT)
-        for allowed in snap.subcommands.ALLOWED.values():
-            named |= allowed
-        self.assertEqual(sorted(named - flags), [])
 
-    def test_a_snapshot_reads_everything_a_command_reads_alone_does_not(self):
-        flags = frozenset(snap.option_table().values())
-        snapshot = snap.subcommands.allowed("snapshot", flags)
-        self.assertEqual(sorted(flags - snapshot), sorted(snap.subcommands.NOT_SNAPSHOT))
+def _dests() -> list[str]:
+    seen: dict[str, argparse.ArgumentParser] = {}
 
-    def test_every_command_reads_the_options_of_a_run_report(self):
-        for mode, allowed in snap.subcommands.ALLOWED.items():
-            self.assertLessEqual(snap.subcommands.EVERY_COMMAND, allowed, mode)
+    def grab(self, *args, **kwargs):
+        seen["parser"] = self
+        raise SystemExit(0)
+
+    with patch.object(argparse.ArgumentParser, "parse_args", grab):
+        try:
+            snap.main([])
+        except SystemExit:
+            pass
+    return [a.dest for a in seen["parser"]._actions if a.option_strings and a.dest != "help"]
+
+
+class TestEveryOptionIsAccountedFor(unittest.TestCase):
+    def test_an_option_no_validation_mentions_is_declared_to_apply_everywhere(self):
+        text = "".join(
+            (_ROOT / "tools" / "_snapshot" / f"{part}.py").read_text(encoding="utf-8") for part in VALIDATION_PARTS
+        )
+        dests = _dests()
+        self.assertGreater(len(dests), 40, "the parser was not found")
+        undecided = sorted(d for d in dests if f"args.{d}" not in text and d not in APPLIES_TO_EVERY_MODE)
+        self.assertEqual(
+            undecided, [],
+            "these options are not refused by any mode and are not declared to apply to every mode: decide "
+            "what each means in --status, --restore, --restore-drill and --maintain (96_cli_checks.py, "
+            "82_status.py) or add it to APPLIES_TO_EVERY_MODE with the reason",
+        )
+
+    def test_the_declared_exceptions_are_options_that_exist(self):
+        self.assertEqual(sorted(set(APPLIES_TO_EVERY_MODE) - set(_dests())), [])
 
 
 #: What each mode accepts today, found by running ``validate_args`` with the option added to the mode's
@@ -53,30 +70,38 @@ class TestTheTableAndTheParserAgree(unittest.TestCase):
 #: mentions elsewhere; this does, per mode.  An option missing here is refused by the mode (good); a new
 #: option that a mode accepts fails the test until someone decides what it means there and lists it.
 #: Entries that a mode really uses are marked in ``USED``; the rest are accepted and ignored today
-#: (ROADMAP AA73/AA74; 0.11 refused the options that 0.10.x warned about, ``test_snapshot_unused_options``).
+#: (ROADMAP AA73: review c305b0a fable-S3-8, S4-13, gemini-S3-6, S4-3) -- shrinking this list is the work.
 ACCEPTED = {
-    "restore": {"--branch", "--ref", "--only", "--allow-synced", "--allow-low-disk", "--verify", "--json", "--exit-warnings"},
-    "drill": {"--branch", "--ref", "--allow-synced", "--allow-low-disk", "--json", "--exit-warnings"},
+    "restore": {"--branch", "--ref", "--allow-synced", "--allow-low-disk", "--payload-jobs", "--verify",
+                "--json", "--exit-warnings"},
+    "drill": {"--branch", "--ref", "--allow-synced", "--allow-low-disk", "--no-payload", "--payload-auto-ratio",
+              "--payload-skip-changing", "--payload-jobs", "--payload-report-days", "--json", "--exit-warnings"},
     "status": {"--source", "--vault", "--branch", "--remote", "--code-remote", "--exclude", "--default-excludes",
-               "--allow-synced", "--payload-min-size", "--no-payload", "--payload-auto-ratio", "--json",
-               "--exit-warnings"},
-    "maintain": {"--source", "--vault", "--allow-synced", "--json", "--exit-warnings", "--no-object-compression",
-                 "--full-repack"},
-    "gc": {"--allow-low-disk", "--allow-shared-remote", "--allow-synced", "--exit-warnings", "--json", "--payload-keep-days",
-           "--payload-grace-days", "--payload-keep", "--vault"},
-    "verify": {"--allow-low-disk", "--allow-shared-remote", "--allow-synced", "--exclude", "--exit-warnings", "--json",
-               "--payload-jobs", "--payload-rehash", "--payload-report-days", "--payload-skip-changing", "--vault"},
-    "view": {"--allow-shared-remote", "--allow-synced", "--exit-warnings", "--json", "--payload-view-name",
-             "--payload-view-replace", "--vault"},
+               "--message", "--allow-synced", "--allow-low-disk", "--payload-min-size", "--no-payload",
+               "--payload-auto-ratio", "--payload-report-days", "--json", "--exit-warnings"},
+    "maintain": {"--source", "--vault", "--branch", "--remote", "--allow-synced", "--allow-low-disk",
+                 "--payload-jobs", "--json", "--exit-warnings", "--no-object-compression", "--full-repack"},
+    "gc": {"--allow-low-disk", "--allow-shared-remote", "--allow-synced", "--branch", "--code-remote",
+           "--default-excludes", "--exit-warnings", "--json", "--message", "--no-object-compression", "--no-repack",
+           "--payload-grace-days", "--payload-keep", "--rebuild-index", "--reset-to-remote", "--source", "--vault"},
+    "verify": {"--allow-low-disk", "--allow-shared-remote", "--allow-synced", "--branch", "--code-remote",
+               "--default-excludes", "--exclude", "--exit-warnings", "--json", "--message", "--no-object-compression",
+               "--no-repack", "--payload-jobs", "--payload-rehash", "--payload-report-days", "--payload-skip-changing",
+               "--rebuild-index", "--reset-to-remote", "--source", "--vault"},
+    "view": {"--allow-low-disk", "--allow-shared-remote", "--allow-synced", "--branch", "--code-remote",
+             "--default-excludes", "--exclude", "--exit-warnings", "--json", "--message", "--no-object-compression",
+             "--no-repack", "--payload-jobs", "--payload-rehash", "--payload-report-days", "--payload-skip-changing",
+             "--payload-view-name", "--payload-view-replace", "--rebuild-index", "--reset-to-remote", "--source",
+             "--vault"},
 }
 MODE_LINES = {
-    "restore": ["restore", "--remote", "r", "--into", "d"],
-    "drill": ["drill", "--remote", "r"],
-    "status": ["status"],
-    "maintain": ["maintain"],
-    "gc": ["payload", "gc", "--remote", "r"],
-    "verify": ["payload", "verify", "all", "--remote", "r"],
-    "view": ["payload", "view", "x", "--remote", "r"],
+    "restore": ["--restore", "--remote", "r", "--into", "d"],
+    "drill": ["--restore-drill", "--remote", "r"],
+    "status": ["--status"],
+    "maintain": ["--maintain"],
+    "gc": ["--payload-gc", "--remote", "r"],
+    "verify": ["--payload-verify", "all", "--remote", "r"],
+    "view": ["--payload-view", "x", "--remote", "r"],
 }
 
 
@@ -88,9 +113,40 @@ def _value(action: argparse.Action) -> list[str]:
 
 
 class TestEveryModeDecidesEveryOption(unittest.TestCase):
+    def test_an_option_warned_as_ignored_is_one_the_mode_accepts(self):
+        """The deprecation pass (``ignored_option_warnings``) names only options in the table above."""
+        modes = {"drill": ["--restore-drill", "--remote", "r"], "status": ["--status"], "maintain": ["--maintain"],
+                 "gc": ["--payload-gc", "--remote", "r"], "verify": ["--payload-verify", "all", "--remote", "r"],
+                 "view": ["--payload-view", "x", "--remote", "r"]}
+        every = {"--payload-jobs": "1", "--no-payload": None, "--payload-auto-ratio": "0.5",
+                 "--payload-skip-changing": None, "--payload-report-days": "1", "--message": "m",
+                 "--allow-low-disk": None, "--remote": "r", "--branch": "b", "--source": "s", "--code-remote": "c",
+                 "--default-excludes": None, "--reset-to-remote": None, "--no-repack": None,
+                 "--no-object-compression": None, "--rebuild-index": None, "--exclude": "x",
+                 "--payload-rehash": None}
+        for mode, base in modes.items():
+            argv = list(base)
+            for flag, value in every.items():
+                if flag not in base:
+                    argv += [flag] + ([value] if value else [])
+            with contextlib.redirect_stderr(io.StringIO()):
+                named = snap.ignored_option_warnings(snap.parse_args(argv))
+            self.assertTrue(named, mode)
+            self.assertEqual(sorted(set(named) - ACCEPTED[mode]), [], f"--{mode}: warned about an option it refuses")
+
     def test_the_options_a_mode_accepts_are_the_listed_ones(self):
-        parser = snap.build_parser("snapshot")
-        actions = [a for a in parser._actions if a.option_strings and a.dest != "help"]
+        seen: dict[str, argparse.ArgumentParser] = {}
+
+        def grab(self, *args, **kwargs):
+            seen["parser"] = self
+            raise SystemExit(0)
+
+        with patch.object(argparse.ArgumentParser, "parse_args", grab):
+            try:
+                snap.main([])
+            except SystemExit:
+                pass
+        actions = [a for a in seen["parser"]._actions if a.option_strings and a.dest != "help"]
         for mode, base in MODE_LINES.items():
             accepted = set()
             for action in actions:
@@ -110,10 +166,9 @@ class TestEveryModeDecidesEveryOption(unittest.TestCase):
             self.assertEqual(
                 sorted(accepted ^ ACCEPTED[mode]), [],
                 f"--{mode}: the options it accepts changed. A new one must be refused by the mode "
-                "(subcommands.ALLOWED) or listed in ACCEPTED here with a decision; one that is refused now "
+                "(96_cli_checks.py) or listed in ACCEPTED here with a decision; one that is refused now "
                 "should leave the list",
             )
-            self.assertLessEqual(accepted, snap.subcommands.ALLOWED[mode], f"{mode}: accepted but not in the table")
 
 
 if __name__ == "__main__":

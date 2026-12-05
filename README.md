@@ -6,11 +6,9 @@
 
 A transparent, zero-thrash **Git remote helper** for Seafile servers.
 
-Two tools, one login: the Git remote helper itself and `git seafile-snapshot` (whole-tree backups, ignored files included).
-
 `git-remote-seafile` allows you to use your private Seafile server (Community or Professional Edition; both editions of 13.0 are tested: CE 13.0.29 and Pro 13.0.29) as an authentic, secure (HTTPS/TLS), access-controlled Git remote backend using native Git commands (`git clone`, `git push`, `git pull`).
 
-> **Status: soft maintenance mode (v0.10.0 onwards).** Fixes, each with a test that fails without it, and important changes (a feature, a restructure, a redesign) with a written reason and the maintainer's yes. See [CONTRIBUTING](CONTRIBUTING.md#maintenance-mode-soft). **Supported versions:** the current release only. v0.11 broke little ([what and why](UPGRADING.md)); the last 0.10 release gets no backports.
+> **Status: soft maintenance mode (v0.10.0 onwards).** Fixes, each with a test that fails without it, and important changes (a feature, a restructure, a redesign) with a written reason and the maintainer's yes. See [CONTRIBUTING](CONTRIBUTING.md#maintenance-mode-soft). **Supported versions:** the current release only. v0.11 is not released; its work is on the branch [`dev/0.11`](https://github.com/tkittich/git-remote-seafile/tree/dev/0.11).
 
 ---
 
@@ -29,18 +27,17 @@ It is not a git server: read [what it cannot guarantee](LIMITATIONS.md) before r
 
 ## Before you rely on it: what is not safe
 
-**Do not use 0.11.** It is not released. If `uv tool list`, `pipx list` or `pip show git-remote-seafile` reports 0.11 (the unpinned install command installed it from `main`), uninstall it and install v0.10.9. v0.10.9 does not have the commands 0.11 added (`seafile-blob`, `sfblob`, `sfsnap`); the snapshot tool is there as `git seafile-snapshot`.
-
-**Install [v0.10.9](https://github.com/tkittich/git-remote-seafile/releases/tag/v0.10.9) or later, on every machine that uses a repository.** With v0.10.8 or older, pushing a branch or tag `a` while the remote holds `a/...` **deletes all of those** and reports success ([how to get them back](https://github.com/tkittich/git-remote-seafile/blob/v0.10.9/RUNBOOK.md)). v0.10.7 and older can also lose commits in a full `gc`. **The code on this branch does not have those fixes** and is not released: do not install from it.
-
-A Seafile server stores files and runs no git, so even with the fixes:
+A Seafile server stores files and runs no git, so this tool cannot give the guarantees of a git server.
 
 - **Several people can push**; the lock makes them take turns. It is not an absolute guarantee under unusual conditions.
 - **Do not put a caching proxy in front of Seafile.**
 - **Not guaranteed:** deleting a remote branch when a request is delayed or repeated; `unlock --force` while a push may be stalled; `payload gc` with deletion while another machine writes to the same vault.
 - **Keep library history and another full clone.**
+- **Do not use 0.11.** It is not released. If `uv tool list`, `pipx list` or `pip show git-remote-seafile` reports 0.11 (an unpinned install took it from `main` while `main` held it), uninstall it and install v0.10.9. v0.10.9 does not have the commands 0.11 added (`seafile-blob`, `sfblob`, `sfsnap`); the snapshot tool is there as `git seafile-snapshot`.
+- **Using v0.10.8 or older? Upgrade every machine.** There, pushing a branch or tag `a` while the remote holds `a/...` **deletes all of those** and reports success. Until every machine is upgraded, do not use such names. To get branches back, see [RUNBOOK.md](RUNBOOK.md) section 3.1.
+- v0.10.7 and older have more: full `gc` can delete commits, and two machines repairing one damaged object can lose it.
 
-All limitations, read them before relying on this tool: [LIMITATIONS.md](LIMITATIONS.md). The full table and recommended setup: [User Guide, v0.10.9](https://github.com/tkittich/git-remote-seafile/blob/v0.10.9/USER_GUIDE.md#what-is-safe-and-the-recommended-setup).
+All limitations: [LIMITATIONS.md](LIMITATIONS.md). The full table and the recommended setup: [User Guide section 9](USER_GUIDE.md#what-is-safe-and-the-recommended-setup).
 
 ## Quick Start
 
@@ -99,7 +96,7 @@ Something not working? `git-remote-seafile doctor <url>` checks, in order, the l
 
 | Command | Description |
 | :--- | :--- |
-| `git-remote-seafile login [server] [--user NAME]` | Sign in with your username and password (and a two-factor code if the server asks) and save the API token to `~/.git-seafile.json`. For machines without the Seafile desktop client; the password is never stored. `--store credential` keeps the token in git's credential store instead of the file. |
+| `git-remote-seafile login [server] [--user NAME]` | Sign in with your username and password (and a two-factor code if the server asks) and save the API token to `~/.git-seafile.json`. For machines without the Seafile desktop client; the password is never stored. |
 | `git-remote-seafile check-auth` | Verify authentication credentials against the Seafile server. |
 | `git-remote-seafile config` | Show every behavioural setting (`seafile.*` git config keys and their environment variables), its effective value and where the value comes from. |
 | `git-remote-seafile check-safety <url>` | Test pre-flight safety guardrails (Trap 1 & 2 path collisions). |
@@ -195,21 +192,12 @@ Why not just keep the repository in a synced folder, a bare repo, a bundle or a 
 - [Contributing Guidelines (CONTRIBUTING.md)](CONTRIBUTING.md): How to contribute, run tests, and adhere to development standards.
 - [Code of Conduct (CODE_OF_CONDUCT.md)](CODE_OF_CONDUCT.md): The standard this project adopts, and how to report a problem.
 
-### Command names
-
-The documentation spells commands out (`git seafile-snapshot`, `git-remote-seafile`) so they can be searched for; every long name has short forms that are the same program. Scripts, cron jobs and CI should use the long form.
-
-| Long form | Short forms |
-| :--- | :--- |
-| `git-remote-seafile` (the helper; git requires this name) | none: `git-remote-seafile login`, `git-remote-seafile doctor` |
-| `git seafile-snapshot` | `sfsnap`, `git sfsnap` |
-
 ### Whole-tree snapshots: `git seafile-snapshot`
 
-A `.gitignore`d file never enters a commit, so **no remote helper can carry it** — `.env`, a local database, build output. `git seafile-snapshot` (also `sfsnap` or `git sfsnap`) closes that gap: it captures the working tree **as it lies on disk**, ignored files and all, into versioned, byte-exact snapshots in a Seafile library, over the same transport the helper uses.
+A `.gitignore`d file never enters a commit, so **no remote helper can carry it** — `.env`, a local database, build output. `git seafile-snapshot` closes that gap: it captures the working tree **as it lies on disk**, ignored files and all, into versioned, byte-exact snapshots in a Seafile library, over the same transport the helper uses.
 
 > [!NOTE]
-> **Installed with the package.** `pip install git-remote-seafile` provides the helper (`git-remote-seafile`) *and* the snapshot tool as `git-seafile-snapshot` — so `git seafile-snapshot` works anywhere git finds it on `PATH` — and as `git-remote-seafile snapshot`. From a source checkout, `git seafile-snapshot` runs the same program (the file is a thin wrapper around the `git_remote_seafile/snapshot/` package, so existing commands and scheduled jobs keep working). (`git seafile-snapshot --help` is intercepted by git, which looks for a man page: ask with `-h`, or run `git-seafile-snapshot --help`.) The diagnostics script `tools/seafile_doctor.py` below still ships with the source and the sdist only.
+> **Installed with the package.** `pip install git-remote-seafile` provides the helper (`git-remote-seafile`) *and* the snapshot tool as `git-seafile-snapshot` — so `git seafile-snapshot` works anywhere git finds it on `PATH` — and as `git-remote-seafile snapshot`. From a source checkout, `git seafile-snapshot` runs the same program (the file is a thin wrapper around `git_remote_seafile/snapshot_tool.py`, so existing commands and scheduled jobs keep working). (`git seafile-snapshot --help` is intercepted by git, which looks for a man page: ask with `-h`, or run `git-seafile-snapshot --help`.) The diagnostics script `tools/seafile_doctor.py` below still ships with the source and the sdist only.
 
 > [!WARNING]
 > **A snapshot copies the whole tree, so it holds what you would never commit.** The vault will contain `.env`, keys and local databases — that is the point — so push it to a library whose access matches the secrets it carries. Nested Git repositories are captured as their files, but not their `.git` (history, branches, stashes), so back that up separately. Symlinks are stored faithfully (a `120000` entry holding the target path), but a restore onto Windows without Developer Mode turns each one back into a text file containing that path. The restore names each such link in a `Warning:` and carries on (exit `3` under `--exit-warnings`) — the vault is intact, so re-running with `core.symlinks` enabled reproduces the links.
@@ -228,18 +216,18 @@ git seafile-snapshot
 git seafile-snapshot --dry-run
 
 # Restore into a fresh directory, verifying byte-exactness on the way
-git seafile-snapshot restore --remote seafile://code/myproject-vault \
+git seafile-snapshot --restore --remote seafile://code/myproject-vault \
     --into C:/restore/myproject
 ```
 
 > [!WARNING]
 > **Upgrading to 0.9.0: payload mode is on by default.** A vault whose tree holds files of 64 MiB or more (or 4 MiB or more that do not compress) moves them out of git on its next snapshot, uploads them as payload objects (one full pass; stored twice on the server, since the old blobs stay in the history), and `git diff` shows them deleted. Older snapshots restore as before; newer ones need the payload, **and 0.8.8 cannot restore them completely** (it restores the tree without the large files). A plain `git clone` of a payload vault does not contain the large files either. Vaults with no such file are unaffected. To keep a vault exactly as it was, run once with `--no-payload`; the vault remembers it. See [SNAPSHOT_GUIDE.md §9](SNAPSHOT_GUIDE.md#9-large-payloads-payload-mode).
 
-**Scripting and trust:** `--json` writes one JSON document to stdout (the text goes to stderr) and `--exit-warnings` exits 3 for a run that completed with a warning, so a scheduled job can alert on anything unusual; `drill` restores the newest snapshot into a temporary directory, checks it byte-for-byte and `git fsck`, samples the payload by SHA-256 and deletes it, so the first restore is not the day you need one.
+**Scripting and trust:** `--json` writes one JSON document to stdout (the text goes to stderr) and `--exit-warnings` exits 3 for a run that completed with a warning, so a scheduled job can alert on anything unusual; `--restore-drill` restores the newest snapshot into a temporary directory, checks it byte-for-byte and `git fsck`, samples the payload by SHA-256 and deletes it, so the first restore is not the day you need one.
 
 **Large trees:** payload mode (on by default; `--no-payload` turns it off) stores big, already-compressed files on the server by hash instead of through git — no second local copy, no staging pass, and a snapshot that costs nothing to keep; each run says where its files went, and the cut-off for compressible files is tunable (`--payload-auto-ratio`). A 131 GiB tree took 38 minutes and restored byte-exact. See [SNAPSHOT_GUIDE.md §9](SNAPSHOT_GUIDE.md#9-large-payloads-payload-mode) and [PAYLOAD.md](PAYLOAD.md).
 
-The destination, branch and exclusions (or the choice of `--default-excludes`, which leaves `build`, `dist` and `venv` out only where git ignores everything in them) are **remembered in the vault** after the first run, so a scheduled job can be nothing more than `git seafile-snapshot` (cron, systemd and Task Scheduler recipes: [SNAPSHOT_GUIDE.md section 10](SNAPSHOT_GUIDE.md#10-running-it-on-a-schedule)). It maintains a **separate vault repository** whose `--work-tree` is the source, so the source stays read-only and untouched. Byte-exactness is enforced with `core.autocrlf=false` plus `* -text -filter -ident -working-tree-encoding` in the vault's own `info/attributes` — a plain `git clone` of the vault silently loses that, which is why `restore` exists. Recommended junk exclusions are **never applied silently**: an unattended run captures everything and tells you what it noticed, and a first run at a terminal lists the reproducible directories it found (`node_modules`, virtualenvs, `dist`) with their sizes and asks, because a backup that quietly omits a file is worse than a large one. See [SNAPSHOT_GUIDE.md](SNAPSHOT_GUIDE.md) for the walkthrough and [SNAPSHOT.md](SNAPSHOT.md) for the full design.
+The destination, branch and exclusions (or the choice of `--default-excludes`, which leaves `build`, `dist` and `venv` out only where git ignores everything in them) are **remembered in the vault** after the first run, so a scheduled job can be nothing more than `git seafile-snapshot` (cron, systemd and Task Scheduler recipes: [SNAPSHOT_GUIDE.md section 10](SNAPSHOT_GUIDE.md#10-running-it-on-a-schedule)). It maintains a **separate vault repository** whose `--work-tree` is the source, so the source stays read-only and untouched. Byte-exactness is enforced with `core.autocrlf=false` plus `* -text -filter -ident -working-tree-encoding` in the vault's own `info/attributes` — a plain `git clone` of the vault silently loses that, which is why `--restore` exists. Recommended junk exclusions are **never applied silently**: an unattended run captures everything and tells you what it noticed, and a first run at a terminal lists the reproducible directories it found (`node_modules`, virtualenvs, `dist`) with their sizes and asks, because a backup that quietly omits a file is worse than a large one. See [SNAPSHOT_GUIDE.md](SNAPSHOT_GUIDE.md) for the walkthrough and [SNAPSHOT.md](SNAPSHOT.md) for the full design.
 
 ### Diagnostics for the Seafile desktop client
 

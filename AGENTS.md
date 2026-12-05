@@ -14,8 +14,8 @@ no runtime dependency except `requests`, no dev dependencies.
 | Where | What |
 | :--- | :--- |
 | `git_remote_seafile/` | the package: helper, client, packs, gc, lock, LFS, safety guards |
-| `git_remote_seafile/snapshot/` | the snapshot tool: a package of modules (`gitrun`, `stage`, `payload_*`, `restore_run`, `cli`, ...); the package namespace re-exports every name, **read-only** |
-| `git_remote_seafile/blob/` | the blob store (`seafile-blob`, `sfblob`): `refs`, `record`, `cache`, `store`, `tree`, `pins`, `gcreport`, `putlog`, `progress`, `cli`; spec in the specs tree (STORE.md, CLI.md); the first release has pins and a read-only `gc` report but no object removal and no `offload` |
+| `git_remote_seafile/snapshot_tool.py` | **generated** — never edit it |
+| `tools/_snapshot/NN_*.py` | the sources of the snapshot tool (one flat module, concatenated in name order) |
 | `tools/seafile_snapshot.py` | hand-written wrapper that runs the generated module from a checkout |
 | `tests/` | `unittest` suite; `e2e_harness.py` is an in-process Seafile stub |
 | `PAYLOAD.md`, `SNAPSHOT.md`, `DESIGN.md` | specifications; the code is held to them |
@@ -72,17 +72,18 @@ identity and the first CI failures of a release have always been environmental.
 
 ## Rules that are enforced by tests (so you will hit them)
 
-- **The snapshot tool is a package** (`git_remote_seafile/snapshot/`, ordinary modules; until 0.11 it was one
-  generated file built from parts, and that machinery is gone). A top-level name is defined in exactly one
-  module; a module reaches another **through the module** (`gitrun.git(...)`, after `from . import gitrun`),
-  never with `from .gitrun import git`, so a test that patches the defining module
-  (`patch.object(snap.gitrun, "git")`) is seen by every caller. Patching the package namespace (`snap`) is
-  refused with an error that names the module to patch. Anything evaluated at import (a default argument, a
-  constant, a base class) comes from a module earlier in `snapshot.MODULES`; a module used only inside
-  functions may be a later one, imported inside that function. `tests/test_snapshot_package.py` holds these.
-  Where things are: the argument checks in `cli_checks.py`, embedded repositories in `embedded.py`, the
-  first-run exclude prompt in `first_run.py`, modification times in `mtimes.py`, the placement report and the
-  machine/link measurement in `placement.py`. Ruff and mypy check the modules like any others.
+- A snapshot-tool part may not exceed **700 lines** — the largest parts sit
+  close to that limit, so move code out before adding to one. `python
+  tools/build_snapshot.py --check` prints the live sizes against the limit
+  (never write them here; they age). The argument checks live in
+  `96_cli_checks.py`, embedded repositories in `71_embedded.py`, the first-run
+  exclude prompt in `94_first_run.py`, modification times in `73_mtimes.py`,
+  the placement report and the machine/link measurement in `81_placement.py`.
+  A name used as a *default argument* is evaluated at import, so it must come
+  from an earlier part (use `None` and resolve it inside the function). All
+  imports live in `10_setup.py`; a top-level
+  name is defined in exactly one part; nothing evaluated at import time may come
+  from a later part.
 - A test class that defines `test_*` methods must not be subclassed.
 - Notifications are `Warning:`/`Note:`/`Notice:`/`Hint:`/`Error:` in title case, byte
   counts are binary (`KiB`, not `KB`), and every new message is mentioned by a test
@@ -122,12 +123,6 @@ identity and the first CI failures of a release have always been environmental.
   scripts with the Write tool, to the Windows temp directory (Python's `/tmp`
   is not Git Bash's), and use the Edit tool for any string containing `\n`.
   `ruff` finds the damage; a NUL byte in a test file is a SyntaxError.
-- **A caller that picks a temporary upload name must restart on `UploadCorruptedError`.**
-  The server's multipart parser can store a chunk one byte too long and answer `200`;
-  the client notices after the chunk and cannot repair it, because the server keeps the
-  partial by name. The blob store, payload and LFS delete the temporary and upload again
-  under a new name (`UPLOAD_RESTARTS`). A new upload caller needs the same loop and a
-  test with the `chunk_plus_one_at` fault of `tests/e2e_harness.py`.
 - **Check `git status` before `git add -A`.** A scratch file in the root
   (`empty`, `REVIEW.*.tmp`) is easy to commit.
 - **A patch undone anywhere but on the patcher stays live.** A `patch(...)`
@@ -138,6 +133,9 @@ identity and the first CI failures of a release have always been environmental.
   `add` with `update-index`; a directory renamed by case, with a new file in it, was lost
   by both and passed. Also compare an incremental history with a fresh run on the final
   tree, and the tree with what is on disk.
+- **`git add -A` does not take what you did not name.** Adding `tools tests` leaves the
+  regenerated `git_remote_seafile/snapshot_tool.py` behind (a release check caught it);
+  `python tools/build_snapshot.py --check` and `git status` before the commit.
 - **Heredocs through the Bash tool eat backslashes and apostrophes** (see the trap
   above): write an edit script with the Write tool and run it, and read back any line that
   holds a backslash escape (`\n`).
@@ -205,15 +203,6 @@ real data**, even to test. Read-only commands (`--payload-verify`, report-only
   slow class); `--jobs 24` helps on a big machine, and `.github/workflows/mutate.yml` runs a sweep on
   Linux. `.github/workflows/fuzz.yml` runs the differential properties
   (`tests/test_*_property.py`) with many seeds on macOS, Windows and Linux, by hand.
-- **A guard of the blob store (or a fix a reviewer asked for) gets a row in `tools/guard_mutations.py`.**
-  It removes each listed guard in turn, runs its test, and exits 1 for a survivor. Round 6 found that
-  two reviewers could delete 8 of 12 and 5 of 24 guards with the suite staying green. Run it before a
-  release candidate (a few minutes; POSIX-only rows say SKIPPED on Windows, so run those in Debian too).
-- **Soak the blob store before a release candidate.** `python tools/soak_blob.py --seconds 600 --workers 4` runs the real command
-  line in several processes on one store with random kills and injected faults, then an oracle (every object hash-clean, every
-  `put` that exited 0 present, no pin naming an object that no killed `put --pin` explains, fresh `get`s byte-identical, no
-  traceback). Against the stub it takes minutes; `--server URL` runs it on a throwaway container. There are no field users, so this
-  is the test that stands in for them.
 - **A fix that closes a shape gets a guard that does not need to know the sites.** Naming
   siblings by hand missed some three rounds running (X10 → Y2 → Z8; Y4 → Z2, Z3). Prefer a
   test that fails for the *next* site too: the vault config compared byte for byte after

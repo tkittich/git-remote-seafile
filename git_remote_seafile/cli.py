@@ -65,10 +65,9 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
      "Test connection and discover refs", ()),
     ("check-safety", "git-remote-seafile check-safety <seafile://url>",
      "Run pre-flight safety checks (Trap 1 & 2)", ()),
-    ("login", "git-remote-seafile login [<server>] [--user NAME] [--store credential]",
+    ("login", "git-remote-seafile login [<server>] [--user NAME]",
      "Sign in with your username and password and save the API token (no desktop client needed)",
-     (("--user NAME", "The account to sign in as (asked for when omitted)"),
-      ("--store credential", "Keep the token in git's credential store, not in ~/.git-seafile.json"))),
+     (("--user NAME", "The account to sign in as (asked for when omitted)"),)),
     ("check-auth", "git-remote-seafile check-auth",
      "Verify active Seafile login", ()),
     ("gc", "git-remote-seafile gc <seafile://url> [--min-packs N | --tail] [--allow-low-disk] "
@@ -727,7 +726,7 @@ def _cmd_gc(rest: list[str]) -> int:
     try:
         from .config import RemoteConfig, remote_name_for_url
         helper = RemoteHelper("gc", url)
-        # A full gc keeps only what the refs it can list reach.  On Pro a folder
+        # A full gc mirrors only the refs it can list.  On Pro a folder
         # permission can hide refs from an account that is not the owner (ROADMAP
         # B2, measured); the tail merge prunes nothing, so only this path asks.
         risk = None if "--allow-non-owner" in rest else helper.client.hidden_history_risk(
@@ -736,7 +735,7 @@ def _cmd_gc(rest: list[str]) -> int:
             from .client import owner_advice
             advice = owner_advice(risk, "--allow-non-owner")
             return _error(
-                f"Compaction refused: {risk}; gc would delete the objects only those refs "
+                f"Compaction refused: {risk}; gc cannot see the refs "
                 f"reach. Nothing was changed. For gc, {advice}."
             )
         from .gc import compact_repository, describe_size_delta
@@ -1014,7 +1013,7 @@ def _cmd_desktop_url(rest: list[str]) -> int:
 
 def _cmd_snapshot(rest: list[str]) -> int:
     # Imported here: the snapshot tool is large and a `git push` never needs it.
-    from .snapshot.cli import main as snapshot_main
+    from .snapshot_tool import main as snapshot_main
     try:
         return int(snapshot_main(rest))
     except SystemExit as exc:  # argparse: --help, or a usage error
