@@ -214,7 +214,7 @@ def probe_link(remote: str, *, force: bool = False) -> dict[str, Any] | None:
         def push(index: int, worker: Any) -> bool:
             name = f"probe-{nonce}-{index}{_PART_SUFFIX}{nonce}"
             names.append(name)
-            return bool(worker.upload_file(rid, directory, name, data))
+            return bool(worker.upload_file(rid, directory, name, data, replace=True))
 
         started = time.perf_counter()
         if not push(0, client):

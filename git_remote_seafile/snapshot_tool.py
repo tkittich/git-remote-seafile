@@ -4584,7 +4584,7 @@ def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[s
     try:
         client.mkdir_p(rid, base)
         body = json.dumps(data, sort_keys=True).encode("ascii")
-        client.upload_file(rid, base, name, body)
+        client.upload_file(rid, base, name, body, replace=True)
     except Exception as exc:  # a marker must never fail the run that has just succeeded
         print(f"Warning: could not write {name}: {type(exc).__name__}: {exc}",
               file=sys.stderr, flush=True)
@@ -6396,7 +6396,7 @@ def _upload_all(
                 return None
             with fh:
                 reader = _HashingFile(fh, size, meter)
-                ok = worker.upload_file(rid, directory, temp, reader)
+                ok = worker.upload_file(rid, directory, temp, reader, replace=True)
             if not ok:
                 failed.append(f"{rel}: the server did not accept the upload")
                 return None
@@ -7258,7 +7258,7 @@ def payload_gc(
     if fresh != pending:
         _api(lambda: client.mkdir_p(rid, base), f"creating {base}")
         _api(lambda: client.upload_file(
-            rid, base, _PENDING_NAME, encode_pending(fresh)
+            rid, base, _PENDING_NAME, encode_pending(fresh), replace=True
         ), "writing gc state")
     if stopped_early:
         raise SnapshotError(
@@ -8950,7 +8950,7 @@ def probe_link(remote: str, *, force: bool = False) -> dict[str, Any] | None:
         def push(index: int, worker: Any) -> bool:
             name = f"probe-{nonce}-{index}{_PART_SUFFIX}{nonce}"
             names.append(name)
-            return bool(worker.upload_file(rid, directory, name, data))
+            return bool(worker.upload_file(rid, directory, name, data, replace=True))
 
         started = time.perf_counter()
         if not push(0, client):
@@ -10537,7 +10537,7 @@ def release_reused_marks(client: Any, rid: str, base: str, reused: "set[str]") -
         kept = {sha: stamp for sha, stamp in marks.items() if sha not in reused}
         if len(kept) == len(marks):
             return 0
-        client.upload_file(rid, base, _PENDING_NAME, encode_pending(kept))
+        client.upload_file(rid, base, _PENDING_NAME, encode_pending(kept), replace=True)
         return len(marks) - len(kept)
     except Exception:
         return 0

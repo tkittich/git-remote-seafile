@@ -84,7 +84,7 @@ def release_reused_marks(client: Any, rid: str, base: str, reused: "set[str]") -
         kept = {sha: stamp for sha, stamp in marks.items() if sha not in reused}
         if len(kept) == len(marks):
             return 0
-        client.upload_file(rid, base, _PENDING_NAME, encode_pending(kept))
+        client.upload_file(rid, base, _PENDING_NAME, encode_pending(kept), replace=True)
         return len(marks) - len(kept)
     except Exception:
         return 0

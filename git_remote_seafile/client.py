@@ -1727,9 +1727,9 @@ class SeafileClient:
         parent_dir: str,
         filename: str,
         content: Any,
-        replace: bool = True,
         progress_callback: Any = None,
         *,
+        replace: bool,
         attempts: int | None = None,
         read_timeout: float | None = None,
     ) -> bool:

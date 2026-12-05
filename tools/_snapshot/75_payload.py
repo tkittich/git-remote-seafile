@@ -504,7 +504,7 @@ def _upload_all(
                 return None
             with fh:
                 reader = _HashingFile(fh, size, meter)
-                ok = worker.upload_file(rid, directory, temp, reader)
+                ok = worker.upload_file(rid, directory, temp, reader, replace=True)
             if not ok:
                 failed.append(f"{rel}: the server did not accept the upload")
                 return None

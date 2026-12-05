@@ -608,7 +608,7 @@ class TestClientAPI(unittest.TestCase):
         session.post.return_value = MagicMock(status_code=200)
         self.client._transfer_session = MagicMock(return_value=session)
 
-        self.client.upload_file("repo1", "/seafile", ".git-lock.json", b"{}")
+        self.client.upload_file("repo1", "/seafile", ".git-lock.json", b"{}", replace=True)
 
         self.assertEqual(
             session.post.call_args[0][0],
@@ -629,7 +629,7 @@ class TestClientAPI(unittest.TestCase):
         self.client._transfer_session = MagicMock(return_value=session)
 
         with self.assertRaises(SeafileAPIError) as ctx:
-            self.client.upload_file("repo1", "/seafile", ".git-lock.json", b"{}")
+            self.client.upload_file("repo1", "/seafile", ".git-lock.json", b"{}", replace=True)
 
         message = str(ctx.exception)
         self.assertIn("https://seafile.example.com", message)
@@ -1022,7 +1022,7 @@ class TestClientAPI(unittest.TestCase):
         with patch("requests.post") as bare_post:
             # Upload post success
             self.client.session.post = MagicMock(return_value=MagicMock(status_code=200))
-            self.assertTrue(self.client.upload_file("repo1", "/seafile", "test.txt", b"content"))
+            self.assertTrue(self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True))
             bare_post.assert_not_called()
 
             # Post upload failure
@@ -1030,12 +1030,12 @@ class TestClientAPI(unittest.TestCase):
                 return_value=MagicMock(status_code=500, text="Upload failed")
             )
             with self.assertRaises(SeafileAPIError):
-                self.client.upload_file("repo1", "/seafile", "test.txt", b"content")
+                self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True)
 
         # Upload link failure
         self.client.session.get = MagicMock(return_value=MagicMock(status_code=403, text="Forbidden"))
         with self.assertRaises(SeafileAPIError):
-            self.client.upload_file("repo1", "/seafile", "test.txt", b"content")
+            self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True)
 
     def test_upload_file_retries_on_transient_error_and_succeeds(self):
         self.client.dir_exists = MagicMock(return_value=True)
@@ -1047,7 +1047,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.post = MagicMock(side_effect=[resp_fail, resp_ok])
 
         bio = io.BytesIO(b"hello rewindable")
-        self.assertTrue(self.client.upload_file("repo1", "/test", "file.txt", bio))
+        self.assertTrue(self.client.upload_file("repo1", "/test", "file.txt", bio, replace=True))
         self.assertEqual(self.client.session.post.call_count, 2)
 
     def test_a_caller_can_ask_for_one_attempt_and_a_short_wait(self):
@@ -1061,7 +1061,7 @@ class TestClientAPI(unittest.TestCase):
         )
         with self.assertRaises(SeafileAPIError):
             self.client.upload_file(
-                "repo1", "/test", "ref", b"sha\n", attempts=1, read_timeout=7,
+                "repo1", "/test", "ref", b"sha\n", attempts=1, read_timeout=7, replace=True
             )
         self.assertEqual(self.client.session.post.call_count, 1)
         timeout = self.client.session.post.call_args.kwargs["timeout"]
@@ -1074,7 +1074,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.post = MagicMock(
             side_effect=[MagicMock(status_code=502, text="Bad Gateway"), MagicMock(status_code=200)]
         )
-        self.assertTrue(self.client.upload_file("repo1", "/test", "f", b"x"))
+        self.assertTrue(self.client.upload_file("repo1", "/test", "f", b"x", replace=True))
         self.assertEqual(self.client.session.post.call_count, 2)
         self.assertGreaterEqual(self.client.session.post.call_args.kwargs["timeout"][1], 600)
 
@@ -1091,7 +1091,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.post = MagicMock(side_effect=[resp_fail, resp_ok])
 
         bio = io.BytesIO(b"payload")
-        self.assertTrue(self.client.upload_file("repo1", "/test", "file.txt", bio))
+        self.assertTrue(self.client.upload_file("repo1", "/test", "file.txt", bio, replace=True))
         self.assertEqual(self.client.session.post.call_count, 2)
         second_post_url = self.client.session.post.call_args_list[1][0][0]
         self.assertIn("link2", second_post_url)
@@ -1100,7 +1100,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.get = MagicMock(return_value=MagicMock(status_code=200, text='"https://seafile.example.com/seafhttp/upload-api/123"'))
         with patch.object(self.client, "_upload") as mock_upload:
             mock_upload.return_value = True
-            res = self.client.upload_file("repo1", "/seafile", "ref.txt", "ref: refs/heads/main\n")
+            res = self.client.upload_file("repo1", "/seafile", "ref.txt", "ref: refs/heads/main\n", replace=True)
             self.assertTrue(res)
             mock_upload.assert_called_once_with(
                 "repo1", "/seafile", "ref.txt", b"ref: refs/heads/main\n", True, None
@@ -1111,7 +1111,7 @@ class TestClientAPI(unittest.TestCase):
             mock_upload.return_value = True
             # Even if a file named 'pyproject.toml' exists in CWD, passing it as a string
             # must upload the string literal bytes rather than reading the file (N-16)
-            res = self.client.upload_file("repo1", "/seafile", "ref.txt", "pyproject.toml")
+            res = self.client.upload_file("repo1", "/seafile", "ref.txt", "pyproject.toml", replace=True)
             self.assertTrue(res)
             mock_upload.assert_called_once_with(
                 "repo1", "/seafile", "ref.txt", b"pyproject.toml", True, None
@@ -1203,7 +1203,7 @@ class TestStreamingTransfers(unittest.TestCase):
             tf.write(b"LARGE-LFS-PAYLOAD")
             path = Path(tf.name)
         try:
-            self.assertTrue(self.client.upload_file("repo1", "/lfs", "oid", path))
+            self.assertTrue(self.client.upload_file("repo1", "/lfs", "oid", path, replace=True))
         finally:
             path.unlink(missing_ok=True)
 
@@ -1217,7 +1217,7 @@ class TestStreamingTransfers(unittest.TestCase):
     def test_upload_still_accepts_bytes(self):
         """Small payloads (packfiles, refs) keep working unchanged."""
         captured = self._capture_upload()
-        self.assertTrue(self.client.upload_file("repo1", "/seafile", "test.txt", b"content"))
+        self.assertTrue(self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True))
         # The bytes are framed like every other upload (one multipart framing, one length rule), so the transfer layer
         # sees a reader over them: what matters is what is sent.
         self.assertEqual(captured["content"], b"content")
@@ -1261,7 +1261,7 @@ class TestStreamingTransfers(unittest.TestCase):
         captured = self._capture_upload()
         self.assertTrue(
             self.client.upload_file(
-                "repo1", "/test", "file.txt", b"12345", progress_callback=on_progress
+                "repo1", "/test", "file.txt", b"12345", progress_callback=on_progress, replace=True
             )
         )
         self.assertEqual(captured.get("content"), b"12345")
@@ -1481,7 +1481,7 @@ class TestStreamingTransfers(unittest.TestCase):
                 tf.write(b"STREAMED-PAYLOAD-BYTES")
                 path = Path(tf.name)
             try:
-                self.assertTrue(client.upload_file("repo1", "/lfs", "oid.bin", path))
+                self.assertTrue(client.upload_file("repo1", "/lfs", "oid.bin", path, replace=True))
             finally:
                 path.unlink(missing_ok=True)
         finally:
@@ -1675,7 +1675,7 @@ class TestTransferLinksAreNotTrustedBlindly(unittest.TestCase):
             return_value=MagicMock(status_code=200, text='"http://api-host:8000/upload-api/SECRETTOKEN"')
         )
         with self.assertRaises(SeafileAPIError) as ctx:
-            self.client.upload_file("repo1", "/d", "f.bin", b"abc")
+            self.client.upload_file("repo1", "/d", "f.bin", b"abc", replace=True)
         self.assertNotIn("SECRETTOKEN", str(ctx.exception))
 
 

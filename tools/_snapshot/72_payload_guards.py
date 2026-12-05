@@ -184,7 +184,7 @@ def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[s
     try:
         client.mkdir_p(rid, base)
         body = json.dumps(data, sort_keys=True).encode("ascii")
-        client.upload_file(rid, base, name, body)
+        client.upload_file(rid, base, name, body, replace=True)
     except Exception as exc:  # a marker must never fail the run that has just succeeded
         print(f"Warning: could not write {name}: {type(exc).__name__}: {exc}",
               file=sys.stderr, flush=True)
