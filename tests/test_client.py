@@ -352,7 +352,7 @@ class TestClientAPI(unittest.TestCase):
                 self.assertIsNone(self.client.get_file_bytes("repo1", "/newrepo/refs/heads/main"))
                 self.assertFalse(self.client.download_file_to("repo1", "/newrepo/refs/heads/main", dest))
                 # The listing asked about is the file's own folder, nothing wider.
-                listings = [u for u in self.calls if "/dir/" in u]
+                listings = [u.split("&_=")[0] for u in self.calls if "/dir/" in u]
                 self.assertTrue(listings and all(u.endswith("p=/newrepo/refs/heads") for u in listings), listings)
 
     def test_a_403_under_a_folder_that_exists_stays_an_error_that_names_the_permissions(self):
@@ -1957,7 +1957,8 @@ class TestSeafileClientOperations(unittest.TestCase):
             before = [e for e in siblings if "(" not in e["name"]]
         parent_listings = []
 
-        def get(url, timeout=None):
+        def get(url, timeout=None, **_kw):
+            url = url.split("&_=")[0]          # the one-off every listing carries
             if f"p=/r/{leaf}" in url and "(" not in url and "%28" not in url:
                 return MagicMock(status_code=404)  # the directory does not exist yet
             if not url.endswith("p=/r") and copy_status != 200:

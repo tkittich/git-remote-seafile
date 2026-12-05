@@ -17,6 +17,10 @@ KINDS = ("delete_entry", "delete_file_checked", "batch_delete_files", "rename_en
 
 #: (file, function, call) -> (how many, pattern, verdict, what it removes or overwrites)
 INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
+    ("client.py", "_drop_mkdir_copies", "delete_entry"): (1, "folder", "residual", "a numbered folder a concurrent mkdir made, after listing it empty"),
+    ("client.py", "_upload", "delete_entry"): (1, "own", "residual", "the own landing of a write-once upload stored at a wrong size, before the resend"),
+    ("client.py", "delete_file_checked", "delete_entry"): (1, "shared", "safe", "a wrapper: its callers are in the blob store"),
+    ("client.py", "rename_entry", "rename_entry_result"): (1, "shared", "safe", "a wrapper"),
     ("cli.py", "_cmd_set_head", "overwrite"): (1, "shared", "residual", "HEAD, without the lock: the default branch only"),
     ("cli.py", "_doctor", "delete_entry"): (1, "own", "safe", "the doctor's probe file"),
     ("cli.py", "_doctor", "overwrite"): (1, "own", "safe", "the doctor's probe file"),
@@ -60,7 +64,7 @@ def found() -> "collections.Counter[tuple[str, str, str]]":
     out: "collections.Counter[tuple[str, str, str]]" = collections.Counter()
     for path in sorted(PACKAGE.rglob("*.py")):
         rel = path.relative_to(PACKAGE).as_posix()
-        if rel.startswith("blob/") or rel == "client.py":
+        if rel.startswith("blob/"):
             continue
 
         def walk(node: ast.AST, function: str, rel: str = rel) -> None:

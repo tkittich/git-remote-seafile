@@ -1629,6 +1629,11 @@ class SeafileClient:
             f"Please specify the library UUID in the remote URL (seafile://<uuid>/...)."
         )
 
+    def _ask_now(self, url: str) -> requests.Response:
+        """A GET that a cache keyed on the URL cannot answer from before a write: a one-off ``_`` and ``Cache-Control: no-cache``.  Every listing and file read, because the git
+        helper decides from them (who holds the lock, what a ref says); Seafile ignores the parameter.  Not a proof: a cache that ignores the nonce still answers."""
+        return self.session.get(f"{url}&_={os.urandom(8).hex()}", timeout=self.timeout, headers={"Cache-Control": "no-cache"})
+
     def list_dir(self, repo_id: str, path: str = "/", *, fresh: bool = False) -> list[dict[str, Any]]:
         """List entries in a directory. Returns empty list if directory does not exist (see ``list_dir_checked``).
 
@@ -1649,12 +1654,7 @@ class SeafileClient:
     def list_dir_listing(self, repo_id: str, path: str = "/", *, fresh: bool = False) -> "Listing | None":
         """The entries of a directory **with the folder's own id** (the ``oid`` response header), or ``None`` when it does not exist."""
         clean_path = ("/" + path.strip("/")).rstrip("/") or "/"
-        url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
-        headers = None
-        if fresh:
-            url += f"&_={os.urandom(8).hex()}"
-            headers = {"Cache-Control": "no-cache"}
-        resp = self.session.get(url, timeout=self.timeout, headers=headers) if headers else self.session.get(url, timeout=self.timeout)
+        resp = self._ask_now(f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}")
         if resp.status_code == 404:
             return None
         if resp.status_code != 200:
@@ -1687,8 +1687,7 @@ class SeafileClient:
             return True
         if (repo_id, clean_path) in self._known_dirs:
             return True
-        url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
-        resp = self.session.get(url, timeout=self.timeout)
+        resp = self._ask_now(f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}")
         if resp.status_code == 200:
             self._known_dirs.add((repo_id, clean_path))
             return True
@@ -1982,8 +1981,7 @@ class SeafileClient:
         bytes, and a planted 200 MiB one was otherwise buffered whole.
         """
         clean_path = "/" + file_path.strip("/")
-        url = f"{self.server_url}/api2/repos/{repo_id}/file/?p={quote(clean_path, safe='/')}"
-        resp = self.session.get(url, timeout=self.timeout)
+        resp = self._ask_now(f"{self.server_url}/api2/repos/{repo_id}/file/?p={quote(clean_path, safe='/')}")
         if resp.status_code == 404:
             return None
         if resp.status_code != 200:
