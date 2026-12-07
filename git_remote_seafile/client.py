@@ -49,7 +49,7 @@ def _denied_hint(resp: requests.Response, verb: str) -> str:
 #: (``refs/heads/feature/``), a payload view -- and may sit among their own files,
 #: so a copy of it is named and left (the maintainer, after review 4f1cdd4).
 _LAYOUT_DIR_NAMES = frozenset({
-    ".git-lock.d", "refs", "heads", "tags", "objects", "pack", "lfs", "payload",
+    ".git-lock.d", "refs", "heads", "tags", "objects", "pack", "aside", "lfs", "payload",
 })
 
 _HEX2 = re.compile(r"[0-9a-f]{2}")

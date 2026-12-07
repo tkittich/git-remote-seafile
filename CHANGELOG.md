@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- `git-remote-seafile gc --prune [--grace-days N]` removes what no branch or tag reaches: one run sets it aside in `objects/aside/` (clones stop receiving it), a run at least N days later (default 7) drops it. Never automatic. See USER_GUIDE section 10.1.
+
 ## [0.10.12] - 2026-12-08
 
 A fixes-only release of the 0.10 line, from reviews of taking and restoring snapshots.

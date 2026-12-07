@@ -445,6 +445,60 @@ class RealServerTests(unittest.TestCase):
         names = [e["name"] for e in self.client.list_dir(self.rid, f"/{self.base}/{name}")]
         self.assertFalse([n for n in names if "SFConflict" in n], names)
 
+    def test_prune_sets_aside_rescues_and_drops_on_a_real_server(self):
+        """``gc --prune``: the server's own times, listings, uploads and deletes.  The grace period cannot
+        be waited out here, so the last run is told the server's clock is three days on."""
+        import unittest.mock
+
+        from git_remote_seafile import prune
+
+        name = "gc_prune"
+        src = self._repo(f"src_{name}")
+        self._git(["config", "seafile.autogc", "false"], src)
+        self._git(["remote", "add", "origin", self._url(name)], src)
+        self._commit(src, "keep.txt", "keep
+", "keep")
+        self._git(["push", "-q", "origin", "main"], src)
+        self._git(["checkout", "-q", "-b", "doomed"], src)
+        self._commit(src, "secret.txt", "secret
+", "secret")
+        secret = self._git(["rev-parse", "HEAD"], src).stdout.strip()
+        self._git(["push", "-q", "origin", "doomed"], src)
+        self._git(["push", "-q", "origin", ":doomed"], src)
+        base = f"/{self.base}/{name}"
+
+        def run():
+            result = prune.prune_repository(self.client, self.rid, base, grace_days=1, allow_low_disk=True)
+            self.assertEqual(result["status"], "ok", result)
+            return result
+
+        def cloned(label):
+            dst = self.tmp / f"dst_{name}_{label}"
+            self._git(["clone", "-q", self._url(name), str(dst)], self.tmp)
+            self.assertEqual(self._git(["fsck", "--no-dangling"], dst, check=False).returncode, 0)
+            return self._git(["cat-file", "-e", secret], dst, check=False).returncode == 0
+
+        self.assertGreater(run()["set_aside"], 0)
+        self.assertFalse(cloned("aside"))
+        self.assertEqual(run()["dropped"], 0)
+        self.client.upload_file(self.rid, f"{base}/refs/heads", "doomed", (secret + "
+").encode(), replace=True)
+        self.assertGreater(run()["rescued"], 0)
+        self.assertTrue(cloned("rescued"))
+        self._git(["push", "-q", "origin", ":doomed"], src, check=False)
+        self.client.delete_entry(self.rid, f"{base}/refs/heads/doomed")
+        run()
+        real = prune._stamp
+
+        def later(entry):
+            value = real(entry)
+            return value + 3 * 86400 if value and str(entry.get("name", "")).startswith("now-") else value
+
+        with unittest.mock.patch.object(prune, "_stamp", later):
+            self.assertGreater(run()["dropped"], 0)
+        self.assertFalse(cloned("dropped"))
+        self.assertEqual(run()["dropped"], 0)
+
     # -- concurrency ----------------------------------------------------------------
     def test_concurrent_pushers_through_the_lock_leave_no_conflict_copies(self):
         url = self._url("fan")

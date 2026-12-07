@@ -91,7 +91,8 @@ def detect_object_format(pack_names: list[str]) -> str:
     return "sha1"
 
 
-def refs_outside_namespaces(client: SeafileClient, repo_id: str, repo_path: str) -> list[str]:
+def refs_outside_namespaces(client: SeafileClient, repo_id: str, repo_path: str,
+                            *, numbered_too: bool = False) -> list[str]:
     """Ref files under ``<repo_path>/refs`` the mirror would not carry.
 
     The remote is a plain file store, so refs outside ``refs/heads`` and
@@ -101,6 +102,9 @@ def refs_outside_namespaces(client: SeafileClient, repo_id: str, repo_path: str)
     permanently while the ref file itself survived, broken.  Returns one
     human-readable entry per problem (off-namespace refs, and files whose
     names git could not treat as refs); empty means "safe to mirror".
+
+    *numbered_too* reports ``main (1)`` as well: a run that drops objects must not
+    ignore a file that may be the only name of somebody's commit.
     """
     root = f"{repo_path.rstrip('/')}/refs"
     problems: list[str] = []
@@ -125,6 +129,8 @@ def refs_outside_namespaces(client: SeafileClient, repo_id: str, repo_path: str)
                         "`git-remote-seafile doctor <url>` lists every one)"
                     )
                 elif is_numbered_copy(name) and is_valid_ref_name(f"refs/{prefix}x"):
+                    if numbered_too:
+                        problems.append(f"{full} (a numbered copy of a ref)")
                     continue          # never a ref (the ref walk names it and skips it), and gc removes no object
                 elif not is_valid_ref_name(full):
                     problems.append(f"{full} (not a valid git ref name)")

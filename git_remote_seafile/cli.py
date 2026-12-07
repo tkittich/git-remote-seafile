@@ -70,14 +70,19 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
      (("--user NAME", "The account to sign in as (asked for when omitted)"),)),
     ("check-auth", "git-remote-seafile check-auth",
      "Verify active Seafile login", ()),
-    ("gc", "git-remote-seafile gc <seafile://url> [--min-packs N | --tail] [--allow-low-disk] "
-           "[--allow-non-owner]",
+    ("gc", "git-remote-seafile gc <seafile://url> [--min-packs N | --tail | --prune [--grace-days N]] "
+           "[--allow-low-disk] [--allow-non-owner]",
      "Compact multiple remote packfiles",
      (("--min-packs N",
        "Only compact when the remote holds at least N packfiles (default: 2)"),
       ("--tail",
        "Run exactly what seafile.autogc runs: merge only the small packfiles, "
        "leave large ones in place, no pruning"),
+      ("--prune",
+       "Remove what no branch or tag reaches: this run sets it aside, a run at least the grace "
+       "period later drops it. Never automatic"),
+      ("--grace-days N",
+       "With --prune: how long a set-aside object waits before it is dropped (default 7, at least 1)"),
       ("--allow-low-disk",
        "Start even when the temporary directory looks too small for the download "
        "(about twice the packs' size)"),
@@ -714,12 +719,49 @@ def _gc_tail(url: str, allow_low_disk: bool = False) -> int:
     return 0
 
 
+def _grace_days(rest: list[str]) -> float | None:
+    """``--grace-days N`` / ``--grace-days=N``: the number, ``None`` when absent, 0 when unreadable."""
+    for index, arg in enumerate(rest):
+        if arg == "--grace-days" or arg.startswith("--grace-days="):
+            raw = arg.partition("=")[2] if "=" in arg else (rest[index + 1] if index + 1 < len(rest) else "")
+            try:
+                return float(raw)
+            except ValueError:
+                return 0.0
+    return None
+
+
+def _gc_prune(helper: Any, url: str, grace: float | None, allow_low_disk: bool) -> int:
+    from .config import RemoteConfig, remote_name_for_url
+    from .prune import DEFAULT_GRACE_DAYS, prune_repository
+
+    days = DEFAULT_GRACE_DAYS if grace is None else grace
+    res = prune_repository(helper.client, helper.repo_id, helper.repo_path, grace_days=days,
+                           config=RemoteConfig.load(remote_name_for_url(url)), allow_low_disk=allow_low_disk)
+    if res["status"] == "error":
+        return _error(f"Prune stopped, nothing was dropped: {res['message']}")
+    print(f"Set aside {res['set_aside']} object(s) no branch or tag reaches; brought back {res['rescued']}; "
+          f"dropped {res['dropped']}.")
+    if res["set_aside"]:
+        print(f"What was set aside is dropped by a run of 'gc --prune' at least {days:g} day(s) from now.")
+    if res["dropped"]:
+        print("Dropped objects stay in the library's history and trash until those expire.")
+    return 0 if res["status"] == "ok" else 1
+
+
 def _cmd_gc(rest: list[str]) -> int:
-    positional = _positional_args(rest, value_options=("--min-packs",))
+    positional = _positional_args(rest, value_options=("--min-packs", "--grace-days"))
     if not positional:
         return _usage("gc")
     url = positional[0]
     allow_low_disk = "--allow-low-disk" in rest
+    prune = "--prune" in rest
+    grace = _grace_days(rest)
+    if (grace is not None and not prune) or (prune and any(a == "--tail" or a.startswith("--min-packs") for a in rest)):
+        return _usage("gc")
+    if grace is not None and not grace >= 1:
+        sys.stderr.write("--grace-days takes a number of days, at least 1\n")
+        return 2
     if "--tail" in rest:
         return _gc_tail(url, allow_low_disk)
     min_packs = _parse_min_packs(rest)
@@ -738,6 +780,8 @@ def _cmd_gc(rest: list[str]) -> int:
                 f"Compaction refused: {risk}; gc cannot see the refs "
                 f"reach. Nothing was changed. For gc, {advice}."
             )
+        if prune:
+            return _gc_prune(helper, url, grace, allow_low_disk)
         from .gc import compact_repository, describe_size_delta
         res = compact_repository(
             helper.client,

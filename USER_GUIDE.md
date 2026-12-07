@@ -693,6 +693,7 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 | `push`, also several at the same time | Yes under the setup above: the lock makes them take turns. |
 | A push under unusual conditions (old answers from a cache, a stalling network, a machine that sleeps) | **Not guaranteed**: one branch update can be lost. Its commits stay in the pusher's clone, and `gc` does not remove them from the remote. |
 | `gc`, `gc --tail`, automatic tail merge | Yes: they remove no object. |
+| `gc --prune` | Sets aside, and a later run drops. A branch deleted by mistake is gone after the grace period and one more run; a push stalled longer than the grace period is not covered. |
 | `push origin :branch` (deleting a remote branch) | **Not guaranteed** if the request is delayed or repeated: it can remove a branch pushed again in the meantime. |
 | `unlock --force` | It refuses when a push renews the lock while it watches (one lease). A push stalled for a whole lease still looks abandoned. |
 | Git LFS upload | Yes under the setup above, except two machines repairing one damaged object at the same moment: **not guaranteed** (see [LIMITATIONS.md](LIMITATIONS.md)); run the push again from one machine. |
@@ -733,6 +734,21 @@ git-remote-seafile gc seafile://code/myproject
 - **Obsolete packs are deleted only after the consolidated packfile is verified.** The remote pack directory is listed again and every new `.pack`/`.idx` must be present at the size it has locally, and each is then downloaded once and compared by SHA-256 with what was uploaded (about 0.015 s per MiB, under the lock already held). An upload that returned success is not evidence that the bytes are there — a truncated write, a quota error a proxy answered `2xx`, and an `.idx` that never landed all look identical from the client — and what gc deletes are the packfiles the repository is *currently* served from. When the check cannot be satisfied (a file missing, a size that disagrees, or a listing that fails) gc refuses, names what it could not verify, and leaves every old packfile in place: until the new ones are proven present, they are still the only complete copy. Deletions that fail individually are named on stderr and in the result summary and simply remain for a later `gc` run. If ownership is lost part-way through the deletions, the run stops there, reports it, and leaves the rest — the consolidated packfiles are already verified by that point, so nothing is lost. That outcome is reported as `status: "incomplete"` and the command exits non-zero rather than printing a plain success, so a scheduled job can tell it from a compaction that finished; the leftovers are unreferenced and a later `gc` removes them.
 - **Scratch space**: compaction downloads the remote's packfiles, repacks them, and re-uploads the result, all under the system temporary directory. Point `TMPDIR` (Linux/macOS) or `TEMP`/`TMP` (Windows) at a volume with room for roughly 2–3× the repository's packed size before compacting a large library; otherwise the run fails late, after it has already taken the lock.
 
+#### Removing what no branch or tag reaches: `--prune`
+
+`gc` and the tail merge remove no object. To shed deleted branches and rewritten history:
+
+```bash
+git-remote-seafile gc seafile://code/myproject --prune
+```
+
+- **Two runs.** The first moves what no branch or tag reaches into `objects/aside/`, which clones do not read. A run at least `--grace-days` later (default 7, at least 1) drops it. Run it now and then, or from a weekly job; it is never automatic.
+- **A branch deleted by mistake is gone from the server** after the grace period and one more run. Each run names the lost branches and tags whose commits nothing else holds. To get one back, **push it again** from a clone that has it (do not restore the ref file in the web interface).
+- **A leaked secret must still be changed.** New clones stop receiving it after the first run, but it stays in the library's history and trash until they expire, and in every clone that already has it.
+- It stops, deleting nothing, on a numbered or conflict copy of a ref, a ref outside `refs/heads` and `refs/tags`, a ref whose objects are missing, or an unreadable packfile. On Seafile Professional run it as the library's owner.
+- It downloads the whole repository and uploads only what it rewrites.
+- Not covered: a push that stalls for longer than the grace period between reading the refs and writing one. Older versions ignore `objects/aside/`.
+
 ### 10.2 Automatic Detection & Notification (when `seafile.autogc` is off)
 With `seafile.autogc false`, whenever you push, `git-remote-seafile` checks the number of *small* remote packfiles — packs below half of `seafile.gcmaxpackmib` (default 1 GiB, so below 512 MiB). Larger packs are frozen and never counted:
 - If the small-pack count reaches **20** (or custom threshold), it prints a non-intrusive tip to your terminal:
@@ -767,7 +783,7 @@ Understanding how `git-remote-seafile` handles complex Git workflows and remote 
 
 #### 2. Rollbacks & Force Pushes (`git reset --hard`, `git push --force`)
 - **Fast & Safe**: A force-push (`+refs/heads/main`) updates the remote branch ref to the older commit SHA without uploading any unnecessary packfiles.
-- **Storage Lifecycle & Pruning**: The rolled-back commits remain in existing packfiles as *unreachable (dangling) objects*. Compaction (`git-remote-seafile gc`) replaces the remote packfiles with an optimized packfile and **keeps unreachable objects**: it cannot prove that the refs it read are the newest, and removing on an old answer lost data. To shed them, push into a new, empty remote folder and remove the old one. Obsolete packfiles are removed from the repository immediately; raw block storage reclamation on the Seafile server requires the server administrator to run `seaf-gc` after the library's history retention window.
+- **Storage Lifecycle & Pruning**: The rolled-back commits remain in existing packfiles as *unreachable (dangling) objects*. Compaction (`git-remote-seafile gc`) replaces the remote packfiles with an optimized packfile and **keeps unreachable objects**: it cannot prove that the refs it read are the newest, and removing on an old answer lost data. To shed them, run `gc --prune` ([§10.1](#101-manual-compaction)). Obsolete packfiles are removed from the repository immediately; raw block storage reclamation on the Seafile server requires the server administrator to run `seaf-gc` after the library's history retention window.
 
 #### 3. Branching & Multi-Branch Management
 - **Branch Independence**: Every branch has its own ref file (`refs/heads/<branch>`). Pushing a new branch only uploads objects unique to that branch (base commits on `main` are not re-uploaded).
@@ -1031,7 +1047,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | **One object cannot be split.** A single blob larger than the cap becomes one larger pack. | It uploads in chunks and works, but it is not subject to the cap and a merge never moves it. | Nothing; it is frozen where it stands. |
 | **Git for Windows cannot handle a 4 GiB+ blob with `core.autocrlf=true`** (its default). Measured: `git add` silently truncated a 5 GiB file to 1 GiB, and `git clone` of a real 5 GiB blob did not finish in 240 s. With `core.autocrlf=false` the same file added in 110 s and cloned in 11 s, byte-identical. | A very large raw-data file can be **silently corrupted at `git add`** before the helper ever sees it, and cannot be recovered from git afterwards. | Set `core.autocrlf=false` *before* adding such files (or mark them `-text` in `.gitattributes`), or use the snapshot tool, which always stages byte-exact. The helper warns when it sees a 4 GiB+ pack on Windows. |
 | **Deleting history does not free server space immediately.** Removing a pack removes it from the library; the blocks are reclaimed only when the server's garbage collection runs after its retention window. | Compaction removes superseded packs and keeps every object; the server's disk follows when `seaf-gc` runs. | A server-administrator task. |
-| **Tail merge never prunes.** It is a pure union of the small packs. | Objects from deleted branches survive, through a full `gc` too. | Run `git-remote-seafile gc <url>` occasionally for re-deltification; to shed objects, push into a new remote folder. |
+| **Tail merge never prunes.** It is a pure union of the small packs. | Objects from deleted branches survive, through a full `gc` too. | Run `git-remote-seafile gc <url>` occasionally for re-deltification; to shed objects, `gc --prune`. |
 | **Merging and `gc` need scratch space.** Measured: scratch about 2x the data, memory about the data size while git maps the packs. | A large manual `gc` can fail late if the temp volume is small. | Point `TMPDIR` / `TEMP` at a volume with 2–3x the repository's packed size. |
 
 #### Servers and libraries
