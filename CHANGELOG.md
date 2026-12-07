@@ -14,6 +14,7 @@ A fixes-only release of the 0.10 line: snapshot retention could drop a deleted b
 ### Fixed
 - **The `--payload-accept-loss` a scheduled `--payload-keep` job must carry also accepted a deleted or force-pushed branch or tag**: the run printed a warning, exited 0 and replaced its record, and a later run deleted the objects. The flag now accepts expiry only.
 - **A tag moved forward lost its pinned snapshot with no warning** under `--payload-keep`. A tag that points anywhere else than recorded now counts as lost.
+- `--payload-keep` crashed (nothing was deleted) on a non-ASCII branch or tag name where Python cannot encode it, such as the C locale with UTF-8 mode off.
 
 ### Added
 - `--payload-accept-rewrite REF=ID` (repeatable) accepts one lost branch or tag, as the refusal prints it. The values must be exactly the losses found, so one left in a job stops the next run. `--json` lists them in `result.lost_refs`.

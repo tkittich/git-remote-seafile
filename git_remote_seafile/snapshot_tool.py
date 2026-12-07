@@ -6886,9 +6886,10 @@ def _hashes_in_history(
         if keep is None:
             commits = [c for c in git(repo, None, ["rev-list", "--all"], cwd=Path(td)).stdout.split() if c]
         else:
-            refs = git(repo, None, ["for-each-ref", "--format=%(refname)"], cwd=Path(td)).stdout.split()
+            # Ids, not names: a name Python cannot encode (the C locale) never goes on a command line.
+            refs = git(repo, None, ["for-each-ref", "--format=%(objectname)"], cwd=Path(td)).stdout.split()
             kept: set[str] = set()
-            for ref in refs:
+            for ref in sorted(set(refs)):
                 kept.update(git(repo, None, ["rev-list", f"--max-count={keep}", ref],
                                 cwd=Path(td)).stdout.split())
             commits = sorted(kept)
