@@ -263,8 +263,8 @@ reports; with `--payload-delete` it **sets aside, and in a later run deletes**:
 
 - an object no snapshot references, whose listed time is at least `--payload-grace-days`
   old (default 7, minimum 1), is renamed to `<name>.gc-<run>`. Nothing is deleted
-  by the run that renames it. A writer never counts an aside name as stored, and
-  uploads the object again;
+  by the run that renames it. A writer never counts an aside name as stored: it
+  uploads the object again, or, for a snapshot it is about to push, renames the aside copy back;
 - a later run deletes an aside name only if it listed it **before reading the
   history**, the history does not reference the object, and the run that set it
   aside is a grace period old. Both times are the server's, on the run files in

@@ -59,6 +59,23 @@ def _download_aside(client: Any, rid: str, source_path: str, part: Path, size: i
     return False
 
 
+def take_back_aside(client: Any, rid: str, base: str, wanted: dict[str, int]) -> set[str]:
+    """Rename back the objects of *wanted* (``{sha: size}``) a retention run set aside; those now stored.
+
+    For a push that names them and has nothing under their name: a snapshot not yet pushed when the
+    run looked, whose source may since have changed.  Safe beside a retention run, which only ever
+    deletes aside names."""
+    for sha, size in wanted.items():
+        folder = f"{base}/{object_dir(sha)}"
+        for entry in client.list_dir(rid, folder):
+            match = _ASIDE_NAME.match(str(entry.get("name", "")))
+            if match and match.group(1) == sha and entry.get("size") == size:
+                if client.rename_entry(rid, f"{folder}/{entry['name']}", sha):
+                    break
+    held = _remote_objects(client, rid, base, set(wanted))
+    return {sha for sha, size in wanted.items() if held.get(sha) == size}
+
+
 def _download_verified(
     client: Any, rid: str, source_path: str, dest: Path, item: dict[str, Any], scratch: Path
 ) -> str | None:

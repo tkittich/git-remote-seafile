@@ -2170,6 +2170,43 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertIn(key, self.server_files())
 
+    def test_a_push_takes_back_an_object_set_aside_since_its_snapshot_was_made(self):
+        """Round 51 F1: the snapshot was not pushed when retention looked, and its file changed since."""
+        self.assertEqual(self.snapshot()[0], 0)
+        reuse = os.urandom(2500)
+        key = self.orphan(reuse)
+        (self.src / "reuse.bin").write_bytes(reuse)
+        with unittest.mock.patch.object(snap, "push_snapshot", side_effect=snap.SnapshotError("net down")):
+            self.assertNotEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
+        self.assertEqual(len(self.aside(key)), 1)
+        (self.src / "reuse.bin").write_bytes(os.urandom(2600))
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn(key, self.server_files())
+        self.assertEqual(self.aside(key), [])
+
+    def test_a_name_another_run_took_first_does_not_stop_the_run(self):
+        orphan = self._marked_orphan()
+        self.age_runs(2)
+        real = snap._start_run
+
+        def another_run_deletes_it(*args):
+            started = real(*args)
+            for key in self.aside(orphan):
+                del self.stub.files[REPO_ID][key]
+            return started
+
+        with unittest.mock.patch.object(snap, "_start_run", another_run_deletes_it):
+            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("deleted 0 object(s)", out)
+
+    def test_a_run_is_timed_from_its_last_rename(self):
+        orphan = self._marked_orphan()
+        run = self.aside(orphan)[0].rsplit(".gc-", 1)[1]
+        self.assertEqual(self.stub.files[REPO_ID][f"{self.base}/gc-runs/{run}"], b"2\n")
+
     def test_gc_protects_the_objects_of_an_unpushed_local_snapshot(self):
         self.assertEqual(self.snapshot()[0], 0)
         s2 = os.urandom(6000)

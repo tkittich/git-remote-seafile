@@ -629,6 +629,7 @@ def verify_payload_before_push(
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     held = _remote_objects(client, rid, base, set(needed))
     missing = {sha for sha, size in needed.items() if held.get(sha) != size}
+    missing -= take_back_aside(client, rid, base, {sha: needed[sha] for sha in missing})
     if not missing:
         return
     current = {item["sha256"]: item for item in (manifest or {}).get("files", [])}
@@ -677,6 +678,7 @@ def verify_payload_after_push(
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     held = _remote_objects(client, rid, base, set(needed))
     missing = {sha for sha, item in needed.items() if held.get(sha) != item["size"]}
+    missing -= take_back_aside(client, rid, base, {sha: needed[sha]["size"] for sha in missing})
     if not missing:
         return
     redo = {

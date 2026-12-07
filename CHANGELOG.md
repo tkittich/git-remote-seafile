@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
-- **`--payload-gc --payload-delete` could delete an object a snapshot had just reused, and both runs reported success.** A run now only sets unused objects aside (`<name>.gc-<run>`); a later run deletes what it listed before reading the history, that the history does not name and that has stayed aside for the grace period. `restore` and `--payload-verify` read a set-aside copy. Every machine that runs retention must be updated: an older one still deletes at once.
+- **`--payload-gc --payload-delete` could delete an object a snapshot had just reused, and both runs reported success.** A run now only sets unused objects aside (`<name>.gc-<run>`); a later run deletes what it listed before reading the history, that the history does not name and that has stayed aside for the grace period. A push renames back what it needs; `restore` and `--payload-verify` read a set-aside copy (0.10.10 or later only: an older client cannot until a retention run renames it back). Every machine that runs retention must be updated: an older one still deletes at once.
 
 - **`unlock --force` failed on a lock ticket that could not be read, advising `--force`.** It now watches that ticket's listing entry for 10 minutes and deletes it only if it stands still.
 

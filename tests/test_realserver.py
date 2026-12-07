@@ -465,11 +465,13 @@ class RealServerTests(unittest.TestCase):
             clones.append(d)
 
         codes: dict[int, int] = {}
+        said: dict[int, str] = {}
 
         def push(i, d):
             p = subprocess.run(["git", "push", "origin", f"b{i}:b{i}"], cwd=str(d), env=self.env,
                                capture_output=True, text=True, timeout=600)
             codes[i] = p.returncode
+            said[i] = p.stderr
 
         threads = [threading.Thread(target=push, args=(i, d)) for i, d in enumerate(clones)]
         for t in threads:
@@ -477,7 +479,7 @@ class RealServerTests(unittest.TestCase):
         for t in threads:
             t.join()
 
-        self.assertEqual(sorted(codes.values()), [0] * n, codes)
+        self.assertEqual(sorted(codes.values()), [0] * n, {i: said[i][-1500:] for i, code in codes.items() if code})
         heads = [e["name"] for e in self.client.list_dir(self.rid, f"/{self.base}/fan/refs/heads")]
         self.assertEqual(sorted(heads), sorted(["main"] + [f"b{i}" for i in range(n)]))
         self.assertFalse([h for h in heads if "SFConflict" in h], heads)

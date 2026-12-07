@@ -55,6 +55,11 @@ def _run_times(client: Any, rid: str, base: str) -> dict[str, float]:
     return times
 
 
+def _listed(client: Any, rid: str, path: str) -> bool:
+    folder, _, name = path.rpartition("/")
+    return any(entry.get("name") == name for entry in client.list_dir(rid, folder))
+
+
 def _start_run(client: Any, rid: str, base: str) -> tuple[str, dict[str, float]]:
     """Write this run's file; its listed mtime is the only clock a deletion is timed on."""
     run = os.urandom(8).hex()
@@ -128,8 +133,8 @@ def add_payload_gc_arguments(parser: Any) -> None:
         type=float,
         default=DEFAULT_GRACE_DAYS,
         metavar="DAYS",
-        help=f"with --payload-gc: how long an object must stay unreferenced before it is "
-        f"deleted (default {DEFAULT_GRACE_DAYS:g}, minimum {_MIN_GRACE_DAYS:g})",
+        help=f"with --payload-gc: how old an unreferenced object must be to be set aside, and "
+        f"how long it must stay aside before it is deleted (default {DEFAULT_GRACE_DAYS:g}, minimum {_MIN_GRACE_DAYS:g})",
     )
 
 
@@ -522,8 +527,8 @@ def payload_gc(
     print(f"set aside: {len(aside)} object(s), {total(aside, aside)}; for at least {grace_days:g} day(s) "
           f"and unused (deletable): {len(old_aside)}, {total(old_aside, aside)}")
     if wanted_back:
-        print(f"  {len(wanted_back)} set-aside object(s) are in use again; a restore reads them where they "
-              "are, and the next --payload-delete run renames them back")
+        print(f"  {len(wanted_back)} set-aside object(s) are in use again; a restore (0.10.10 or later) reads "
+              "them where they are, and the next --payload-delete run renames them back")
     if others:
         print(f"other  : {others} entry(ies) that are not objects (left alone)")
     if missing:
@@ -583,10 +588,11 @@ def payload_gc(
             client.rename_entry(rid, where(name), f"{origin}.gc-{run}")
             still_used.add(run)
         elif now - runs[since] >= grace:
-            if not client.delete_entry(rid, where(name)):
+            if client.delete_entry(rid, where(name)):
+                deleted += 1
+                freed += aside[name]
+            elif _listed(client, rid, where(name)):          # gone already: another run, or a writer took it back
                 raise SnapshotError(f"the server refused to delete {name}")
-            deleted += 1
-            freed += aside[name]
         else:
             still_used.add(since)
     # Set aside what is unused and older than the grace period: a younger one may belong to a run
@@ -595,11 +601,15 @@ def payload_gc(
         if now - changed.get(name, now) < grace:
             continue
         if not client.rename_entry(rid, where(name), f"{name}.gc-{run}"):
-            raise SnapshotError(f"the server refused to set aside {name}")
+            if _listed(client, rid, where(name)):
+                raise SnapshotError(f"the server refused to set aside {name}")
+            continue
         set_aside += 1
         still_used.add(run)
         if index % 100 == 0:
             print(f"set aside [{index}/{len(unused)}]", flush=True)
+    if set_aside:      # the grace period counts from the last rename, not from the start of a long run
+        client.upload_file(rid, f"{base}/{_RUNS_DIR}", run, b"2\n", replace=True)
     # A run file nothing carries any more.  Only an old one: a younger one may be a run in progress.
     for other, stamp in sorted(runs.items()):
         if other not in still_used and (other == run or now - stamp >= grace):
