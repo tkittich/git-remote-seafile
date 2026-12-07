@@ -57,8 +57,8 @@ dying with no output. The fields:
 | `error` | the last `Error:` line, or `null` |
 | `result` | facts of the mode (below); keys are only ever added to, never removed |
 
-`payload-gc` adds `result.lost_refs` (`ref`, `id`) when a branch or tag recorded by the last delete run
-is gone or moved: a delete run then fails until a person accepts each one, which is not a failed connection.
+`payload-gc` adds `result.lost_refs` (`ref`, `id`), in a report too, when a branch or tag recorded by the last
+delete run is deleted, moved or force-pushed: a delete run then fails until a person accepts each one, which is not a failed connection.
 
 A real `--status --json` document (from a local vault that had recorded
 change records but never pushed):

@@ -52,7 +52,16 @@ class _LostRef(NamedTuple):
     why: str
 
     def option(self) -> str:
-        return "--payload-accept-rewrite " + shlex.quote(f"{self.ref}={self.old[:12]}")
+        """The option to paste.  Windows: cmd keeps single quotes, so double ones where they are safe."""
+        value = f"{self.ref}={self.old[:12]}"
+        if os.name != "nt" or any(c in value for c in '$`%"'):
+            return "--payload-accept-rewrite " + shlex.quote(value)
+        return "--payload-accept-rewrite " + (value if re.fullmatch(r"[\w./=-]+", value) else f'"{value}"')
+
+
+def _unquoted(value: str) -> str:
+    """cmd.exe hands single quotes through to the program."""
+    return value[1:-1] if len(value) > 1 and value[0] == value[-1] == "'" else value
 
 
 def _consent_problem(lost: list[_LostRef], accepted: list[str], keep: int | None, expired: int,
@@ -62,7 +71,7 @@ def _consent_problem(lost: list[_LostRef], accepted: list[str], keep: int | None
     The values given must be exactly the losses found: one value left in a scheduled job then stops
     the next run, and cannot cover a loss nobody has seen.  ``--payload-accept-loss`` is the
     consent for ``--payload-keep``'s expiry only; such a job carries it for ever."""
-    pairs = [(value, _ACCEPT_VALUE.match(value)) for value in accepted]
+    pairs = [(value, _ACCEPT_VALUE.match(_unquoted(value))) for value in accepted]
 
     def names(match: Any, item: _LostRef) -> bool:
         return match is not None and match.group(1) == item.ref and item.old.startswith(match.group(2))
@@ -73,8 +82,7 @@ def _consent_problem(lost: list[_LostRef], accepted: list[str], keep: int | None
     if unnamed:
         problems.append(
             f"the remote's history was rewritten since the last --payload-delete run ({len(unnamed)} "
-            "ref(s)); if that is intended, add for each:\n  "
-            + "\n  ".join(f"{item.option()}    ({item.why})" for item in unnamed) + "\n ")
+            "ref(s)); if that is intended, add the option listed below for each")
     if unused:
         problems.append(f"--payload-accept-rewrite {unused[0]} matches no lost ref: remove it (a value "
                         "accepts one loss, once)")
@@ -84,7 +92,8 @@ def _consent_problem(lost: list[_LostRef], accepted: list[str], keep: int | None
     if not problems:
         return None
     return ("refusing to set aside or delete: " + "; ".join(problems)
-            + ". Objects that only those snapshots need would otherwise be deleted after the grace period")
+            + ". Objects that only those snapshots need would otherwise be deleted after the grace period"
+            + "".join(f"\n  {item.option()}    ({item.why})" for item in unnamed))
 
 
 def _run_times(client: Any, rid: str, base: str) -> dict[str, float]:
@@ -234,7 +243,7 @@ def payload_gc_conflicts(args: argparse.Namespace) -> list[str]:
         elif args.payload_no_vault and args.vault:
             problems.append("--payload-no-vault and --vault contradict each other")
         for value in args.payload_accept_rewrite or ():
-            if not _ACCEPT_VALUE.match(value):
+            if not _ACCEPT_VALUE.match(_unquoted(value)):
                 problems.append(f"--payload-accept-rewrite takes REF=ID as the refusal prints it "
                                 f"(refs/...=12 or more hex digits), not {value!r}")
     else:

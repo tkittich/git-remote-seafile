@@ -314,7 +314,7 @@ is the whole check. The document names `mode` (`snapshot`, `restore`,
 `restore-drill`, `payload-verify`, `status`, ...), `status`, `exit_code`, `warnings`
 (the `Warning:` lines), `error` (the last `Error:` line) and `result`, whose keys
 depend on the mode (a snapshot: `files`, `bytes`, `commit`, `pushed`,
-`payload_objects_to_upload`; `payload-verify`: `checked`, `objects`, `damaged`;
+`payload_objects_to_upload`; `payload-verify`: `checked`, `objects`, `damaged`; `payload-gc`: `lost_refs`, only when there are any;
 `status`: `tip`, `comparable`, `changed`, `new`, `deleted`, `unreadable`, `uncompared`,
 `pushed`, `unpushed`, and `snapshots` when there is no vault or no commit yet; when nothing
 can be compared the counts are `null`, never `0`). The keys

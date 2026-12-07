@@ -20,6 +20,7 @@ import io
 import json
 import os
 import re
+import shlex
 import pathlib
 import shutil
 import subprocess
@@ -1771,8 +1772,9 @@ class LostRefConsentTests(_PayloadFixture):
         return self.object_key(only)
 
     def options(self, err: str) -> "list[str]":
-        return [word for value in re.findall(r"--payload-accept-rewrite (refs/\S+=[0-9a-f]+)", err)
-                for word in ("--payload-accept-rewrite", value)]
+        """The printed options, split as a shell would."""
+        return [word for line in err.splitlines() if line.strip().startswith("--payload-accept-rewrite ")
+                for word in shlex.split(line.split("    (")[0])]
 
     def job(self, *extra: object) -> "tuple[int, str, str]":
         return self.gc(*self.JOB, *extra)
@@ -1847,6 +1849,20 @@ class LostRefConsentTests(_PayloadFixture):
         self.assertEqual(rc, 1, out + err)
         lost = json.loads(out.strip().splitlines()[-1])["result"]["lost_refs"]
         self.assertEqual([item["ref"] for item in lost], ["refs/heads/other"])
+
+    def test_the_printed_option_pastes_back_for_an_unusual_name(self):
+        self.other_branch()
+        files = self.stub.files[REPO_ID]
+        name = "refs/tags/pin-\u00e9&(x)'"
+        files[self.ref(name)] = files[self.ref("refs/heads/other")]
+        self.assertEqual(self.job()[0], 0)
+        del files[self.ref(name)]
+        rc, out, err = self.job()
+        self.assertEqual(rc, 1, out + err)
+        option = self.options(err)
+        self.assertEqual(option[1].rsplit("=", 1)[0], name, err)
+        rc, out, err = self.job(option[0], f"'{option[1]}'")        # what cmd.exe passes for '...'
+        self.assertEqual(rc, 0, out + err)
 
     def test_a_malformed_or_misplaced_value_is_a_usage_error(self):
         for value in ("refs/heads/x=123", "refs/heads/x", "x=" + "a" * 12, "refs/heads/x=" + "g" * 12):
