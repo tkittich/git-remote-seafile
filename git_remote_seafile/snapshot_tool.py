@@ -740,8 +740,11 @@ _REPO_ENV_VARS = (
 #: What the machine's git configuration must not decide for a vault or for a read of the source:
 #: a global hook ran in the source and could fail every run, ``core.ignoreStat`` left edits out for
 #: good, a global fsmonitor started daemons inside the source (review r55).
+#: ``core.fsmonitor`` is empty, not "false": git before 2.36 would run a hook command of that name.
+#: ``core.hooksPath`` is added per run: an empty folder this run owns.  Never "/dev/null": on Windows
+#: that is a real path at the root of the drive, where another user could put programs (review r57).
 _PINNED_GIT_CONFIG = (
-    ("core.hooksPath", "/dev/null"), ("core.fsmonitor", "false"), ("core.untrackedCache", "false"),
+    ("core.fsmonitor", ""), ("core.untrackedCache", "false"),
     ("core.ignoreStat", "false"), ("core.checkStat", "default"),
 )
 #: The environment the tool was started in, for the one command that is the user's own: the push of
@@ -756,17 +759,20 @@ def pinned_git_environment() -> "Iterator[None]":
     saved = dict(os.environ)
     _CALLER_ENVIRONMENT.clear()
     _CALLER_ENVIRONMENT.update(saved)
-    pinned = " ".join(f"'{key}={value}'" for key, value in _PINNED_GIT_CONFIG)
-    # Last wins, so these follow whatever the caller passed with ``git -c``.
-    os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [saved.get("GIT_CONFIG_PARAMETERS"), pinned]))
-    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
-    for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE"):
-        os.environ.pop(var, None)
-    try:
-        yield
-    finally:
-        os.environ.clear()
-        os.environ.update(saved)
+    with tempfile.TemporaryDirectory(prefix="grs-no-hooks-", ignore_cleanup_errors=True) as no_hooks:
+        settings = (("core.hooksPath", Path(no_hooks).as_posix()), *_PINNED_GIT_CONFIG)
+        # Quoted as git's own sq_quote does: a user name with an apostrophe is in the temporary path.
+        pinned = " ".join("'" + f"{key}={value}".replace("'", "'\\''") + "'" for key, value in settings)
+        # Last wins, so these follow whatever the caller passed with ``git -c``.
+        os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [saved.get("GIT_CONFIG_PARAMETERS"), pinned]))
+        os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+        for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE"):
+            os.environ.pop(var, None)
+        try:
+            yield
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
 
 
 def git(
@@ -3237,17 +3243,25 @@ def unstattable_entries(git_dir: Path, work_tree: Path) -> list[str]:
     ``ls-files --deleted`` lists a path for any ``lstat`` error and exits 0, so a folder that lost
     its search bit, or a share that answers with an I/O error, dropped its files from the snapshot
     (or kept their old content) with exit 0 (review r55)."""
-    found: list[str] = []
     listed = git(git_dir, work_tree, ["ls-files", "-z", "--deleted"], cwd=work_tree).stdout
-    for path in filter(None, listed.split("\0")):
-        try:
-            os.lstat(extended_path(work_tree / path))
-        except (FileNotFoundError, NotADirectoryError):
-            pass
-        except OSError as exc:
-            if getattr(exc, "winerror", None) != 123:      # a name this system cannot even hold
-                found.append(path)
-    return found
+    return [path for path in filter(None, listed.split("\0")) if lstat_says(work_tree / path) == "unreadable"]
+
+
+class AnchoredExclude(str):
+    """A directory the tool found itself: it names that one, never others of the same name deeper.
+    A pattern a person typed keeps meaning "at any depth": narrowing one would start uploading what
+    it left out until now, a ``.env`` among them (review r57)."""
+
+
+def lstat_says(path: Path) -> str:
+    """``"there"``, ``"gone"`` or ``"unreadable"``: only the file system saying so makes a file gone."""
+    try:
+        os.lstat(extended_path(path))
+    except (FileNotFoundError, NotADirectoryError):
+        return "gone"
+    except OSError as exc:
+        return "gone" if getattr(exc, "winerror", None) == 123 else "unreadable"   # 123: no such name here
+    return "there"
 
 
 def links_leaving_the_source(git_dir: Path, work_tree: Path) -> list[str]:
@@ -3302,9 +3316,9 @@ def exclude_matches(path: str, pattern: str) -> bool:
     # comparison that does not depend on the OS (T-11/SNAP-06; index paths are
     # case-sensitive data, and fnmatch's normcase would make Windows behave
     # differently from every other platform).
+    anchored = isinstance(pattern, AnchoredExclude)       # found by the tool: that folder only (r55)
     pattern = pattern.strip().replace("\\", "/").rstrip("/")
-    # ``./x`` and ``/x`` name ``x`` at the root of the source, and nothing deeper (reviews S1-3, r55).
-    anchored = pattern.startswith(("/", "./"))
+    # ``./x`` and ``/x`` are read as ``x``; they matched nothing once, and the file was committed (S1-3).
     while pattern.startswith("./"):
         pattern = pattern[2:]
     pattern = pattern.lstrip("/")
@@ -5836,7 +5850,7 @@ def build_manifest(
         try:
             digest = _sha256_file(source / rel, meter, cancel)
         except SnapshotError:
-            if os.path.lexists(extended_path(source / rel)):
+            if lstat_says(source / rel) != "gone":
                 raise
             print(f"Note: {rel} was deleted while the run read the tree; it is not in this snapshot", flush=True)
             return
@@ -5965,7 +5979,7 @@ _CHECKPOINT_SECONDS = 60.0
 _SIZE_RE = re.compile(r"^\s*(\d+)\s*([kmgt]?)(?:i?b)?\s*$", re.IGNORECASE)
 _SIZE_UNITS = {"": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3, "t": 1024 ** 4}
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
-_WIN_RESERVED = re.compile(r"^(con(in\$|out\$)?|prn|aux|nul|com[1-9]|lpt[1-9]) *([.:].*)?$", re.IGNORECASE)
+_WIN_RESERVED = re.compile(r"^(con(in\$|out\$)?|prn|aux|nul|com[1-9\u00b9\u00b2\u00b3]|lpt[1-9\u00b9\u00b2\u00b3]) *([.:].*)?$", re.IGNORECASE)
 _MAX_MTIME_NS = 2 ** 62
 
 
@@ -7416,7 +7430,9 @@ def _download_verified(
             if getattr(exc, "errno", None) == errno.ENOSPC:
                 part.unlink(missing_ok=True)
                 raise SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
-            last, failed_transfer = f"{type(exc).__name__}: {exc}", True
+            last = f"{type(exc).__name__}: {exc}"
+            # A dropped or busy link; a refused token or a missing right answers the same for ever.
+            failed_transfer = isinstance(exc, OSError) or re.search(r"HTTP (429|5\d\d)\b", last) is not None
     if verified:
         # Placing the file is not the transfer: a name this volume refuses or a read-only folder fails
         # the same way every time, and trying again re-downloads the whole object (fable-S3-6).
@@ -11228,10 +11244,10 @@ def literal_exclude(path: str) -> str:
     """A directory found by looking at the source, as an exclude pattern that matches only itself.
 
     Excludes are fnmatch patterns; ``a[1]/build`` as one would also remove a tracked ``a1/build/tool.py``
-    (review c305b0a, fable-S4-2).  ``[`` ``*`` ``?`` become one-character classes, and the leading ``/``
-    keeps a directory found at the root from naming every directory of that name (review r55).
+    (review c305b0a, fable-S4-2).  ``[`` ``*`` ``?`` become one-character classes, and the result is
+    anchored: a ``build`` found at the root is not every ``build`` (review r55).
     """
-    return "/" + "".join(f"[{ch}]" if ch in "*?[" else ch for ch in path)
+    return AnchoredExclude("".join(f"[{ch}]" if ch in "*?[" else ch for ch in path))
 
 
 def ignored_option_warnings(args: argparse.Namespace) -> list[str]:
@@ -11438,7 +11454,7 @@ def exclude_relative_to(pattern: str, source: Path) -> str:
     if not os.path.isabs(pattern):
         return pattern
     try:
-        return "/" + Path(pattern).resolve().relative_to(source.resolve()).as_posix()
+        return Path(pattern).resolve().relative_to(source.resolve()).as_posix()
     except (OSError, ValueError):
         return pattern
 
@@ -11560,7 +11576,7 @@ def resolve_snapshot_settings(
                 print(
                     f"Note: --default-excludes keeps '{rel}' for this run: git does not ignore "
                     "everything in it (or, outside a git repository, no project file sits beside "
-                    f"it), so it may be source. Pass --exclude '/{rel}' to leave it out anyway.",
+                    f"it), so it may be source. Pass --exclude '{rel}' to leave it out anyway.",
                     flush=True,
                 )
         # Named by what makes it one, not by what it is called (.venv-audit, env).
@@ -12529,7 +12545,7 @@ def run_command(args: argparse.Namespace) -> int:
 
             outside = links_leaving_the_source(git_dir, source)
             if outside:
-                print(f"\nWarning: {len(outside)} link(s) point at a folder outside the source. The link is "
+                print(f"\nNote: {len(outside)} link(s) point at a folder outside the source. The link is "
                       "stored, what it points at is NOT:\n  " + "\n  ".join(outside[:10])
                       + (f"\n  ... and {len(outside) - 10} more" if len(outside) > 10 else "")
                       + "\nSnapshot that folder on its own, or move it inside the source.", flush=True)

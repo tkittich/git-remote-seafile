@@ -322,7 +322,7 @@ def run_command(args: argparse.Namespace) -> int:
 
             outside = links_leaving_the_source(git_dir, source)
             if outside:
-                print(f"\nWarning: {len(outside)} link(s) point at a folder outside the source. The link is "
+                print(f"\nNote: {len(outside)} link(s) point at a folder outside the source. The link is "
                       "stored, what it points at is NOT:\n  " + "\n  ".join(outside[:10])
                       + (f"\n  ... and {len(outside) - 10} more" if len(outside) > 10 else "")
                       + "\nSnapshot that folder on its own, or move it inside the source.", flush=True)

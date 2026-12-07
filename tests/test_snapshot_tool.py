@@ -2170,7 +2170,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
             settings = snap.resolve_snapshot_settings(args)
         excluded = settings[4]
         self.assertIn("node_modules", excluded)
-        self.assertIn("/dist", excluded)                 # that folder, not every "dist" (r55)
+        self.assertIn("dist", excluded)
 
 
 class StaleLockTests(_SnapshotFixture):
@@ -4075,7 +4075,7 @@ class IncrementalStagingTests(_SnapshotFixture):
                 self.assertTrue(snap.exclude_matches("private/key.txt", pattern))
         self.assertFalse(snap.exclude_matches("other/key.txt", "./private"))
         absolute = str(self.code / "private")
-        self.assertEqual(snap.exclude_relative_to(absolute, self.code), "/private")
+        self.assertEqual(snap.exclude_relative_to(absolute, self.code), "private")
         self.assertEqual(snap.exclude_relative_to("*.pyc", self.code), "*.pyc")
         self.assertEqual(snap.exclude_relative_to(str(self.tmp / "elsewhere"), self.code), str(self.tmp / "elsewhere"))
 
@@ -4473,7 +4473,7 @@ class IncrementalStagingTests(_SnapshotFixture):
         pattern = snap.literal_exclude("a[1]/build")
         self.assertTrue(snap.exclude_matches("a[1]/build/out.o", pattern))
         self.assertFalse(snap.exclude_matches("a1/build/tool.py", pattern))
-        self.assertEqual(snap.literal_exclude("plain/dir"), "/plain/dir")
+        self.assertEqual(snap.literal_exclude("plain/dir"), "plain/dir")
         self.assertTrue(snap.exclude_matches("w*d/x/y", snap.literal_exclude("w*d/x")))
         self.assertFalse(snap.exclude_matches("wood/x/y", snap.literal_exclude("w*d/x")))
 

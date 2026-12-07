@@ -549,17 +549,25 @@ def unstattable_entries(git_dir: Path, work_tree: Path) -> list[str]:
     ``ls-files --deleted`` lists a path for any ``lstat`` error and exits 0, so a folder that lost
     its search bit, or a share that answers with an I/O error, dropped its files from the snapshot
     (or kept their old content) with exit 0 (review r55)."""
-    found: list[str] = []
     listed = git(git_dir, work_tree, ["ls-files", "-z", "--deleted"], cwd=work_tree).stdout
-    for path in filter(None, listed.split("\0")):
-        try:
-            os.lstat(extended_path(work_tree / path))
-        except (FileNotFoundError, NotADirectoryError):
-            pass
-        except OSError as exc:
-            if getattr(exc, "winerror", None) != 123:      # a name this system cannot even hold
-                found.append(path)
-    return found
+    return [path for path in filter(None, listed.split("\0")) if lstat_says(work_tree / path) == "unreadable"]
+
+
+class AnchoredExclude(str):
+    """A directory the tool found itself: it names that one, never others of the same name deeper.
+    A pattern a person typed keeps meaning "at any depth": narrowing one would start uploading what
+    it left out until now, a ``.env`` among them (review r57)."""
+
+
+def lstat_says(path: Path) -> str:
+    """``"there"``, ``"gone"`` or ``"unreadable"``: only the file system saying so makes a file gone."""
+    try:
+        os.lstat(extended_path(path))
+    except (FileNotFoundError, NotADirectoryError):
+        return "gone"
+    except OSError as exc:
+        return "gone" if getattr(exc, "winerror", None) == 123 else "unreadable"   # 123: no such name here
+    return "there"
 
 
 def links_leaving_the_source(git_dir: Path, work_tree: Path) -> list[str]:

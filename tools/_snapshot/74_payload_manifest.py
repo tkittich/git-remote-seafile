@@ -626,7 +626,7 @@ def build_manifest(
         try:
             digest = _sha256_file(source / rel, meter, cancel)
         except SnapshotError:
-            if os.path.lexists(extended_path(source / rel)):
+            if lstat_says(source / rel) != "gone":
                 raise
             print(f"Note: {rel} was deleted while the run read the tree; it is not in this snapshot", flush=True)
             return

@@ -26,20 +26,13 @@ class _Fixture(payload._PayloadFixture):
 
 
 class ExcludeAnchorTests(_Fixture):
-    def test_a_root_pattern_names_the_root_folder_only(self):
-        for pattern, path, matches in (
-            ("/private", "private/a", True), ("/private", "notes/Private/a", False),
-            ("./private", "Private/a", True), ("./private", "notes/private/a", False),
-            ("private", "notes/Private/a", True), ("/a/b", "a/b/c", True), ("/a/b", "x/a/b", False),
-        ):
-            self.assertEqual(snap.exclude_matches(path, pattern), matches, (pattern, path))
-        self.write("private/diary.txt")
-        self.write("notes/private/contract.txt")
-        for pattern in ("/private", str(self.src / "private")):
-            rc, out, err = self.snapshot("--exclude", pattern)
-            self.assertEqual(rc, 0, out + err)
-            self.assertIn("notes/private/contract.txt", self.vault_files())
-            self.assertNotIn("private/diary.txt", self.vault_files())
+    def test_only_a_directory_the_tool_found_is_anchored(self):
+        found = snap.literal_exclude("build")
+        self.assertTrue(snap.exclude_matches("build/out.o", found))
+        self.assertFalse(snap.exclude_matches("tools/build/make.py", found))
+        # A typed one keeps its meaning: narrowing it would start uploading what it left out (r57).
+        for typed in ("/.env", "./.env", ".env"):
+            self.assertTrue(snap.exclude_matches("app/.env", typed), typed)
 
     def test_default_excludes_keeps_a_committed_folder_of_the_same_name_deeper(self):
         self.write(".gitignore", b"/build/\n")
@@ -93,7 +86,9 @@ class MachineGitConfigTests(_Fixture):
             before = dict(os.environ)
             with snap.pinned_git_environment():
                 self.assertNotIn("GIT_GRAFT_FILE", os.environ)
-                self.assertIn("core.hooksPath=/dev/null", os.environ["GIT_CONFIG_PARAMETERS"])
+                hooks = subprocess.run(["git", "config", "core.hooksPath"], capture_output=True, text=True,
+                                       cwd=self.case).stdout.strip()
+                self.assertEqual(os.listdir(hooks), [], hooks)      # a folder of the run's own, empty
                 self.assertEqual(os.environ["GIT_NO_REPLACE_OBJECTS"], "1")
             self.assertEqual(dict(os.environ), before)
 
@@ -134,7 +129,22 @@ class CaptureTests(_Fixture):
         self.assertEqual(rc, 0, out + err)
         self.assertIn("movie.part was deleted while the run read the tree", out)
 
-    def test_a_link_to_a_folder_outside_the_source_is_warned_about(self):
+    def test_an_unreadable_payload_file_is_not_taken_for_deleted(self):
+        self.write("big.bin", os.urandom(3000))
+        real = os.lstat
+
+        def denied(path, *args, **kwargs):
+            if str(path).endswith("big.bin"):
+                raise PermissionError(13, "denied")
+            return real(path, *args, **kwargs)
+
+        with unittest.mock.patch.object(snap, "_sha256_file", side_effect=snap.SnapshotError("cannot read big.bin")), \
+                unittest.mock.patch.object(os, "lstat", denied):
+            self.assertEqual(snap.lstat_says(self.src / "big.bin"), "unreadable")
+            with self.assertRaises(snap.SnapshotError):
+                snap.build_manifest({"big.bin": (3000, 1, "100644", 1)}, self.src, {}, 1, quiet=True)
+
+    def test_a_link_to_a_folder_outside_the_source_is_said(self):
         outside = self.case / "photos"
         outside.mkdir()
         self.write("inside/a.txt")

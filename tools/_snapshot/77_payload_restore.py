@@ -117,7 +117,9 @@ def _download_verified(
             if getattr(exc, "errno", None) == errno.ENOSPC:
                 part.unlink(missing_ok=True)
                 raise SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
-            last, failed_transfer = f"{type(exc).__name__}: {exc}", True
+            last = f"{type(exc).__name__}: {exc}"
+            # A dropped or busy link; a refused token or a missing right answers the same for ever.
+            failed_transfer = isinstance(exc, OSError) or re.search(r"HTTP (429|5\d\d)\b", last) is not None
     if verified:
         # Placing the file is not the transfer: a name this volume refuses or a read-only folder fails
         # the same way every time, and trying again re-downloads the whole object (fable-S3-6).

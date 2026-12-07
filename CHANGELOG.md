@@ -12,16 +12,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 A fixes-only release of the 0.10 line, from reviews of taking and restoring snapshots.
 
 ### Fixed
-- **`--default-excludes` could leave out a committed folder**: an ignored `build/` at the top also dropped `tools/build/`. `--exclude /x`, `./x` and an absolute path also dropped every `x` deeper down. All of these now name that one folder; a bare `x` still means any depth.
-- **A file that could not be read counted as deleted** (a folder that lost its search permission, an I/O error): it left the snapshot, or kept old content, with exit 0. The run now stops and names it.
-- **The machine's git configuration reached the vault.** A global `core.ignoreStat` left edits out for good, a global hook ran inside the source and could fail every run, and a global `core.fsmonitor` started daemons in the source. These are now switched off for the tool's own git commands; marks left in a vault are cleared. The push of your source repository (`--code-remote`) still runs your hooks.
+- **`--default-excludes` could leave out a committed folder**: an ignored `build/` at the top also dropped `tools/build/`. A folder the tool finds now means that folder only. A pattern you type is unchanged: `x`, `/x` and `./x` mean that name at any depth, and the guide now says so.
+- **A file that could not be read counted as deleted** (a folder that lost its search permission, an I/O error): it left the snapshot, or kept old content, with exit 0. The run now stops and names it, for large files too.
+- **Parts of the machine's git configuration reached the vault.** A global `core.ignoreStat` left edits out for good, a global hook ran inside the source and could fail every run, and a global `core.fsmonitor` started daemons in the source. These are now switched off for the tool's own git commands; marks left in a vault are cleared. The push of your source repository (`--code-remote`) still runs your hooks.
 - A large file deleted while the run was reading it failed the whole run.
 - **A deleted default branch stopped every restore and clone** of that remote. Restoring a tag or commit no longer needs a branch.
 - A payload file with a name Windows cannot hold failed the restore every time, and `Q: notes` refused the whole manifest; it is now left out with a warning, as other files are. `aux .txt`, `CONIN$` and the like no longer stop the checkout.
 - A short network drop failed a restore: downloads now wait between attempts, and a full disk stops at once.
 
 ### Changed
-- A link to a folder outside the source is now warned about (the link is stored, not what it points at), so `--exit-warnings` exits 3 for it.
+- A link to a folder outside the source now prints a `Note:` (the link is stored, not what it points at).
 
 ## [0.10.11] - 2026-12-07
 

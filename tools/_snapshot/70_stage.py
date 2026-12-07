@@ -39,9 +39,9 @@ def exclude_matches(path: str, pattern: str) -> bool:
     # comparison that does not depend on the OS (T-11/SNAP-06; index paths are
     # case-sensitive data, and fnmatch's normcase would make Windows behave
     # differently from every other platform).
+    anchored = isinstance(pattern, AnchoredExclude)       # found by the tool: that folder only (r55)
     pattern = pattern.strip().replace("\\", "/").rstrip("/")
-    # ``./x`` and ``/x`` name ``x`` at the root of the source, and nothing deeper (reviews S1-3, r55).
-    anchored = pattern.startswith(("/", "./"))
+    # ``./x`` and ``/x`` are read as ``x``; they matched nothing once, and the file was committed (S1-3).
     while pattern.startswith("./"):
         pattern = pattern[2:]
     pattern = pattern.lstrip("/")

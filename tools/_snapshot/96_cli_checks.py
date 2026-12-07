@@ -36,10 +36,10 @@ def literal_exclude(path: str) -> str:
     """A directory found by looking at the source, as an exclude pattern that matches only itself.
 
     Excludes are fnmatch patterns; ``a[1]/build`` as one would also remove a tracked ``a1/build/tool.py``
-    (review c305b0a, fable-S4-2).  ``[`` ``*`` ``?`` become one-character classes, and the leading ``/``
-    keeps a directory found at the root from naming every directory of that name (review r55).
+    (review c305b0a, fable-S4-2).  ``[`` ``*`` ``?`` become one-character classes, and the result is
+    anchored: a ``build`` found at the root is not every ``build`` (review r55).
     """
-    return "/" + "".join(f"[{ch}]" if ch in "*?[" else ch for ch in path)
+    return AnchoredExclude("".join(f"[{ch}]" if ch in "*?[" else ch for ch in path))
 
 
 def ignored_option_warnings(args: argparse.Namespace) -> list[str]:
@@ -246,7 +246,7 @@ def exclude_relative_to(pattern: str, source: Path) -> str:
     if not os.path.isabs(pattern):
         return pattern
     try:
-        return "/" + Path(pattern).resolve().relative_to(source.resolve()).as_posix()
+        return Path(pattern).resolve().relative_to(source.resolve()).as_posix()
     except (OSError, ValueError):
         return pattern
 
@@ -368,7 +368,7 @@ def resolve_snapshot_settings(
                 print(
                     f"Note: --default-excludes keeps '{rel}' for this run: git does not ignore "
                     "everything in it (or, outside a git repository, no project file sits beside "
-                    f"it), so it may be source. Pass --exclude '/{rel}' to leave it out anyway.",
+                    f"it), so it may be source. Pass --exclude '{rel}' to leave it out anyway.",
                     flush=True,
                 )
         # Named by what makes it one, not by what it is called (.venv-audit, env).
