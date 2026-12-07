@@ -277,6 +277,14 @@ def ensure_byte_exact(
             continue
         git(git_dir, vault, ["config", key, wanted], cwd=vault)
 
+    # ``ls-files -v`` lowers the letter of an "assume unchanged" entry: git would never look at that
+    # file again, whatever the configuration says now.
+    listed = git(git_dir, vault, ["ls-files", "-v", "-z"], cwd=vault, check=False).stdout
+    marked = [line[2:] for line in listed.split("\0") if line[:1].islower()]
+    if marked:
+        git(git_dir, vault, ["update-index", "--no-assume-unchanged", "-z", "--stdin"], cwd=vault,
+            stdin="\0".join(marked) + "\0")
+
     attributes = git_dir / "info" / "attributes"
     attributes.parent.mkdir(parents=True, exist_ok=True)
     existing = attributes.read_text(encoding="utf-8") if attributes.exists() else ""

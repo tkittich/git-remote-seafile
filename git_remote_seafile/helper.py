@@ -728,8 +728,14 @@ class RemoteHelper:
         # cannot parse means.
         if head_content and head_content.startswith("ref:"):
             target_ref = head_content.split(":", 1)[1].strip()
-            if is_valid_ref_name(target_ref):
+            # A HEAD naming a deleted branch made ``git clone`` exit 0 and leave a ``.git`` with no
+            # HEAD, so no restore of the library worked (review r54).  An empty repository keeps it:
+            # the clone takes the branch name from it.
+            if is_valid_ref_name(target_ref) and (
+                    not discovered_refs or any(name == target_ref for name, _ in discovered_refs)):
                 sys.stdout.write(f"@{target_ref} HEAD\n")
+            elif is_valid_ref_name(target_ref):
+                pass
             else:
                 # ``!r`` so a target carrying control characters is shown
                 # escaped rather than replayed into the log.

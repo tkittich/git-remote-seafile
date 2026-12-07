@@ -24,7 +24,8 @@ def main(argv: list[str] | None = None) -> int:
                 "error": "the command line was wrong (see stderr)", "result": {},
             }, sort_keys=True), flush=True)
         raise
-    return run_reported(args, run_command)
+    with pinned_git_environment():
+        return run_reported(args, run_command)
 
 
 def run_command(args: argparse.Namespace) -> int:
@@ -233,6 +234,7 @@ def run_command(args: argparse.Namespace) -> int:
                     print(f"pushing source repo to '{code_remote}' ...")
                     proc = _run(
                         ["git", "-C", str(source), "push", code_remote],
+                        env={k: v for k, v in _CALLER_ENVIRONMENT.items() if k not in _REPO_ENV_VARS},
                         text=True,
                         encoding="utf-8",
                         errors="replace",
@@ -317,6 +319,13 @@ def run_command(args: argparse.Namespace) -> int:
 
             if embedded_report:
                 print(embedded_note(embedded_report))
+
+            outside = links_leaving_the_source(git_dir, source)
+            if outside:
+                print(f"\nWarning: {len(outside)} link(s) point at a folder outside the source. The link is "
+                      "stored, what it points at is NOT:\n  " + "\n  ".join(outside[:10])
+                      + (f"\n  ... and {len(outside) - 10} more" if len(outside) > 10 else "")
+                      + "\nSnapshot that folder on its own, or move it inside the source.", flush=True)
 
             gitlinks = find_gitlinks(git_dir, source, tree)
             if gitlinks:

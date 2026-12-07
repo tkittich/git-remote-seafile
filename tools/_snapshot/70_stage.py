@@ -40,8 +40,8 @@ def exclude_matches(path: str, pattern: str) -> bool:
     # case-sensitive data, and fnmatch's normcase would make Windows behave
     # differently from every other platform).
     pattern = pattern.strip().replace("\\", "/").rstrip("/")
-    # ``./private`` and ``/private`` name ``private`` at the root of the source; they matched
-    # nothing, and the file the person meant to leave out was committed (fable-S1-3).
+    # ``./x`` and ``/x`` name ``x`` at the root of the source, and nothing deeper (reviews S1-3, r55).
+    anchored = pattern.startswith(("/", "./"))
     while pattern.startswith("./"):
         pattern = pattern[2:]
     pattern = pattern.lstrip("/")
@@ -68,7 +68,7 @@ def exclude_matches(path: str, pattern: str) -> bool:
     # Multi-segment patterns match the path's leading components (the
     # prefix rule, case-insensitively); single-segment ones match any
     # component.
-    if len(pattern_parts) > 1:
+    if anchored or len(pattern_parts) > 1:
         return parts[: len(pattern_parts)] == pattern_parts
     return pattern_parts[0] in parts
 
@@ -235,7 +235,7 @@ def build_snapshot(
     behind_junction = _junction_filter(work_tree) if os.name == "nt" else None
     filtered = bool(excludes or skip_paths or reserved or probe_debris or behind_junction)
     excluded: list[str] = []
-    unreadable: list[str] = []
+    unreadable: list[str] = unstattable_entries(git_dir, work_tree)
     prewritten = False
     # After a pre-write the final add writes no object, so growth cannot show it
     # is alive; its limit follows the time the write pass took.
@@ -418,9 +418,9 @@ def build_snapshot(
     ]
     if unreadable:
         raise SnapshotError(
-            f"{len(unreadable)} director{'y' if len(unreadable) == 1 else 'ies'} could not be "
-            "read, so what is under "
-            f"{'it' if len(unreadable) == 1 else 'them'} is not in the snapshot:\n  "
+            f"{len(unreadable)} path(s) could not be "
+            "read, so what they are, or hold, "
+            "is not in the snapshot:\n  "
             + "\n  ".join(unreadable[:10])
             + (f"\n  ... and {len(unreadable) - 10} more" if len(unreadable) > 10 else "")
             + "\nMake them readable, or leave them out on purpose with --exclude."

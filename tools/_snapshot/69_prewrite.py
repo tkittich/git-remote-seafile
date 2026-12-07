@@ -541,3 +541,35 @@ def release_links_that_became_files(git_dir: Path, work_tree: Path) -> list[str]
         index_info = "".join(f"0 {'0' * 40}\t{path}\0" for path in released)
         git(git_dir, work_tree, ["update-index", "-z", "--index-info"], cwd=work_tree, stdin=index_info)
     return released
+
+
+def unstattable_entries(git_dir: Path, work_tree: Path) -> list[str]:
+    """Index paths git calls deleted although the file system did not say they are gone.
+
+    ``ls-files --deleted`` lists a path for any ``lstat`` error and exits 0, so a folder that lost
+    its search bit, or a share that answers with an I/O error, dropped its files from the snapshot
+    (or kept their old content) with exit 0 (review r55)."""
+    found: list[str] = []
+    listed = git(git_dir, work_tree, ["ls-files", "-z", "--deleted"], cwd=work_tree).stdout
+    for path in filter(None, listed.split("\0")):
+        try:
+            os.lstat(extended_path(work_tree / path))
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 123:      # a name this system cannot even hold
+                found.append(path)
+    return found
+
+
+def links_leaving_the_source(git_dir: Path, work_tree: Path) -> list[str]:
+    """Captured symlinks to a folder outside the source: the link is stored, nothing under it."""
+    inside = os.path.join(os.path.realpath(work_tree), "")
+    found: list[str] = []
+    for entry in git(git_dir, work_tree, ["ls-files", "-s", "-z"], cwd=work_tree).stdout.split("\0"):
+        if entry.startswith("120000 "):
+            path = entry.split("\t", 1)[1]
+            full = extended_path(work_tree / path)
+            if os.path.isdir(full) and not os.path.join(os.path.realpath(work_tree / path), "").startswith(inside):
+                found.append(path)
+    return found

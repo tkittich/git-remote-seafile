@@ -474,7 +474,12 @@ def _restore(
 
     ensure_byte_exact(into, into / ".git")
 
-    if not branch_explicit:
+    # A tag or commit needs no branch: demanding one failed the restore of a pin whose branch was
+    # gone (review r54).
+    pinned = ref is not None and ref != branch and _run(
+        ["git", "-C", str(into), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0
+    if not branch_explicit and not pinned:
         branch = _resolve_assumed_branch(into, branch)
 
     # A --no-checkout clone has no local branch, so a revision like
@@ -486,33 +491,7 @@ def _restore(
     target = branch
     verified_rev = branch
     if ref and ref != branch:
-        # Whether the clone already made the branch depends on what the remote
-        # advertises as HEAD: a remote whose HEAD is this branch (the helper's
-        # case) gets a local branch from `clone --no-checkout`; a bare remote
-        # with another HEAD does not.  Creating it unconditionally failed with
-        # "a branch named ... already exists" on the first kind.
-        exists = _run(
-            ["git", "-C", str(into), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        ).returncode == 0
-        if not exists:
-            made = _run(
-                ["git", "-C", str(into), "branch", branch, f"origin/{branch}"],
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            if made.returncode != 0:
-                raise SnapshotError(
-                    f"could not materialise '{branch}' in the clone "
-                    f"(rc={made.returncode})\n{made.stderr.strip()}"
-                )
+        _ensure_local_branch(into, branch)      # for a revision named from it: snapshot~3
         proc = _run(
             ["git", "-C", str(into), "rev-parse", "--verify", f"{ref}^{{commit}}"],
             text=True,

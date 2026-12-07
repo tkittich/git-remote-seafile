@@ -76,6 +76,10 @@ def take_back_aside(client: Any, rid: str, base: str, wanted: dict[str, int]) ->
     return {sha for sha, size in wanted.items() if held.get(sha) == size}
 
 
+#: Seconds before each attempt after a failed transfer: a dropped link is back within these.
+_DOWNLOAD_WAITS = (0.0, 2.0, 10.0, 30.0)
+
+
 def _download_verified(
     client: Any, rid: str, source_path: str, dest: Path, item: dict[str, Any], scratch: Path
 ) -> str | None:
@@ -89,7 +93,11 @@ def _download_verified(
     part = scratch / f"{item['sha256']}.{os.getpid()}.part"
     last = ""
     verified = False
-    for _attempt in range(3):
+    failed_transfer = False
+    for wait_seconds in _DOWNLOAD_WAITS:
+        if failed_transfer:
+            time.sleep(wait_seconds)
+        failed_transfer = False
         try:
             if not (client.download_file_to(rid, source_path, part, max_bytes=item["size"])
                     or _download_aside(client, rid, source_path, part, item["size"])):
@@ -105,8 +113,11 @@ def _download_verified(
             break
         except SnapshotError as exc:
             last = str(exc)
-        except Exception as exc:  # transient network or API error: try again
-            last = f"{type(exc).__name__}: {exc}"
+        except Exception as exc:  # transient network or API error: wait, try again
+            if getattr(exc, "errno", None) == errno.ENOSPC:
+                part.unlink(missing_ok=True)
+                raise SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
+            last, failed_transfer = f"{type(exc).__name__}: {exc}", True
     if verified:
         # Placing the file is not the transfer: a name this volume refuses or a read-only folder fails
         # the same way every time, and trying again re-downloads the whole object (fable-S3-6).
@@ -124,10 +135,10 @@ def restore_payload(
 ) -> None:
     """Download and verify the payload a restored snapshot's manifest names.
 
-    A security problem in the manifest refuses it whole.  An entry this platform
-    cannot hold, one that would overwrite something already there, or one that
-    fails to download or verify is skipped and reported -- the rest is restored
-    -- and the run then fails.  A file already in place that verifies is kept, so
+    A security problem in the manifest refuses it whole.  A name this volume cannot
+    hold is left out with a ``Warning:``, as a git-stored one is.  An entry that would
+    overwrite something already there, or fails to download or verify, is reported --
+    the rest is restored -- and the run then fails.  A file already in place that verifies is kept, so
     a rerun into the same directory picks up where it stopped.  With *sample* only
     that many files, chosen at random, are fetched (the restore drill).
     """
@@ -197,6 +208,7 @@ def _restore_payload_files(
     client: Any, rid: str, base: str, files: list[dict[str, Any]], into: Path, scratch: Path
 ) -> None:
     problems: list[str] = []
+    unholdable: list[str] = []
     done = 0
     #: (device, file index) -> the manifest path that owns that file on disk: two entries that
     #: a folding volume maps to one file must not both count as restored (review dfd2269,
@@ -214,7 +226,7 @@ def _restore_payload_files(
         rel, sha = item["path"], item["sha256"]
         why = name_problem(rel) if name_problem is not None else None
         if why:
-            problems.append(f"{rel}: skipped, the name {why}")
+            unholdable.append(f"{rel}: the name {why}")
             continue
         dest = extended_path(into / rel)
         try:
@@ -252,6 +264,11 @@ def _restore_payload_files(
         if now - last_pulse >= _PULSE_SECONDS:
             last_pulse = now
             print(_progress_line(fetched, total_bytes, now - started, "downloaded"), flush=True)
+    if unholdable:
+        print(f"\nWarning: {len(unholdable)} payload file(s) have names this volume cannot hold and were not "
+              "restored:\n  " + "\n  ".join(unholdable[:20])
+              + (f"\n  ... and {len(unholdable) - 20} more" if len(unholdable) > 20 else "")
+              + "\nRestore onto a Linux or macOS file system to get them.", flush=True)
     if problems:
         shown = "\n  ".join(problems[:20])
         more = f"\n  ... and {len(problems) - 20} more" if len(problems) > 20 else ""
@@ -259,7 +276,7 @@ def _restore_payload_files(
             f"{len(problems)} of {len(files)} payload file(s) were not restored "
             f"({done} were, and verified):\n  {shown}{more}"
         )
-    print(f"payload verified: {len(files)} file(s), SHA-256 matches the manifest")
+    print(f"payload verified: {done} file(s), SHA-256 matches the manifest")
 
 
 def portable_name_warning(paths: list[str]) -> str | None:

@@ -248,11 +248,13 @@ problem, handled differently:
   `.git<U+200C>`); that resolves outside the destination (a symlink the tree
   holds); a hash that is not 64 lowercase hex digits; a bad
   size, mode or mtime; a `format` this tool does not know.
-- **Representability** skips and reports the entry, restores the rest, and then
-  fails: a name Windows cannot hold (forbidden characters, trailing dot or space,
-  reserved device names), a path something is already at (git's own file, or a
-  name the filesystem treats as another entry's -- nothing is ever overwritten), a
-  download or verification that fails after three tries. The payload step keeps
+- **A name the volume cannot hold** (on Windows: forbidden characters, trailing dot
+  or space, reserved device names) is left out with a `Warning:`, as a git-stored
+  file is.
+- **Otherwise** the entry is reported, the rest restored, and the run then fails: a
+  path something is already at (git's own file, or a name the filesystem treats as
+  another entry's -- nothing is ever overwritten), or a download or verification that
+  keeps failing (with pauses between attempts). The payload step keeps
   files that already verify, but the command refuses a non-empty destination
   (A19), so a rerun goes to a new directory.
 

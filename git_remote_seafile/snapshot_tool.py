@@ -198,6 +198,7 @@ guesses wherever a guess would be silent:
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import fnmatch
 import hashlib
@@ -219,7 +220,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple, TypedDict
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, TypedDict
 
 DEFAULT_BRANCH = "snapshot"
 
@@ -736,6 +737,38 @@ _REPO_ENV_VARS = (
 )
 
 
+#: What the machine's git configuration must not decide for a vault or for a read of the source:
+#: a global hook ran in the source and could fail every run, ``core.ignoreStat`` left edits out for
+#: good, a global fsmonitor started daemons inside the source (review r55).
+_PINNED_GIT_CONFIG = (
+    ("core.hooksPath", "/dev/null"), ("core.fsmonitor", "false"), ("core.untrackedCache", "false"),
+    ("core.ignoreStat", "false"), ("core.checkStat", "default"),
+)
+#: The environment the tool was started in, for the one command that is the user's own: the push of
+#: the source repository, whose hooks must run.
+_CALLER_ENVIRONMENT: dict[str, str] = {}
+
+
+@contextlib.contextmanager
+def pinned_git_environment() -> "Iterator[None]":
+    """Every child of a run -- git, and the remote helper's git -- sees the pinned settings and no
+    replace refs or graft file, either of which would narrow what history is read."""
+    saved = dict(os.environ)
+    _CALLER_ENVIRONMENT.clear()
+    _CALLER_ENVIRONMENT.update(saved)
+    pinned = " ".join(f"'{key}={value}'" for key, value in _PINNED_GIT_CONFIG)
+    # Last wins, so these follow whatever the caller passed with ``git -c``.
+    os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [saved.get("GIT_CONFIG_PARAMETERS"), pinned]))
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+    for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE"):
+        os.environ.pop(var, None)
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
 def git(
     git_dir: Path,
     work_tree: Path | None,
@@ -1141,6 +1174,14 @@ def ensure_byte_exact(
         if have == wanted:
             continue
         git(git_dir, vault, ["config", key, wanted], cwd=vault)
+
+    # ``ls-files -v`` lowers the letter of an "assume unchanged" entry: git would never look at that
+    # file again, whatever the configuration says now.
+    listed = git(git_dir, vault, ["ls-files", "-v", "-z"], cwd=vault, check=False).stdout
+    marked = [line[2:] for line in listed.split("\0") if line[:1].islower()]
+    if marked:
+        git(git_dir, vault, ["update-index", "--no-assume-unchanged", "-z", "--stdin"], cwd=vault,
+            stdin="\0".join(marked) + "\0")
 
     attributes = git_dir / "info" / "attributes"
     attributes.parent.mkdir(parents=True, exist_ok=True)
@@ -3190,6 +3231,38 @@ def release_links_that_became_files(git_dir: Path, work_tree: Path) -> list[str]
     return released
 
 
+def unstattable_entries(git_dir: Path, work_tree: Path) -> list[str]:
+    """Index paths git calls deleted although the file system did not say they are gone.
+
+    ``ls-files --deleted`` lists a path for any ``lstat`` error and exits 0, so a folder that lost
+    its search bit, or a share that answers with an I/O error, dropped its files from the snapshot
+    (or kept their old content) with exit 0 (review r55)."""
+    found: list[str] = []
+    listed = git(git_dir, work_tree, ["ls-files", "-z", "--deleted"], cwd=work_tree).stdout
+    for path in filter(None, listed.split("\0")):
+        try:
+            os.lstat(extended_path(work_tree / path))
+        except (FileNotFoundError, NotADirectoryError):
+            pass
+        except OSError as exc:
+            if getattr(exc, "winerror", None) != 123:      # a name this system cannot even hold
+                found.append(path)
+    return found
+
+
+def links_leaving_the_source(git_dir: Path, work_tree: Path) -> list[str]:
+    """Captured symlinks to a folder outside the source: the link is stored, nothing under it."""
+    inside = os.path.join(os.path.realpath(work_tree), "")
+    found: list[str] = []
+    for entry in git(git_dir, work_tree, ["ls-files", "-s", "-z"], cwd=work_tree).stdout.split("\0"):
+        if entry.startswith("120000 "):
+            path = entry.split("\t", 1)[1]
+            full = extended_path(work_tree / path)
+            if os.path.isdir(full) and not os.path.join(os.path.realpath(work_tree / path), "").startswith(inside):
+                found.append(path)
+    return found
+
+
 #: How many paths to hand to a single ``update-index`` invocation.  A tree can
 #: hold far more matches than one command line can carry, and Windows' limit is
 #: the smallest of the platforms this runs on.
@@ -3230,8 +3303,8 @@ def exclude_matches(path: str, pattern: str) -> bool:
     # case-sensitive data, and fnmatch's normcase would make Windows behave
     # differently from every other platform).
     pattern = pattern.strip().replace("\\", "/").rstrip("/")
-    # ``./private`` and ``/private`` name ``private`` at the root of the source; they matched
-    # nothing, and the file the person meant to leave out was committed (fable-S1-3).
+    # ``./x`` and ``/x`` name ``x`` at the root of the source, and nothing deeper (reviews S1-3, r55).
+    anchored = pattern.startswith(("/", "./"))
     while pattern.startswith("./"):
         pattern = pattern[2:]
     pattern = pattern.lstrip("/")
@@ -3258,7 +3331,7 @@ def exclude_matches(path: str, pattern: str) -> bool:
     # Multi-segment patterns match the path's leading components (the
     # prefix rule, case-insensitively); single-segment ones match any
     # component.
-    if len(pattern_parts) > 1:
+    if anchored or len(pattern_parts) > 1:
         return parts[: len(pattern_parts)] == pattern_parts
     return pattern_parts[0] in parts
 
@@ -3425,7 +3498,7 @@ def build_snapshot(
     behind_junction = _junction_filter(work_tree) if os.name == "nt" else None
     filtered = bool(excludes or skip_paths or reserved or probe_debris or behind_junction)
     excluded: list[str] = []
-    unreadable: list[str] = []
+    unreadable: list[str] = unstattable_entries(git_dir, work_tree)
     prewritten = False
     # After a pre-write the final add writes no object, so growth cannot show it
     # is alive; its limit follows the time the write pass took.
@@ -3608,9 +3681,9 @@ def build_snapshot(
     ]
     if unreadable:
         raise SnapshotError(
-            f"{len(unreadable)} director{'y' if len(unreadable) == 1 else 'ies'} could not be "
-            "read, so what is under "
-            f"{'it' if len(unreadable) == 1 else 'them'} is not in the snapshot:\n  "
+            f"{len(unreadable)} path(s) could not be "
+            "read, so what they are, or hold, "
+            "is not in the snapshot:\n  "
             + "\n  ".join(unreadable[:10])
             + (f"\n  ... and {len(unreadable) - 10} more" if len(unreadable) > 10 else "")
             + "\nMake them readable, or leave them out on purpose with --exclude."
@@ -5274,8 +5347,6 @@ def path_security_problem(rel: str) -> str | None:
             return "reaches .git"
     if parts[0].translate(_HFS_IGNORABLE).rstrip(". ").casefold() == PAYLOAD_RESERVED_DIR:
         return f"is inside the reserved {PAYLOAD_RESERVED_DIR} directory"
-    if re.match(r"^[A-Za-z]:", parts[0]) and os.name == "nt":
-        return "names a drive"
     return None
 
 
@@ -5308,6 +5379,8 @@ def validate_manifest(manifest: Any, into: Path) -> list[dict[str, Any]]:
         problem = path_security_problem(rel)
         if problem is not None:
             raise SnapshotError(f"the payload manifest names a path that {problem}: {rel!r}")
+        if os.name == "nt" and ":" in rel:
+            continue      # never written there (windows_name_problem), and "Q: x" would resolve to a drive
         resolved = (into / rel).resolve()
         try:
             resolved.relative_to(root)
@@ -5760,7 +5833,13 @@ def build_manifest(
             with lock:
                 print(f"hashing [{position[rel]}/{total}] {rel} ({human_bytes(size)})", flush=True)
         started = time.time_ns() + clock_offset_ns
-        digest = _sha256_file(source / rel, meter, cancel)
+        try:
+            digest = _sha256_file(source / rel, meter, cancel)
+        except SnapshotError:
+            if os.path.lexists(extended_path(source / rel)):
+                raise
+            print(f"Note: {rel} was deleted while the run read the tree; it is not in this snapshot", flush=True)
+            return
         entry: dict[str, int | str] = {
             "size": size, "mtime_ns": mtime_ns, "ino": ino, "sha256": digest, "at": started,
         }
@@ -5784,7 +5863,7 @@ def build_manifest(
     run_hashing(
         todo, {rel: candidates[rel][0] for rel in todo}, hash_one, meter, cancel, quiet=quiet
     )
-    for rel in order:
+    for rel in (r for r in order if r in fresh):
         size, mtime_ns, mode, _ino, *_rest = candidates[rel]
         entries.append(
             {"path": rel, "size": size, "mode": mode, "sha256": fresh[rel]["sha256"],
@@ -5886,7 +5965,7 @@ _CHECKPOINT_SECONDS = 60.0
 _SIZE_RE = re.compile(r"^\s*(\d+)\s*([kmgt]?)(?:i?b)?\s*$", re.IGNORECASE)
 _SIZE_UNITS = {"": 1, "k": 1024, "m": 1024 ** 2, "g": 1024 ** 3, "t": 1024 ** 4}
 _SHA256_RE = re.compile(r"[0-9a-f]{64}")
-_WIN_RESERVED = re.compile(r"^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$", re.IGNORECASE)
+_WIN_RESERVED = re.compile(r"^(con(in\$|out\$)?|prn|aux|nul|com[1-9]|lpt[1-9]) *([.:].*)?$", re.IGNORECASE)
 _MAX_MTIME_NS = 2 ** 62
 
 
@@ -7296,6 +7375,10 @@ def take_back_aside(client: Any, rid: str, base: str, wanted: dict[str, int]) ->
     return {sha for sha, size in wanted.items() if held.get(sha) == size}
 
 
+#: Seconds before each attempt after a failed transfer: a dropped link is back within these.
+_DOWNLOAD_WAITS = (0.0, 2.0, 10.0, 30.0)
+
+
 def _download_verified(
     client: Any, rid: str, source_path: str, dest: Path, item: dict[str, Any], scratch: Path
 ) -> str | None:
@@ -7309,7 +7392,11 @@ def _download_verified(
     part = scratch / f"{item['sha256']}.{os.getpid()}.part"
     last = ""
     verified = False
-    for _attempt in range(3):
+    failed_transfer = False
+    for wait_seconds in _DOWNLOAD_WAITS:
+        if failed_transfer:
+            time.sleep(wait_seconds)
+        failed_transfer = False
         try:
             if not (client.download_file_to(rid, source_path, part, max_bytes=item["size"])
                     or _download_aside(client, rid, source_path, part, item["size"])):
@@ -7325,8 +7412,11 @@ def _download_verified(
             break
         except SnapshotError as exc:
             last = str(exc)
-        except Exception as exc:  # transient network or API error: try again
-            last = f"{type(exc).__name__}: {exc}"
+        except Exception as exc:  # transient network or API error: wait, try again
+            if getattr(exc, "errno", None) == errno.ENOSPC:
+                part.unlink(missing_ok=True)
+                raise SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
+            last, failed_transfer = f"{type(exc).__name__}: {exc}", True
     if verified:
         # Placing the file is not the transfer: a name this volume refuses or a read-only folder fails
         # the same way every time, and trying again re-downloads the whole object (fable-S3-6).
@@ -7344,10 +7434,10 @@ def restore_payload(
 ) -> None:
     """Download and verify the payload a restored snapshot's manifest names.
 
-    A security problem in the manifest refuses it whole.  An entry this platform
-    cannot hold, one that would overwrite something already there, or one that
-    fails to download or verify is skipped and reported -- the rest is restored
-    -- and the run then fails.  A file already in place that verifies is kept, so
+    A security problem in the manifest refuses it whole.  A name this volume cannot
+    hold is left out with a ``Warning:``, as a git-stored one is.  An entry that would
+    overwrite something already there, or fails to download or verify, is reported --
+    the rest is restored -- and the run then fails.  A file already in place that verifies is kept, so
     a rerun into the same directory picks up where it stopped.  With *sample* only
     that many files, chosen at random, are fetched (the restore drill).
     """
@@ -7417,6 +7507,7 @@ def _restore_payload_files(
     client: Any, rid: str, base: str, files: list[dict[str, Any]], into: Path, scratch: Path
 ) -> None:
     problems: list[str] = []
+    unholdable: list[str] = []
     done = 0
     #: (device, file index) -> the manifest path that owns that file on disk: two entries that
     #: a folding volume maps to one file must not both count as restored (review dfd2269,
@@ -7434,7 +7525,7 @@ def _restore_payload_files(
         rel, sha = item["path"], item["sha256"]
         why = name_problem(rel) if name_problem is not None else None
         if why:
-            problems.append(f"{rel}: skipped, the name {why}")
+            unholdable.append(f"{rel}: the name {why}")
             continue
         dest = extended_path(into / rel)
         try:
@@ -7472,6 +7563,11 @@ def _restore_payload_files(
         if now - last_pulse >= _PULSE_SECONDS:
             last_pulse = now
             print(_progress_line(fetched, total_bytes, now - started, "downloaded"), flush=True)
+    if unholdable:
+        print(f"\nWarning: {len(unholdable)} payload file(s) have names this volume cannot hold and were not "
+              "restored:\n  " + "\n  ".join(unholdable[:20])
+              + (f"\n  ... and {len(unholdable) - 20} more" if len(unholdable) > 20 else "")
+              + "\nRestore onto a Linux or macOS file system to get them.", flush=True)
     if problems:
         shown = "\n  ".join(problems[:20])
         more = f"\n  ... and {len(problems) - 20} more" if len(problems) > 20 else ""
@@ -7479,7 +7575,7 @@ def _restore_payload_files(
             f"{len(problems)} of {len(files)} payload file(s) were not restored "
             f"({done} were, and verified):\n  {shown}{more}"
         )
-    print(f"payload verified: {len(files)} file(s), SHA-256 matches the manifest")
+    print(f"payload verified: {done} file(s), SHA-256 matches the manifest")
 
 
 def portable_name_warning(paths: list[str]) -> str | None:
@@ -9869,7 +9965,12 @@ def _restore(
 
     ensure_byte_exact(into, into / ".git")
 
-    if not branch_explicit:
+    # A tag or commit needs no branch: demanding one failed the restore of a pin whose branch was
+    # gone (review r54).
+    pinned = ref is not None and ref != branch and _run(
+        ["git", "-C", str(into), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0
+    if not branch_explicit and not pinned:
         branch = _resolve_assumed_branch(into, branch)
 
     # A --no-checkout clone has no local branch, so a revision like
@@ -9881,33 +9982,7 @@ def _restore(
     target = branch
     verified_rev = branch
     if ref and ref != branch:
-        # Whether the clone already made the branch depends on what the remote
-        # advertises as HEAD: a remote whose HEAD is this branch (the helper's
-        # case) gets a local branch from `clone --no-checkout`; a bare remote
-        # with another HEAD does not.  Creating it unconditionally failed with
-        # "a branch named ... already exists" on the first kind.
-        exists = _run(
-            ["git", "-C", str(into), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        ).returncode == 0
-        if not exists:
-            made = _run(
-                ["git", "-C", str(into), "branch", branch, f"origin/{branch}"],
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            if made.returncode != 0:
-                raise SnapshotError(
-                    f"could not materialise '{branch}' in the clone "
-                    f"(rc={made.returncode})\n{made.stderr.strip()}"
-                )
+        _ensure_local_branch(into, branch)      # for a revision named from it: snapshot~3
         proc = _run(
             ["git", "-C", str(into), "rev-parse", "--verify", f"{ref}^{{commit}}"],
             text=True,
@@ -11153,9 +11228,10 @@ def literal_exclude(path: str) -> str:
     """A directory found by looking at the source, as an exclude pattern that matches only itself.
 
     Excludes are fnmatch patterns; ``a[1]/build`` as one would also remove a tracked ``a1/build/tool.py``
-    (review c305b0a, fable-S4-2).  ``[`` ``*`` ``?`` become one-character classes.
+    (review c305b0a, fable-S4-2).  ``[`` ``*`` ``?`` become one-character classes, and the leading ``/``
+    keeps a directory found at the root from naming every directory of that name (review r55).
     """
-    return "".join(f"[{ch}]" if ch in "*?[" else ch for ch in path)
+    return "/" + "".join(f"[{ch}]" if ch in "*?[" else ch for ch in path)
 
 
 def ignored_option_warnings(args: argparse.Namespace) -> list[str]:
@@ -11362,7 +11438,7 @@ def exclude_relative_to(pattern: str, source: Path) -> str:
     if not os.path.isabs(pattern):
         return pattern
     try:
-        return Path(pattern).resolve().relative_to(source.resolve()).as_posix()
+        return "/" + Path(pattern).resolve().relative_to(source.resolve()).as_posix()
     except (OSError, ValueError):
         return pattern
 
@@ -11484,7 +11560,7 @@ def resolve_snapshot_settings(
                 print(
                     f"Note: --default-excludes keeps '{rel}' for this run: git does not ignore "
                     "everything in it (or, outside a git repository, no project file sits beside "
-                    f"it), so it may be source. Pass --exclude '{rel}' to leave it out anyway.",
+                    f"it), so it may be source. Pass --exclude '/{rel}' to leave it out anyway.",
                     flush=True,
                 )
         # Named by what makes it one, not by what it is called (.venv-audit, env).
@@ -12155,7 +12231,8 @@ def main(argv: list[str] | None = None) -> int:
                 "error": "the command line was wrong (see stderr)", "result": {},
             }, sort_keys=True), flush=True)
         raise
-    return run_reported(args, run_command)
+    with pinned_git_environment():
+        return run_reported(args, run_command)
 
 
 def run_command(args: argparse.Namespace) -> int:
@@ -12364,6 +12441,7 @@ def run_command(args: argparse.Namespace) -> int:
                     print(f"pushing source repo to '{code_remote}' ...")
                     proc = _run(
                         ["git", "-C", str(source), "push", code_remote],
+                        env={k: v for k, v in _CALLER_ENVIRONMENT.items() if k not in _REPO_ENV_VARS},
                         text=True,
                         encoding="utf-8",
                         errors="replace",
@@ -12448,6 +12526,13 @@ def run_command(args: argparse.Namespace) -> int:
 
             if embedded_report:
                 print(embedded_note(embedded_report))
+
+            outside = links_leaving_the_source(git_dir, source)
+            if outside:
+                print(f"\nWarning: {len(outside)} link(s) point at a folder outside the source. The link is "
+                      "stored, what it points at is NOT:\n  " + "\n  ".join(outside[:10])
+                      + (f"\n  ... and {len(outside) - 10} more" if len(outside) > 10 else "")
+                      + "\nSnapshot that folder on its own, or move it inside the source.", flush=True)
 
             gitlinks = find_gitlinks(git_dir, source, tree)
             if gitlinks:

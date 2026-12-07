@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
 import errno
 import fnmatch
 import hashlib
@@ -23,7 +24,7 @@ import zlib
 from concurrent.futures import ThreadPoolExecutor, wait
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable, Mapping, NamedTuple, TypedDict
+from typing import Any, Callable, Iterator, Mapping, NamedTuple, TypedDict
 
 DEFAULT_BRANCH = "snapshot"
 

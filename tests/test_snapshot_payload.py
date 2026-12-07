@@ -81,6 +81,9 @@ class _PayloadFixture(unittest.TestCase):
 
     def setUp(self):
         self.stub.reset()
+        waits = unittest.mock.patch.object(snap, "_DOWNLOAD_WAITS", (0.0, 0.0, 0.0))     # no real pauses
+        waits.start()
+        self.addCleanup(waits.stop)
         self.case = pathlib.Path(tempfile.mkdtemp(prefix="case-", dir=self.work))
         self.addCleanup(remove_tree, self.case)
         self.src = self.case / "src"
@@ -2831,9 +2834,11 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         with unittest.mock.patch.object(
                 snap, "destination_name_problem",
                 lambda _into: lambda name: "has a colon this volume refuses" if ":" in name else None):
-            with self.assertRaises(snap.SnapshotError) as ctx:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
                 snap._restore_payload_files(None, "rid", "/base", files, into, into / ".scratch")
-        self.assertIn("a:b.bin: skipped, the name has a colon this volume refuses", str(ctx.exception))
+        self.assertIn("a:b.bin: the name has a colon this volume refuses", out.getvalue())
+        self.assertIn("payload verified: 0 file(s)", out.getvalue())
 
     def test_a_payload_file_with_a_pre_1970_mtime_does_not_brick_the_vault(self):
         """gemini-S2-1 (review c305b0a): such an mtime was committed in the manifest and then refused by

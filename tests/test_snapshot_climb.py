@@ -363,6 +363,7 @@ class ParallelHashingTests(unittest.TestCase):
         victim = self.tmp / "p07.bin"
         cands = self._candidates()
         victim.unlink()
+        victim.mkdir()      # there, and not readable as a file; a deleted one is only left out (r55)
         for workers in ("1", "4"):
             with unittest.mock.patch.dict(os.environ, {"SEAFILE_SNAPSHOT_HASH_WORKERS": workers}):
                 with contextlib.redirect_stdout(io.StringIO()):

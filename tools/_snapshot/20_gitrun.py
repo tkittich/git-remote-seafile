@@ -488,6 +488,38 @@ _REPO_ENV_VARS = (
 )
 
 
+#: What the machine's git configuration must not decide for a vault or for a read of the source:
+#: a global hook ran in the source and could fail every run, ``core.ignoreStat`` left edits out for
+#: good, a global fsmonitor started daemons inside the source (review r55).
+_PINNED_GIT_CONFIG = (
+    ("core.hooksPath", "/dev/null"), ("core.fsmonitor", "false"), ("core.untrackedCache", "false"),
+    ("core.ignoreStat", "false"), ("core.checkStat", "default"),
+)
+#: The environment the tool was started in, for the one command that is the user's own: the push of
+#: the source repository, whose hooks must run.
+_CALLER_ENVIRONMENT: dict[str, str] = {}
+
+
+@contextlib.contextmanager
+def pinned_git_environment() -> "Iterator[None]":
+    """Every child of a run -- git, and the remote helper's git -- sees the pinned settings and no
+    replace refs or graft file, either of which would narrow what history is read."""
+    saved = dict(os.environ)
+    _CALLER_ENVIRONMENT.clear()
+    _CALLER_ENVIRONMENT.update(saved)
+    pinned = " ".join(f"'{key}={value}'" for key, value in _PINNED_GIT_CONFIG)
+    # Last wins, so these follow whatever the caller passed with ``git -c``.
+    os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [saved.get("GIT_CONFIG_PARAMETERS"), pinned]))
+    os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+    for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE"):
+        os.environ.pop(var, None)
+    try:
+        yield
+    finally:
+        os.environ.clear()
+        os.environ.update(saved)
+
+
 def git(
     git_dir: Path,
     work_tree: Path | None,
