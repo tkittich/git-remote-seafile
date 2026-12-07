@@ -456,12 +456,10 @@ class RealServerTests(unittest.TestCase):
         src = self._repo(f"src_{name}")
         self._git(["config", "seafile.autogc", "false"], src)
         self._git(["remote", "add", "origin", self._url(name)], src)
-        self._commit(src, "keep.txt", "keep
-", "keep")
+        self._commit(src, "keep.txt", "keep\n", "keep")
         self._git(["push", "-q", "origin", "main"], src)
         self._git(["checkout", "-q", "-b", "doomed"], src)
-        self._commit(src, "secret.txt", "secret
-", "secret")
+        self._commit(src, "secret.txt", "secret\n", "secret")
         secret = self._git(["rev-parse", "HEAD"], src).stdout.strip()
         self._git(["push", "-q", "origin", "doomed"], src)
         self._git(["push", "-q", "origin", ":doomed"], src)
@@ -481,8 +479,7 @@ class RealServerTests(unittest.TestCase):
         self.assertGreater(run()["set_aside"], 0)
         self.assertFalse(cloned("aside"))
         self.assertEqual(run()["dropped"], 0)
-        self.client.upload_file(self.rid, f"{base}/refs/heads", "doomed", (secret + "
-").encode(), replace=True)
+        self.client.upload_file(self.rid, f"{base}/refs/heads", "doomed", (secret + "\n").encode(), replace=True)
         self.assertGreater(run()["rescued"], 0)
         self.assertTrue(cloned("rescued"))
         self._git(["push", "-q", "origin", ":doomed"], src, check=False)
