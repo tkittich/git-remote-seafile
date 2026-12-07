@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from .client import SeafileAPIError, SeafileClient
+from .client import SeafileAPIError, SeafileClient, read_listed_text
 from .config import RemoteConfig
 from .gc import (
     _fetch_and_verify_pack_pair,
@@ -329,7 +329,7 @@ def _run(client: SeafileClient, repo_id: str, base: str, tmp: Path, lock: Remote
                 undeleted.append((folder, name))
                 continue
         except Exception as exc:
-            say(f"Warning: deleting {name} failed ({exc})")
+            say(f"Warning: could not delete {name} ({exc})")
             undeleted.append((folder, name))
             continue
         _drop_quietly(client, repo_id, f"{folder}/{name[:-5]}.idx")      # harmless if it stays
@@ -363,7 +363,7 @@ def _read_record(client: SeafileClient, repo_id: str, folder: str, listed: dict[
     if _RECORD not in listed:
         return empty
     try:
-        data = json.loads(client.get_file_text(repo_id, f"{folder}/{_RECORD}") or "")
+        data = json.loads(read_listed_text(client, repo_id, f"{folder}/{_RECORD}") or "")
         record = {key: {r: s for r, s in data[key].items() if is_valid_ref_name(r) and isinstance(s, str)
                         and s.isalnum()} for key in ("tips", "lost")}
         return {**record, "aside": [n for n in data["aside"] if isinstance(n, str)]}

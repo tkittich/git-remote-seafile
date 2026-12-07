@@ -270,6 +270,8 @@ class PruneLimitTests(_Fixture):
         with unittest.mock.patch.object(SeafileClient, "delete_entry", refuse_aside_packs):
             result = self.prune()
         self.assertEqual((result["status"], result["dropped"]), ("incomplete", 0), result)
+        self.assertIn("Warning: could not delete", result["said"])
+        self.assertIn("Warning: not deleted:", result["said"])
         self.assertEqual(self.stored(self.secret), {"aside"})
         result = self.prune()
         self.assertGreater(result["dropped"], 0)
@@ -295,7 +297,7 @@ class PruneLimitTests(_Fixture):
         self.stub.files[REPO_ID][f"{REPO}/objects/aside/pruned-refs.json"] = b"not json"
         result = self.prune()
         self.assertEqual((result["status"], result["dropped"]), ("ok", 0), result)
-        self.assertIn("could not be read", result["said"])
+        self.assertIn("what the last prune saw could not be read", result["said"])
 
     def test_a_run_with_nothing_to_do_changes_nothing(self):
         self.assertEqual(self.prune()["status"], "ok")
