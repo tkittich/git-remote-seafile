@@ -6,13 +6,15 @@ packs in ``objects/aside/``, which clones do not read, and only a run at least a
 may drop them.
 
 **The rule:** an object leaves the repository only if it was in an aside pack at least the grace
-period old, is in no ``objects/pack`` pack of this run, and no ref read after that pack was listed
-reaches it.  The rule is checked against the packs actually written, before anything is deleted.
+period old that an earlier run had seen, is in no ``objects/pack`` pack of this run, and no ref read
+after that pack was listed reaches it.  The rule is checked against the packs actually written,
+before anything is deleted.
 """
 
 from __future__ import annotations
 
 import json
+import math
 import os
 import shutil
 import sys
@@ -23,7 +25,6 @@ from typing import Any
 from .client import SeafileAPIError, SeafileClient
 from .config import RemoteConfig
 from .gc import (
-    _delete_superseded,
     _fetch_and_verify_pack_pair,
     _init_scratch,
     _upload_new_packs,
@@ -37,16 +38,17 @@ from .gc import (
 from .git_util import PACK_BIG_FILE_THRESHOLD, run_git_checked
 from .lock import RemoteLock, describe_ownership_failure
 from .packs import is_valid_pack_name
-from .refs import REF_NAMESPACES, iter_refs
+from .refs import REF_NAMESPACES, is_valid_ref_name, iter_refs
 
 DEFAULT_GRACE_DAYS = 7.0
 MIN_GRACE_DAYS = 1.0
 #: The folder under ``objects/`` that holds what no ref reached.  Every version lists only
 #: ``objects/pack`` for a clone, so older clients ignore it.
 ASIDE = "aside"
-#: What each run saw, so a later one can name a branch or tag that was lost.  Information only:
-#: no delete is decided from it.
+#: What each run saw: the refs (to name one lost later) and the aside packs (one no earlier run saw
+#: is never due, whatever its time says).  It can only keep something longer, never delete it.
 _RECORD = "pruned-refs.json"
+_SHOWN = 20
 
 
 class _Refused(RuntimeError):
@@ -63,7 +65,8 @@ def _scrubbed_env(home: Path) -> dict[str, str]:
 
 
 def _git(repo: Path, args: list[str], env: dict[str, str], renew: Any, **kwargs: Any) -> str:
-    done = run_git_checked(["-C", str(repo), *args], env, capture_output=True, text=True, renew=renew, **kwargs)
+    done = run_git_checked(["-C", str(repo), *args], env, capture_output=True, text=True,
+                           encoding="utf-8", errors="surrogateescape", renew=renew, **kwargs)
     if done.returncode != 0:
         raise _Refused(f"git {args[0]} failed: {str(done.stderr).strip()}")
     return str(done.stdout)
@@ -76,14 +79,15 @@ def _objects_in(repo: Path, pack: Path, env: dict[str, str], renew: Any) -> set[
     return {line.split()[1] for line in listed.splitlines() if line}
 
 
-def _reachable(repo: Path, env: dict[str, str], renew: Any) -> set[str]:
-    """Every object the refs of *repo* reach; a missing one raises."""
+def _reachable(repo: Path, env: dict[str, str], renew: Any) -> dict[str, str]:
+    """Every object the refs of *repo* reach, with its path if it has one; a missing one raises."""
     try:
         listed = _git(repo, ["rev-list", "--objects", "--all"], env, renew)
     except _Refused as exc:
         raise _Refused(f"a branch or tag needs an object no packfile holds; run "
                        f"'git-remote-seafile repair' first ({exc})") from None
-    return {line.split()[0] for line in listed.splitlines() if line}
+    return {line[:line.find(" ")] if " " in line else line: line.partition(" ")[2]
+            for line in listed.split("\n") if line}
 
 
 def _write_refs(repo: Path, refs: dict[str, str], env: dict[str, str], name: str) -> None:
@@ -92,14 +96,16 @@ def _write_refs(repo: Path, refs: dict[str, str], env: dict[str, str], name: str
     _verify_ref_mirror(repo, refs, env, name)
 
 
-def _pack_objects(repo: Path, ids: set[str], out: Path, kind: str, run: str, limit: int,
-                  env: dict[str, str], renew: Any) -> list[Path]:
-    """Self-contained pack(s) of exactly *ids*, under names no pack ever had (review r44)."""
+def _pack_objects(repo: Path, ids: set[str], paths: dict[str, str], out: Path, kind: str, run: str,
+                  limit: int, env: dict[str, str], renew: Any) -> list[Path]:
+    """Self-contained pack(s) of exactly *ids*, under names no pack ever had (review r44).  The paths
+    are given so that git finds deltas as well as it did before."""
     if not ids:
         return []      # git would write an empty pack, under one fixed name
     out.mkdir(parents=True, exist_ok=True)
-    _git(repo, ["-c", f"core.bigFileThreshold={PACK_BIG_FILE_THRESHOLD}", "pack-objects", "-q", f"--max-pack-size={limit}",
-                str(out / "pack")], env, renew, input="".join(f"{oid}\n" for oid in sorted(ids)))
+    wanted = "".join(f"{oid} {paths.get(oid, '')}\n" for oid in sorted(ids))
+    _git(repo, ["-c", f"core.bigFileThreshold={PACK_BIG_FILE_THRESHOLD}", "pack-objects", "-q",
+                f"--max-pack-size={limit}", str(out / "pack")], env, renew, input=wanted)
     made = []
     for pack in sorted(out.glob("pack-*.pack")):
         name = f"pack-{kind}{run}-{pack.name[len('pack-'):]}"
@@ -108,6 +114,23 @@ def _pack_objects(repo: Path, ids: set[str], out: Path, kind: str, run: str, lim
         made.append(out / name)
     return made
 
+
+def _tip_commits(repo: Path, ids: set[str], env: dict[str, str], renew: Any) -> list[str]:
+    """The newest commits among *ids*, as ``abc1234 2026-01-31 subject``: what a person recognises."""
+    if not ids:
+        return []
+    typed = _git(repo, ["cat-file", "--batch-check=%(objectname) %(objecttype)"], env, renew,
+                 input="".join(f"{oid}\n" for oid in sorted(ids)))
+    commits = [line.split()[0] for line in typed.splitlines() if line.endswith(" commit")]
+    if not commits:
+        return []
+    parents = _git(repo, ["rev-list", "--parents", "--no-walk", "--stdin"], env, renew,
+                   input="".join(f"{oid}\n" for oid in commits))
+    older = {word for line in parents.splitlines() for word in line.split()[1:]}
+    tips = [oid for oid in commits if oid not in older]
+    shown = _git(repo, ["log", "--no-walk", "--date=short", "--format=%h %ad %s", "--stdin"], env, renew,
+                 input="".join(f"{oid}\n" for oid in tips))
+    return ["".join(ch for ch in line if ch.isprintable())[:100] for line in shown.splitlines()]
 
 
 def prune_repository(
@@ -121,12 +144,18 @@ def prune_repository(
 ) -> dict[str, Any]:
     """One ``gc --prune`` run.  ``status`` is ``"ok"``, ``"incomplete"`` (a delete was not made;
     nothing is lost) or ``"error"`` (with ``message``; nothing was deleted)."""
-    if not grace_days >= MIN_GRACE_DAYS:
+    if not (grace_days >= MIN_GRACE_DAYS and math.isfinite(grace_days)):
         return {"status": "error", "message": f"the grace period must be at least {MIN_GRACE_DAYS:g} day"}
     base = repo_path.rstrip("/")
     cfg = config if config is not None else RemoteConfig.load()
     try:
         with RemoteLock(client, repo_id, base, config=config) as lock:
+            # No override: a folder hidden from this account is hidden in every run, so its branches
+            # would be set aside and then dropped (review r58).
+            risk = client.hidden_history_risk(repo_id)
+            if isinstance(risk, str) and risk:
+                raise _Refused(f"{risk}; a folder permission can hide branches from this account, and "
+                               "pruning would then drop their commits. Run it as the library's owner")
             with tempfile.TemporaryDirectory(prefix="git-seaf-prune-") as td:
                 return _run(client, repo_id, base, Path(td), lock, cfg, grace_days * 86400, allow_low_disk)
     except (_Refused, RuntimeError, SeafileAPIError, OSError) as exc:
@@ -176,7 +205,6 @@ def _run(client: SeafileClient, repo_id: str, base: str, tmp: Path, lock: Remote
 
     # 1. The listing first: only what is in it is ever deleted.
     active = _listing(client, repo_id, pack_dir)
-    client.mkdir_p(repo_id, aside_dir)
     aside = _listing(client, repo_id, aside_dir)
     active_packs = sorted(n for n in active if n.endswith(".pack"))
     aside_packs = sorted(n for n in aside if n.endswith(".pack"))
@@ -185,151 +213,186 @@ def _run(client: SeafileClient, repo_id: str, base: str, tmp: Path, lock: Remote
             raise _Refused(f"invalid packfile name '{name}' on the remote")
     if set(active_packs) & set(aside_packs):
         raise _Refused("one packfile name is in both objects/pack and objects/aside")
+    record = _read_record(client, repo_id, aside_dir, aside, say)
 
-    # 2. "Now" is the server's time on a file of this run.
+    # 2. "Now" is the server's time on a file of this run, needed only to age what is set aside.  A pack
+    #    no earlier run saw is young, and so is one with no readable time.
     run = os.urandom(4).hex()
-    marker = f"now-{run}"
-    client.upload_file(repo_id, aside_dir, marker, b"1\n", replace=True)
-    try:
-        now = _stamp(_listing(client, repo_id, aside_dir).get(marker))
+    due: list[str] = []
+    if aside_packs:
+        marker = f"now-{run}"
+        client.upload_file(repo_id, aside_dir, marker, b"1\n", replace=True)
+        try:
+            now = _stamp(_listing(client, repo_id, aside_dir).get(marker))
+        finally:
+            _drop_quietly(client, repo_id, f"{aside_dir}/{marker}")
         if now is None:
             raise _Refused("the server did not say when this run's marker was written")
-        # An aside pack with no readable time is young.
-        due = [n for n in aside_packs if (_stamp(aside[n]) or now) <= now - grace]
+        due = [n for n in aside_packs if n in record["aside"] and (_stamp(aside[n]) or now) <= now - grace]
+        for name, entry in aside.items():      # what a killed run left behind
+            if name.startswith("now-") and (_stamp(entry) or now) <= now - grace:
+                _drop_quietly(client, repo_id, f"{aside_dir}/{name}")
 
-        # 3. The refs, after the listing.
-        refs = read_refs()
+    # 3. The refs, after the listing.
+    refs = read_refs()
 
-        # 4. Everything listed, downloaded and verified.
-        total = sum(int(e.get("size") or 0) for e in (*active.values(), *aside.values()))
-        if not allow_low_disk:
-            short = scratch_shortfall(scratch_needed(total, read_back=total))
-            if short:
-                raise _Refused(f"not started: {short}")
-        home = tmp / "home"
-        home.mkdir()
-        env = _scrubbed_env(home)
-        union, union_packs = _init_scratch(tmp, active_packs or aside_packs, env)
-        for folder, names, listed in ((pack_dir, active_packs, active), (aside_dir, aside_packs, aside)):
-            for name in names:
-                renew()
-                say(f"  Downloading {name}...")
-                try:
-                    problem = _fetch_and_verify_pack_pair(
-                        client, repo_id, folder, name, listed[name].get("size"),
-                        listed.get(name[:-5] + ".idx", {}).get("size"), union_packs, union, env, progress,
-                        op="pruning")
-                except RuntimeError as exc:
-                    problem = str(exc)
-                if problem is not None:
-                    raise _Refused(f"{name}: {problem}")
-        held = {name: _objects_in(union, union_packs / name, env, renew) for name in (*active_packs, *aside_packs)}
-        _write_refs(union, refs, env, base)
-        live = _reachable(union, env, renew)
+    # 4. Everything listed, downloaded and verified.
+    total = sum(int(e.get("size") or 0) for e in (*active.values(), *aside.values()))
+    if not allow_low_disk:
+        short = scratch_shortfall(scratch_needed(total, read_back=total))
+        if short:
+            raise _Refused(f"not started: {short}")
+    home = tmp / "home"
+    home.mkdir()
+    env = _scrubbed_env(home)
+    union, union_packs = _init_scratch(tmp, active_packs or aside_packs, env)
+    for folder, names, listed in ((pack_dir, active_packs, active), (aside_dir, aside_packs, aside)):
+        for name in names:
+            renew()
+            say(f"  Downloading {name}...")
+            try:
+                problem = _fetch_and_verify_pack_pair(
+                    client, repo_id, folder, name, listed[name].get("size"),
+                    listed.get(name[:-5] + ".idx", {}).get("size"), union_packs, union, env, progress,
+                    op="pruning")
+            except RuntimeError as exc:
+                problem = str(exc)
+            if problem is not None:
+                raise _Refused(f"{name}: {problem}")
+    held = {name: _objects_in(union, union_packs / name, env, renew) for name in (*active_packs, *aside_packs)}
+    _write_refs(union, refs, env, base)
+    paths = _reachable(union, env, renew)
+    live = set(paths)
 
-        # 5. What changes.  A pack holding only reachable objects is left alone.
-        in_active: set[str] = set().union(*(held[n] for n in active_packs))
-        replaced = [n for n in active_packs if held[n] - live]
-        kept = [n for n in active_packs if n not in replaced]
-        in_kept: set[str] = set().union(*(held[n] for n in kept))
-        rescue = live - in_active
-        young = [n for n in aside_packs if n not in due]
-        record = _read_record(client, repo_id, aside_dir)
-        everything: set[str] = set().union(*held.values())
-        lost = {**record.get("lost", {}),
-                **{ref: sha for ref, sha in record.get("tips", {}).items() if refs.get(ref) != sha}}
-        lost = {ref: sha for ref, sha in lost.items() if sha in everything and sha not in live}
+    # 5. What changes.  A pack holding only reachable objects is left alone.
+    in_active: set[str] = set().union(*(held[n] for n in active_packs))
+    replaced = [n for n in active_packs if held[n] - live]
+    kept = [n for n in active_packs if n not in replaced]
+    in_kept: set[str] = set().union(*(held[n] for n in kept))
+    rescue = live - in_active
+    young = [n for n in aside_packs if n not in due]
+    everything: set[str] = set().union(*held.values())
+    lost = {**record["lost"], **{ref: sha for ref, sha in record["tips"].items() if refs.get(ref) != sha}}
+    lost = {ref: sha for ref, sha in lost.items() if sha in everything and sha not in live}
 
-        if not replaced and not rescue and not due:
-            _report_lost(lost, say)
-            _write_record(client, repo_id, aside_dir, refs, lost)
-            return {"status": "ok", "set_aside": 0, "rescued": 0, "dropped": 0}
+    if not replaced and not rescue and not due:
+        _report_lost(lost, set(), say)
+        _write_record(client, repo_id, aside_dir, record, refs, lost, aside_packs, say)
+        return {"status": "ok", "set_aside": 0, "rescued": 0, "dropped": 0}
 
-        # 6. The new packs.
-        out = tmp / "out"
-        leaving: set[str] = set().union(*(held[n] for n in replaced))
-        to_live = ((leaving & live) - in_kept) | rescue
-        to_aside = leaving - live
-        new_live = _pack_objects(union, to_live, out / "live", "gc", run, cfg.max_pack_bytes, env, renew)
-        new_aside = _pack_objects(union, to_aside, out / ASIDE, "aside", run, cfg.max_pack_bytes, env, renew)
+    # 6. The new packs.
+    out = tmp / "out"
+    leaving: set[str] = set().union(*(held[n] for n in replaced))
+    to_live = (leaving & live - in_kept) | rescue
+    to_aside = leaving - live
+    new_live = _pack_objects(union, to_live, paths, out / "live", "gc", run, cfg.max_pack_bytes, env, renew)
+    new_aside = _pack_objects(union, to_aside, {}, out / ASIDE, "aside", run, cfg.max_pack_bytes, env, renew)
 
-        # 7. The proof, from the packs as written and kept, before any delete.
-        proof, proof_packs = _init_scratch(tmp / "proof", active_packs or aside_packs, env)
-        for pack in (*(union_packs / n for n in kept), *new_live):
-            for part in (pack, pack.with_suffix(".idx")):
-                shutil.copyfile(part, proof_packs / part.name)
-        _write_refs(proof, refs, env, base)
-        if _reachable(proof, env, renew) != live:
-            raise _Refused("the packs that would remain do not hold what the branches and tags reach")
-        remain: set[str] = set().union(
-            in_kept, *(_objects_in(union, p, env, renew) for p in (*new_live, *new_aside)),
-            *(held[n] for n in young))
-        gone = everything - remain
-        allowed: set[str] = set().union(*(held[n] for n in due)) - in_active - live
-        if not gone <= allowed:
-            raise _Refused(f"{len(gone - allowed)} object(s) would be lost that may not be dropped")
+    # 7. The proof, from the packs as written and kept, before any delete.
+    proof, proof_packs = _init_scratch(tmp / "proof", active_packs or aside_packs, env)
+    for pack in (*(union_packs / n for n in kept), *new_live):
+        for part in (pack, pack.with_suffix(".idx")):
+            shutil.copyfile(part, proof_packs / part.name)
+    _write_refs(proof, refs, env, base)
+    if set(_reachable(proof, env, renew)) != live:
+        raise _Refused("the packs that would remain do not hold what the branches and tags reach")
+    remain: set[str] = set().union(
+        in_kept, *(_objects_in(union, p, env, renew) for p in (*new_live, *new_aside)),
+        *(held[n] for n in young))
+    gone = everything - remain
+    allowed: set[str] = set().union(*(held[n] for n in due)) - in_active - live
+    if not gone <= allowed:
+        raise _Refused(f"{len(gone - allowed)} object(s) would be lost that may not be dropped")
 
-        for folder, made in ((aside_dir, new_aside), (pack_dir, new_live)):
-            if made:
-                _upload_new_packs(client, repo_id, folder, made, progress)
-                _verify_upload(client, repo_id, folder, made, old_adj="old", new_desc="new packfiles", plural=True)
-                _verify_content(client, repo_id, folder, made, tmp, old_adj="old", new_desc="new packfiles")
+    if new_aside:
+        client.mkdir_p(repo_id, aside_dir)
+    for folder, made in ((aside_dir, new_aside), (pack_dir, new_live)):
+        if made:
+            _upload_new_packs(client, repo_id, folder, made, progress)
+            _verify_upload(client, repo_id, folder, made, old_adj="old", new_desc="new packfiles", plural=True)
+            _verify_content(client, repo_id, folder, made, tmp, old_adj="old", new_desc="new packfiles")
 
-        if read_refs() != refs:
-            raise _Refused("the branches or tags changed while the run was working (a writer that did not "
-                           "take the lock); nothing was deleted, run it again")
+    set_aside_tips = _tip_commits(union, to_aside - set().union(*(held[n] for n in aside_packs)), env, renew)
+    if read_refs() != refs:
+        raise _Refused("the branches or tags changed while the run was working (a writer that did not "
+                       "take the lock); nothing was deleted, run it again")
 
-        # 8. Delete: the replaced packs, then the aside packs that are due.
-        def ours() -> bool:
-            return bool(lock.verify_ownership())
-
-        def why() -> str:
-            return describe_ownership_failure(lock.ownership_state())
-
-        failed: list[str] = []
-        stopped = ""
-        for folder, names in ((pack_dir, replaced), (aside_dir, due)):
-            _count, not_deleted, stopped = _delete_superseded(
-                client, repo_id, folder, names, set(), ours, why,
-                old_adj="old", new_desc="new packfiles", plural=True)
-            failed += not_deleted
-            if stopped:
-                break
-
-        _report_lost({ref: sha for ref, sha in lost.items() if sha not in gone}, say)
-        _write_record(client, repo_id, aside_dir, refs, {r: s for r, s in lost.items() if s not in gone})
-        if failed:
-            say("Warning: could not delete " + ", ".join(failed) + "; a later run will.")
-        if stopped:
-            say(f"Warning: {stopped}")
-        return {"status": "incomplete" if failed or stopped else "ok", "set_aside": len(to_aside),
-                "rescued": len(rescue), "dropped": len(gone)}
-    finally:
+    # 8. Delete: the replaced packs, then the aside packs that are due.  From here on every failure is
+    #    collected: "nothing was dropped" is no longer something this run may say.
+    undeleted: list[tuple[str, str]] = []
+    stopped = ""
+    for folder, name in (*((pack_dir, n) for n in replaced), *((aside_dir, n) for n in due)):
         try:
-            client.delete_entry(repo_id, f"{aside_dir}/{marker}")      # this run's own marker
-        except SeafileAPIError:
-            pass
+            if not stopped and not lock.verify_ownership():
+                stopped = describe_ownership_failure(lock.ownership_state())
+            if stopped or not client.delete_entry(repo_id, f"{folder}/{name}"):
+                undeleted.append((folder, name))
+                continue
+        except Exception as exc:
+            say(f"Warning: deleting {name} failed ({exc})")
+            undeleted.append((folder, name))
+            continue
+        _drop_quietly(client, repo_id, f"{folder}/{name[:-5]}.idx")      # harmless if it stays
+
+    still: set[str] = set().union(*(held[name] for folder, name in undeleted if folder == aside_dir))
+    dropped = gone - still
+    if set_aside_tips:
+        say("Set aside, newest commits first lost to a clone:\n  " + "\n  ".join(set_aside_tips[:_SHOWN])
+            + (f"\n  ... and {len(set_aside_tips) - _SHOWN} more" if len(set_aside_tips) > _SHOWN else ""))
+    _report_lost(lost, dropped, say)
+    left_aside = [n for n in aside_packs if n not in due or (aside_dir, n) in undeleted]
+    _write_record(client, repo_id, aside_dir, record, refs,
+                  {r: s for r, s in lost.items() if s not in dropped}, [*left_aside, *(p.name for p in new_aside)], say)
+    if undeleted:
+        say("Warning: not deleted: " + ", ".join(name for _, name in undeleted)
+            + (f" ({stopped})" if stopped else "") + ". Nothing is lost; a later run removes them.")
+    return {"status": "incomplete" if undeleted else "ok", "set_aside": len(to_aside),
+            "rescued": len(rescue), "dropped": len(dropped)}
 
 
-def _read_record(client: SeafileClient, repo_id: str, folder: str) -> dict[str, dict[str, str]]:
+def _drop_quietly(client: SeafileClient, repo_id: str, path: str) -> None:
     try:
-        data = json.loads(client.get_file_text(repo_id, f"{folder}/{_RECORD}") or "{}")
-        return {key: {r: s for r, s in data.get(key, {}).items() if isinstance(s, str)} for key in ("tips", "lost")}
+        client.delete_entry(repo_id, path)
     except Exception:
-        return {}
+        pass
 
 
-def _write_record(client: SeafileClient, repo_id: str, folder: str, tips: dict[str, str],
-                  lost: dict[str, str]) -> None:
-    body = json.dumps({"tips": tips, "lost": lost}, sort_keys=True).encode("utf-8")
+def _read_record(client: SeafileClient, repo_id: str, folder: str, listed: dict[str, Any],
+                 say: Any) -> dict[str, Any]:
+    empty: dict[str, Any] = {"tips": {}, "lost": {}, "aside": []}
+    if _RECORD not in listed:
+        return empty
     try:
-        client.upload_file(repo_id, folder, _RECORD, body, replace=True)
-    except SeafileAPIError as exc:
-        sys.stderr.write(f"Warning: could not record the refs this run saw ({exc})\n")
+        data = json.loads(client.get_file_text(repo_id, f"{folder}/{_RECORD}") or "")
+        record = {key: {r: s for r, s in data[key].items() if is_valid_ref_name(r) and isinstance(s, str)
+                        and s.isalnum()} for key in ("tips", "lost")}
+        return {**record, "aside": [n for n in data["aside"] if isinstance(n, str)]}
+    except Exception as exc:
+        say(f"Warning: what the last prune saw could not be read ({exc}): lost branches may go unnamed, "
+            "and nothing set aside is dropped until a later run")
+        return empty
 
 
-def _report_lost(lost: dict[str, str], say: Any) -> None:
-    if lost:
-        say("Branches or tags deleted or rewritten, whose commits nothing else holds. They are dropped after "
-            "the grace period; to keep one, push it again from a clone that has it:\n  "
-            + "\n  ".join(f"{ref} was {sha[:12]}" for ref, sha in sorted(lost.items())))
+def _write_record(client: SeafileClient, repo_id: str, folder: str, before: dict[str, Any],
+                  tips: dict[str, str], lost: dict[str, str], aside: list[str], say: Any) -> None:
+    record = {"tips": tips, "lost": lost, "aside": sorted(aside)}
+    if record == before:
+        return
+    try:
+        client.mkdir_p(repo_id, folder)
+        client.upload_file(repo_id, folder, _RECORD, json.dumps(record, sort_keys=True).encode("utf-8"),
+                           replace=True)
+    except Exception as exc:
+        say(f"Warning: could not record what this run saw ({exc})")
+
+
+def _report_lost(lost: dict[str, str], dropped: set[str], say: Any) -> None:
+    for heading, chosen in (
+        ("Deleted or rewritten branches and tags whose commits this run DROPPED:",
+         {r: s for r, s in lost.items() if s in dropped}),
+        ("Deleted or rewritten branches and tags whose commits nothing else holds. They are dropped after the "
+         "grace period; to keep one, push it again from a clone that has it:",
+         {r: s for r, s in lost.items() if s not in dropped}),
+    ):
+        if chosen:
+            say(heading + "\n  " + "\n  ".join(f"{ref} was {sha[:12]}" for ref, sha in sorted(chosen.items())))

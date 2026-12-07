@@ -233,7 +233,7 @@ def _unknown_option(command: str, rest: list[str]) -> str | None:
         if not arg.startswith("-") or arg == "-" or arg in ("-h", "--help"):
             continue
         name, has_value, _inline = arg.partition("=")
-        if name not in known:
+        if name not in known or (has_value and not known[name]):    # "--prune=1" ran a full compaction
             return arg
         if known[name] and not has_value:
             skip = True
@@ -757,9 +757,10 @@ def _cmd_gc(rest: list[str]) -> int:
     allow_low_disk = "--allow-low-disk" in rest
     prune = "--prune" in rest
     grace = _grace_days(rest)
-    if (grace is not None and not prune) or (prune and any(a == "--tail" or a.startswith("--min-packs") for a in rest)):
+    other = any(a in ("--tail", "--allow-non-owner") or a.startswith("--min-packs") for a in rest)
+    if (grace is not None and not prune) or (prune and other):
         return _usage("gc")
-    if grace is not None and not grace >= 1:
+    if grace is not None and not 1 <= grace < float("inf"):
         sys.stderr.write("--grace-days takes a number of days, at least 1\n")
         return 2
     if "--tail" in rest:
@@ -771,6 +772,8 @@ def _cmd_gc(rest: list[str]) -> int:
         # A full gc mirrors only the refs it can list.  On Pro a folder
         # permission can hide refs from an account that is not the owner (ROADMAP
         # B2, measured); the tail merge prunes nothing, so only this path asks.
+        if prune:      # it asks about the account itself, under the lock, and takes no override
+            return _gc_prune(helper, url, grace, allow_low_disk)
         risk = None if "--allow-non-owner" in rest else helper.client.hidden_history_risk(
             helper.repo_id)
         if isinstance(risk, str) and risk:
@@ -780,8 +783,6 @@ def _cmd_gc(rest: list[str]) -> int:
                 f"Compaction refused: {risk}; gc cannot see the refs "
                 f"reach. Nothing was changed. For gc, {advice}."
             )
-        if prune:
-            return _gc_prune(helper, url, grace, allow_low_disk)
         from .gc import compact_repository, describe_size_delta
         res = compact_repository(
             helper.client,
@@ -792,7 +793,7 @@ def _cmd_gc(rest: list[str]) -> int:
             allow_low_disk=allow_low_disk,
         )
     except Exception as ex:
-        return _error(f"Compaction failed: {ex}")
+        return _error(f"{'Prune' if prune else 'Compaction'} failed: {ex}")
     status = res.get("status")
     if status == "ok":
         print(

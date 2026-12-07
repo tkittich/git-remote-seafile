@@ -240,6 +240,71 @@ class PruneRefusalTests(_Fixture):
         self.assertIn("at least 1", result["message"])
 
 
+class PruneLimitTests(_Fixture):
+    """Review r58."""
+
+    def aside_then_age(self) -> None:
+        self.push(":doomed")
+        self.assertEqual(self.prune()["status"], "ok")
+        self.age(8)
+
+    def test_an_account_that_may_not_see_every_folder_is_refused_with_no_override(self):
+        self.push(":doomed")
+        before = self.packs()
+        with unittest.mock.patch.object(SeafileClient, "hidden_history_risk", return_value="not the owner"):
+            result = self.prune()
+        self.assertEqual(result["status"], "error", result)
+        self.assertIn("not the owner", result["message"])
+        self.assertEqual((self.packs(), self.packs("aside")), (before, []))
+
+    def test_a_failed_delete_is_incomplete_and_the_later_run_names_what_it_drops(self):
+        self.assertEqual(self.prune()["status"], "ok")
+        self.aside_then_age()
+        real = SeafileClient.delete_entry
+
+        def refuse_aside_packs(client, repo_id, path):
+            if "/objects/aside/" in path and path.endswith(".pack"):
+                raise ConnectionError("dropped")
+            return real(client, repo_id, path)
+
+        with unittest.mock.patch.object(SeafileClient, "delete_entry", refuse_aside_packs):
+            result = self.prune()
+        self.assertEqual((result["status"], result["dropped"]), ("incomplete", 0), result)
+        self.assertEqual(self.stored(self.secret), {"aside"})
+        result = self.prune()
+        self.assertGreater(result["dropped"], 0)
+        self.assertIn("DROPPED", result["said"])
+        self.assertIn("refs/heads/doomed", result["said"])
+
+    def test_the_first_run_ever_names_the_commits_it_sets_aside(self):
+        self.push(":doomed")
+        said = self.prune()["said"]
+        self.assertIn(self.secret[:7], said)
+        self.assertIn("add secret.txt", said)
+
+    def test_a_pack_no_earlier_run_saw_is_not_due_whatever_its_time_says(self):
+        self.aside_then_age()
+        del self.stub.files[REPO_ID][f"{REPO}/objects/aside/pruned-refs.json"]
+        result = self.prune()
+        self.assertEqual((result["status"], result["dropped"]), ("ok", 0), result)
+        self.age(8)
+        self.assertGreater(self.prune()["dropped"], 0)
+
+    def test_an_unreadable_record_is_said_and_drops_nothing(self):
+        self.aside_then_age()
+        self.stub.files[REPO_ID][f"{REPO}/objects/aside/pruned-refs.json"] = b"not json"
+        result = self.prune()
+        self.assertEqual((result["status"], result["dropped"]), ("ok", 0), result)
+        self.assertIn("could not be read", result["said"])
+
+    def test_a_run_with_nothing_to_do_changes_nothing(self):
+        self.assertEqual(self.prune()["status"], "ok")
+        before = dict(self.stub.files[REPO_ID])
+        self.assertEqual(self.prune()["status"], "ok")
+        objects = {k: v for k, v in self.stub.files[REPO_ID].items() if "/objects/" in k}
+        self.assertEqual(objects, {k: v for k, v in before.items() if "/objects/" in k})
+
+
 class PruneCommandTests(_Fixture):
     def cli(self, *args: str):
         return subprocess.run([sys.executable, "-m", "git_remote_seafile", "gc", URL, *args], cwd=self.src,
@@ -254,7 +319,8 @@ class PruneCommandTests(_Fixture):
 
     def test_options_that_do_not_go_together_run_nothing(self):
         for args in (("--prune", "--tail"), ("--prune", "--min-packs", "3"), ("--grace-days", "3"),
-                     ("--prune", "--grace-days", "0"), ("--prune", "--grace-days=x")):
+                     ("--prune", "--grace-days", "0"), ("--prune", "--grace-days=x"),
+                     ("--prune", "--grace-days", "inf"), ("--prune=1",), ("--prune", "--allow-non-owner")):
             done = self.cli(*args)
             self.assertEqual(done.returncode, 2, (args, done.stderr))
         self.assertEqual(self.packs("aside"), [])
