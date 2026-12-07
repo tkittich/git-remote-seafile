@@ -251,9 +251,9 @@ The six alternatives people reach for first — a live working tree in a synced 
 ### Recommended: an isolated tool install
 `uv` and `pipx` each install the package into its own environment and put `git-remote-seafile` and `git-seafile-snapshot` on your `PATH`, which is where Git has to find the helper:
 ```bash
-uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.10
+uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.11
 # or
-pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.10
+pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.11
 ```
 To upgrade, repeat the command with `--force`. Then run `git-remote-seafile doctor` to check the login. The two sections below install from a checkout, for development.
 
@@ -280,7 +280,7 @@ Upgrade by reinstalling. There is no migration step and no state stored outside 
 
 ```bash
 # installed with uv or pipx: repeat the install command with --force
-uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.10
+uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.11
 
 # installed from a checkout:
 cd /path/to/your/checkout
@@ -696,7 +696,7 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 | `push origin :branch` (deleting a remote branch) | **Not guaranteed** if the request is delayed or repeated: it can remove a branch pushed again in the meantime. |
 | `unlock --force` | It refuses when a push renews the lock while it watches (one lease). A push stalled for a whole lease still looks abandoned. |
 | Git LFS upload | Yes under the setup above, except two machines repairing one damaged object at the same moment: **not guaranteed** (see [LIMITATIONS.md](LIMITATIONS.md)); run the push again from one machine. |
-| `git seafile-snapshot payload gc` with deletion | Yes beside other machines, when every machine that runs it is v0.10.10 or later. An older one can remove an object another machine has just reused. |
+| `git seafile-snapshot payload gc` with deletion | Yes beside other machines, when every machine that runs it is v0.10.10 or later. An older one can remove an object another machine has just reused. From v0.10.11 it also stops after a branch or tag was deleted or moved. |
 
 ### Supported setups
 

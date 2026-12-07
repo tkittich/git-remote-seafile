@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.11] - 2026-12-07
+
+A fixes-only release of the 0.10 line: snapshot retention could drop a deleted branch's files without stopping.
+
+### Fixed
+- **The `--payload-accept-loss` a scheduled `--payload-keep` job must carry also accepted a deleted or force-pushed branch or tag**: the run printed a warning, exited 0 and replaced its record, and a later run deleted the objects. The flag now accepts expiry only.
+- **A tag moved forward lost its pinned snapshot with no warning** under `--payload-keep`. A tag that points anywhere else than recorded now counts as lost.
+
+### Added
+- `--payload-accept-rewrite REF=ID` (repeatable) accepts one lost branch or tag, as the refusal prints it. The values must be exactly the losses found, so one left in a job stops the next run. `--json` lists them in `result.lost_refs`.
+
 ## [0.10.10] - 2026-12-07
 
 A fixes-only release of the 0.10 line: snapshot payload retention could delete an object in use.
@@ -2354,6 +2365,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.11]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.9...v0.10.10
 [0.10.9]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.8...v0.10.9
 [0.10.8]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.7...v0.10.8
