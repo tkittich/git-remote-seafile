@@ -234,7 +234,8 @@ def payload_command(args: argparse.Namespace) -> int | None:
         return payload_gc(
             args.remote, vault, delete=args.payload_delete,
             grace_days=args.payload_grace_days, keep=args.payload_keep,
-            accept_loss=args.payload_accept_loss, allow_low_disk=args.allow_low_disk,
+            accept_loss=args.payload_accept_loss, accepted=args.payload_accept_rewrite,
+            allow_low_disk=args.allow_low_disk,
             allow_non_owner=args.payload_allow_non_owner,
         )
     return None

@@ -1,6 +1,6 @@
 # Limitations: read this before deciding to use this tool
 
-This page is about **v0.10.10**. A Seafile server stores files and runs no git. It has no "change this only if nothing else changed", no lock it enforces, and no deadline for a request already sent. This tool does what a client can do on top of that. It **cannot give the guarantees of a git server**. If you need those, use a git server.
+This page is about **v0.10.11**. A Seafile server stores files and runs no git. It has no "change this only if nothing else changed", no lock it enforces, and no deadline for a request already sent. This tool does what a client can do on top of that. It **cannot give the guarantees of a git server**. If you need those, use a git server.
 
 "Not guaranteed" means a way to lose something is known. "No known loss" is not a proof.
 
@@ -26,7 +26,7 @@ On single CE and Pro 13.0.29 containers, from one machine: pushes at once to dif
 |---|---|
 | `unlock --force` | Watches the lock for one lease and refuses if it is renewed. A push stalled for that long still looks abandoned and can then collide with yours |
 | `push origin :branch` (delete a remote branch) | If the request is delayed or repeated, it can remove a branch pushed again under that name |
-| `git seafile-snapshot --payload-gc --payload-delete` | Safe beside snapshots from other machines only when every machine that runs it is 0.10.10 or later: an older one deletes at once and can remove an object just reused, and cannot restore from a set-aside copy. A deleted branch that a scheduled vault still pushes comes back |
+| `git seafile-snapshot --payload-gc --payload-delete` | Safe beside snapshots from other machines only when every machine that runs it is 0.10.10 or later: an older one deletes at once and can remove an object just reused, and cannot restore from a set-aside copy. A deleted branch that a scheduled vault still pushes comes back. It stops when a branch or tag it recorded was lost, but compares only with the last delete run: one created and lost in between, or lost before `payload/gc-seen.json` was removed, goes unnoticed; so does a loss accepted by a run of v0.10.10 or older |
 | `gc` | Removes no unused objects: a repository does not shrink after branches are deleted or history rewritten, and **secrets pushed once stay**. To shed them, push into a new, empty folder and remove the old one |
 | Permissions | On Seafile Professional, do not set per-folder permissions inside a repository: hidden folders are not seen |
 | Library history | It is the only undo on the server. With it off, any loss is final |

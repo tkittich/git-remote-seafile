@@ -237,8 +237,8 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     except Exception as exc:
         raise SnapshotError(
             f"could not read {base}/{_SEEN_NAME} ({type(exc).__name__}: {exc}); the "
-            "history-rewrite fence cannot be checked. Retry, or remove the file (it "
-            "will be re-created from the tips this run sees)"
+            "history-rewrite fence cannot be checked. Retry. Removing the file starts a "
+            "fresh baseline: any ref lost since the last delete run then goes unnoticed"
         ) from None
     if not text:
         return {}
@@ -247,13 +247,14 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     except (ValueError, RecursionError):
         raise SnapshotError(
             f"{base}/{_SEEN_NAME} is unreadable; the history-rewrite fence cannot be "
-            "checked. Remove the file to start a fresh baseline -- after checking "
-            "that no snapshot history was rewritten"
+            "checked. Remove the file to start a fresh baseline; "
+            "any ref lost since the last delete run then goes unnoticed"
         ) from None
     if not isinstance(data, dict):
         raise SnapshotError(
             f"{base}/{_SEEN_NAME} is not an object; the history-rewrite fence cannot "
-            "be checked. Remove the file to start a fresh baseline"
+            "be checked. Remove the file to start a fresh baseline; "
+            "any ref lost since the last delete run then goes unnoticed"
         )
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 

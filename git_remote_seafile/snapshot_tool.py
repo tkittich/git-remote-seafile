@@ -205,6 +205,7 @@ import json
 import os
 import random
 import re
+import shlex
 import shutil
 import socket
 import stat
@@ -4637,8 +4638,8 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     except Exception as exc:
         raise SnapshotError(
             f"could not read {base}/{_SEEN_NAME} ({type(exc).__name__}: {exc}); the "
-            "history-rewrite fence cannot be checked. Retry, or remove the file (it "
-            "will be re-created from the tips this run sees)"
+            "history-rewrite fence cannot be checked. Retry. Removing the file starts a "
+            "fresh baseline: any ref lost since the last delete run then goes unnoticed"
         ) from None
     if not text:
         return {}
@@ -4647,13 +4648,14 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     except (ValueError, RecursionError):
         raise SnapshotError(
             f"{base}/{_SEEN_NAME} is unreadable; the history-rewrite fence cannot be "
-            "checked. Remove the file to start a fresh baseline -- after checking "
-            "that no snapshot history was rewritten"
+            "checked. Remove the file to start a fresh baseline; "
+            "any ref lost since the last delete run then goes unnoticed"
         ) from None
     if not isinstance(data, dict):
         raise SnapshotError(
             f"{base}/{_SEEN_NAME} is not an object; the history-rewrite fence cannot "
-            "be checked. Remove the file to start a fresh baseline"
+            "be checked. Remove the file to start a fresh baseline; "
+            "any ref lost since the last delete run then goes unnoticed"
         )
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 
@@ -6570,6 +6572,49 @@ _MIN_GRACE_DAYS = 1.0
 #: ``<object or temporary>.gc-<run>``: set aside by a retention run.  Writers never count it as present.
 _ASIDE_NAME = re.compile(r"^([0-9a-f]{64}(?:\.part-[0-9a-f]+)?)\.gc-([0-9a-f]{16})$")
 _RUNS_DIR = "gc-runs"
+#: ``<ref>=<id>`` as a refusal prints it (``--payload-accept-rewrite``).
+_ACCEPT_VALUE = re.compile(r"^(refs/.+)=([0-9a-f]{12,64})$")
+
+
+class _LostRef(NamedTuple):
+    ref: str
+    old: str      #: what the last --payload-delete run recorded (an annotated tag: the tag object)
+    why: str
+
+    def option(self) -> str:
+        return "--payload-accept-rewrite " + shlex.quote(f"{self.ref}={self.old[:12]}")
+
+
+def _consent_problem(lost: list[_LostRef], accepted: list[str], keep: int | None, expired: int,
+                     accept_loss: bool) -> str | None:
+    """Why a delete run must not go on, or ``None``.
+
+    The values given must be exactly the losses found: one value left in a scheduled job then stops
+    the next run, and cannot cover a loss nobody has seen.  ``--payload-accept-loss`` is the
+    consent for ``--payload-keep``'s expiry only; such a job carries it for ever."""
+    pairs = [(value, _ACCEPT_VALUE.match(value)) for value in accepted]
+
+    def names(match: Any, item: _LostRef) -> bool:
+        return match is not None and match.group(1) == item.ref and item.old.startswith(match.group(2))
+
+    unnamed = [item for item in lost if not any(names(m, item) for _, m in pairs)]
+    unused = [value for value, m in pairs if not any(names(m, item) for item in lost)]
+    problems: list[str] = []
+    if unnamed:
+        problems.append(
+            f"the remote's history was rewritten since the last --payload-delete run ({len(unnamed)} "
+            "ref(s)); if that is intended, add for each:\n  "
+            + "\n  ".join(f"{item.option()}    ({item.why})" for item in unnamed) + "\n ")
+    if unused:
+        problems.append(f"--payload-accept-rewrite {unused[0]} matches no lost ref: remove it (a value "
+                        "accepts one loss, once)")
+    if keep is not None and expired and not accept_loss:
+        problems.append(f"--payload-keep {keep} would make {expired} older snapshot(s) unrestorable; if "
+                        "that is intended, run again with --payload-accept-loss")
+    if not problems:
+        return None
+    return ("refusing to set aside or delete: " + "; ".join(problems)
+            + ". Objects that only those snapshots need would otherwise be deleted after the grace period")
 
 
 def _run_times(client: Any, rid: str, base: str) -> dict[str, float]:
@@ -6645,10 +6690,17 @@ def add_payload_gc_arguments(parser: Any) -> None:
     parser.add_argument(
         "--payload-accept-loss",
         action="store_true",
-        help="with --payload-gc --payload-delete: go on although snapshots would become "
-        "unrestorable -- the remote's history was rewritten since the last --payload-delete "
-        "run (a branch or tag deleted, a force push), or --payload-keep expires older "
-        "snapshots",
+        help="with --payload-gc --payload-delete: go on although --payload-keep makes older "
+        "snapshots unrestorable. It does not accept a deleted or rewritten branch or tag",
+    )
+    parser.add_argument(
+        "--payload-accept-rewrite",
+        action="append",
+        default=None,
+        metavar="REF=ID",
+        help="with --payload-gc --payload-delete: accept the loss of one branch or tag deleted, moved "
+        "or force-pushed since the last --payload-delete run, as the refusal prints it. Repeatable; "
+        "the values must be exactly the losses found",
     )
     parser.add_argument(
         "--payload-allow-non-owner", action="store_true",
@@ -6705,15 +6757,21 @@ def payload_gc_conflicts(args: argparse.Namespace) -> list[str]:
         if not args.payload_delete:
             for flag, value in (("--payload-no-vault", args.payload_no_vault),
                                 ("--payload-allow-non-owner", args.payload_allow_non_owner),
-                                ("--payload-accept-loss", args.payload_accept_loss)):
+                                ("--payload-accept-loss", args.payload_accept_loss),
+                                ("--payload-accept-rewrite", args.payload_accept_rewrite)):
                 if value:
                     problems.append(f"{flag} only applies to --payload-gc --payload-delete")
         elif args.payload_no_vault and args.vault:
             problems.append("--payload-no-vault and --vault contradict each other")
+        for value in args.payload_accept_rewrite or ():
+            if not _ACCEPT_VALUE.match(value):
+                problems.append(f"--payload-accept-rewrite takes REF=ID as the refusal prints it "
+                                f"(refs/...=12 or more hex digits), not {value!r}")
     else:
         for flag, value in (("--payload-no-vault", args.payload_no_vault),
                             ("--payload-allow-non-owner", args.payload_allow_non_owner),
-                            ("--payload-accept-loss", args.payload_accept_loss)):
+                            ("--payload-accept-loss", args.payload_accept_loss),
+                            ("--payload-accept-rewrite", args.payload_accept_rewrite)):
             if value:
                 problems.append(f"{flag} only applies to --payload-gc")
         if args.payload_delete:
@@ -6730,7 +6788,7 @@ class _History(NamedTuple):
     commits: int                 #: commits scanned
     manifests: int               #: distinct manifests found
     tips: dict[str, str]         #: the remote's refs now: ``refs/heads/x`` -> commit
-    dropped: list[str]           #: refs seen by the last --payload-delete that lost history
+    dropped: list[_LostRef]      #: refs seen by the last --payload-delete that lost history
     expired: int                 #: commits --payload-keep leaves out of the count
     lost_paths: tuple[str, ...] = ()  #: paths only the commits --payload-keep leaves out hold
 
@@ -6801,15 +6859,19 @@ def _hashes_in_history(
                 tips["refs/tags/" + name[len("refs/remotes/remote-tags/"):]] = oid
             elif name.startswith("refs/remotes/remote/"):
                 tips["refs/heads/" + name[len("refs/remotes/remote/"):]] = oid
-        dropped: list[str] = []
+        dropped: list[_LostRef] = []
         for ref, old in sorted((seen or {}).items()):
             now = tips.get(ref)
             if now is None:
-                dropped.append(f"{ref} was deleted")
+                dropped.append(_LostRef(ref, old, "deleted"))
+            elif now != old and ref.startswith("refs/tags/"):
+                # A tag pins one snapshot.  History is linear, so a pin moved forward still contains
+                # the old tip, which --payload-keep would then expire without a word (round 52).
+                dropped.append(_LostRef(ref, old, "the tag was moved"))
             elif now != old and git(
                 repo, None, ["merge-base", "--is-ancestor", old, now], cwd=Path(td), check=False,
             ).returncode != 0:
-                dropped.append(f"{ref} no longer contains {old[:12]}")
+                dropped.append(_LostRef(ref, old, f"no longer contains {old[:12]}"))
         expired = 0
         lost: tuple[str, ...] = ()
         if keep is None:
@@ -6963,7 +7025,7 @@ def _require_room_for_history(client: Any, rid: str, repo_path: str, allow_low_d
 def payload_gc(
     remote: str, vault: Path | None, *, delete: bool, grace_days: float, keep: int | None = None,
     accept_loss: bool = False, from_vault: bool = False, allow_low_disk: bool = False,
-    allow_non_owner: bool = False,
+    allow_non_owner: bool = False, accepted: list[str] | None = None,
 ) -> int:
     """Report, and with *delete* set aside and later delete, unreferenced payload objects.
 
@@ -7029,8 +7091,9 @@ def payload_gc(
         print(lost_paths_line(history.lost_paths))
     if history.dropped:
         print("Warning: the remote's history changed since the last --payload-delete run:\n  "
-              + "\n  ".join(history.dropped)
+              + "\n  ".join(f"{item.ref}: {item.why}; to accept: {item.option()}" for item in history.dropped)
               + "\n  snapshots only reachable from there no longer count as using objects")
+        RUN_FACTS["lost_refs"] = [{"ref": item.ref, "id": item.old} for item in history.dropped]
     print(f"history: {commits} commit(s), {manifests} distinct manifest(s), "
           f"{len(referenced)} referenced object(s)")
 
@@ -7085,16 +7148,9 @@ def payload_gc(
             "unreferenced; refusing to set aside or delete (wrong remote, or a fetch that "
             "returned nothing?)"
         )
-    if (history.dropped or (keep is not None and history.expired)) and not accept_loss:
-        raise SnapshotError(
-            "refusing to set aside or delete: "
-            + ("the remote's history was rewritten since the last --payload-delete run "
-               f"({len(history.dropped)} ref(s)); " if history.dropped else "")
-            + (f"--payload-keep {keep} would make {history.expired} older snapshot(s) "
-               "unrestorable; " if keep is not None and history.expired else "")
-            + "if that is intended, run again with --payload-accept-loss. Objects that "
-            "only those snapshots need would otherwise be deleted after the grace period"
-        )
+    problem = _consent_problem(history.dropped, accepted or [], keep, history.expired, accept_loss)
+    if problem:
+        raise SnapshotError(problem)
     run, runs = _api(lambda: _start_run(client, rid, base), "starting the retention run")
     now = runs[run]
 
@@ -8348,7 +8404,8 @@ def payload_command(args: argparse.Namespace) -> int | None:
         return payload_gc(
             args.remote, vault, delete=args.payload_delete,
             grace_days=args.payload_grace_days, keep=args.payload_keep,
-            accept_loss=args.payload_accept_loss, allow_low_disk=args.allow_low_disk,
+            accept_loss=args.payload_accept_loss, accepted=args.payload_accept_rewrite,
+            allow_low_disk=args.allow_low_disk,
             allow_non_owner=args.payload_allow_non_owner,
         )
     return None

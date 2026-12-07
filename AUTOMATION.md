@@ -57,6 +57,9 @@ dying with no output. The fields:
 | `error` | the last `Error:` line, or `null` |
 | `result` | facts of the mode (below); keys are only ever added to, never removed |
 
+`payload-gc` adds `result.lost_refs` (`ref`, `id`) when a branch or tag recorded by the last delete run
+is gone or moved: a delete run then fails until a person accepts each one, which is not a failed connection.
+
 A real `--status --json` document (from a local vault that had recorded
 change records but never pushed):
 
@@ -120,7 +123,7 @@ vault's remembered settings.
 
 | Run freely — read-only | Run on a schedule — mutating, additive | Ask the human first |
 |:---|:---|:---|
-| `--status`, `--payload-verify`, `--restore-drill`, `check-safety`, `lock-status`, `check-auth`, `config` | a snapshot (push included); `--dry-run` (initialises a missing vault on disk); `git-remote-seafile doctor` (writes and removes one probe file on the server); `--payload-view` (server-side copies, charged to quota at full size); `git-remote-seafile gc`; `set-head`; `--restore --into` a **new, empty** directory | `--payload-gc --payload-delete` and any `--payload-keep` change; `unlock --force`; `--reset-to-remote`; any `--allow-*` or `--payload-accept-loss` bypass; `doctor --create-library`; restoring anywhere a human's files might already be |
+| `--status`, `--payload-verify`, `--restore-drill`, `check-safety`, `lock-status`, `check-auth`, `config` | a snapshot (push included); `--dry-run` (initialises a missing vault on disk); `git-remote-seafile doctor` (writes and removes one probe file on the server); `--payload-view` (server-side copies, charged to quota at full size); `git-remote-seafile gc`; `set-head`; `--restore --into` a **new, empty** directory | `--payload-gc --payload-delete` and any `--payload-keep` change; `unlock --force`; `--reset-to-remote`; any `--allow-*`, `--payload-accept-loss` or `--payload-accept-rewrite` bypass; `doctor --create-library`; restoring anywhere a human's files might already be |
 
 The right column is not politeness, it is the shape of the commands: payload
 retention deletes server-side objects, `--force` breaks a lock another machine

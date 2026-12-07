@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import os
+import re
 import pathlib
 import shutil
 import subprocess
@@ -1428,11 +1429,14 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 1, out + err)
         self.assertIn("history was rewritten", err)
-        self.assertIn("--payload-accept-loss", err)
+        option = "--payload-accept-rewrite", "refs/heads/snapshot=" + "1" * 12
+        self.assertIn(" ".join(option), err)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 1)                        # still refused: nothing was marked
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1",
-                               "--payload-accept-loss")
+                               "--payload-accept-loss")      # the expiry consent: not this one
+        self.assertEqual(rc, 1, out + err)
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1", *option)
         self.assertEqual(rc, 0, out + err)
 
     def test_keep_that_expires_snapshots_needs_the_acknowledgement(self):
@@ -1745,6 +1749,111 @@ class PayloadHistoryReadTests(_PayloadFixture):
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("is not an object", out + err)
         self.assertTrue(self.aside(orphan), "nothing may be deleted without the fence")
+
+
+class LostRefConsentTests(_PayloadFixture):
+    """A consent to lose a snapshot ref names what is lost (design round 52).  Until 0.10.10 the flag a
+    scheduled ``--payload-keep`` job must carry also accepted a deleted branch."""
+
+    JOB = ("--payload-delete", "--payload-grace-days", "1", "--payload-keep", "5", "--payload-accept-loss")
+
+    def ref(self, name: str) -> str:
+        return f"{self.base[: -len('/payload')]}/{name}"
+
+    def other_branch(self) -> str:
+        """Snapshot, then a second branch holding an object of its own; that object's key."""
+        self.assertEqual(self.snapshot()[0], 0)
+        only = os.urandom(5000)
+        (self.src / "only-on-other.bin").write_bytes(only)
+        rc, out, err = self.snapshot("--branch", "other")
+        self.assertEqual(rc, 0, out + err)
+        self.age_objects()
+        return self.object_key(only)
+
+    def options(self, err: str) -> "list[str]":
+        return [word for value in re.findall(r"--payload-accept-rewrite (refs/\S+=[0-9a-f]+)", err)
+                for word in ("--payload-accept-rewrite", value)]
+
+    def job(self, *extra: object) -> "tuple[int, str, str]":
+        return self.gc(*self.JOB, *extra)
+
+    def test_a_keep_job_stops_on_a_deleted_branch_and_nothing_is_touched(self):
+        key = self.other_branch()
+        self.assertEqual(self.job()[0], 0)
+        del self.stub.files[REPO_ID][self.ref("refs/heads/other")]
+        before = self.server_files()
+        for _ in range(2):
+            rc, out, err = self.job()
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("refs/heads/other", err)
+        self.assertIn(key, self.server_files())
+        self.assertEqual(self.server_files(), before)
+
+    def test_a_tag_moved_forward_is_a_lost_ref(self):
+        """Snapshot history is linear, so the old tip stays an ancestor: it must not count as kept."""
+        (self.src / "pinned.bin").write_bytes(os.urandom(5000))
+        key = self.object_key((self.src / "pinned.bin").read_bytes())
+        self.assertEqual(self.snapshot()[0], 0)
+        files = self.stub.files[REPO_ID]
+        files[self.ref("refs/tags/pin")] = files[self.ref("refs/heads/snapshot")]
+        (self.src / "pinned.bin").unlink()
+        self.assertEqual(self.snapshot()[0], 0)
+        self.age_objects()
+        job = ("--payload-delete", "--payload-grace-days", "1", "--payload-keep", "1", "--payload-accept-loss")
+        self.assertEqual(self.gc(*job)[0], 0)
+        files[self.ref("refs/tags/pin")] = files[self.ref("refs/heads/snapshot")]
+        rc, out, err = self.gc(*job)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("refs/tags/pin", err)
+        self.assertIn(key, self.server_files())
+
+    def test_the_named_loss_is_accepted_once_and_the_value_cannot_stay(self):
+        key = self.other_branch()
+        self.assertEqual(self.job()[0], 0)
+        del self.stub.files[REPO_ID][self.ref("refs/heads/other")]
+        option = self.options(self.job()[2])
+        self.assertEqual(len(option), 2)
+        rc, out, err = self.job(*option)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.aside(key)), 1)
+        rc, out, err = self.job(*option)                       # left in the job: it stops
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("matches no lost ref", err)
+
+    def test_each_lost_ref_needs_its_own_value_even_at_one_snapshot(self):
+        self.other_branch()
+        files = self.stub.files[REPO_ID]
+        files[self.ref("refs/tags/pin")] = files[self.ref("refs/heads/other")]
+        self.assertEqual(self.job()[0], 0)
+        del files[self.ref("refs/tags/pin")]
+        first = self.options(self.job()[2])
+        del files[self.ref("refs/heads/other")]                # lost too before the value was used
+        rc, out, err = self.job(*first)
+        self.assertEqual(rc, 1, out + err)
+        second = self.options(err)                             # only the one not yet named
+        self.assertEqual(len(second), 2, err)
+        both = first + second
+        rc, out, err = self.job(*both)
+        self.assertEqual(rc, 0, out + err)
+
+    def test_a_report_names_the_option_and_json_carries_the_lost_ref(self):
+        self.other_branch()
+        self.assertEqual(self.job()[0], 0)
+        del self.stub.files[REPO_ID][self.ref("refs/heads/other")]
+        rc, out, err = self.gc()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("--payload-accept-rewrite refs/heads/other=", out)
+        rc, out, err = self.job("--json")
+        self.assertEqual(rc, 1, out + err)
+        lost = json.loads(out.strip().splitlines()[-1])["result"]["lost_refs"]
+        self.assertEqual([item["ref"] for item in lost], ["refs/heads/other"])
+
+    def test_a_malformed_or_misplaced_value_is_a_usage_error(self):
+        for value in ("refs/heads/x=123", "refs/heads/x", "x=" + "a" * 12, "refs/heads/x=" + "g" * 12):
+            rc, out, err = self.gc("--payload-delete", "--payload-accept-rewrite", value)
+            self.assertEqual(rc, 2, value + out + err)
+        rc, out, err = self.gc("--payload-accept-rewrite", "refs/heads/x=" + "a" * 12)
+        self.assertEqual(rc, 2, out + err)
 
 
 class PayloadRetentionTests(_PayloadFixture):

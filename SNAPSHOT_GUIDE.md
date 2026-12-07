@@ -118,6 +118,7 @@ Defaults are resolved most-specific-first:
 | `--payload-view [<ref>]` | **Payload view.** Build a browsable directory of real file names for a snapshot of `--remote` (a branch, or `snapshot~2`; default `snapshot`) at `<path>-view/<name>` in the same library, by server-side copy and rename of the stored objects: no data moves and no extra disk is used, but **quota and library size count each copy at its full size**, so a view of a large snapshot needs that much headroom (the run warns when the account's quota is short; delete the view when you are done with it). A convenience, not a restore: no mode or mtime, and the server's name rules apply (names it cannot hold are reported). `--payload-view-name <name>` picks the directory (default: the snapshot id); `--payload-view-replace` rebuilds an existing one, so `current` can be refreshed. Write the ref as `--payload-view=<ref>`. |
 | `--payload-keep <n>` | With `--payload-gc`, count only the newest *n* snapshots of each branch and tag as using objects, so older snapshots expire: their exclusive objects are removed by `--payload-delete` after the grace period and those snapshots can no longer be restored. Default: keep all. |
 | `--payload-delete` | With `--payload-gc`, act (set aside, and delete in a later run); default: report only. A snapshot pushed meanwhile loses nothing. Every machine that runs retention must be 0.10.10 or later: an older one deletes at once. |
+| `--payload-accept-rewrite <ref>=<id>` | With `--payload-delete`, accept the loss of one branch or tag deleted, moved or force-pushed since the last delete run, as the refusal prints it. Repeatable; a value that matches no loss refuses. |
 | `--payload-grace-days <n>` | With `--payload-gc`, how long an object must stay unreferenced before it is deleted. |
 | `--restore` | Restore a snapshot instead of taking one; requires `--remote` and `--into` ([section 4](#4-restoring-and-verifying)). |
 | `--into <dir>` | Destination directory for `--restore`. |
@@ -379,9 +380,11 @@ What to know:
   from one machine, and set the library's history to keep a few days as a safety net.
   Deleting needs `--vault <your long-lived vault>` (or `--payload-no-vault`, if the
   remote really is the only copy), because a snapshot that was never pushed would
-  otherwise look unused. If the remote's history was rewritten since the last delete
-  run -- a force push, a deleted branch or tag -- or `--payload-keep` would expire
-  snapshots, the run refuses until you pass `--payload-accept-loss`. On Seafile
+  otherwise look unused. If `--payload-keep` would expire snapshots, the run refuses
+  until you pass `--payload-accept-loss`. If since the last delete run a branch or tag
+  was deleted or force-pushed, or a tag moved, it refuses and prints one
+  `--payload-accept-rewrite REF=ID` for each: run it once with those (the values must
+  be exactly the losses, so do not leave them in a scheduled job). On Seafile
   Professional a delete run by an account that does not own the library refuses too
   (a folder permission could hide snapshots from it); `--payload-allow-non-owner` says no
   rule applies to that account. **A tag is a
