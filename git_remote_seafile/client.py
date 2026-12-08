@@ -1721,6 +1721,58 @@ class SeafileClient:
         origin = urlparse(url)
         return f"{origin.scheme}://{origin.netloc}"
 
+    def head_commit_id(self, repo_id: str) -> str:
+        """The library's newest commit now: what :meth:`update_file` compares against."""
+        resp = self._ask_now(f"{self.server_url}/api2/repos/{repo_id}/?")
+        if resp.status_code != 200:
+            raise SeafileAPIError(
+                f"Failed to read the library's head commit: HTTP {resp.status_code} {self._said(resp.text)}"
+                + _denied_hint(resp, "see")
+            )
+        data = self._json_body(resp, "the library information")
+        head = data.get("head_commit_id") if isinstance(data, dict) else None
+        if not isinstance(head, str) or not head:
+            raise SeafileAPIError("The server's library information names no head commit")
+        return head
+
+    def update_file(self, repo_id: str, path: str, content: bytes, *, head: str, read_timeout: float) -> None:
+        """Replace an existing file only if it still holds what it held at commit *head*.
+
+        The one conditional write the server has (``update-api?head=``; measured on CE 13.0.29 with
+        the C and the Go file server, and on Pro).  If the file changed since *head*, theirs stays at
+        the name and ours is stored beside it as a conflict copy, **and the answer is 200 all the
+        same**: the caller must read the file back.  A file deleted since *head* is created again.
+        """
+        clean_path = "/" + path.strip("/")
+        parent, _, filename = clean_path.rpartition("/")
+        resp = self.session.get(
+            f"{self.server_url}/api2/repos/{repo_id}/update-link/?p={quote(parent or '/', safe='/')}",
+            timeout=self.timeout,
+        )
+        if resp.status_code != 200:
+            raise SeafileAPIError(
+                f"Failed to get update link for {parent or '/'}: HTTP {resp.status_code} "
+                f"{self._said(resp.text)}" + _denied_hint(resp, "write")
+            )
+        link = self._adjust_url(resp.text.strip().strip('"'))
+        url = f"{link}{'&' if '?' in link else '?'}head={quote(head, safe='')}"
+        for attempt in range(2):
+            mp = StreamingMultipartFile(
+                fields={"target_file": clean_path}, file_field="file", filename=filename,
+                file_obj=io.BytesIO(content), file_size=len(content), boundary_pad=attempt,
+            )
+            sent = self._xfer(
+                "post", url, data=mp, headers={"Content-Type": mp.content_type, "Content-Length": str(len(mp))},
+                timeout=self._upload_timeout(read_timeout),
+            )
+            if sent.status_code != 400:          # 400: nothing was written; framed differently once more
+                break
+        if sent.status_code != 200:
+            raise SeafileAPIError(
+                f"Failed to update {clean_path}: HTTP {sent.status_code} (POST {self._error_origin(link)}) "
+                f"{self._said(sent.text, *self._link_secrets(link))}"
+            )
+
     def upload_file(
         self,
         repo_id: str,

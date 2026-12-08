@@ -158,7 +158,7 @@ class RemoteConfig:
         # why gittimeout/skipsafetychecks are different (the trusted readers
         # in git_util).
         values: dict[str, Any] = {
-            "lock_timeout": get_git_config_int("seafile.locktimeout", 15),
+            "lock_timeout": get_git_config_int("seafile.locktimeout", 60),
             "lock_lease": get_git_config_int("seafile.locklease", 60),
             "lock_settle": default_lock_settle(),
             "auto_gc": get_git_config_bool("seafile.autogc", True),
@@ -176,8 +176,8 @@ class RemoteConfig:
 
         fallbacks: list[str] = []
         if values["lock_timeout"] < 0:
-            fallbacks.append(f"seafile.locktimeout={values['lock_timeout']} -> 15")
-            values["lock_timeout"] = 15
+            fallbacks.append(f"seafile.locktimeout={values['lock_timeout']} -> 60")
+            values["lock_timeout"] = 60
         if values["lock_lease"] <= 0:
             fallbacks.append(f"seafile.locklease={values['lock_lease']} -> 60")
             values["lock_lease"] = 60

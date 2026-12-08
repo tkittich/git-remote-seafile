@@ -1508,6 +1508,19 @@ class RemoteHelper:
             sys.stderr.flush()
         return bool(copies)
 
+    def _warn_lost_update(self, dst: str, parent: str, name: str) -> None:
+        """Name the conflict copy a refused update leaves beside the ref."""
+        try:
+            copies = conflict_copies_of(self.client.list_dir(self.repo_id, parent), name)
+        except Exception:
+            return
+        if copies:
+            sys.stderr.write(
+                f"The server kept the other value of {dst} and stored this push's beside it as "
+                f"{', '.join(copies)}. It is not a ref and is ignored; delete it in the web UI.\n"
+            )
+            sys.stderr.flush()
+
     def _publish_ref(self, dst: str, local_sha: str, expected_remote_sha: str | None, force: bool,
                      lock: Any = None) -> bool:
         """Move one remote ref and report it; True when ``ok`` was written.
@@ -1516,6 +1529,10 @@ class RemoteHelper:
         Writes the protocol error itself for the failures it can name; an
         unexpected exception propagates to the caller.
         """
+        # The library's head first, then the ref: the server refuses an update of a ref that
+        # changed after this commit, whatever the lock says by then (a machine that slept, a
+        # request that arrived late, two holders of the lock).
+        head = self.client.head_commit_id(self.repo_id)
         # CAS check: verify remote ref hasn't changed since fast-forward check
         current_remote = self.client.get_file_text(self.repo_id, self._full_path(dst))
         if current_remote != expected_remote_sha and not force:
@@ -1535,17 +1552,27 @@ class RemoteHelper:
         # moments old; a write that is resent after a timeout may land after a
         # competitor's, and one the server takes minutes to answer is not worth
         # waiting for.  Either way the outcome is unknown, and said to be.
-        made = self._absent_ref_folders(dst_parent)
+        updating = current_remote is not None
+        made = [] if updating else self._absent_ref_folders(dst_parent)
         try:
-            self.client.upload_file(
-                self.repo_id,
-                dst_parent,
-                dst_filename,
-                f"{local_sha}\n".encode("utf-8"),
-                replace=not creating,
-                attempts=1,
-                read_timeout=REF_WRITE_READ_TIMEOUT_SECONDS,
-            )
+            if updating:
+                self.client.update_file(
+                    self.repo_id,
+                    self._full_path(dst),
+                    f"{local_sha}\n".encode("utf-8"),
+                    head=head,
+                    read_timeout=REF_WRITE_READ_TIMEOUT_SECONDS,
+                )
+            else:
+                self.client.upload_file(
+                    self.repo_id,
+                    dst_parent,
+                    dst_filename,
+                    f"{local_sha}\n".encode("utf-8"),
+                    replace=not creating,
+                    attempts=1,
+                    read_timeout=REF_WRITE_READ_TIMEOUT_SECONDS,
+                )
         except RefusedWrite:
             self._drop_empty_folders(made, lock)
             raise
@@ -1561,13 +1588,11 @@ class RemoteHelper:
             self._drop_empty_folders(made, lock)
             raise
 
-        # Read the ref back.  Seafile exposes no atomic compare-and-swap, so the
-        # CAS check above and this write are separate round trips, and a peer
-        # that ignores the advisory lock can land between them: the ref would
-        # then hold *its* commit while we report ok, and the push that lost
-        # would be silent.  Re-reading turns that into a reported failure.
+        # Read the ref back.  An update that lost to another writer is answered like one that
+        # won (the server keeps theirs and stores ours as a conflict copy), so an update is
+        # ``ok`` only once the ref is read and holds our commit.
         #
-        # Only a *string* that differs proves a lost update.  A read that cannot
+        # For a new ref, only a *string* that differs proves a lost write.  A read that cannot
         # settle the question -- None (the ref is not there), an exception, or a
         # client that returns something that is not a string at all -- is a
         # warning, never an error: the upload already returned success, and
@@ -1576,14 +1601,24 @@ class RemoteHelper:
         try:
             landed = self.client.get_file_text(self.repo_id, self._full_path(dst))
         except Exception as ex:
+            if updating:
+                _proto_error(dst, f"the ref may or may not have been updated: it could not be read back "
+                                  f"({_flatten(ex)}). Fetch, check the remote, and push again")
+                return False
             sys.stderr.write(
                 f"Warning: could not re-read {dst} after writing it "
                 f"({ex}); the write is unverified.\n"
             )
             sys.stderr.flush()
         else:
+            if updating and not isinstance(landed, str):
+                _proto_error(dst, "the ref may or may not have been updated: it is not there to read "
+                                  "back. Fetch, check the remote, and push again")
+                return False
             if isinstance(landed, str) and landed != local_sha:
                 _proto_error(dst, "fetch first")
+                if updating:
+                    self._warn_lost_update(dst, dst_parent, dst_filename)
                 if creating:
                     self._warn_numbered_copies(dst, dst_parent, dst_filename)
                 sys.stderr.write(

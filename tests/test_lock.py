@@ -2071,6 +2071,35 @@ class TestWaitingIsBoundedByProgressNotByTheClockAlone(unittest.TestCase):
             self._run(store, clock, timeout=5)
         self.assertLess(clock.now - 1000.0, 5 + 4, "a stuck queue must not be waited on past the timeout")
 
+    def test_a_holder_that_renews_its_ticket_is_waited_for(self):
+        # A large push on a slow link holds the lock far longer than the timeout, renewing as it goes.
+        store = _SharedLockStore()
+        self._holder(store, "h1", 30)
+
+        def work(clock):
+            if clock.now - 1000.0 >= 30:
+                store.files.pop("/path/.git-lock.d/h1.json", None)
+            else:
+                self._holder(store, "h1", 30 - (clock.now - 1000.0))      # a new timestamp, the same ticket
+
+        clock = _FakeClock(work)
+        self.assertTrue(self._run(store, clock, timeout=5).acquired)
+        self.assertGreaterEqual(clock.now - 1000.0, 30)
+
+    def test_an_unchanged_ticket_is_downloaded_once(self):
+        store = _SharedLockStore()
+        self._holder(store, "h1", 30)
+        client = store.client("tok")
+        reads: list[str] = []
+        client.get_file_text.side_effect = lambda repo_id, path: (reads.append(path), store.get_text(repo_id, path))[1]
+        lock = RemoteLock(client, "repo1", "/path", timeout=60, lease=600, settle=0)
+        for _ in range(4):
+            self.assertEqual([t["nonce"] for t in lock._scan_tickets(time.time())], ["h1"])
+        self.assertEqual(len(reads), 1, reads)
+        self._holder(store, "h1", 10)
+        lock._scan_tickets(time.time())
+        self.assertEqual(len(reads), 2, "a renewed ticket must be read again")
+
     def test_progress_cannot_hold_a_push_forever(self):
         store = _SharedLockStore()
         self._holder(store, "h0", 500)

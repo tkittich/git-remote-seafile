@@ -21,7 +21,7 @@ class TestConfigModule(unittest.TestCase):
     def test_remote_config_load_defaults(self):
         with patch("git_remote_seafile.git_util.get_git_config", return_value=None):
             cfg = RemoteConfig.load()
-            self.assertEqual(cfg.lock_timeout, 15)
+            self.assertEqual(cfg.lock_timeout, 60)
             self.assertEqual(cfg.lock_lease, 60)
             self.assertEqual(cfg.lock_settle, 1)
             self.assertTrue(cfg.auto_gc)
@@ -128,7 +128,7 @@ class TestConfigModule(unittest.TestCase):
             with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
                 cfg = RemoteConfig.load()
 
-        self.assertEqual(cfg.lock_timeout, 15)
+        self.assertEqual(cfg.lock_timeout, 60)
         self.assertEqual(cfg.lock_lease, 60)
         self.assertEqual(cfg.lock_settle, 1)
         self.assertEqual(cfg.gc_threshold, 20)

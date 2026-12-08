@@ -23,6 +23,7 @@ helper code over a real socket.  This harness closes that gap.
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import re
@@ -157,8 +158,13 @@ class _Handler(BaseHTTPRequestHandler):
         if re.fullmatch(r"/api2/repos/[^/]+/", path):
             # Library info: who owns it (``owner`` fault: another account does).  The
             # real server answers its owner ``"self"``, not the email (Pro 13.0.29).
+            # ``head_commit_id``: the library as it stands now, remembered so that a conditional
+            # update can be judged against it.
+            with self.stub.dir_lock:
+                head = f"{len(self.stub.heads) + 1:040x}"
+                self.stub.heads[head] = dict(self.stub.files.get(self._rid(), {}))
             return self._json({"id": self._rid(), "name": REPO_NAME,
-                               "owner": f.get("owner") or "self"})
+                               "owner": f.get("owner") or "self", "head_commit_id": head})
 
         if path.startswith("/api2/repos/") and path.endswith("/dir/"):
             with self.stub.dir_lock:
@@ -218,6 +224,13 @@ class _Handler(BaseHTTPRequestHandler):
             rid = self._rid()
             self.stub.link_serial += 1
             link = f"http://127.0.0.1:{self.stub.port}/upload/{rid}?t={self.stub.link_serial}"
+            return self._send(200, json.dumps(link).encode("utf-8"))
+
+        if path.startswith("/api2/repos/") and path.endswith("/update-link/"):
+            if f.get("upload_link"):
+                return self._send(f["upload_link"], b"injected failure")
+            self.stub.link_serial += 1
+            link = f"http://127.0.0.1:{self.stub.port}/update/{self._rid()}?t={self.stub.link_serial}"
             return self._send(200, json.dumps(link).encode("utf-8"))
 
         if path.startswith("/raw/"):
@@ -343,7 +356,7 @@ class _Handler(BaseHTTPRequestHandler):
                     files[target] = files[key]
             return self._send(200, b'{"success":true}')
 
-        if path.startswith("/upload/"):
+        if path.startswith(("/upload/", "/update/")):
             # The server's upload endpoint answers 400 to a body whose length is 2 more than a multiple of 4096
             # (measured on CE 13.0): the stub does too, so a client that can send such a length fails its tests.
             if len(body) % 4096 == 2:
@@ -370,7 +383,10 @@ class _Handler(BaseHTTPRequestHandler):
             if not m:
                 return self._send(400, b'{"error":"no boundary"}')
             fields, filename, filedata = _parse_multipart(body, m.group(1).encode())
+            updating = path.startswith("/update/")
             parent = fields.get("parent_dir", "/")
+            if updating:
+                parent, _, filename = _norm(fields.get("target_file", "")).rpartition("/")
             if filename is None or filedata is None:
                 return self._send(400, b'{"error":"no file part"}')
             if self.stub.faults.get("server_names"):
@@ -402,7 +418,22 @@ class _Handler(BaseHTTPRequestHandler):
                 filedata = filedata + b"\r"          # the server's parser stored one byte too many (measured on CE 13.0)
             if self.stub.faults.pop("upload_400_once", None):
                 return self._send(400, b'{"error": "Bad request.\\n"}')
-            target = self.stub.place(rid, target, replace=fields.get("replace") == "1")
+            if updating:
+                # ``update-api?head=H`` as measured on CE 13.0.29 (C and Go file servers) and Pro: the
+                # file is replaced only if it holds what it held at H (or has been deleted since);
+                # otherwise theirs stays and ours becomes a conflict copy, answered 200 all the same.
+                then = self.stub.heads.get(parse_qs(urlparse(self.path).query).get("head", [""])[0])
+                if then is None:
+                    return self._send(500, b'{"error": "Failed to get head commit."}')
+                if target not in then:
+                    return self._send(441, b'{"error": "File does not exist."}')
+                files = self.stub.files.setdefault(rid, {})
+                folder_now = self.stub.has_under(rid, target) and target not in files
+                if folder_now or files.get(target, then[target]) != then[target]:
+                    files[f"{target} (SFConflict e2e@example.com 2026-12-08-00-00-{len(files):02d})"] = filedata
+                    return self._send(200, b'"e14654ea2bd7646d541370d2f47ee8afd1165762"')
+            else:
+                target = self.stub.place(rid, target, replace=fields.get("replace") == "1")
             filename = target.rpartition("/")[2]
             self.stub.files.setdefault(rid, {})[target] = filedata
             if self.stub.faults.get("upload_lost_answer") and self.stub.faults["upload_lost_answer"] in target:
@@ -456,6 +487,7 @@ class SeafileStub:
         self.files: dict[str, dict[str, bytes]] = {}
         self.mtimes: dict = {}      # (repo, path) -> a file's listed mtime; "now" when absent
         self.faults: dict[str, int] = {}
+        self.heads: dict[str, dict[str, bytes]] = {}      # head commit id -> the library's files then
         #: Directory listings answered since the last reset (``dir_fail_nth`` counts them).
         self.dir_calls = 0
         #: Upload links issued, and chunk POSTs seen per link (``expire_link_after``).
@@ -563,7 +595,8 @@ class SeafileStub:
                     out.append({"type": "dir", "name": d, "mtime": now_ts})
             else:
                 file_bytes = self.files.get(repo_id, {}).get(key, b"")
-                out.append({"type": "file", "name": rest, "mtime": self.mtimes.get((repo_id, key), now_ts), "size": len(file_bytes)})
+                out.append({"type": "file", "name": rest, "mtime": self.mtimes.get((repo_id, key), now_ts), "size": len(file_bytes),
+                            "id": hashlib.sha1(file_bytes).hexdigest()})
         for d in sorted(self.dirs.get(repo_id, ())):
             if d.startswith(prefix):
                 name = d[len(prefix):].split("/")[0]

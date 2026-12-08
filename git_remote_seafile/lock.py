@@ -316,7 +316,7 @@ class RemoteLock:
             if settle is None:
                 settle = config.lock_settle
         if timeout is None:
-            timeout = get_git_config_int("seafile.locktimeout", 15)
+            timeout = get_git_config_int("seafile.locktimeout", 60)
         if lease is None:
             lease = get_git_config_int("seafile.locklease", 60)
         if settle is None:
@@ -331,6 +331,10 @@ class RemoteLock:
         #: Conflict copies of this client's own ticket that a scan has seen (ROADMAP Z47); the
         #: release deletes them with the ticket.
         self._own_copies: set[str] = set()
+        #: ``name -> (file id, body)`` of tickets already read.  The id a listing gives is a hash
+        #: of the content, so an unchanged id needs no second download: without this every look at
+        #: a queue of N cost 2N requests, and each waiter made every other one slower.
+        self._ticket_bodies: dict[str, tuple[str, str]] = {}
         self._last_renewed: float = 0.0
         #: When this machine last *proved* the lease (an acquire or a renewal that
         #: wrote the ticket), on its own monotonic clock; see verify_ownership().
@@ -482,7 +486,15 @@ class RemoteLock:
             if self._nonce and name.startswith(f"{self._nonce}{CONFLICT_MARKER}"):
                 self._own_copies.add(name)
             ticket_path = f"{self.lock_dir}/{name}"
-            raw = self.client.get_file_text(self.repo_id, ticket_path)
+            file_id = entry.get("id")
+            known = self._ticket_bodies.get(name)
+            raw: str | None
+            if file_id and known and known[0] == file_id:
+                raw = known[1]
+            else:
+                raw = self.client.get_file_text(self.repo_id, ticket_path)
+                if isinstance(raw, str) and raw and isinstance(file_id, str):
+                    self._ticket_bodies[name] = (file_id, raw)
             if not raw:
                 # The listing just named it.  A ticket released in between reads as
                 # absent and is gone from a second listing; one the file host would
@@ -607,6 +619,8 @@ class RemoteLock:
         # cap keeps a pathological queue from holding a push forever.
         anchor = start_time
         last_winner: str | None = None
+        last_stamp: Any = None
+        last_said = 0.0
         last_position: int | None = None
         hard_cap = max(self.timeout * 10, 120.0) if self.timeout > 0 else 0.0
         last_upload: float | None = None
@@ -762,18 +776,23 @@ class RemoteLock:
                         (i for i, t in enumerate(queue) if t.get("nonce") == nonce), len(queue)
                     )
                     winner_nonce = winner.get("nonce")
-                    if (last_winner is not None and winner_nonce != last_winner) or (
-                        last_position is not None and position < last_position
-                    ):
+                    changed = last_winner is not None and winner_nonce != last_winner
+                    # A holder that renews its ticket is at work: a large push on a slow link is
+                    # progress too, not a stuck queue.  A dead one stops renewing and expires.
+                    renewed = winner_nonce == last_winner and winner.get("timestamp") != last_stamp
+                    if changed or renewed or (last_position is not None and position < last_position):
                         anchor = time.monotonic()
-                    last_winner, last_position = winner_nonce, position
+                    new_holder = winner_nonce != last_winner
+                    last_winner, last_position, last_stamp = winner_nonce, position, winner.get("timestamp")
                     if timed_out():
                         raise RepositoryLockedError(
                             f"Repository is locked by '{winner_owner}' on '{winner_mach}'. "
                             f"Lock expires in {max(0, int(winner_exp - now))}s."
                         )
-                    sys.stderr.write(f"Repository locked by ticket from {winner_mach}; waiting for lock...\n")
-                    sys.stderr.flush()
+                    if new_holder or time.monotonic() - last_said >= 15.0:
+                        last_said = time.monotonic()
+                        sys.stderr.write(f"Repository locked by ticket from {winner_mach}; waiting for lock...\n")
+                        sys.stderr.flush()
                     time.sleep(2)
                     continue
         finally:

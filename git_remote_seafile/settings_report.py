@@ -36,7 +36,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("seafile.gcmaxpackmib", None, "1024", False,
             "largest pack the helper writes, in MiB; lower it behind a proxy with a body limit "
             "(remote.<name>.seafilegcmaxpackmib sets it for one remote)"),
-    Setting("seafile.locktimeout", None, "15", False,
+    Setting("seafile.locktimeout", None, "60", False,
             "seconds to wait for the remote lock"),
     Setting("seafile.locklease", None, "60", False,
             "seconds before an idle lock lease expires"),

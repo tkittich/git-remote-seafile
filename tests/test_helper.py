@@ -875,6 +875,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {"refs/heads/main": "oldsha456"}
+        _remember_refs(h.client, {"/git-repo/refs/heads/main": "oldsha456"})
 
         out = io.StringIO()
         with patch("sys.stdout", out), patch("git_remote_seafile.helper.RemoteLock"):
@@ -937,6 +938,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_path = "/git-repo"
         h._refs_cache = {"refs/heads/main": "commit0sha"}
         h.client.list_dir.side_effect = _pack_dir_shows_uploads(h.client)
+        h.client.get_file_text.return_value = None
 
         out = io.StringIO()
         with patch("sys.stdout", out), patch("git_remote_seafile.helper.RemoteLock"):
@@ -959,6 +961,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_path = "/git-repo"
         # Remote was ahead at newersha200; local rolled back to earliersha100
         h._refs_cache = {"refs/heads/main": "newersha200"}
+        _remember_refs(h.client, {"/git-repo/refs/heads/main": "newersha200"})
 
         out = io.StringIO()
         with patch("sys.stdout", out), patch("git_remote_seafile.helper.RemoteLock"):
@@ -967,10 +970,9 @@ class TestRemoteHelper(unittest.TestCase):
         output = out.getvalue()
         self.assertIn("ok refs/heads/main", output)
         # Verified no packfile was uploaded because no new objects were needed
-        uploaded_files = [call.args[2] for call in h.client.upload_file.call_args_list]
-        self.assertEqual(uploaded_files, ["main"])
-        ref_content = h.client.upload_file.call_args_list[0].args[3]
-        self.assertEqual(ref_content, b"earliersha100\n")
+        self.assertEqual([c.args[2] for c in h.client.upload_file.call_args_list if c.args[2] != "HEAD"], [])
+        (call,) = h.client.update_file.call_args_list
+        self.assertEqual(call.args[1:], ("/git-repo/refs/heads/main", b"earliersha100\n"))
 
     @patch("git_remote_seafile.helper.rev_parse", side_effect=lambda ref: f"sha_{ref.split('/')[-1]}")
     @patch("git_remote_seafile.helper.is_ancestor", return_value=True)
@@ -978,6 +980,7 @@ class TestRemoteHelper(unittest.TestCase):
     def test_cmd_push_multiple_branches(self, mock_objs, mock_ancestor, mock_rev):
         h = make_helper()
         h.client = MagicMock()
+        h.client.get_file_text.return_value = None
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -1115,6 +1118,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_path = "/git-repo"
         h._refs_cache = {}
         h.client.list_dir.side_effect = lambda rid, path: listing(h.client) if "objects/pack" in path else []
+        h.client.get_file_text.return_value = None
         for key, value in kw.items():
             setattr(h.client, key, value)
         out, err = io.StringIO(), io.StringIO()
@@ -2115,6 +2119,7 @@ class TestRemoteHelper(unittest.TestCase):
     def test_cmd_push_multiline_error_sanitized(self):
         h = make_helper()
         h.client = MagicMock()
+        h.client.get_file_text.return_value = None
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h.library_name = "test-repo"
@@ -2968,6 +2973,12 @@ class TestPushStagingCleanup(unittest.TestCase):
         self.assertFalse(created_staging_dir[0].exists(), "Push staging directory must be cleaned up")
 
 
+def _remember_refs(client, refs):
+    """Make a mocked client read back what is updated in *refs* (path -> value)."""
+    client.get_file_text.side_effect = lambda repo_id, path: refs.get(path)
+    client.update_file.side_effect = lambda repo_id, path, content, **kw: refs.__setitem__(path, content.decode().strip())
+
+
 class _FakeRemote:
     """A Seafile-shaped remote for the push path: what you PUT is what you GET.
 
@@ -3000,6 +3011,13 @@ class _FakeRemote:
     def refuse_folder(self, repo_id, path):
         return None          # this remote holds no folders
 
+    def head_commit_id(self, repo_id):
+        return "head1"
+
+    def update_file(self, repo_id, path, content, **kwargs):
+        parent, _, name = path.rpartition("/")
+        self.upload_file(repo_id, parent, name, content)
+
 
 class TestPushRefReadBack(unittest.TestCase):
     """The push re-reads every ref it wrote (N-1, extended).
@@ -3019,14 +3037,14 @@ class TestPushRefReadBack(unittest.TestCase):
         h._refs_cache = {}
         return h
 
-    def _push(self, remote, out, err):
+    def _push(self, remote, out, err, spec="refs/heads/main:refs/heads/main"):
         h = self._helper(remote)
         with patch("git_remote_seafile.helper.rev_parse", return_value="localsha1"), \
                 patch("git_remote_seafile.helper.is_ancestor", return_value=True), \
                 patch("git_remote_seafile.helper.get_objects_to_push", return_value=[]), \
                 patch("git_remote_seafile.helper.RemoteLock"):
             with patch("sys.stdout", out), patch("sys.stderr", err):
-                h.cmd_push(["refs/heads/main:refs/heads/main"])
+                h.cmd_push([spec])
 
     def test_a_verified_write_reports_ok(self):
         remote = _FakeRemote()
@@ -3049,6 +3067,27 @@ class TestPushRefReadBack(unittest.TestCase):
             h._publish_ref("refs/heads/main", "localsha1", "oldsha", True)
             h._publish_ref("refs/heads/new", "localsha1", None, False)
         self.assertEqual(sent, [True, False])
+
+    def test_an_update_that_cannot_be_read_back_is_not_reported_ok(self):
+        # A refused update is answered like an accepted one, so without the read there is no proof.
+        for answer in (SeafileAPIError("network blip"), None):
+            remote = _FakeRemote()
+            remote.files["/git-repo/refs/heads/main"] = "oldsha"
+            written = []
+
+            def read(repo_id, path, answer=answer, remote=remote, written=written):
+                if written and path.endswith("refs/heads/main"):
+                    if answer is not None:
+                        raise answer
+                    return None
+                return remote.files.get(path)
+
+            remote.get_file_text = read
+            remote.update_file = lambda *a, written=written, **k: written.append(a)
+            out, err = io.StringIO(), io.StringIO()
+            self._push(remote, out, err, "+refs/heads/main:refs/heads/main")
+            self.assertIn("error refs/heads/main the ref may or may not have been updated", out.getvalue())
+            self.assertNotIn("ok refs/heads/main", out.getvalue())
 
     def test_a_ref_clobbered_after_the_write_is_reported_as_an_error(self):
         """The point of the read-back: a lost update must not read as ok."""
