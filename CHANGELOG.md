@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.15] - 2026-12-08
+
+A fixes-only release of the 0.10 line, from reviews of the commands not reviewed before.
+
 ### Fixed
 - **`gc --prune` dropped a set-aside pack restored from the library's trash again at the second run after it**, even a minute later: the pack keeps its old time. A pack a run did not write itself now waits the grace period from when it is first found, and the record forgets a pack before deleting it (if that cannot be written, nothing set aside is deleted).
 - **`git-remote-seafile repair` failed every time when the repository and the temporary folder were on different drives or file systems** (for example a repository on `E:` with `TEMP` on `C:`). The repair pack is now written inside the repository's git folder.
@@ -2413,6 +2417,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.15]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.14...v0.10.15
 [0.10.14]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.13...v0.10.14
 [0.10.13]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.12...v0.10.13
 [0.10.12]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.11...v0.10.12
