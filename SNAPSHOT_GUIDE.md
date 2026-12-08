@@ -99,7 +99,7 @@ Defaults are resolved most-specific-first:
 | `--record-mtimes` / `--no-record-mtimes` | Record (or not) the modification time of git-stored files in `.seafile-payload/mtimes.json`. On by default for a run that pushes to a `seafile://` remote; an explicit choice is remembered by the vault. |
 | `--payload-report-days N` | Payload mode: print the report-only `--payload-gc` summary when none was printed in N days (default 7, `0` off). |
 | `--message <text>` | Override the snapshot commit message. |
-| `--code-remote <name>` | Also `git push <name>` in the source repo first; the name is validated up front. |
+| `--code-remote <name>` | Also `git push <name>` in the source repo first; the name is validated up front. If that push fails (someone pushed first, no upstream, a detached HEAD) the snapshot is still taken, and the run warns and exits 1. |
 | `--no-push` | This run pushes nothing and changes no remembered setting. |
 | `--dry-run` | Report what would be committed and pushed, and do neither. |
 | `--reset-to-remote` | Adopt the remote chain when the vault has diverged and the two have no common tip, dropping the local-only snapshots ([section 6](#6-several-machines-one-vault)). Never taken implicitly — this is the one way a snapshot can be lost. |

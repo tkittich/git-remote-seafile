@@ -243,10 +243,12 @@ def run_command(args: argparse.Namespace) -> int:
                     )
                     sys.stdout.write(proc.stdout)
                     if proc.returncode != 0:
-                        raise SnapshotError(
-                            f"pushing the source repo failed (rc={proc.returncode}); "
-                            f"snapshot aborted before the vault was changed"
-                        )
+                        # The backup goes on: it is what holds the commits this push could not
+                        # send (a colleague pushed first; no upstream; a detached HEAD).
+                        print(f"Warning: pushing the source repo to '{code_remote}' failed "
+                              f"(rc={proc.returncode}); the snapshot is taken all the same\n",
+                              file=sys.stderr, flush=True)
+                        late_failure = True
 
             # Decide the base *after* consulting the remote, so a second machine
             # appends to the shared chain rather than building an unrelated one.
@@ -486,7 +488,7 @@ def run_command(args: argparse.Namespace) -> int:
             print(note, file=sys.stderr, flush=True)
         if late_failure:
             # The document's ``error`` was null on a run that exited 1 (gemini-4-hydrogen-E5).
-            print("Error: the snapshot was pushed, but a check behind the push failed", file=sys.stderr, flush=True)
+            print("Error: the snapshot was taken, but something else in this run failed (see the warnings above)", file=sys.stderr, flush=True)
         return 1 if late_failure else 0
 
     except SnapshotError as exc:

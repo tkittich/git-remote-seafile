@@ -1776,6 +1776,16 @@ class CodeRemoteRefusalTests(_SnapshotFixture):
 class DryRunTests(_SnapshotFixture):
     """--dry-run promises no push, and that promise covers the code repo too."""
 
+    def test_a_failed_code_push_does_not_stop_the_backup(self):
+        # Review r61: a colleague's push, a branch with no upstream or a detached HEAD stopped
+        # every scheduled backup, which is what holds the commits that could not be pushed.
+        _git(self.code, "remote", "add", "origin", str(self.tmp / "absent.git"))
+        rc, out, err = self.snapshot("--remote", self.remote, "--code-remote", "origin")
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("the snapshot is taken all the same", err)
+        self.assertIn("something else in this run failed", err)
+        self.assertEqual(_git(self.remote, "rev-list", "--count", "snapshot").stdout.strip(), "1")
+
     def test_dry_run_does_not_push_the_code_remote(self):
         # Pointed at a repository that does not exist, so a real push would
         # fail.  --dry-run promising "do not push" has to cover this too.

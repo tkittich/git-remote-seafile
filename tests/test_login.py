@@ -186,6 +186,15 @@ class TestLogin(_Fixture):
         self.assertEqual(rc, 1)
         self.assertIn("the token could not be saved to", err)
 
+    def test_an_unreadable_credentials_file_is_not_written_over(self):
+        self.config.write_text('{"server": "https://old.example", "token": "keep",}', encoding="utf-8")
+        before = self.config.read_bytes()
+        post = MagicMock(return_value=_resp(200, {"token": "tok"}))
+        rc, _out, err = self.login(["https://s.example", "--user", "u"], [], post)
+        self.assertEqual(rc, 1, err)
+        self.assertIn("is not valid JSON", err)
+        self.assertEqual(self.config.read_bytes(), before)
+
     def test_save_is_atomic_and_leaves_no_temp_file(self):
         save_credentials(self.config, "https://s.example", "t", "u")
         self.assertEqual([p.name for p in self.config.parent.iterdir()], [self.config.name])

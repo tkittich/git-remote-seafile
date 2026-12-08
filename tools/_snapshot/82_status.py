@@ -149,6 +149,8 @@ def _status_pushed(
     if not remote:
         return None, None
     last = recorded_pushed_tip(git_dir, source, branch, remote)
+    if last is not None and last != tip:      # a line --exit-warnings and --json count
+        print("Warning: the newest snapshot is not on the remote\n", file=sys.stderr, flush=True)
     if last is None:
         print(
             "pushed        : not recorded -- this vault has not pushed since it began "

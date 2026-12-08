@@ -381,7 +381,7 @@ def restore(
     branch_explicit: bool = True,
     allow_low_disk: bool = False,
     payload_sample: int | None = None,
-) -> None:
+) -> bool:
     """Materialise a snapshot into a new directory; say what a failure leaves behind.
 
     A run that fails after the clone leaves a partial tree, and the retry then
@@ -394,8 +394,8 @@ def restore(
         raise SnapshotError(f"restore destination is not a directory: {into}")
     was_empty = not into.exists() or not any(into.iterdir())
     try:
-        _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
-                 payload_sample)
+        return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
+                        payload_sample)
     except SnapshotError as exc:
         if was_empty and into.exists() and any(into.iterdir()):
             raise SnapshotError(
@@ -414,8 +414,8 @@ def _restore(
     branch_explicit: bool = True,
     allow_low_disk: bool = False,
     payload_sample: int | None = None,
-) -> None:
-    """Materialise a snapshot into a new directory, byte-for-byte.
+) -> bool:
+    """Materialise a snapshot into a new directory, byte-for-byte; True when not every file or name could be.
 
     ``branch_explicit`` is False when the caller only assumed the default
     branch name.  A restore starts from nothing -- there is no vault here to
@@ -619,6 +619,7 @@ def _restore(
         + (f" ({len(unholdable)} unrepresentable name(s) excluded)" if unholdable else "")
         + (f" ({len(as_text)} link(s) written as text)" if as_text else "")
     )
+    return partial
 
 
 def _remove_tree(path: Path) -> None:
@@ -650,11 +651,13 @@ def restore_drill(
         raise
     started = time.monotonic()
     print(f"restore drill: restoring into {into} (removed afterwards)", flush=True)
-    restore(remote, into, branch, ref, verify=True, branch_explicit=branch_explicit,
-            allow_low_disk=allow_low_disk, payload_sample=sample)
+    partial = restore(remote, into, branch, ref, verify=True, branch_explicit=branch_explicit,
+                      allow_low_disk=allow_low_disk, payload_sample=sample)
     seconds = time.monotonic() - started
     _remove_tree(scratch)
-    print(f"restore drill passed in {_fmt_elapsed(seconds)}: the snapshot restores byte-exact, "
+    verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial
+               else "the snapshot restores byte-exact")
+    print(f"restore drill passed in {_fmt_elapsed(seconds)}: {verdict}, "
           "git fsck is clean and every sampled payload file matches its SHA-256", flush=True)
     RUN_FACTS.update(drill_seconds=round(seconds, 1), sample=sample)
 

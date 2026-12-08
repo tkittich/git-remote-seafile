@@ -155,6 +155,26 @@ class TestRepair(unittest.TestCase):
             res = _repair(client, clone)
             self.assertEqual(res["status"], "clean", res)
 
+    def test_the_pack_is_written_inside_the_clone(self):
+        """Review r61: git cannot rename a pack across file systems, so a repository on E: with TEMP
+        on C: could never be repaired.  A second volume cannot be had in CI: the place is checked."""
+        from git_remote_seafile import repair as module
+        written: list[Path] = []
+        real = module.run_git_checked
+
+        def watch(args, *a, **kw):
+            if "pack-objects" in args:
+                written.append(Path(args[-1]).resolve())
+            return real(args, *a, **kw)
+
+        with tempfile.TemporaryDirectory() as td:
+            clone, sha = _history(Path(td))
+            with patch.object(module, "run_git_checked", watch):
+                self.assertEqual(_repair(_StubClient({"main": sha}), clone)["status"], "ok")
+            self.assertTrue(written)
+            self.assertTrue((clone / ".git").resolve() in written[0].parents, written[0])
+            self.assertEqual(list((clone / ".git").glob("grs-repair-*")), [], "nothing is left behind")
+
     def test_a_lost_base_pack_under_a_surviving_tip_is_repaired(self):
         """Review 06cc623 (gemini B1): with the base pack lost and the tip's incremental
         pack still there, the tip *object* was present, so repair said "nothing to

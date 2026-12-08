@@ -186,6 +186,9 @@ def reconcile_with_remote(
     if not reset_to_remote:
         raise SnapshotError(DIVERGENCE_HELP)
     if move:
+        counted = git(git_dir, work_tree, ["rev-list", "--count", f"{tip}..{local}"], cwd=work_tree, check=False)
+        print(f"Notice: --reset-to-remote leaves {counted.stdout.strip() or 'some'} local snapshot(s) that the remote "
+              f"does not have. Their newest is {local}; the vault's reflog keeps it for 30 days.", flush=True)
         set_branch(git_dir, work_tree, branch, tip, None)
     return tip
 

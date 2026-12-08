@@ -1726,8 +1726,8 @@ def maintain_vault(vault: Path, *, full_repack: bool = False) -> int:
 
     Everything here works on ``.git/objects`` alone -- the worktree and the
     source tree are never read for content or written at all, which is what
-    makes this safe beside a live snapshot job (the two only contend for git's
-    lock).  A full repack reads every object once and writes the new packfile
+    makes this safe beside a live snapshot job: the part that deletes holds the
+    vault lock, so a snapshot started meanwhile is refused.  A full repack reads every object once and writes the new packfile
     next to the old one until it is swapped in, so the free-space check below
     uses the whole store size as the headroom it needs.
 
@@ -1775,15 +1775,17 @@ def maintain_vault(vault: Path, *, full_repack: bool = False) -> int:
             "until the new ones are complete, so it needs roughly that much headroom"
         )
 
+    # All of it under the lock: a prune beside a running snapshot removed the commit that
+    # run had made and not yet named (review r61).
     with VaultLock(git_dir):
         sweep_temp_packs(git_dir)
 
-    print("repacking (this reads every object once; large vaults take a while) ...")
-    git(
-        git_dir, None, ["repack", "-a", "-d"], cwd=vault,
-        status="repacking the vault's object store", measure_dir=git_dir / "objects",
-    )
-    git(git_dir, None, ["prune"], cwd=vault)
+        print("repacking (this reads every object once; large vaults take a while) ...")
+        git(
+            git_dir, None, ["repack", "-a", "-d"], cwd=vault,
+            status="repacking the vault's object store", measure_dir=git_dir / "objects",
+        )
+        git(git_dir, None, ["prune"], cwd=vault)
 
     after = _object_store_stats(git_dir, vault)
     print(f"done: {after.get('count', 0)} loose object(s), "
@@ -2267,6 +2269,9 @@ def reconcile_with_remote(
     if not reset_to_remote:
         raise SnapshotError(DIVERGENCE_HELP)
     if move:
+        counted = git(git_dir, work_tree, ["rev-list", "--count", f"{tip}..{local}"], cwd=work_tree, check=False)
+        print(f"Notice: --reset-to-remote leaves {counted.stdout.strip() or 'some'} local snapshot(s) that the remote "
+              f"does not have. Their newest is {local}; the vault's reflog keeps it for 30 days.", flush=True)
         set_branch(git_dir, work_tree, branch, tip, None)
     return tip
 
@@ -9304,6 +9309,8 @@ def _status_pushed(
     if not remote:
         return None, None
     last = recorded_pushed_tip(git_dir, source, branch, remote)
+    if last is not None and last != tip:      # a line --exit-warnings and --json count
+        print("Warning: the newest snapshot is not on the remote\n", file=sys.stderr, flush=True)
     if last is None:
         print(
             "pushed        : not recorded -- this vault has not pushed since it began "
@@ -9911,7 +9918,7 @@ def restore(
     branch_explicit: bool = True,
     allow_low_disk: bool = False,
     payload_sample: int | None = None,
-) -> None:
+) -> bool:
     """Materialise a snapshot into a new directory; say what a failure leaves behind.
 
     A run that fails after the clone leaves a partial tree, and the retry then
@@ -9924,8 +9931,8 @@ def restore(
         raise SnapshotError(f"restore destination is not a directory: {into}")
     was_empty = not into.exists() or not any(into.iterdir())
     try:
-        _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
-                 payload_sample)
+        return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
+                        payload_sample)
     except SnapshotError as exc:
         if was_empty and into.exists() and any(into.iterdir()):
             raise SnapshotError(
@@ -9944,8 +9951,8 @@ def _restore(
     branch_explicit: bool = True,
     allow_low_disk: bool = False,
     payload_sample: int | None = None,
-) -> None:
-    """Materialise a snapshot into a new directory, byte-for-byte.
+) -> bool:
+    """Materialise a snapshot into a new directory, byte-for-byte; True when not every file or name could be.
 
     ``branch_explicit`` is False when the caller only assumed the default
     branch name.  A restore starts from nothing -- there is no vault here to
@@ -10149,6 +10156,7 @@ def _restore(
         + (f" ({len(unholdable)} unrepresentable name(s) excluded)" if unholdable else "")
         + (f" ({len(as_text)} link(s) written as text)" if as_text else "")
     )
+    return partial
 
 
 def _remove_tree(path: Path) -> None:
@@ -10180,11 +10188,13 @@ def restore_drill(
         raise
     started = time.monotonic()
     print(f"restore drill: restoring into {into} (removed afterwards)", flush=True)
-    restore(remote, into, branch, ref, verify=True, branch_explicit=branch_explicit,
-            allow_low_disk=allow_low_disk, payload_sample=sample)
+    partial = restore(remote, into, branch, ref, verify=True, branch_explicit=branch_explicit,
+                      allow_low_disk=allow_low_disk, payload_sample=sample)
     seconds = time.monotonic() - started
     _remove_tree(scratch)
-    print(f"restore drill passed in {_fmt_elapsed(seconds)}: the snapshot restores byte-exact, "
+    verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial
+               else "the snapshot restores byte-exact")
+    print(f"restore drill passed in {_fmt_elapsed(seconds)}: {verdict}, "
           "git fsck is clean and every sampled payload file matches its SHA-256", flush=True)
     RUN_FACTS.update(drill_seconds=round(seconds, 1), sample=sample)
 
@@ -12490,10 +12500,12 @@ def run_command(args: argparse.Namespace) -> int:
                     )
                     sys.stdout.write(proc.stdout)
                     if proc.returncode != 0:
-                        raise SnapshotError(
-                            f"pushing the source repo failed (rc={proc.returncode}); "
-                            f"snapshot aborted before the vault was changed"
-                        )
+                        # The backup goes on: it is what holds the commits this push could not
+                        # send (a colleague pushed first; no upstream; a detached HEAD).
+                        print(f"Warning: pushing the source repo to '{code_remote}' failed "
+                              f"(rc={proc.returncode}); the snapshot is taken all the same\n",
+                              file=sys.stderr, flush=True)
+                        late_failure = True
 
             # Decide the base *after* consulting the remote, so a second machine
             # appends to the shared chain rather than building an unrelated one.
@@ -12733,7 +12745,7 @@ def run_command(args: argparse.Namespace) -> int:
             print(note, file=sys.stderr, flush=True)
         if late_failure:
             # The document's ``error`` was null on a run that exited 1 (gemini-4-hydrogen-E5).
-            print("Error: the snapshot was pushed, but a check behind the push failed", file=sys.stderr, flush=True)
+            print("Error: the snapshot was taken, but something else in this run failed (see the warnings above)", file=sys.stderr, flush=True)
         return 1 if late_failure else 0
 
     except SnapshotError as exc:

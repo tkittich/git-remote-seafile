@@ -7,6 +7,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- **`git-remote-seafile repair` failed every time when the repository and the temporary folder were on different drives or file systems** (for example a repository on `E:` with `TEMP` on `C:`). The repair pack is now written inside the repository's git folder.
+- With `--code-remote`, a source push that failed stopped the whole snapshot, so a colleague's push stopped every scheduled backup. The snapshot is now taken, and the run warns and exits 1.
+- `doctor` and `check-safety` said the safety checks passed when they were switched off, and `doctor` dropped their warnings.
+- `--restore-drill` said the snapshot restores byte-exact after leaving out names this machine cannot hold.
+- `--status --exit-warnings` exited 0 when the newest snapshot was not on the remote.
+- `login` wrote over a credentials file it could not parse.
+- `lfs-setup` replaced a hand-set agent path.
+- `--reset-to-remote` now says how many local snapshots it leaves behind and which was newest.
+- `--maintain --full-repack` pruned without holding the vault's lock, so a snapshot running beside it could fail.
+
 ## [0.10.14] - 2026-12-08
 
 A fixes-only release of the 0.10 line, for several people using one repository.

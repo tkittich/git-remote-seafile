@@ -17,6 +17,7 @@ from .safety import (
     check_preflight_safety,
     discover_local_synced_libraries,
     get_local_work_tree,
+    is_safety_checks_enabled,
     safe_relative_to,
 )
 from .diagnose import (
@@ -289,6 +290,10 @@ def _account_email(resp: Any) -> str | None:
     return str(info.get("email") or "(no email reported)")
 
 
+_CHECKS_OFF = ("safety checks are switched off (SEAFILE_SKIP_SAFETY_CHECKS or seafile.skipsafetychecks), "
+               "so nothing was checked")
+
+
 def _ensure_library(helper: Any, create: bool) -> str | None:
     """Make sure the library exists, creating it when asked; an error message, or None.
 
@@ -411,7 +416,7 @@ def _doctor(url: str | None, *, upload_limit: bool = False, max_mib: int | None 
 
     try:
         wt = get_local_work_tree()
-        check_preflight_safety(
+        warnings = check_preflight_safety(
             helper.client, helper.library_name, helper.repo_path,
             local_worktree=wt, push_mode=True, synced_libs=discover_local_synced_libraries(),
         )
@@ -419,7 +424,12 @@ def _doctor(url: str | None, *, upload_limit: bool = False, max_mib: int | None 
         return fail("safety check blocked this destination:" + chr(10) + f"{safe_err}")
     except Exception as ex:
         return fail(f"safety check could not run: {ex}")
-    ok("safety checks passed")
+    for warning in warnings:
+        print(f"Warning: {warning}")
+    if is_safety_checks_enabled():
+        ok("safety checks passed")
+    else:
+        print(f"Warning: {_CHECKS_OFF}")
 
     import uuid
 
@@ -634,6 +644,9 @@ def _cmd_check_safety(rest: list[str]) -> int:
         for w in warnings:
             print(f"\n[Warning]\n{w}")
 
+        if not is_safety_checks_enabled():
+            print(f"\nWarning: {_CHECKS_OFF}")
+            return 0
         print("\n[PASSED] Pre-flight safety checks completed successfully with no blocking issues.")
         return 0
     except SafetyError as safe_err:
@@ -927,7 +940,7 @@ def _cmd_set_head(rest: list[str]) -> int:
             head_content,
             replace=True,
         )
-        print(f"Updated remote HEAD on {mask_url(url)} to {head_target} (was {old_head or 'unset'})")
+        print(f"Updated remote HEAD on {mask_url(url)} to {head_target} (was {(old_head or '').strip() or 'unset'})")
         return 0
     except Exception as ex:
         return _error(f"Failed to set HEAD: {ex}")

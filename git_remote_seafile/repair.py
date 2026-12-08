@@ -374,96 +374,104 @@ def repair_remote(
                         + "). Run 'git fetch --unshallow' here, or repair from a full clone."
                     ),
                 }
-            out_dir = tmp / "out"
-            out_dir.mkdir()
-            pulse = _phase_pulse(sys.stderr, "building the repair pack")
+            # pack-objects runs in the clone and finishes a pack by renaming it, which cannot cross
+            # file systems: the output goes inside the clone's git folder, as a push's does (a
+            # repository on E: with TEMP on C: could never be repaired; review r61).
+            where = run_git_checked(["-C", str(work_tree), "rev-parse", "--absolute-git-dir"],
+                                    local_env, capture_output=True, text=True)
+            if where.returncode != 0:
+                return {"status": "error", "message": f"Repair not started: {work_tree} is not a Git repository"}
+            with tempfile.TemporaryDirectory(prefix="grs-repair-", dir=where.stdout.strip(),
+                                             ignore_cleanup_errors=True) as made_here:
+                out_dir = Path(made_here)
+                pulse = _phase_pulse(sys.stderr, "building the repair pack")
 
-            def pack_pulse() -> None:
-                maybe_renew()
-                pulse()
+                def pack_pulse() -> None:
+                    maybe_renew()
+                    pulse()
 
-            repaired: list[str] = []
-            unrepaired: list[tuple[str, str]] = []
-            uploaded_names: list[str] = []
-            uploaded_bytes = 0
+                repaired: list[str] = []
+                unrepaired: list[tuple[str, str]] = []
+                uploaded_names: list[str] = []
+                uploaded_bytes = 0
 
-            for ref_name, tip in sorted(broken):
-                maybe_renew()
-                res = run_git_checked(
-                    ["-C", str(work_tree), "rev-list", "--objects", tip],
-                    local_env,
-                    capture_output=True,
-                    text=True,
-                )
-                if res.returncode != 0:
-                    first_line = res.stderr.strip().splitlines()[0] if res.stderr.strip() else "git failed"
-                    unrepaired.append(
-                        (ref_name, f"this clone cannot enumerate its objects ({first_line})")
+                for ref_name, tip in sorted(broken):
+                    maybe_renew()
+                    res = run_git_checked(
+                        ["-C", str(work_tree), "rev-list", "--objects", tip],
+                        local_env,
+                        capture_output=True,
+                        text=True,
                     )
-                    continue
-                wanted = {
-                    line.split(" ", 1)[0]
-                    for line in res.stdout.splitlines()
-                    if line.strip()
-                } - covered
-                if not wanted:
-                    # Nothing to send: pack-objects was handed one empty line and failed with
-                    # "expected object ID, got garbage" (fable-B2).
-                    unrepaired.append(
-                        (ref_name, "this clone holds nothing the remote lacks for it; fetch the "
-                         "branch here first, or repair from a clone that has it")
+                    if res.returncode != 0:
+                        first_line = res.stderr.strip().splitlines()[0] if res.stderr.strip() else "git failed"
+                        unrepaired.append(
+                            (ref_name, f"this clone cannot enumerate its objects ({first_line})")
+                        )
+                        continue
+                    wanted = {
+                        line.split(" ", 1)[0]
+                        for line in res.stdout.splitlines()
+                        if line.strip()
+                    } - covered
+                    if not wanted:
+                        # Nothing to send: pack-objects was handed one empty line and failed with
+                        # "expected object ID, got garbage" (fable-B2).
+                        unrepaired.append(
+                            (ref_name, "this clone holds nothing the remote lacks for it; fetch the "
+                             "branch here first, or repair from a clone that has it")
+                        )
+                        continue
+
+                    before = {p.name for p in out_dir.glob("pack-*.pack")}
+                    res = run_git_checked(
+                        ["-C", str(work_tree), "-c", f"core.bigFileThreshold={PACK_BIG_FILE_THRESHOLD}",
+                         "pack-objects", "-q", f"--max-pack-size={cfg.max_pack_bytes}",
+                         str(out_dir / "pack-repair")],
+                        local_env,
+                        input="\n".join(sorted(wanted)) + "\n",
+                        text=True,
+                        capture_output=True,
+                        renew=pack_pulse,
                     )
-                    continue
+                    maybe_renew()
+                    if res.returncode != 0:
+                        first_line = res.stderr.strip().splitlines()[0] if res.stderr.strip() else "git failed"
+                        unrepaired.append((ref_name, f"git pack-objects failed ({first_line})"))
+                        continue
+                    new_packs = [
+                        out_dir / n
+                        for n in sorted({p.name for p in out_dir.glob("pack-*.pack")} - before)
+                    ]
+                    if not new_packs:
+                        unrepaired.append(
+                            (ref_name, "pack-objects produced no packfile for its object set")
+                        )
+                        continue
 
-                before = {p.name for p in out_dir.glob("pack-*.pack")}
-                res = run_git_checked(
-                    ["-C", str(work_tree), "-c", f"core.bigFileThreshold={PACK_BIG_FILE_THRESHOLD}",
-                     "pack-objects", "-q", f"--max-pack-size={cfg.max_pack_bytes}",
-                     str(out_dir / "pack-repair")],
-                    local_env,
-                    input="\n".join(sorted(wanted)) + "\n",
-                    text=True,
-                    capture_output=True,
-                    renew=pack_pulse,
-                )
-                maybe_renew()
-                if res.returncode != 0:
-                    first_line = res.stderr.strip().splitlines()[0] if res.stderr.strip() else "git failed"
-                    unrepaired.append((ref_name, f"git pack-objects failed ({first_line})"))
-                    continue
-                new_packs = [
-                    out_dir / n
-                    for n in sorted({p.name for p in out_dir.glob("pack-*.pack")} - before)
-                ]
-                if not new_packs:
-                    unrepaired.append(
-                        (ref_name, "pack-objects produced no packfile for its object set")
-                    )
-                    continue
+                    if verbose:
+                        sys.stderr.write(f"  Uploading the pack that repairs {ref_name}...\n")
+                        sys.stderr.flush()
+                    _upload_new_packs(client, repo_id, pack_dir, new_packs, on_upload_progress)
+                    _verify_repair_upload(client, repo_id, pack_dir, new_packs, tmp)
+                    # The next ref shares what this one uploaded: the coverage set
+                    # grows here, so two broken branches on one commit pay once.
+                    covered |= wanted
+                    repaired.append(ref_name)
+                    uploaded_names.extend(p.name for p in new_packs)
+                    uploaded_bytes += sum(p.stat().st_size for p in new_packs)
 
-                if verbose:
-                    sys.stderr.write(f"  Uploading the pack that repairs {ref_name}...\n")
-                    sys.stderr.flush()
-                _upload_new_packs(client, repo_id, pack_dir, new_packs, on_upload_progress)
-                _verify_repair_upload(client, repo_id, pack_dir, new_packs, tmp)
-                # The next ref shares what this one uploaded: the coverage set
-                # grows here, so two broken branches on one commit pay once.
-                covered |= wanted
-                repaired.append(ref_name)
-                uploaded_names.extend(p.name for p in new_packs)
-                uploaded_bytes += sum(p.stat().st_size for p in new_packs)
-
-            if not unrepaired:
-                status = "ok"
-            elif repaired:
-                status = "partial"
-            else:
-                status = "error"
-            return {
-                "status": status,
-                "repaired": repaired,
-                "unrepaired": unrepaired,
-                "packs_uploaded": uploaded_names,
-                "uploaded_bytes": uploaded_bytes,
-                "refs": len(tips),
-            }
+                if not unrepaired:
+                    status = "ok"
+                elif repaired:
+                    status = "partial"
+                else:
+                    status = "error"
+                return {
+                    "status": status,
+                    "repaired": repaired,
+                    "unrepaired": unrepaired,
+                    "packs_uploaded": uploaded_names,
+                    "uploaded_bytes": uploaded_bytes,
+                    "refs": len(tips),
+                }
