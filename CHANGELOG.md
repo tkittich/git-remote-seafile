@@ -9,10 +9,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [0.10.13] - 2026-12-08
 
-Adds a way to remove what no branch or tag reaches. Nothing changes unless you run it.
+Adds a way to remove what no branch or tag reaches. It does nothing unless you run it.
 
 ### Added
 - `git-remote-seafile gc --prune [--grace-days N]` removes what no branch or tag reaches: one run sets it aside in `objects/aside/` (clones stop receiving it), a run at least N days later (default 7) drops it. Never automatic. See USER_GUIDE section 10.1.
+
+### Changed
+- A flag that takes no value, written with one (`--allow-low-disk=1`), is now refused with exit code 2. Before, it was silently ignored.
 
 ## [0.10.12] - 2026-12-08
 

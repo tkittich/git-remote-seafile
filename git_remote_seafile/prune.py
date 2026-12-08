@@ -45,8 +45,9 @@ MIN_GRACE_DAYS = 1.0
 #: The folder under ``objects/`` that holds what no ref reached.  Every version lists only
 #: ``objects/pack`` for a clone, so older clients ignore it.
 ASIDE = "aside"
-#: What each run saw: the refs (to name one lost later) and the aside packs (one no earlier run saw
-#: is never due, whatever its time says).  It can only keep something longer, never delete it.
+#: What each run saw: the refs (to name one lost later) and the aside packs (one not recorded is
+#: never due, whatever its time says).  A run records the packs it writes itself, so for those only
+#: their time counts.
 _RECORD = "pruned-refs.json"
 _SHOWN = 20
 
@@ -156,7 +157,7 @@ def prune_repository(
             if isinstance(risk, str) and risk:
                 raise _Refused(f"{risk}; a folder permission can hide branches from this account, and "
                                "pruning would then drop their commits. Run it as the library's owner")
-            with tempfile.TemporaryDirectory(prefix="git-seaf-prune-") as td:
+            with tempfile.TemporaryDirectory(prefix="git-seaf-prune-", ignore_cleanup_errors=True) as td:
                 return _run(client, repo_id, base, Path(td), lock, cfg, grace_days * 86400, allow_low_disk)
     except (_Refused, RuntimeError, SeafileAPIError, OSError) as exc:
         return {"status": "error", "message": str(exc)}

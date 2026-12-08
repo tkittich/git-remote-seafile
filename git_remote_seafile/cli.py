@@ -70,8 +70,8 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
      (("--user NAME", "The account to sign in as (asked for when omitted)"),)),
     ("check-auth", "git-remote-seafile check-auth",
      "Verify active Seafile login", ()),
-    ("gc", "git-remote-seafile gc <seafile://url> [--min-packs N | --tail | --prune [--grace-days N]] "
-           "[--allow-low-disk] [--allow-non-owner]",
+    ("gc", "git-remote-seafile gc <seafile://url> [[--min-packs N | --tail] [--allow-non-owner] | "
+           "--prune [--grace-days N]] [--allow-low-disk]",
      "Compact multiple remote packfiles",
      (("--min-packs N",
        "Only compact when the remote holds at least N packfiles (default: 2)"),
@@ -743,7 +743,8 @@ def _gc_prune(helper: Any, url: str, grace: float | None, allow_low_disk: bool) 
     print(f"Set aside {res['set_aside']} object(s) no branch or tag reaches; brought back {res['rescued']}; "
           f"dropped {res['dropped']}.")
     if res["set_aside"]:
-        print(f"What was set aside is dropped by a run of 'gc --prune' at least {days:g} day(s) from now.")
+        print(f"A later 'gc --prune' drops what was set aside once it is older than that run's "
+              f"--grace-days (default {DEFAULT_GRACE_DAYS:g}).")
     if res["dropped"]:
         print("Dropped objects stay in the library's history and trash until those expire.")
     return 0 if res["status"] == "ok" else 1
@@ -761,7 +762,7 @@ def _cmd_gc(rest: list[str]) -> int:
     if (grace is not None and not prune) or (prune and other):
         return _usage("gc")
     if grace is not None and not 1 <= grace < float("inf"):
-        sys.stderr.write("--grace-days takes a number of days, at least 1\n")
+        sys.stderr.write("Error: --grace-days takes a number of days, at least 1\n")
         return 2
     if "--tail" in rest:
         return _gc_tail(url, allow_low_disk)

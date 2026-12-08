@@ -192,6 +192,8 @@ repaired it at once): run `git lfs push --all <remote>` or the snapshot again fr
 this helper the ref is written last, after the objects, so this normally means an upload was
 interrupted between the two, or something removed a packfile out of band.
 
+**After `gc --prune`:** if this started after a prune, run `git-remote-seafile gc <url> --prune` again first. It brings back what a branch or tag needs from `objects/aside/`, and needs no clone that has it.
+
 **Diagnose** from a machine that has a working clone:
 
 ```bash

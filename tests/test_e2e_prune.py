@@ -126,6 +126,21 @@ class PruneTests(_Fixture):
         self.assertEqual(self.packs(), before)
         self.assertEqual(self.packs("aside"), [])
 
+    def test_a_branch_no_clone_has_comes_back_from_the_set_aside_pack(self):
+        """The recovery USER_GUIDE section 10.1 gives."""
+        self.push(":doomed")
+        self.assertEqual(self.prune()["status"], "ok")
+        proc, clone = self.clone("rescuer")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        for key, data in self.stub.files[REPO_ID].items():
+            if key.startswith(f"{REPO}/objects/aside/") and key.endswith((".pack", ".idx")):
+                (clone / ".git" / "objects" / "pack" / key.rsplit("/", 1)[1]).write_bytes(data)
+        run_git(["branch", "back", self.secret], clone, self.env)
+        run_git(["push", "-q", "origin", "back"], clone, self.env)
+        proc, again = self.clone("after-recovery")
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.has(again, self.secret))
+
     def test_a_restored_ref_is_rescued_by_the_next_run_whatever_the_age(self):
         self.push(":doomed")
         self.assertEqual(self.prune()["status"], "ok")
@@ -309,14 +324,15 @@ class PruneLimitTests(_Fixture):
 
 class PruneCommandTests(_Fixture):
     def cli(self, *args: str):
-        return subprocess.run([sys.executable, "-m", "git_remote_seafile", "gc", URL, *args], cwd=self.src,
-                              env=self.env, capture_output=True, text=True)
+        # The launcher puts this checkout first: "-m" ran whatever version was installed (review r59).
+        return subprocess.run([sys.executable, str(self.work / "bin" / "_grs_launcher.py"), "gc", URL, *args],
+                              cwd=self.src, env=self.env, capture_output=True, text=True)
 
     def test_the_command_sets_aside_and_says_when_it_drops(self):
         self.push(":doomed")
         done = self.cli("--prune", "--allow-low-disk")
         self.assertEqual(done.returncode, 0, done.stderr)
-        self.assertIn("at least 7 day(s)", done.stdout)
+        self.assertIn("older than that run's --grace-days (default 7)", done.stdout)
         self.assertEqual(self.stored(self.secret), {"aside"})
 
     def test_options_that_do_not_go_together_run_nothing(self):
@@ -325,7 +341,22 @@ class PruneCommandTests(_Fixture):
                      ("--prune", "--grace-days", "inf"), ("--prune=1",), ("--prune", "--allow-non-owner")):
             done = self.cli(*args)
             self.assertEqual(done.returncode, 2, (args, done.stderr))
+        self.assertIn("takes a number of days", self.cli("--prune", "--grace-days", "0").stderr)
         self.assertEqual(self.packs("aside"), [])
+
+    def test_a_run_that_drops_says_the_history_still_holds_it(self):
+        self.push(":doomed")
+        self.assertEqual(self.cli("--prune", "--allow-low-disk").returncode, 0)
+        self.age(8)
+        done = self.cli("--prune", "--allow-low-disk")
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("Dropped objects stay in the library's history", done.stdout)
+
+    def test_a_stopped_run_says_nothing_was_dropped(self):
+        self.stub.files[REPO_ID][f"{REPO}/refs/other/x"] = f"{self.main}\n".encode()
+        done = self.cli("--prune", "--allow-low-disk")
+        self.assertEqual(done.returncode, 1, done.stderr)
+        self.assertIn("Prune stopped, nothing was dropped", done.stderr)
 
 
 if __name__ == "__main__":
