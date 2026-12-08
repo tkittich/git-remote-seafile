@@ -280,7 +280,7 @@ one path at the same moment: every upload reports success and the server keeps t
 repeated after the marker: `v1.0.0` becomes `v1.0.0 (SFConflict <user> <date>).0.0` and
 `release-2.1` becomes `release-2.1 (SFConflict <user> <date>).1`, measured). Through the lock this does not happen
 (nine concurrent pushers produced none); a client that bypasses the lock, or an older helper that
-predates it, can produce it. The helper now warns after a ref write when a conflict copy of that ref
+predates it, can produce it. So does a push that lost a branch to another writer (a sleeping machine, a lock that was taken over): the server keeps the other value at the name, stores the loser's beside it and the loser's push says `fetch first`; that copy can simply be deleted. The helper now warns after a ref write when a conflict copy of that ref
 appears, and names the copy when it lists refs. Copies of the helper's own lock ticket are deleted by the holder when it releases (0.9.25); one that outlives its holder blocks other machines for at most one lease (60 s by default) and is then reaped.
 
 **Recover.**

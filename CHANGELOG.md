@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **A push that stalled past its lock could overwrite another push that had reported success** (a laptop that slept mid-push; reproduced on Seafile Pro 13.0.29). A branch is now updated only if it has not changed since the push looked at it (`update-api?head=`), and reported `ok` only once read back.
+- **With several people pushing at once on a slow connection, most pushes failed as "Repository is locked"**: a waiting push gave up 15 seconds after the queue last moved, even while the one ahead was still uploading, and every look at the queue downloaded every waiting ticket. The default `seafile.locktimeout` is now 60 seconds, a holder that renews its ticket counts as progress, and an unchanged ticket is read once.
 - A snapshot of a restored folder was refused as if its `.git` were your code repository, and suggested `--allow-shared-remote`, which switches a guard against publishing secrets off. It now says the folder is a restored snapshot and how to go on.
 
 ## [0.10.13] - 2026-12-08
