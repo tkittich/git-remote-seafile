@@ -470,6 +470,18 @@ The pre-release round on the prepared 0.9.25: four reports, 24 consolidated item
 
 ---
 
+### 1.13 Several users at once (2026-12-08, containers; 0.10.14)
+
+| ID | Component | Description & Impact | Effort | Risk | Planned Target |
+|---|---|---|:---:|:---:|:---:|
+| **MU1** | `helper.py`, `client.py` | **Done:** a push stalled past its lease overwrote another push that had reported success (reproduced on Pro). Existing refs are updated with `update-api?head=` and read back. | M | Low | done (0.10.14) |
+| **MU2** | `lock.py`, `config.py` | **Done:** waiters gave up 15 s after the queue last moved while the holder was working, and every look downloaded every ticket. | S | Low | done (0.10.14) |
+| **MU3** | `helper.py` | A late branch delete removes a newer value, and a late update brings a deleted branch back: no conditional delete on the server. Documented in LIMITATIONS. | L | Medium | open |
+| **MU4** | `helper.py`, `lock.py` | A push makes 100 to 250 requests, many of them lock fences, so six users on a slow link wait minutes each. Fewer fences now that ref updates do not rest on the lock needs its own review. | M | Medium | backlog |
+| **MU5** | — | Not measured: many users on one account against the 3,000-requests-a-minute limit; several real machines. | S | Low | backlog |
+
+---
+
 ## 2. Shipped by Release Line
 
 One line per capability — see [CHANGELOG.md](CHANGELOG.md) for the full detail and `archive/` for the reviews behind each cycle.

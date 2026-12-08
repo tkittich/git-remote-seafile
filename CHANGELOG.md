@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.14] - 2026-12-08
+
+A fixes-only release of the 0.10 line, for several people using one repository.
+
 ### Fixed
 - **A push that stalled past its lock could overwrite another push that had reported success** (a laptop that slept mid-push; reproduced on Seafile Pro 13.0.29). A branch is now updated only if it has not changed since the push looked at it (`update-api?head=`), and reported `ok` only once read back.
 - **With several people pushing at once on a slow connection, most pushes failed as "Repository is locked"**: a waiting push gave up 15 seconds after the queue last moved, even while the one ahead was still uploading, and every look at the queue downloaded every waiting ticket. The default `seafile.locktimeout` is now 60 seconds, a holder that renews its ticket counts as progress, and an unchanged ticket is read once.
@@ -2397,6 +2401,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.14]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.13...v0.10.14
 [0.10.13]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.12...v0.10.13
 [0.10.12]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.11...v0.10.12
 [0.10.11]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.10...v0.10.11

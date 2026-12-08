@@ -155,6 +155,10 @@ below was measured against the test server (CE 13.0.28 behind nginx) rather
 than assumed. Read this list before trusting a stub-green change to anything
 that talks to the server:
 
+* `update-api?head=<commit>` replaces a file only if it still holds what it held at
+  that commit (or was deleted since, then it is created again); otherwise theirs stays
+  and ours becomes a `(SFConflict ...)` copy, with 200 either way; absent at the commit
+  is 441 (CE with the C and the Go file server, and Pro, 13.0.29);
 * a burst of eight concurrent uploads draws `502` from nginx — a green stub
   run says nothing about burst behaviour; the real-server tests throttle
   and retry around it;

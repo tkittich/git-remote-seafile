@@ -1,6 +1,6 @@
 # Limitations: read this before deciding to use this tool
 
-This page is about **v0.10.13**. A Seafile server stores files and runs no git. It has no "change this only if nothing else changed", no lock it enforces, and no deadline for a request already sent. This tool does what a client can do on top of that. It **cannot give the guarantees of a git server**. If you need those, use a git server.
+This page is about **v0.10.14**. A Seafile server stores files and runs no git. It has no "change this only if nothing else changed", no lock it enforces, and no deadline for a request already sent. This tool does what a client can do on top of that. It **cannot give the guarantees of a git server**. If you need those, use a git server.
 
 "Not guaranteed" means a way to lose something is known. "No known loss" is not a proof.
 
@@ -8,8 +8,8 @@ This page is about **v0.10.13**. A Seafile server stores files and runs no git. 
 
 | Setup | Status |
 |---|---|
-| One Seafile server (CE or Pro 13.0), reached directly; one person or several, including pushes at the same moment | Supported: the lock makes them take turns |
-| Unusual timing or networks (a very slow or stalling link, a machine that sleeps mid-push) | Mostly works; see "Rare cases": the lock is not an absolute guarantee |
+| One Seafile server (CE or Pro 13.0), reached directly; one person or several, including pushes at the same moment | Supported: the lock makes them take turns, and a branch that changed meanwhile is not overwritten |
+| Unusual timing or networks (a very slow or stalling link, a machine that sleeps mid-push) | Mostly works; see "Rare cases": the lock is not an absolute guarantee, and some of it (deleting a branch) rests on the lock alone |
 | Another server version, a cluster, another storage backend | Untested |
 | A caching proxy in front of the API or file downloads | **Not supported** |
 | Seafile desktop sync on the library that holds the remote | **Not supported** |
@@ -18,13 +18,17 @@ This page is about **v0.10.13**. A Seafile server stores files and runs no git. 
 
 ## What was tested
 
-On single CE and Pro 13.0.29 containers, from one machine: pushes at once to different branches and to one branch, pushes killed partway, `gc` beside pushes, and Git LFS push, pull and repair. Every push that reported success was found in a fresh clone. This does not cover several real machines, slow or unreliable networks, proxies or clusters.
+On single CE and Pro 13.0.29 containers, from one machine: pushes at once to different branches and to one branch, pushes killed partway, `gc` beside pushes, and Git LFS push, pull and repair. Every push that reported success was found in a fresh clone.
+
+For v0.10.14, in the same containers: six simulated users, each with its own home directory, pushing, deleting and tidying one repository for ten minutes over a slowed network, and over one with long stalls and lost requests and replies; five users pushing Git LFS files at once; and a push stalled past its lock while another user pushed. This does not cover several real machines, a real wide-area network, the server's limit of 3,000 requests a minute per account, large repositories, proxies or clusters.
 
 ## Everyday limits
 
 | What | Limit |
 |---|---|
 | `unlock --force` | Watches the lock for one lease and refuses if it is renewed. A push stalled for that long still looks abandoned and can then collide with yours |
+| Many people pushing at once | They queue. A push makes 100 to 250 requests, so over a slow link six people at once each waited one to three minutes. Pushing to a shared branch is then often answered `fetch first`, as with any git server |
+| Machines on v0.10.13 or older | They overwrite a branch without the condition, so one of them can still undo another's push after a stall. Upgrade every machine |
 | `push origin :branch` (delete a remote branch) | If the request is delayed or repeated, it can remove a branch pushed again under that name |
 | `git seafile-snapshot --payload-gc --payload-delete` | Safe beside snapshots from other machines only when every machine that runs it is 0.10.10 or later: an older one deletes at once and can remove an object just reused, and cannot restore from a set-aside copy. A deleted branch that a scheduled vault still pushes comes back. It stops when a branch or tag it recorded was lost, but compares only with the last delete run: one created and lost in between, or lost before `payload/gc-seen.json` was removed, goes unnoticed; so does a loss accepted by a run of v0.10.10 or older |
 | `gc` | Removes no unused objects: a repository does not shrink after branches are deleted or history rewritten, and **secrets pushed once stay**, until `gc --prune` |
@@ -36,7 +40,7 @@ On single CE and Pro 13.0.29 containers, from one machine: pushes at once to dif
 
 These need unusual timing or an unusual setup. They are listed so that you know the lock is not a guarantee.
 
-- **An old answer from the server** (a caching proxy, a lagging cluster node): two clients can both hold the lock, one can remove the other's live lock, and a branch update can be lost. Its commits remain in the pusher's clone.
+- **An old answer from the server** (a caching proxy, a lagging cluster node): two clients can both hold the lock, one can remove the other's live lock, and an old answer about a branch can let an update replace a newer one. Its commits remain in the pusher's clone.
 - **A very late or repeated request** (a proxy that buffers or retries, a network stall): the server sets no deadline. In a test, an upload fed slowly for 62 minutes was still accepted. A late branch delete can remove newer work. A late update of an existing branch is refused by the server if the branch changed, but brings back one that was deleted meanwhile.
 - **A machine that sleeps in the middle of a push** can wake after another push took the lock. Its update of a branch that changed meanwhile is refused (it leaves a file such as `main (SFConflict ...)`, ignored with a warning; delete it in the web interface). It can still bring back a branch deleted meanwhile, or carry out its own pending delete.
 - **Branch names that are folders** (`a` beside `a/b`) are refused after asking the server. For an update of an existing branch, a folder appearing between that question and the write would still be replaced; that needs the branch deleted and `a/...` created while your push holds the lock (an older client without it, or the web interface).
@@ -49,7 +53,7 @@ These need unusual timing or an unusual setup. They are listed so that you know 
 
 ## To keep your work safe
 
-1. Use v0.10.9 or later on every machine; do not use 0.11 (not released).
+1. Use v0.10.14 or later on every machine; do not use 0.11 (not released).
 2. Several people can push; do not use `unlock --force` unless that other push has really stopped, and do not keep the remote's library in desktop sync or edit it in the web interface.
 3. Connect directly to one Seafile server.
 4. Keep library history (7 to 30 days or more).
