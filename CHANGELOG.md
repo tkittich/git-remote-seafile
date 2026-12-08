@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- A snapshot of a restored folder was refused as if its `.git` were your code repository, and suggested `--allow-shared-remote`, which switches a guard against publishing secrets off. It now says the folder is a restored snapshot and how to go on.
+
 ## [0.10.13] - 2026-12-08
 
 Adds a way to remove what no branch or tag reaches. It does nothing unless you run it.

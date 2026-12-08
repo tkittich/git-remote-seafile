@@ -8616,6 +8616,22 @@ def same_place(a: str, b: str) -> bool:
     return lib_a == lib_b and path_a == path_b
 
 
+#: Set by ``--restore`` in the clone it leaves in the restored folder.
+_RESTORED_MARK = "seafilesnapshot.restored"
+
+
+def is_restored_snapshot(source: Path) -> bool:
+    """True when the source's own ``.git`` is the clone ``--restore`` made: marked, or (restored by an
+    older version) its commit holds the tool's own folder."""
+    if not (source / ".git").is_dir():
+        return False
+    return any(
+        _run(["git", "-C", str(source), *args], stdout=subprocess.DEVNULL,
+             stderr=subprocess.DEVNULL).returncode == 0
+        for args in (("config", "--local", "--get", _RESTORED_MARK),
+                     ("cat-file", "-e", f"HEAD:{PAYLOAD_RESERVED_DIR}")))
+
+
 def check_remote_is_not_a_code_remote(
     source: Path, remote: str, *, allowed: bool
 ) -> None:
@@ -8633,6 +8649,13 @@ def check_remote_is_not_a_code_remote(
     for name, url in source_remote_urls(source):
         if not same_place(url, remote):
             continue
+        if is_restored_snapshot(source):
+            raise SnapshotError(
+                f"refusing to push the vault to '{remote}': {source} is a restored snapshot, and its "
+                f".git is the copy of the vault that --restore made.\n"
+                f"To go on backing up this folder, move that .git folder somewhere outside it and run "
+                f"the snapshot again. The earlier snapshots on the remote stay."
+            )
         raise SnapshotError(
             f"refusing to push the vault to '{remote}': that is the same place "
             f"as the source repository's '{name}' remote.\n"
@@ -9980,6 +10003,7 @@ def _restore(
         )
 
     ensure_byte_exact(into, into / ".git")
+    _run(["git", "-C", str(into), "config", _RESTORED_MARK, "true"])
 
     # A tag or commit needs no branch: demanding one failed the restore of a pin whose branch was
     # gone (review r54).

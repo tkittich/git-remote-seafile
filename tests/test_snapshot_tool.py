@@ -1714,6 +1714,34 @@ class CodeRemoteRefusalTests(_SnapshotFixture):
         self.assertEqual(rc, 1)
         self.assertIn("the same place", err)
 
+    def test_a_restored_folder_is_told_how_to_go_on_and_not_to_lift_the_guard(self):
+        # Review r54 F5: the refusal spoke of "the source repository's remote" and offered --allow-shared-remote.
+        rc, _, err = self.snapshot("--remote", self.remote)
+        self.assertEqual(rc, 0, err)
+        into = self.tmp / "restored"
+        rc, out, err = self.run_tool("--restore", "--remote", self.remote, "--into", into)
+        self.assertEqual(rc, 0, out + err)
+        again = ("--source", into, "--vault", self.tmp / "vault-after", "--remote", self.remote)
+        rc, _, err = self.run_tool(*again)
+        self.assertEqual(rc, 1)
+        self.assertIn("is a restored snapshot", err)
+        self.assertNotIn("--allow-shared-remote", err)
+        (into / ".git").rename(self.tmp / "restored-git")          # what the message says to do
+        (into / "after.txt").write_text("edited after the restore\n", encoding="utf-8")
+        rc, out, err = self.run_tool(*again)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(_git(self.remote, "rev-list", "--count", "snapshot").stdout.strip(), "2")
+
+    def test_a_folder_restored_by_an_older_version_is_recognised_by_its_content(self):
+        self.assertFalse(snap.is_restored_snapshot(self.code))
+        old = self.tmp / "old-restore"
+        (old / ".seafile-payload").mkdir(parents=True)
+        (old / ".seafile-payload" / "mtimes.json").write_text("{}", encoding="utf-8")
+        for args in (("init", "-q"), ("add", "-A"),
+                     ("-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "snapshot")):
+            self.assertEqual(_git(old, *args).returncode, 0)
+        self.assertTrue(snap.is_restored_snapshot(old))
+
     def test_a_pushurl_is_checked_too(self):
         _git(self.code, "remote", "add", "origin", str(self.tmp / "other.git"))
         _git(self.code, "remote", "set-url", "--push", "origin", str(self.remote))

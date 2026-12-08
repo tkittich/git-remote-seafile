@@ -698,6 +698,10 @@ git seafile-snapshot --restore \
 ... --ref snapshot~3
 ```
 
+**To go on backing up a restored folder,** move its `.git` somewhere outside it first. That `.git` is the
+restore's copy of the vault, not your project's repository, and a snapshot that finds it refuses to run.
+The next snapshot then follows the earlier ones.
+
 ### Restore drill
 
 ```bash

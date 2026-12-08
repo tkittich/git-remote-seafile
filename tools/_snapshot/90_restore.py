@@ -473,6 +473,7 @@ def _restore(
         )
 
     ensure_byte_exact(into, into / ".git")
+    _run(["git", "-C", str(into), "config", _RESTORED_MARK, "true"])
 
     # A tag or commit needs no branch: demanding one failed the restore of a pin whose branch was
     # gone (review r54).
