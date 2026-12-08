@@ -425,7 +425,7 @@ def _doctor(url: str | None, *, upload_limit: bool = False, max_mib: int | None 
     except Exception as ex:
         return fail(f"safety check could not run: {ex}")
     for warning in warnings:
-        print(f"Warning: {warning}")
+        print(warning)          # it carries its own level
     if is_safety_checks_enabled():
         ok("safety checks passed")
     else:

@@ -24,14 +24,13 @@ class TestWhatTheCommandsSay(_SnapshotFixture):
         self.assertIn("the newest snapshot is not on the remote", err)
 
     def test_a_drill_that_could_not_write_everything_says_so(self):
+        (self.code / "odd.txt").write_text("o", encoding="utf-8")
         self.snapshot("--remote", self.remote)
-        real = snap._restore
 
-        def partly(*args, **kwargs):
-            real(*args, **kwargs)
-            return True
+        def refuses_one(_into):          # a destination that cannot hold one of the names
+            return lambda name: "refused here" if name.endswith("odd.txt") else None
 
-        with patch.object(snap, "_restore", partly):
+        with patch.object(snap, "destination_name_problem", refuses_one):
             rc, out, err = self.run_tool("--restore-drill", "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
         self.assertIn("NOT every file or name", out)

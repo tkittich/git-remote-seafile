@@ -368,7 +368,8 @@ def _run(client: SeafileClient, repo_id: str, base: str, tmp: Path, lock: Remote
                   seen, say)
     if undeleted:
         say("Warning: not deleted: " + ", ".join(name for _, name in undeleted)
-            + (f" ({stopped})" if stopped else "") + ". Nothing is lost; a later run removes them (set-aside ones after the grace period).")
+            + (f" ({stopped})" if stopped else "") + ". Nothing is lost; a later run removes them"
+            + (" (set-aside ones after the grace period)." if forgotten else "."))
     return {"status": "incomplete" if undeleted else "ok", "set_aside": len(to_aside),
             "rescued": len(rescue), "dropped": len(dropped)}
 

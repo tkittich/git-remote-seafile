@@ -293,6 +293,12 @@ def run_git_checked(
     ``repack`` and ``pack-objects`` can keep the remote lease alive through a
     phase that outlasts it.
     """
+    # Git writes paths, ref names and messages as UTF-8 whatever the machine's code page is:
+    # decoded with that, a repository in a folder named in Thai or with an accent could not be
+    # repaired (review r63).
+    if kwargs.get("text"):
+        kwargs.setdefault("encoding", "utf-8")
+        kwargs.setdefault("errors", "surrogateescape")
     limit = get_git_timeout()
     check = kwargs.pop("check", False)
     renew: "Callable[[], None] | None" = kwargs.pop("renew", None)
@@ -371,7 +377,7 @@ def _run_checked_sliced(
 
 
 #: Prefixes of the scratch directories this package creates under ``.git``.
-_SCRATCH_PREFIXES = ("grs-staging-", "grs-push-", "grs-fetch-")
+_SCRATCH_PREFIXES = ("grs-staging-", "grs-push-", "grs-fetch-", "grs-repair-")
 
 
 def remove_tree(path: Path | str) -> bool:

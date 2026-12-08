@@ -48,7 +48,7 @@ class _Helper:
         self._rid = value
 
 
-def run_doctor(helper, *flags, tty=False, answer=""):
+def run_doctor(helper, *flags, tty=False, answer="", warnings=()):
     out, err = io.StringIO(), io.StringIO()
     argv = ["git-remote-seafile", "doctor", "seafile://newlib/x", *flags]
     stdin = MagicMock()
@@ -59,7 +59,7 @@ def run_doctor(helper, *flags, tty=False, answer=""):
             patch("git_remote_seafile.cli.RemoteHelper", return_value=helper), \
             patch("git_remote_seafile.cli.get_local_work_tree", return_value=None), \
             patch("git_remote_seafile.cli.discover_local_synced_libraries", return_value=[]), \
-            patch("git_remote_seafile.cli.check_preflight_safety", return_value=[]):
+            patch("git_remote_seafile.cli.check_preflight_safety", return_value=list(warnings)):
         code = main()
     return code, out.getvalue(), err.getvalue()
 
@@ -191,6 +191,21 @@ class TestDoctorFlagsAStaleLfsLibrary(unittest.TestCase):
         with patch("git_remote_seafile.lfs_setup.stale_lfs_destination", return_value=None):
             code, out, _ = run_doctor(_Helper(exists=True))
         self.assertNotIn("Git LFS", out)
+
+
+class TestDoctorSaysWhatTheSafetyChecksDid(unittest.TestCase):
+    def test_their_warnings_are_shown_as_they_are(self):
+        with patch.dict("os.environ", {"SEAFILE_SKIP_SAFETY_CHECKS": ""}), \
+                patch("git_remote_seafile.cli.is_safety_checks_enabled", return_value=True):
+            _code, out, _ = run_doctor(_Helper(exists=True), warnings=["Notice: inside a synced library"])
+        self.assertIn("Notice: inside a synced library", out)
+        self.assertNotIn("Warning: Notice:", out)
+
+    def test_switched_off_is_not_called_passed(self):
+        with patch("git_remote_seafile.cli.is_safety_checks_enabled", return_value=False):
+            _code, out, _ = run_doctor(_Helper(exists=True))
+        self.assertIn("safety checks are switched off", out)
+        self.assertNotIn("safety checks passed", out)
 
 
 class TestAuthHintsNameLogin(unittest.TestCase):

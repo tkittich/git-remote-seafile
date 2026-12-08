@@ -155,6 +155,24 @@ class TestRepair(unittest.TestCase):
             res = _repair(client, clone)
             self.assertEqual(res["status"], "clean", res)
 
+    def test_a_clone_in_a_folder_outside_ascii_is_repaired(self):
+        """Review r63: git's UTF-8 path was decoded with the machine's code page."""
+        from git_remote_seafile import git_util
+        asked: list[dict] = []
+        real = git_util.subprocess.run
+
+        def watch(*args, **kwargs):
+            if kwargs.get("text"):
+                asked.append(kwargs)
+            return real(*args, **kwargs)
+
+        with tempfile.TemporaryDirectory() as td:
+            clone, sha = _history(Path(td), "caf\u00e9 \u0e07\u0e32\u0e19")
+            with patch.object(git_util.subprocess, "run", watch):
+                self.assertEqual(_repair(_StubClient({"main": sha}), clone)["status"], "ok")
+        self.assertTrue(asked)
+        self.assertEqual({k.get("encoding") for k in asked}, {"utf-8"})
+
     def test_the_pack_is_written_inside_the_clone(self):
         """Review r61: git cannot rename a pack across file systems, so a repository on E: with TEMP
         on C: could never be repaired.  A second volume cannot be had in CI: the place is checked."""
