@@ -6,7 +6,8 @@ packs in ``objects/aside/``, which clones do not read, and only a run at least a
 may drop them.
 
 **The rule:** an object leaves the repository only if it was in an aside pack at least the grace
-period old that an earlier run had seen, is in no ``objects/pack`` pack of this run, and no ref read
+period old that an earlier run had seen (one that run did not write itself: seen at least the grace
+period ago), is in no ``objects/pack`` pack of this run, and no ref read
 after that pack was listed reaches it.  The rule is checked against the packs actually written,
 before anything is deleted.
 """
@@ -47,7 +48,8 @@ MIN_GRACE_DAYS = 1.0
 ASIDE = "aside"
 #: What each run saw: the refs (to name one lost later) and the aside packs (one not recorded is
 #: never due, whatever its time says).  A run records the packs it writes itself, so for those only
-#: their time counts.
+#: their time counts.  A pack found without a record (restored from the trash, which keeps its old
+#: time) also gets ``seen``, the server time it was found, and waits from then (reviews r59, r62).
 _RECORD = "pruned-refs.json"
 _SHOWN = 20
 
@@ -220,6 +222,8 @@ def _run(client: SeafileClient, repo_id: str, base: str, tmp: Path, lock: Remote
     #    no earlier run saw is young, and so is one with no readable time.
     run = os.urandom(4).hex()
     due: list[str] = []
+    seen: dict[str, float] = {}
+    now: float | None = None
     if aside_packs:
         marker = f"now-{run}"
         client.upload_file(repo_id, aside_dir, marker, b"1\n", replace=True)
@@ -229,7 +233,14 @@ def _run(client: SeafileClient, repo_id: str, base: str, tmp: Path, lock: Remote
             _drop_quietly(client, repo_id, f"{aside_dir}/{marker}")
         if now is None:
             raise _Refused("the server did not say when this run's marker was written")
-        due = [n for n in aside_packs if n in record["aside"] and (_stamp(aside[n]) or now) <= now - grace]
+        for name in aside_packs:
+            if name not in record["aside"]:
+                seen[name] = now
+            elif name in record["seen"]:
+                value = record["seen"][name]
+                seen[name] = now if value is None else value      # unreadable: it waits again
+        due = [n for n in aside_packs if n in record["aside"] and (_stamp(aside[n]) or now) <= now - grace
+               and seen.get(n, 0.0) <= now - grace]
         for name, entry in aside.items():      # what a killed run left behind
             if name.startswith("now-") and (_stamp(entry) or now) <= now - grace:
                 _drop_quietly(client, repo_id, f"{aside_dir}/{name}")
@@ -278,7 +289,7 @@ def _run(client: SeafileClient, repo_id: str, base: str, tmp: Path, lock: Remote
 
     if not replaced and not rescue and not due:
         _report_lost(lost, set(), say)
-        _write_record(client, repo_id, aside_dir, record, refs, lost, aside_packs, say)
+        _write_record(client, repo_id, aside_dir, record, refs, lost, aside_packs, seen, say)
         return {"status": "ok", "set_aside": 0, "rescued": 0, "dropped": 0}
 
     # 6. The new packs.
@@ -322,6 +333,14 @@ def _run(client: SeafileClient, repo_id: str, base: str, tmp: Path, lock: Remote
     #    collected: "nothing was dropped" is no longer something this run may say.
     undeleted: list[tuple[str, str]] = []
     stopped = ""
+    # The record forgets a pack before the pack goes: one that comes back (restored from the trash,
+    # or a delete that happened though it was answered as failed) must be found as new.
+    forgotten = not due or _write_record(
+        client, repo_id, aside_dir, record, refs, lost,
+        [*(n for n in aside_packs if n not in due), *(p.name for p in new_aside)], seen, say)
+    if not forgotten:
+        undeleted = [(aside_dir, n) for n in due]
+        due = []
     for folder, name in (*((pack_dir, n) for n in replaced), *((aside_dir, n) for n in due)):
         try:
             if not stopped and not lock.verify_ownership():
@@ -342,11 +361,14 @@ def _run(client: SeafileClient, repo_id: str, base: str, tmp: Path, lock: Remote
             + (f"\n  ... and {len(set_aside_tips) - _SHOWN} more" if len(set_aside_tips) > _SHOWN else ""))
     _report_lost(lost, dropped, say)
     left_aside = [n for n in aside_packs if n not in due or (aside_dir, n) in undeleted]
-    _write_record(client, repo_id, aside_dir, record, refs,
-                  {r: s for r, s in lost.items() if s not in dropped}, [*left_aside, *(p.name for p in new_aside)], say)
+    if forgotten:      # a pack that was not deleted after all comes back as found now
+        seen.update(dict.fromkeys((n for _, n in undeleted if n in due), float(now or 0.0)))      # due: now is set
+    _write_record(client, repo_id, aside_dir, {}, refs,
+                  {r: s for r, s in lost.items() if s not in dropped}, [*left_aside, *(p.name for p in new_aside)],
+                  seen, say)
     if undeleted:
         say("Warning: not deleted: " + ", ".join(name for _, name in undeleted)
-            + (f" ({stopped})" if stopped else "") + ". Nothing is lost; a later run removes them.")
+            + (f" ({stopped})" if stopped else "") + ". Nothing is lost; a later run removes them (set-aside ones after the grace period).")
     return {"status": "incomplete" if undeleted else "ok", "set_aside": len(to_aside),
             "rescued": len(rescue), "dropped": len(dropped)}
 
@@ -360,31 +382,39 @@ def _drop_quietly(client: SeafileClient, repo_id: str, path: str) -> None:
 
 def _read_record(client: SeafileClient, repo_id: str, folder: str, listed: dict[str, Any],
                  say: Any) -> dict[str, Any]:
-    empty: dict[str, Any] = {"tips": {}, "lost": {}, "aside": []}
+    empty: dict[str, Any] = {"tips": {}, "lost": {}, "aside": [], "seen": {}}
     if _RECORD not in listed:
         return empty
     try:
         data = json.loads(read_listed_text(client, repo_id, f"{folder}/{_RECORD}") or "")
         record = {key: {r: s for r, s in data[key].items() if is_valid_ref_name(r) and isinstance(s, str)
                         and s.isalnum()} for key in ("tips", "lost")}
-        return {**record, "aside": [n for n in data["aside"] if isinstance(n, str)]}
+        listed_aside = [n for n in data["aside"] if isinstance(n, str)]
+        times = data.get("seen", {})      # not in a record of 0.10.14 or older
+        seen = {n: (float(t) if type(t) in (int, float) and math.isfinite(t) and t > 0 else None)
+                for n, t in times.items() if n in listed_aside}
+        return {**record, "aside": listed_aside, "seen": seen}
     except Exception as exc:
         say(f"Warning: what the last prune saw could not be read ({exc}): lost branches may go unnamed, "
-            "and nothing set aside is dropped until a later run")
+            "and nothing set aside is dropped until the grace period has passed again")
         return empty
 
 
 def _write_record(client: SeafileClient, repo_id: str, folder: str, before: dict[str, Any],
-                  tips: dict[str, str], lost: dict[str, str], aside: list[str], say: Any) -> None:
-    record = {"tips": tips, "lost": lost, "aside": sorted(aside)}
+                  tips: dict[str, str], lost: dict[str, str], aside: list[str], seen: dict[str, float],
+                  say: Any) -> bool:
+    record = {"tips": tips, "lost": lost, "aside": sorted(aside),
+              "seen": {n: t for n, t in seen.items() if n in aside}}
     if record == before:
-        return
+        return True
     try:
         client.mkdir_p(repo_id, folder)
         client.upload_file(repo_id, folder, _RECORD, json.dumps(record, sort_keys=True).encode("utf-8"),
                            replace=True)
     except Exception as exc:
         say(f"Warning: could not record what this run saw ({exc})")
+        return False
+    return True
 
 
 def _report_lost(lost: dict[str, str], dropped: set[str], say: Any) -> None:

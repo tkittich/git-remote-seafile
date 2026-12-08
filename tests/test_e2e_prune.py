@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import json
 import os
 import subprocess
 import sys
@@ -27,6 +28,7 @@ ROOT = Path(__file__).resolve().parent.parent
 REPO = "/prunerepo"
 URL = "seafile://testlib/prunerepo"
 DAY = 86400
+RECORD = f"{REPO}/objects/aside/pruned-refs.json"
 
 
 class _Fixture(unittest.TestCase):
@@ -67,10 +69,20 @@ class _Fixture(unittest.TestCase):
         return sorted(k[len(prefix):] for k in self.stub.files[REPO_ID] if k.startswith(prefix) and k.endswith(".pack"))
 
     def age(self, days: float) -> None:
-        """Everything set aside so far looks *days* old."""
+        """Everything set aside so far looks *days* old, and was found that long ago."""
         for key in list(self.stub.files[REPO_ID]):
             if key.startswith(f"{REPO}/objects/aside/"):
                 self.stub.mtimes[(REPO_ID, key)] = int(time.time() - days * DAY)
+        record = self.record()
+        if record.get("seen"):
+            record["seen"] = {n: time.time() - days * DAY for n in record["seen"]}
+            self.stub.files[REPO_ID][RECORD] = json.dumps(record).encode()
+
+    def record(self) -> dict:
+        try:
+            return json.loads(self.stub.files[REPO_ID].get(RECORD, b"{}"))
+        except ValueError:
+            return {}
 
     def clone(self, name: str):
         proc = run_git(["clone", "-q", URL, str(self.work / name)], self.work, self.env, check=False)
@@ -288,6 +300,8 @@ class PruneLimitTests(_Fixture):
         self.assertIn("Warning: could not delete", result["said"])
         self.assertIn("Warning: not deleted:", result["said"])
         self.assertEqual(self.stored(self.secret), {"aside"})
+        self.assertEqual(self.prune()["dropped"], 0, "a delete that may have happened is waited for again")
+        self.age(8)
         result = self.prune()
         self.assertGreater(result["dropped"], 0)
         self.assertIn("DROPPED", result["said"])
@@ -306,6 +320,48 @@ class PruneLimitTests(_Fixture):
         self.assertEqual((result["status"], result["dropped"]), ("ok", 0), result)
         self.age(8)
         self.assertGreater(self.prune()["dropped"], 0)
+
+    def _restore_from_trash(self, kept: dict) -> None:
+        for key, (data, mtime) in kept.items():
+            self.stub.files[REPO_ID][key] = data
+            self.stub.mtimes[(REPO_ID, key)] = mtime
+
+    def test_a_pack_restored_from_the_trash_waits_the_grace_period_again(self):
+        # Review r59: it keeps its old time, so the second run after the restore dropped it again.
+        self.aside_then_age()
+        kept = {k: (v, self.stub.mtimes[(REPO_ID, k)]) for k, v in self.stub.files[REPO_ID].items()
+                if k.startswith(f"{REPO}/objects/aside/") and k.endswith((".pack", ".idx"))}
+        self.assertGreater(self.prune()["dropped"], 0)
+        self._restore_from_trash(kept)
+        for _ in range(3):
+            again = self.prune()
+            self.assertEqual((again["status"], again["dropped"]), ("ok", 0), again)
+        self.assertEqual(self.stored(self.secret), {"aside"})
+        self.assertTrue(self.record()["seen"])
+        self.age(8)
+        self.assertGreater(self.prune()["dropped"], 0)
+
+    def test_a_record_without_the_found_times_still_drops_on_schedule(self):
+        self.aside_then_age()                                    # as 0.10.14 wrote it
+        record = self.record()
+        record.pop("seen")
+        self.stub.files[REPO_ID][RECORD] = json.dumps(record).encode()
+        self.assertGreater(self.prune()["dropped"], 0)
+
+    def test_a_found_time_that_cannot_be_read_makes_the_pack_wait(self):
+        self.aside_then_age()
+        record = self.record()
+        record["seen"] = {name: "soon" for name in record["aside"]}
+        self.stub.files[REPO_ID][RECORD] = json.dumps(record).encode()
+        self.assertEqual(self.prune()["dropped"], 0)
+
+    def test_nothing_is_dropped_when_the_record_cannot_be_written_first(self):
+        self.aside_then_age()
+        self.stub.faults["upload_fail_path"] = "pruned-refs.json"
+        result = self.prune()
+        self.stub.faults.clear()
+        self.assertEqual((result["status"], result["dropped"]), ("incomplete", 0), result)
+        self.assertEqual(self.stored(self.secret), {"aside"})
 
     def test_an_unreadable_record_is_said_and_drops_nothing(self):
         self.aside_then_age()

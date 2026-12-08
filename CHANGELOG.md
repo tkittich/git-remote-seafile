@@ -8,6 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- **`gc --prune` dropped a set-aside pack restored from the library's trash again at the second run after it**, even a minute later: the pack keeps its old time. A pack a run did not write itself now waits the grace period from when it is first found, and the record forgets a pack before deleting it (if that cannot be written, nothing set aside is deleted).
 - **`git-remote-seafile repair` failed every time when the repository and the temporary folder were on different drives or file systems** (for example a repository on `E:` with `TEMP` on `C:`). The repair pack is now written inside the repository's git folder.
 - With `--code-remote`, a source push that failed stopped the whole snapshot, so a colleague's push stopped every scheduled backup. The snapshot is now taken, and the run warns and exits 1.
 - `doctor` and `check-safety` said the safety checks passed when they were switched off, and `doctor` dropped their warnings.
