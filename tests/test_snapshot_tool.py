@@ -1721,6 +1721,12 @@ class CodeRemoteRefusalTests(_SnapshotFixture):
         into = self.tmp / "restored"
         rc, out, err = self.run_tool("--restore", "--remote", self.remote, "--into", into)
         self.assertEqual(rc, 0, out + err)
+        # The restored folder has no identity of its own, and a CI runner has no global one.
+        config = self.tmp / "gitconfig"
+        config.write_text("[user]\n\tname = t\n\temail = t@t.invalid\n", encoding="utf-8", newline="\n")
+        patcher = unittest.mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config))
+        patcher.start()
+        self.addCleanup(patcher.stop)
         again = ("--source", into, "--vault", self.tmp / "vault-after", "--remote", self.remote)
         rc, _, err = self.run_tool(*again)
         self.assertEqual(rc, 1)
