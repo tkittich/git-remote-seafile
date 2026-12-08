@@ -478,6 +478,7 @@ The pre-release round on the prepared 0.9.25: four reports, 24 consolidated item
 | **MU2** | `lock.py`, `config.py` | **Done:** waiters gave up 15 s after the queue last moved while the holder was working, and every look downloaded every ticket. | S | Low | done (0.10.14) |
 | **MU3** | `helper.py` | A late branch delete removes a newer value, and a late update brings a deleted branch back: no conditional delete on the server. Documented in LIMITATIONS. | L | Medium | open |
 | **MU4** | `helper.py`, `lock.py` | A push makes 100 to 250 requests, many of them lock fences, so six users on a slow link wait minutes each. Fewer fences now that ref updates do not rest on the lock needs its own review. | M | Medium | backlog |
+| **MU6** | `cli.py`, `prune.py` | `set-head` (a deliberate overwrite) and the prune record are still written unconditionally (`git grep -n "replace=True" git_remote_seafile`). Review r60. | S | Low | backlog |
 | **MU5** | — | Not measured: many users on one account against the 3,000-requests-a-minute limit; several real machines. | S | Low | backlog |
 
 ---

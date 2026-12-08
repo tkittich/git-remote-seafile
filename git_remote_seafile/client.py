@@ -1750,7 +1750,7 @@ class SeafileClient:
             timeout=self.timeout,
         )
         if resp.status_code != 200:
-            raise SeafileAPIError(
+            raise RefusedWrite(          # nothing was sent
                 f"Failed to get update link for {parent or '/'}: HTTP {resp.status_code} "
                 f"{self._said(resp.text)}" + _denied_hint(resp, "write")
             )
@@ -1768,7 +1768,8 @@ class SeafileClient:
             if sent.status_code != 400:          # 400: nothing was written; framed differently once more
                 break
         if sent.status_code != 200:
-            raise SeafileAPIError(
+            refused = RefusedWrite if sent.status_code < 500 else SeafileAPIError          # 441: not there at *head*
+            raise refused(
                 f"Failed to update {clean_path}: HTTP {sent.status_code} (POST {self._error_origin(link)}) "
                 f"{self._said(sent.text, *self._link_secrets(link))}"
             )

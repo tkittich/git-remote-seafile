@@ -2700,7 +2700,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
             ("git_remote_seafile/helper.py", "_delete_remote_ref"): "absence deletes nothing",
             ("git_remote_seafile/helper.py", "_still_there"): "a ref it just deleted",
             ("git_remote_seafile/helper.py", "_warn_if_head_dangles"): "a warning only",
-            ("git_remote_seafile/helper.py", "_publish_ref"): "CAS read: a None is 'ref absent'; read-back: None is a warning",
+            ("git_remote_seafile/helper.py", "_publish_ref"): "CAS reads: a None is 'ref absent', written with replace=0 unless forced; read-back: None is a warning for a new ref, an error for an update",
             ("git_remote_seafile/lock.py", "_scan_tickets"): "re-lists a listed ticket itself",
             ("git_remote_seafile/lock.py", "_read_queue"): "a listed ticket read as None or empty refuses the unlock",
             ("git_remote_seafile/lock.py", "_refresh_lease"): "a ticket the folder lists is UNKNOWN, one it does not is LOST",
@@ -2730,7 +2730,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
                          "here with the reason absence is safe")
         # A second raw read inside a function that is already listed is a new question, not the
         # reviewed one (review 9fe723f, fable-G2.1): the reasons above were written for these counts.
-        reviewed_calls = {("git_remote_seafile/helper.py", "_publish_ref"): 2}   # the CAS read, the read-back
+        reviewed_calls = {("git_remote_seafile/helper.py", "_publish_ref"): 3}   # the CAS read, again after the head, the read-back
         more = {key: n for key, n in found.items() if n != reviewed_calls.get(key, 1)}
         self.assertEqual(more, {}, "a listed function gained (or lost) a raw read: classify it "
                                    "and update reviewed_calls")

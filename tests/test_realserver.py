@@ -153,6 +153,19 @@ class EditionProbeTests(unittest.TestCase):
 
 @unittest.skipUnless(_LIBRARY, "set SEAFILE_TEST_LIBRARY to a scratch library to run these")
 class RealServerTests(unittest.TestCase):
+    def test_an_update_of_a_file_changed_since_the_head_keeps_theirs(self):
+        # What a ref update rests on (``update-api?head=``): refused, yet answered 200.
+        folder = f"/{self.base}/conditional"
+        path = folder + "/main"
+        self.client.upload_file(self.rid, folder, "main", b"one\n", replace=True)
+        old = self.client.head_commit_id(self.rid)
+        self.client.update_file(self.rid, path, b"two\n", head=old, read_timeout=60)
+        self.assertEqual(self.client.get_file_text(self.rid, path), "two")
+        self.client.update_file(self.rid, path, b"three\n", head=old, read_timeout=60)
+        self.assertEqual(self.client.get_file_text(self.rid, path), "two")
+        names = [e["name"] for e in self.client.list_dir(self.rid, folder)]
+        self.assertEqual(len([n for n in names if "SFConflict" in n]), 1, names)
+
     @classmethod
     def setUpClass(cls):
         from git_remote_seafile.client import SeafileClient

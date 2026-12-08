@@ -467,6 +467,12 @@ class RemoteLock:
         expires_at = lock_time + lock_lease
         return now < expires_at
 
+    def _body_is_active(self, body: str, now: float) -> bool:
+        try:
+            return self._is_lock_active(json.loads(body), now, quiet=True)
+        except Exception:
+            return False
+
     def _scan_tickets(
         self, now: float, reap: bool = True, *, strict: bool = False
     ) -> list[dict[str, Any]]:
@@ -489,7 +495,9 @@ class RemoteLock:
             file_id = entry.get("id")
             known = self._ticket_bodies.get(name)
             raw: str | None
-            if file_id and known and known[0] == file_id:
+            # A body that would get its ticket reaped is read again: a listing served old
+            # must not delete a holder that has renewed since.
+            if file_id and known and known[0] == file_id and self._body_is_active(known[1], now):
                 raw = known[1]
             else:
                 raw = self.client.get_file_text(self.repo_id, ticket_path)

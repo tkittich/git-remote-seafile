@@ -2099,6 +2099,8 @@ class TestWaitingIsBoundedByProgressNotByTheClockAlone(unittest.TestCase):
         self._holder(store, "h1", 10)
         lock._scan_tickets(time.time())
         self.assertEqual(len(reads), 2, "a renewed ticket must be read again")
+        lock._scan_tickets(time.time() + 3600, reap=False)
+        self.assertEqual(len(reads), 3, "an expired body is not taken from memory")
 
     def test_progress_cannot_hold_a_push_forever(self):
         store = _SharedLockStore()

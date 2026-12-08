@@ -7,6 +7,7 @@ import os
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
@@ -1516,7 +1517,7 @@ class RemoteHelper:
             return
         if copies:
             sys.stderr.write(
-                f"The server kept the other value of {dst} and stored this push's beside it as "
+                f"Note: The server kept the other value of {dst} and stored this push's beside it as "
                 f"{', '.join(copies)}. It is not a ref and is ignored; delete it in the web UI.\n"
             )
             sys.stderr.flush()
@@ -1529,12 +1530,17 @@ class RemoteHelper:
         Writes the protocol error itself for the failures it can name; an
         unexpected exception propagates to the caller.
         """
-        # The library's head first, then the ref: the server refuses an update of a ref that
-        # changed after this commit, whatever the lock says by then (a machine that slept, a
-        # request that arrived late, two holders of the lock).
-        head = self.client.head_commit_id(self.repo_id)
         # CAS check: verify remote ref hasn't changed since fast-forward check
         current_remote = self.client.get_file_text(self.repo_id, self._full_path(dst))
+        head = ""
+        if current_remote is not None:
+            # An existing ref: the library's head, and only then the ref again.  The order is
+            # the guard: the server refuses an update of a ref that changed after this commit,
+            # whatever the lock says by then (a machine that slept, a request that arrived
+            # late, two holders).  A ref read before the head could change between the two and
+            # be overwritten.  A new ref needs no head (``replace=0``).
+            head = self.client.head_commit_id(self.repo_id)
+            current_remote = self.client.get_file_text(self.repo_id, self._full_path(dst))
         if current_remote != expected_remote_sha and not force:
             _proto_error(dst, "fetch first")
             return False
@@ -1710,7 +1716,7 @@ class RemoteHelper:
                         self.repo_path,
                         "HEAD",
                         f"ref: {dst}\n".encode("utf-8"),
-                        replace=True,
+                        replace=False,          # one set meanwhile stays (ours lands as "HEAD (1)")
                         attempts=1,
                         read_timeout=REF_WRITE_READ_TIMEOUT_SECONDS,
                     )
@@ -1814,11 +1820,13 @@ class RemoteHelper:
 
             # The threshold and budget are re-checked inside, under the lock, so
             # growth between this decision and the merge is covered.
+            # The push is already done, so an optional merge does not queue for long: with the
+            # session's wait it could hold ``git push`` open behind another's large upload.
             tail_merge(
                 self.client,
                 self.repo_id,
                 self.repo_path,
-                config=session_config,
+                config=replace(session_config, lock_timeout=min(session_config.lock_timeout, 15)),
                 verbose=True,
                 link_mibs=self._push_link_mibs,
             )
