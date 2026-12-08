@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.13] - 2026-12-08
+
+Adds a way to remove what no branch or tag reaches. Nothing changes unless you run it.
+
 ### Added
 - `git-remote-seafile gc --prune [--grace-days N]` removes what no branch or tag reaches: one run sets it aside in `objects/aside/` (clones stop receiving it), a run at least N days later (default 7) drops it. Never automatic. See USER_GUIDE section 10.1.
 
@@ -2385,6 +2389,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.13]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.12...v0.10.13
 [0.10.12]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.11...v0.10.12
 [0.10.11]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.10...v0.10.11
 [0.10.10]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.9...v0.10.10
