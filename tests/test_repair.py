@@ -8,6 +8,7 @@ run, not by the stub agreeing with itself.
 
 from __future__ import annotations
 
+import os
 import subprocess
 import tempfile
 import unittest
@@ -167,7 +168,8 @@ class TestRepair(unittest.TestCase):
             return real(*args, **kwargs)
 
         with tempfile.TemporaryDirectory() as td:
-            clone, sha = _history(Path(td), "caf\u00e9 \u0e07\u0e32\u0e19")
+            # The UTF-8 name as this filesystem encoding spells it, so it can be made under LC_ALL=C too.
+            clone, sha = _history(Path(td), os.fsdecode("caf\u00e9 \u0e07\u0e32\u0e19".encode("utf-8")))
             with patch.object(git_util.subprocess, "run", watch):
                 self.assertEqual(_repair(_StubClient({"main": sha}), clone)["status"], "ok")
         self.assertTrue(asked)

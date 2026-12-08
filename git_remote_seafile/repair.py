@@ -22,6 +22,7 @@ consolidates what the remote has, repair restores what the remote lacks.
 from __future__ import annotations
 
 import hashlib
+import os
 import sys
 import tempfile
 from pathlib import Path
@@ -377,11 +378,13 @@ def repair_remote(
             # pack-objects runs in the clone and finishes a pack by renaming it, which cannot cross
             # file systems: the output goes inside the clone's git folder, as a push's does (a
             # repository on E: with TEMP on C: could never be repaired; review r61).
+            # A path is taken as the bytes git wrote: decoded as the filesystem decodes, it names
+            # the same folder even where Python's own encoding is ASCII (LC_ALL=C).
             where = run_git_checked(["-C", str(work_tree), "rev-parse", "--absolute-git-dir"],
-                                    local_env, capture_output=True, text=True)
+                                    local_env, capture_output=True)
             if where.returncode != 0:
                 return {"status": "error", "message": f"Repair not started: {work_tree} is not a Git repository"}
-            with tempfile.TemporaryDirectory(prefix="grs-repair-", dir=where.stdout.strip(),
+            with tempfile.TemporaryDirectory(prefix="grs-repair-", dir=os.fsdecode(where.stdout.rstrip(b"\r\n")),
                                              ignore_cleanup_errors=True) as made_here:
                 out_dir = Path(made_here)
                 pulse = _phase_pulse(sys.stderr, "building the repair pack")
