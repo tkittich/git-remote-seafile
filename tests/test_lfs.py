@@ -127,6 +127,28 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         deleted.assert_not_called()
         renamed.assert_not_called()
 
+    def test_a_local_object_that_changes_after_the_hash_is_not_what_is_uploaded(self):
+        """The repair sends a private copy that was hashed as it was made (review of 0.10.18, S2)."""
+        self.stub.files.setdefault(REPO_ID, {})[self.path] = b"x" * 9
+        real = LFSTransferAgent._copy_hashed
+
+        def copy_then_change(agent, source, target, oid):
+            ok = real(agent, source, target, oid)
+            Path(source).write_bytes(b"Z" * len(self.DATA))          # the file changes right after the hash
+            return ok
+
+        with patch.object(LFSTransferAgent, "_copy_hashed", copy_then_change):
+            resp = self.upload()
+        self.assertNotIn("error", resp)
+        self.assertEqual(self.stored(), {self.path: self.DATA})
+
+    def test_a_damaged_object_of_a_gibibyte_or_more_is_not_repaired_in_place(self):
+        self.stub.files.setdefault(REPO_ID, {})[self.path] = b"x" * 9
+        with patch("git_remote_seafile.lfs.CHUNKED_UPLOAD_MIN_BYTES", 10):
+            resp = self.upload()
+        self.assertIn("is not repaired in place", resp["error"]["message"])
+        self.assertEqual(self.stored(), {self.path: b"x" * 9})
+
     def test_a_folder_under_the_oid_is_reported_and_nothing_is_uploaded_or_deleted(self):
         client = MagicMock()
         client.list_dir.return_value = [{"name": self.name, "type": "dir"}]

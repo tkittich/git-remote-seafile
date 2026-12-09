@@ -427,8 +427,8 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         store = _SharedLockStore()
         with patch("sys.stderr", new_callable=io.StringIO) as err:
             lock = RemoteLock(store.client("token123"), "repo1", "/path", timeout=5, lease=7200, settle=0)
-        self.assertEqual(lock.lease, 600)
-        self.assertIn("Warning: seafile.locklease=7200 is above the 600 second limit, so it is lowered to 600", err.getvalue())
+        self.assertEqual(lock.lease, 900)
+        self.assertIn("Warning: seafile.locklease=7200 is above the 900 second limit, so it is lowered to 900", err.getvalue())
 
     def test_the_read_only_scan_does_surface_a_malformed_ticket(self):
         """Why `acquire()` keeps a guard it cannot reach.

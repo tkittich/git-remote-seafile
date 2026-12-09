@@ -39,7 +39,7 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("seafile.locktimeout", None, "60", False,
             "seconds to wait for the remote lock"),
     Setting("seafile.locklease", None, "60", False,
-            "seconds before an idle lock lease expires (at most 600; a longer value is lowered to 600)"),
+            "seconds before an idle lock lease expires (at most 900; a longer value is lowered to 900)"),
     Setting("seafile.forcefilehost", "SEAFILE_FORCE_FILE_HOST", "false", False,
             "rewrite transfer links onto the configured server's host"),
     Setting("seafile.gittimeout", "SEAFILE_GIT_TIMEOUT", "300", True,

@@ -395,7 +395,7 @@ Every subcommand follows one convention, so scripts can rely on it:
 | `seafile.forcefilehost` | `SEAFILE_FORCE_FILE_HOST` | `false` | Force download/upload links onto your server's **host** (a wrong scheme on the same host is always corrected). |
 | — | `SEAFILE_STRICT_REFS` | unset | Set to `1` by a caller that decides what to *delete* from what it fetches (the snapshot tool's `--payload-gc`): the listing then fails, instead of warning and leaving out a ref whose file cannot be read. Not a setting to put in your shell profile. |
 | `seafile.locktimeout` | — | `60` | Seconds to wait for the remote lock *since the queue last moved or its holder last renewed*: a push behind a large upload, or behind several others, can wait longer in total (capped at the larger of 10 x this and 120 s). The check runs between steps, so "locked" can arrive up to one settlement window (the length of this client's own ticket upload, at most 10 s) after the value you typed. |
-| `seafile.locklease` | — | `60` | Duration in seconds before an inactive lock lease is considered expired. |
+| `seafile.locklease` | — | `60` | Duration in seconds before an inactive lock lease is considered expired. At most `900`: a larger value is lowered to it with a warning (0.10.18). |
 
 `git-remote-seafile config` prints this table for your machine: each setting, the value in force and where it comes from (the environment, your git config, or the default).
 

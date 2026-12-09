@@ -8,7 +8,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - Repairing a damaged object (Git LFS and snapshot payload) no longer deletes or renames anything: bytes proven to hash to the object's name overwrite it in one server operation (`replace=1`, measured safe on CE: M9, M10), a folder under the name is never overwritten, and a numbered copy a rename leaves is left alone. The tool that parsed the rename reply to find a landing name is gone. The snapshot tool copies the source to a private scratch file while hashing it, so a file that changes during the repair is never uploaded onto a name that promises its hash; it needs one object of free space for that.
-- The lock lease is capped at 600 seconds: a larger `seafile.locklease` is lowered with a warning, and a lease read from another machine's ticket counts for at most 600 s, so no ticket can hold others out for hours.
+- The lock lease is capped at 900 seconds (the longest wait for one upload reply, 600 s, plus the gap between renewals): a larger `seafile.locklease` is lowered with a warning, and a lease read from another machine's ticket counts for at most 900 s, so no ticket can hold others out for hours.
 - A contract suite (`tests/server_contract.py`) states the server behaviours the design rests on and runs against the stub on every test run and against the CE and Pro containers in `realserver.yml`.
 
 ## [0.10.17] - 2026-12-09

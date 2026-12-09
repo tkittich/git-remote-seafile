@@ -116,8 +116,8 @@ class TestConfigModule(unittest.TestCase):
         with patch("git_remote_seafile.git_util.get_git_config", side_effect=mock_get):
             with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
                 cfg = RemoteConfig.load()
-        self.assertEqual(cfg.lock_lease, 600)
-        self.assertIn("seafile.locklease=86400 -> 600", mock_err.getvalue())
+        self.assertEqual(cfg.lock_lease, 900)
+        self.assertIn("seafile.locklease=86400 -> 900", mock_err.getvalue())
 
     def test_implausible_config_falls_back_to_documented_defaults(self):
         """A zero lease would expire every lock immediately; refuse to honor it.

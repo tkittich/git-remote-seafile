@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from .client import SeafileClient
+from .client import CHUNKED_UPLOAD_MIN_BYTES, SeafileClient
 
 #: An upload lands under ``<oid>.part-<token>`` and is renamed onto ``<oid>``.
 PART_SUFFIX = ".part-"
@@ -134,6 +134,25 @@ class LFSTransferAgent:
         except Exception:
             pass
 
+    def _copy_hashed(self, source: str, target: Path, oid: str) -> bool:
+        """Copy *source* to *target* while hashing it; ``True`` when the digest is *oid* (the copy is then kept)."""
+        digest = hashlib.sha256()
+        try:
+            with open(source, "rb") as src, open(target, "wb") as out:
+                while True:
+                    block = src.read(1 << 20)
+                    if not block:
+                        break
+                    digest.update(block)
+                    out.write(block)
+        except OSError:
+            target.unlink(missing_ok=True)
+            return False
+        if digest.hexdigest() != oid:
+            target.unlink(missing_ok=True)
+            return False
+        return True
+
     def _classify(self, parent_dir: str, filename: str, size: int) -> str:
         """What the object's name holds now, from one listing: ``ok`` (a file at *size*), ``dir`` (a folder), ``damaged`` (a file at another size) or ``none``.
 
@@ -195,7 +214,21 @@ class LFSTransferAgent:
         if state == "damaged":
             # Only bytes that hash to the oid may overwrite it (fable-C3: the damaged copy can be
             # the only one); the hash takes a while, so the name is judged again afterwards.
-            if _sha256_of(local_path) != oid:
+            if local_size >= CHUNKED_UPLOAD_MIN_BYTES:
+                # An overwrite sent in chunks was measured to fail about half the time when two run at once
+                # (M2), and a failed one leaves a piece under the name: not repaired here, nothing deleted.
+                self._send_json({
+                    "event": "complete",
+                    "oid": oid,
+                    "error": {"code": 500, "message": (
+                        f"The remote object {oid} is damaged (another size), and an object of 1 GiB or more "
+                        "is not repaired in place; delete the damaged file by hand in the library and push again")},
+                })
+                return
+            # The bytes sent are a private copy that was hashed while it was made: the local object can change
+            # between a hash and an upload, and only bytes proven to hash to the oid may overwrite the name.
+            repair_copy = Path(self._temp_dir.name) / (oid + ".repair")
+            if not self._copy_hashed(local_path, repair_copy, oid):
                 self._send_json({
                     "event": "complete",
                     "oid": oid,
@@ -207,6 +240,7 @@ class LFSTransferAgent:
             state = self._classify(parent_dir, filename, local_size)
 
         if state == "ok":
+            (Path(self._temp_dir.name) / (oid + ".repair")).unlink(missing_ok=True)
             self._send_progress(oid, local_size, local_size)
             self._send_json({"event": "complete", "oid": oid})
             return
@@ -220,6 +254,7 @@ class LFSTransferAgent:
             return
 
         temp = None
+        repair_copy = Path(self._temp_dir.name) / (oid + ".repair")
         try:
             # Hand the client the *path*, not the bytes.  An LFS object is
             # routinely far larger than RAM, and reading it in first is exactly
@@ -229,7 +264,7 @@ class LFSTransferAgent:
                 # One server operation, the same bytes every honest writer sends: the name is never
                 # empty, and nothing is deleted or renamed (the old copy stays in library history).
                 self.client.upload_file(
-                    self.repo_id, parent_dir, filename, Path(local_path), replace=True,
+                    self.repo_id, parent_dir, filename, repair_copy, replace=True,
                     progress_callback=throttle.callback,
                 )
             else:
@@ -252,6 +287,7 @@ class LFSTransferAgent:
             # this one, with the listing the skip above already trusts (review 4f1cdd4,
             # glm-5.3 G6.1, first reported at v0.9.12).
             after = self._classify(parent_dir, filename, local_size)
+            repair_copy.unlink(missing_ok=True)
             if temp is not None:
                 self._drop_part(parent_dir, temp)      # the rename did not happen: only our own part file is left
             if after != "ok":
@@ -267,6 +303,7 @@ class LFSTransferAgent:
                 self._send_progress(oid, 0, 0)
             self._send_json({"event": "complete", "oid": oid})
         except Exception as ex:
+            repair_copy.unlink(missing_ok=True)
             if temp is not None:
                 self._drop_part(parent_dir, temp)
             self._send_json({

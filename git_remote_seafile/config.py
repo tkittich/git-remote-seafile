@@ -99,8 +99,9 @@ __all__ = [
 #: The longest lock lease honoured, in seconds, whoever wrote it.  A lease is only as good as the clocks
 #: that judge it (ROOT_CLASSES.md class E): a ticket that claims hours would hold every other client
 #: out for hours after its holder died.  The setting and a ticket read from another machine are both
-#: capped; a holder renews every third of its lease, so 600 is far more than a push needs.
-MAX_LEASE_SECONDS = 600
+#: capped; a holder renews every third of its lease.  900 is the upload read timeout (600 s) plus the longest
+#: gap between renewals, so a holder stalled on one reply is not reaped.
+MAX_LEASE_SECONDS = 900
 
 @dataclass(frozen=True)
 class RemoteConfig:

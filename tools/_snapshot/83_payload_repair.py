@@ -6,6 +6,10 @@
 # operation); an upload never deletes or renames an object (DESIGN_REPAIR_WITHOUT_DELETE.md).
 
 
+#: A repair of this size or more would be a chunked overwrite, measured unsafe beside a second writer (M2).
+_REPAIR_MAX_BYTES = 1 << 30
+
+
 def _holds_object(entries: list, sha: str, size: int) -> bool:
     return any(isinstance(e, dict) and e.get("name") == sha and e.get("type") != "dir"
                and e.get("size") == size for e in entries)
@@ -62,10 +66,22 @@ def _repair_object(
         return "failed:a folder holds the object's name; nothing was replaced or deleted"
     if entry.get("size") == size:
         return "stored"                              # another writer repaired it a moment ago
+    if size >= _REPAIR_MAX_BYTES:
+        return ("failed:the object is damaged on the server (another size) and is 1 GiB or more, which is not "
+                "repaired in place (a chunked overwrite is unsafe beside another writer); delete that file by "
+                "hand in the library and run again")
     scratch = _scratch_copy(source, rel, sha, size)
     if scratch is None:
         return "changed"
     try:
+        # The copy took a while: judge the name again right before the overwrite (a folder is taken away by it).
+        entry = next((e for e in client.list_dir(rid, directory) if isinstance(e, dict) and e.get("name") == sha), None)
+        if entry is None:
+            return "fresh"
+        if entry.get("type") == "dir":
+            return "failed:a folder holds the object's name; nothing was replaced or deleted"
+        if entry.get("size") == size:
+            return "stored"
         with open(scratch, "rb") as fh:
             if not client.upload_file(rid, directory, sha, _HashingFile(fh, size, meter), replace=True):
                 return "failed:the server did not accept the repair"

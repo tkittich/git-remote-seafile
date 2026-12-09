@@ -1179,7 +1179,7 @@ class RemoteLock:
             winner = active[0] if active else tickets[0]
             try:
                 w_time = float(winner.get("timestamp", 0))
-                w_lease = float(winner.get("lease", self.lease))
+                w_lease = min(float(winner.get("lease", self.lease)), float(MAX_LEASE_SECONDS))
             except (ValueError, TypeError):
                 w_time = 0.0
                 w_lease = 0.0
