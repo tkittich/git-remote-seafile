@@ -8320,23 +8320,33 @@ _VIEW_NAME_BYTES = 255
 _VIEW_MARKER_SUFFIX = ".grs-view"
 
 
-def _view_marker_text(repo_path: str, snapshot: Any) -> bytes:
-    return (json.dumps({"vault": repo_path, "snapshot": snapshot, "tool": "git-seafile-snapshot"},
-                       sort_keys=True) + "\n").encode("utf-8")
+def _view_marker_text(repo_path: str, snapshot: Any, dir_id: str) -> bytes:
+    return (json.dumps({"vault": repo_path, "snapshot": snapshot, "dir_id": dir_id,
+                        "tool": "git-seafile-snapshot"}, sort_keys=True) + "\n").encode("utf-8")
 
 
-def _view_is_ours(client: Any, rid: str, marker: str, repo_path: str) -> bool:
-    """True only when the marker file exists, parses, and names this vault."""
+def _view_marker(client: Any, rid: str, marker: str) -> "dict[str, Any] | None":
+    """The marker file's content as a dict: ``None`` when there is no marker, ``{}`` when it is unreadable."""
     from git_remote_seafile.client import read_listed_text
 
     text = _api(lambda: read_listed_text(client, rid, marker), f"reading {marker}")
     if not text:
-        return False
+        return None
     try:
         data = json.loads(text)
     except (ValueError, RecursionError):
-        return False
-    return isinstance(data, dict) and data.get("vault") == repo_path
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _view_dir_id(client: Any, rid: str, root: str) -> "str | None":
+    """The server's id of the folder *root* (a hash of everything in it), from its parent's listing."""
+    parent, _sep, leaf = root.rpartition("/")
+    for entry in _api(lambda: client.list_dir(rid, parent), f"listing {parent}") or []:
+        if entry.get("name") == leaf and entry.get("type") == "dir":
+            ident = entry.get("id")
+            return ident if isinstance(ident, str) and ident else None
+    return None
 
 
 def add_payload_view_arguments(parser: Any) -> None:
@@ -8388,6 +8398,8 @@ def payload_view_conflicts(args: argparse.Namespace) -> list[str]:
             # marker's own suffix would let a view's name collide with another view's marker.
             or name != name.strip(" .") or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
             or name.endswith(_VIEW_MARKER_SUFFIX)
+            # the marker <name>.grs-view must itself be a nameable file
+            or len(name.encode("utf-8")) > _VIEW_NAME_BYTES - len(_VIEW_MARKER_SUFFIX)
         ):
             problems.append("--payload-view-name must be a plain directory name")
     else:
@@ -8483,8 +8495,27 @@ def payload_view(
             f"{absent[0]}); a view of it would be incomplete"
         )
     marker = f"{root}{_VIEW_MARKER_SUFFIX}"
-    if _api(lambda: client.dir_exists(rid, root), f"checking {root}"):
-        ours = _view_is_ours(client, rid, marker, repo_path)
+    marker_data = _view_marker(client, rid, marker)
+    if not _api(lambda: client.dir_exists(rid, root), f"checking {root}"):
+        if marker_data is not None:
+            # A marker with no folder: a view deleted by hand, or a replace that stopped between its
+            # two deletes.  It describes nothing, and left in place it would make the half-built view
+            # about to be made look finished.  Removed only if it names this vault.
+            if marker_data.get("vault") != repo_path:
+                raise SnapshotError(
+                    f"{marker} exists and names another vault ({marker_data.get('vault')!r}); "
+                    "nothing was changed. Pick another --payload-view-name"
+                )
+            if not _api(lambda: client.delete_entry(rid, marker), f"removing {marker}"):
+                raise SnapshotError(f"the server would not remove the stale {marker}; delete it by hand and retry")
+    else:
+        # The proof is two things together: the marker names this vault, AND the folder is exactly
+        # the one the marker was written for (its listed directory id, a hash of everything in it,
+        # was recorded when the build finished).  A folder a person emptied and refilled, renamed
+        # into place or made themselves under a leftover marker has another id and is never deleted.
+        have = _view_dir_id(client, rid, root)
+        ours = bool(marker_data) and marker_data.get("vault") == repo_path \
+            and bool(marker_data.get("dir_id")) and marker_data.get("dir_id") == have
         if not replace:
             raise SnapshotError(
                 f"{root} already exists; pick another --payload-view-name"
@@ -8499,6 +8530,10 @@ def payload_view(
                 "folder that is not a view at all. Nothing was deleted; delete it by hand if it "
                 "is yours, or pick another --payload-view-name"
             )
+        # The marker goes first: a folder left without one fails safe (never deleted again), whereas a
+        # marker left without its folder could make a half-built replacement look finished.
+        if not _api(lambda: client.delete_entry(rid, marker), f"removing {marker}"):
+            raise SnapshotError(f"the server would not remove {marker}; nothing was deleted")
         if not _api(lambda: client.delete_entry(rid, root), f"removing the old {root}"):
             # delete_entry answers False for a refusal the server reports as a
             # status, and _api only converts exceptions: swallowing that built
@@ -8507,10 +8542,6 @@ def payload_view(
                 f"the server would not remove the old view {root}; delete it by hand or "
                 "pick another --payload-view-name"
             )
-        # The folder is gone, so the old marker no longer describes anything; a leftover one would
-        # make a half-built replacement look finished.
-        if not _api(lambda: client.delete_entry(rid, marker), f"removing {marker}"):
-            raise SnapshotError(f"the server would not remove {marker}; delete it by hand and retry")
 
     skipped: list[str] = []
     seen: set[str] = set()
@@ -8552,18 +8583,23 @@ def payload_view(
             )
             if index % 100 == 0 or index == len(made):
                 print(f"built [{index}/{len(made)}]", flush=True)
-        # Last: only a view that was built to the end carries the marker.
+        # Last: only a view that was built to the end carries the marker, and the marker records the
+        # folder's directory id as it stands now.
+        built_id = _view_dir_id(client, rid, root)
+        if not built_id:
+            raise SnapshotError(f"the server did not list {root} with an id, so it cannot be marked")
         if not _api(
             lambda: client.upload_file(rid, f"{repo_path}-view", f"{view_name}{_VIEW_MARKER_SUFFIX}",
-                                       _view_marker_text(repo_path, manifest.get("snapshot")),
+                                       _view_marker_text(repo_path, manifest.get("snapshot"), built_id),
                                        replace=True),
             f"writing {marker}",
         ):
             raise SnapshotError(f"the server would not take {marker}")
     except SnapshotError as ex:
         raise SnapshotError(
-            f"{ex}\nThe view {root} is unfinished: do not rely on it. It carries no marker, so "
-            "--payload-view-replace will not remove it; delete it by hand, then run this again."
+            f"{ex}\nThe view {root} may be unfinished: do not rely on it. "
+            "--payload-view-replace only removes a view that was marked finished; delete this one "
+            "by hand, then run this again."
         ) from None
     print(
         f"view ready: {library}:{root} ({len(made)} file(s), {human_bytes(counted)}; the server "

@@ -3115,11 +3115,79 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         with unittest.mock.patch.object(snap, "_place_object", failing):
             rc, out, err = self.view("--payload-view-name", "half")
         self.assertNotEqual(rc, 0)
-        self.assertIn("is unfinished", out + err)
+        self.assertIn("may be unfinished", out + err)
         self.assertNotIn("/pvault-view/half.grs-view", self.server_files())
         rc, out, err = self.view("--payload-view-name", "half", "--payload-view-replace")
         self.assertNotEqual(rc, 0)
         self.assertIn("not a finished view", out + err)
+
+    def test_a_marker_proves_the_folder_it_was_written_for_and_no_other(self):
+        """The marker alone is not proof: the folder beside it must be the one it was written for."""
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "current")[0], 0)
+        files = self.stub.files[REPO_ID]
+        # 1. The view is deleted by hand but its marker stays, and a person makes their own `current`.
+        for key in [k for k in files if k.startswith("/pvault-view/current/")]:
+            del files[key]
+        self.stub.dirs.get(REPO_ID, set()).difference_update(
+            {d for d in self.stub.dirs.get(REPO_ID, set()) if d.startswith("/pvault-view/current")})
+        files["/pvault-view/current/mine.txt"] = b"my own file"
+        rc, out, err = self.view("--payload-view-name", "current", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(self.server_files()["/pvault-view/current/mine.txt"], b"my own file")
+        # 2. A finished view a person has edited is not the folder the marker was written for.
+        self.assertEqual(self.view("--payload-view-name", "edited")[0], 0)
+        files["/pvault-view/edited/added-by-hand.txt"] = b"x"
+        rc, out, err = self.view("--payload-view-name", "edited", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("added-by-hand.txt", [k.rsplit("/", 1)[-1] for k in self.server_files()])
+
+    def test_a_marker_without_its_folder_is_removed_before_a_new_build(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "gone")[0], 0)
+        files = self.stub.files[REPO_ID]
+        for key in [k for k in files if k.startswith("/pvault-view/gone/")]:
+            del files[key]
+        self.stub.dirs.get(REPO_ID, set()).difference_update(
+            {d for d in self.stub.dirs.get(REPO_ID, set()) if d.startswith("/pvault-view/gone")})
+        calls = []
+        real = snap._place_object
+
+        def failing(*a, **k):
+            calls.append(1)
+            if len(calls) == 2:
+                raise snap.SnapshotError("the server would not rename an object")
+            return real(*a, **k)
+
+        with unittest.mock.patch.object(snap, "_place_object", failing):
+            rc, out, err = self.view("--payload-view-name", "gone")
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("/pvault-view/gone.grs-view", self.server_files())   # the stale marker is gone
+        # And a replace that completes writes a marker for the new folder, which can be replaced again.
+        self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "cur", "--payload-view-replace")[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "cur", "--payload-view-replace")[0], 0)
+
+    def test_a_replace_whose_marker_cannot_be_removed_deletes_nothing(self):
+        from git_remote_seafile.client import SeafileClient
+
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        before = dict(self.server_files())
+        real = SeafileClient.delete_entry
+
+        def refusing(client, repo_id, path):
+            return False if path.endswith(".grs-view") else real(client, repo_id, path)
+
+        with unittest.mock.patch.object(SeafileClient, "delete_entry", refusing):
+            rc, out, err = self.view("--payload-view-name", "cur", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("nothing was deleted", out + err)
+        self.assertEqual(self.server_files(), before)
+
+    def test_a_view_name_too_long_for_its_marker_is_refused(self):
+        rc, out, err = self.run_tool("--payload-view", "--payload-view-name", "v" * 250, "--remote", self.remote)
+        self.assertEqual(rc, snap.EXIT_USAGE, out + err)
 
     def test_view_names_a_server_could_read_as_another_folder_are_refused(self):
         for bad in (" v", "v ", ".v", "v.", "a\tb", "x.grs-view"):

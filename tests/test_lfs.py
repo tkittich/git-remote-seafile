@@ -178,6 +178,32 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         self.assertEqual(self.uploaded, [])
         self.assertEqual(self.stored(), {})
 
+    def test_our_part_file_is_dropped_when_a_peer_settled_the_object_and_our_rename_did_not_happen(self):
+        """The rename answers failure, but another uploader's object of the right size is in place:
+        the upload is a success (the read-back proved the object) and its part file is litter."""
+        real = self.client.upload_file
+
+        def peer_wins(repo_id, parent_dir, filename, *args, **kwargs):
+            real(repo_id, parent_dir, filename, *args, **kwargs)
+            self.stub.files[REPO_ID][self.path] = self.DATA
+
+        with patch.object(self.client, "upload_file", peer_wins), \
+                patch.object(self.client, "rename_entry_result", return_value=(500, None)):
+            resp = self.upload()
+        self.assertNotIn("error", resp)
+        self.assertEqual(self.stored(), {self.path: self.DATA})        # no <oid>.part-xxxx left
+
+    def test_an_empty_object_is_downloaded_and_hashed(self):
+        empty_oid = hashlib.sha256(b"").hexdigest()
+        folder, name = self.agent._object_subpath(empty_oid)
+        self.stub.files.setdefault(REPO_ID, {})[f"{folder}/{name}"] = b""
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            self.agent.handle_download({"event": "download", "oid": empty_oid, "size": 0})
+        resp = [json.loads(x) for x in out.getvalue().splitlines() if x][-1]
+        self.assertNotIn("error", resp, resp)
+        self.assertEqual(Path(resp["path"]).read_bytes(), b"")
+
     def test_a_rename_the_server_does_not_perform_is_an_error_and_leaves_no_part_file(self):
         with patch.object(self.client, "rename_entry", return_value=False), patch.object(self.client, "rename_entry_result", return_value=(500, None)):
             resp = self.upload()

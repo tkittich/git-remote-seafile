@@ -592,7 +592,7 @@ class SeafileStub:
                 d = rest.split("/")[0]
                 if d not in seen:
                     seen.add(d)
-                    out.append({"type": "dir", "name": d, "mtime": now_ts})
+                    out.append({"type": "dir", "name": d, "mtime": now_ts, "id": self._dir_id(repo_id, prefix + d + "/")})
             else:
                 file_bytes = self.files.get(repo_id, {}).get(key, b"")
                 out.append({"type": "file", "name": rest, "mtime": self.mtimes.get((repo_id, key), now_ts), "size": len(file_bytes),
@@ -602,8 +602,20 @@ class SeafileStub:
                 name = d[len(prefix):].split("/")[0]
                 if name and name not in seen:
                     seen.add(name)
-                    out.append({"type": "dir", "name": name, "mtime": now_ts})
+                    out.append({"type": "dir", "name": name, "mtime": now_ts,
+                                "id": self._dir_id(repo_id, prefix + name + "/")})
         return out
+
+    def _dir_id(self, repo_id: str, prefix: str) -> str:
+        """Like Seafile's directory id: a hash of everything under the folder, so any change changes it."""
+        digest = hashlib.sha1()
+        for key in sorted(self.files.get(repo_id, {})):
+            if key.startswith(prefix):
+                digest.update(key[len(prefix):].encode("utf-8") + b"\0" + self.files[repo_id][key] + b"\1")
+        for d in sorted(self.dirs.get(repo_id, ())):
+            if d.startswith(prefix):
+                digest.update(d[len(prefix):].encode("utf-8") + b"\2")
+        return digest.hexdigest()
 
     def packs(self, repo_path: str, repo_id: str = REPO_ID) -> list[str]:
         d = _norm(repo_path + "/objects/pack")
