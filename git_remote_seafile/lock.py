@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 from .client import SeafileClient, is_listed_file
-from .config import RemoteConfig, default_lock_settle, get_git_config_int
+from .config import MAX_LEASE_SECONDS, RemoteConfig, default_lock_settle, get_git_config_int
 from .refs import CONFLICT_MARKER
 
 
@@ -322,6 +322,12 @@ class RemoteLock:
         if settle is None:
             settle = default_lock_settle()
         self.timeout = timeout
+        if lease > MAX_LEASE_SECONDS:
+            sys.stderr.write(
+                f"Warning: seafile.locklease={lease} is above the {MAX_LEASE_SECONDS} second limit, "
+                f"so it is lowered to {MAX_LEASE_SECONDS}.\n"
+            )
+            lease = MAX_LEASE_SECONDS
         self.lease = lease
         #: Settlement window in seconds; 0 disables the confirming re-scan.
         self.settle = max(0.0, float(settle))
@@ -459,7 +465,7 @@ class RemoteLock:
 
         try:
             lock_time = float(info.get("timestamp", 0))
-            lock_lease = float(info.get("lease", self.lease))
+            lock_lease = min(float(info.get("lease", self.lease)), float(MAX_LEASE_SECONDS))
         except (ValueError, TypeError):
             lock_time = 0.0
             lock_lease = 0.0
@@ -763,7 +769,7 @@ class RemoteLock:
                     winner_mach = winner.get("machine", "another machine")
                     try:
                         w_time = float(winner.get("timestamp", 0))
-                        w_lease = float(winner.get("lease", self.lease))
+                        w_lease = min(float(winner.get("lease", self.lease)), float(MAX_LEASE_SECONDS))
                     except (ValueError, TypeError):
                         # Cannot fire while acquire() only scans with reap=True,
                         # and that is worth stating rather than leaving a reader

@@ -109,6 +109,16 @@ class TestConfigModule(unittest.TestCase):
         self.assertEqual(cfg.lock_settle, 1)
         self.assertEqual(cfg.gc_max_mib, 2 * cfg.gc_max_pack_mib)
 
+    def test_a_lease_above_the_cap_is_lowered_to_it_with_a_warning(self):
+        def mock_get(key: str, default: str | None = None) -> str | None:
+            return {"seafile.locklease": "86400"}.get(key, default)
+
+        with patch("git_remote_seafile.git_util.get_git_config", side_effect=mock_get):
+            with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
+                cfg = RemoteConfig.load()
+        self.assertEqual(cfg.lock_lease, 600)
+        self.assertIn("seafile.locklease=86400 -> 600", mock_err.getvalue())
+
     def test_implausible_config_falls_back_to_documented_defaults(self):
         """A zero lease would expire every lock immediately; refuse to honor it.
 

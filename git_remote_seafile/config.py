@@ -96,6 +96,12 @@ __all__ = [
 ]
 
 
+#: The longest lock lease honoured, in seconds, whoever wrote it.  A lease is only as good as the clocks
+#: that judge it (ROOT_CLASSES.md class E): a ticket that claims hours would hold every other client
+#: out for hours after its holder died.  The setting and a ticket read from another machine are both
+#: capped; a holder renews every third of its lease, so 600 is far more than a push needs.
+MAX_LEASE_SECONDS = 600
+
 @dataclass(frozen=True)
 class RemoteConfig:
     """Resolved configuration for a remote Seafile session."""
@@ -181,6 +187,9 @@ class RemoteConfig:
         if values["lock_lease"] <= 0:
             fallbacks.append(f"seafile.locklease={values['lock_lease']} -> 60")
             values["lock_lease"] = 60
+        if values["lock_lease"] > MAX_LEASE_SECONDS:
+            fallbacks.append(f"seafile.locklease={values['lock_lease']} -> {MAX_LEASE_SECONDS}")
+            values["lock_lease"] = MAX_LEASE_SECONDS
         if values["gc_threshold"] < 1:
             fallbacks.append(f"seafile.gcthreshold={values['gc_threshold']} -> 20")
             values["gc_threshold"] = 20

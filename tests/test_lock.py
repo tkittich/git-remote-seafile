@@ -404,6 +404,32 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         self.assertTrue(lock.acquired, "a malformed lease must not make a ticket active")
         self.assertNotIn("/path/.git-lock.d/alice-nonce.json", store.files)
 
+    def test_a_ticket_that_claims_a_huge_lease_is_honoured_for_no_more_than_the_cap(self):
+        """Class E: a lease only holds while the clocks agree, so no ticket may claim hours.
+
+        A holder that died an hour ago with a ten-hour lease used to hold everyone out; its lease now counts
+        for at most MAX_LEASE_SECONDS.
+        """
+        store = _SharedLockStore()
+        store.put_ticket("/path/.git-lock.d/alice-nonce.json", {
+            "owner": "alice",
+            "machine": "nodeA",
+            "nonce": "alice-nonce",
+            "timestamp": time.time() - 3600,
+            "lease": 36000,
+        })
+        lock = RemoteLock(store.client("token123"), "repo1", "/path", timeout=5, lease=60, settle=0)
+        lock.acquire()
+        self.assertTrue(lock.acquired)
+        self.assertNotIn("/path/.git-lock.d/alice-nonce.json", store.files)
+
+    def test_a_lease_above_the_cap_is_lowered_with_a_warning(self):
+        store = _SharedLockStore()
+        with patch("sys.stderr", new_callable=io.StringIO) as err:
+            lock = RemoteLock(store.client("token123"), "repo1", "/path", timeout=5, lease=7200, settle=0)
+        self.assertEqual(lock.lease, 600)
+        self.assertIn("Warning: seafile.locklease=7200 is above the 600 second limit, so it is lowered to 600", err.getvalue())
+
     def test_the_read_only_scan_does_surface_a_malformed_ticket(self):
         """Why `acquire()` keeps a guard it cannot reach.
 
