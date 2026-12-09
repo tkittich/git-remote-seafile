@@ -360,6 +360,53 @@ class TestCLICheckAuth(unittest.TestCase):
         self.assertIn("not a Seafile account object", mock_err.getvalue())
 
     @patch("git_remote_seafile.cli.SeafileClient")
+    def test_check_auth_with_an_object_that_names_no_account_is_an_error(self, mock_client_cls):
+        # A proxy or captive portal can answer 200 with some JSON object; only an
+        # account object (it always carries the email) means "authenticated".
+        for body in ({}, {"detail": "please sign in"}, {"email": ""}, {"email": None}, {"email": 7}):
+            mock_client = MagicMock()
+            mock_client_cls.return_value = mock_client
+            mock_client.server_url = "https://seafile.example.com"
+            mock_resp = MagicMock(status_code=200)
+            mock_resp.json.return_value = body
+            mock_client.session.get.return_value = mock_resp
+            with patch.object(sys, "argv", ["git-remote-seafile", "check-auth"]):
+                with patch("sys.stderr", new_callable=io.StringIO) as mock_err, \
+                        patch("sys.stdout", new_callable=io.StringIO) as mock_out:
+                    code = main()
+            self.assertEqual(code, 1, body)
+            self.assertNotIn("Authenticated", mock_out.getvalue(), body)
+            self.assertIn("not a Seafile account object", mock_err.getvalue(), body)
+
+    @patch("git_remote_seafile.cli.SeafileClient")
+    def test_desktop_url_of_a_library_top_folder_says_what_the_url_means(self, mock_client_cls):
+        # The URL grammar cannot name a library itself: the id alone is read as the
+        # library's default folder, a different place from the one pointed at.
+        import sqlite3
+        import tempfile
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.server_url = "https://seafile.example.com"
+        with tempfile.TemporaryDirectory() as td:
+            fake_home = Path(td)
+            (fake_home / "ccnet").mkdir()
+            con = sqlite3.connect(str(fake_home / "ccnet" / "repo.db"))
+            con.execute("CREATE TABLE RepoProperty (repo_id TEXT, key TEXT, value TEXT)")
+            worktree_dir = fake_home / "Documents" / "myrepo"
+            worktree_dir.mkdir(parents=True)
+            con.execute("INSERT INTO RepoProperty VALUES ('r1', 'worktree', ?)", (str(worktree_dir),))
+            con.commit()
+            con.close()
+            with patch("pathlib.Path.home", return_value=fake_home):
+                with patch.object(sys, "argv", ["git-remote-seafile", "desktop-url", str(worktree_dir)]):
+                    with patch("sys.stdout", new_callable=io.StringIO) as mock_out, \
+                            patch("sys.stderr", new_callable=io.StringIO) as mock_err:
+                        code = main()
+        self.assertEqual(code, 0)
+        self.assertEqual(mock_out.getvalue().strip(), "seafile://https://seafile.example.com/r1")
+        self.assertIn("/git-repo", mock_err.getvalue())
+
+    @patch("git_remote_seafile.cli.SeafileClient")
     def test_check_auth_failure(self, mock_client_cls):
         mock_client = MagicMock()
         mock_client_cls.return_value = mock_client

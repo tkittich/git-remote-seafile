@@ -959,7 +959,10 @@ If you have a local folder synced via the Seafile desktop client, you can conver
 
 ```bash
 git-remote-seafile desktop-url "C:\path\to\synced-library\myproject"
-# Output: seafile://seafile.example.com/code/myproject
+# Output: seafile://https://seafile.example.com/<library id>/myproject
+# (the library's id, not its name, so the URL still works if the folder or library is renamed;
+# a library's top folder has no URL of its own: the one printed means the library's default
+# folder /git-repo, and a note says so)
 ```
 
 An official Qt desktop client patch is also provided in `contrib/seafile-client-context-menu.patch` to add *"Copy Git Remote URL"* directly into the Seafile desktop applet's right-click menu.
@@ -987,7 +990,7 @@ The table below covers the common failures. For a repository that is unreadable,
 | `UNIGNORED REMOTE PATH IN SYNCED LIBRARY (Trap 2)` | Remote destination in synced library is not in `seafile-ignore.txt` | Add the target subfolder (e.g. `seafile-git/`) to `seafile-ignore.txt` at the synced library root. |
 | `Seafile library not found: 'XYZ'` | Library not yet created, name typo, or permissions | Create the library in the Seafile Web UI or with `git-remote-seafile doctor <url> --create-library`, or fix the spelling. The helper suggests close matches, and does not retry this error. |
 | `git clone` of a repository with a 4 GiB+ file never finishes (Windows) | Git for Windows with `core.autocrlf=true` (its default) cannot check out a blob of 4 GiB or more: measured, a 5 GiB blob stalled a clone for 240 s+, and `git add` of such a file silently *truncates* it (5 GiB became 1 GiB) | `git clone -c core.autocrlf=false <url>`; for files this large set `core.autocrlf=false` *before* `git add`, or use the snapshot tool, which always stages byte-exact. The helper prints a warning when it sees such a pack. |
-| `HTTP 401 Unauthorized` | Invalid or expired token | Run `git-remote-seafile login` to sign in again (or `check-auth` to see which credentials are in use). |
+| `HTTP 401 Unauthorized` | Invalid or expired token | Run `git-remote-seafile login` to sign in again (or `check-auth` to see whether the credentials work and which server and account they belong to). |
 | `Could not find Seafile credentials for '…'` | `SEAFILE_TOKEN` was set without `SEAFILE_SERVER`, so it was ignored | Set `SEAFILE_SERVER` alongside the token. A token is only sent to the server it names — see [SECURITY.md](SECURITY.md). |
 | `Warning: the server refused an upload of … (HTTP 413)` (or `the connection was closed`) | A reverse proxy's request-size limit (nginx `client_max_body_size`) is smaller than the pack | Nothing to do: the push removes what it uploaded, rebuilds in smaller packs and goes on, up to six times. After a 413 it keeps four fifths of the size that worked as `remote.<name>.seafilegcmaxpackmib` in that repository and says so in a `Notice:`. `doctor <url> --upload-limit` measures the exact limit; if the push gives up, the limit is below 4 MiB and the proxy needs raising ([RUNBOOK.md](RUNBOOK.md) section 2). |
 | `login`: `Error: http://… is plain HTTP` | `login` will not send a password unencrypted | Use the server's `https://` address. |

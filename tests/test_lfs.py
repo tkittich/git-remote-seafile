@@ -443,6 +443,46 @@ class TestLFSTransferAgent(unittest.TestCase):
         finally:
             agent._temp_dir.cleanup()
 
+    def test_lfs_download_of_a_same_size_wrong_content_object_is_an_error(self):
+        # The size matches, the content does not: bit rot or a hand edit on the server.
+        # It must not be handed to git-lfs to install under the object's name.
+        good = b"GOOD-CONTENT"
+        oid = hashlib.sha256(good).hexdigest()
+        mock_client = MagicMock()
+        written = []
+
+        def fake_download(repo_id, file_path, dest, progress_callback=None, max_bytes=None):
+            Path(dest).write_bytes(b"BAD!-CONTENT")           # same length as `good`
+            written.append(Path(dest))
+            return True
+
+        mock_client.download_file_to = MagicMock(side_effect=fake_download)
+        agent = LFSTransferAgent(mock_client, "repo1", "/git-test")
+        try:
+            stdout_buf = io.StringIO()
+            with patch("sys.stdout", stdout_buf):
+                agent.handle_download({"event": "download", "oid": oid, "size": len(good)})
+            resp = json.loads(stdout_buf.getvalue().strip().splitlines()[-1])
+            self.assertEqual(resp["error"]["code"], 502)
+            self.assertIn("does not hash", resp["error"]["message"])
+            self.assertNotIn("path", resp)
+            self.assertFalse(written[0].exists())
+
+            # And the right content is handed over.
+            def fake_good(repo_id, file_path, dest, progress_callback=None, max_bytes=None):
+                Path(dest).write_bytes(good)
+                return True
+
+            mock_client.download_file_to = MagicMock(side_effect=fake_good)
+            stdout_ok = io.StringIO()
+            with patch("sys.stdout", stdout_ok):
+                agent.handle_download({"event": "download", "oid": oid, "size": len(good)})
+            resp = json.loads(stdout_ok.getvalue().strip().splitlines()[-1])
+            self.assertNotIn("error", resp)
+            self.assertEqual(Path(resp["path"]).read_bytes(), good)
+        finally:
+            agent._temp_dir.cleanup()
+
     def test_lfs_download_is_cut_off_at_the_size_git_lfs_announced(self):
         """A server that streams without end must not fill the disk before the
         size is compared: the announced size is the cap, and no size means no cap."""

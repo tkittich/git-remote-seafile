@@ -19,6 +19,9 @@ from .client import SeafileClient
 PART_SUFFIX = ".part-"
 
 
+_OID_RE = re.compile(r"[0-9a-f]{64}")
+
+
 def _sha256_of(path: str) -> str:
     digest = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -304,6 +307,10 @@ class LFSTransferAgent:
                     + ("not at all" if listed is None else f"at {held} bytes")
                     + f" instead of {local_size}; nothing was stored, push again"
                 )
+            if ours == temp:
+                # Our rename did not happen but another uploader's object of the right size is
+                # in place (the read-back above proved it): our part file is only litter.
+                self._drop_part(parent_dir, temp)
             last_bytes = throttle.last_bytes
             final_delta = local_size - last_bytes
             if final_delta > 0:
@@ -377,6 +384,21 @@ class LFSTransferAgent:
                             f"Object {oid} downloaded {size} bytes but the "
                             f"request expected {expected}"
                         ),
+                    },
+                })
+                return
+            # The size alone cannot see a same-size corrupt object (bit rot, a hand-edited
+            # file, a proxy).  git-lfs may only rename what a custom agent hands over, so
+            # the content is checked here: a bad object must not be installed under its name.
+            if _OID_RE.fullmatch(oid) and _sha256_of(str(temp_dest)) != oid:
+                temp_dest.unlink(missing_ok=True)
+                self._send_json({
+                    "event": "complete",
+                    "oid": oid,
+                    "error": {
+                        "code": 502,
+                        "message": f"Object {oid} was downloaded but its content does not hash to {oid}; "
+                                   "the copy on the server is damaged",
                     },
                 })
                 return

@@ -287,7 +287,10 @@ def _account_email(resp: Any) -> str | None:
         return None
     if not isinstance(info, dict):
         return None
-    return str(info.get("email") or "(no email reported)")
+    email = info.get("email")
+    # Seafile always names the account.  A 200 object without it is a proxy's or a portal's
+    # answer, and must not read as "authenticated".
+    return email if isinstance(email, str) and email.strip() else None
 
 
 _CHECKS_OFF = ("safety checks are switched off (SEAFILE_SKIP_SAFETY_CHECKS or seafile.skipsafetychecks), "
@@ -1031,6 +1034,17 @@ def _cmd_desktop_url(rest: list[str]) -> int:
             rel = _relative_within(target_path, lib["worktree"])
             if rel is None:
                 continue
+            if rel == Path("."):
+                # The URL grammar has no spelling for "the library itself": a URL ending at the
+                # library id is read as that library's default folder (git-repo), a different
+                # place from the one the user pointed at.  The URL is still printed (it is what
+                # the command has always said); the note says what it names.
+                print(
+                    f"Note: '{target_path}' is the top folder of its library. A seafile:// URL "
+                    "cannot name that; this one means the library's default folder /git-repo. "
+                    "Point at a folder inside the library to name another.",
+                    file=sys.stderr,
+                )
             # The *repo id*, not the worktree folder name: a synced folder is
             # named by the user and need not match the library's name on the
             # server (and two libraries can share one).  get_repo_id resolves an
