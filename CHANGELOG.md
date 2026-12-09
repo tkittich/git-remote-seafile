@@ -12,6 +12,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 A small release of the 0.10 line.
 
 - A push whose connection dies while the branch is being written now reads the branch once: when it holds the pushed commit, the push reports success (with a note) instead of an error; otherwise the error also says what the branch held. The write is still never resent.
+- `--payload-view`: a vault's views are built under one lock, so two scheduled refreshes of one view name no longer mix their copies (the second waits, or stops with a message naming the other run). A file named with the hash of another object in the same folder is reported and left out instead of risking the wrong bytes under a right-looking name.
+- `lock`: the message for a lock ticket that is listed but cannot be read now names the file and the fix (`unlock --force <url>`), which it used to leave out. Ignoring such a ticket by its age was reviewed and rejected: a longer lease, or a client clock that stands in for the server's, would let two pushes hold the lock.
+- `desktop-url` says when a library records no server address and the default account's is used; `lfs-transfer` looks for the repository's own folder (`GIT_DIR`, `./.git`) when git cannot name it, and warns when it finds none.
 - `LIMITATIONS.md` says exactly what a failed upload check can remove, that a file lost with a replaced view is recoverable only while library history is on (measured), and what was tested for 0.10.16.
 
 ## [0.10.16] - 2026-12-09
