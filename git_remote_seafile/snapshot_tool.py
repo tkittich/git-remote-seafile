@@ -8393,10 +8393,10 @@ def payload_view_conflicts(args: argparse.Namespace) -> list[str]:
         name = args.payload_view_name
         if name is not None and (
             not name or "/" in name or "\\" in name or name in (".", "..")
-            # A server strips edge spaces and dots from a name, so such a name could address a
+            # A server strips edge spaces and trailing dots from a name, so such a name could address a
             # different folder than the one checked; a control character is no name at all; the
             # marker's own suffix would let a view's name collide with another view's marker.
-            or name != name.strip(" .") or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
+            or name != name.strip(" ") or name.endswith(".") or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
             or name.endswith(_VIEW_MARKER_SUFFIX)
             # the marker <name>.grs-view must itself be a nameable file
             or len(name.encode("utf-8")) > _VIEW_NAME_BYTES - len(_VIEW_MARKER_SUFFIX)
@@ -8483,6 +8483,9 @@ def payload_view(
     client = _api(lambda: _open_client(server_url), "opening the Seafile client")
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     view_name = name or manifest.get("snapshot")
+    if view_name:
+        # the server holds names in NFC; a decomposed spelling would never match its listing
+        view_name = unicodedata.normalize("NFC", view_name)
     if not view_name:
         raise SnapshotError("the manifest names no snapshot id; give the view a name")
     root = f"{repo_path}-view/{view_name}"
@@ -8503,8 +8506,9 @@ def payload_view(
             # about to be made look finished.  Removed only if it names this vault.
             if marker_data.get("vault") != repo_path:
                 raise SnapshotError(
-                    f"{marker} exists and names another vault ({marker_data.get('vault')!r}); "
-                    "nothing was changed. Pick another --payload-view-name"
+                    f"{marker} exists and "
+                    + (f"names another vault ({marker_data.get('vault')!r}); " if marker_data else "cannot be read; ")
+                    + "nothing was changed. Pick another --payload-view-name"
                 )
             if not _api(lambda: client.delete_entry(rid, marker), f"removing {marker}"):
                 raise SnapshotError(f"the server would not remove the stale {marker}; delete it by hand and retry")
@@ -8535,6 +8539,14 @@ def payload_view(
         # marker left without its folder could make a half-built replacement look finished.
         if not _api(lambda: client.delete_entry(rid, marker), f"removing {marker}"):
             raise SnapshotError(f"the server would not remove {marker}; nothing was deleted")
+        # Read the folder's id again, just before the delete: a file added since the first read
+        # (web page, sync client) changes it, and then the folder stays (without a marker: never
+        # deleted again) rather than losing that file.
+        if _view_dir_id(client, rid, root) != have:
+            raise SnapshotError(
+                f"{root} changed while it was being replaced; it was left as it is. Delete it by hand "
+                "if you no longer need it"
+            )
         if not _api(lambda: client.delete_entry(rid, root), f"removing the old {root}"):
             # delete_entry answers False for a refusal the server reports as a
             # status, and _api only converts exceptions: swallowing that built

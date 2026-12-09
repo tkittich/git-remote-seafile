@@ -11,8 +11,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 A fixes-only release of the 0.10 line, from the review of `check-auth`, `desktop-url`, `lfs-transfer` and `--payload-view` (round 64).
 
-From the review of `check-auth`, `desktop-url`, `lfs-transfer` and `--payload-view` (round 64).
-
 - `--payload-view-replace` now deletes only a view this tool finished for the same vault: every
   finished view has a `<name>.grs-view` file beside it, written last. A folder without it (another
   vault's store, a build that stopped half way, a view made by an older version) is left and

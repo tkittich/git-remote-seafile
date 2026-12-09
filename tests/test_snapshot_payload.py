@@ -3185,12 +3185,33 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertIn("nothing was deleted", out + err)
         self.assertEqual(self.server_files(), before)
 
+    def test_a_file_added_between_the_check_and_the_delete_stops_the_replace(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        real = snap._view_dir_id
+        calls = []
+
+        def changing(client, rid, root):
+            calls.append(root)
+            found = real(client, rid, root)
+            if len(calls) == 2:                  # the re-read just before the delete: someone added a file
+                return "changed-" + str(found)
+            return found
+
+        before = dict(self.server_files())
+        with unittest.mock.patch.object(snap, "_view_dir_id", changing):
+            rc, out, err = self.view("--payload-view-name", "cur", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("changed while it was being replaced", out + err)
+        folder = {k: v for k, v in self.server_files().items() if k.startswith("/pvault-view/cur/")}
+        self.assertEqual(folder, {k: v for k, v in before.items() if k.startswith("/pvault-view/cur/")})
+
     def test_a_view_name_too_long_for_its_marker_is_refused(self):
         rc, out, err = self.run_tool("--payload-view", "--payload-view-name", "v" * 250, "--remote", self.remote)
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
 
     def test_view_names_a_server_could_read_as_another_folder_are_refused(self):
-        for bad in (" v", "v ", ".v", "v.", "a\tb", "x.grs-view"):
+        for bad in (" v", "v ", "v.", "a\tb", "x.grs-view"):
             rc, out, err = self.run_tool("--payload-view", "--payload-view-name", bad, "--remote", self.remote)
             self.assertEqual(rc, snap.EXIT_USAGE, (bad, out + err))
             self.assertIn("plain directory name", err)
