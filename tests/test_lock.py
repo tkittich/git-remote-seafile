@@ -254,6 +254,19 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         self.assertTrue(lock.acquired)
         self.assertIn("/path/.git-lock.d/garbage.json", store.files)
 
+    def test_an_unreadable_ticket_stops_the_fence_and_the_message_names_the_file_and_the_fix(self):
+        """A listed ticket that cannot be read fails every strict scan (the push fence, a renewal,
+        lock-status).  Its message must give the file's name and the command that clears it."""
+        for body in (b"MALFORMED_NON_JSON{{{", b""):
+            store = _SharedLockStore()
+            store.files["/path/.git-lock.d/damaged.json"] = body
+            lock = RemoteLock(store.client("token123"), "repo1", "/path", timeout=5, lease=60, settle=0)
+            status = lock.get_status()
+            self.assertIsNone(status["locked"], body)
+            self.assertIn("damaged.json", status["error"], body)
+            self.assertIn("unlock --force", status["error"], body)
+            self.assertNotIn("lock-status", status["error"], body)
+
     def test_release_only_deletes_its_own_ticket(self):
         """A lease can lapse mid-operation and someone else then holds the lock.
 

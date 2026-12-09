@@ -515,8 +515,9 @@ class RemoteLock:
                 )):
                     raise RuntimeError(
                         f"the lock ticket {ticket_path} is listed but could not be read, so "
-                        "the queue cannot be trusted. Run 'git-remote-seafile lock-status "
-                        "<url>' and remove the file once no push is running"
+                        "the queue cannot be trusted. This blocks every push to this repository. "
+                        "If no push is running, run 'git-remote-seafile unlock --force <url>': it "
+                        "watches the queue for up to 600 s and deletes nothing if the ticket changes"
                     )
                 continue
             try:
@@ -537,7 +538,9 @@ class RemoteLock:
                     raise RuntimeError(
                         f"the lock ticket {ticket_path} exists but is unreadable, so the "
                         "queue cannot be trusted; the holder's next renewal will fail "
-                        "on it. Remove the file once no push is running"
+                        "on it. This blocks every push to this repository. If no push is running, "
+                        "run 'git-remote-seafile unlock --force <url>': it watches the queue for up "
+                        "to 600 s and deletes nothing if the ticket changes"
                     )
                 continue
 
