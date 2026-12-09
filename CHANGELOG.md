@@ -7,7 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- Repairing a damaged object (Git LFS and snapshot payload) no longer deletes or renames anything: bytes proven to hash to the object's name overwrite it in one server operation (`replace=1`, measured safe on CE: M9, M10), a folder under the name is never overwritten, and a numbered copy a rename leaves is left alone. The tool that parsed the rename reply to find a landing name is gone. The snapshot tool copies the source to a private scratch file while hashing it, so a file that changes during the repair is never uploaded onto a name that promises its hash; it needs one object of free space for that.
+## [0.10.18] - 2026-12-10
+
+A small release of the 0.10 line: the repair of a damaged object no longer deletes anything.
+
+- Repairing a damaged object (Git LFS and snapshot payload) no longer deletes or renames anything: bytes proven to hash to the object's name overwrite it in one server operation (`replace=1`, measured safe on CE: M9, M10), a folder under the name is never overwritten, and a numbered copy a rename leaves is left alone. The tool that parsed the rename reply to find a landing name is gone. The snapshot tool copies the source to a private scratch file while hashing it, so a file that changes during the repair is never uploaded onto a name that promises its hash; it needs one object of free space for that. An object of 1 GiB or more is not repaired in place (a chunked overwrite beside a second writer was measured to fail about half the time): the run names the file to delete by hand.
 - The lock lease is capped at 900 seconds (the longest wait for one upload reply, 600 s, plus the gap between renewals): a larger `seafile.locklease` is lowered with a warning, and a lease read from another machine's ticket counts for at most 900 s, so no ticket can hold others out for hours.
 - A contract suite (`tests/server_contract.py`) states the server behaviours the design rests on and runs against the stub on every test run and against the CE and Pro containers in `realserver.yml`.
 
@@ -2448,6 +2452,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.18]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.17...v0.10.18
 [0.10.17]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.16...v0.10.17
 [0.10.16]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.15...v0.10.16
 [0.10.15]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.14...v0.10.15
