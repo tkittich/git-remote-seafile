@@ -2699,6 +2699,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
             ("git_remote_seafile/helper.py", "_push_dry_run"): "a dry run writes nothing",
             ("git_remote_seafile/helper.py", "_delete_remote_ref"): "absence deletes nothing",
             ("git_remote_seafile/helper.py", "_still_there"): "a ref it just deleted",
+            ("git_remote_seafile/helper.py", "_ref_after_failed_write"): "after a failed write: only equal to the pushed commit counts as written; None or any other value keeps the error",
             ("git_remote_seafile/helper.py", "_warn_if_head_dangles"): "a warning only",
             ("git_remote_seafile/helper.py", "_publish_ref"): "CAS reads: a None is 'ref absent', written with replace=0 unless forced; read-back: None is a warning for a new ref, an error for an update",
             ("git_remote_seafile/lock.py", "_scan_tickets"): "re-lists a listed ticket itself",
