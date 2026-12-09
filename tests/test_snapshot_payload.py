@@ -3192,6 +3192,43 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertIn("nothing was deleted", out + err)
         self.assertEqual(self.server_files(), before)
 
+    def test_the_view_lock_is_renewed_while_copies_are_placed(self):
+        """RemoteLock has no background renewal: a build of thousands of copies outlasts the lease
+        unless the loop renews it (review of 0.10.17, finding 1)."""
+        from git_remote_seafile import lock as lock_module
+
+        self.assertEqual(self.snapshot()[0], 0)
+        renewals = []
+        real = lock_module.RemoteLock
+
+        class Counting(real):
+            def maybe_renew(self, interval=20.0):
+                renewals.append(1)
+                return super().maybe_renew(interval)
+
+        with unittest.mock.patch.object(lock_module, "RemoteLock", Counting):
+            self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        self.assertGreaterEqual(len(renewals), 2, "one renewal attempt per copy placed")
+
+    def test_a_view_whose_lock_was_lost_changes_nothing_more(self):
+        """The lease is proven again before every step that deletes or marks; a lost lock stops the run."""
+        from git_remote_seafile import lock as lock_module
+
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        before = dict(self.server_files())
+        real = lock_module.RemoteLock
+
+        class Lost(real):
+            def verify_ownership(self, *, fresh=False):
+                return False
+
+        with unittest.mock.patch.object(lock_module, "RemoteLock", Lost):
+            rc, out, err = self.view("--payload-view-name", "cur", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("the view lock was lost", out + err)
+        self.assertEqual(self.server_files(), before)
+
     def test_a_view_is_built_under_the_vault_views_lock(self):
         """Two runs of one view name used to interleave their deletes and copies and mark the mixed
         result finished.  The check, delete, build and marker are one step under a lock."""
@@ -3214,11 +3251,11 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
             def __init__(self, *a, **k):
                 pass
 
-            def __enter__(self):
+            def acquire(self):
                 raise lock_module.RepositoryLockedError("held by another machine")
 
-            def __exit__(self, *a):
-                return False
+            def release(self):
+                pass
 
         before = dict(self.server_files())
         with unittest.mock.patch.object(lock_module, "RemoteLock", Busy):

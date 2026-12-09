@@ -100,7 +100,7 @@ def payload_view_conflicts(args: argparse.Namespace) -> list[str]:
             # different folder than the one checked; a control character is no name at all; the
             # marker's own suffix would let a view's name collide with another view's marker.
             or name != name.strip(" ") or name.endswith(".") or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
-            or name.endswith(_VIEW_MARKER_SUFFIX)
+            or name.endswith(_VIEW_MARKER_SUFFIX) or name == ".git-lock.d"
             # the marker <name>.grs-view must itself be a nameable file
             or len(name.encode("utf-8")) > _VIEW_NAME_BYTES - len(_VIEW_MARKER_SUFFIX)
         ):
@@ -178,7 +178,7 @@ def hash_name_clashes(made: "list[tuple[str, str, str]]") -> "list[tuple[str, st
     return [(d, n, s) for d, n, s in made if n != s and n in shas_in[d]]
 
 
-def view_order(made:"list[tuple[str, str, str]]") -> "list[tuple[str, str, str]]":
+def view_order(made: "list[tuple[str, str, str]]") -> "list[tuple[str, str, str]]":
     """The order a view is built in: within a folder, a file named by its own hash goes last.
 
     A server-side copy lands under the object's hash and is then renamed.  The file named by its own hash
@@ -191,10 +191,19 @@ def view_order(made:"list[tuple[str, str, str]]") -> "list[tuple[str, str, str]]
 
 def _replace_and_build(
     client: Any, rid: str, library: str, base: str, repo_path: str, root: str, view_name: str,
-    manifest: dict[str, Any], files: list[dict[str, Any]], replace: bool,
+    manifest: dict[str, Any], files: list[dict[str, Any]], replace: bool, lock: Any,
 ) -> int:
     """Check, replace and build one view.  The caller holds the view lock: two runs of one view
-    name used to interleave their deletes and copies and mark the mixed result finished."""
+    name used to interleave their deletes and copies and mark the mixed result finished.  The lease
+    is renewed while copies are placed and proven again before each step that deletes or marks."""
+
+    def hold(step: str) -> None:
+        if not lock.verify_ownership(fresh=True):
+            raise SnapshotError(
+                f"the view lock was lost before {step}, so another run may be working on this "
+                "vault's views; nothing more was changed. Wait for it, then run this again"
+            )
+
     marker = f"{root}{_VIEW_MARKER_SUFFIX}"
     marker_data = _view_marker(client, rid, marker)
     if not _api(lambda: client.dir_exists(rid, root), f"checking {root}"):
@@ -208,6 +217,7 @@ def _replace_and_build(
                     + (f"names another vault ({marker_data.get('vault')!r}); " if marker_data else "cannot be read; ")
                     + "nothing was changed. Pick another --payload-view-name"
                 )
+            hold("removing a stale marker")
             if not _api(lambda: client.delete_entry(rid, marker), f"removing {marker}"):
                 raise SnapshotError(f"the server would not remove the stale {marker}; delete it by hand and retry")
     else:
@@ -235,11 +245,13 @@ def _replace_and_build(
             )
         # The marker goes first: a folder left without one fails safe (never deleted again), whereas a
         # marker left without its folder could make a half-built replacement look finished.
+        hold("replacing the old view")
         if not _api(lambda: client.delete_entry(rid, marker), f"removing {marker}"):
             raise SnapshotError(f"the server would not remove {marker}; nothing was deleted")
         # Read the folder's id again, just before the delete: a file added since the first read
         # (web page, sync client) changes it, and then the folder stays (without a marker: never
         # deleted again) rather than losing that file.
+        hold("deleting the old view")
         if _view_dir_id(client, rid, root) != have:
             raise SnapshotError(
                 f"{root} changed while it was being replaced; it was left as it is. Delete it by hand "
@@ -291,6 +303,7 @@ def _replace_and_build(
         _api(lambda: client.mkdir_p(rid, root), f"creating {root}")
         done_dirs: set[str] = set()
         for index, (directory, shown_name, sha) in enumerate(view_order(made), 1):
+            lock.maybe_renew(20.0)
             target = root + ("/" + directory if directory else "")
             if target not in done_dirs:
                 _api(lambda t=target: client.mkdir_p(rid, t), f"creating {target}")
@@ -305,6 +318,7 @@ def _replace_and_build(
                 print(f"built [{index}/{len(made)}]", flush=True)
         # Last: only a view that was built to the end carries the marker, and the marker records the
         # folder's directory id as it stands now.
+        hold("marking the view finished")
         built_id = _view_dir_id(client, rid, root)
         if not built_id:
             raise SnapshotError(f"the server did not list {root} with an id, so it cannot be marked")
@@ -362,15 +376,21 @@ def payload_view(
 
     # One lock for the vault's views: a view is checked, deleted, built and marked as one step.
     # Without it two scheduled refreshes of one name mixed their copies and marked the result finished.
+    lock = RemoteLock(client, rid, f"{repo_path}-view")
     try:
-        with RemoteLock(client, rid, f"{repo_path}-view"):
-            return _replace_and_build(
-                client, rid, library, base, repo_path, root, view_name, manifest, files, replace
-            )
+        lock.acquire()
     except RepositoryLockedError as ex:
         raise SnapshotError(
             f"another run is building a view of this vault ({ex}); wait for it, then run this again"
         ) from None
+    except Exception as ex:
+        raise SnapshotError(f"the lock for this vault's views could not be taken: {ex}") from None
+    try:
+        return _replace_and_build(
+            client, rid, library, base, repo_path, root, view_name, manifest, files, replace, lock
+        )
+    finally:
+        lock.release()
 
 
 def payload_command(args: argparse.Namespace) -> int | None:
