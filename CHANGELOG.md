@@ -7,7 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.17] - 2026-12-09
+
+A small release of the 0.10 line.
+
 - A push whose connection dies while the branch is being written now reads the branch once: when it holds the pushed commit, the push reports success (with a note) instead of an error; otherwise the error also says what the branch held. The write is still never resent.
+- `LIMITATIONS.md` says exactly what a failed upload check can remove, that a file lost with a replaced view is recoverable only while library history is on (measured), and what was tested for 0.10.16.
 
 ## [0.10.16] - 2026-12-09
 
@@ -2435,6 +2440,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.17]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.16...v0.10.17
 [0.10.16]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.15...v0.10.16
 [0.10.15]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.14...v0.10.15
 [0.10.14]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.13...v0.10.14
