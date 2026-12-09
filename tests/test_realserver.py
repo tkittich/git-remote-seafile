@@ -44,6 +44,8 @@ _ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT))
 sys.path.insert(0, str(_ROOT / "tests"))
 
+from server_contract import ServerContract  # noqa: E402
+
 _LIBRARY = os.environ.get("SEAFILE_TEST_LIBRARY", "").strip()
 
 
@@ -861,6 +863,15 @@ class _RealServerFixture(unittest.TestCase):
         if check and p.returncode != 0:
             self.fail(f"git {' '.join(args)} rc={p.returncode}\n{p.stdout}\n{p.stderr}")
         return p
+
+
+@unittest.skipUnless(_LIBRARY, "set SEAFILE_TEST_LIBRARY to a scratch library to run against a real server")
+class ServerContractTests(ServerContract, _RealServerFixture):
+    """``tests/server_contract.py`` against the real server: the promises the stub makes (ROOT_CLASSES.md class F)."""
+
+    def setUp(self):
+        self.folder = f"/{self.base}/contract-{os.urandom(3).hex()}"
+        self.client.mkdir_p(self.rid, self.folder)
 
 
 @unittest.skipUnless(

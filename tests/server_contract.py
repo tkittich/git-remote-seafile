@@ -1,0 +1,110 @@
+"""The server behaviours this project's safety rests on, written once and run twice.
+
+Every check here is a **contract**: something the helper and the snapshot tool rely on, measured on a
+real server (CE and Pro 13.0.x; ``EDGE_CASES.md`` SERVER rows, ``ROOT_CLASSES.md`` class F).  The stub
+claims to behave this way; the real server is the judge.  So the same class runs
+
+* against the stub, on every test run (``tests/test_contract.py``), and
+* against the CE and Pro containers, in ``tests/test_realserver.py`` (``realserver.yml``).
+
+A stub that drifts from the server fails the second run; a server release that changes a behaviour the
+design rests on fails it too.  Each test names the EDGE_CASES row it backs.
+
+A user of this class provides ``self.client`` (a ``SeafileClient``), ``self.rid`` and ``self.folder``
+(a scratch folder, unique to the run, that exists).
+"""
+
+from __future__ import annotations
+
+
+class ServerContract:
+    client: "object"
+    rid: str
+    folder: str
+
+    # -- helpers ---------------------------------------------------------------
+    def _names(self, sub: str) -> list[str]:
+        return sorted(e["name"] for e in self.client.list_dir(self.rid, f"{self.folder}/{sub}"))  # type: ignore[attr-defined]
+
+    def _put(self, sub: str, name: str, data: bytes, replace: bool = True) -> None:
+        self.client.mkdir_p(self.rid, f"{self.folder}/{sub}")  # type: ignore[attr-defined]
+        self.assertTrue(self.client.upload_file(self.rid, f"{self.folder}/{sub}", name, data, replace=replace))  # type: ignore[attr-defined]
+
+    def _read(self, sub: str, name: str) -> str:
+        return self.client.get_file_text(self.rid, f"{self.folder}/{sub}/{name}")  # type: ignore[attr-defined,no-any-return]
+
+    # -- S1: a taken name is numbered, never refused ----------------------------
+    def test_contract_a_rename_onto_a_taken_name_numbers_the_moved_file(self):
+        """Seafile renames onto ``name (1)`` and answers success: nothing says whose bytes landed where."""
+        self._put("rename", "taken", b"first")
+        self._put("rename", "moving", b"second")
+        self.assertTrue(self.client.rename_entry(self.rid, f"{self.folder}/rename/moving", "taken"))  # type: ignore[attr-defined]
+        self.assertEqual(self._names("rename"), ["taken", "taken (1)"])
+        self.assertEqual(self._read("rename", "taken"), "first")
+        self.assertEqual(self._read("rename", "taken (1)"), "second")
+
+    def test_contract_a_rename_to_a_free_name_moves_the_file(self):
+        self._put("rename-free", "moving", b"bytes")
+        self.assertTrue(self.client.rename_entry(self.rid, f"{self.folder}/rename-free/moving", "free"))  # type: ignore[attr-defined]
+        self.assertEqual(self._names("rename-free"), ["free"])
+
+    # -- M9 / M10: replace=1 overwrites in one operation ------------------------
+    def test_contract_an_upload_with_replace_overwrites_the_name_in_place(self):
+        """The repair of a damaged object rests on this: one file, the new bytes, no numbered copy."""
+        self._put("overwrite", "name", b"old content")
+        self._put("overwrite", "name", b"new content, longer", replace=True)
+        self.assertEqual(self._names("overwrite"), ["name"])
+        self.assertEqual(self._read("overwrite", "name"), "new content, longer")
+        entry = self.client.list_dir(self.rid, f"{self.folder}/overwrite")[0]  # type: ignore[attr-defined]
+        self.assertEqual(entry["size"], len(b"new content, longer"))
+
+    def test_contract_an_upload_without_replace_onto_a_taken_name_makes_a_numbered_copy(self):
+        self._put("noreplace", "name", b"one")
+        self._put("noreplace", "name", b"two", replace=False)
+        self.assertEqual(self._names("noreplace"), ["name", "name (1)"])
+        self.assertEqual(self._read("noreplace", "name"), "one")
+
+    # -- listing facts -------------------------------------------------------------
+    def test_contract_a_listing_reports_type_and_size(self):
+        self._put("listing", "f.txt", b"abc")
+        self._put("listing/sub", "inner", b"x")
+        by_name = {e["name"]: e for e in self.client.list_dir(self.rid, f"{self.folder}/listing")}  # type: ignore[attr-defined]
+        self.assertEqual((by_name["f.txt"]["type"], by_name["f.txt"]["size"]), ("file", 3))
+        self.assertEqual(by_name["sub"]["type"], "dir")
+
+    def test_contract_a_folders_id_is_its_contents_hash(self):
+        """The view replace proves a folder is the one it built by this id (view_dirid.py, 12 of 12)."""
+        self._put("dirid", "a", b"1")
+        self._put("dirid", "b", b"2")
+        first = next(e for e in self.client.list_dir(self.rid, self.folder) if e["name"] == "dirid")  # type: ignore[attr-defined]
+        self.assertTrue(first.get("id"))
+        again = next(e for e in self.client.list_dir(self.rid, self.folder) if e["name"] == "dirid")  # type: ignore[attr-defined]
+        self.assertEqual(first["id"], again["id"])
+        self._put("dirid", "c", b"3")
+        changed = next(e for e in self.client.list_dir(self.rid, self.folder) if e["name"] == "dirid")  # type: ignore[attr-defined]
+        self.assertNotEqual(first["id"], changed["id"])
+
+    # -- deletes ---------------------------------------------------------------------
+    def test_contract_a_delete_removes_a_file_and_a_folder_with_its_contents(self):
+        self._put("delete/inner", "f", b"x")
+        self._put("delete", "g", b"y")
+        self.assertTrue(self.client.delete_entry(self.rid, f"{self.folder}/delete/g"))  # type: ignore[attr-defined]
+        self.assertEqual(self._names("delete"), ["inner"])
+        self.assertTrue(self.client.delete_entry(self.rid, f"{self.folder}/delete/inner"))  # type: ignore[attr-defined]
+        self.assertEqual(self._names("delete"), [])
+
+    def test_contract_a_delete_of_a_name_that_is_not_there_still_answers_success(self):
+        """Why a ref is read before it is deleted: the answer cannot tell a delete from a no-op."""
+        self.client.mkdir_p(self.rid, f"{self.folder}/delete-missing")  # type: ignore[attr-defined]
+        self.assertTrue(self.client.delete_entry(self.rid, f"{self.folder}/delete-missing/never-was"))  # type: ignore[attr-defined]
+
+    # -- conditional update (what a ref update rests on) -------------------------------
+    def test_contract_an_update_of_a_file_changed_since_the_head_keeps_the_other_value(self):
+        """``update-api?head=``: refused as a conflict copy, answered 200 (EDGE_CASES R-rows, probe_cas)."""
+        self._put("cas", "main", b"one\n")
+        old = self.client.head_commit_id(self.rid)  # type: ignore[attr-defined]
+        self.client.update_file(self.rid, f"{self.folder}/cas/main", b"two\n", head=old, read_timeout=60)  # type: ignore[attr-defined]
+        self.assertEqual(self._read("cas", "main"), "two")
+        self.client.update_file(self.rid, f"{self.folder}/cas/main", b"three\n", head=old, read_timeout=60)  # type: ignore[attr-defined]
+        self.assertEqual(self._read("cas", "main"), "two")
+        self.assertEqual(len([n for n in self._names("cas") if "SFConflict" in n]), 1, self._names("cas"))

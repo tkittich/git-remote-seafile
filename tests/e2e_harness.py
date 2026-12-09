@@ -477,7 +477,17 @@ class _Handler(BaseHTTPRequestHandler):
         if p in files:
             del files[p]
             return self._send(200, b'{"success":true}')
-        return self._send(404, b"{}")
+        made = self.stub.dirs.get(rid, set())
+        if any(k.startswith(p + "/") for k in files) or p in made:
+            # ``/file/`` deletes a folder with everything in it too (measured, CE and Pro 13.0.29;
+            # tests/server_contract.py)
+            for k in [k for k in files if k.startswith(p + "/")]:
+                del files[k]
+            made.difference_update({d for d in made if d == p or d.startswith(p + "/")})
+            return self._send(200, b'{"success":true}')
+        # A delete of a name that is not there answers 200 on CE (Pro too, under a folder that exists):
+        # the answer cannot tell a delete from a no-op, which is why a ref is read before it is deleted.
+        return self._send(200, b'{"success":true}')
 
 
 class SeafileStub:
