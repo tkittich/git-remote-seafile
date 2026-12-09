@@ -134,58 +134,22 @@ class LFSTransferAgent:
         except Exception:
             pass
 
-    def _settle_object_name(self, parent_dir: str, filename: str, size: int, ours: "str | None" = None) -> dict | None:
-        """List the folder after the rename and leave exactly one object, at *size*, if it can.
+    def _classify(self, parent_dir: str, filename: str, size: int) -> str:
+        """What the object's name holds now, from one listing: ``ok`` (a file at *size*), ``dir`` (a folder), ``damaged`` (a file at another size) or ``none``.
 
-        Seafile's rename onto a taken name answers success and leaves a "<name> (1)" copy
-        (measured on CE 13.0.28, DESIGN §6): a second uploader of the same bytes finds the
-        object already there, and its copy is redundant; a same-named object of the wrong
-        size is damage, replaced by the copy.  Returns the entry now holding the name.
+        A listing that fails says ``none``: the caller then publishes under a name of its own, which
+        never overwrites anything (a doubt is not read as damage).
         """
-        marker = f"{filename} ("
-        entries = self.client.list_dir(self.repo_id, parent_dir)
-        listed = [e for e in entries if isinstance(e, dict)]
-        held = next((e for e in listed if e.get("name") == filename), None)
-        copies = [str(e.get("name")) for e in listed if str(e.get("name", "")).startswith(marker)]
-        if ours is not None:
-            # The rename said where our bytes landed: another writer's "(N)" copy is not ours to judge or delete -- it may be the only whole object.
-            copies = [name for name in copies if name == ours]
-        if not copies:
-            return held
-        if held is not None and held.get("size") == size:
-            for name in copies:
-                self.client.delete_entry(self.repo_id, f"{parent_dir}/{name}")
-            return held
-        # Only our own copy when the rename said where it landed: two uploaders moving the same one deleted each other's repair and left nothing under the name.
-        right = next((str(e["name"]) for e in listed
-                      if str(e.get("name", "")).startswith(marker) and e.get("size") == size and (ours is None or e.get("name") == ours)), None)
-        if right is None:
-            return held
-        if held is not None and held.get("type") == "dir":
-            return None                          # a folder is never an object and never ours to delete (N4)
-        if held is not None:
-            # Read it again right before it goes: another uploader that settled the same damage
-            # a moment ago has put the right object here, and the listing above is stale (the
-            # race is narrowed, not closed: the server has no compare-and-delete).
-            again = next((e for e in self.client.list_dir(self.repo_id, parent_dir)
-                          if isinstance(e, dict) and e.get("name") == filename), None)
-            if again is not None and again.get("size") == size:
-                for name in copies:
-                    self.client.delete_entry(self.repo_id, f"{parent_dir}/{name}")
-                return again
-            if again is not None:                # gone since the first listing: nothing to delete, and a delete by name could take what another writer is putting there
-                self.client.delete_entry(self.repo_id, f"{parent_dir}/{filename}")
-        if not self.client.rename_entry(self.repo_id, f"{parent_dir}/{right}", filename):
-            # The damaged object is already gone.  Nothing may be deleted now: the right copy
-            # under its numbered name is the only whole one, and the caller reports the object
-            # as not stored, so git-lfs sends it again (review dfd2269, fable-G0.1 and
-            # gemini-4-hydrogen-2-C1; the payload copy, `_commit_object`, already returns False).
-            return None
-        for name in copies:
-            if name != right:
-                self.client.delete_entry(self.repo_id, f"{parent_dir}/{name}")
-        return next((e for e in self.client.list_dir(self.repo_id, parent_dir)
-                     if isinstance(e, dict) and e.get("name") == filename), None)
+        try:
+            entries = self.client.list_dir(self.repo_id, parent_dir)
+        except Exception:
+            return "none"
+        for entry in entries if isinstance(entries, list) else []:
+            if isinstance(entry, dict) and entry.get("name") == filename:
+                if entry.get("type") == "dir":
+                    return "dir"
+                return "ok" if entry.get("size") == size else "damaged"
+        return "none"
 
     def handle_upload(self, msg: dict[str, Any]) -> None:
         """Upload a local file to Seafile LFS object store."""
@@ -222,95 +186,79 @@ class LFSTransferAgent:
             })
             return
 
-        # Check if remote object already exists with the identical byte size to skip duplicate upload.
-        # Name + size is the whole check, deliberately: the remote path is
-        # derived from the content hash (OID), so a file already stored under
-        # that name at that size is the same object for practical purposes.
-        # Verifying content would cost a full download -- exactly what this
-        # skip exists to avoid.  A corrupted same-size leftover is accepted
-        # collateral; delete it server-side to force a re-upload.
-        already_exists = False
-        held_at_another_size = False
-        try:
-            entries = self.client.list_dir(self.repo_id, parent_dir)
-            if isinstance(entries, list):
-                for entry in entries:
-                    if isinstance(entry, dict) and entry.get("name") == filename:
-                        if entry.get("size") == local_size:
-                            already_exists = True
-                        else:
-                            held_at_another_size = True
-                        break
-        except Exception:
-            already_exists = False
+        # Name + size is the whole check, deliberately: the remote path is derived from the
+        # content hash (OID), so a file already stored under that name at that size is the same
+        # object for practical purposes.  Verifying content would cost a full download -- exactly
+        # what this skip exists to avoid.  A corrupted same-size leftover is accepted collateral;
+        # delete it server-side to force a re-upload.
+        state = self._classify(parent_dir, filename, local_size)
+        if state == "damaged":
+            # Only bytes that hash to the oid may overwrite it (fable-C3: the damaged copy can be
+            # the only one); the hash takes a while, so the name is judged again afterwards.
+            if _sha256_of(local_path) != oid:
+                self._send_json({
+                    "event": "complete",
+                    "oid": oid,
+                    "error": {"code": 400, "message": (
+                        "The remote object is at another size, but the local file does not hash to "
+                        f"{oid}; nothing was replaced")},
+                })
+                return
+            state = self._classify(parent_dir, filename, local_size)
 
-        if already_exists:
+        if state == "ok":
             self._send_progress(oid, local_size, local_size)
             self._send_json({"event": "complete", "oid": oid})
             return
-
-        if held_at_another_size and _sha256_of(local_path) != oid:
-            # The remote object is replaced by this one below; only bytes that hash to the oid
-            # may replace it (fable-C3: the replaced copy can be the only whole one).
+        if state == "dir":
             self._send_json({
                 "event": "complete",
                 "oid": oid,
-                "error": {"code": 400, "message": (
-                    "The remote object is at another size, but the local file does not hash to "
-                    f"{oid}; nothing was replaced")},
+                "error": {"code": 500, "message": (
+                    f"A folder holds the name {filename}; nothing was stored, replaced or deleted")},
             })
             return
 
+        temp = None
         try:
             # Hand the client the *path*, not the bytes.  An LFS object is
             # routinely far larger than RAM, and reading it in first is exactly
             # what LFS exists to avoid; the client streams it from disk.
             throttle = _ProgressThrottle(lambda so_far, delta: self._send_progress(oid, so_far, delta))
-
-            # Under a name of its own, then renamed onto the object's name: two machines
-            # uploading one object at once each wrote the final name, and the server kept
-            # the loser as "<oid> (SFConflict ...)" beside it (ROADMAP Z30, gemini A6).
-            # The payload does the same (PAYLOAD.md D5).
-            temp = f"{filename}{PART_SUFFIX}{os.urandom(4).hex()}"
-            try:
+            if state == "damaged":
+                # One server operation, the same bytes every honest writer sends: the name is never
+                # empty, and nothing is deleted or renamed (the old copy stays in library history).
+                self.client.upload_file(
+                    self.repo_id, parent_dir, filename, Path(local_path), replace=True,
+                    progress_callback=throttle.callback,
+                )
+            else:
+                # Under a name of its own, then renamed onto the object's name: two machines
+                # uploading one object at once each wrote the final name, and the server kept
+                # the loser as "<oid> (SFConflict ...)" beside it (ROADMAP Z30, gemini A6).
+                # The payload does the same (PAYLOAD.md D5).  A rename onto a name another writer
+                # took a moment ago leaves a numbered copy, which is left alone: nothing here
+                # deletes a name it did not just create.
+                temp = f"{filename}{PART_SUFFIX}{os.urandom(4).hex()}"
                 self.client.upload_file(
                     self.repo_id, parent_dir, temp, Path(local_path), replace=True,
                     progress_callback=throttle.callback,
                 )
-                ours = None
-                landed = getattr(self.client, "rename_entry_result", None)
-                outcome = landed(self.repo_id, f"{parent_dir}/{temp}", filename) if callable(landed) else None
-                if isinstance(outcome, tuple) and len(outcome) == 2:
-                    status, landing = outcome
-                    if status in (200, 201) and landing is None:
-                        raise RuntimeError("the server accepted the rename but did not say where the object landed; "
-                                           "nothing was stored, push again")
-                    ours = landing if landing and landing != filename else None
-                    if status not in (200, 201):
-                        ours = temp          # nothing was renamed: no numbered copy is ours to move or delete
-                else:
-                    self.client.rename_entry(self.repo_id, f"{parent_dir}/{temp}", filename)
-                # A 2xx is an acknowledgement, not a proof: a proxy that answers success for a
-                # failed upload made git-lfs record the object as pushed, and `git lfs prune`
-                # may then remove the only copy.  Every other transfer reads back; so does
-                # this one, with the listing the skip above already trusts (review 4f1cdd4,
-                # glm-5.3 G6.1, first reported at v0.9.12).
-                listed = self._settle_object_name(parent_dir, filename, local_size, ours)
-            except Exception:
-                self._drop_part(parent_dir, temp)
-                raise
-            held = listed.get("size") if listed else None
-            if held != local_size:
-                self._drop_part(parent_dir, temp)
+                if self.client.rename_entry(self.repo_id, f"{parent_dir}/{temp}", filename):
+                    temp = None                      # the rename took it: no part file of ours is left
+            # A 2xx is an acknowledgement, not a proof: a proxy that answers success for a
+            # failed upload made git-lfs record the object as pushed, and `git lfs prune`
+            # may then remove the only copy.  Every other transfer reads back; so does
+            # this one, with the listing the skip above already trusts (review 4f1cdd4,
+            # glm-5.3 G6.1, first reported at v0.9.12).
+            after = self._classify(parent_dir, filename, local_size)
+            if temp is not None:
+                self._drop_part(parent_dir, temp)      # the rename did not happen: only our own part file is left
+            if after != "ok":
                 raise RuntimeError(
-                    f"the server accepted the upload but lists {filename} "
-                    + ("not at all" if listed is None else f"at {held} bytes")
-                    + f" instead of {local_size}; nothing was stored, push again"
+                    f"the server accepted the upload but does not list {filename} as a file of "
+                    f"{local_size} bytes; nothing was stored, push again"
                 )
-            if ours == temp:
-                # Our rename did not happen but another uploader's object of the right size is
-                # in place (the read-back above proved it): our part file is only litter.
-                self._drop_part(parent_dir, temp)
             last_bytes = throttle.last_bytes
             final_delta = local_size - last_bytes
             if final_delta > 0:
@@ -319,6 +267,8 @@ class LFSTransferAgent:
                 self._send_progress(oid, 0, 0)
             self._send_json({"event": "complete", "oid": oid})
         except Exception as ex:
+            if temp is not None:
+                self._drop_part(parent_dir, temp)
             self._send_json({
                 "event": "complete",
                 "oid": oid,

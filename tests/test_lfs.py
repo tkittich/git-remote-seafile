@@ -77,7 +77,7 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         self.assertTrue(self.uploaded[0].startswith(self.name + PART_SUFFIX), self.uploaded)
         self.assertEqual(self.stored(), {self.path: self.DATA})
 
-    def test_a_peer_that_stored_the_same_bytes_first_leaves_no_conflict_copy(self):
+    def test_a_peer_that_stored_the_same_bytes_first_is_kept_and_its_numbered_copy_is_left_alone(self):
         real = self.client.upload_file
 
         def peer_wins(repo_id, parent_dir, filename, *args, **kwargs):
@@ -87,7 +87,9 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         with patch.object(self.client, "upload_file", peer_wins):
             resp = self.upload()
         self.assertNotIn("error", resp)
-        self.assertEqual(self.stored(), {self.path: self.DATA})
+        stored = self.stored()
+        self.assertEqual(stored[self.path], self.DATA)
+        self.assertEqual([n for n in stored if n != self.path and not n.endswith(')')], [], stored)    # no part file, no conflict copy
 
     def test_a_damaged_object_under_the_oid_is_replaced(self):
         self.stub.files.setdefault(REPO_ID, {})[self.path] = b"cut short"
@@ -115,13 +117,45 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         self.assertNotIn("error", resp)
         self.assertEqual(self.stored(), {self.path: self.DATA, theirs: self.DATA})
 
-    def test_a_rename_that_names_no_landing_is_an_error_and_touches_no_other_name(self):
-        theirs = self.path + " (1)"
-        self.stub.files.setdefault(REPO_ID, {}).update({self.path: b"x" * 9, theirs: self.DATA})
-        with patch.object(self.client, "rename_entry_result", return_value=(200, None)):
+    def test_a_repair_overwrites_in_one_operation_and_renames_and_deletes_nothing(self):
+        """Repair without delete: the damaged object is overwritten with bytes that hash to the oid."""
+        self.stub.files.setdefault(REPO_ID, {})[self.path] = b"x" * 9
+        with patch.object(self.client, "delete_entry") as deleted, patch.object(self.client, "rename_entry") as renamed:
             resp = self.upload()
-        self.assertIn("did not say where the object landed", resp["error"]["message"])
-        self.assertEqual((self.stored()[self.path], self.stored()[theirs]), (b"x" * 9, self.DATA))
+        self.assertNotIn("error", resp)
+        self.assertEqual(self.stored(), {self.path: self.DATA})
+        deleted.assert_not_called()
+        renamed.assert_not_called()
+
+    def test_a_folder_under_the_oid_is_reported_and_nothing_is_uploaded_or_deleted(self):
+        client = MagicMock()
+        client.list_dir.return_value = [{"name": self.name, "type": "dir"}]
+        agent = LFSTransferAgent(client, REPO_ID, "/git-test")
+        self.addCleanup(agent._temp_dir.cleanup)
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            agent.handle_upload({"event": "upload", "oid": self.OID, "path": self.local, "size": len(self.DATA)})
+        resp = [json.loads(x) for x in out.getvalue().splitlines() if x][-1]
+        self.assertIn("A folder holds the name", resp["error"]["message"])
+        client.upload_file.assert_not_called()
+        client.delete_entry.assert_not_called()
+        client.rename_entry.assert_not_called()
+
+    def test_a_repair_another_writer_finished_while_the_hash_ran_uploads_nothing(self):
+        client = MagicMock()
+        client.list_dir.side_effect = [
+            [{"name": self.name, "size": 9}],
+            [{"name": self.name, "size": len(self.DATA)}],
+        ]
+        agent = LFSTransferAgent(client, REPO_ID, "/git-test")
+        self.addCleanup(agent._temp_dir.cleanup)
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            agent.handle_upload({"event": "upload", "oid": self.OID, "path": self.local, "size": len(self.DATA)})
+        resp = [json.loads(x) for x in out.getvalue().splitlines() if x][-1]
+        self.assertNotIn("error", resp)
+        client.upload_file.assert_not_called()
+        client.delete_entry.assert_not_called()
 
     def test_a_local_object_that_does_not_hash_to_the_oid_replaces_nothing(self):
         self.stub.files.setdefault(REPO_ID, {})[self.path] = self.DATA
@@ -130,40 +164,22 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         self.assertIn("error", resp)
         self.assertEqual(self.stored(), {self.path: self.DATA})
 
-    def test_a_stale_listing_does_not_delete_the_object_another_uploader_just_settled(self):
-        """gemini-4-hydrogen-B1: both settle a damaged object; the second must not delete the
-        first one's good result."""
-        folder = self.folder
-        listings = [
-            [{"name": self.name, "size": 9}, {"name": self.name + " (1)", "size": len(self.DATA)}],
-            [{"name": self.name, "size": len(self.DATA)}, {"name": self.name + " (1)", "size": 9}],
-        ]
-        client = MagicMock()
-        client.list_dir.side_effect = listings
-        agent = LFSTransferAgent(client, REPO_ID, "/git-test")
-        self.addCleanup(agent._temp_dir.cleanup)
-        got = agent._settle_object_name(folder, self.name, len(self.DATA))
-        self.assertEqual(got, {"name": self.name, "size": len(self.DATA)})
-        deleted = [c.args[1] for c in client.delete_entry.call_args_list]
-        self.assertNotIn(f"{folder}/{self.name}", deleted)
-
-    def test_a_failed_rename_after_the_damaged_object_went_deletes_nothing_more(self):
-        """fable-G0.1 / gemini-4-hydrogen-2-C1: the damaged object is deleted and the rename of
-        the right copy onto its name is refused; the right copy and every other copy stay."""
-        folder = self.folder
+    def test_a_numbered_copy_the_rename_leaves_is_never_deleted(self):
+        """Two uploaders of one object: the loser's rename lands as a numbered copy.  It stays (class A: no delete by a judgment)."""
         client = MagicMock()
         client.list_dir.side_effect = [
-            [{"name": self.name, "size": 9}, {"name": self.name + " (1)", "size": len(self.DATA)},
-             {"name": self.name + " (2)", "size": len(self.DATA)}],
-            [{"name": self.name, "size": 9}, {"name": self.name + " (1)", "size": len(self.DATA)},
-             {"name": self.name + " (2)", "size": len(self.DATA)}],
+            [],
+            [{"name": self.name, "size": len(self.DATA)}, {"name": self.name + " (1)", "size": len(self.DATA)}],
         ]
-        client.rename_entry.return_value = False
+        client.rename_entry.return_value = True
         agent = LFSTransferAgent(client, REPO_ID, "/git-test")
         self.addCleanup(agent._temp_dir.cleanup)
-        self.assertIsNone(agent._settle_object_name(folder, self.name, len(self.DATA)))
-        deleted = [c.args[1] for c in client.delete_entry.call_args_list]
-        self.assertEqual(deleted, [f"{folder}/{self.name}"])      # only the damaged one
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            agent.handle_upload({"event": "upload", "oid": self.OID, "path": self.local, "size": len(self.DATA)})
+        resp = [json.loads(x) for x in out.getvalue().splitlines() if x][-1]
+        self.assertNotIn("error", resp)
+        client.delete_entry.assert_not_called()
 
     def test_a_local_file_of_another_size_than_git_lfs_announced_is_refused_before_anything_is_sent(self):
         """fable-G0.2 / gemini-4-hydrogen-2-G0.1: the size check had no test of its own; with the
@@ -188,7 +204,7 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
             self.stub.files[REPO_ID][self.path] = self.DATA
 
         with patch.object(self.client, "upload_file", peer_wins), \
-                patch.object(self.client, "rename_entry_result", return_value=(500, None)):
+                patch.object(self.client, "rename_entry", return_value=False):
             resp = self.upload()
         self.assertNotIn("error", resp)
         self.assertEqual(self.stored(), {self.path: self.DATA})        # no <oid>.part-xxxx left
@@ -205,9 +221,9 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         self.assertEqual(Path(resp["path"]).read_bytes(), b"")
 
     def test_a_rename_the_server_does_not_perform_is_an_error_and_leaves_no_part_file(self):
-        with patch.object(self.client, "rename_entry", return_value=False), patch.object(self.client, "rename_entry_result", return_value=(500, None)):
+        with patch.object(self.client, "rename_entry", return_value=False):
             resp = self.upload()
-        self.assertIn("the server accepted the upload but lists", resp["error"]["message"])
+        self.assertIn("the server accepted the upload but does not list", resp["error"]["message"])
         self.assertEqual(self.stored(), {})
 
 class TestLFSTransferAgent(unittest.TestCase):
@@ -614,7 +630,7 @@ class TestLFSTransferAgent(unittest.TestCase):
                     resp = [json.loads(x) for x in stdout_buf.getvalue().splitlines() if x][-1]
                     self.assertEqual(resp["event"], "complete")
                     self.assertIn("error", resp)
-                    self.assertIn("the server accepted the upload but lists", resp["error"]["message"])
+                    self.assertIn("the server accepted the upload but does not list", resp["error"]["message"])
                 finally:
                     agent._temp_dir.cleanup()
                     Path(temp_path).unlink(missing_ok=True)

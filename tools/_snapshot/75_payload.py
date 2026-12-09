@@ -328,87 +328,20 @@ def _unchanged(source: Path, rel: str, size: int, mtime_ns: int) -> bool:
 
 
 def _commit_object(client: Any, rid: str, directory: str, temp: str, sha: str, size: int) -> bool:
-    """Give the verified temporary file its hash name.  A rename onto a taken name makes ``<sha> (1)`` (CE 13.0.28), so the folder is listed after it.
+    """Give the verified temporary file its hash name, and say whether the object is stored.
 
-    The same bytes there already: the copy is dropped.  A wrong size there: damage, replaced.  A folder there is never deleted.
+    A rename onto a taken name makes ``<sha> (1)`` (CE 13.0.28): that copy is left alone, like every
+    other name this code did not just create.  Stored means the listing, after the rename, shows
+    a **file** named ``<sha>`` at the expected size (RESUME.md D1 step 5: no reply names anything).
+    A name held at another size is damage: the next run repairs it by overwriting (:func:`_repair_object`);
+    nothing is deleted or renamed here.
     """
-    marker, stale, temp_path = f"{sha} (", f"{directory}/{sha}", f"{directory}/{temp}"
-
-    def _duplicates(entries: list) -> list[str]:
-        # Only a *file* named exactly ``<name> (N)``.
-        return [str(e.get("name")) for e in entries
-                if isinstance(e, dict) and e.get("type") != "dir"
-                and re.fullmatch(re.escape(marker) + r"\d+\)", str(e.get("name", "")))]
-
-    def _sweep(dups: list[str]) -> None:
-        # Only our own copy, when the rename said where it landed: another writer's may be the only whole object left.
-        for dup in ([ours] if ours else dups):
-            client.delete_entry(rid, f"{directory}/{dup}")
-
-    ours: "str | None" = None
-    with_landing = getattr(client, "rename_entry_result", None)
-    if with_landing is not None:
-        status, landing = with_landing(rid, temp_path, sha)
-        renamed = status in (200, 201)
-        if renamed and landing is None:
-            return False          # a success that names no landing place: nothing may be swept or kept on trust
-        ours = landing if landing and landing != sha else None
-    else:
-        renamed = bool(client.rename_entry(rid, temp_path, sha))
-    if renamed:
-        entries = client.list_dir(rid, directory)
-        dups = _duplicates(entries)
-        if not dups:
-            # A rename that answered success must have left the name, as a file, at our size: a dropped
-            # request or another actor's delete would otherwise certify an absent object (RESUME.md D1 step 5).
-            return any(isinstance(e, dict) and e.get("name") == sha and e.get("type") != "dir"
-                       and e.get("size") == size for e in entries)
-        existing = next((e for e in entries if isinstance(e, dict) and e.get("name") == sha), None)
-        if existing is not None and existing.get("size") == size:
-            # Same bytes under the name already (content addressing): the
-            # duplicate copy the rename left is redundant, not evidence.
-            _sweep(dups)
-            return True
-        # A wrong-size object under the hash name is damage; replace it.  The
-        # create-or-duplicate rename consumed the temporary into the first
-        # duplicate, so that copy is the bytes to move onto the freed name.
-        # The listing above is stale by now if another writer settled the same damage: read
-        # the name again right before it goes, and move only a copy that has our size
-        # (gemini-4-hydrogen-E1; the server has no compare-and-delete, so this narrows the race).
-        entries = client.list_dir(rid, directory)
-        existing = next((e for e in entries if isinstance(e, dict) and e.get("name") == sha), None)
-        if existing is not None and existing.get("size") == size:
-            _sweep(_duplicates(entries))
-            return True
-        whole = next((d for d in ([ours] if ours else _duplicates(entries))
-                      if next((e.get("size") for e in entries
-                               if isinstance(e, dict) and e.get("name") == d), None) == size), None)
-        if whole is None:
-            return False
-        if existing is not None and existing.get("type") == "dir":
-            return False                         # N4
-        if existing is not None:
-            client.delete_entry(rid, stale)      # another writer may have removed it: the move below says if the name is free
-        if not client.rename_entry(rid, f"{directory}/{whole}", sha):
-            return False
-        if not ours:
-            _sweep(_duplicates(client.list_dir(rid, directory)))
-        return True
-    # The rename was refused outright (a deployment that does fail on a taken
-    # name): fall back to judging the existing object by its size.
-    for entry in client.list_dir(rid, directory):
-        if entry.get("name") == sha and (entry.get("type") == "dir" or entry.get("size") == size):
-            if entry.get("type") == "dir":
-                return False                     # N4: never delete a folder
-            client.delete_entry(rid, temp_path)
-            return True
-    if not any(e.get("name") == sha for e in client.list_dir(rid, directory)) or not client.delete_entry(rid, stale):          # never delete a name not seen
-        return False
-    if not client.rename_entry(rid, temp_path, sha):
-        return False
-    if with_landing is None:      # a client that cannot say where its bytes landed sweeps, as before
-        _sweep(_duplicates(client.list_dir(rid, directory)))
-    return True
+    temp_path = f"{directory}/{temp}"
+    renamed = bool(client.rename_entry(rid, temp_path, sha))
+    stored = _holds_object(client.list_dir(rid, directory), sha, size)
+    if stored and not renamed:
+        client.delete_entry(rid, temp_path)          # our own part file: the object was put there by another writer
+    return stored
 
 
 def _progress_line(done: int, total: int, elapsed: float, verb: str = "uploaded") -> str:
@@ -460,6 +393,7 @@ def _upload_all(
         _api(lambda p=prefix: client.mkdir_p(rid, f"{base}/objects/{p}"),
              f"creating {base}/objects/{prefix}")
     order = sorted(todo, key=lambda sha: (-todo[sha]["size"], todo[sha]["path"]))
+    damaged = set(_remote_objects(client, rid, base, set(todo)))      # listed, and not at the right size (todo is what is not whole): repaired by overwriting
     local = threading.local()
     lock = threading.Lock()
     counter = [0]
@@ -496,6 +430,19 @@ def _upload_all(
             worker = getattr(local, "client", None)
             if worker is None:
                 worker = local.client = _open_client(server_url)
+            if sha in damaged:
+                verdict = _repair_object(worker, rid, directory, source, rel, sha, size, meter)
+                if verdict == "changed":
+                    changed.append(f"{rel}: changed while it was being copied for a repair; run again")
+                    changed_paths.append(rel)
+                    return None
+                if verdict.startswith("failed:"):
+                    failed.append(f"{rel}: {verdict[7:]}")
+                    return None
+                if verdict == "stored":
+                    with lock:
+                        uploaded[0] += size
+                    return None
             try:
                 fh = open(extended_path(source / rel), "rb")
             except OSError as exc:
@@ -523,7 +470,7 @@ def _upload_all(
                 return None
             if not _commit_object(worker, rid, directory, temp, sha, size):
                 worker.delete_entry(rid, f"{directory}/{temp}")
-                failed.append(f"{rel}: the server would not name the object")
+                failed.append(f"{rel}: the server does not list the object under its name at its size; the next run repairs it")
             else:
                 with lock:
                     uploaded[0] += size

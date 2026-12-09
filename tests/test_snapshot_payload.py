@@ -2486,14 +2486,10 @@ class PayloadRetentionTests(_PayloadFixture):
             self.stub.files[REPO_ID].pop(path, None)
             return True
 
-        def lossy_result(client, rid, path, new_name):
-            self.stub.files[REPO_ID].pop(path, None)
-            return 200, new_name
-
-        with unittest.mock.patch.object(SeafileClient, "rename_entry", lossy_rename), unittest.mock.patch.object(SeafileClient, "rename_entry_result", lossy_result):
+        with unittest.mock.patch.object(SeafileClient, "rename_entry", lossy_rename):
             rc, out, err = self.snapshot("--payload-jobs", "1")
         self.assertNotEqual(rc, 0)
-        self.assertIn("the server would not name the object", out + err)
+        self.assertIn("does not list the object under its name", out + err)
 
     def test_a_lying_listing_is_a_message_not_a_traceback(self):
         self.assertEqual(self.snapshot()[0], 0)
@@ -2606,15 +2602,9 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertTrue(snap._commit_object(fake, "r", "/d", "h" * 64 + ".part-1", "h" * 64, 10))
         self.assertEqual(fake.deleted, ["/d/" + "h" * 64 + ".part-1"])
 
-    def test_a_rename_onto_a_taken_name_makes_a_copy_and_it_is_judged(self):
-        """The server's rename is create-or-duplicate (measured on CE 13.0.28).
-
-        The old code returned True on the rename's 200 and never looked: a
-        damaged wrong-size object under <sha> then blocked every later snapshot
-        that needed the content, each retry leaving another full-size copy
-        (REVIEW.sonnet-5.5 E7, reproduced on the real server; the stub models
-        the duplicate since 0.9.13).
-        """
+    def test_a_rename_onto_a_taken_name_makes_a_copy_that_is_left_alone(self):
+        """The server's rename is create-or-duplicate (measured on CE 13.0.28).  The commit lists the folder
+        afterwards and says whether a file of the right size holds the name; it deletes nothing."""
         sha = "h" * 64
 
         class Fake:
@@ -2623,50 +2613,39 @@ class PayloadRetentionTests(_PayloadFixture):
                 self.files: dict[str, bytes] = {sha: b"stale"}
 
             def rename_entry(self, rid, path, new):
-                # Create-or-duplicate on leaf names, like the server's API.
                 src = path.rsplit("/", 1)[-1]
                 if src not in self.files:
                     return False
-                if new in self.files:
+                if new in self.files:          # create-or-duplicate on leaf names, like the server's API
                     self.files[f"{new} (1)"] = self.files.pop(src)
                     return True
                 self.files[new] = self.files.pop(src)
                 return True
 
             def list_dir(self, rid, directory):
-                return [
-                    {"name": name, "size": len(body)} for name, body in self.files.items()
-                ]
+                return [{"name": name, "size": len(body)} for name, body in self.files.items()]
 
             def delete_entry(self, rid, path):
-                leaf = path.rsplit("/", 1)[-1]
-                self.deleted.append(leaf)
-                self.files.pop(leaf, None)
+                self.deleted.append(path.rsplit("/", 1)[-1])
                 return True
 
-        # Wrong-size object under the hash name: replaced by the good one.
+        # A wrong-size object under the hash name: not stored (the next run repairs it by overwriting); nothing deleted.
         wrong = Fake()
         wrong.files[f"{sha}.part-1"] = b"good-bytes-here"
-        ok = snap._commit_object(wrong, "r", "/d", f"{sha}.part-1", sha, 15)
-        self.assertTrue(ok)
-        self.assertEqual(wrong.files.get(sha), b"good-bytes-here")
-        self.assertNotIn(f"{sha} (1)", wrong.files, "the duplicate copy must be swept")
+        self.assertFalse(snap._commit_object(wrong, "r", "/d", f"{sha}.part-1", sha, 15))
+        self.assertEqual(wrong.files[sha], b"stale")
+        self.assertEqual(wrong.deleted, [])
 
-        # Right-size object with different planted bytes: left alone and the
-        # copy dropped -- S17's missing scenario (nothing would have failed if
-        # this branch overwrote an object that was already correct).
+        # The right bytes under the name already: stored; the numbered copy stays, the right object is never replaced.
         right = Fake()
         right.files[sha] = b"x" * 15
         right.files[f"{sha}.part-1"] = b"y" * 15
-        ok = snap._commit_object(right, "r", "/d", f"{sha}.part-1", sha, 15)
-        self.assertTrue(ok)
-        self.assertEqual(right.files.get(sha), b"x" * 15, "a correct object is never replaced")
-        self.assertNotIn(f"{sha} (1)", right.files)
-        self.assertNotIn(sha, right.deleted, "the right-sized object was not deleted")
+        self.assertTrue(snap._commit_object(right, "r", "/d", f"{sha}.part-1", sha, 15))
+        self.assertEqual(right.files[sha], b"x" * 15)
+        self.assertEqual(right.deleted, [])
 
-    def test_a_stale_listing_does_not_delete_the_object_another_writer_just_settled(self):
-        """gemini-4-hydrogen-E1: two writers settle one damaged object from the same listing; the
-        second one's delete would take the first one's good result and leave nothing."""
+    def test_a_commit_never_deletes_what_it_did_not_create(self):
+        """Replaces the stale-listing tests: with no delete by a judgment there is no stale judgment to make."""
         sha = "h" * 64
 
         class Fake:
@@ -2679,9 +2658,8 @@ class PayloadRetentionTests(_PayloadFixture):
 
             def list_dir(self, rid, directory):
                 self.reads += 1
-                if self.reads == 1:      # what this writer saw: damage and its own copy
+                if self.reads == 1:
                     return [{"name": sha, "size": 3}, {"name": f"{sha} (1)", "size": 15}]
-                # by now the other writer has put the whole object under the name
                 return [{"name": sha, "size": 15}, {"name": f"{sha} (1)", "size": 15}]
 
             def delete_entry(self, rid, path):
@@ -2689,31 +2667,72 @@ class PayloadRetentionTests(_PayloadFixture):
                 return True
 
         fake = Fake()
-        self.assertTrue(snap._commit_object(fake, "r", "/d", f"{sha}.part-1", sha, 15))
-        self.assertNotIn(sha, fake.deleted)
+        snap._commit_object(fake, "r", "/d", f"{sha}.part-1", sha, 15)
+        self.assertEqual(fake.deleted, [])
 
-    def test_a_damaged_copy_another_writer_already_deleted_does_not_strand_the_duplicate(self):
-        """gemini-4-hydrogen-S2-7: ``delete_entry`` said False for a name that was already gone, and the
-        whole copy was left under ``<sha> (1)``; lfs.py ignores that result and the move says if the name is free."""
-        sha = "h" * 64
+    def test_a_damaged_object_is_overwritten_from_a_verified_copy_and_nothing_is_deleted_or_renamed(self):
+        data = b"payload-bytes" * 100
+        sha = hashlib.sha256(data).hexdigest()
+        folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "f.bin").write_bytes(data)
 
         class Fake:
-            def __init__(self):
-                self.renamed = []
-
-            def rename_entry(self, rid, path, new):
-                self.renamed.append((path.rsplit("/", 1)[-1], new))
-                return True
+            def __init__(self, listing):
+                self.listing = listing
+                self.calls = []
 
             def list_dir(self, rid, directory):
-                return [{"name": sha, "size": 3}, {"name": f"{sha} (1)", "size": 15}]
+                self.calls.append("list")
+                return self.listing
 
-            def delete_entry(self, rid, path):
-                return False      # somebody else got there first
+            def upload_file(self, rid, directory, name, content, replace=False, **kw):
+                self.calls.append(("upload", name, replace, content.read()))
+                self.listing = [{"name": sha, "size": len(data)}]
+                return True
 
-        fake = Fake()
-        self.assertTrue(snap._commit_object(fake, "r", "/d", f"{sha}.part-1", sha, 15))
-        self.assertIn((f"{sha} (1)", sha), fake.renamed)
+            def delete_entry(self, *a):
+                self.calls.append("delete")
+                return True
+
+            def rename_entry(self, *a):
+                self.calls.append("rename")
+                return True
+
+        damaged = Fake([{"name": sha, "size": 5}])
+        self.assertEqual(snap._repair_object(damaged, "r", "/d", folder, "f.bin", sha, len(data), None), "stored")
+        uploads = [c for c in damaged.calls if isinstance(c, tuple)]
+        self.assertEqual([(u[1], u[2], u[3]) for u in uploads], [(sha, True, data)])
+        self.assertNotIn("delete", damaged.calls)
+        self.assertNotIn("rename", damaged.calls)
+
+        self.assertEqual(snap._repair_object(Fake([]), "r", "/d", folder, "f.bin", sha, len(data), None), "fresh")
+        again = Fake([{"name": sha, "size": len(data)}])
+        self.assertEqual(snap._repair_object(again, "r", "/d", folder, "f.bin", sha, len(data), None), "stored")
+        self.assertEqual([c for c in again.calls if c != "list"], [])
+        a_folder = Fake([{"name": sha, "type": "dir"}])
+        self.assertTrue(snap._repair_object(a_folder, "r", "/d", folder, "f.bin", sha, len(data), None).startswith("failed:"))
+        self.assertEqual([c for c in a_folder.calls if c != "list"], [])
+
+    def test_a_source_that_changed_is_never_uploaded_onto_the_name_for_a_repair(self):
+        data = b"payload-bytes" * 100
+        sha = hashlib.sha256(data).hexdigest()
+        folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "f.bin").write_bytes(b"other" * 260)           # same length, other bytes
+
+        class Fake:
+            uploads = 0
+
+            def list_dir(self, rid, directory):
+                return [{"name": sha, "size": 5}]
+
+            def upload_file(self, *a, **kw):
+                Fake.uploads += 1
+                return True
+
+        self.assertEqual(snap._repair_object(Fake(), "r", "/d", folder, "f.bin", sha, len(data), None), "changed")
+        self.assertEqual(Fake.uploads, 0)
 
     def test_a_copy_of_the_wrong_size_is_never_moved_onto_the_name(self):
         sha = "h" * 64
