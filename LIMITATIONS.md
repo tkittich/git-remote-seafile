@@ -1,6 +1,6 @@
 # Limitations: read this before deciding to use this tool
 
-This page is about **v0.10.15**. A Seafile server stores files and runs no git. It has no "change this only if nothing else changed", no lock it enforces, and no deadline for a request already sent. This tool does what a client can do on top of that. It **cannot give the guarantees of a git server**. If you need those, use a git server.
+This page is about **v0.10.16**. A Seafile server stores files and runs no git. It has no "change this only if nothing else changed", no lock it enforces, and no deadline for a request already sent. This tool does what a client can do on top of that. It **cannot give the guarantees of a git server**. If you need those, use a git server.
 
 "Not guaranteed" means a way to lose something is known. "No known loss" is not a proof.
 

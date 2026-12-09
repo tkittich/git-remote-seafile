@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.16] - 2026-12-09
+
+A fixes-only release of the 0.10 line, from the review of `check-auth`, `desktop-url`, `lfs-transfer` and `--payload-view` (round 64).
+
 From the review of `check-auth`, `desktop-url`, `lfs-transfer` and `--payload-view` (round 64).
 
 - `--payload-view-replace` now deletes only a view this tool finished for the same vault: every
@@ -2431,6 +2435,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.16]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.15...v0.10.16
 [0.10.15]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.14...v0.10.15
 [0.10.14]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.13...v0.10.14
 [0.10.13]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.12...v0.10.13

@@ -33,7 +33,7 @@ A Seafile server stores files and runs no git, so this tool cannot give the guar
 - **Do not put a caching proxy in front of Seafile.**
 - **Not guaranteed:** deleting a remote branch when a request is delayed or repeated; a push that stalls while someone deletes the branch (it brings the branch back); `unlock --force` while a push may be stalled; `payload gc` with deletion run by a client older than v0.10.10 while another machine writes to the same vault.
 - **Keep library history and another full clone.**
-- **Do not use 0.11.** It is not released. If `uv tool list`, `pipx list` or `pip show git-remote-seafile` reports 0.11 (an unpinned install took it from `main` while `main` held it), uninstall it and install v0.10.15. v0.10.15 does not have the commands 0.11 added (`seafile-blob`, `sfblob`, `sfsnap`); the snapshot tool is there as `git seafile-snapshot`.
+- **Do not use 0.11.** It is not released. If `uv tool list`, `pipx list` or `pip show git-remote-seafile` reports 0.11 (an unpinned install took it from `main` while `main` held it), uninstall it and install v0.10.16. v0.10.15 does not have the commands 0.11 added (`seafile-blob`, `sfblob`, `sfsnap`); the snapshot tool is there as `git seafile-snapshot`.
 - **Several people on one repository? Upgrade every machine to v0.10.14 or later.** With an older one, a push that stalls (a sleeping laptop) can overwrite another person's push that reported success.
 - **Using v0.10.8 or older? Upgrade every machine.** There, pushing a branch or tag `a` while the remote holds `a/...` **deletes all of those** and reports success. Until every machine is upgraded, do not use such names. To get branches back, see [RUNBOOK.md](RUNBOOK.md) section 3.1.
 - v0.10.7 and older have more: full `gc` can delete commits, and two machines repairing one damaged object can lose it.
@@ -44,8 +44,8 @@ All limitations: [LIMITATIONS.md](LIMITATIONS.md). The full table and the recomm
 
 ```bash
 # 1. Install (the snapshot tool comes with it; both land on your PATH)
-uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.15
-#    or: pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.15
+uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.16
+#    or: pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.16
 
 # 2. Check the login and the destination. With the Seafile desktop client
 #    installed and signed in there is nothing to configure.
