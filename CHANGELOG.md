@@ -7,6 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+From the review of `check-auth`, `desktop-url`, `lfs-transfer` and `--payload-view` (round 64).
+
+- `--payload-view-replace` now deletes only a view this tool finished for the same vault: every
+  finished view has a `<name>.grs-view` file beside it, written last. A folder without it (another
+  vault's store, a build that stopped half way, a view made by an older version) is left and
+  reported; delete such a folder by hand once. A failed build says it is unfinished.
+  View names with edge spaces or dots, control characters, or ending `.grs-view` are refused.
+- LFS download: the content is hashed before it is handed to git-lfs; a same-size damaged object on
+  the server is an error, not an installed file. An upload that finds another uploader's identical
+  object no longer leaves its `.part-` file behind.
+- `check-auth` and `doctor`: a 200 answer without an account email (a proxy, a login page) is no
+  longer "authenticated".
+- `desktop-url` on a library's top folder says the URL means the library's default folder.
+
 ## [0.10.15] - 2026-12-08
 
 A fixes-only release of the 0.10 line, from reviews of the commands not reviewed before.
