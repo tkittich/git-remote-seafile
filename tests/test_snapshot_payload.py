@@ -3079,6 +3079,54 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertNotEqual(self.server_files()["/pvault-view/current/big1.bin"], self.big1)
 
+    def test_replace_deletes_only_a_finished_view_of_this_vault(self):
+        """--payload-view-replace is a delete: it needs proof the folder is a finished view of this vault."""
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "current")[0], 0)
+        self.assertIn("/pvault-view/current.grs-view", self.server_files())     # written last
+        # A folder of someone else's at the same place, e.g. another vault's store: no marker, not touched.
+        self.stub.files[REPO_ID]["/pvault-view/payload/ab/precious"] = b"someone else's object"
+        rc, out, err = self.view("--payload-view-name", "payload", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("not a finished view of this vault", out + err)
+        self.assertEqual(self.server_files()["/pvault-view/payload/ab/precious"], b"someone else's object")
+        # A marker that names another vault proves nothing either.
+        self.stub.files[REPO_ID]["/pvault-view/other.grs-view"] = b'{"vault": "/elsewhere"}\n'
+        self.stub.files[REPO_ID]["/pvault-view/other/f"] = b"x"
+        rc, out, err = self.view("--payload-view-name", "other", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(self.server_files()["/pvault-view/other/f"], b"x")
+        # Without --replace the message does not offer a flag that would not work.
+        rc, out, err = self.view("--payload-view-name", "payload")
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("or pass --payload-view-replace", out + err)
+
+    def test_a_view_that_stops_half_way_is_not_marked_and_is_not_replaced(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        calls = []
+        real = snap._place_object
+
+        def failing(*a, **k):
+            calls.append(1)
+            if len(calls) == 2:
+                raise snap.SnapshotError("the server would not rename an object")
+            return real(*a, **k)
+
+        with unittest.mock.patch.object(snap, "_place_object", failing):
+            rc, out, err = self.view("--payload-view-name", "half")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("is unfinished", out + err)
+        self.assertNotIn("/pvault-view/half.grs-view", self.server_files())
+        rc, out, err = self.view("--payload-view-name", "half", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("not a finished view", out + err)
+
+    def test_view_names_a_server_could_read_as_another_folder_are_refused(self):
+        for bad in (" v", "v ", ".v", "v.", "a\tb", "x.grs-view"):
+            rc, out, err = self.run_tool("--payload-view", "--payload-view-name", bad, "--remote", self.remote)
+            self.assertEqual(rc, snap.EXIT_USAGE, (bad, out + err))
+            self.assertIn("plain directory name", err)
+
     def test_identical_files_in_one_directory_are_both_named(self):
         (self.src / "twin.bin").write_bytes(self.big1)
         self.assertEqual(self.snapshot()[0], 0)

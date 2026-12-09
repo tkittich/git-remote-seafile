@@ -16,6 +16,31 @@
 
 _VIEW_NAME_BYTES = 255
 
+#: A finished view <repo>-view/<name> has a small file <repo>-view/<name>.grs-view beside it, written
+#: LAST and naming the vault.  It is the proof for the one delete this tool makes in a view
+#: (--payload-view-replace): a folder without it is not known to be a finished view of this vault
+#: (another tool's folder, a build that stopped half way) and is never deleted.
+_VIEW_MARKER_SUFFIX = ".grs-view"
+
+
+def _view_marker_text(repo_path: str, snapshot: Any) -> bytes:
+    return (json.dumps({"vault": repo_path, "snapshot": snapshot, "tool": "git-seafile-snapshot"},
+                       sort_keys=True) + "\n").encode("utf-8")
+
+
+def _view_is_ours(client: Any, rid: str, marker: str, repo_path: str) -> bool:
+    """True only when the marker file exists, parses, and names this vault."""
+    from git_remote_seafile.client import read_listed_text
+
+    text = _api(lambda: read_listed_text(client, rid, marker), f"reading {marker}")
+    if not text:
+        return False
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return False
+    return isinstance(data, dict) and data.get("vault") == repo_path
+
 
 def add_payload_view_arguments(parser: Any) -> None:
     parser.add_argument(
@@ -40,7 +65,8 @@ def add_payload_view_arguments(parser: Any) -> None:
         "--payload-view-replace",
         action="store_true",
         help="with --payload-view: delete an existing view of that name first, so "
-        "'current' can be rebuilt in place",
+        "'current' can be rebuilt in place. Only a finished view of this vault is deleted "
+        "(it has a <name>.grs-view marker beside it); anything else is left and reported",
     )
 
 
@@ -58,7 +84,14 @@ def payload_view_conflicts(args: argparse.Namespace) -> list[str]:
         if not args.remote:
             problems.append("--payload-view requires --remote <url>")
         name = args.payload_view_name
-        if name is not None and (not name or "/" in name or "\\" in name or name in (".", "..")):
+        if name is not None and (
+            not name or "/" in name or "\\" in name or name in (".", "..")
+            # A server strips edge spaces and dots from a name, so such a name could address a
+            # different folder than the one checked; a control character is no name at all; the
+            # marker's own suffix would let a view's name collide with another view's marker.
+            or name != name.strip(" .") or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
+            or name.endswith(_VIEW_MARKER_SUFFIX)
+        ):
             problems.append("--payload-view-name must be a plain directory name")
     else:
         if args.payload_view_name is not None:
@@ -152,11 +185,22 @@ def payload_view(
             f"{len(absent)} object(s) of this snapshot are missing from the server (first: "
             f"{absent[0]}); a view of it would be incomplete"
         )
+    marker = f"{root}{_VIEW_MARKER_SUFFIX}"
     if _api(lambda: client.dir_exists(rid, root), f"checking {root}"):
+        ours = _view_is_ours(client, rid, marker, repo_path)
         if not replace:
             raise SnapshotError(
-                f"{root} already exists; pick another --payload-view-name or pass "
-                "--payload-view-replace"
+                f"{root} already exists; pick another --payload-view-name"
+                + (" or pass --payload-view-replace" if ours else
+                   " (it is not a finished view of this vault, so --payload-view-replace would "
+                   "not remove it: delete it by hand if it is yours)")
+            )
+        if not ours:
+            raise SnapshotError(
+                f"{root} exists but is not a finished view of this vault (no {marker} naming "
+                f"{repo_path}): a view that stopped half way, one made by an older version, or a "
+                "folder that is not a view at all. Nothing was deleted; delete it by hand if it "
+                "is yours, or pick another --payload-view-name"
             )
         if not _api(lambda: client.delete_entry(rid, root), f"removing the old {root}"):
             # delete_entry answers False for a refusal the server reports as a
@@ -166,6 +210,10 @@ def payload_view(
                 f"the server would not remove the old view {root}; delete it by hand or "
                 "pick another --payload-view-name"
             )
+        # The folder is gone, so the old marker no longer describes anything; a leftover one would
+        # make a half-built replacement look finished.
+        if not _api(lambda: client.delete_entry(rid, marker), f"removing {marker}"):
+            raise SnapshotError(f"the server would not remove {marker}; delete it by hand and retry")
 
     skipped: list[str] = []
     seen: set[str] = set()
@@ -191,25 +239,40 @@ def payload_view(
     counted = sum(sizes[sha] for _d, _n, sha in made)
     payload_preflight(client, rid, counted, action="copies (counted at full size)")
     print(f"building {root}: {len(made)} file(s) ...", flush=True)
-    _api(lambda: client.mkdir_p(rid, root), f"creating {root}")
-    done_dirs: set[str] = set()
-    for index, (directory, shown_name, sha) in enumerate(view_order(made), 1):
-        target = root + ("/" + directory if directory else "")
-        if target not in done_dirs:
-            _api(lambda t=target: client.mkdir_p(rid, t), f"creating {target}")
-            done_dirs.add(target)
-        source_dir = f"{base}/{object_dir(sha)}"
-        _api(
-            lambda s=source_dir, h=sha, t=target, n=shown_name:
-            _place_object(client, rid, s, h, t, n),
-            f"placing {shown_name}",
-        )
-        if index % 100 == 0 or index == len(made):
-            print(f"built [{index}/{len(made)}]", flush=True)
+    try:
+        _api(lambda: client.mkdir_p(rid, root), f"creating {root}")
+        done_dirs: set[str] = set()
+        for index, (directory, shown_name, sha) in enumerate(view_order(made), 1):
+            target = root + ("/" + directory if directory else "")
+            if target not in done_dirs:
+                _api(lambda t=target: client.mkdir_p(rid, t), f"creating {target}")
+                done_dirs.add(target)
+            source_dir = f"{base}/{object_dir(sha)}"
+            _api(
+                lambda s=source_dir, h=sha, t=target, n=shown_name:
+                _place_object(client, rid, s, h, t, n),
+                f"placing {shown_name}",
+            )
+            if index % 100 == 0 or index == len(made):
+                print(f"built [{index}/{len(made)}]", flush=True)
+        # Last: only a view that was built to the end carries the marker.
+        if not _api(
+            lambda: client.upload_file(rid, f"{repo_path}-view", f"{view_name}{_VIEW_MARKER_SUFFIX}",
+                                       _view_marker_text(repo_path, manifest.get("snapshot")),
+                                       replace=True),
+            f"writing {marker}",
+        ):
+            raise SnapshotError(f"the server would not take {marker}")
+    except SnapshotError as ex:
+        raise SnapshotError(
+            f"{ex}\nThe view {root} is unfinished: do not rely on it. It carries no marker, so "
+            "--payload-view-replace will not remove it; delete it by hand, then run this again."
+        ) from None
     print(
         f"view ready: {library}:{root} ({len(made)} file(s), {human_bytes(counted)}; the server "
         "copied them without moving data, but the library's quota and size now count each "
-        "copy at its full size -- delete the view when you are done with it)"
+        f"copy at its full size -- delete the view and its {view_name}{_VIEW_MARKER_SUFFIX} file when "
+        "you are done with it)"
     )
     if skipped:
         shown = "\n  ".join(skipped[:20])
