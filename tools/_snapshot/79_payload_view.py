@@ -217,8 +217,9 @@ def payload_view(
         # was recorded when the build finished).  A folder a person emptied and refilled, renamed
         # into place or made themselves under a leftover marker has another id and is never deleted.
         have = _view_dir_id(client, rid, root)
-        ours = bool(marker_data) and marker_data.get("vault") == repo_path \
-            and bool(marker_data.get("dir_id")) and marker_data.get("dir_id") == have
+        recorded = marker_data or {}
+        ours = recorded.get("vault") == repo_path and bool(recorded.get("dir_id")) \
+            and recorded.get("dir_id") == have
         if not replace:
             raise SnapshotError(
                 f"{root} already exists; pick another --payload-view-name"
