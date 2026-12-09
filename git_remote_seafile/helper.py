@@ -1607,8 +1607,17 @@ class RemoteHelper:
                 sys.stderr.flush()
             else:
                 self._drop_empty_folders(made, lock)
+                if seen is not None:
+                    # The ref holds another value: a refused update leaves this push's value as a
+                    # conflict copy beside it, and a repeated create a numbered one; name it, as the
+                    # ordinary read-back below does.
+                    if updating:
+                        self._warn_lost_update(dst, dst_parent, dst_filename)
+                    elif creating:
+                        self._warn_numbered_copies(dst, dst_parent, dst_filename)
                 if isinstance(ex, SeafileAPIError):
-                    found = (f"; read back just now it held {seen}, not this push's commit"
+                    found = (f"; read back just now it held {seen}, not this push's commit (a write "
+                             "the server applies late would not show yet)"
                              if seen else "")
                     raise SeafileAPIError(
                         f"{ex}; the ref may or may not have been written and the write was not "

@@ -1765,6 +1765,32 @@ class TestRemoteHelper(unittest.TestCase):
             h._publish_ref("refs/heads/main", "a" * 40, None, False)
         self.assertIn("may or may not have been written", str(ctx.exception))
         self.assertIn("read back just now it held " + "b" * 40, str(ctx.exception))
+        self.assertIn("would not show yet", str(ctx.exception))
+
+    @patch("git_remote_seafile.helper.rev_parse", return_value="a" * 40)
+    def test_a_failed_update_that_lost_to_another_value_names_the_conflict_copy(self, _rev):
+        """A stale-head update whose reply is lost: the server kept the other value and stored this
+        push's beside it.  The error names that copy, as the ordinary read-back does."""
+        from git_remote_seafile.client import SeafileAPIError
+
+        h = make_helper()
+        h.client = MagicMock()
+        h.repo_id = "repo1"
+        h.repo_path = "/git-repo"
+        h._refs_cache = {}
+        h.client.head_commit_id.return_value = "head1"
+        # CAS read, second read after the head, read after the failure
+        h.client.get_file_text.side_effect = ["c" * 40, "c" * 40, "b" * 40]
+        h.client.update_file.side_effect = SeafileAPIError("Failed to update main: connection reset")
+        h.client.list_dir.return_value = [
+            {"type": "file", "name": "main"},
+            {"type": "file", "name": "main (SFConflict ci 2026-12-09-12-00-00)"},
+        ]
+        with patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(SeafileAPIError):
+                h._publish_ref("refs/heads/main", "a" * 40, "c" * 40, False)
+        self.assertIn("SFConflict", err.getvalue())
+        self.assertIn("delete it in the web UI", err.getvalue())
 
     def _format_race_helper(self, remote_refs):
         """A helper whose remote holds *remote_refs* (``{name: sha}``) under refs/heads."""
