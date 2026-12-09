@@ -21,6 +21,7 @@ no runtime dependency except `requests`, no dev dependencies.
 | `PAYLOAD.md`, `SNAPSHOT.md`, `DESIGN.md` | specifications; the code is held to them |
 | `USER_GUIDE.md`, `SNAPSHOT_GUIDE.md`, `UPGRADING.md` | the user-facing guides; `SNAPSHOT_GUIDE.md` is the old User Guide section 15 (a stub with a map stays there), `UPGRADING.md` holds the per-release "what may change" notes |
 | `CHANGELOG.md`, `.github/release-notes/` | per-release notes (checked by tests) |
+| `EDGE_CASES.md` | the catalogue of odd, rare and racy cases (server behaviour, refs, the lock, packs, LFS, the payload, commands, the machine) with the test that pins each; read the rows of your area before changing it, and add a row for every new case. `tests/test_edge_cases.py` checks that every test it names exists |
 | `RUNBOOK.md` | the operations runbook: §0 is three diagnostics, then a recipe per failure mode |
 | `ROADMAP.md` | §1 is the live backlog — review findings become its rows; §2 records what shipped, by release |
 | `review-prompt.md`, `REVIEW.*.md`, `archive/` | the prompt every review round is run from; reports land in root as `REVIEW.<commit>.<model>.md` (the commit is the reviewed checkout's short hash), are triaged into ROADMAP §1, then move to `archive/` |

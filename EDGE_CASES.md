@@ -1,0 +1,173 @@
+# Edge cases: what is strange on the server, in the network and on the machine
+
+This page lists the odd, rare and racy cases the tool has met or reasoned about, so that every release and every new design can be tested against the same list. It is a test plan, not a promise: [LIMITATIONS.md](LIMITATIONS.md) says what a user may rely on, [DESIGN.md](DESIGN.md) says why the code is shaped as it is.
+
+**How to use it.** Before changing the helper, the lock, the pack handling, the Git LFS agent or the snapshot payload, read the rows of that area. Each row says what happens and where it is tested. A change that makes a **LIMIT** row go away should turn its test around, not delete it. A new design should add a row for every new case it creates.
+
+**Classes.**
+
+| Class | Meaning |
+|---|---|
+| **SERVER** | How Seafile behaves, measured on CE or Pro 13.0 (not assumed). The tool is built on these; the test stub copies them. If a Seafile update changes one, a design that relies on it is wrong. |
+| **GUARD** | A case the tool handles on purpose; a test pins the handling. |
+| **FIXED** | A bug that was real once. The test keeps it fixed. |
+| **LIMIT** | A known way to lose or confuse something that the tool does not prevent. Listed in LIMITATIONS.md. A test pins today's behaviour so a better design shows up as a changed test. |
+| **ENV** | The machine, the file system or the language settings. |
+
+**Where each kind of case is tested.**
+
+| Mark | Where |
+|---|---|
+| `<module>::<Class>::<test>` | A unit or stub test in `tests/` (the names are checked: `tests/test_edge_cases.py` fails if a name here does not exist). |
+| drill | A multi-user drill against a throwaway container (kept with the specs, `keep_probes/multi_user/`): `mu_drill.py` (six users, slow or flaky network, clocks wrong by minutes to a day), `mu_stall.py` (a push stalled past its lock), `mu_lfs.py`, `mu_real.py` (the maintainer's own server, scratch folder only). |
+| probe | A single-purpose measurement against a container: `probe_cas*.py` (conditional write), `view_dirid.py`, `view_trash.py`, `probe_overwrite.py`, `doctor_repair.py`. |
+| none | No test. The row says why (it cannot be reproduced on a stub, or it is a gap to close). |
+
+---
+
+## 1. The server (SERVER)
+
+| ID | Case | What the server does | Tests and evidence |
+|---|---|---|---|
+| S1 | Upload onto a taken name with `replace=0`, or rename onto a taken name | Answers success and stores `name (1)` (a numbered copy). The rename reply is a redirect whose last segment names where the bytes landed. With several writers at once nearly all are told the same name | `test_e2e_conflict_copies::TestTheStubCopyCanNumberATakenName::test_with_the_fault_a_taken_name_is_numbered`; `test_rename_reply` (parser); probe `probe_overwrite.py` (M9) |
+| S2 | Upload with `replace=1` onto an existing name | Writes a new revision under the same name; two writers of the same bytes end with one file, different bytes leave a conflict copy. Not atomic in any way the client controls | probe `probe_overwrite.py` (40 of 40 safe on CE, 4 KiB); `test_upload_body_length::AgainstTheServersRuleTests::test_an_upload_the_server_stored_one_byte_too_long_is_noticed_and_sent_again` |
+| S3 | `update-api?head=<library head>` (the conditional write of an existing ref) | Replaces only if the file is unchanged since that head, or was deleted since (then it is created again); otherwise the other value stays and this write is stored as `name (SFConflict ...)`. Answers 200 either way. A name absent at that head: 441; a bad head: 500; a folder at the name is kept | `test_e2e_lost_update::TestTheConditionalWrite`; `test_e2e_lost_update::TestAWriteMadeAfterTheCheckWins::test_a_write_that_lands_as_the_head_is_read_is_not_overwritten`; probe `probe_cas.py`, `probe_cas2.py` |
+| S4 | Delete | Unconditional, by path. A delete of a path that is a folder removes everything in it. The server answers success for a path that is already gone | `test_helper::TestRemoteHelper::test_cmd_push_delete_branch`; see L1, L2 |
+| S5 | Upload link | Expires; a chunked upload (1 GiB and over) keeps a partial file by path | `test_upload_link_refresh`, `test_upload_chunked_redirect` |
+| S6 | Upload size limits | A proxy may refuse a body (413) or reset the connection above its limit; a request of about 1.75 GiB is accepted and 2 GiB is reset on the maintainer's server | `test_pack_split::TestSizeRefusal::test_a_413_is_a_refusal_whatever_the_size`; `test_pack_split::TestSplitOnRefusal::test_a_refused_pack_is_rebuilt_smaller_until_the_server_takes_it` |
+| S7 | Names | Stored in NFC; a double quote becomes `%22`; a name over 255 UTF-8 bytes is refused; case is kept | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_view_reports_two_names_that_collapse_to_one`; `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_view_name_too_long_for_its_marker_is_refused` |
+| S8 | Listings | Complete to at least 5,100 entries (paging parameters are ignored); a listed `mtime` is the server's clock; a folder entry carries an `id` that changes with anything inside it; a file entry carries its content id | `test_e2e::TestStubRealismAndRefFault::test_stub_listing_includes_mtime_and_size`; probe `view_dirid.py` |
+| S9 | A file the listing shows but the download answers 404 or empty for | Happens (a file host that cannot serve one file); "cannot tell" must never be read as "absent" | `test_client::TestAStateFileTheFolderListsIsNeverAbsent`; `test_e2e::TestAListedRefThatCannotBeReadIsNotOverwritten` |
+| S10 | A listing that answers 404 for a folder that exists, or a 5xx | Transient; must stop the caller, never read as an empty or absent folder | `test_helper::TestAnAbsentLookingRefWhoseFolderCannotBeListed::test_a_listing_that_fails_twice_refuses_the_update`; `test_e2e_listing_faults` |
+| S11 | `Date` header | Gives the server's time; without it the client falls back to its own clock and says so once | `test_client::TestClientFailsLoudly::test_get_server_time_warns_once_when_it_uses_the_local_clock`; `test_client::TestStreamingTransfers::test_server_time_offset_from_date_header` |
+| S12 | Rate limit | The server answers 429 above about 3,000 requests a minute per account; a push makes 100 to 250 requests | `test_client_retry_cap::TestARenameIsSentAgainAfterAThrottle::test_a_server_that_keeps_throttling_is_a_refusal_after_four_tries`; the limit itself was not reached in any drill (7 users on the maintainer's server) |
+| S13 | Quota and size | A server-side copy adds no blocks, but the quota and the library size count each copy at its full size; deleting frees quota at once and disk only after history expires and GC runs | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_view_says_the_quota_counts_each_copy_at_full_size` |
+| S14 | History and trash | With history on, a deleted folder is in the trash and `PUT /api2/repos/<id>/dir/revert/` with the trash's `commit_id` restores it; with history off it is gone | probe `view_trash.py`; LIMITATIONS "Library history" |
+| S15 | Folder permissions on Pro | A folder the account may not see is not listed; a recursive delete of its parent still removes its contents | `test_e2e_prune::PruneLimitTests::test_an_account_that_may_not_see_every_folder_is_refused_with_no_override`; `test_helper::PruneEmptyRefParentsTests::test_an_account_that_may_not_see_every_ref_deletes_no_folder`; real-server `test_realserver::SharedUserTests` |
+| S16 | Library deleted, moved or renamed in the web UI | Looks like an empty remote (404); a fetch with `--prune` would delete every tracking branch | `test_e2e::TestAVanishedRepositoryIsRecognisedWhateverTheRefspec`; `test_git_util::AdvertisedRecordTests` |
+| S17 | Desktop sync of the remote's library, or edits in the web UI | Not supported: sync clients rewrite names and mtimes, the web UI can delete or restore files | LIMITATIONS "Supported setups"; none (cannot be reproduced on the stub) |
+
+## 2. Refs and pushes
+
+| ID | Case | What happens | Class | Tests and evidence |
+|---|---|---|---|---|
+| R1 | Two pushes of one branch at once | The lock queues them; the second is refused `fetch first` if the branch moved | GUARD | `test_e2e_lost_update`; drill `mu_drill.py` (0 violations, only `fetch first`) |
+| R2 | A write that lands after the check | The conditional write keeps the other value and stores ours as a conflict copy; the read-back sees the other value and refuses | GUARD | `test_e2e_lost_update::TestAWriteMadeAfterTheCheckWins`; `test_helper::TestPushRefReadBack::test_a_conflict_copy_beside_the_ref_is_reported_not_swallowed` |
+| R3 | A conflict copy or numbered copy beside a ref | Ignored by fetch and `ls-remote` with a warning that names it; never read as a ref; gc and prune refuse or skip as designed | GUARD | `test_refs::TestConflictCopies::test_listing_skips_a_conflict_copy_with_a_specific_message`; `test_e2e_ref_folder::TestAPushNeverReplacesAFolderOfRefs::test_a_numbered_copy_of_a_ref_does_not_stop_gc_or_the_listing`; `test_e2e_prune::PruneRefusalTests::test_a_numbered_copy_of_a_ref_stops_it` |
+| R4 | A new branch or tag sent twice (a retrying proxy) | The second leaves `name (1)`; ignored with a warning | LIMIT | `test_e2e_conflict_copies::TestTheStubCopyCanNumberATakenName::test_with_the_fault_a_taken_name_is_numbered` |
+| R5 | A ref write whose reply is lost | One short attempt, never resent. The ref is read once: if it holds the pushed commit the push succeeds with a note, otherwise the error says what the ref held | FIXED (0.10.17) | `test_helper::TestRemoteHelper::test_a_ref_write_whose_reply_was_lost_but_which_landed_is_a_success`; `test_helper::TestRemoteHelper::test_a_failed_ref_write_says_what_the_ref_holds_when_it_is_not_this_pushs`; `test_e2e_failed_nested_push::TestAFailedNestedPushLeavesNoFolderBehind::test_a_write_that_landed_but_was_not_answered_keeps_its_folder_and_ref`; drill flaky network |
+| R6 | A stale-head update whose reply is lost | The server kept the other value; the error names the conflict copy | FIXED (0.10.17) | `test_helper::TestRemoteHelper::test_a_failed_update_that_lost_to_another_value_names_the_conflict_copy` |
+| R7 | A failed push of `a/b/c` | The empty folders it made are removed, deepest first, only while empty and only while the push holds its lease | GUARD | `test_e2e_failed_nested_push::TestAFailedNestedPushLeavesNoFolderBehind::test_the_folder_a_failed_ref_write_made_is_removed` |
+| R8 | A branch named like a folder (`a` beside `a/b`) | Refused after asking the server; a folder that appears between the question and the write is not replaced by a new branch | GUARD | `test_e2e_ref_folder::TestAPushNeverReplacesAFolderOfRefs::test_a_branch_named_like_a_folder_is_refused`; `...::test_a_folder_that_appears_after_the_check_is_not_replaced_by_a_new_branch`; `...::test_a_branch_below_a_branch_is_refused_and_the_remote_stays_readable` |
+| R9 | An update of an existing branch while a folder appears there | Would replace the folder (the server replaces a folder with `replace=1`); needs the branch deleted and `a/...` created under the lock, by an old client or the web UI | LIMIT | none (needs a second writer that ignores the lock) |
+| R10 | A ref listed but unreadable | Never overwritten or deleted; named in the error | GUARD | `test_e2e::TestAListedRefThatCannotBeReadIsNotOverwritten` (3 tests); `test_e2e_unreadable_advertised_ref` |
+| R11 | Late or repeated update of a branch that was deleted meanwhile | The conditional write creates it again, because the server treats "deleted since" as "unchanged": the deleted branch comes back | LIMIT | `test_edge_cases::EdgeCaseTests::test_a_late_conditional_update_brings_back_a_branch_deleted_since`; drill `mu_stall.py` ("LOSS REPRODUCED: delete-then-late-write", with and without skewed clocks) |
+| R12 | Late or repeated delete of a branch pushed again under that name | The delete is unconditional and removes the newer branch; the pusher's commits stay in its clone | LIMIT | `test_edge_cases::EdgeCaseTests::test_a_late_delete_removes_a_branch_pushed_again_under_that_name`; probe (a deletion marker was tried and rejected: it breaks existing versions) |
+| R13 | A machine that sleeps in the middle of a push | An update of a branch that changed is refused (conflict copy); it can bring back a deleted branch or carry out its own pending delete | LIMIT | `test_lock::TestAFailedQueueScanStillReadsTheOwnTicket::test_a_suspend_the_monotonic_clock_slept_through_still_lapses_the_lease`; drill `mu_stall.py` |
+| R14 | Deleting the last branch under a folder (`feature/x`) | Also removes the folder; a repeated request can remove a branch created there since | LIMIT | `test_helper::PruneEmptyRefParentsTests::test_the_owner_still_prunes_what_its_own_delete_emptied` |
+| R15 | `git push :refs/heads/` | Refused (would delete every branch) | GUARD | `test_helper::TestRemoteHelper::test_cmd_push_delete_branch` |
+| R16 | A remote that is empty because it was removed | `list` fails and names `git remote set-url`; a push warns | GUARD | `test_e2e::TestAVanishedRepositoryIsRecognisedWhateverTheRefspec`; `test_git_util::AdvertisedRecordTests` |
+| R17 | Two object formats (SHA-1 and SHA-256) | A push into a remote holding packs of both is refused; a remote with no refs left keeps its format | GUARD | `test_helper::TestRemoteHelper::test_a_remote_holding_packs_of_both_formats_refuses_a_push`; `test_e2e::TestPushFetchRoundTrip::test_a_remote_with_no_refs_left_keeps_its_object_format` |
+| R18 | A library restored to an older state | Branches go back with it; a clone that has the newer commits can push them again | LIMIT | `test_edge_cases::EdgeCaseTests::test_a_remote_restored_to_an_older_state_takes_a_newer_clone_back` |
+| R19 | Clients older than 0.10.13 on one repository | They overwrite a branch without the condition and can undo another's push after a stall | LIMIT | none (an old client cannot be run here); UPGRADING |
+| R20 | A caching proxy in front of the API | Not supported: an old answer can let an update replace a newer one or two clients hold the lock | LIMIT | none (S17) |
+
+## 3. The lock
+
+| ID | Case | What happens | Class | Tests and evidence |
+|---|---|---|---|---|
+| L1 | Two clients ask at the same moment | A short settlement window; a peer that started later does not take the lock | GUARD | `test_lock::TestLockSettlementWindow::test_a_peer_that_started_later_does_not_take_the_lock` |
+| L2 | A holder dies or is slow | The lease lapses and the ticket is reaped; a holder's renewal counts as progress for waiters | GUARD | `test_lock::TestWaitingIsBoundedByProgressNotByTheClockAlone::test_a_queue_that_keeps_moving_outlasts_the_flat_timeout` |
+| L3 | A suspended machine | The monotonic clock stops in a suspend; the wall clock still lapses the lease | GUARD | `test_lock::TestAFailedQueueScanStillReadsTheOwnTicket::test_a_suspend_the_monotonic_clock_slept_through_still_lapses_the_lease` |
+| L4 | A client clock wrong by minutes to a day | Ordering uses the server's `Date`; no lock is wrongly stale, nothing pushed is lost | GUARD | `test_lock::TestConcurrencyAndLocking::test_a_stalled_wall_clock_still_yields_to_a_ticket_already_on_the_remote`; drill `mu_drill.py --skew 0,300,-300,86400,-3600,45` (0 violations) and `mu_stall.py` with `MU_SKEW_A`/`MU_SKEW_B` |
+| L5 | A conflict copy of a ticket | Holds the lock for one lease, then is reaped | GUARD | `test_lock::TestConcurrencyAndLocking::test_a_conflict_copy_of_a_released_holders_ticket_holds_the_lock_for_one_lease` |
+| L6 | A ticket that is listed but cannot be read | Every strict scan fails closed and every push is refused; the message names the file and `unlock --force <url>`. Ignoring it by age was reviewed and rejected (an uncapped lease, a client clock that stands in for the server's) | GUARD | `test_lock::TestConcurrencyAndLocking::test_an_unreadable_ticket_stops_the_fence_and_the_message_names_the_file_and_the_fix`; `test_lock::TestConcurrencyAndLocking::test_corrupt_ticket_payload_is_skipped` |
+| L7 | An expired ticket nobody reaped | Not brought back over a live peer | GUARD | `test_lock::TestConcurrencyAndLocking::test_an_expired_unreaped_ticket_is_not_resurrected_over_a_live_peer` |
+| L8 | `unlock --force` | Watches the queue for one lease and refuses if it is renewed; a push stalled that long still looks abandoned | LIMIT | `test_lock::TestConcurrencyAndLocking::test_force_unlock_reports_a_partial_sweep` |
+| L9 | A push stalled past its lock while another pushes | The late write is refused for an existing branch that changed; see R11 for a deleted one | GUARD / LIMIT | drill `mu_stall.py` (update and create: no loss) |
+| L10 | No `Date` header | The local clock is used and said once; the lock stays usable | GUARD | `test_client::TestClientFailsLoudly::test_get_server_time_warns_once_when_it_uses_the_local_clock` |
+
+## 4. Packs, gc and prune
+
+| ID | Case | What happens | Class | Tests and evidence |
+|---|---|---|---|---|
+| G1 | A pack uploaded truncated under a 2xx | The upload is listed back at its size; a wrong size is removed (only a pack this push uploaded, or one the check showed at the wrong size, and only while the lock is held) | GUARD | `test_pack_split::TestSplitOnRefusal::test_a_name_the_remote_held_before_is_not_removed_by_a_refused_attempt` |
+| G2 | The upload check cannot list | Nothing is removed; the push stops and says to run it again | GUARD | `test_pack_split` (refused attempt) |
+| G3 | A pack the proxy refuses (413) | Removed, rebuilt smaller (never below 4 MiB, at most six times); the cap that worked is remembered per remote | GUARD | `test_pack_split::TestSplitOnRefusal::test_a_413_keeps_the_cap_that_worked_in_the_repository`; `test_pack_split::TestSplitOnRefusal::test_a_push_by_url_has_no_remote_to_keep_the_cap_for` |
+| G4 | A stale clone re-sends a pack the remote holds | Not uploaded again | GUARD | `test_e2e_stale_clone_pack` |
+| G5 | The lock is lost during gc cleanup | The remaining deletions stop and are reported; gc exits non-zero | GUARD | `test_gc::TestGcRecoveryAndFencing`; `test_gc::TestRemoteGC::test_gc_aborts_and_preserves_packs_if_lock_lost_before_cleanup` |
+| G6 | `gc` never frees space | A repository does not shrink; secrets pushed once stay until `gc --prune` | LIMIT | `test_e2e_prune::PruneTests::test_a_deleted_branch_is_set_aside_by_one_run_and_dropped_by_a_later_one` |
+| G7 | `gc --prune`: set aside first, drop in a later run | A restored ref is rescued whatever the age; a pack restored from the trash waits the grace period again; a failed record write deletes nothing | GUARD | `test_e2e_prune::PruneTests::test_a_restored_ref_is_rescued_by_the_next_run_whatever_the_age`; `test_e2e_prune::PruneLimitTests::test_a_pack_restored_from_the_trash_waits_the_grace_period_again`; `test_e2e_prune::PruneLimitTests::test_an_unreadable_record_is_said_and_drops_nothing` |
+| G8 | A push stalled longer than the prune grace | Can lose what it needs (it is still in that clone) | LIMIT | none (needs a clock jump of the grace period) |
+| G9 | Machines older than 0.10.10 running payload gc | Delete at once and can remove an object just reused | LIMIT | none (an old client) |
+| G10 | The tail merge after a push | Waits at most 15 s for the lock; never fails the push | GUARD | `test_e2e_lost_update::TestTheAutomaticMergeDoesNotQueueForLong::test_it_waits_no_longer_than_before` |
+
+## 5. Git LFS
+
+| ID | Case | What happens | Class | Tests and evidence |
+|---|---|---|---|---|
+| F1 | Two uploaders of one object | Each uploads under its own `.part-` name and renames; a peer that stored the same bytes first leaves no copy | GUARD | `test_lfs::TestLFSUploadAgainstTheStub::test_a_peer_that_stored_the_same_bytes_first_leaves_no_conflict_copy` |
+| F2 | The rename names no landing | An error; nothing else is touched | FIXED | `test_lfs::TestLFSUploadAgainstTheStub::test_a_rename_that_names_no_landing_is_an_error_and_touches_no_other_name` |
+| F3 | An object of the wrong size under the oid | Replaced only by bytes that hash to the oid; a short or wrong local file replaces nothing | GUARD | `test_lfs::TestLFSUploadAgainstTheStub::test_a_short_local_object_never_replaces_a_good_remote_one`; `...::test_a_local_object_that_does_not_hash_to_the_oid_replaces_nothing` |
+| F4 | A same-size damaged object on the server | Not found by the upload's size check (accepted collateral); the download hashes the content and refuses it | GUARD | `test_lfs::TestLFSTransferAgent::test_lfs_download_of_a_same_size_wrong_content_object_is_an_error` |
+| F5 | A download shorter than announced, or without a size | Refused when the size is known; the hash covers the rest | GUARD | `test_lfs::TestLFSTransferAgent::test_lfs_download_flags_a_size_mismatch` |
+| F6 | An empty object | Downloaded and hashed | GUARD | `test_lfs::TestLFSUploadAgainstTheStub::test_an_empty_object_is_downloaded_and_hashed` |
+| F7 | The server answers 2xx for a failed upload | The upload is read back from a listing; a mismatch is an error | FIXED | `test_lfs::TestLFSUploadAgainstTheStub::test_a_rename_the_server_does_not_perform_is_an_error_and_leaves_no_part_file` |
+| F8 | Our rename did not happen but a peer's identical object is there | Success; our `.part-` file is removed | FIXED (0.10.16) | `test_lfs::TestLFSUploadAgainstTheStub::test_our_part_file_is_dropped_when_a_peer_settled_the_object_and_our_rename_did_not_happen` |
+| F9 | Two machines repairing one damaged object at the same moment | Can leave it only under a numbered name or report it not stored; run the push again from one machine | LIMIT | `test_settle_two_writers`; probe `probe_overwrite.py` (the planned overwrite repair, not built) |
+| F10 | A path in the object id | Refused | GUARD | `test_lfs::TestLFSTransferAgent::test_lfs_rejects_invalid_oid_path_traversal` |
+| F11 | A library name with a space | The agent URL is quoted; a split URL is refused | GUARD | `test_lfs_setup::TestLfsSetup::test_the_transfer_agent_refuses_a_url_git_lfs_split` |
+| F12 | No git folder found by `lfs-transfer` | Looks at `GIT_DIR` and `./.git`; warns when none | FIXED (0.10.17) | `test_cli::TestCLISetHeadAndLFSTransfer::test_lfs_transfer_without_a_git_folder_falls_back_to_the_repository_folder_or_warns` |
+
+## 6. The snapshot payload and views
+
+| ID | Case | What happens | Class | Tests and evidence |
+|---|---|---|---|---|
+| P1 | `--payload-view-replace` | Deletes only a view this version finished for the same vault, and only if the folder is exactly as built: a marker `<name>.grs-view` naming the vault and the folder's id | GUARD | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_replace_deletes_only_a_finished_view_of_this_vault`; `...::test_a_marker_proves_the_folder_it_was_written_for_and_no_other`; probe `view_dirid.py` (CE and Pro) |
+| P2 | A view deleted by hand but its marker left, then the user's own folder of that name | Not deleted | GUARD | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_marker_proves_the_folder_it_was_written_for_and_no_other` |
+| P3 | A marker with no folder | Removed before a new build (if it names this vault); another vault's is left and the run refused | GUARD | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_marker_without_its_folder_is_removed_before_a_new_build` |
+| P4 | A view build that stops half way | No marker, so replace never removes it; the message says it may be unfinished | GUARD | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_view_that_stops_half_way_is_not_marked_and_is_not_replaced` |
+| P5 | The marker cannot be deleted | Nothing is deleted | GUARD | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_replace_whose_marker_cannot_be_removed_deletes_nothing` |
+| P6 | A file added to the view between the check and the delete | The id is read again just before the delete; a change stops the replace. A file added after that is removed, and is in the trash only while library history is on | GUARD / LIMIT | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_file_added_between_the_check_and_the_delete_stops_the_replace`; probe `view_trash.py` |
+| P7 | Two refreshes of one view name at once | One lock for a vault's views: the second waits or stops with a message | FIXED (0.10.17) | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_view_is_built_under_the_vault_views_lock` |
+| P8 | A file named with the hash of another object in the same folder | Left out and reported (the copy-then-rename would move the wrong file) | FIXED (0.10.17) | `test_snapshot_payload::ViewOrderTests::test_a_name_that_is_the_hash_of_another_object_in_the_folder_is_found` |
+| P9 | A file named by its own hash | Placed last in its folder | FIXED | `test_snapshot_payload::ViewOrderTests::test_a_file_named_by_its_own_hash_is_placed_after_a_copy_of_the_same_bytes` |
+| P10 | View names | No edge spaces, trailing dots, control characters or `.grs-view` suffix; too long for the marker; NFC | GUARD | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_view_names_a_server_could_read_as_another_folder_are_refused`; `...::test_a_view_name_too_long_for_its_marker_is_refused` |
+| P11 | Two names that are one name on the server (NFC twins) | Reported; one is left out | GUARD | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_view_reports_two_names_that_collapse_to_one` |
+| P12 | An object missing from the server | The view is refused before anything is built | GUARD | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_a_view_is_refused_when_objects_are_missing` |
+| P13 | A hostile manifest (a path that leaves the folder, a bad snapshot id) | Refused before any write | GUARD | `test_snapshot_payload::PayloadManifestAndSelectionTests::test_a_symlink_in_the_tree_cannot_carry_a_payload_write_outside` |
+| P14 | Names Windows cannot hold, names over 255 bytes, a volume that folds names | Set aside or warned about; never silently merged | ENV | `test_snapshot_payload::PayloadManifestAndSelectionTests::test_windows_name_rules`; `test_snapshot_tool::RestoreNameLimitTests::test_a_volume_that_counts_bytes_sets_aside_a_name_over_255_of_them` |
+| P15 | A deleted branch that a scheduled vault still pushes | Comes back; a keep job stops on a deleted branch | LIMIT | `test_snapshot_payload::LostRefConsentTests::test_a_keep_job_stops_on_a_deleted_branch_and_nothing_is_touched` |
+| P16 | A restore drill | A good snapshot passes and its folder is removed; a damaged object fails it and keeps the folder | GUARD | `test_snapshot_runreport::RestoreDrillTests::test_a_good_snapshot_passes_and_the_directory_is_removed`; `test_snapshot_runreport::RestoreDrillTests::test_a_damaged_object_fails_the_drill_and_keeps_the_directory` |
+
+## 7. Commands
+
+| ID | Case | What happens | Class | Tests and evidence |
+|---|---|---|---|---|
+| C1 | `check-auth` answered 200 with something that is not an account (a proxy, a login page, `{}`) | An error, not "authenticated" | FIXED (0.10.16) | `test_cli::TestCLICheckAuth::test_check_auth_with_an_object_that_names_no_account_is_an_error` |
+| C2 | `desktop-url` of a library's top folder | The URL means the library's default folder `/git-repo`; a note says so; a library with no recorded server uses the default account's and says so | GUARD | `test_cli::TestCLICheckAuth::test_desktop_url_of_a_library_top_folder_says_what_the_url_means` |
+| C3 | `repair` of a truncated pack | Names the pack and says to delete it and its `.idx` by hand; after that it rebuilds from a full clone. It never deletes a damaged pack itself | GUARD | `test_repair`; probe `doctor_repair.py` (Pro) |
+| C4 | `repair` when the repository and the temporary folder are on different drives | Works | FIXED (0.10.15) | `test_repair` |
+| C5 | `doctor` and `check-safety` with the safety checks switched off | Say so instead of saying the checks passed | FIXED (0.10.15) | `test_r61_commands` |
+| C6 | `login` with an unreadable credentials file | Keeps the file | FIXED (0.10.15) | `test_login` |
+
+## 8. The machine (ENV)
+
+| ID | Case | What happens | Tests and evidence |
+|---|---|---|---|
+| E1 | The C locale with no UTF-8 mode | Git's output is read as UTF-8; a non-ASCII path survives | CI legs in `.github/workflows/ci.yml` (`test_ci_locale_legs::LocaleLegsTests::test_python_is_not_allowed_to_coerce_the_c_locale_away`) |
+| E2 | No git identity | A test brings its own; a vault run says what to set | `test_snapshot_payload`, tests run with `GIT_CONFIG_GLOBAL` pointing at an empty file |
+| E3 | A non-UTF-8 file name, a symlink, a name with a colon on Windows | Skipped on a volume that cannot hold it, tested elsewhere | `test_snapshot_tool::OddNameAndLockFailureTests::test_a_non_utf8_name_survives_an_exclude_run` (Linux CI) |
+| E4 | A 4 GiB pack on Windows with `core.autocrlf=true` | Git stalls or truncates; the helper warns | `test_helper::CheckoutStallWarningTests::test_a_4_gib_pack_on_windows_with_autocrlf_warns` |
+| E5 | pytest with its stdin capture on Windows | Breaks child processes (`WinError 6`); run the suite with `tools/run_tests_parallel.py` or `python -m unittest` | none |
+
+## 9. What is not covered, and why
+
+- A real wide-area network, two physical machines on separate networks, a proxy that retries or buffers, a cluster: none is reproduced. The drills use separate home directories, separate working folders and an injected slow or lossy link on one machine.
+- A request that arrives very late (minutes to an hour): the server sets no deadline; reproduced only by the stall drill and the stub's `upload_lost_answer` fault.
+- The server's rate limit under many real users.
+- Large repositories: the maintainer's large vault is used for restore drills, not for races.
+
+## 10. Adding to this page
+
+When a review, a drill or a user report finds a case: add a row with the next ID of its section, say what happens and which class it is, and name the test (a unit or stub test if one can show it; otherwise a drill or probe, or `none` and why). `tests/test_edge_cases.py` checks that every `<module>::<Class>::<test>` named here exists.

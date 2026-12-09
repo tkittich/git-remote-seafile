@@ -177,6 +177,7 @@ Why not just keep the repository in a synced folder, a bare repo, a bundle or a 
 
 **Run it and fix it**
 
+- [Edge cases (EDGE_CASES.md)](EDGE_CASES.md): The odd, rare and racy cases (server behaviour, races, limits) and the test that covers each; a test plan for new releases and designs.
 - [Operations Runbook (RUNBOOK.md)](RUNBOOK.md): Recovery procedures — a stuck lock, stray or conflicting refs, half-uploaded packfiles, and what to capture before opening an issue.
 - [Security Policy (SECURITY.md)](SECURITY.md): Credential handling and precedence, the threat model, TLS/private-CA and proxy configuration, and how to report a vulnerability.
 
