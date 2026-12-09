@@ -2760,6 +2760,13 @@ class PayloadRetentionTests(_PayloadFixture):
 
 
 class ViewOrderTests(unittest.TestCase):
+    def test_a_name_that_is_the_hash_of_another_object_in_the_folder_is_found(self):
+        a, b = "a" * 64, "b" * 64
+        made = [("d", "x.bin", a), ("d", a, b), ("d", b, b), ("e", a, b), ("", "y.bin", a)]
+        self.assertEqual(snap.hash_name_clashes(made), [("d", a, b)])     # (d, a): another object's hash;
+        # ("d", b, b) is named by its own hash, which view_order handles; ("e", a, b): `a` is not in e.
+
+
     def test_a_file_named_by_its_own_hash_is_placed_after_a_copy_of_the_same_bytes(self):
         """fable-S3-2 (review c305b0a): the copy for ``zz-copy.bin`` found ``<sha>`` taken, was numbered
         ``<sha> (1)``, and the rename then moved the first file; the view lost the name ``<sha>``."""
@@ -3185,6 +3192,41 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertIn("nothing was deleted", out + err)
         self.assertEqual(self.server_files(), before)
 
+    def test_a_view_is_built_under_the_vault_views_lock(self):
+        """Two runs of one view name used to interleave their deletes and copies and mark the mixed
+        result finished.  The check, delete, build and marker are one step under a lock."""
+        from git_remote_seafile import lock as lock_module
+
+        self.assertEqual(self.snapshot()[0], 0)
+        taken = []
+        real = lock_module.RemoteLock
+
+        class Recording(real):
+            def __init__(self, client, repo_id, repo_path, *a, **k):
+                taken.append(repo_path)
+                super().__init__(client, repo_id, repo_path, *a, **k)
+
+        with unittest.mock.patch.object(lock_module, "RemoteLock", Recording):
+            self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        self.assertEqual(taken, ["/pvault-view"])
+
+        class Busy:
+            def __init__(self, *a, **k):
+                pass
+
+            def __enter__(self):
+                raise lock_module.RepositoryLockedError("held by another machine")
+
+            def __exit__(self, *a):
+                return False
+
+        before = dict(self.server_files())
+        with unittest.mock.patch.object(lock_module, "RemoteLock", Busy):
+            rc, out, err = self.view("--payload-view-name", "cur", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("another run is building a view", out + err)
+        self.assertEqual(self.server_files(), before)               # nothing deleted, nothing built
+
     def test_a_file_added_between_the_check_and_the_delete_stops_the_replace(self):
         self.assertEqual(self.snapshot()[0], 0)
         self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
@@ -3233,6 +3275,27 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertIn("1 file(s) were left out", out)
         self.assertIn("cannot be held", out)
+
+    def test_a_file_named_with_the_hash_of_another_object_is_left_out_not_mixed_up(self):
+        """A copy lands under its object's hash, then is renamed.  A file named with the hash of another
+        object in the same folder took that name first, and the other object's rename moved it instead."""
+        import hashlib
+
+        # "zz-victim.bin" sorts after any hex name, so the trap (named with its hash) is placed first.
+        victim = os.urandom(4000)
+        trap = hashlib.sha256(victim).hexdigest()
+        (self.src / "sub" / "zz-victim.bin").write_bytes(victim)
+        (self.src / "sub" / trap).write_bytes(os.urandom(3000))
+        self.assertEqual(self.snapshot()[0], 0)
+        rc, out, err = self.view("--payload-view-name", "v")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("is the hash of another object in the same folder", out)
+        files = self.server_files()
+        self.assertEqual(files["/pvault-view/v/sub/zz-victim.bin"], victim)    # the right bytes, not the trap's
+        self.assertEqual(files["/pvault-view/v/sub/big2.bin"], self.big2)
+        self.assertFalse([k for k in files if k.startswith("/pvault-view/v/") and " (1)" in k], files.keys())
+        self.assertEqual(files["/pvault-view/v/big1.bin"], self.big1)
+        self.assertNotIn("/pvault-view/v/sub/" + trap, files)
 
     def test_a_view_reports_two_names_that_collapse_to_one(self):
         """fable-S3-9: the server holds NFC names, so a composed and a decomposed spelling are one name."""

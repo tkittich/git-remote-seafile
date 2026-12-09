@@ -405,6 +405,8 @@ class TestCLICheckAuth(unittest.TestCase):
         self.assertEqual(code, 0)
         self.assertEqual(mock_out.getvalue().strip(), "seafile://https://seafile.example.com/r1")
         self.assertIn("/git-repo", mock_err.getvalue())
+        # this library records no server address, so the address is the default account's: said
+        self.assertIn("records no server address", mock_err.getvalue())
 
     @patch("git_remote_seafile.cli.SeafileClient")
     def test_check_auth_failure(self, mock_client_cls):
@@ -739,6 +741,39 @@ class TestCLISetHeadAndLFSTransfer(unittest.TestCase):
             code = main()
             self.assertEqual(code, 0)
             mock_agent.run.assert_called_once()
+
+    @patch("git_remote_seafile.cli.RemoteHelper")
+    @patch("git_remote_seafile.lfs.LFSTransferAgent")
+    def test_lfs_transfer_without_a_git_folder_falls_back_to_the_repository_folder_or_warns(
+        self, mock_agent_cls, mock_helper_cls
+    ):
+        import tempfile
+
+        mock_helper_cls.return_value = MagicMock()
+        mock_agent_cls.return_value = MagicMock()
+        with tempfile.TemporaryDirectory() as td:
+            repo_git = Path(td) / "elsewhere" / ".git"
+            repo_git.mkdir(parents=True)
+            with patch("git_remote_seafile.git_util.get_git_dir", side_effect=RuntimeError("no git")), \
+                    patch.dict(os.environ, {"GIT_DIR": str(repo_git)}), \
+                    patch.object(sys, "argv", ["git-remote-seafile", "lfs-transfer", "seafile://code/repo"]):
+                self.assertEqual(main(), 0)
+            self.assertEqual(Path(mock_agent_cls.call_args.kwargs["git_dir"]).resolve(), repo_git.resolve())
+
+            mock_agent_cls.reset_mock()
+            env = {k: v for k, v in os.environ.items() if k != "GIT_DIR"}
+            cwd = os.getcwd()
+            try:
+                os.chdir(td)                                     # a folder with no .git
+                with patch("git_remote_seafile.git_util.get_git_dir", side_effect=RuntimeError("no git")), \
+                        patch.dict(os.environ, env, clear=True), \
+                        patch("sys.stderr", new_callable=io.StringIO) as err, \
+                        patch.object(sys, "argv", ["git-remote-seafile", "lfs-transfer", "seafile://code/repo"]):
+                    self.assertEqual(main(), 0)
+            finally:
+                os.chdir(cwd)
+            self.assertIsNone(mock_agent_cls.call_args.kwargs["git_dir"])
+            self.assertIn("found no git folder", err.getvalue())
 
 
 class TestCLIUnknownCommand(unittest.TestCase):

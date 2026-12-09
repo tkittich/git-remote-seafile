@@ -908,6 +908,19 @@ def _cmd_lfs_transfer(rest: list[str]) -> int:
             git_dir = get_git_dir()
         except Exception:
             pass
+        if git_dir is None:
+            # git-lfs moves a downloaded file into .git/lfs/objects, which fails across drives when
+            # the file was staged in the system temp folder: look for the repository's own folder.
+            for candidate in (os.environ.get("GIT_DIR"), ".git"):
+                if candidate and Path(candidate).is_dir():
+                    git_dir = Path(candidate).resolve()
+                    break
+        if git_dir is None:
+            sys.stderr.write(
+                "Warning: lfs-transfer found no git folder, so downloads are staged in the system "
+                "temp folder; if git-lfs then fails to move them into place (another drive), run it "
+                "from inside the repository.\n"
+            )
         agent = LFSTransferAgent(helper.client, helper.repo_id, helper.repo_path, git_dir=git_dir)
         agent.run()
         return 0
@@ -1051,6 +1064,15 @@ def _cmd_desktop_url(rest: list[str]) -> int:
             # id before it tries any name, so the URL works whatever the folder
             # is called.
             server_url = (lib.get("server_url") or client.server_url or "").rstrip("/")
+            if server_url and not lib.get("server_url"):
+                # The desktop client recorded no server for this library, so the address is the one
+                # this tool would use for any command (the most recently used account): with two
+                # accounts on different servers it can be the wrong one.
+                print(
+                    f"Note: the library records no server address; using {server_url} (the account this "
+                    "tool uses by default). Check it is the server of this library.",
+                    file=sys.stderr,
+                )
             if not server_url:
                 return _error(
                     f"Matched '{target_path}' to library '{lib['repo_id']}', but no "

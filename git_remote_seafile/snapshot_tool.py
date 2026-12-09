@@ -8462,7 +8462,20 @@ def _place_object(client: Any, rid: str, source_dir: str, sha: str, target: str,
         raise SnapshotError(f"the server would not rename an object to {name!r}")
 
 
-def view_order(made: "list[tuple[str, str, str]]") -> "list[tuple[str, str, str]]":
+def hash_name_clashes(made: "list[tuple[str, str, str]]") -> "list[tuple[str, str, str]]":
+    """Entries named with the hash of ANOTHER object placed in the same folder.
+
+    A copy lands under its object's hash and is then renamed, so such a name is taken by the first
+    copy and the other object's rename would move the wrong file.  (An entry named by its own hash is
+    handled by :func:`view_order`.)
+    """
+    shas_in: dict[str, set[str]] = {}
+    for directory, _name, sha in made:
+        shas_in.setdefault(directory, set()).add(sha)
+    return [(d, n, s) for d, n, s in made if n != s and n in shas_in[d]]
+
+
+def view_order(made:"list[tuple[str, str, str]]") -> "list[tuple[str, str, str]]":
     """The order a view is built in: within a folder, a file named by its own hash goes last.
 
     A server-side copy lands under the object's hash and is then renamed.  The file named by its own hash
@@ -8473,30 +8486,12 @@ def view_order(made: "list[tuple[str, str, str]]") -> "list[tuple[str, str, str]
     return sorted(made, key=lambda entry: (entry[0], entry[1] == entry[2], entry[1], entry[2]))
 
 
-def payload_view(
-    remote: str, ref: str, *, name: str | None, replace: bool, vault: Path | None = None
+def _replace_and_build(
+    client: Any, rid: str, library: str, base: str, repo_path: str, root: str, view_name: str,
+    manifest: dict[str, Any], files: list[dict[str, Any]], replace: bool,
 ) -> int:
-    manifest = _manifest_at(remote, ref)
-    files = validate_manifest(manifest, Path(tempfile.gettempdir()) / "grs-view-validate")
-    library, base, server_url = payload_location(remote)
-    repo_path = base[: -len("/payload")]
-    client = _api(lambda: _open_client(server_url), "opening the Seafile client")
-    rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
-    view_name = name or manifest.get("snapshot")
-    if view_name:
-        # the server holds names in NFC; a decomposed spelling would never match its listing
-        view_name = unicodedata.normalize("NFC", view_name)
-    if not view_name:
-        raise SnapshotError("the manifest names no snapshot id; give the view a name")
-    root = f"{repo_path}-view/{view_name}"
-
-    held = _remote_objects(client, rid, base, {item["sha256"] for item in files})
-    absent = [item["path"] for item in files if held.get(item["sha256"]) != item["size"]]
-    if absent:
-        raise SnapshotError(
-            f"{len(absent)} object(s) of this snapshot are missing from the server (first: "
-            f"{absent[0]}); a view of it would be incomplete"
-        )
+    """Check, replace and build one view.  The caller holds the view lock: two runs of one view
+    name used to interleave their deletes and copies and mark the mixed result finished."""
     marker = f"{root}{_VIEW_MARKER_SUFFIX}"
     marker_data = _view_marker(client, rid, marker)
     if not _api(lambda: client.dir_exists(rid, root), f"checking {root}"):
@@ -8571,6 +8566,15 @@ def payload_view(
         seen.add(shown)
         made.append(("/".join(parts[:-1]), parts[-1], item["sha256"]))
 
+    # A copy lands under its object's hash and is then renamed.  A file named with the hash of ANOTHER
+    # object placed in the same folder would take that name first, and the other object's rename would
+    # move this file instead (the wrong bytes under a right-looking name).  Such a file is reported
+    # and left out, as one the server cannot name is.
+    clashing = hash_name_clashes(made)
+    for d, n, _s in clashing:
+        skipped.append(f"{d + '/' if d else ''}{n}: its name is the hash of another object in the same folder")
+    made = [entry for entry in made if entry not in clashing]
+
     # A server-side copy adds no blocks, but the library's quota counts each copy
     # at its full size (measured, SNAPSHOT.md 15.1, and again on a real server:
     # a view of one 70 MiB object grew the library by 70.0 MiB): a view of a
@@ -8625,6 +8629,45 @@ def payload_view(
         more = f"\n  ... and {len(skipped) - 20} more" if len(skipped) > 20 else ""
         print(f"Warning: {len(skipped)} file(s) were left out of the view:\n  {shown}{more}")
     return 0
+
+
+def payload_view(
+    remote: str, ref: str, *, name: str | None, replace: bool, vault: Path | None = None
+) -> int:
+    manifest = _manifest_at(remote, ref)
+    files = validate_manifest(manifest, Path(tempfile.gettempdir()) / "grs-view-validate")
+    library, base, server_url = payload_location(remote)
+    repo_path = base[: -len("/payload")]
+    client = _api(lambda: _open_client(server_url), "opening the Seafile client")
+    rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
+    view_name = name or manifest.get("snapshot")
+    if view_name:
+        # the server holds names in NFC; a decomposed spelling would never match its listing
+        view_name = unicodedata.normalize("NFC", view_name)
+    if not view_name:
+        raise SnapshotError("the manifest names no snapshot id; give the view a name")
+    root = f"{repo_path}-view/{view_name}"
+
+    held = _remote_objects(client, rid, base, {item["sha256"] for item in files})
+    absent = [item["path"] for item in files if held.get(item["sha256"]) != item["size"]]
+    if absent:
+        raise SnapshotError(
+            f"{len(absent)} object(s) of this snapshot are missing from the server (first: "
+            f"{absent[0]}); a view of it would be incomplete"
+        )
+    from git_remote_seafile.lock import RemoteLock, RepositoryLockedError
+
+    # One lock for the vault's views: a view is checked, deleted, built and marked as one step.
+    # Without it two scheduled refreshes of one name mixed their copies and marked the result finished.
+    try:
+        with RemoteLock(client, rid, f"{repo_path}-view"):
+            return _replace_and_build(
+                client, rid, library, base, repo_path, root, view_name, manifest, files, replace
+            )
+    except RepositoryLockedError as ex:
+        raise SnapshotError(
+            f"another run is building a view of this vault ({ex}); wait for it, then run this again"
+        ) from None
 
 
 def payload_command(args: argparse.Namespace) -> int | None:
