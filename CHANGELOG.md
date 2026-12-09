@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- A push whose connection dies while the branch is being written now reads the branch once: when it holds the pushed commit, the push reports success (with a note) instead of an error; otherwise the error also says what the branch held. The write is still never resent.
+
 ## [0.10.16] - 2026-12-09
 
 A fixes-only release of the 0.10 line, from the review of `check-auth`, `desktop-url`, `lfs-transfer` and `--payload-view` (round 64).

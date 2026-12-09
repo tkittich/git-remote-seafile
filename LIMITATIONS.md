@@ -20,7 +20,7 @@ This page is about **v0.10.16**. A Seafile server stores files and runs no git. 
 
 On single CE and Pro 13.0.29 containers, from one machine: pushes at once to different branches and to one branch, pushes killed partway, `gc` beside pushes, and Git LFS push, pull and repair. Every push that reported success was found in a fresh clone.
 
-For v0.10.14, in the same containers: six simulated users, each with its own home directory, pushing, deleting and tidying one repository for ten minutes over a slowed network, and over one with long stalls and lost requests and replies; five users pushing Git LFS files at once; and a push stalled past its lock while another user pushed. This does not cover several real machines, a real wide-area network, the server's limit of 3,000 requests a minute per account, large repositories, proxies or clusters.
+For v0.10.14, in the same containers: six simulated users, each with its own home directory, pushing, deleting and tidying one repository for ten minutes over a slowed network, and over one with long stalls and lost requests and replies; five users pushing Git LFS files at once; and a push stalled past its lock while another user pushed. For v0.10.16: the same drill with each user's clock wrong by minutes to a day (locks and tidying held), a push stalled past its lock with the two clocks 5 minutes apart and with one a day off, and the `--payload-view-replace` proofs on both containers. This does not cover several real machines, a real wide-area network, the server's limit of 3,000 requests a minute per account, large repositories, proxies or clusters.
 
 ## Everyday limits
 
@@ -47,9 +47,9 @@ These need unusual timing or an unusual setup. They are listed so that you know 
 - **Branch names that are folders** (`a` beside `a/b`) are refused after asking the server. For an update of an existing branch, a folder appearing between that question and the write would still be replaced; that needs the branch deleted and `a/...` created while your push holds the lock (an older client without it, or the web interface).
 - **A new branch or tag sent twice** (a retrying proxy, two creators without the lock) can leave a file such as `main (1)` beside it. It is ignored with a warning; delete it in the web interface.
 - **Pushes that remove the last branch under a folder** (`feature/x`) also remove the folder; a repeated request can remove a branch created there since.
-- **A failed upload check** removes packs the push believes are its own, judged from one listing.
+- **A failed upload check** removes only packs this push uploaded (a name absent from the listing taken before the push) and any pack that listing shows at the wrong size, and only while the push still holds the lock. A name that listing could not show is left. What can still be removed is a pack with the same name (the same objects) that a writer ignoring the lock, an older client than v0.10.9, uploaded in between.
 - **Two machines repairing one damaged object at exactly the same moment** (Git LFS or snapshot payload) can still leave it only under a numbered name such as `... (1)`, or report it not stored: the server can tell both that they got the same name, so a reply does not prove which copy is whose (the replies are measured; the loss is reasoned, not reproduced). Run the push or snapshot again from one machine. The repair also relies on current answers from the server.
-- **A push whose connection dies** may report an error although it succeeded: fetch before retrying.
+- **A push whose connection dies** while the branch is being written reads the branch once: if it holds your commit the push reports success (with a note), otherwise it says what it found, and the write is never resent. If that read also fails, or the connection dies at another point, it may report an error although it succeeded: fetch before retrying.
 - **A library restored to an older state** takes branches back with it; clones that have the newer commits can push them again.
 
 ## To keep your work safe

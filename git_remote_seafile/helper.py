@@ -1460,6 +1460,17 @@ class RemoteHelper:
             return []
         return absent
 
+    def _ref_after_failed_write(self, dst: str) -> str | None:
+        """The ref's text as the remote shows it after a write that failed, or ``None`` if unreadable.
+
+        One read, no retry loop and no write: it only tells the user what is there.
+        """
+        try:
+            text = self.client.get_file_text(self.repo_id, self._full_path(dst))
+        except Exception:
+            return None
+        return text.strip() if isinstance(text, str) and text.strip() else None
+
     def _drop_empty_folders(self, folders: list[str], lock: Any = None) -> None:
         """Best effort: delete the folders a failed ref write made, deepest first, while empty.
 
@@ -1582,17 +1593,30 @@ class RemoteHelper:
         except RefusedWrite:
             self._drop_empty_folders(made, lock)
             raise
-        except SeafileAPIError as ex:
-            self._drop_empty_folders(made, lock)
-            raise SeafileAPIError(
-                f"{ex}; the ref may or may not have been written and the write was not "
-                "resent -- fetch, check the remote, and push again"
-            ) from ex
-        except Exception:
-            # A dropped connection or a timeout on the mkdir or the upload link is not a
-            # SeafileAPIError, and left the same empty folder behind (fable-G0.1).
-            self._drop_empty_folders(made, lock)
-            raise
+        except Exception as ex:
+            # A dropped connection or a timeout may come after the server applied the write
+            # (a lost reply).  Reading the ref is harmless, so it is read once and the push says
+            # what it found: when the ref holds this push's own commit the push did succeed.
+            # The write is still never resent.
+            seen = self._ref_after_failed_write(dst)
+            if seen == local_sha:
+                sys.stderr.write(
+                    f"Note: the connection failed while {dst} was being written ({_flatten(ex)}), but "
+                    "the ref holds this push's commit: it was written.\n"
+                )
+                sys.stderr.flush()
+            else:
+                self._drop_empty_folders(made, lock)
+                if isinstance(ex, SeafileAPIError):
+                    found = (f"; read back just now it held {seen}, not this push's commit"
+                             if seen else "")
+                    raise SeafileAPIError(
+                        f"{ex}; the ref may or may not have been written and the write was not "
+                        f"resent{found} -- fetch, check the remote, and push again"
+                    ) from ex
+                # A dropped connection or a timeout on the mkdir or the upload link is not a
+                # SeafileAPIError, and left the same empty folder behind (fable-G0.1).
+                raise
 
         # Read the ref back.  An update that lost to another writer is answered like one that
         # won (the server keeps theirs and stores ours as a conflict copy), so an update is

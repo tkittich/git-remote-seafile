@@ -78,7 +78,9 @@ class TestAFailedNestedPushLeavesNoFolderBehind(E2ETestCase):
 
     def test_a_write_that_landed_but_was_not_answered_keeps_its_folder_and_ref(self):
         """fable-G0.3: the emptiness check is the only thing between the cleanup and a ref that
-        did land.  The stub stores the ref and answers 500; the folder lists the ref, so it stays."""
+        did land.  The stub stores the ref and answers 500; the ref and its folder stay.  Since
+        v0.10.17 the push also reads the ref once after the failure and, finding its own commit
+        there, reports the success it was (it used to exit non-zero and say "may or may not")."""
         self.stub.explicit_dirs = True
         src = self._pushed_main("landed")
         run_git(["checkout", "-q", "-b", "feature/auth/login"], src, self.env)
@@ -86,7 +88,8 @@ class TestAFailedNestedPushLeavesNoFolderBehind(E2ETestCase):
         self.stub.faults["upload_lost_answer"] = "refs/heads/feature/auth/login"
         proc = run_git(["push", "origin", "feature/auth/login"], src, self.env, check=False)
         self.stub.faults.pop("upload_lost_answer")
-        self.assertNotEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("the ref holds this push's commit: it was written", proc.stderr)
         self.assertIn("/landed/refs/heads/feature/auth/login", self.stub.files.get(REPO_ID, {}),
                       "the cleanup deleted a ref that had landed")
         self.assertIn("refs/heads/feature/auth/login", self._ls_remote("landed", src).stdout)
@@ -150,6 +153,13 @@ class TestTheCleanupIsCarefulWhatItDeletes(unittest.TestCase):
             with self.assertRaises(SeafileAPIError):
                 h._publish_ref("refs/heads/feature/x", "a" * 40, None, False, lock)
         drop.assert_called_once_with(["/r/refs/heads/feature"], lock)
+
+    def test_a_folder_that_lists_anything_is_never_deleted(self):
+        """The emptiness check, kept as a test of its own now that a landed write is recognised first."""
+        h, client, lock = self._helper({"/r/refs/heads/feature"})
+        client.list_dir.return_value = [{"type": "file", "name": "x"}]
+        h._drop_empty_folders(["/r/refs/heads/feature"], lock)
+        client.delete_entry.assert_not_called()
 
     def test_a_lease_that_is_not_ours_deletes_nothing(self):
         h, client, lock = self._helper({"/r/refs/heads/feature"}, lock_owned=False)

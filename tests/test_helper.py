@@ -1730,6 +1730,42 @@ class TestRemoteHelper(unittest.TestCase):
         self.assertIn("may or may not have been written", str(ctx.exception))
         self.assertIn("was not resent", str(ctx.exception))
 
+    @patch("git_remote_seafile.helper.rev_parse", return_value="a" * 40)
+    def test_a_ref_write_whose_reply_was_lost_but_which_landed_is_a_success(self, _rev):
+        """The connection dies after the server applied the write.  The ref holds this push's
+        commit, so the push did succeed: it says so, and does not resend."""
+        from git_remote_seafile.client import SeafileAPIError
+
+        h = make_helper()
+        h.client = MagicMock()
+        h.repo_id = "repo1"
+        h.repo_path = "/git-repo"
+        h._refs_cache = {}
+        # the CAS read (absent), the read after the failure, the read-back of the write
+        h.client.get_file_text.side_effect = [None, "a" * 40, "a" * 40]
+        h.client.upload_file.side_effect = SeafileAPIError("Failed to upload main: connection reset")
+        with patch("sys.stderr", new_callable=io.StringIO) as err:
+            ok = h._publish_ref("refs/heads/main", "a" * 40, None, False)
+        self.assertTrue(ok)
+        self.assertIn("the ref holds this push's commit: it was written", err.getvalue())
+        self.assertEqual(h.client.upload_file.call_count, 1)             # never resent
+
+    @patch("git_remote_seafile.helper.rev_parse", return_value="a" * 40)
+    def test_a_failed_ref_write_says_what_the_ref_holds_when_it_is_not_this_pushs(self, _rev):
+        from git_remote_seafile.client import SeafileAPIError
+
+        h = make_helper()
+        h.client = MagicMock()
+        h.repo_id = "repo1"
+        h.repo_path = "/git-repo"
+        h._refs_cache = {}
+        h.client.get_file_text.side_effect = [None, "b" * 40]
+        h.client.upload_file.side_effect = SeafileAPIError("Failed to upload main: timed out")
+        with self.assertRaises(SeafileAPIError) as ctx:
+            h._publish_ref("refs/heads/main", "a" * 40, None, False)
+        self.assertIn("may or may not have been written", str(ctx.exception))
+        self.assertIn("read back just now it held " + "b" * 40, str(ctx.exception))
+
     def _format_race_helper(self, remote_refs):
         """A helper whose remote holds *remote_refs* (``{name: sha}``) under refs/heads."""
         h = make_helper()
