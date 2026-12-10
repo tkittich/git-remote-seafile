@@ -141,8 +141,9 @@ class HonestyTests(StoreCase):
         self.assertIn("changed while it was being uploaded", str(caught.exception))
         self.assertFalse([n for n in self.files() if f"/{SHA}" in n], self.files())
 
-    def test_a_failed_commit_does_not_leave_a_wrong_sized_object_under_the_hash_name(self):
-        """The rename landed on the free name but the server holds other bytes there (review R6 N7)."""
+    def test_a_failed_commit_deletes_nothing_under_the_hash_name_and_the_next_put_overwrites_it(self):
+        """The name holds other bytes.  A delete here could take the copy another writer has just
+        repaired it with (review of the 0.12 port, 2026-12-11)."""
         key = f"{ROOT}/blobs/{SHA[:2]}/{SHA}"
         self.store.check_root(create=True)
 
@@ -153,7 +154,9 @@ class HonestyTests(StoreCase):
         with patch("git_remote_seafile.snapshot.payload_upload._commit_object", landed_wrong):
             with self.assertRaises(store.StoreError):
                 self.store.put(self.source)
-        self.assertNotIn(key, self.files())          # not left for `exists` to vouch for
+        self.assertEqual(self.files()[key], DATA + b"\r", "left for the next put, not deleted")
+        self.assertTrue(self.store.put(self.source).uploaded)
+        self.assertEqual(self.files()[key], DATA)
 
     def test_a_damaged_object_under_the_name_is_replaced_by_the_bytes_it_promises(self):
         self.store.put(self.source)

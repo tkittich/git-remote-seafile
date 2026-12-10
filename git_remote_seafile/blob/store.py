@@ -480,7 +480,9 @@ class Store:
                 raise StoreError(f"{path} changed while it was being uploaded; nothing was stored, run again")
             if not payload_upload._commit_object(self.client, self.repo_id, directory, temp, ref.hex, size):
                 self._drop(directory, temp)
-                self._drop_wrong_size(directory, ref, size)
+                # A file of another size under the name stays: another writer may be repairing it right
+                # now, and a delete decided from an earlier listing would take the good copy.  The next
+                # put overwrites it.
                 raise StoreError(f"the server would not give the object its name ({ref}); run again")
         except SeafileAPIError as exc:
             self._drop(directory, temp)
@@ -556,20 +558,6 @@ class Store:
                 sizes[name] = size
         self._presence[folder] = (time.monotonic(), sizes)
         return sizes.get(ref.hex)
-
-    def _drop_wrong_size(self, directory: str, ref: refs.Ref, size: int) -> None:
-        """Remove a *file* under the hash name that is listed at another size than the object has.
-
-        A failed commit can leave one (the rename landed on the free name and the server stored other bytes); such an
-        object is damage that no reader is ever given (R3), and ``exists`` would say yes to it until the next ``put``
-        replaced it (R5).  A directory under the name is never deleted.
-        """
-        try:
-            for entry in self._list(directory, fresh=True):
-                if entry.get("name") == ref.hex and entry.get("type") != "dir" and entry.get("size") != size:
-                    self.client.delete_entry(self.repo_id, f"{directory}/{ref.hex}")
-        except Exception:
-            pass          # the next put replaces a wrong-size object (R5)
 
     def _drop_object(self, directory: str, ref: refs.Ref) -> None:
         """Remove the file under the hash name (a directory there is never deleted); best effort."""

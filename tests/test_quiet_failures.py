@@ -119,7 +119,6 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("blob/sfblob.py", "_overlay_store_refusal"): (1, "the command that follows reaches the same store and reports; see EDGE_CASES_0.12 for the window"),
     ("blob/store.py", "_drop"): (1, CLEANUP),
     ("blob/store.py", "_drop_object"): (1, REPORTED),
-    ("blob/store.py", "_drop_wrong_size"): (1, "the next put replaces a wrong-size object, and the caller reports the failure"),
     ("blob/tree.py", "close"): (1, "closing a connection that is finished with"),
 }
 
