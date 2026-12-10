@@ -7,8 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-- A restore that failed while downloading large files can be continued: run the same command again. What was restored is kept and nothing is overwritten.
-- A branch or tag with non-ASCII characters can be pushed when the system locale is not UTF-8 and Python's UTF-8 mode is off: the helper starts itself again in UTF-8 mode. It was rejected with an encoding error.
+- A restore that failed while downloading large files can be continued: run the same command again. What was restored is kept and nothing is overwritten; anything that differs from the snapshot, or that the first run could not restore, is said at the end.
+- A branch or tag with non-ASCII characters can be pushed when the system locale is not UTF-8 (ASCII or Latin-1) and Python's UTF-8 mode is off: the helper starts itself again in UTF-8 mode. It was rejected with an encoding error.
 
 ## [0.10.21] - 2026-12-10
 

@@ -393,15 +393,14 @@ def restore(
     """
     if into.exists() and not into.is_dir():
         raise SnapshotError(f"restore destination is not a directory: {into}")
-    again = "Run the same command again to continue; what was restored is kept."
+    again = "Once the cause is fixed, run the same command again to continue; what was restored is kept."
     if payload_sample is None and into.is_dir() and pending_restore(into):
         try:
-            continue_restore(remote, into, branch, ref, branch_explicit, allow_low_disk)
+            return continue_restore(remote, into, branch, ref, branch_explicit, allow_low_disk, verify)
+        except RestoreRefused:
+            raise
         except SnapshotError as exc:
-            if "unfinished restore" in str(exc):
-                raise      # a refusal to continue: running it again would refuse again
             raise SnapshotError(f"{exc}\n{again}") from exc
-        return False
     was_empty = not into.exists() or not any(into.iterdir())
     try:
         return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
@@ -614,7 +613,7 @@ def _restore(
         print("git fsck: object store intact")
 
     if payload_sample is None:
-        mark_restore_pending(into, verified_rev)
+        mark_restore_pending(into, verified_rev, len(unholdable), len(as_text), bool(names_said))
     restore_payload(remote, into, allow_low_disk=allow_low_disk, sample=payload_sample)
     clear_restore_pending(into)
 

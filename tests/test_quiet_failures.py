@@ -246,6 +246,29 @@ class FailuresThatUsedToBeSilentTests(unittest.TestCase):
             cli._restart_in_utf8_mode_if_needed(["origin", "seafile://lib/repo"])
         self.assertIn("could not restart in UTF-8 mode", err.getvalue())
 
+    def test_a_latin_1_locale_restarts_too(self):
+        with patch.object(cli.os, "name", "posix"), patch.object(cli.sys, "getfilesystemencoding", return_value="iso8859-1"), \
+                patch.object(cli.os, "execve") as again, patch.dict(cli.os.environ, {}, clear=False):
+            cli.os.environ.pop("GRS_UTF8_RESTART", None)
+            cli._restart_in_utf8_mode_if_needed(["origin", "seafile://lib/repo"])
+        again.assert_called_once()
+
+    def test_no_second_restart_and_it_is_said_when_the_first_changed_nothing(self):
+        err = io.StringIO()
+        with patch.object(cli.os, "name", "posix"), patch.object(cli.sys, "getfilesystemencoding", return_value="ascii"), \
+                patch.object(cli.os, "execve") as again, patch("sys.stderr", err), \
+                patch.dict(cli.os.environ, {"GRS_UTF8_RESTART": ""}):
+            cli._restart_in_utf8_mode_if_needed(["origin", "seafile://lib/repo"])
+        again.assert_not_called()
+        self.assertIn("UTF-8 mode could not be switched on", err.getvalue())
+
+    def test_a_command_without_a_seafile_url_does_not_restart(self):
+        with patch.object(cli.os, "name", "posix"), patch.object(cli.sys, "getfilesystemencoding", return_value="ascii"), \
+                patch.object(cli.os, "execve") as again, patch.dict(cli.os.environ, {}, clear=False):
+            cli.os.environ.pop("GRS_UTF8_RESTART", None)
+            cli._restart_in_utf8_mode_if_needed(["version"])
+        again.assert_not_called()
+
     def test_no_restart_where_names_can_be_encoded(self):
         with patch.object(cli.sys, "getfilesystemencoding", return_value="utf-8"), \
                 patch.object(cli.os, "execve") as again:

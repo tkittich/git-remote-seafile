@@ -268,7 +268,7 @@ class RestoreTests(_Fixture):
         with unittest.mock.patch.object(snap, "_download_verified", return_value="the link dropped"):
             rc, out, err, into = self.restore("partial")
         self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("Run the same command again to continue", err)
+        self.assertIn("run the same command again to continue", err)
         self.assertEqual((into / "notes.txt").read_bytes(), b"hello\n")
         self.assertFalse((into / "big.bin").exists())
         return into
@@ -284,6 +284,39 @@ class RestoreTests(_Fixture):
         rc, out, err, _ = self.restore("partial")
         self.assertNotEqual(rc, 0, "a finished restore is a non-empty folder like any other")
         self.assertIn("destination is not empty", err)
+
+    def test_a_continued_restore_says_what_differs_and_does_not_call_itself_complete(self):
+        into = self._failed_restore()
+        (into / "notes.txt").unlink()
+        rc, out, err, _ = self.restore("partial", "--verify")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("git fsck: object store intact", out, "--verify is not dropped")
+        self.assertIn("differ from the snapshot", out)
+        self.assertIn("notes.txt", out)
+        self.assertNotIn("is complete", out)
+        self.assertFalse((into / "notes.txt").exists())
+
+    def test_a_continued_restore_remembers_what_the_first_run_left_out(self):
+        self.write("notes.txt", b"hello\n")
+        self.write("big.bin", os.urandom(5000))
+        self.assertEqual(self.snapshot()[0], 0)
+        with unittest.mock.patch.object(snap, "_download_verified", return_value="the link dropped"), \
+                unittest.mock.patch.object(snap, "report_names_not_restored_as_named",
+                                           side_effect=lambda into, rev, skip, bad, said: said.append("x") or bad):
+            self.assertNotEqual(self.restore("left-out")[0], 0)
+        rc, out, err, _ = self.restore("left-out")
+        self.assertEqual(rc, 0, "as the first run would: the exit status is not what says it")
+        self.assertIn("could not restore everything", out)
+        self.assertNotIn("is complete", out)
+
+    def test_a_restore_with_another_commit_checked_out_is_not_continued(self):
+        into = self._failed_restore()
+        subprocess.run(["git", "-C", str(into), "-c", "user.name=t", "-c", "user.email=t@example.invalid",
+                        "commit", "--allow-empty", "-qm", "mine"], check=True, capture_output=True)
+        rc, out, err, _ = self.restore("partial")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("another commit has been checked out", err)
+        self.assertNotIn("run the same command again", err)
 
     def test_a_continued_restore_does_not_overwrite_a_file_in_the_way(self):
         into = self._failed_restore()

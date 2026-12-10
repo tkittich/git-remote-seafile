@@ -151,26 +151,54 @@ def pending_restore(into: Path) -> "str | None":
     return _in_restored(into, "config", "--local", "--get", _PENDING_MARK) or None
 
 
-def mark_restore_pending(into: Path, rev: str) -> None:
+#: What the first run could not restore, kept with the mark so that a continued run does not
+#: end by claiming more than the first one would have.
+_LEFT_OUT_MARK = "seafilesnapshot.restoreleftout"
+
+
+class RestoreRefused(SnapshotError):
+    """An unfinished restore that must not be continued: running it again would refuse again."""
+
+
+def mark_restore_pending(into: Path, rev: str, unholdable: int = 0, as_text: int = 0,
+                         names_differ: bool = False) -> None:
     sha = _in_restored(into, "rev-parse", "--verify", f"{rev}^{{commit}}")
-    if sha and (into / PAYLOAD_MANIFEST).is_file():
-        _in_restored(into, "config", _PENDING_MARK, sha)
+    if not sha or not (into / PAYLOAD_MANIFEST).is_file():
+        return
+    left_out = [text for count, text in (
+        (unholdable, f"{unholdable} file(s) whose names this volume cannot hold"),
+        (as_text, f"{as_text} symbolic link(s) written as text files"),
+        (names_differ, "name(s) that were not restored as named"),
+    ) if count]
+    if left_out:
+        _in_restored(into, "config", _LEFT_OUT_MARK, "; ".join(left_out))
+    if _in_restored(into, "config", _PENDING_MARK, sha) is None:
+        print("Warning: could not mark this restore as resumable; if it stops while fetching large "
+              "files, delete the folder and restore again.", flush=True)
+    else:
+        print("fetching large files; if this stops, run the same command again to continue.", flush=True)
 
 
 def clear_restore_pending(into: Path) -> None:
-    if pending_restore(into) and _in_restored(into, "config", "--unset", _PENDING_MARK) is None:
+    if not pending_restore(into):
+        return
+    _in_restored(into, "config", "--unset", _LEFT_OUT_MARK)       # absent unless something was left out
+    if _in_restored(into, "config", "--unset", _PENDING_MARK) is None:
         print(f"Warning: could not clear {_PENDING_MARK} in {into}; running this restore again "
               "would check the large files once more.", flush=True)
 
 
 def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", branch_explicit: bool,
-                     allow_low_disk: bool) -> None:
-    """Download what an unfinished restore in *into* still lacks.  Deletes and overwrites nothing."""
+                     allow_low_disk: bool, verify: bool = False) -> bool:
+    """Download what an unfinished restore in *into* still lacks; True when the whole is not restored.
+
+    Deletes and overwrites nothing.
+    """
     sha = pending_restore(into) or ""
 
-    def refuse(why: str) -> "SnapshotError":
-        return SnapshotError(f"{into} holds an unfinished restore of {sha[:12]}, but {why}. "
-                             "Restore into an empty folder instead.")
+    def refuse(why: str) -> RestoreRefused:
+        return RestoreRefused(f"{into} holds an unfinished restore of {sha[:12]}, but {why}. "
+                              "Restore into an empty folder instead.")
 
     origin = _in_restored(into, "config", "--local", "--get", "remote.origin.url")
     if origin != remote:
@@ -178,15 +206,38 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
     wanted = ref or (branch if branch_explicit else None)
     if wanted and _in_restored(into, "rev-parse", "--verify", f"{wanted}^{{commit}}") != sha:
         raise refuse(f"'{wanted}' is not that commit there")
+    if _in_restored(into, "rev-parse", "--verify", "HEAD") != sha:
+        raise refuse("another commit has been checked out there since")
     committed = _in_restored(into, "rev-parse", "--verify", f"{sha}:{PAYLOAD_MANIFEST}")
     on_disk = _in_restored(into, "hash-object", "--no-filters", "--", str(into / PAYLOAD_MANIFEST))
     if committed is None or committed != on_disk:
         raise refuse(f"its {PAYLOAD_MANIFEST} is missing or has been changed")
+    left_out = _in_restored(into, "config", "--local", "--get", _LEFT_OUT_MARK)
     print(f"continuing the unfinished restore of {sha[:12]} in {into}: only the large files are "
-          "fetched; the others were verified by the first run and are not checked again.", flush=True)
+          "fetched.", flush=True)
+    if verify:
+        proc = _run(["git", "-C", str(into), "fsck", "--no-progress", "--no-dangling"], text=True,
+                    encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        if proc.returncode != 0:
+            raise SnapshotError(f"git fsck failed in {into} (rc={proc.returncode})\n{proc.stdout.strip()}")
+        print("git fsck: object store intact")
     restore_payload(remote, into, allow_low_disk=allow_low_disk)
+    # The other files were verified by the first run.  What differs from the snapshot now (edited,
+    # deleted, or never written) is named, not changed.
+    changed = (_in_restored(into, "--work-tree", str(into), "-c", "core.quotePath=false",
+                            "diff", "--name-status", "--no-renames", sha) or "").splitlines()
+    if changed:
+        print(f"\nWarning: {len(changed)} file(s) differ from the snapshot (changed or removed since the "
+              "first run, or never written by it); they are left as they are:\n  "
+              + "\n  ".join(changed[:10]) + (f"\n  ... and {len(changed) - 10} more" if len(changed) > 10 else ""),
+              flush=True)
     clear_restore_pending(into)
-    print(f"restore of {sha[:12]} into {into} is complete")
+    if left_out:
+        print(f"\nWarning: the first run could not restore everything: {left_out}.", flush=True)
+    whole = not (left_out or changed)
+    print(f"restore of {sha[:12]} into {into} is complete" if whole else
+          f"the large files of {sha[:12]} are restored into {into}; see the warnings above for the rest")
+    return bool(left_out)
 
 
 def restore_payload(
@@ -220,7 +271,7 @@ def restore_payload(
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     of = f" of {total_files}" if len(files) < total_files else ""
     print(f"restoring {len(files)}{of} payload file(s) from {base}/objects ...", flush=True)
-    scratch = extended_path(into / ".git" / "grs-restore")
+    scratch = extended_path(into / ".git" / f"grs-restore-{os.getpid()}")     # one per run
     scratch.mkdir(parents=True, exist_ok=True)
     try:
         _restore_payload_files(client, rid, base, files, into, scratch)
