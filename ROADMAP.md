@@ -476,9 +476,9 @@ The pre-release round on the prepared 0.9.25: four reports, 24 consolidated item
 |---|---|---|:---:|:---:|:---:|
 | **MU1** | `helper.py`, `client.py` | **Done:** a push stalled past its lease overwrote another push that had reported success (reproduced on Pro). Existing refs are updated with `update-api?head=` and read back. | M | Low | done (0.10.14) |
 | **MU2** | `lock.py`, `config.py` | **Done:** waiters gave up 15 s after the queue last moved while the holder was working, and every look downloaded every ticket. | S | Low | done (0.10.14) |
-| **MU3** | `helper.py` | A late branch delete removes a newer value, and a late update brings a deleted branch back: no conditional delete on the server. Documented in LIMITATIONS. | L | Medium | open |
+| **MU3** | `helper.py` | A branch delete request that reaches the server late removes a newer value, and a late update brings a deleted branch back: no conditional delete on the server. Documented in LIMITATIONS. The likelier case, a push to the branch while the delete waited for the lock, is refused since 0.10.20. | L | Medium | open |
 | **MU4** | `helper.py`, `lock.py` | A push makes 100 to 250 requests, many of them lock fences, so six users on a slow link wait minutes each. Fewer fences now that ref updates do not rest on the lock needs its own review. | M | Medium | backlog |
-| **MU6** | `cli.py`, `prune.py` | `set-head` (a deliberate overwrite) and the prune record are still written unconditionally (`git grep -n "replace=True" git_remote_seafile`). Review r60. | S | Low | backlog |
+| **MU6** | `cli.py`, `prune.py` | **Done:** `set-head` and the prune record are read back (`tests/test_write_sites.py`). | S | Low | done (0.10.19) |
 | **MU5** | — | Not measured: many users on one account against the 3,000-requests-a-minute limit; several real machines. | S | Low | backlog |
 
 ---
@@ -486,6 +486,10 @@ The pre-release round on the prepared 0.9.25: four reports, 24 consolidated item
 ## 2. Shipped by Release Line
 
 One line per capability — see [CHANGELOG.md](CHANGELOG.md) for the full detail and `archive/` for the reviews behind each cycle.
+
+**v0.10.20 — old Git, and nothing silent.** Git 2.34 to 2.36 work (issue 7); `--force-with-lease` on non-ASCII names; `--force-if-includes`; ignored requests and failed clean-ups are reported (`tests/test_quiet_failures.py`); a branch that moved is not deleted.
+
+**v0.10.10–v0.10.19 — several users, and proof before delete.** Conditional ref updates; payload gc that sets aside first; view replacement and object repair without a blind delete; every write read back or classified (see CHANGELOG).
 
 **v0.10.8–v0.10.9 — data-safety fixes.** Full `gc` removes no object; fresh reads; a push never replaces a folder of refs; `unlock --force` watches the lock first; a warning when the library keeps no history.
 

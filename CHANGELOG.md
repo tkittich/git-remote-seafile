@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.20] - 2026-12-10
+
+Git 2.34 to 2.36 work again, and failures that said nothing now say what happened.
+
 - Git 2.34 to 2.36 (Ubuntu 22.04 ships 2.34): every push, fetch and `ls-remote` exited with status 128 and no message ([issue 7](https://github.com/tkittich/git-remote-seafile/issues/7)). Those versions send `option object-format` with no value; it is now accepted.
 - `--force-with-lease` on a branch or tag with non-ASCII characters: git quotes the value it sends, which was not understood. A forced update was refused as non-fast-forward, and a leased deletion was carried out without the server-side check. A lease value that cannot be read now refuses the push.
 - Failures are no longer silent where they were: `--depth`, `--shallow-since`, `--deepen`, `--filter`, `--refetch` and `-4`/`-6` say that they are ignored on a `seafile://` remote; a push that cannot remove its own lock file warns that others may have to wait; a branch deletion that cannot be read back, a refused upload whose leftover cannot be removed, an unreadable `ccnet/seafile.ini` and a failing `git cat-file` are reported; a process stopped by a termination signal says so; an error with no text shows its type.
@@ -2469,6 +2473,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.20]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.19...v0.10.20
 [0.10.19]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.18...v0.10.19
 [0.10.18]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.17...v0.10.18
 [0.10.17]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.16...v0.10.17

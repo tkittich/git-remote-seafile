@@ -222,7 +222,7 @@ The six alternatives people reach for first — a live working tree in a synced 
 
 ### Requirements
 - Python 3.10+
-- Git 2.20+
+- Git 2.20+ (with Git 2.34 to 2.36, use this helper at v0.10.20 or later)
 - A Seafile server, Community Edition or Professional. **Tested against both
   editions of 13.0**: the real-server suite runs in CI against throwaway CE and
   Pro 13.0.29 containers (pinned by digest; weekly, and before every release), and
@@ -251,9 +251,9 @@ The six alternatives people reach for first — a live working tree in a synced 
 ### Recommended: an isolated tool install
 `uv` and `pipx` each install the package into its own environment and put `git-remote-seafile` and `git-seafile-snapshot` on your `PATH`, which is where Git has to find the helper:
 ```bash
-uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.19
+uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.20
 # or
-pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.19
+pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.20
 ```
 To upgrade, repeat the command with `--force`. Then run `git-remote-seafile doctor` to check the login. The two sections below install from a checkout, for development.
 
@@ -280,7 +280,7 @@ Upgrade by reinstalling. There is no migration step and no state stored outside 
 
 ```bash
 # installed with uv or pipx: repeat the install command with --force
-uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.19
+uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.20
 
 # installed from a checkout:
 cd /path/to/your/checkout
@@ -582,7 +582,7 @@ git clone seafile://seafile.example.com/code/myproject
 ```
 
 > [!NOTE]
-> **A `--depth` or `--filter` clone is silently a full clone.** The helper does not implement Git's `depth` or `filter` options. Git sends them anyway, the helper answers `unsupported`, and Git then falls back to a full clone *without a word* — so `git clone --depth 1 seafile://…` and `git clone --filter=blob:none seafile://…` cost exactly what a plain clone costs. Nothing is broken; nothing is smaller either. What the helper does handle is a repository that is shallow or partial for some *other* reason (cloned from a different remote, restored from a bundle): the fetch-skip optimisation reasons from tip-commit presence, which implies a complete object store only in a full clone, so the helper withholds the skip there and fetches the pack instead of leaving `git checkout` to report missing objects.
+> **A `--depth` or `--filter` clone is a full clone, and says so.** The helper does not implement Git's `depth` or `filter` options (nor `--shallow-since`, `--shallow-exclude`, `--deepen`, `--refetch` or `-4`/`-6`). Git carries on without them, so the helper prints a `Note:` naming what was ignored: `git clone --depth 1 seafile://…` and `git clone --filter=blob:none seafile://…` cost exactly what a plain clone costs. Nothing is broken; nothing is smaller either. What the helper does handle is a repository that is shallow or partial for some *other* reason (cloned from a different remote, restored from a bundle): the fetch-skip optimisation reasons from tip-commit presence, which implies a complete object store only in a full clone, so the helper withholds the skip there and fetches the pack instead of leaving `git checkout` to report missing objects.
 
 > [!NOTE]
 > **Symlinks survive the repository, but not every Windows checkout.** A symlink is an ordinary tree entry — mode `120000`, with the link target stored as the blob's content — so packfiles carry it verbatim and a clone on Linux or macOS reproduces real links. Windows is the exception: unless `core.symlinks` is enabled (Developer Mode, or an elevated process), Git checks a link out as a **regular text file whose contents are the target path**. The repository is unaffected and `git status` stays clean, because Git knows the entry is a link; only that working tree differs, and a clone on a symlink-capable machine gets the links back (`git seafile-snapshot --restore` reports such links in a `Warning:` and goes on; see SNAPSHOT_GUIDE.md). Nothing in the helper needs to special-case this — there is no symlink code in it, because a packfile never had a link to preserve.
@@ -696,7 +696,7 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 | A push answered from a cache | **Not guaranteed**: one branch update can be lost. Its commits stay in the pusher's clone, and `gc` does not remove them from the remote. |
 | `gc`, `gc --tail`, automatic tail merge | Yes: they remove no object. |
 | `gc --prune` | Sets aside, and a later run drops. A branch deleted by mistake is gone after the grace period and one more run; a push stalled longer than the grace period is not covered. |
-| `push origin :branch` (deleting a remote branch) | **Not guaranteed** if the request is delayed or repeated: it can remove a branch pushed again in the meantime. |
+| `push origin :branch` (deleting a remote branch) | Refused if somebody pushed to the branch since your push began. **Not guaranteed** if the request itself is delayed or repeated on the way: it can remove a branch pushed again in the meantime. |
 | `unlock --force` | It refuses when a push renews the lock while it watches (one lease). A push stalled for a whole lease still looks abandoned. |
 | Git LFS upload | Yes under the setup above, except two machines repairing one damaged object at the same moment: **not guaranteed** (see [LIMITATIONS.md](LIMITATIONS.md)); run the push again from one machine. |
 | `git seafile-snapshot payload gc` with deletion | Yes beside other machines, when every machine that runs it is v0.10.10 or later. An older one can remove an object another machine has just reused. From v0.10.11 it also stops after a branch or tag was deleted or moved. |
@@ -988,7 +988,7 @@ The table below covers the common failures. For a repository that is unreadable,
 | `fatal: remote helper 'seafile' not found` | Helper binary not in `PATH` | Ensure `git-remote-seafile` or `git-remote-seafile.bat` is in a folder listed in your system `PATH`. |
 | `DANGEROUS PATH COLLISION DETECTED (Trap 1)` | Local working tree is inside synced library at identical remote path | Change remote to an unsynced library (`seafile://code/repo`) or use an ignored subfolder (e.g. `seafile://Documents/seafile-git/repo`). |
 | `UNIGNORED REMOTE PATH IN SYNCED LIBRARY (Trap 2)` | Remote destination in synced library is not in `seafile-ignore.txt` | Add the target subfolder (e.g. `seafile-git/`) to `seafile-ignore.txt` at the synced library root. |
-| `Seafile library not found: 'XYZ'` | Library not yet created, name typo, or permissions | Create the library in the Seafile Web UI or with `git-remote-seafile doctor <url> --create-library`, or fix the spelling. The helper suggests close matches, and does not retry this error. |
+| `Seafile library not found: 'XYZ'` | Library not yet created, name typo, or it is somebody else's and not shared with this account | Create the library in the Seafile Web UI or with `git-remote-seafile doctor <url> --create-library`, fix the spelling, or ask its owner to share it. The helper suggests close matches, and does not retry this error. |
 | `git clone` of a repository with a 4 GiB+ file never finishes (Windows) | Git for Windows with `core.autocrlf=true` (its default) cannot check out a blob of 4 GiB or more: measured, a 5 GiB blob stalled a clone for 240 s+, and `git add` of such a file silently *truncates* it (5 GiB became 1 GiB) | `git clone -c core.autocrlf=false <url>`; for files this large set `core.autocrlf=false` *before* `git add`, or use the snapshot tool, which always stages byte-exact. The helper prints a warning when it sees such a pack. |
 | `HTTP 401 Unauthorized` | Invalid or expired token | Run `git-remote-seafile login` to sign in again (or `check-auth` to see whether the credentials work and which server and account they belong to). |
 | `Could not find Seafile credentials for '…'` | `SEAFILE_TOKEN` was set without `SEAFILE_SERVER`, so it was ignored | Set `SEAFILE_SERVER` alongside the token. A token is only sent to the server it names — see [SECURITY.md](SECURITY.md). |
@@ -1003,6 +1003,10 @@ The table below covers the common failures. For a repository that is unreadable,
 | `error <ref> the ref may or may not have been updated: ...` | The update was sent, and the branch could not be read back to see whether the server accepted it | `git fetch` and look at the branch; push again if your commit is not on it. |
 | `The server kept the other value of <ref> and stored this push's beside it as <name> (SFConflict ...)` | Someone else changed the branch while this push was on its way (it stalled, or the lock did not hold). Their value stays; the push says `fetch first` | `git fetch`, integrate, push again. Delete the named file in the web UI. |
 | `error <ref> stale info` | `git push --force-with-lease` and the remote moved since you last fetched | `git fetch`, look at what landed, and push again. |
+| `error <ref> the ref changed since this push listed it` (deleting a branch or tag) | Somebody pushed to it while your delete was waiting | `git fetch`, look at what was added, and delete it again if you still mean to. |
+| `git push`, `pull` or `ls-remote` exits with status 128 and prints nothing (Git 2.34 to 2.36, for example Ubuntu 22.04) | v0.10.19 and earlier did not answer an option those Git versions send | Upgrade to v0.10.20. |
+| `Warning: could not remove this run's lock file ...` | The push finished, but the server did not delete its lock ticket | Other pushes may wait until it expires. If none is running, `git-remote-seafile unlock --force <url>`. |
+| `repair`: `there is no branch or tag at this URL, so nothing was checked` | The library or path is mistyped, or the repository is empty | Check the URL (`git remote -v`). |
 | `... holds no HEAD, no refs and no packfiles, but this clone tracks branches from remote '<name>'` on a fetch or pull | The repository's folder was moved, renamed or deleted in the web UI, or the remote's URL points at an empty path | If it moved: `git remote set-url <name> <new url>`. If it was deleted on purpose: delete its tracking branches (`git branch -r -d <name>/<branch>`), or push to recreate it. Nothing was fetched and no branch was pruned. |
 | `... holds no HEAD, no refs and no packfiles, but this clone fetched N ref(s) from remote '<name>' before` on a fetch | The same, for a clone that tracks nothing by configuration: a `git clone --bare` fetched with a refspec on the command line, or tags (`--prune-tags`). The helper remembers what each remote advertised (`<git-dir>/seafile-advertised/<remote>`, per URL) and refuses an empty advertisement for one that was not empty | If it moved: `git remote set-url <name> <new url>`. If it was deleted on purpose: delete `<git-dir>/seafile-advertised/<name>` (the message names the path). Nothing was fetched and nothing pruned. |
 | `Warning: the ref <name> is listed but its content could not be read (missing or empty); it is not advertised` | A ref file the server lists could not be downloaded (a transient failure, or a damaged file) | Re-run. A branch that is missing from `git ls-remote` for this reason is *not* gone; do not run `gc` until it reads. `gc` refuses in this state. |
@@ -1075,8 +1079,8 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | Feature | Status |
 | :--- | :--- |
 | `--atomic`, push options (`-o`), signed pushes, `followtags` | Not supported; git refuses them before the push. |
-| `--force-with-lease` | Supported (from the release after 0.9.1; 0.9.1 and earlier rejected it as non-fast-forward). The helper accepts git's `cas` option, so a push may rewrite history over exactly the value you last saw and is refused as `stale info` if the remote moved; the lock and the re-check under it still apply. |
-| Shallow (`--depth`) or partial (`--filter`) clones | The helper installs every remote pack whatever git asked for, so these options do not reduce what is downloaded. |
+| `--force-with-lease`, `--force-if-includes` | Supported. A push may rewrite history over exactly the value you last saw and is refused as `stale info` if the remote moved; the lock and the re-check under it still apply. `--force-if-includes` is checked by git itself (v0.10.20 and later; earlier versions refused the option). Before v0.10.20, a lease on a branch with non-ASCII characters did not work. |
+| Shallow (`--depth`) or partial (`--filter`) clones | The helper installs every remote pack whatever git asked for, so these options do not reduce what is downloaded. It says so in a `Note:`. |
 | `git lfs` | Supported through the custom transfer agent; `lfs.standalonetransferagent` is not scoped per remote, so a dual-remote setup splits objects (see §8.5 and §11.1). |
 | Hostile repository config | `seafile.skipsafetychecks` and `seafile.gittimeout` are read only from system/global git config and the environment; a repository's own config cannot weaken them. |
 

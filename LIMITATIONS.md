@@ -1,6 +1,6 @@
 # Limitations: read this before deciding to use this tool
 
-This page is about **v0.10.19**. A Seafile server stores files and runs no git. It has no "change this only if nothing else changed", no lock it enforces, and no deadline for a request already sent. This tool does what a client can do on top of that. It **cannot give the guarantees of a git server**. If you need those, use a git server.
+This page is about **v0.10.20**. A Seafile server stores files and runs no git. It has no "change this only if nothing else changed", no lock it enforces, and no deadline for a request already sent. This tool does what a client can do on top of that. It **cannot give the guarantees of a git server**. If you need those, use a git server.
 
 "Not guaranteed" means a way to lose something is known. "No known loss" is not a proof.
 
@@ -29,7 +29,8 @@ For v0.10.14, in the same containers: six simulated users, each with its own hom
 | `unlock --force` | Watches the lock for one lease and refuses if it is renewed. A push stalled for that long still looks abandoned and can then collide with yours |
 | Many people pushing at once | They queue. A push makes 100 to 250 requests, so over a slow link six people at once each waited one to three minutes. Pushing to a shared branch is then often answered `fetch first`, as with any git server |
 | Machines on v0.10.13 or older | They overwrite a branch without the condition, so one of them can still undo another's push after a stall. Upgrade every machine |
-| `push origin :branch` (delete a remote branch) | If the request is delayed or repeated, it can remove a branch pushed again under that name |
+| `push origin :branch` (delete a remote branch) | Refused if the branch moved since your push began. If the request itself is delayed or repeated on the way, it can remove a branch pushed again under that name |
+| Shallow and partial clones | `--depth`, `--filter` and the like are ignored, with a note: everything is downloaded |
 | `git seafile-snapshot --payload-gc --payload-delete` | Safe beside snapshots from other machines only when every machine that runs it is 0.10.10 or later: an older one deletes at once and can remove an object just reused, and cannot restore from a set-aside copy. A deleted branch that a scheduled vault still pushes comes back. It stops when a branch or tag it recorded was lost, but compares only with the last delete run: one created and lost in between, or lost before `payload/gc-seen.json` was removed, goes unnoticed; so does a loss accepted by a run of v0.10.10 or older |
 | `gc` | Removes no unused objects: a repository does not shrink after branches are deleted or history rewritten, and **secrets pushed once stay**, until `gc --prune` |
 | `gc --prune` | Drops, in a later run, what no branch or tag reaches, so a mistaken deletion becomes permanent. A push stalled for longer than the grace period can lose what it needs (it is still in that clone). A dropped secret stays in the library's history until that expires |
