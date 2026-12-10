@@ -85,7 +85,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | L7 | An expired ticket nobody reaped | Not brought back over a live peer | GUARD | `test_lock::TestConcurrencyAndLocking::test_an_expired_unreaped_ticket_is_not_resurrected_over_a_live_peer` |
 | L8 | `unlock --force` | Watches the queue for one lease and refuses if it is renewed; a push stalled that long still looks abandoned | LIMIT | `test_lock::TestConcurrencyAndLocking::test_force_unlock_reports_a_partial_sweep` |
 | L9 | A push stalled past its lock while another pushes | The late write is refused for an existing branch that changed; see R11 for a deleted one | GUARD / LIMIT | drill `mu_stall.py` (update and create: no loss) |
-| L10 | No `Date` header | The local clock is used and said once; the lock stays usable | GUARD | `test_client::TestClientFailsLoudly::test_get_server_time_warns_once_when_it_uses_the_local_clock` |
+| L10 | No `Date` header | The local clock is used and said once; the lock stays usable, but another client's ticket that only *looks* expired on that clock is left in place (a note says so; `unlock --force <url>` removes it) | GUARD | `test_client::TestClientFailsLoudly::test_get_server_time_warns_once_when_it_uses_the_local_clock`; `test_lock::TestConcurrencyAndLocking::test_without_the_servers_time_an_expired_looking_ticket_is_not_removed` |
 
 ## 4. Packs, gc and prune
 
@@ -150,6 +150,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | C4 | `repair` when the repository and the temporary folder are on different drives | Works | FIXED (0.10.15) | `test_repair` |
 | C5 | `doctor` and `check-safety` with the safety checks switched off | Say so instead of saying the checks passed | FIXED (0.10.15) | `test_r61_commands` |
 | C6 | `login` with an unreadable credentials file | Keeps the file | FIXED (0.10.15) | `test_login` |
+| C7 | `set-head` whose write the server answers with success and does not apply | The command reads HEAD back and fails | GUARD | `test_cli::TestCLISetHeadAndLFSTransfer::test_cli_set_head_fails_when_the_write_does_not_read_back` |
 
 ## 8. The machine (ENV)
 
