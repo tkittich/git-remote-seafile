@@ -595,6 +595,7 @@ def payload_gc(
     print(f"stored : {len(stored)} object(s), {total(stored, stored)} under {base}/objects")
     print(f"in use : {len(stored) - len(unused)} object(s), {total(set(stored) - unused, stored)}")
     print(f"unused : {len(unused)} object(s), {total(unused, stored)}")
+    say_undated(unused, changed)
     print(f"set aside: {len(aside)} object(s), {total(aside, aside)}; for at least {grace_days:g} day(s) "
           f"and unused (deletable): {len(old_aside)}, {total(old_aside, aside)}")
     if wanted_back:

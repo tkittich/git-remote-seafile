@@ -4890,6 +4890,10 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
             "fresh baseline: any ref lost since the last delete run then goes unnoticed"
         ) from None
     if not text:
+        # A first run, or the file was removed: the two read alike, so it is said either way.
+        print(f"Note: there is no record of the branches and tags from an earlier delete run "
+              f"({base}/{_SEEN_NAME}). Expected the first time; otherwise a branch or tag deleted "
+              "or rewritten since the last one cannot be noticed.", flush=True)
         return {}
     try:
         data = json.loads(text)
@@ -4906,6 +4910,15 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
             "any ref lost since the last delete run then goes unnoticed"
         )
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
+
+
+def say_undated(unused: "set[str]", changed: "dict[str, float]") -> None:
+    """An unused object the listing gave no time for is never old enough; say that it stays."""
+    undated = len(unused - set(changed))
+    if undated:
+        print(f"Warning: the server gave no modification time for {undated} unused object(s), so "
+              "their age is unknown and they are never set aside or deleted. A proxy that rewrites "
+              "directory listings can do this.", flush=True)
 
 
 def write_seen_tips(client: Any, rid: str, base: str, tips: dict[str, str]) -> bool:
@@ -7326,6 +7339,7 @@ def payload_gc(
     print(f"stored : {len(stored)} object(s), {total(stored, stored)} under {base}/objects")
     print(f"in use : {len(stored) - len(unused)} object(s), {total(set(stored) - unused, stored)}")
     print(f"unused : {len(unused)} object(s), {total(unused, stored)}")
+    say_undated(unused, changed)
     print(f"set aside: {len(aside)} object(s), {total(aside, aside)}; for at least {grace_days:g} day(s) "
           f"and unused (deletable): {len(old_aside)}, {total(old_aside, aside)}")
     if wanted_back:

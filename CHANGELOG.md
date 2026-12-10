@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- `--payload-gc` says when it has no record of the branches and tags from an earlier delete run (so a lost one cannot be noticed), and when unused objects have no modification time (so they are never removed). Both were silent.
 - `repair --dry-run` works with read-only access: it takes no lock, since writing the lock is itself a write.
 - Snapshot: `--exclude /name` also leaves out every `name` deeper in the tree (the leading `/` is ignored, as before). A note now lists what it left out below the top folder.
 - Snapshot: two machines or containers with the same host name sharing a vault could each take the other's live lock for a dead one, so two runs wrote at once. The lock now records which machine or container took it. After a snapshot is killed inside a container that is then restarted, the lock file has to be deleted by hand once; the message names it.

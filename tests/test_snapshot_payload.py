@@ -2313,6 +2313,23 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn(key, self.server_files())
         self.assertEqual(self.aside(key), [])
 
+    def test_a_missing_record_of_earlier_tips_is_said(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("there is no record of the branches and tags", out)
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("there is no record", out, "the run before saved it")
+
+    def test_unused_objects_without_a_time_are_said_to_stay(self):
+        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            snap.say_undated({"a" * 64, "b" * 64}, {"a" * 64: 1.0})
+        self.assertIn("gave no modification time for 1 unused object", out.getvalue())
+        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
+            snap.say_undated({"a" * 64}, {"a" * 64: 1.0})
+        self.assertEqual(out.getvalue(), "")
+
     def test_a_delete_run_whose_ref_record_does_not_save_moves_and_deletes_nothing(self):
         self._marked_orphan()
         self.age_runs(2)
