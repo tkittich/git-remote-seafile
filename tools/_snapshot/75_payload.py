@@ -527,7 +527,7 @@ def verify_payload_before_push(
     tip: str,
     manifest: dict[str, Any] | None,
     jobs: int | None = None,
-) -> None:
+) -> dict[str, tuple[int, str]]:
     """Make sure every object a commit about to be pushed names is on the server.
 
     A run lists the server once, near its start; hours later (or, for an
@@ -536,6 +536,9 @@ def verify_payload_before_push(
     ``remote_tip..tip``.  Missing ones that the current manifest names are
     re-uploaded from the source; anything else is a snapshot that could not be
     restored, and the push is refused naming it.
+
+    Returns those objects (``sha256`` to size and a path), for the look after
+    the push.
     """
     span = f"{remote_tip}..{tip}" if remote_tip else tip
     listed = git(git_dir, source, ["rev-list", span], cwd=source, check=False)
@@ -549,7 +552,7 @@ def verify_payload_before_push(
         )
     commits = [c for c in listed.stdout.split() if c]
     if not commits:
-        return
+        return {}
     specs = "".join(f"{c}:{PAYLOAD_MANIFEST}\n" for c in commits)
     checked = git(git_dir, source, ["cat-file", "--batch-check"], cwd=source, stdin=specs).stdout
     needed: dict[str, int] = {}
@@ -570,7 +573,8 @@ def verify_payload_before_push(
             needed[item["sha256"]] = item["size"]
             owners.setdefault(item["sha256"], item["path"])
     if not needed:
-        return
+        return {}
+    named = {sha: (size, owners[sha]) for sha, size in needed.items()}
     library, base, server_url = payload_location(remote)
     client = _api(lambda: _open_client(server_url), "opening the Seafile client")
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
@@ -578,7 +582,7 @@ def verify_payload_before_push(
     missing = {sha for sha, size in needed.items() if held.get(sha) != size}
     missing -= take_back_aside(client, rid, base, {sha: needed[sha] for sha in missing})
     if not missing:
-        return
+        return named
     current = {item["sha256"]: item for item in (manifest or {}).get("files", [])}
     redo = {
         sha: current[sha] for sha in missing
@@ -598,15 +602,17 @@ def verify_payload_before_push(
             f"missing from the server and the source no longer has them (e.g. {sample}); a "
             "restore of those snapshots would fail. Not pushing"
         )
+    return named
 
 
 def verify_payload_after_push(
     source: Path,
     remote: str,
     manifest: dict[str, Any] | None,
+    pushed: dict[str, tuple[int, str]],
     jobs: int | None = None,
 ) -> None:
-    """Look once more, after the push, for the objects the new manifest names.
+    """Look once more, after the push, for every object the pushed snapshots name.
 
     The check before the push cannot see a ``--payload-delete`` on another
     machine that removes an object between that listing and the ref landing: the
@@ -614,23 +620,25 @@ def verify_payload_after_push(
     push verifies before it takes the lock.  The window is a few minutes at
     most, so one more listing here finds what it took.  An object the source
     still holds as it was is uploaded again; anything else is reported, because
-    the snapshot just pushed cannot be restored without it.
+    a snapshot just pushed cannot be restored without it.  ``pushed`` covers the
+    older snapshots the same push carried, which ``manifest`` does not name.
     """
-    files = (manifest or {}).get("files") or []
-    if not files:
+    current = {item["sha256"]: item for item in (manifest or {}).get("files") or []}
+    needed = {**pushed, **{sha: (item["size"], item["path"]) for sha, item in current.items()}}
+    if not needed:
         return
-    needed = {item["sha256"]: item for item in files}
     library, base, server_url = payload_location(remote)
     client = _api(lambda: _open_client(server_url), "opening the Seafile client")
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     held = _remote_objects(client, rid, base, set(needed))
-    missing = {sha for sha, item in needed.items() if held.get(sha) != item["size"]}
-    missing -= take_back_aside(client, rid, base, {sha: needed[sha]["size"] for sha in missing})
+    missing = {sha for sha, (size, _) in needed.items() if held.get(sha) != size}
+    missing -= take_back_aside(client, rid, base, {sha: needed[sha][0] for sha in missing})
     if not missing:
         return
     redo = {
-        sha: needed[sha] for sha in missing
-        if _unchanged(source, needed[sha]["path"], needed[sha]["size"], needed[sha]["mtime_ns"])
+        sha: current[sha] for sha in missing
+        if sha in current and _unchanged(source, current[sha]["path"],
+                                         current[sha]["size"], current[sha]["mtime_ns"])
     }
     if redo:
         print(f"re-uploading {len(redo)} payload object(s) that went missing during the push "
@@ -639,9 +647,13 @@ def verify_payload_after_push(
         after = _remote_objects(client, rid, base, set(redo))
         missing -= {sha for sha, item in redo.items() if after.get(sha) == item["size"]}
     if missing:
-        sample = ", ".join(sorted(needed[sha]["path"] for sha in missing)[:5])
+        sample = ", ".join(sorted(needed[sha][1] for sha in missing)[:5])
+        older = sum(1 for sha in missing if sha not in current)
+        which = (f"; {older} of them belong only to an earlier snapshot in this push"
+                 if older else "")
         raise SnapshotError(
             f"the snapshot was pushed, but {len(missing)} payload object(s) it names are missing "
-            f"from the server and the source no longer has them as they were (e.g. {sample}); "
-            "a restore of this snapshot would fail. Take a new snapshot once the files are back"
+            f"from the server and the source no longer has them as they were (e.g. {sample})"
+            f"{which}; a restore of the snapshots that name them would fail. Take a new "
+            "snapshot once the files are back"
         )

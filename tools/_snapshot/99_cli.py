@@ -416,7 +416,7 @@ def run_command(args: argparse.Namespace) -> int:
                 # holds snapshots the remote has never seen (taken offline),
                 # there is no *new* commit to send -- the existing branch is the
                 # thing to push, and `base` is where it points.
-                verify_payload_before_push(
+                pushed = verify_payload_before_push(
                     git_dir, source, remote, remote_tip, commit or base or "",
                     manifest, jobs=args.payload_jobs,
                 )
@@ -431,10 +431,10 @@ def run_command(args: argparse.Namespace) -> int:
                     message,
                 )
                 RUN_FACTS["pushed"] = True
-                if manifest is not None:
+                if manifest is not None or pushed:
                     try:
                         verify_payload_after_push(
-                            source, remote, manifest, jobs=args.payload_jobs,
+                            source, remote, manifest, pushed, jobs=args.payload_jobs,
                         )
                     except SnapshotError as exc:
                         # The push has landed; this check looks *behind* it, so

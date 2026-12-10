@@ -583,6 +583,30 @@ class PayloadBasicsTests(_PayloadFixture):
         self.assertIn("re-uploading", out)
         self.assertIn(gone["key"], self.server_files())
 
+    def test_the_look_after_the_push_covers_the_older_snapshots_it_carried(self):
+        """P42: only the newest snapshot's objects were looked for, so one lost
+        from an earlier, un-pushed snapshot during the push went unsaid."""
+        self.assertEqual(self.snapshot()[0], 0)
+        earlier = os.urandom(6000)
+        (self.src / "big1.bin").write_bytes(earlier)
+        with unittest.mock.patch.object(
+            snap, "push_snapshot", side_effect=snap.SnapshotError("the network went away")
+        ):
+            self.assertNotEqual(self.snapshot()[0], 0)
+        (self.src / "big1.bin").write_bytes(os.urandom(6000))
+        real_push = snap.push_snapshot
+
+        def push_then_lose_the_earlier_object(*a, **kw):
+            result = real_push(*a, **kw)
+            del self.stub.files[REPO_ID][self.object_key(earlier)]
+            return result
+
+        with unittest.mock.patch.object(snap, "push_snapshot", push_then_lose_the_earlier_object):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("belong only to an earlier snapshot in this push", err)
+        self.assertIn("big1.bin", err)
+
     def test_a_post_push_verify_failure_still_remembers_the_settings(self):
         """The push landed; a check *behind* it must not un-remember the run.
 

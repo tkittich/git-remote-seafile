@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.22] - 2026-12-11
+
+A restore that stopped can be continued, and two things that failed or said nothing.
+
+- Snapshot: when one push carries several snapshots, the check after the push looks for the large files of all of them. It looked only for the newest one's, so a file of an earlier one removed during the push (by `--payload-delete` on another machine) went unsaid.
 - A restore that failed while downloading large files can be continued: run the same command again. What was restored is kept and nothing is overwritten; anything that differs from the snapshot, or that the first run could not restore, is said at the end.
 - A branch or tag with non-ASCII characters can be pushed when the system locale is not UTF-8 (ASCII or Latin-1) and Python's UTF-8 mode is off: the helper starts itself again in UTF-8 mode. It was rejected with an encoding error.
 

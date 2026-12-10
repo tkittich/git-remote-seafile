@@ -184,7 +184,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | P39 | The server's listing gives no modification time for an unused payload object | Its age is unknown, so it is never set aside; the run says how many | GUARD | `test_snapshot_payload::PayloadRetentionTests::test_unused_objects_without_a_time_are_said_to_stay` |
 | P40 | A nested repository's folder renamed by case | Recorded once, under the new name. Old spellings are dropped after its files are staged, on both routes | GUARD | `test_snapshot_capture::CasePairTests::test_an_embedded_repository_renamed_by_case_is_recorded_once` |
 | P41 | A second payload delete run overlaps a long one that is still setting objects aside | It times the first from its start (the run file is rewritten only at the end), and its own history download comes before its clock: a push has less time between its check and its ref write than the grace period says | LIMIT | none (needs a very long delete run) |
-| P42 | One push carries several snapshots, and a delete run removes an object of an older one during it | The look after the push is for the newest snapshot's objects only, so this goes unnoticed | LIMIT | none |
+| P42 | One push carries several snapshots, and a delete run removes an object of an older one during it | Looked for after the push; uploaded again if the newest snapshot still has it unchanged, otherwise the run says which and exits 1 | FIXED (0.10.22) | `test_snapshot_payload::PayloadBasicsTests::test_the_look_after_the_push_covers_the_older_snapshots_it_carried` |
 | P43 | `--reset-to-remote`, then a later push and delete run | The abandoned snapshots stay in the reflog for 30 days, but their large files can be collected sooner | LIMIT | none |
 
 ## 7. Commands
