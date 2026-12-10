@@ -17,6 +17,7 @@ from .safety import (
     check_preflight_safety,
     discover_local_synced_libraries,
     get_local_work_tree,
+    is_safety_checks_enabled,
     safe_relative_to,
 )
 from .diagnose import (
@@ -71,14 +72,19 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
       ("--store credential", "Keep the token in git's credential store, not in ~/.git-seafile.json"))),
     ("check-auth", "git-remote-seafile check-auth",
      "Verify active Seafile login", ()),
-    ("gc", "git-remote-seafile gc <seafile://url> [--min-packs N | --tail] [--allow-low-disk] "
-           "[--allow-non-owner]",
+    ("gc", "git-remote-seafile gc <seafile://url> [[--min-packs N | --tail] [--allow-non-owner] | "
+           "--prune [--grace-days N]] [--allow-low-disk]",
      "Compact multiple remote packfiles",
      (("--min-packs N",
        "Only compact when the remote holds at least N packfiles (default: 2)"),
       ("--tail",
        "Run exactly what seafile.autogc runs: merge only the small packfiles, "
        "leave large ones in place, no pruning"),
+      ("--prune",
+       "Remove what no branch or tag reaches: this run sets it aside, a run at least the grace "
+       "period later drops it. Never automatic"),
+      ("--grace-days N",
+       "With --prune: how long a set-aside object waits before it is dropped (default 7, at least 1)"),
       ("--allow-low-disk",
        "Start even when the temporary directory looks too small for the download "
        "(about twice the packs' size)"),
@@ -229,7 +235,7 @@ def _unknown_option(command: str, rest: list[str]) -> str | None:
         if not arg.startswith("-") or arg == "-" or arg in ("-h", "--help"):
             continue
         name, has_value, _inline = arg.partition("=")
-        if name not in known:
+        if name not in known or (has_value and not known[name]):    # "--prune=1" ran a full compaction
             return arg
         if known[name] and not has_value:
             skip = True
@@ -282,7 +288,14 @@ def _account_email(resp: Any) -> str | None:
         return None
     if not isinstance(info, dict):
         return None
-    return str(info.get("email") or "(no email reported)")
+    email = info.get("email")
+    # Seafile always names the account.  A 200 object without it is a proxy's or a portal's
+    # answer, and must not read as "authenticated".
+    return email if isinstance(email, str) and email.strip() else None
+
+
+_CHECKS_OFF = ("safety checks are switched off (SEAFILE_SKIP_SAFETY_CHECKS or seafile.skipsafetychecks), "
+               "so nothing was checked")
 
 
 def _ensure_library(helper: Any, create: bool) -> str | None:
@@ -407,7 +420,7 @@ def _doctor(url: str | None, *, upload_limit: bool = False, max_mib: int | None 
 
     try:
         wt = get_local_work_tree()
-        check_preflight_safety(
+        warnings = check_preflight_safety(
             helper.client, helper.library_name, helper.repo_path,
             local_worktree=wt, push_mode=True, synced_libs=discover_local_synced_libraries(),
         )
@@ -415,7 +428,12 @@ def _doctor(url: str | None, *, upload_limit: bool = False, max_mib: int | None 
         return fail("safety check blocked this destination:" + chr(10) + f"{safe_err}")
     except Exception as ex:
         return fail(f"safety check could not run: {ex}")
-    ok("safety checks passed")
+    for warning in warnings:
+        print(warning)          # it carries its own level
+    if is_safety_checks_enabled():
+        ok("safety checks passed")
+    else:
+        print(f"Warning: {_CHECKS_OFF}")
 
     import uuid
 
@@ -630,6 +648,9 @@ def _cmd_check_safety(rest: list[str]) -> int:
         for w in warnings:
             print(f"\n[Warning]\n{w}")
 
+        if not is_safety_checks_enabled():
+            print(f"\nWarning: {_CHECKS_OFF}")
+            return 0
         print("\n[PASSED] Pre-flight safety checks completed successfully with no blocking issues.")
         return 0
     except SafetyError as safe_err:
@@ -715,12 +736,51 @@ def _gc_tail(url: str, allow_low_disk: bool = False) -> int:
     return 0
 
 
+def _grace_days(rest: list[str]) -> float | None:
+    """``--grace-days N`` / ``--grace-days=N``: the number, ``None`` when absent, 0 when unreadable."""
+    for index, arg in enumerate(rest):
+        if arg == "--grace-days" or arg.startswith("--grace-days="):
+            raw = arg.partition("=")[2] if "=" in arg else (rest[index + 1] if index + 1 < len(rest) else "")
+            try:
+                return float(raw)
+            except ValueError:
+                return 0.0
+    return None
+
+
+def _gc_prune(helper: Any, url: str, grace: float | None, allow_low_disk: bool) -> int:
+    from .config import RemoteConfig, remote_name_for_url
+    from .prune import DEFAULT_GRACE_DAYS, prune_repository
+
+    days = DEFAULT_GRACE_DAYS if grace is None else grace
+    res = prune_repository(helper.client, helper.repo_id, helper.repo_path, grace_days=days,
+                           config=RemoteConfig.load(remote_name_for_url(url)), allow_low_disk=allow_low_disk)
+    if res["status"] == "error":
+        return _error(f"Prune stopped, nothing was dropped: {res['message']}")
+    print(f"Set aside {res['set_aside']} object(s) no branch or tag reaches; brought back {res['rescued']}; "
+          f"dropped {res['dropped']}.")
+    if res["set_aside"]:
+        print(f"A later 'gc --prune' drops what was set aside once it is older than that run's "
+              f"--grace-days (default {DEFAULT_GRACE_DAYS:g}).")
+    if res["dropped"]:
+        print("Dropped objects stay in the library's history and trash until those expire.")
+    return 0 if res["status"] == "ok" else 1
+
+
 def _cmd_gc(rest: list[str]) -> int:
-    positional = _positional_args(rest, value_options=("--min-packs",))
+    positional = _positional_args(rest, value_options=("--min-packs", "--grace-days"))
     if not positional:
         return _usage("gc")
     url = positional[0]
     allow_low_disk = "--allow-low-disk" in rest
+    prune = "--prune" in rest
+    grace = _grace_days(rest)
+    other = any(a in ("--tail", "--allow-non-owner") or a.startswith("--min-packs") for a in rest)
+    if (grace is not None and not prune) or (prune and other):
+        return _usage("gc")
+    if grace is not None and not 1 <= grace < float("inf"):
+        sys.stderr.write("Error: --grace-days takes a number of days, at least 1\n")
+        return 2
     if "--tail" in rest:
         return _gc_tail(url, allow_low_disk)
     min_packs = _parse_min_packs(rest)
@@ -730,6 +790,8 @@ def _cmd_gc(rest: list[str]) -> int:
         # A full gc mirrors only the refs it can list.  On Pro a folder
         # permission can hide refs from an account that is not the owner (ROADMAP
         # B2, measured); the tail merge prunes nothing, so only this path asks.
+        if prune:      # it asks about the account itself, under the lock, and takes no override
+            return _gc_prune(helper, url, grace, allow_low_disk)
         risk = None if "--allow-non-owner" in rest else helper.client.hidden_history_risk(
             helper.repo_id)
         if isinstance(risk, str) and risk:
@@ -749,7 +811,7 @@ def _cmd_gc(rest: list[str]) -> int:
             allow_low_disk=allow_low_disk,
         )
     except Exception as ex:
-        return _error(f"Compaction failed: {ex}")
+        return _error(f"{'Prune' if prune else 'Compaction'} failed: {ex}")
     status = res.get("status")
     if status == "ok":
         print(
@@ -801,6 +863,12 @@ def _cmd_repair(rest: list[str]) -> int:
     except Exception as ex:
         return _error(f"Repair failed: {ex}")
     status = res.get("status")
+    if status == "clean" and res.get("refs") == 0:
+        # A mistyped path is the usual way here, and "nothing to repair" read as healthy.
+        return _error(
+            "Error: there is no branch or tag at this URL, so nothing was checked. "
+            "Check the library name and the path."
+        )
     if status == "clean":
         print("Every ref names objects the remote's packfiles carry; nothing to repair.")
         return 0
@@ -847,6 +915,19 @@ def _cmd_lfs_transfer(rest: list[str]) -> int:
             git_dir = get_git_dir()
         except Exception:
             pass
+        if git_dir is None:
+            # git-lfs moves a downloaded file into .git/lfs/objects, which fails across drives when
+            # the file was staged in the system temp folder: look for the repository's own folder.
+            for candidate in (os.environ.get("GIT_DIR"), ".git"):
+                if candidate and Path(candidate).is_dir():
+                    git_dir = Path(candidate).resolve()
+                    break
+        if git_dir is None:
+            sys.stderr.write(
+                "Warning: lfs-transfer found no git folder, so downloads are staged in the system "
+                "temp folder; if git-lfs then fails to move them into place (another drive), run it "
+                "from inside the repository.\n"
+            )
         agent = LFSTransferAgent(helper.client, helper.repo_id, helper.repo_path, git_dir=git_dir)
         agent.run()
         return 0
@@ -875,6 +956,8 @@ def _cmd_set_head(rest: list[str]) -> int:
         # target branch exists.
         old_head = helper.client.get_file_text(helper.repo_id, helper.repo_path + "/HEAD")
         head_content = f"ref: {head_target}\n".encode("utf-8")
+        # ``replace=1`` onto a folder takes the folder and everything in it (tests/server_contract.py).
+        helper.client.refuse_folder(helper.repo_id, helper.repo_path.rstrip("/") + "/HEAD")
         helper.client.upload_file(
             helper.repo_id,
             helper.repo_path,
@@ -882,7 +965,14 @@ def _cmd_set_head(rest: list[str]) -> int:
             head_content,
             replace=True,
         )
-        print(f"Updated remote HEAD on {mask_url(url)} to {head_target} (was {old_head or 'unset'})")
+        # A 2xx is not proof (class B: every write whose outcome matters is read back).
+        now_held = helper.client.get_file_text(helper.repo_id, helper.repo_path + "/HEAD")
+        if (now_held or "").strip() != f"ref: {head_target}":
+            return _error(
+                f"Failed to set HEAD: the server accepted the write but HEAD on {mask_url(url)} reads "
+                f"as {(now_held or '').strip() or 'nothing'}; run it again"
+            )
+        print(f"Updated remote HEAD on {mask_url(url)} to {head_target} (was {(old_head or '').strip() or 'unset'})")
         return 0
     except Exception as ex:
         return _error(f"Failed to set HEAD: {ex}")
@@ -973,12 +1063,32 @@ def _cmd_desktop_url(rest: list[str]) -> int:
             rel = _relative_within(target_path, lib["worktree"])
             if rel is None:
                 continue
+            if rel == Path("."):
+                # The URL grammar has no spelling for "the library itself": a URL ending at the
+                # library id is read as that library's default folder (git-repo), a different
+                # place from the one the user pointed at.  The URL is still printed (it is what
+                # the command has always said); the note says what it names.
+                print(
+                    f"Note: '{target_path}' is the top folder of its library. A seafile:// URL "
+                    "cannot name that; this one means the library's default folder /git-repo. "
+                    "Point at a folder inside the library to name another.",
+                    file=sys.stderr,
+                )
             # The *repo id*, not the worktree folder name: a synced folder is
             # named by the user and need not match the library's name on the
             # server (and two libraries can share one).  get_repo_id resolves an
             # id before it tries any name, so the URL works whatever the folder
             # is called.
             server_url = (lib.get("server_url") or client.server_url or "").rstrip("/")
+            if server_url and not lib.get("server_url"):
+                # The desktop client recorded no server for this library, so the address is the one
+                # this tool would use for any command (the most recently used account): with two
+                # accounts on different servers it can be the wrong one.
+                print(
+                    f"Note: the library records no server address; using {server_url} (the account this "
+                    "tool uses by default). Check it is the server of this library.",
+                    file=sys.stderr,
+                )
             if not server_url:
                 return _error(
                     f"Matched '{target_path}' to library '{lib['repo_id']}', but no "
@@ -1017,6 +1127,8 @@ def _cmd_snapshot(rest: list[str]) -> int:
     from .snapshot.cli import main as snapshot_main
     try:
         return int(snapshot_main(rest))
+    except _Terminated:
+        raise  # main() reports it
     except SystemExit as exc:  # argparse: --help, or a usage error
         return int(exc.code) if isinstance(exc.code, int) else (0 if exc.code is None else 2)
 
@@ -1092,7 +1204,7 @@ def _run_helper(args: list[str]) -> int:
         helper.run()
         return 0
     except Exception as ex:
-        sys.stderr.write(f"git-remote-seafile fatal error: {ex}\n")
+        sys.stderr.write(f"git-remote-seafile fatal error: {str(ex) or type(ex).__name__}\n")
         return 1
 
 
@@ -1118,6 +1230,10 @@ def _is_git_invoking_the_helper(args: list[str]) -> bool:
         return False
 
 
+class _Terminated(SystemExit):
+    """The exit a termination signal asks for, told apart so that it can be reported."""
+
+
 def _unwind_on_termination() -> None:
     """Turn SIGTERM (and Ctrl-Break on Windows) into an exit that unwinds.
 
@@ -1129,7 +1245,7 @@ def _unwind_on_termination() -> None:
     thread, and a console without the signal simply keeps its default.
     """
     def handler(signum: int, frame: Any) -> None:
-        raise SystemExit(128 + signum)
+        raise _Terminated(128 + signum)
 
     for name in ("SIGTERM", "SIGBREAK"):
         number = getattr(signal, name, None)
@@ -1153,6 +1269,11 @@ def main() -> int:
     except KeyboardInterrupt:
         sys.stderr.write("\nInterrupted.\n")
         return 130
+    except _Terminated as stop:
+        # Raised so that `finally` blocks run (the lock is released); without
+        # this line a push cut off by a timeout ends with no output at all.
+        sys.stderr.write(f"\nError: stopped by a termination signal (exit status {stop.code}).\n")
+        raise
 
 
 def _main() -> int:

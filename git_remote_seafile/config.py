@@ -96,6 +96,13 @@ __all__ = [
 ]
 
 
+#: The longest lock lease honoured, in seconds, whoever wrote it.  A lease is only as good as the clocks
+#: that judge it (ROOT_CLASSES.md class E): a ticket that claims hours would hold every other client
+#: out for hours after its holder died.  The setting and a ticket read from another machine are both
+#: capped; a holder renews every third of its lease.  900 is the upload read timeout (600 s) plus the longest
+#: gap between renewals, so a holder stalled on one reply is not reaped.
+MAX_LEASE_SECONDS = 900
+
 @dataclass(frozen=True)
 class RemoteConfig:
     """Resolved configuration for a remote Seafile session."""
@@ -158,7 +165,7 @@ class RemoteConfig:
         # why gittimeout/skipsafetychecks are different (the trusted readers
         # in git_util).
         values: dict[str, Any] = {
-            "lock_timeout": get_git_config_int("seafile.locktimeout", 15),
+            "lock_timeout": get_git_config_int("seafile.locktimeout", 60),
             "lock_lease": get_git_config_int("seafile.locklease", 60),
             "lock_settle": default_lock_settle(),
             "auto_gc": get_git_config_bool("seafile.autogc", True),
@@ -176,11 +183,14 @@ class RemoteConfig:
 
         fallbacks: list[str] = []
         if values["lock_timeout"] < 0:
-            fallbacks.append(f"seafile.locktimeout={values['lock_timeout']} -> 15")
-            values["lock_timeout"] = 15
+            fallbacks.append(f"seafile.locktimeout={values['lock_timeout']} -> 60")
+            values["lock_timeout"] = 60
         if values["lock_lease"] <= 0:
             fallbacks.append(f"seafile.locklease={values['lock_lease']} -> 60")
             values["lock_lease"] = 60
+        if values["lock_lease"] > MAX_LEASE_SECONDS:
+            fallbacks.append(f"seafile.locklease={values['lock_lease']} -> {MAX_LEASE_SECONDS}")
+            values["lock_lease"] = MAX_LEASE_SECONDS
         if values["gc_threshold"] < 1:
             fallbacks.append(f"seafile.gcthreshold={values['gc_threshold']} -> 20")
             values["gc_threshold"] = 20

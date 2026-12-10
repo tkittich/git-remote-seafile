@@ -124,6 +124,13 @@ class TestRemoteHelper(unittest.TestCase):
             h.run()
         self.assertEqual(out.getvalue(), "ok\n")
 
+        # Git 2.34 to 2.36 send it with no value, and exit 128 silently on
+        # anything but "ok" (issue 7).
+        out = io.StringIO()
+        with patch("sys.stdin", io.StringIO("option object-format\n")), patch("sys.stdout", out):
+            h.run()
+        self.assertEqual(out.getvalue(), "ok\n")
+
         # Unsupported option replies 'unsupported\n'
         out = io.StringIO()
         with patch("sys.stdin", io.StringIO("option unknown-opt value\n")), patch("sys.stdout", out):
@@ -766,6 +773,61 @@ class TestRemoteHelper(unittest.TestCase):
         self.assertEqual(out.getvalue().split(), ["ok", "ok"])
         self.assertEqual(h.cas_expect, {"refs/heads/main": sha, "refs/heads/x": ""})
 
+    def test_a_quoted_cas_value_is_read(self):
+        """Git C-quotes the value for a non-ASCII ref name."""
+        h = make_helper()
+        sha = "a" * 40
+        out = io.StringIO()
+        line = 'option cas "refs/heads/caf\\303\\251:%s"\n' % sha
+        with patch("sys.stdin", io.StringIO(line)), patch("sys.stdout", out):
+            h.run()
+        self.assertEqual(out.getvalue(), "ok\n")
+        self.assertEqual(h.cas_expect, {"refs/heads/café": sha})
+        self.assertIsNone(h.unreadable_lease)
+
+    def test_an_all_zero_lease_means_the_ref_must_not_exist(self):
+        h = make_helper()
+        out = io.StringIO()
+        lines = f"option cas refs/heads/new:{'0' * 40}\noption cas refs/heads/long:{'0' * 64}\n"
+        with patch("sys.stdin", io.StringIO(lines)), patch("sys.stdout", out):
+            h.run()
+        self.assertEqual(out.getvalue().split(), ["ok", "ok"])
+        self.assertEqual(h.cas_expect, {"refs/heads/new": "", "refs/heads/long": ""})
+
+    def test_a_dry_run_delete_of_a_moved_ref_says_so(self):
+        h = make_helper()
+        h.client = MagicMock()
+        h._repo_id = "repo1"
+        h.client.get_file_text.return_value = "b" * 40
+        h._advertised = {"refs/heads/x": "a" * 40}
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            h._push_dry_run([":refs/heads/x"])
+        self.assertIn("error refs/heads/x the ref changed since this push listed it", out.getvalue())
+
+    def test_a_push_after_an_unreadable_lease_is_refused(self):
+        """Git ignores the reply to ``option cas``, so the push has to refuse."""
+        for dry_run in (False, True):
+            h = make_helper()
+            h.client = MagicMock()
+            h.dry_run = dry_run
+            out = io.StringIO()
+            with patch("sys.stdin", io.StringIO('option cas "refs/heads/x\\q:"\n')), \
+                    patch("sys.stdout", out):
+                h.run()
+            with patch("sys.stdout", out), patch.object(h, "_preflight_safety"):
+                h.cmd_push([":refs/heads/x"])
+            self.assertIn("error refs/heads/x", out.getvalue())
+            self.assertIn("could not read the --force-with-lease value", out.getvalue())
+            h.client.delete_entry.assert_not_called()
+
+    def test_force_if_includes_is_accepted(self):
+        h = make_helper()
+        out = io.StringIO()
+        with patch("sys.stdin", io.StringIO("option force-if-includes true\n")), patch("sys.stdout", out):
+            h.run()
+        self.assertEqual(out.getvalue(), "ok\n")
+
     def test_a_malformed_cas_is_unsupported_not_guessed_at(self):
         h = make_helper()
         out = io.StringIO()
@@ -875,6 +937,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {"refs/heads/main": "oldsha456"}
+        _remember_refs(h.client, {"/git-repo/refs/heads/main": "oldsha456"})
 
         out = io.StringIO()
         with patch("sys.stdout", out), patch("git_remote_seafile.helper.RemoteLock"):
@@ -937,6 +1000,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_path = "/git-repo"
         h._refs_cache = {"refs/heads/main": "commit0sha"}
         h.client.list_dir.side_effect = _pack_dir_shows_uploads(h.client)
+        h.client.get_file_text.return_value = None
 
         out = io.StringIO()
         with patch("sys.stdout", out), patch("git_remote_seafile.helper.RemoteLock"):
@@ -959,6 +1023,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_path = "/git-repo"
         # Remote was ahead at newersha200; local rolled back to earliersha100
         h._refs_cache = {"refs/heads/main": "newersha200"}
+        _remember_refs(h.client, {"/git-repo/refs/heads/main": "newersha200"})
 
         out = io.StringIO()
         with patch("sys.stdout", out), patch("git_remote_seafile.helper.RemoteLock"):
@@ -967,10 +1032,9 @@ class TestRemoteHelper(unittest.TestCase):
         output = out.getvalue()
         self.assertIn("ok refs/heads/main", output)
         # Verified no packfile was uploaded because no new objects were needed
-        uploaded_files = [call.args[2] for call in h.client.upload_file.call_args_list]
-        self.assertEqual(uploaded_files, ["main"])
-        ref_content = h.client.upload_file.call_args_list[0].args[3]
-        self.assertEqual(ref_content, b"earliersha100\n")
+        self.assertEqual([c.args[2] for c in h.client.upload_file.call_args_list if c.args[2] != "HEAD"], [])
+        (call,) = h.client.update_file.call_args_list
+        self.assertEqual(call.args[1:], ("/git-repo/refs/heads/main", b"earliersha100\n"))
 
     @patch("git_remote_seafile.helper.rev_parse", side_effect=lambda ref: f"sha_{ref.split('/')[-1]}")
     @patch("git_remote_seafile.helper.is_ancestor", return_value=True)
@@ -978,6 +1042,7 @@ class TestRemoteHelper(unittest.TestCase):
     def test_cmd_push_multiple_branches(self, mock_objs, mock_ancestor, mock_rev):
         h = make_helper()
         h.client = MagicMock()
+        h.client.get_file_text.return_value = None
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -1115,6 +1180,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_path = "/git-repo"
         h._refs_cache = {}
         h.client.list_dir.side_effect = lambda rid, path: listing(h.client) if "objects/pack" in path else []
+        h.client.get_file_text.return_value = None
         for key, value in kw.items():
             setattr(h.client, key, value)
         out, err = io.StringIO(), io.StringIO()
@@ -1726,6 +1792,68 @@ class TestRemoteHelper(unittest.TestCase):
         self.assertIn("may or may not have been written", str(ctx.exception))
         self.assertIn("was not resent", str(ctx.exception))
 
+    @patch("git_remote_seafile.helper.rev_parse", return_value="a" * 40)
+    def test_a_ref_write_whose_reply_was_lost_but_which_landed_is_a_success(self, _rev):
+        """The connection dies after the server applied the write.  The ref holds this push's
+        commit, so the push did succeed: it says so, and does not resend."""
+        from git_remote_seafile.client import SeafileAPIError
+
+        h = make_helper()
+        h.client = MagicMock()
+        h.repo_id = "repo1"
+        h.repo_path = "/git-repo"
+        h._refs_cache = {}
+        # the CAS read (absent), the read after the failure, the read-back of the write
+        h.client.get_file_text.side_effect = [None, "a" * 40, "a" * 40]
+        h.client.upload_file.side_effect = SeafileAPIError("Failed to upload main: connection reset")
+        with patch("sys.stderr", new_callable=io.StringIO) as err:
+            ok = h._publish_ref("refs/heads/main", "a" * 40, None, False)
+        self.assertTrue(ok)
+        self.assertIn("the ref holds this push's commit: it was written", err.getvalue())
+        self.assertEqual(h.client.upload_file.call_count, 1)             # never resent
+
+    @patch("git_remote_seafile.helper.rev_parse", return_value="a" * 40)
+    def test_a_failed_ref_write_says_what_the_ref_holds_when_it_is_not_this_pushs(self, _rev):
+        from git_remote_seafile.client import SeafileAPIError
+
+        h = make_helper()
+        h.client = MagicMock()
+        h.repo_id = "repo1"
+        h.repo_path = "/git-repo"
+        h._refs_cache = {}
+        h.client.get_file_text.side_effect = [None, "b" * 40]
+        h.client.upload_file.side_effect = SeafileAPIError("Failed to upload main: timed out")
+        with self.assertRaises(SeafileAPIError) as ctx:
+            h._publish_ref("refs/heads/main", "a" * 40, None, False)
+        self.assertIn("may or may not have been written", str(ctx.exception))
+        self.assertIn("read back just now it held " + "b" * 40, str(ctx.exception))
+        self.assertIn("would not show yet", str(ctx.exception))
+
+    @patch("git_remote_seafile.helper.rev_parse", return_value="a" * 40)
+    def test_a_failed_update_that_lost_to_another_value_names_the_conflict_copy(self, _rev):
+        """A stale-head update whose reply is lost: the server kept the other value and stored this
+        push's beside it.  The error names that copy, as the ordinary read-back does."""
+        from git_remote_seafile.client import SeafileAPIError
+
+        h = make_helper()
+        h.client = MagicMock()
+        h.repo_id = "repo1"
+        h.repo_path = "/git-repo"
+        h._refs_cache = {}
+        h.client.head_commit_id.return_value = "head1"
+        # CAS read, second read after the head, read after the failure
+        h.client.get_file_text.side_effect = ["c" * 40, "c" * 40, "b" * 40]
+        h.client.update_file.side_effect = SeafileAPIError("Failed to update main: connection reset")
+        h.client.list_dir.return_value = [
+            {"type": "file", "name": "main"},
+            {"type": "file", "name": "main (SFConflict ci 2026-12-09-12-00-00)"},
+        ]
+        with patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(SeafileAPIError):
+                h._publish_ref("refs/heads/main", "a" * 40, "c" * 40, False)
+        self.assertIn("SFConflict", err.getvalue())
+        self.assertIn("delete it in the web UI", err.getvalue())
+
     def _format_race_helper(self, remote_refs):
         """A helper whose remote holds *remote_refs* (``{name: sha}``) under refs/heads."""
         h = make_helper()
@@ -2115,6 +2243,7 @@ class TestRemoteHelper(unittest.TestCase):
     def test_cmd_push_multiline_error_sanitized(self):
         h = make_helper()
         h.client = MagicMock()
+        h.client.get_file_text.return_value = None
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h.library_name = "test-repo"
@@ -2968,6 +3097,12 @@ class TestPushStagingCleanup(unittest.TestCase):
         self.assertFalse(created_staging_dir[0].exists(), "Push staging directory must be cleaned up")
 
 
+def _remember_refs(client, refs):
+    """Make a mocked client read back what is updated in *refs* (path -> value)."""
+    client.get_file_text.side_effect = lambda repo_id, path: refs.get(path)
+    client.update_file.side_effect = lambda repo_id, path, content, **kw: refs.__setitem__(path, content.decode().strip())
+
+
 class _FakeRemote:
     """A Seafile-shaped remote for the push path: what you PUT is what you GET.
 
@@ -2997,6 +3132,16 @@ class _FakeRemote:
     def list_dir(self, repo_id, path):
         return []
 
+    def refuse_folder(self, repo_id, path):
+        return None          # this remote holds no folders
+
+    def head_commit_id(self, repo_id):
+        return "head1"
+
+    def update_file(self, repo_id, path, content, **kwargs):
+        parent, _, name = path.rpartition("/")
+        self.upload_file(repo_id, parent, name, content)
+
 
 class TestPushRefReadBack(unittest.TestCase):
     """The push re-reads every ref it wrote (N-1, extended).
@@ -3016,14 +3161,14 @@ class TestPushRefReadBack(unittest.TestCase):
         h._refs_cache = {}
         return h
 
-    def _push(self, remote, out, err):
+    def _push(self, remote, out, err, spec="refs/heads/main:refs/heads/main"):
         h = self._helper(remote)
         with patch("git_remote_seafile.helper.rev_parse", return_value="localsha1"), \
                 patch("git_remote_seafile.helper.is_ancestor", return_value=True), \
                 patch("git_remote_seafile.helper.get_objects_to_push", return_value=[]), \
                 patch("git_remote_seafile.helper.RemoteLock"):
             with patch("sys.stdout", out), patch("sys.stderr", err):
-                h.cmd_push(["refs/heads/main:refs/heads/main"])
+                h.cmd_push([spec])
 
     def test_a_verified_write_reports_ok(self):
         remote = _FakeRemote()
@@ -3035,6 +3180,38 @@ class TestPushRefReadBack(unittest.TestCase):
         self.assertNotIn("unverified", err.getvalue())
         # And the ref really did land in the fake remote.
         self.assertEqual(remote.files["/git-repo/refs/heads/main"], "localsha1")
+
+    def test_a_forced_update_whose_second_read_fails_still_overwrites(self):
+        # Written with replace=0 it would land beside the ref, read back as nothing and report ok.
+        remote = _FakeRemote()
+        sent = []
+        remote.upload_file = lambda repo, parent, name, body, **kw: sent.append(kw["replace"]) if name != "HEAD" else None
+        h = self._helper(remote)
+        with patch("sys.stdout", io.StringIO()), patch("sys.stderr", io.StringIO()):
+            h._publish_ref("refs/heads/main", "localsha1", "oldsha", True)
+            h._publish_ref("refs/heads/new", "localsha1", None, False)
+        self.assertEqual(sent, [True, False])
+
+    def test_an_update_that_cannot_be_read_back_is_not_reported_ok(self):
+        # A refused update is answered like an accepted one, so without the read there is no proof.
+        for answer in (SeafileAPIError("network blip"), None):
+            remote = _FakeRemote()
+            remote.files["/git-repo/refs/heads/main"] = "oldsha"
+            written = []
+
+            def read(repo_id, path, answer=answer, remote=remote, written=written):
+                if written and path.endswith("refs/heads/main"):
+                    if answer is not None:
+                        raise answer
+                    return None
+                return remote.files.get(path)
+
+            remote.get_file_text = read
+            remote.update_file = lambda *a, written=written, **k: written.append(a)
+            out, err = io.StringIO(), io.StringIO()
+            self._push(remote, out, err, "+refs/heads/main:refs/heads/main")
+            self.assertIn("error refs/heads/main the ref may or may not have been updated", out.getvalue())
+            self.assertNotIn("ok refs/heads/main", out.getvalue())
 
     def test_a_ref_clobbered_after_the_write_is_reported_as_an_error(self):
         """The point of the read-back: a lost update must not read as ok."""

@@ -7,17 +7,20 @@ import os
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
 from .client import (
     PUSH_ASSEMBLY_WAIT_SECONDS,
     REF_WRITE_READ_TIMEOUT_SECONDS,
+    RefusedWrite,
     SeafileClient,
     SeafileAPIError,
     SeafilePermanentError,
     TransferAborted,
     UploadCorruptedError,
+    _is_seafile_copy_of,
     is_listed_file,
     read_listed_text,
 )
@@ -50,6 +53,7 @@ from .safety import check_preflight_safety, SafetyError
 from .units import format_bytes
 from .url import mask_url, parse_seafile_url
 from .git_util import (
+    c_unquote,
     HEX_SHA_RE,
     create_packfile,
     filter_existing_objects,
@@ -94,6 +98,26 @@ def _flatten(text: object) -> str:
     return str(text).replace("\r", " ").replace("\n", " ").strip()
 
 
+#: Options git sends for something the user asked for and this helper cannot do.
+#: Git drops the "unsupported" reply without a word, so the helper says it.
+_IGNORED_REQUESTS = {
+    "depth": "--depth is ignored: the whole history is fetched, not a shallow one",
+    "deepen-since": "--shallow-since is ignored: the whole history is fetched",
+    "deepen-not": "--shallow-exclude is ignored: the whole history is fetched",
+    "deepen-relative": "--deepen is ignored: the whole history is fetched",
+    "filter": "--filter is ignored: every object is fetched, not a partial clone",
+    "refetch": "--refetch is ignored: packs this clone already holds are not downloaded again",
+    "family": "-4/-6 is ignored: the address family is chosen by the system",
+}
+
+
+#: A deletion of a ref that no longer holds what ``list`` showed git.
+_REF_MOVED = (
+    "the ref changed since this push listed it (now {now}); fetch, "
+    "look at what was added, and delete it again if you still mean to"
+)
+
+
 #: The error after a ref write or delete whose lease was then proven lost.  The client
 #: whose push this one may have replaced was told ``ok``; its commits are only in its
 #: own clone until it pushes again, which is what the reader has to pass on (review
@@ -114,7 +138,13 @@ def _proto_error(dst: str, message: object) -> None:
     ``str(ex).replace(...)`` while the delete path emitted the raw exception,
     and the documentation claimed a shared sanitizer existed.  Now one does.
     """
-    sys.stdout.write(f"error {dst} {_flatten(message)}\n")
+    # An exception with no text (a bare TimeoutError) would leave git printing a
+    # rejection with an empty reason.
+    reason = _flatten(message) or (
+        f"{type(message).__name__} (no further detail)" if isinstance(message, BaseException)
+        else "no further detail"
+    )
+    sys.stdout.write(f"error {dst} {reason}\n")
 
 
 def _destination_error(dst: str) -> str | None:
@@ -268,6 +298,15 @@ class RemoteHelper:
     #: ref must not exist".  Replaced, never mutated, so the class default is
     #: safe to share.
     cas_expect: dict[str, str] = {}
+    #: ``{ref: sha}`` as the last ``list`` showed it to git.  A deletion is refused
+    #: when the ref has moved since.  Replaced, never mutated.
+    _advertised: dict[str, str] = {}
+    #: An ``option cas`` value that could not be read.  Git ignores the reply
+    #: to that option, so answering ``unsupported`` does not stop the push: a
+    #: leased deletion would go ahead unchecked.  Every push is refused instead.
+    unreadable_lease: str | None = None
+    #: Options already reported as ignored (git sends some twice).  Replaced, never mutated.
+    _said_ignored: frozenset[str] = frozenset()
     #: Hash width (40 or 64) of the refs already on the remote, probed at most
     #: once per push under the lock; ``None`` is "no ref to read" or "could not
     #: tell", and the string ``"unprobed"`` is "not asked yet".  Reset per push.
@@ -591,6 +630,7 @@ class RemoteHelper:
         # first, the failure is raised while the listing is still empty and git
         # sees a helper that failed, not one that answered wrongly.
         head_content = self.client.get_file_text(self.repo_id, self._full_path("HEAD"))
+        self._advertised = dict(self._refs_cache)
 
         # A ref this clone fetched before, listed now but unreadable, is not "a planted file":
         # leaving it out makes ``git fetch --prune`` delete it here (a --mirror clone loses the
@@ -729,8 +769,14 @@ class RemoteHelper:
         # cannot parse means.
         if head_content and head_content.startswith("ref:"):
             target_ref = head_content.split(":", 1)[1].strip()
-            if is_valid_ref_name(target_ref):
+            # A HEAD naming a deleted branch made ``git clone`` exit 0 and leave a ``.git`` with no
+            # HEAD, so no restore of the library worked (review r54).  An empty repository keeps it:
+            # the clone takes the branch name from it.
+            if is_valid_ref_name(target_ref) and (
+                    not discovered_refs or any(name == target_ref for name, _ in discovered_refs)):
                 sys.stdout.write(f"@{target_ref} HEAD\n")
+            elif is_valid_ref_name(target_ref):
+                pass
             else:
                 # ``!r`` so a target carrying control characters is shown
                 # escaped rather than replayed into the log.
@@ -897,15 +943,39 @@ class RemoteHelper:
         except Exception:
             return True
 
+    def _say_ignored(self, opt: str) -> None:
+        """Note once that a requested option has no effect here."""
+        if opt in self._said_ignored:
+            return
+        self._said_ignored = self._said_ignored | {opt}
+        text = _IGNORED_REQUESTS[opt]
+        if opt == "filter":
+            text += (
+                ". A clone made with --filter asks again on every fetch; "
+                f"'git config --unset remote.{self.remote_name}.partialclonefilter' stops that"
+            )
+        sys.stderr.write(f"Note: seafile:// remotes do not support this; {text}.\n")
+        sys.stderr.flush()
+
     def _accept_cas(self, value: str) -> bool:
         """Record one ``option cas <ref>:<sha>``; False if it is not that shape.
 
-        Refused (answered ``unsupported``) rather than guessed at: a lease the
-        helper cannot read must not become a push that ignores it.
+        Git C-quotes the whole value when the ref name has non-ASCII characters
+        (``"refs/heads/caf\\303\\251:<sha>"``, with ``core.quotePath`` on, its
+        default).  A value that cannot be read is answered ``unsupported`` and
+        remembered, so the push that follows is refused.
         """
-        ref, sep, sha = value.strip().partition(":")
+        text = value.strip()
+        if text.startswith('"'):
+            text = c_unquote(text) or ""
+        ref, sep, sha = text.partition(":")
         if not sep or not ref.startswith("refs/") or (sha and not HEX_SHA_RE.fullmatch(sha)):
+            self.unreadable_lease = value
             return False
+        if set(sha) == {"0"}:
+            # "The ref must not exist", as git spells it (``--force-with-lease`` of a
+            # branch with no tracking ref).  Compared as an id it never matched.
+            sha = ""
         self.cas_expect = {**self.cas_expect, ref: sha}
         return True
 
@@ -942,6 +1012,8 @@ class RemoteHelper:
                         _proto_error(dst, "remote ref does not exist")
                     elif dst in self.cas_expect and current != self.cas_expect[dst]:
                         _proto_error(dst, "stale info")
+                    elif dst not in self.cas_expect and self._advertised.get(dst, current) != current:
+                        _proto_error(dst, _REF_MOVED.format(now=current[:12]))
                     else:
                         sys.stdout.write(f"ok {dst}\n")
                     continue
@@ -986,6 +1058,10 @@ class RemoteHelper:
                 _proto_error(dst, "remote ref does not exist")
             elif dst in self.cas_expect and existing != self.cas_expect[dst]:
                 _proto_error(dst, "stale info")
+            elif dst not in self.cas_expect and self._advertised.get(dst, existing) != existing:
+                # The wait for the lock can be long, and somebody may have pushed in it.
+                # Git's own server refuses this: a deletion names the value it deletes.
+                _proto_error(dst, _REF_MOVED.format(now=existing[:12]))
             elif not lock.verify_ownership():
                 state = lock.ownership_state()
                 _proto_error(
@@ -1026,12 +1102,17 @@ class RemoteHelper:
     def _still_there(self, ref_file: str, before: str) -> bool:
         """True only when a read-back returns the very value that was deleted.
 
-        A read that fails proves nothing either way and is not an error: the
-        delete itself was acknowledged.
+        A read that fails proves nothing either way and is not an error (the
+        delete itself was acknowledged), but it is said.
         """
         try:
             after = self.client.get_file_text(self.repo_id, ref_file)
-        except Exception:
+        except Exception as ex:
+            sys.stderr.write(
+                f"Warning: {ref_file} could not be read back after deleting it ({_flatten(ex)}); "
+                "the deletion is unverified. 'git ls-remote' shows whether it is gone.\n"
+            )
+            sys.stderr.flush()
             return False
         return isinstance(after, str) and isinstance(before, str) and after == before
 
@@ -1265,11 +1346,13 @@ class RemoteHelper:
                 if have_idx and have_pack:
                     continue
                 started = time.monotonic()
+                idx_sent = False
                 try:
                     if not have_idx:
                         self.client.upload_file(
                             self.repo_id, pack_dir, idx_name, up_idx, replace=True
                         )
+                        idx_sent = True
                     started = time.monotonic()
                     if not have_pack:
                         self.client.upload_file(
@@ -1297,9 +1380,15 @@ class RemoteHelper:
                         if not self._lease_allows_cleanup(lock, name):
                             continue
                         try:
-                            self.client.delete_entry(self.repo_id, f"{pack_dir}/{name}")
+                            gone = self.client.delete_entry(self.repo_id, f"{pack_dir}/{name}")
                         except Exception:
-                            pass
+                            gone = False
+                        # Only a file known to have landed: the others may never have existed.
+                        if not gone and (name in landed or (idx_sent and name == idx_name)):
+                            sys.stderr.write(
+                                f"Warning: could not remove {pack_dir}/{name}, left by the refused "
+                                "attempt. 'git-remote-seafile gc <url>' tidies it up.\n"
+                            )
                     if status is None:
                         raise          # stored wrong, not refused for its size: no split to try
                     raise _UploadRefused(up_size, status, ex) from ex
@@ -1458,6 +1547,17 @@ class RemoteHelper:
             return []
         return absent
 
+    def _ref_after_failed_write(self, dst: str) -> str | None:
+        """The ref's text as the remote shows it after a write that failed, or ``None`` if unreadable.
+
+        One read, no retry loop and no write: it only tells the user what is there.
+        """
+        try:
+            text = self.client.get_file_text(self.repo_id, self._full_path(dst))
+        except Exception:
+            return None
+        return text.strip() if isinstance(text, str) and text.strip() else None
+
     def _drop_empty_folders(self, folders: list[str], lock: Any = None) -> None:
         """Best effort: delete the folders a failed ref write made, deepest first, while empty.
 
@@ -1482,6 +1582,44 @@ class RemoteHelper:
             except Exception:
                 return
 
+    def _listed_as_folder(self, parent: str, name: str) -> bool:
+        """True only when *parent*'s listing shows *name* as a folder."""
+        try:
+            return any(isinstance(e, dict) and e.get("name") == name and e.get("type") == "dir"
+                       for e in self.client.list_dir(self.repo_id, parent))
+        except Exception:
+            return False
+
+    def _warn_numbered_copies(self, dst: str, parent: str, name: str) -> bool:
+        """Name any ``<name> (N)`` file a ``replace=0`` write left beside the ref; True if there is one."""
+        try:
+            copies = [str(e.get("name")) for e in self.client.list_dir(self.repo_id, parent)
+                      if isinstance(e, dict) and e.get("type") == "file"
+                      and _is_seafile_copy_of(name, str(e.get("name")))]
+        except Exception:
+            return False
+        if copies:
+            sys.stderr.write(
+                f"Warning: {', '.join(copies)} is beside {dst} (the request was sent twice, or "
+                "something else took the name at the same moment). It is not a ref and is ignored; "
+                "delete it in the web UI.\n"
+            )
+            sys.stderr.flush()
+        return bool(copies)
+
+    def _warn_lost_update(self, dst: str, parent: str, name: str) -> None:
+        """Name the conflict copy a refused update leaves beside the ref."""
+        try:
+            copies = conflict_copies_of(self.client.list_dir(self.repo_id, parent), name)
+        except Exception:
+            return
+        if copies:
+            sys.stderr.write(
+                f"Note: The server kept the other value of {dst} and stored this push's beside it as "
+                f"{', '.join(copies)}. It is not a ref and is ignored; delete it in the web UI.\n"
+            )
+            sys.stderr.flush()
+
     def _publish_ref(self, dst: str, local_sha: str, expected_remote_sha: str | None, force: bool,
                      lock: Any = None) -> bool:
         """Move one remote ref and report it; True when ``ok`` was written.
@@ -1492,46 +1630,95 @@ class RemoteHelper:
         """
         # CAS check: verify remote ref hasn't changed since fast-forward check
         current_remote = self.client.get_file_text(self.repo_id, self._full_path(dst))
+        head = ""
+        if current_remote is not None:
+            # An existing ref: the library's head, and only then the ref again.  The order is
+            # the guard: the server refuses an update of a ref that changed after this commit,
+            # whatever the lock says by then (a machine that slept, a request that arrived
+            # late, two holders).  A ref read before the head could change between the two and
+            # be overwritten.  A new ref needs no head (``replace=0``).
+            head = self.client.head_commit_id(self.repo_id)
+            current_remote = self.client.get_file_text(self.repo_id, self._full_path(dst))
         if current_remote != expected_remote_sha and not force:
             _proto_error(dst, "fetch first")
             return False
 
         dst_parent = self._full_path(os.path.dirname(dst))
         dst_filename = os.path.basename(dst)
+        # Before anything is created: a ref must never replace a folder of refs.
+        self.client.refuse_folder(self.repo_id, self._full_path(dst))
+        # A ref the server does not hold is written so that it cannot replace anything that
+        # appeared since: the server then stores "<name> (1)", and the read-back below fails.
+        # "Does not hold" needs both reads to say so: a forced push whose second read failed
+        # must still replace the ref, not leave a copy beside it and report ok.
+        creating = current_remote is None and expected_remote_sha is None
         # One attempt and a short wait.  The fence that proved ownership is
         # moments old; a write that is resent after a timeout may land after a
         # competitor's, and one the server takes minutes to answer is not worth
         # waiting for.  Either way the outcome is unknown, and said to be.
-        made = self._absent_ref_folders(dst_parent)
+        updating = current_remote is not None
+        made = [] if updating else self._absent_ref_folders(dst_parent)
         try:
-            self.client.upload_file(
-                self.repo_id,
-                dst_parent,
-                dst_filename,
-                f"{local_sha}\n".encode("utf-8"),
-                replace=True,
-                attempts=1,
-                read_timeout=REF_WRITE_READ_TIMEOUT_SECONDS,
-            )
-        except SeafileAPIError as ex:
-            self._drop_empty_folders(made, lock)
-            raise SeafileAPIError(
-                f"{ex}; the ref may or may not have been written and the write was not "
-                "resent -- fetch, check the remote, and push again"
-            ) from ex
-        except Exception:
-            # A dropped connection or a timeout on the mkdir or the upload link is not a
-            # SeafileAPIError, and left the same empty folder behind (fable-G0.1).
+            if updating:
+                self.client.update_file(
+                    self.repo_id,
+                    self._full_path(dst),
+                    f"{local_sha}\n".encode("utf-8"),
+                    head=head,
+                    read_timeout=REF_WRITE_READ_TIMEOUT_SECONDS,
+                )
+            else:
+                self.client.upload_file(
+                    self.repo_id,
+                    dst_parent,
+                    dst_filename,
+                    f"{local_sha}\n".encode("utf-8"),
+                    replace=not creating,
+                    attempts=1,
+                    read_timeout=REF_WRITE_READ_TIMEOUT_SECONDS,
+                )
+        except RefusedWrite:
             self._drop_empty_folders(made, lock)
             raise
+        except Exception as ex:
+            # A dropped connection or a timeout may come after the server applied the write
+            # (a lost reply).  Reading the ref is harmless, so it is read once and the push says
+            # what it found: when the ref holds this push's own commit the push did succeed.
+            # The write is still never resent.
+            seen = self._ref_after_failed_write(dst)
+            if seen == local_sha:
+                sys.stderr.write(
+                    f"Note: the connection failed while {dst} was being written ({_flatten(ex)}), but "
+                    "the ref holds this push's commit: it was written.\n"
+                )
+                sys.stderr.flush()
+            else:
+                self._drop_empty_folders(made, lock)
+                if seen is not None:
+                    # The ref holds another value: a refused update leaves this push's value as a
+                    # conflict copy beside it, and a repeated create a numbered one; name it, as the
+                    # ordinary read-back below does.
+                    if updating:
+                        self._warn_lost_update(dst, dst_parent, dst_filename)
+                    elif creating:
+                        self._warn_numbered_copies(dst, dst_parent, dst_filename)
+                if isinstance(ex, SeafileAPIError):
+                    found = (f"; read back just now it held {seen}, not this push's commit (a write "
+                             "the server applies late would not show yet)"
+                             if seen else "")
+                    raise SeafileAPIError(
+                        f"{ex}; the ref may or may not have been written and the write was not "
+                        f"resent{found} -- fetch, check the remote, and push again"
+                    ) from ex
+                # A dropped connection or a timeout on the mkdir or the upload link is not a
+                # SeafileAPIError, and left the same empty folder behind (fable-G0.1).
+                raise
 
-        # Read the ref back.  Seafile exposes no atomic compare-and-swap, so the
-        # CAS check above and this write are separate round trips, and a peer
-        # that ignores the advisory lock can land between them: the ref would
-        # then hold *its* commit while we report ok, and the push that lost
-        # would be silent.  Re-reading turns that into a reported failure.
+        # Read the ref back.  An update that lost to another writer is answered like one that
+        # won (the server keeps theirs and stores ours as a conflict copy), so an update is
+        # ``ok`` only once the ref is read and holds our commit.
         #
-        # Only a *string* that differs proves a lost update.  A read that cannot
+        # For a new ref, only a *string* that differs proves a lost write.  A read that cannot
         # settle the question -- None (the ref is not there), an exception, or a
         # client that returns something that is not a string at all -- is a
         # warning, never an error: the upload already returned success, and
@@ -1540,14 +1727,26 @@ class RemoteHelper:
         try:
             landed = self.client.get_file_text(self.repo_id, self._full_path(dst))
         except Exception as ex:
+            if updating:
+                _proto_error(dst, f"the ref may or may not have been updated: it could not be read back "
+                                  f"({_flatten(ex)}). Fetch, check the remote, and push again")
+                return False
             sys.stderr.write(
                 f"Warning: could not re-read {dst} after writing it "
                 f"({ex}); the write is unverified.\n"
             )
             sys.stderr.flush()
         else:
+            if updating and not isinstance(landed, str):
+                _proto_error(dst, "the ref may or may not have been updated: it is not there to read "
+                                  "back. Fetch, check the remote, and push again")
+                return False
             if isinstance(landed, str) and landed != local_sha:
                 _proto_error(dst, "fetch first")
+                if updating:
+                    self._warn_lost_update(dst, dst_parent, dst_filename)
+                if creating:
+                    self._warn_numbered_copies(dst, dst_parent, dst_filename)
                 sys.stderr.write(
                     f"\nPush error for {dst}: the remote ref holds "
                     f"{landed} after this push wrote {local_sha} -- "
@@ -1557,6 +1756,13 @@ class RemoteHelper:
                 sys.stderr.flush()
                 return False
             if landed is None:
+                # "Not readable" is a warning, but a folder where the ref should be is proof.
+                if self._listed_as_folder(dst_parent, dst_filename):
+                    _proto_error(dst, "the ref was not written: a folder with that name appeared")
+                    return False
+                if creating and self._warn_numbered_copies(dst, dst_parent, dst_filename):
+                    _proto_error(dst, "the ref was not written: something else holds that name")
+                    return False
                 sys.stderr.write(
                     f"Warning: {dst} was not visible immediately after "
                     "writing it; the write is unverified.\n"
@@ -1602,6 +1808,8 @@ class RemoteHelper:
             copies = conflict_copies_of(siblings, dst_filename)
         except Exception:
             copies = []
+        if creating:
+            self._warn_numbered_copies(dst, dst_parent, dst_filename)
         if copies:
             sys.stderr.write(
                 f"Warning: another client wrote {dst} at the same time; Seafile "
@@ -1628,7 +1836,7 @@ class RemoteHelper:
                         self.repo_path,
                         "HEAD",
                         f"ref: {dst}\n".encode("utf-8"),
-                        replace=True,
+                        replace=False,          # one set meanwhile stays (ours lands as "HEAD (1)")
                         attempts=1,
                         read_timeout=REF_WRITE_READ_TIMEOUT_SECONDS,
                     )
@@ -1732,16 +1940,36 @@ class RemoteHelper:
 
             # The threshold and budget are re-checked inside, under the lock, so
             # growth between this decision and the merge is covered.
+            # The push is already done, so an optional merge does not queue for long: with the
+            # session's wait it could hold ``git push`` open behind another's large upload.
             tail_merge(
                 self.client,
                 self.repo_id,
                 self.repo_path,
-                config=session_config,
+                config=replace(session_config, lock_timeout=min(session_config.lock_timeout, 15)),
                 verbose=True,
                 link_mibs=self._push_link_mibs,
             )
         except Exception as ex:
             sys.stderr.write(f"Auto tail-merge skipped: {_flatten(ex)}\n")
+            sys.stderr.flush()
+
+    def _warn_without_history(self) -> None:
+        """Say once per push when the library keeps no history, the only undo on the server.
+
+        Only the library's owner can read the setting; for anyone else, and on any error,
+        nothing is said.
+        """
+        try:
+            days = self.client.get_history_limit(self.repo_id)
+        except Exception:
+            return
+        if type(days) is int and days == 0:
+            sys.stderr.write(
+                "Warning: this library keeps no history, so nothing deleted or overwritten on "
+                "the server can be restored. See Library settings -> History Setting, or "
+                "git-remote-seafile doctor <url> --set-history 30\n"
+            )
             sys.stderr.flush()
 
     def cmd_push(self, push_specs: list[str]) -> None:
@@ -1754,6 +1982,17 @@ class RemoteHelper:
             first_line = str(safe_err).splitlines()[0]
             for spec in push_specs:
                 _proto_error(self._spec_destination(spec), f"safety check failed: {first_line}")
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+            return
+
+        if self.unreadable_lease is not None:
+            for spec in push_specs:
+                _proto_error(
+                    self._spec_destination(spec),
+                    "could not read the --force-with-lease value git sent "
+                    f"({self.unreadable_lease!r}); nothing was changed",
+                )
             sys.stdout.write("\n")
             sys.stdout.flush()
             return
@@ -1805,6 +2044,7 @@ class RemoteHelper:
             # Loaded once and reused for the push lock and the post-lock tail
             # merge, so these values resolve through one documented dataclass.
             session_config = RemoteConfig.load(self.remote_name)
+            self._warn_without_history()
             with RemoteLock(self.client, self.repo_id, self.repo_path, config=session_config) as lock:
                 pending = self._stage_updates(lock, push_specs, reported)
 
@@ -2149,7 +2389,9 @@ class RemoteHelper:
                 parts = line.split(None, 2)
                 opt = parts[1] if len(parts) > 1 else ""
                 val = parts[2] if len(parts) > 2 else ""
-                if opt == "object-format" and val in ("true", "sha1", "sha256"):
+                if opt == "object-format" and val in ("", "true", "sha1", "sha256"):
+                    # No value: git 2.34 to 2.36 send the bare option and exit
+                    # 128 without a word on any reply but "ok" (issue 7).
                     # gitremote-helpers(7) documents {'true'|algorithm}: "true"
                     # asks the helper to report the format -- cmd_list does,
                     # from the refs themselves.  An explicit algorithm pins the
@@ -2168,9 +2410,16 @@ class RemoteHelper:
                     sys.stdout.write("ok\n")
                 elif opt == "cas" and self._accept_cas(val):
                     sys.stdout.write("ok\n")
+                elif opt == "force-if-includes" and val == "true":
+                    # Git makes this check itself, from the local reflog, before
+                    # it sends any push line; it only needs to hear that the
+                    # helper does not object, and dies otherwise.
+                    sys.stdout.write("ok\n")
                 elif opt in ("progress", "verbosity"):
                     sys.stdout.write("ok\n")
                 else:
+                    if opt in _IGNORED_REQUESTS and val != "false":
+                        self._say_ignored(opt)
                     sys.stdout.write("unsupported\n")
                 sys.stdout.flush()
             elif command == "list":

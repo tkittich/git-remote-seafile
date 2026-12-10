@@ -54,7 +54,7 @@ def _denied_hint(resp: requests.Response, verb: str) -> str:
 #: (``refs/heads/feature/``), a payload view -- and may sit among their own files,
 #: so a copy of it is named and left (the maintainer, after review 4f1cdd4).
 _LAYOUT_DIR_NAMES = frozenset({
-    ".git-lock.d", "refs", "heads", "tags", "objects", "pack", "lfs", "payload",
+    ".git-lock.d", "refs", "heads", "tags", "objects", "pack", "aside", "lfs", "payload",
 })
 
 _HEX2 = re.compile(r"[0-9a-f]{2}")
@@ -232,6 +232,10 @@ class UploadCorruptedError(SeafileAPIError):
     answers ``400 Upload offset is invalid`` to a restart), so the *caller*, which chose the name, starts the object
     again under a new one.
     """
+
+
+class RefusedWrite(SeafileAPIError):
+    """Nothing was written: doing so would have destroyed or shadowed something else."""
 
 
 class SeafileConnectionError(SeafileAPIError, requests.RequestException):
@@ -1591,7 +1595,8 @@ class SeafileClient:
             # creates one on first push, and the listing alone does not say so.
             create = (
                 "" if suggestions
-                else " If it does not exist yet, create it in the Seafile web UI, or run "
+                else " If it belongs to somebody else, ask them to share it with this account. "
+                     "If it does not exist yet, create it in the Seafile web UI, or run "
                      "'git-remote-seafile doctor <seafile://url> --create-library'."
             )
             raise SeafilePermanentError(
@@ -1701,6 +1706,30 @@ class SeafileClient:
         raise SeafileAPIError(
             f"Failed to check dir {clean_path}: HTTP {resp.status_code} {self._said(resp.text)}"
             + _denied_hint(resp, "see")
+        )
+
+    def refuse_folder(self, repo_id: str, path: str) -> None:
+        """Raise unless the server says *path* is not a folder.
+
+        An upload with ``replace=1`` onto a folder replaces it, and everything in it, with the
+        file (haiwen/seafile#3130; measured, CE and Pro 13.0.29).  Asked afresh, about the path
+        itself: Pro answers 403 for a folder this account may not see, which a listing of the
+        parent leaves out.  Only a 404 allows the write.  The folder can still appear after this.
+        """
+        clean_path = "/" + path.strip("/")
+        url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
+        resp = self._ask_now(url)
+        if resp.status_code == 404:
+            return
+        if resp.status_code == 200:
+            raise RefusedWrite(
+                f"{clean_path} is a folder on the server, and writing a file there would delete "
+                "everything in it. A branch or tag cannot have the name of a folder that holds "
+                "others ('a' beside 'a/b'); if the folder is empty, delete it in the web UI"
+            )
+        raise RefusedWrite(
+            f"cannot tell whether {clean_path} is a folder (HTTP {resp.status_code} "
+            f"{self._said(resp.text)}), so nothing was written" + _denied_hint(resp, "see")
         )
 
     def evict_known_dir(self, repo_id: str, dir_path: str) -> None:
@@ -1821,11 +1850,17 @@ class SeafileClient:
             # set unknown, and then nothing is removed.
             parent = current.rpartition("/")[0] or "/"
             try:
-                before: set[str] | None = {
-                    str(e.get("name")) for e in self.list_dir(repo_id, parent)
-                }
+                held = self.list_dir(repo_id, parent)
+                before: set[str] | None = {str(e.get("name")) for e in held}
             except (SeafileAPIError, requests.RequestException):
-                before = None
+                held, before = [], None
+            if any(e.get("name") == part and e.get("type") == "file" for e in held):
+                # mkdir onto a file's name answers success and makes "<name> (1)" (measured, CE
+                # and Pro 13.0.29): under refs/ that empty folder stopped every later listing.
+                raise RefusedWrite(
+                    f"cannot create the folder {current}: a file has that name (a branch 'a' "
+                    "and a branch 'a/b' cannot both exist)"
+                )
             url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(current, safe='/')}"
             # A 429 refuses before acting, so it is waited out and the create sent again; a
             # timeout may have landed and is not (AA23: the AA18 listing run died here).
@@ -2119,15 +2154,68 @@ class SeafileClient:
         origin = urlparse(url)
         return f"{origin.scheme}://{origin.netloc}"
 
+    def head_commit_id(self, repo_id: str) -> str:
+        """The library's newest commit now: what :meth:`update_file` compares against."""
+        resp = self._ask_now(f"{self.server_url}/api2/repos/{repo_id}/?")
+        if resp.status_code != 200:
+            raise SeafileAPIError(
+                f"Failed to read the library's head commit: HTTP {resp.status_code} {self._said(resp.text)}"
+                + _denied_hint(resp, "see")
+            )
+        data = self._json_body(resp, "the library information")
+        head = data.get("head_commit_id") if isinstance(data, dict) else None
+        if not isinstance(head, str) or not head:
+            raise SeafileAPIError("The server's library information names no head commit")
+        return head
+
+    def update_file(self, repo_id: str, path: str, content: bytes, *, head: str, read_timeout: float) -> None:
+        """Replace an existing file only if it still holds what it held at commit *head*.
+
+        The one conditional write the server has (``update-api?head=``; measured on CE 13.0.29 with
+        the C and the Go file server, and on Pro).  If the file changed since *head*, theirs stays at
+        the name and ours is stored beside it as a conflict copy, **and the answer is 200 all the
+        same**: the caller must read the file back.  A file deleted since *head* is created again.
+        """
+        clean_path = "/" + path.strip("/")
+        parent, _, filename = clean_path.rpartition("/")
+        resp = self.session.get(
+            f"{self.server_url}/api2/repos/{repo_id}/update-link/?p={quote(parent or '/', safe='/')}",
+            timeout=self.timeout,
+        )
+        if resp.status_code != 200:
+            raise RefusedWrite(          # nothing was sent
+                f"Failed to get update link for {parent or '/'}: HTTP {resp.status_code} "
+                f"{self._said(resp.text)}" + _denied_hint(resp, "write")
+            )
+        link = self._adjust_url(resp.text.strip().strip('"'))
+        url = f"{link}{'&' if '?' in link else '?'}head={quote(head, safe='')}"
+        for attempt in range(2):
+            mp = StreamingMultipartFile(
+                fields={"target_file": clean_path}, file_field="file", filename=filename,
+                file_obj=io.BytesIO(content), file_size=len(content), boundary_pad=attempt,
+            )
+            sent = self._xfer(
+                "post", url, data=mp, headers={"Content-Type": mp.content_type, "Content-Length": str(len(mp))},
+                timeout=self._upload_timeout(read_timeout),
+            )
+            if sent.status_code != 400:          # 400: nothing was written; framed differently once more
+                break
+        if sent.status_code != 200:
+            refused = RefusedWrite if sent.status_code < 500 else SeafileAPIError          # 441: not there at *head*
+            raise refused(
+                f"Failed to update {clean_path}: HTTP {sent.status_code} (POST {self._error_origin(link)}) "
+                f"{self._said(sent.text, *self._link_secrets(link))}"
+            )
+
     def upload_file(
         self,
         repo_id: str,
         parent_dir: str,
         filename: str,
         content: Any,
-        replace: bool = True,
         progress_callback: Any = None,
         *,
+        replace: bool,
         attempts: int | None = None,
         read_timeout: float | None = None,
     ) -> bool:
@@ -2321,19 +2409,14 @@ class SeafileClient:
                     if wrong is not None:
                         # The server's upload parser can store a body one byte longer than it was sent, and answer 200
                         # (measured on CE 13.0, same bug as the 400 in StreamingMultipartFile: it depends on where the
-                        # network ends a read); its reply names the size it stored, so a wrong one is caught here, the
-                        # copy is removed when a retry would not replace it, and the retry is framed differently.
-                        landed, got = wrong
+                        # network ends a read); its reply names the size it stored, so a wrong one is caught here and
+                        # the retry is framed differently.
+                        _landed, got = wrong          # never deleted: a reply does not prove which file is ours
                         wrong_last = True
                         last_error = f"the server stored {got} bytes of {filename}, not {expected_size}"
-                        if not replace and _is_our_landing(landed, filename):
-                            # Only a name that is ours: a reply entry with another or no name must never reach
-                            # ``delete_entry`` (an empty name is the parent folder, and that call removes folders).
-                            try:
-                                self.delete_entry(repo_id, f"{clean_parent}/{landed}")
-                            except SeafileAPIError:
-                                pass
                         up_resp = None
+                        if not replace:
+                            break          # sending it again would only add a numbered copy
                         continue
                     if begin_attempt is not None:
                         payload.accept()    # every attempt that read the whole file must have read the same bytes

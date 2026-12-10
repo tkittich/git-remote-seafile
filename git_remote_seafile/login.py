@@ -158,8 +158,10 @@ def save_credentials(
             loaded = json.loads(config_path.read_text(encoding="utf-8"))
             if isinstance(loaded, dict):
                 existing = loaded
-        except (OSError, ValueError):
-            existing = {}
+        except ValueError as ex:
+            # Writing over it dropped the account it held without a word (review r61).
+            raise LoginError(f"{config_path} is not valid JSON ({ex}); nothing was changed. Fix or remove it, "
+                             "then sign in again") from None
         old = existing.get("server")
         if isinstance(old, str) and old and normalize_netloc(old) != normalize_netloc(server):
             note = f"the file held an account for {old}; it now holds {server} (one account per file)"
@@ -280,6 +282,9 @@ def run_login(
         return _store_in_git(path, server, token, username)
     try:
         note = save_credentials(path, server, token, username)
+    except LoginError as ex:
+        sys.stderr.write(f"Error: {ex}\n")
+        return 1
     except OSError as ex:
         sys.stderr.write(f"Error: the token could not be saved to {path}: {ex}\n")
         return 1

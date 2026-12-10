@@ -133,14 +133,21 @@ def run_lfs_setup(rest: list[str]) -> int:
 
     previous, _ = _git("config", "--local", "--get", f"{AGENT}.args")
     try:
+        # A path set by hand (an install that is not on PATH) is kept.
+        own_path, _ = _git("config", "--local", "--get", f"{AGENT}.path")
+        if own_path and own_path != "git-remote-seafile":
+            print(f"Note: keeping {AGENT}.path = {own_path}")
         changed = [
-            _set(f"{AGENT}.path", "git-remote-seafile"),
+            _set(f"{AGENT}.path", own_path or "git-remote-seafile"),
             _set(f"{AGENT}.args", agent_args(url)),
             _set(f"{AGENT}.direction", "both"),
         ]
         others = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if not u.lower().startswith("seafile://")})
         select = not others or "--all-remotes" in rest
         if select:
+            agent, _ = _git("config", "--local", "--get", "lfs.standalonetransferagent")
+            if agent and agent != "seafile":
+                print(f"Note: lfs.standalonetransferagent was {agent}; it is now seafile.")
             changed.append(_set("lfs.standalonetransferagent", "seafile"))
     except RuntimeError as ex:
         sys.stderr.write(f"Error: {ex}\n")

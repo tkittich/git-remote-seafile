@@ -360,6 +360,55 @@ class TestCLICheckAuth(unittest.TestCase):
         self.assertIn("not a Seafile account object", mock_err.getvalue())
 
     @patch("git_remote_seafile.cli.SeafileClient")
+    def test_check_auth_with_an_object_that_names_no_account_is_an_error(self, mock_client_cls):
+        # A proxy or captive portal can answer 200 with some JSON object; only an
+        # account object (it always carries the email) means "authenticated".
+        for body in ({}, {"detail": "please sign in"}, {"email": ""}, {"email": None}, {"email": 7}):
+            mock_client = MagicMock()
+            mock_client_cls.return_value = mock_client
+            mock_client.server_url = "https://seafile.example.com"
+            mock_resp = MagicMock(status_code=200)
+            mock_resp.json.return_value = body
+            mock_client.session.get.return_value = mock_resp
+            with patch.object(sys, "argv", ["git-remote-seafile", "check-auth"]):
+                with patch("sys.stderr", new_callable=io.StringIO) as mock_err, \
+                        patch("sys.stdout", new_callable=io.StringIO) as mock_out:
+                    code = main()
+            self.assertEqual(code, 1, body)
+            self.assertNotIn("Authenticated", mock_out.getvalue(), body)
+            self.assertIn("not a Seafile account object", mock_err.getvalue(), body)
+
+    @patch("git_remote_seafile.cli.SeafileClient")
+    def test_desktop_url_of_a_library_top_folder_says_what_the_url_means(self, mock_client_cls):
+        # The URL grammar cannot name a library itself: the id alone is read as the
+        # library's default folder, a different place from the one pointed at.
+        import sqlite3
+        import tempfile
+        mock_client = MagicMock()
+        mock_client_cls.return_value = mock_client
+        mock_client.server_url = "https://seafile.example.com"
+        with tempfile.TemporaryDirectory() as td:
+            fake_home = Path(td)
+            (fake_home / "ccnet").mkdir()
+            con = sqlite3.connect(str(fake_home / "ccnet" / "repo.db"))
+            con.execute("CREATE TABLE RepoProperty (repo_id TEXT, key TEXT, value TEXT)")
+            worktree_dir = fake_home / "Documents" / "myrepo"
+            worktree_dir.mkdir(parents=True)
+            con.execute("INSERT INTO RepoProperty VALUES ('r1', 'worktree', ?)", (str(worktree_dir),))
+            con.commit()
+            con.close()
+            with patch("pathlib.Path.home", return_value=fake_home):
+                with patch.object(sys, "argv", ["git-remote-seafile", "desktop-url", str(worktree_dir)]):
+                    with patch("sys.stdout", new_callable=io.StringIO) as mock_out, \
+                            patch("sys.stderr", new_callable=io.StringIO) as mock_err:
+                        code = main()
+        self.assertEqual(code, 0)
+        self.assertEqual(mock_out.getvalue().strip(), "seafile://https://seafile.example.com/r1")
+        self.assertIn("/git-repo", mock_err.getvalue())
+        # this library records no server address, so the address is the default account's: said
+        self.assertIn("records no server address", mock_err.getvalue())
+
+    @patch("git_remote_seafile.cli.SeafileClient")
     def test_check_auth_failure(self, mock_client_cls):
         mock_client = MagicMock()
         mock_client_cls.return_value = mock_client
@@ -604,7 +653,8 @@ class TestCLISetHeadAndLFSTransfer(unittest.TestCase):
         mock_helper.repo_id = "repo1"
         mock_helper.repo_path = "/git-repo"
         mock_helper.client.list_dir.return_value = [{"name": "dev", "type": "file"}]
-        mock_helper.client.get_file_text.return_value = "1" * 40
+        heads = iter(["1" * 40, "ref: refs/heads/dev"])       # before the write, and read back after it
+        mock_helper.client.get_file_text.side_effect = lambda rid, path: next(heads) if path.endswith("/HEAD") else "1" * 40
 
         with patch.object(sys, "argv", ["git-remote-seafile", "set-head", "seafile://code/repo", "dev"]):
             with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
@@ -615,6 +665,24 @@ class TestCLISetHeadAndLFSTransfer(unittest.TestCase):
                 )
                 self.assertIn("Updated remote HEAD", mock_out.getvalue())
                 self.assertIn("(was " + "1" * 40 + ")", mock_out.getvalue())
+
+    @patch("git_remote_seafile.cli.RemoteHelper")
+    def test_cli_set_head_fails_when_the_write_does_not_read_back(self, mock_helper_cls):
+        mock_helper = MagicMock()
+        mock_helper_cls.return_value = mock_helper
+        mock_helper.repo_id = "repo1"
+        mock_helper.repo_path = "/git-repo"
+        mock_helper.client.list_dir.return_value = [{"name": "dev", "type": "file"}]
+        mock_helper.client.get_file_text.side_effect = (
+            lambda rid, path: "ref: refs/heads/main" if path.endswith("/HEAD") else "1" * 40)       # the write did not land
+
+        with patch.object(sys, "argv", ["git-remote-seafile", "set-head", "seafile://code/repo", "dev"]):
+            with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
+                with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
+                    code = main()
+        self.assertEqual(code, 1)
+        self.assertIn("the server accepted the write but HEAD", mock_err.getvalue())
+        self.assertNotIn("Updated remote HEAD", mock_out.getvalue())
 
     @patch("git_remote_seafile.cli.RemoteHelper")
     def test_cli_set_head_rejects_nonexistent_branch(self, mock_helper_cls):
@@ -692,6 +760,39 @@ class TestCLISetHeadAndLFSTransfer(unittest.TestCase):
             code = main()
             self.assertEqual(code, 0)
             mock_agent.run.assert_called_once()
+
+    @patch("git_remote_seafile.cli.RemoteHelper")
+    @patch("git_remote_seafile.lfs.LFSTransferAgent")
+    def test_lfs_transfer_without_a_git_folder_falls_back_to_the_repository_folder_or_warns(
+        self, mock_agent_cls, mock_helper_cls
+    ):
+        import tempfile
+
+        mock_helper_cls.return_value = MagicMock()
+        mock_agent_cls.return_value = MagicMock()
+        with tempfile.TemporaryDirectory() as td:
+            repo_git = Path(td) / "elsewhere" / ".git"
+            repo_git.mkdir(parents=True)
+            with patch("git_remote_seafile.git_util.get_git_dir", side_effect=RuntimeError("no git")), \
+                    patch.dict(os.environ, {"GIT_DIR": str(repo_git)}), \
+                    patch.object(sys, "argv", ["git-remote-seafile", "lfs-transfer", "seafile://code/repo"]):
+                self.assertEqual(main(), 0)
+            self.assertEqual(Path(mock_agent_cls.call_args.kwargs["git_dir"]).resolve(), repo_git.resolve())
+
+            mock_agent_cls.reset_mock()
+            env = {k: v for k, v in os.environ.items() if k != "GIT_DIR"}
+            cwd = os.getcwd()
+            try:
+                os.chdir(td)                                     # a folder with no .git
+                with patch("git_remote_seafile.git_util.get_git_dir", side_effect=RuntimeError("no git")), \
+                        patch.dict(os.environ, env, clear=True), \
+                        patch("sys.stderr", new_callable=io.StringIO) as err, \
+                        patch.object(sys, "argv", ["git-remote-seafile", "lfs-transfer", "seafile://code/repo"]):
+                    self.assertEqual(main(), 0)
+            finally:
+                os.chdir(cwd)
+            self.assertIsNone(mock_agent_cls.call_args.kwargs["git_dir"])
+            self.assertIn("found no git folder", err.getvalue())
 
 
 class TestCLIUnknownCommand(unittest.TestCase):

@@ -246,8 +246,13 @@ class _Handler(BaseHTTPRequestHandler):
         if re.fullmatch(r"/api2/repos/[^/]+/", path):
             # Library info: who owns it (``owner`` fault: another account does).  The
             # real server answers its owner ``"self"``, not the email (Pro 13.0.29).
+            # ``head_commit_id``: the library as it stands now, remembered so that a conditional
+            # update can be judged against it.
+            with self.stub.dir_lock:
+                head = f"{len(self.stub.heads) + 1:040x}"
+                self.stub.heads[head] = dict(self.stub.files.get(self._rid(), {}))
             return self._json({"id": self._rid(), "name": REPO_NAME,
-                               "owner": f.get("owner") or "self"})
+                               "owner": f.get("owner") or "self", "head_commit_id": head})
 
         if path.startswith("/api2/repos/") and path.endswith("/dir/"):
             with self.stub.dir_lock:
@@ -353,6 +358,12 @@ class _Handler(BaseHTTPRequestHandler):
             target = _norm((q.get("parent_dir") or ["/"])[0] + "/" + (q.get("file_name") or [""])[0])
             held = len(self.stub.partial.get((rid, target), b""))
             return self._send(200, json.dumps({"uploadedBytes": held}).encode("utf-8"))
+        if path.startswith("/api2/repos/") and path.endswith("/update-link/"):
+            if f.get("upload_link"):
+                return self._send(f["upload_link"], b"injected failure")
+            self.stub.link_serial += 1
+            link = f"http://127.0.0.1:{self.stub.port}/update/{self._rid()}?t={self.stub.link_serial}"
+            return self._send(200, json.dumps(link).encode("utf-8"))
 
         if path.startswith("/raw/"):
             rid, p = path.split("/")[2], _norm(self._query_p())
@@ -539,6 +550,8 @@ class _Handler(BaseHTTPRequestHandler):
                     # which makes it a copy that holds something, left in place.
                     self.stub.files.setdefault(rid, {})[f"{_numbered(p, ())}/dup"] = b""
                     self.stub.touch(rid, p)
+                elif p in self.stub.files.get(rid, {}):
+                    self.stub.dirs.setdefault(rid, set()).add(self.stub.numbered(rid, p))
                 elif self.stub.explicit_dirs:
                     self.stub.dirs.setdefault(rid, set()).add(p)
                     self.stub.touch(rid, p, p + "/x")                          # a folder made is a write under its parent, and the folder itself has a new id
@@ -610,7 +623,7 @@ class _Handler(BaseHTTPRequestHandler):
                     self.stub.touch(rid, target)
             return self._send(200, b'{"success":true}')
 
-        if path.startswith("/upload/"):
+        if path.startswith(("/upload/", "/update/")):
             # The server's upload endpoint answers 400 to a body whose length is 2 more than a multiple of 4096
             # (measured on CE 13.0): the stub does too, so a client that can send such a length fails its tests.
             if len(body) % 4096 == 2:
@@ -640,7 +653,10 @@ class _Handler(BaseHTTPRequestHandler):
             many = _file_parts(body, m.group(1).encode())
             if len(many) > 1:
                 return self._upload_many(rid, _norm(fields.get("parent_dir", "/")), many)
+            updating = path.startswith("/update/")
             parent = fields.get("parent_dir", "/")
+            if updating:
+                parent, _, filename = _norm(fields.get("target_file", "")).rpartition("/")
             if filename is None or filedata is None:
                 return self._send(400, b'{"error":"no file part"}')
             if self.stub.faults.get("server_names"):
@@ -712,6 +728,23 @@ class _Handler(BaseHTTPRequestHandler):
             original_size = len(filedata)        # what the reply names: the size the server **stored** (the client checks it); a cut a proxy makes after the reply (``corrupt_upload``) is not in it
             if self.stub.faults.pop("upload_400_once", None):
                 return self._send(400, b'{"error": "Bad request.\\n"}')
+            if updating:
+                # ``update-api?head=H`` as measured on CE 13.0.29 (C and Go file servers) and Pro: the
+                # file is replaced only if it holds what it held at H (or has been deleted since);
+                # otherwise theirs stays and ours becomes a conflict copy, answered 200 all the same.
+                then = self.stub.heads.get(parse_qs(urlparse(self.path).query).get("head", [""])[0])
+                if then is None:
+                    return self._send(500, b'{"error": "Failed to get head commit."}')
+                if target not in then:
+                    return self._send(441, b'{"error": "File does not exist."}')
+                files = self.stub.files.setdefault(rid, {})
+                folder_now = self.stub.has_under(rid, target) and target not in files
+                if folder_now or files.get(target, then[target]) != then[target]:
+                    files[f"{target} (SFConflict e2e@example.com 2026-12-08-00-00-{len(files):02d})"] = filedata
+                    return self._send(200, b'"e14654ea2bd7646d541370d2f47ee8afd1165762"')
+            else:
+                target = self.stub.place(rid, target, replace=fields.get("replace") == "1")
+                filename = target.rpartition("/")[2]
             dropped = self.stub.faults.get("drop_upload") and (self.stub.faults["drop_upload"] in target or self.stub.faults["drop_upload"] in asked)
             if dropped:
                 self.stub.faults.pop("drop_upload")                  # reported ok, stored nothing: a lost write (round 16: the models' ``lost``)
@@ -919,6 +952,7 @@ class SeafileStub:
         #: Every request handled, in order: ``(method, path)``; an upload is logged a second time as ``("UPLOAD", stored path)`` once its body is read (round 17: the replay
         #: asserts the order of the writer's requests).
         self.log: "list[tuple[str, str]]" = []
+        self.heads: dict[str, dict[str, bytes]] = {}      # head commit id -> the library's files then
         #: Directory listings answered since the last reset (``dir_fail_nth`` counts them).
         self.dir_calls = 0
         #: Upload links issued, and chunk POSTs seen per link (``expire_link_after``).
@@ -991,6 +1025,7 @@ class SeafileStub:
         self.faults.clear()
         self.listing_cache.clear()
         self.mtimes.clear()
+        self.heads.clear()
         self.birth.clear()
         self.clock = None
         self.log.clear()
@@ -1117,6 +1152,32 @@ class SeafileStub:
         return (any(k.startswith(prefix) for k in self.files.get(repo_id, {}))
                 or any(d == prefix[:-1] or d.startswith(prefix) for d in self.dirs.get(repo_id, ())))
 
+    def numbered(self, repo_id: str, path: str) -> str:
+        """The first free ``stem (N).ext`` beside *path*, as the server numbers a taken name."""
+        parent, _, leaf = path.rpartition("/")
+        stem, dot, ext = leaf.rpartition(".")
+        if not (dot and stem):
+            stem, dot, ext = leaf, "", ""
+        n = 1
+        while True:
+            candidate = f"{parent}/{stem} ({n}){dot}{ext}"
+            if candidate not in self.files.get(repo_id, {}) and not self.has_under(repo_id, candidate):
+                return candidate
+            n += 1
+
+    def place(self, repo_id: str, target: str, *, replace: bool) -> str:
+        """Where an upload lands (measured, CE and Pro 13.0.29): ``replace=1`` takes the name even from a
+        **folder**, which goes with everything in it (haiwen/seafile#3130); ``replace=0`` never destroys
+        anything and numbers a taken name."""
+        files = self.files.setdefault(repo_id, {})
+        if replace:
+            for key in [k for k in files if k.startswith(target + "/")]:
+                del files[key]
+            made = self.dirs.get(repo_id, set())
+            made.difference_update({d for d in made if d == target or d.startswith(target + "/")})
+            return target
+        return self.numbered(repo_id, target) if target in files or self.has_under(repo_id, target) else target
+
     def list_dir(self, repo_id: str, path: str) -> list[dict]:
         prefix = _norm(path).rstrip("/") + "/"
         out, seen = [], set()
@@ -1129,26 +1190,40 @@ class SeafileStub:
                 d = rest.split("/")[0]
                 if d not in seen:
                     seen.add(d)
-                    entry = {"type": "dir", "name": d, "mtime": now_ts}
-                    if self.faults.get("listing_ids"):
-                        entry["id"] = self.dir_id(repo_id, prefix + d)
+                    entry = {"type": "dir", "name": d, "mtime": now_ts,
+                             "id": self.dir_id(repo_id, prefix + d) if self.faults.get("listing_ids")
+                             else self._content_dir_id(repo_id, prefix + d + "/")}
                     out.append(entry)
             else:
                 file_bytes = self.files.get(repo_id, {}).get(key, b"")
-                entry = {"type": "file", "name": rest, "mtime": self._mtime(repo_id, key, now_ts, stamp=True), "size": len(file_bytes)}
-                if self.faults.get("listing_ids"):
-                    entry["id"] = self.file_id(file_bytes)
+                entry = {"type": "file", "name": rest, "mtime": self._mtime(repo_id, key, now_ts, stamp=True), "size": len(file_bytes),
+                         "id": self.file_id(file_bytes) if self.faults.get("listing_ids") else hashlib.sha1(file_bytes).hexdigest()}
                 out.append(entry)
         for d in sorted(self.dirs.get(repo_id, ())):
             if d.startswith(prefix):
                 name = d[len(prefix):].split("/")[0]
                 if name and name not in seen:
                     seen.add(name)
-                    entry = {"type": "dir", "name": name, "mtime": now_ts}
-                    if self.faults.get("listing_ids"):
-                        entry["id"] = self.dir_id(repo_id, prefix + name)      # an explicit empty folder has an id too: without it ``listing_ids`` gave a false NotFresh (round 19)
+                    # an explicit empty folder has an id too: without it ``listing_ids`` gave a false NotFresh (round 19)
+                    entry = {"type": "dir", "name": name, "mtime": now_ts,
+                             "id": self.dir_id(repo_id, prefix + name) if self.faults.get("listing_ids")
+                             else self._content_dir_id(repo_id, prefix + name + "/")}
                     out.append(entry)
         return out
+
+    def _content_dir_id(self, repo_id: str, prefix: str) -> str:
+        """The default: a hash of everything under the folder, as measured on CE and Pro (tests/server_contract.py).
+
+        ``listing_ids`` selects the blob store's stricter model, where every write changes the id.
+        """
+        digest = hashlib.sha1()
+        for key in sorted(self.files.get(repo_id, {})):
+            if key.startswith(prefix):
+                digest.update(key[len(prefix):].encode("utf-8") + b"\0" + self.files[repo_id][key] + b"\1")
+        for d in sorted(self.dirs.get(repo_id, ())):
+            if d.startswith(prefix):
+                digest.update(d[len(prefix):].encode("utf-8") + b"\2")
+        return digest.hexdigest()
 
     def _mtime(self, repo_id: str, key: str, now_ts: int, *, stamp: bool) -> int:
         """A file's listed time: the one a test set (a stored 0 is a time, not 'none'), else the first time it was listed."""

@@ -57,6 +57,16 @@ _INVALID_REF_CHARS = re.compile(r"[\s\x00-\x1f\x7f~^:?*\[\\]|\.\.|//|\.lock$|@\{
 CONFLICT_MARKER = " (SFConflict "
 
 
+#: ``main (1)``, ``v1 (1).0``: how Seafile names a second file of a taken name (``replace=0``).
+#: No ref name holds a space, so such a file is never a ref.
+_NUMBERED_COPY = re.compile(r" \(\d+\)(\.[^.]*)?$")
+
+
+def is_numbered_copy(name: str) -> bool:
+    """True for ``<name> (N)``, which no ref can be called."""
+    return _NUMBERED_COPY.search(name) is not None
+
+
 def is_conflict_copy(name: str) -> bool:
     """True for a file Seafile created to hold the loser of a concurrent write."""
     return CONFLICT_MARKER in name
@@ -284,6 +294,13 @@ def iter_refs(
                 continue
             kind = entry.get("type")
             if kind == "dir":
+                if (not is_valid_ref_name(f"{ns}/{prefix}{name}/x")
+                        and client.list_dir(repo_id, f"{dir_path}/{name}") == []):
+                    # "solo (1)", which an older client's push of "solo/child" over a branch
+                    # "solo" leaves: no ref can be under it, so it is not a read failure.
+                    sys.stderr.write(f"Warning: ignoring the empty folder {ns}/{prefix}{name}\n")
+                    sys.stderr.flush()
+                    continue
                 stack.append((f"{dir_path}/{name}", f"{prefix}{name}/", True, depth + 1))
             elif kind == "file":
                 ref_name = f"{ns}/{prefix}{name}"
@@ -312,6 +329,14 @@ def iter_refs(
                         f"Warning: '{ref_name}' is a Seafile conflict copy -- two clients wrote the "
                         f"same ref at once. It is ignored; delete it once you have decided which "
                         f"commit is right (RUNBOOK.md, \"Conflict Artifacts\").\n"
+                    )
+                    sys.stderr.flush()
+                    continue
+                if is_numbered_copy(name):
+                    # Left by a create that was sent twice or lost a race.  It is not a ref;
+                    # stopping gc over it would help nobody (gc removes no object).
+                    sys.stderr.write(
+                        f"Warning: ignoring '{ref_name}', a numbered copy Seafile made; delete it in the web UI\n"
                     )
                     sys.stderr.flush()
                     continue

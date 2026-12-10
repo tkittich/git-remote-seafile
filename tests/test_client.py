@@ -352,8 +352,8 @@ class TestClientAPI(unittest.TestCase):
                 self.assertIsNone(self.client.get_file_bytes("repo1", "/newrepo/refs/heads/main"))
                 self.assertFalse(self.client.download_file_to("repo1", "/newrepo/refs/heads/main", dest))
                 # The listing asked about is the file's own folder, nothing wider.
-                listings = [u.split("&_=")[0] for u in self.calls if "/dir/" in u]
-                self.assertTrue(listings and all(u.endswith("p=/newrepo/refs/heads") for u in listings), listings)
+                listings = [u for u in self.calls if "/dir/" in u]
+                self.assertTrue(listings and all(u.split("&_=")[0].endswith("p=/newrepo/refs/heads") for u in listings), listings)
 
     def test_a_403_under_a_folder_that_exists_stays_an_error_that_names_the_permissions(self):
         for dir_status, dir_text in ((200, "[]"), (403, '{"error_msg":"Permission denied."}')):
@@ -609,7 +609,7 @@ class TestClientAPI(unittest.TestCase):
         session.post.return_value = MagicMock(status_code=200)
         self.client._transfer_session = MagicMock(return_value=session)
 
-        self.client.upload_file("repo1", "/seafile", ".git-lock.json", b"{}")
+        self.client.upload_file("repo1", "/seafile", ".git-lock.json", b"{}", replace=True)
 
         self.assertEqual(
             session.post.call_args[0][0],
@@ -626,7 +626,7 @@ class TestClientAPI(unittest.TestCase):
         session.post.return_value = MagicMock(status_code=200)
         self.client._transfer_session = MagicMock(return_value=session)
         with patch("git_remote_seafile.client.time.sleep") as slept:
-            self.client.upload_file("repo1", "/seafile", "f", b"x")
+            self.client.upload_file("repo1", "/seafile", "f", b"x", replace=True)
         self.assertEqual(self.client.session.get.call_count, 3)
         self.assertEqual(slept.call_count, 2)
         session.post.assert_called_once()
@@ -636,7 +636,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.dir_exists = MagicMock(return_value=True)
         self.client.session.get = MagicMock(return_value=throttled)
         with patch("git_remote_seafile.client.time.sleep"), self.assertRaises(SeafileAPIError) as ctx:
-            self.client.upload_file("repo1", "/seafile", "f", b"x")
+            self.client.upload_file("repo1", "/seafile", "f", b"x", replace=True)
         self.assertIn("429", str(ctx.exception))
         self.assertEqual(self.client.session.get.call_count, 4)          # the first ask and three more
 
@@ -654,7 +654,7 @@ class TestClientAPI(unittest.TestCase):
         self.client._transfer_session = MagicMock(return_value=session)
 
         with self.assertRaises(SeafileAPIError) as ctx:
-            self.client.upload_file("repo1", "/seafile", ".git-lock.json", b"{}")
+            self.client.upload_file("repo1", "/seafile", ".git-lock.json", b"{}", replace=True)
 
         message = str(ctx.exception)
         self.assertIn("https://seafile.example.com", message)
@@ -1047,7 +1047,7 @@ class TestClientAPI(unittest.TestCase):
         with patch("requests.post") as bare_post:
             # Upload post success
             self.client.session.post = MagicMock(return_value=MagicMock(status_code=200))
-            self.assertTrue(self.client.upload_file("repo1", "/seafile", "test.txt", b"content"))
+            self.assertTrue(self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True))
             bare_post.assert_not_called()
 
             # Post upload failure
@@ -1055,12 +1055,12 @@ class TestClientAPI(unittest.TestCase):
                 return_value=MagicMock(status_code=500, text="Upload failed")
             )
             with self.assertRaises(SeafileAPIError):
-                self.client.upload_file("repo1", "/seafile", "test.txt", b"content")
+                self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True)
 
         # Upload link failure
         self.client.session.get = MagicMock(return_value=MagicMock(status_code=403, text="Forbidden"))
         with self.assertRaises(SeafileAPIError):
-            self.client.upload_file("repo1", "/seafile", "test.txt", b"content")
+            self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True)
 
     def test_upload_file_retries_on_transient_error_and_succeeds(self):
         self.client.dir_exists = MagicMock(return_value=True)
@@ -1072,7 +1072,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.post = MagicMock(side_effect=[resp_fail, resp_ok])
 
         bio = io.BytesIO(b"hello rewindable")
-        self.assertTrue(self.client.upload_file("repo1", "/test", "file.txt", bio))
+        self.assertTrue(self.client.upload_file("repo1", "/test", "file.txt", bio, replace=True))
         self.assertEqual(self.client.session.post.call_count, 2)
 
     def test_a_caller_can_ask_for_one_attempt_and_a_short_wait(self):
@@ -1086,7 +1086,7 @@ class TestClientAPI(unittest.TestCase):
         )
         with self.assertRaises(SeafileAPIError):
             self.client.upload_file(
-                "repo1", "/test", "ref", b"sha\n", attempts=1, read_timeout=7,
+                "repo1", "/test", "ref", b"sha\n", attempts=1, read_timeout=7, replace=True
             )
         self.assertEqual(self.client.session.post.call_count, 1)
         timeout = self.client.session.post.call_args.kwargs["timeout"]
@@ -1099,7 +1099,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.post = MagicMock(
             side_effect=[MagicMock(status_code=502, text="Bad Gateway"), MagicMock(status_code=200)]
         )
-        self.assertTrue(self.client.upload_file("repo1", "/test", "f", b"x"))
+        self.assertTrue(self.client.upload_file("repo1", "/test", "f", b"x", replace=True))
         self.assertEqual(self.client.session.post.call_count, 2)
         self.assertGreaterEqual(self.client.session.post.call_args.kwargs["timeout"][1], 600)
 
@@ -1116,7 +1116,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.post = MagicMock(side_effect=[resp_fail, resp_ok])
 
         bio = io.BytesIO(b"payload")
-        self.assertTrue(self.client.upload_file("repo1", "/test", "file.txt", bio))
+        self.assertTrue(self.client.upload_file("repo1", "/test", "file.txt", bio, replace=True))
         self.assertEqual(self.client.session.post.call_count, 2)
         second_post_url = self.client.session.post.call_args_list[1][0][0]
         self.assertIn("link2", second_post_url)
@@ -1125,7 +1125,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.get = MagicMock(return_value=MagicMock(status_code=200, text='"https://seafile.example.com/seafhttp/upload-api/123"'))
         with patch.object(self.client, "_upload") as mock_upload:
             mock_upload.return_value = True
-            res = self.client.upload_file("repo1", "/seafile", "ref.txt", "ref: refs/heads/main\n")
+            res = self.client.upload_file("repo1", "/seafile", "ref.txt", "ref: refs/heads/main\n", replace=True)
             self.assertTrue(res)
             mock_upload.assert_called_once_with(
                 "repo1", "/seafile", "ref.txt", b"ref: refs/heads/main\n", True, None
@@ -1136,7 +1136,7 @@ class TestClientAPI(unittest.TestCase):
             mock_upload.return_value = True
             # Even if a file named 'pyproject.toml' exists in CWD, passing it as a string
             # must upload the string literal bytes rather than reading the file (N-16)
-            res = self.client.upload_file("repo1", "/seafile", "ref.txt", "pyproject.toml")
+            res = self.client.upload_file("repo1", "/seafile", "ref.txt", "pyproject.toml", replace=True)
             self.assertTrue(res)
             mock_upload.assert_called_once_with(
                 "repo1", "/seafile", "ref.txt", b"pyproject.toml", True, None
@@ -1228,7 +1228,7 @@ class TestStreamingTransfers(unittest.TestCase):
             tf.write(b"LARGE-LFS-PAYLOAD")
             path = Path(tf.name)
         try:
-            self.assertTrue(self.client.upload_file("repo1", "/lfs", "oid", path))
+            self.assertTrue(self.client.upload_file("repo1", "/lfs", "oid", path, replace=True))
         finally:
             path.unlink(missing_ok=True)
 
@@ -1242,7 +1242,7 @@ class TestStreamingTransfers(unittest.TestCase):
     def test_upload_still_accepts_bytes(self):
         """Small payloads (packfiles, refs) keep working unchanged."""
         captured = self._capture_upload()
-        self.assertTrue(self.client.upload_file("repo1", "/seafile", "test.txt", b"content"))
+        self.assertTrue(self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True))
         # The bytes are framed like every other upload (one multipart framing, one length rule), so the transfer layer
         # sees a reader over them: what matters is what is sent.
         self.assertEqual(captured["content"], b"content")
@@ -1286,7 +1286,7 @@ class TestStreamingTransfers(unittest.TestCase):
         captured = self._capture_upload()
         self.assertTrue(
             self.client.upload_file(
-                "repo1", "/test", "file.txt", b"12345", progress_callback=on_progress
+                "repo1", "/test", "file.txt", b"12345", progress_callback=on_progress, replace=True
             )
         )
         self.assertEqual(captured.get("content"), b"12345")
@@ -1506,7 +1506,7 @@ class TestStreamingTransfers(unittest.TestCase):
                 tf.write(b"STREAMED-PAYLOAD-BYTES")
                 path = Path(tf.name)
             try:
-                self.assertTrue(client.upload_file("repo1", "/lfs", "oid.bin", path))
+                self.assertTrue(client.upload_file("repo1", "/lfs", "oid.bin", path, replace=True))
             finally:
                 path.unlink(missing_ok=True)
         finally:
@@ -1700,7 +1700,7 @@ class TestTransferLinksAreNotTrustedBlindly(unittest.TestCase):
             return_value=MagicMock(status_code=200, text='"http://api-host:8000/upload-api/SECRETTOKEN"')
         )
         with self.assertRaises(SeafileAPIError) as ctx:
-            self.client.upload_file("repo1", "/d", "f.bin", b"abc")
+            self.client.upload_file("repo1", "/d", "f.bin", b"abc", replace=True)
         self.assertNotIn("SECRETTOKEN", str(ctx.exception))
 
 
@@ -2717,16 +2717,18 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
 
         reviewed = {
             ("git_remote_seafile/cli.py", "_doctor"): "probe read-back; absence is the failure",
-            ("git_remote_seafile/cli.py", "_cmd_set_head"): "the old value is only printed",
+            ("git_remote_seafile/cli.py", "_cmd_set_head"): "the old value is only printed; the read-back fails on None",
             ("git_remote_seafile/helper.py", "_remote_hash_width"): "only refs it listed",
             ("git_remote_seafile/helper.py", "cmd_list"): "HEAD unreadable omits @ref only",
             ("git_remote_seafile/helper.py", "_decide_update"): "absence asks _listed_as_file",
             ("git_remote_seafile/helper.py", "_push_dry_run"): "a dry run writes nothing",
             ("git_remote_seafile/helper.py", "_delete_remote_ref"): "absence deletes nothing",
             ("git_remote_seafile/helper.py", "_still_there"): "a ref it just deleted",
+            ("git_remote_seafile/helper.py", "_ref_after_failed_write"): "after a failed write: only equal to the pushed commit counts as written; None or any other value keeps the error",
             ("git_remote_seafile/helper.py", "_warn_if_head_dangles"): "a warning only",
-            ("git_remote_seafile/helper.py", "_publish_ref"): "CAS read: a None is 'ref absent'; read-back: None is a warning",
+            ("git_remote_seafile/helper.py", "_publish_ref"): "CAS reads: a None is 'ref absent', written with replace=0 unless forced; read-back: None is a warning for a new ref, an error for an update",
             ("git_remote_seafile/lock.py", "_scan_tickets"): "re-lists a listed ticket itself",
+            ("git_remote_seafile/lock.py", "_read_queue"): "a listed ticket read as None or empty refuses the unlock",
             ("git_remote_seafile/lock.py", "_refresh_lease"): "a ticket the folder lists is UNKNOWN, one it does not is LOST",
             ("git_remote_seafile/packs.py", "fetch_pack_artifact"): "None is an error there",
             ("git_remote_seafile/refs.py", "iter_refs"): "paired with its listing",
@@ -2754,7 +2756,8 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
                          "here with the reason absence is safe")
         # A second raw read inside a function that is already listed is a new question, not the
         # reviewed one (review 9fe723f, fable-G2.1): the reasons above were written for these counts.
-        reviewed_calls = {("git_remote_seafile/helper.py", "_publish_ref"): 2}   # the CAS read, the read-back
+        reviewed_calls = {("git_remote_seafile/helper.py", "_publish_ref"): 3,   # the CAS read, again after the head, the read-back
+                          ("git_remote_seafile/cli.py", "_cmd_set_head"): 2}   # the old value, the read-back
         more = {key: n for key, n in found.items() if n != reviewed_calls.get(key, 1)}
         self.assertEqual(more, {}, "a listed function gained (or lost) a raw read: classify it "
                                    "and update reviewed_calls")

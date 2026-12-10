@@ -293,6 +293,12 @@ def run_git_checked(
     ``repack`` and ``pack-objects`` can keep the remote lease alive through a
     phase that outlasts it.
     """
+    # Git writes paths, ref names and messages as UTF-8 whatever the machine's code page is:
+    # decoded with that, a repository in a folder named in Thai or with an accent could not be
+    # repaired (review r63).
+    if kwargs.get("text"):
+        kwargs.setdefault("encoding", "utf-8")
+        kwargs.setdefault("errors", "surrogateescape")
     limit = get_git_timeout()
     check = kwargs.pop("check", False)
     renew: "Callable[[], None] | None" = kwargs.pop("renew", None)
@@ -371,7 +377,7 @@ def _run_checked_sliced(
 
 
 #: Prefixes of the scratch directories this package creates under ``.git``.
-_SCRATCH_PREFIXES = ("grs-staging-", "grs-push-", "grs-fetch-")
+_SCRATCH_PREFIXES = ("grs-staging-", "grs-push-", "grs-fetch-", "grs-repair-")
 
 
 def remove_tree(path: Path | str) -> bool:
@@ -507,7 +513,12 @@ def filter_existing_objects(shas: list[str] | str | None) -> list[str]:
         )
         sys.stderr.flush()
         return []
-    except Exception:
+    except Exception as ex:
+        sys.stderr.write(
+            f"Warning: git cat-file --batch-check could not be run ({ex}); "
+            "assuming no objects are present, so more may be transferred than needed.\n"
+        )
+        sys.stderr.flush()
         return []
 
     existing = []
@@ -1147,3 +1158,40 @@ def get_git_config_int(key: str, default: int) -> int:
         sys.stderr.flush()
         return default
 
+
+_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def c_unquote(text: str) -> str | None:
+    """Undo git's C-style quoting (``quote_c_style``); ``None`` if *text* is not that.
+
+    The input is the whole quoted string, quotes included.  Octal escapes are
+    bytes of the UTF-8 name, so they are joined before decoding.
+    """
+    if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+        return None
+    body = text[1:-1]
+    out = bytearray()
+    i = 0
+    while i < len(body):
+        char = body[i]
+        if char == '"':
+            return None
+        if char != "\\":
+            out += char.encode("utf-8")
+            i += 1
+            continue
+        code = body[i + 1:i + 2]
+        if code in _C_ESCAPES:
+            out.append(_C_ESCAPES[code])
+            i += 2
+            continue
+        octal = body[i + 1:i + 4]
+        if len(octal) != 3 or octal[0] not in "0123" or any(c not in "01234567" for c in octal):
+            return None
+        out.append(int(octal, 8))
+        i += 4
+    try:
+        return out.decode("utf-8")
+    except UnicodeDecodeError:
+        return None

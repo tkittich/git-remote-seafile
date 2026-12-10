@@ -13,7 +13,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 from .client import SeafileClient, is_listed_file
-from .config import RemoteConfig, default_lock_settle, get_git_config_int
+from .config import MAX_LEASE_SECONDS, RemoteConfig, default_lock_settle, get_git_config_int
 from .refs import CONFLICT_MARKER
 
 
@@ -50,6 +50,11 @@ def describe_ownership_failure(state: str) -> str:
         return "the lock ticket could not be read or rewritten, so ownership is unproven"
     return "lock ownership could not be verified"
 
+
+#: ``unlock --force`` watches the queue for the tickets' lease, at most this long
+#: (a running push renews every 20 s or less), looking again every step.
+_FORCE_WATCH_CAP_SECONDS = 600.0
+_FORCE_WATCH_STEP_SECONDS = 5.0
 
 #: How often a *waiting* client re-sends its ticket to keep the lease fresh.
 #: Bounded by a third of the lease, so a queue that is slow to drain cannot let
@@ -311,12 +316,19 @@ class RemoteLock:
             if settle is None:
                 settle = config.lock_settle
         if timeout is None:
-            timeout = get_git_config_int("seafile.locktimeout", 15)
+            timeout = get_git_config_int("seafile.locktimeout", 60)
         if lease is None:
             lease = get_git_config_int("seafile.locklease", 60)
         if settle is None:
             settle = default_lock_settle()
         self.timeout = timeout
+        self._said_no_clock = False
+        if lease > MAX_LEASE_SECONDS:
+            sys.stderr.write(
+                f"Warning: seafile.locklease={lease} is above the {MAX_LEASE_SECONDS} second limit, "
+                f"so it is lowered to {MAX_LEASE_SECONDS}.\n"
+            )
+            lease = MAX_LEASE_SECONDS
         self.lease = lease
         #: Settlement window in seconds; 0 disables the confirming re-scan.
         self.settle = max(0.0, float(settle))
@@ -326,6 +338,10 @@ class RemoteLock:
         #: Conflict copies of this client's own ticket that a scan has seen (ROADMAP Z47); the
         #: release deletes them with the ticket.
         self._own_copies: set[str] = set()
+        #: ``name -> (file id, body)`` of tickets already read.  The id a listing gives is a hash
+        #: of the content, so an unchanged id needs no second download: without this every look at
+        #: a queue of N cost 2N requests, and each waiter made every other one slower.
+        self._ticket_bodies: dict[str, tuple[str, str]] = {}
         self._last_renewed: float = 0.0
         #: When this machine last *proved* the lease (an acquire or a renewal that
         #: wrote the ticket), on its own monotonic clock; see verify_ownership().
@@ -450,13 +466,36 @@ class RemoteLock:
 
         try:
             lock_time = float(info.get("timestamp", 0))
-            lock_lease = float(info.get("lease", self.lease))
+            lock_lease = min(float(info.get("lease", self.lease)), float(MAX_LEASE_SECONDS))
         except (ValueError, TypeError):
             lock_time = 0.0
             lock_lease = 0.0
 
         expires_at = lock_time + lock_lease
-        return now < expires_at
+        if now < expires_at:
+            return True
+        # It looks expired.  Without the server's time that judgment rests on this machine's clock, and
+        # a clock running ahead would remove a holder that is alive: another client's ticket stays
+        # (class E).  A malformed one (zeroed above) is removed as before, and so is our own judged here.
+        if (getattr(self.client, "server_time_measured", None) is False and info.get("nonce") != self._nonce
+                and lock_time > 0 and lock_lease > 0):
+            if not quiet and not self._said_no_clock:
+                self._said_no_clock = True
+                sys.stderr.write(
+                    "Warning: the server sent no Date header, so a lock ticket that looks expired on this "
+                    "machine's clock is left in place. If no push is running, "
+                    "'git-remote-seafile unlock --force <url>' removes it."
+                    "\n"
+                )
+                sys.stderr.flush()
+            return True
+        return False
+
+    def _body_is_active(self, body: str, now: float) -> bool:
+        try:
+            return self._is_lock_active(json.loads(body), now, quiet=True)
+        except Exception:
+            return False
 
     def _scan_tickets(
         self, now: float, reap: bool = True, *, strict: bool = False
@@ -477,7 +516,17 @@ class RemoteLock:
             if self._nonce and name.startswith(f"{self._nonce}{CONFLICT_MARKER}"):
                 self._own_copies.add(name)
             ticket_path = f"{self.lock_dir}/{name}"
-            raw = self.client.get_file_text(self.repo_id, ticket_path)
+            file_id = entry.get("id")
+            known = self._ticket_bodies.get(name)
+            raw: str | None
+            # A body that would get its ticket reaped is read again: a listing served old
+            # must not delete a holder that has renewed since.
+            if file_id and known and known[0] == file_id and self._body_is_active(known[1], now):
+                raw = known[1]
+            else:
+                raw = self.client.get_file_text(self.repo_id, ticket_path)
+                if isinstance(raw, str) and raw and isinstance(file_id, str):
+                    self._ticket_bodies[name] = (file_id, raw)
             if not raw:
                 # The listing just named it.  A ticket released in between reads as
                 # absent and is gone from a second listing; one the file host would
@@ -490,8 +539,9 @@ class RemoteLock:
                 )):
                     raise RuntimeError(
                         f"the lock ticket {ticket_path} is listed but could not be read, so "
-                        "the queue cannot be trusted. Run 'git-remote-seafile lock-status "
-                        "<url>' and remove the file once no push is running"
+                        "the queue cannot be trusted. This blocks every push to this repository. "
+                        "If no push is running, run 'git-remote-seafile unlock --force <url>': it "
+                        "watches the queue for up to 600 s and deletes nothing if the ticket changes"
                     )
                 continue
             try:
@@ -512,7 +562,9 @@ class RemoteLock:
                     raise RuntimeError(
                         f"the lock ticket {ticket_path} exists but is unreadable, so the "
                         "queue cannot be trusted; the holder's next renewal will fail "
-                        "on it. Remove the file once no push is running"
+                        "on it. This blocks every push to this repository. If no push is running, "
+                        "run 'git-remote-seafile unlock --force <url>': it watches the queue for up "
+                        "to 600 s and deletes nothing if the ticket changes"
                     )
                 continue
 
@@ -602,6 +654,8 @@ class RemoteLock:
         # cap keeps a pathological queue from holding a push forever.
         anchor = start_time
         last_winner: str | None = None
+        last_stamp: Any = None
+        last_said = 0.0
         last_position: int | None = None
         hard_cap = max(self.timeout * 10, 120.0) if self.timeout > 0 else 0.0
         last_upload: float | None = None
@@ -733,7 +787,7 @@ class RemoteLock:
                     winner_mach = winner.get("machine", "another machine")
                     try:
                         w_time = float(winner.get("timestamp", 0))
-                        w_lease = float(winner.get("lease", self.lease))
+                        w_lease = min(float(winner.get("lease", self.lease)), float(MAX_LEASE_SECONDS))
                     except (ValueError, TypeError):
                         # Cannot fire while acquire() only scans with reap=True,
                         # and that is worth stating rather than leaving a reader
@@ -757,18 +811,28 @@ class RemoteLock:
                         (i for i, t in enumerate(queue) if t.get("nonce") == nonce), len(queue)
                     )
                     winner_nonce = winner.get("nonce")
-                    if (last_winner is not None and winner_nonce != last_winner) or (
-                        last_position is not None and position < last_position
-                    ):
+                    changed = last_winner is not None and winner_nonce != last_winner
+                    # A holder that renews its ticket is at work: a large push on a slow link is
+                    # progress too, not a stuck queue.  A dead one stops renewing and expires.
+                    renewed = winner_nonce == last_winner and winner.get("timestamp") != last_stamp
+                    if changed or renewed or (last_position is not None and position < last_position):
                         anchor = time.monotonic()
-                    last_winner, last_position = winner_nonce, position
+                    new_holder = winner_nonce != last_winner
+                    last_winner, last_position, last_stamp = winner_nonce, position, winner.get("timestamp")
                     if timed_out():
+                        held_for = f"Lock expires in {max(0, int(winner_exp - now))}s."
+                        if winner_exp <= now and getattr(self.client, "server_time_measured", None) is False:
+                            held_for = (
+                                "The ticket looks expired, but the server sends no Date header, so it is not "
+                                "removed. If no push is running, run 'git-remote-seafile unlock --force <url>'."
+                            )
                         raise RepositoryLockedError(
-                            f"Repository is locked by '{winner_owner}' on '{winner_mach}'. "
-                            f"Lock expires in {max(0, int(winner_exp - now))}s."
+                            f"Repository is locked by '{winner_owner}' on '{winner_mach}'. {held_for}"
                         )
-                    sys.stderr.write(f"Repository locked by ticket from {winner_mach}; waiting for lock...\n")
-                    sys.stderr.flush()
+                    if new_holder or time.monotonic() - last_said >= 15.0:
+                        last_said = time.monotonic()
+                        sys.stderr.write(f"Repository locked by ticket from {winner_mach}; waiting for lock...\n")
+                        sys.stderr.flush()
                     time.sleep(2)
                     continue
         finally:
@@ -1054,11 +1118,10 @@ class RemoteLock:
         lapsed and another client reaped it, this is a no-op and their lock
         state is untouched.
 
-        Unlike ``unlock()`` this stays best-effort and silent on failure, and
-        deliberately so: it runs at the end of a push that has already
-        succeeded, and a lock artifact we failed to delete expires on its own.
-        Raising here would turn a completed push into a reported failure, which
-        trades a real result for a tidier queue.
+        Unlike ``unlock()`` this stays best-effort: it runs at the end of a
+        push that has already succeeded, so a ticket that could not be deleted
+        is a warning, not an error.  Raising here would turn a completed push
+        into a reported failure, which trades a real result for a tidier queue.
         """
         if not self.acquired:
             return
@@ -1079,7 +1142,7 @@ class RemoteLock:
         a copy of a released holder's ticket from a live holder whose original was reaped, and
         guessing wrong lets a second holder in.  A copy made after the last scan is not known
         here and ends with its lease, as it did before (a push that saw no copy lists nothing
-        extra, so the common case costs no request).  Best effort and silent, like release().
+        extra, so the common case costs no request).  Best effort, like release(): what could not be deleted is warned about.
         """
         if not self._nonce:
             return
@@ -1096,12 +1159,35 @@ class RemoteLock:
                 )
             except Exception:
                 pass
+        left: list[str] = []
+        why = "the server refused"
         for name in [f"{self._nonce}.json", *sorted(self._own_copies)]:
             try:
-                self.client.delete_entry(self.repo_id, f"{self.lock_dir}/{name}")
-            except Exception:
-                pass
+                if not self.client.delete_entry(self.repo_id, f"{self.lock_dir}/{name}"):
+                    left.append(name)
+            except Exception as ex:
+                left.append(name)
+                why = " ".join(str(ex).split()) or type(ex).__name__
         self._own_copies.clear()
+        if left:
+            self._warn_tickets_left(left, why)
+
+    def _warn_tickets_left(self, names: list[str], why: str) -> None:
+        """Say that other pushes will have to wait for a ticket this run could not delete."""
+        try:
+            listed = {str(e.get("name")) for e in self.client.list_dir(self.repo_id, self.lock_dir)
+                      if isinstance(e, dict)}
+        except Exception:
+            listed = set(names)  # cannot tell, so say it
+        still = [n for n in names if n in listed]
+        if not still:
+            return  # already gone: another client reaped it, and a delete of nothing was refused
+        sys.stderr.write(
+            f"Warning: could not remove this run's lock file {self.lock_dir}/{still[0]} ({why}). "
+            f"Other pushes may wait up to {self.lease} s for it to expire; if none is running, "
+            "'git-remote-seafile unlock --force <url>' removes it now.\n"
+        )
+        sys.stderr.flush()
 
     def get_status(self) -> dict[str, Any]:
         """Inspect current repository lock status.
@@ -1138,7 +1224,7 @@ class RemoteLock:
             winner = active[0] if active else tickets[0]
             try:
                 w_time = float(winner.get("timestamp", 0))
-                w_lease = float(winner.get("lease", self.lease))
+                w_lease = min(float(winner.get("lease", self.lease)), float(MAX_LEASE_SECONDS))
             except (ValueError, TypeError):
                 w_time = 0.0
                 w_lease = 0.0
@@ -1182,10 +1268,21 @@ class RemoteLock:
         whose next scan would otherwise conclude its lease lapsed -- and the
         nonce discipline this module keeps everywhere else ("only our own
         ticket is ever deleted") is preserved.  ``--force`` is the emergency
-        break-the-glass path: it sweeps every ticket in the directory, which
-        is what recovering from an abandoned queue requires, and why it is
-        gated behind an explicit flag.
+        break-the-glass path: it clears the whole queue, which is what
+        recovering from an abandoned one requires -- after watching it (see
+        ``_watch_queue``), so that a ticket somebody is still renewing stops
+        the sweep instead of relying on the operator having checked.
         """
+        if force:
+            # No status check first: it is strict, so one unreadable ticket made ``--force``
+            # fail with advice to use ``--force``.  The watch below is the check.
+            names = self._watch_queue()
+            if not names:
+                return False
+            self._delete_tickets(names)
+            self.acquired = False
+            return True
+
         status = self.get_status()
         if status.get("locked") is None:
             # "Could not tell" must not read as "nothing to release": the
@@ -1198,91 +1295,128 @@ class RemoteLock:
         if not status.get("locked"):
             return False
 
-        if not force:
-            owner = self._owner_id()
-            hostname = socket.gethostname()
-            if status.get("owner") != owner or status.get("machine") != hostname:
-                raise RepositoryLockedError(
-                    f"Repository is locked by '{status.get('owner')}' on '{status.get('machine')}'. "
-                    "Use --force to break the lock."
-                )
-            # "Release a stale lock" is the promise; acquire() reclaims a
-            # ticket whose local process is gone, and so must this.  A live
-            # holder on this machine (a scheduled push mid-flight) loses its
-            # ticket to a plain unlock otherwise, and fails at its next fence.
-            try:
-                holder_pid = int(status.get("pid") or 0)
-            except (TypeError, ValueError):
-                holder_pid = 0
-            holder_mid = status.get("machine_id")
-            same_machine = holder_mid is None or str(holder_mid) == _LOCAL_MACHINE_ID
-            holder_install = status.get("install_id")
-            if holder_install and holder_install != _local_install_id():
-                # A ticket naming an install id other than ours was written
-                # from another PID namespace even if hostname and MAC match
-                # (the shared-bridge container case): liveness here proves
-                # nothing, so a plain unlock refuses rather than delete a
-                # live lock it cannot judge.  --force is the deliberate
-                # override, exactly as for a lock on another machine.
-                raise RepositoryLockedError(
-                    "The lock was taken by a different install of git-remote-seafile "
-                    "on a machine that reports this hostname, so it cannot be "
-                    "verified stale from here. Use --force to break the lock."
-                )
-            if (
-                not status.get("stale")
-                and same_machine
-                and holder_pid > 0
-                and holder_pid != os.getpid()
-                and _is_pid_alive(holder_pid)
-            ):
-                raise RepositoryLockedError(
-                    f"The lock is held by a live process (PID {holder_pid}) on this machine, "
-                    "so it is not stale. Wait for it, stop it, or use --force to break the lock."
-                )
-            # Owner proven: delete only the winning ticket, not the queue.
-            winner_nonce = status.get("nonce")
-            if not winner_nonce:
-                # The queue reports a holder but names no ticket to delete.
-                # Saying "unlocked" here would be a claim with nothing behind
-                # it, which is the whole point of this method's contract.
-                raise RepositoryLockedError(
-                    "The lock queue reports a holder but names no ticket, so there is "
-                    "nothing to delete. Use --force to clear the queue."
-                )
-            self._delete_tickets([status.get("ticket_name") or f"{winner_nonce}.json"])
-            self.acquired = False
-            return True
+        owner = self._owner_id()
+        hostname = socket.gethostname()
+        if status.get("owner") != owner or status.get("machine") != hostname:
+            raise RepositoryLockedError(
+                f"Repository is locked by '{status.get('owner')}' on '{status.get('machine')}'. "
+                "Use --force to break the lock."
+            )
+        # "Release a stale lock" is the promise; acquire() reclaims a
+        # ticket whose local process is gone, and so must this.  A live
+        # holder on this machine (a scheduled push mid-flight) loses its
+        # ticket to a plain unlock otherwise, and fails at its next fence.
+        try:
+            holder_pid = int(status.get("pid") or 0)
+        except (TypeError, ValueError):
+            holder_pid = 0
+        holder_mid = status.get("machine_id")
+        same_machine = holder_mid is None or str(holder_mid) == _LOCAL_MACHINE_ID
+        holder_install = status.get("install_id")
+        if holder_install and holder_install != _local_install_id():
+            # A ticket naming an install id other than ours was written
+            # from another PID namespace even if hostname and MAC match
+            # (the shared-bridge container case): liveness here proves
+            # nothing, so a plain unlock refuses rather than delete a
+            # live lock it cannot judge.  --force is the deliberate
+            # override, exactly as for a lock on another machine.
+            raise RepositoryLockedError(
+                "The lock was taken by a different install of git-remote-seafile "
+                "on a machine that reports this hostname, so it cannot be "
+                "verified stale from here. Use --force to break the lock."
+            )
+        if (
+            not status.get("stale")
+            and same_machine
+            and holder_pid > 0
+            and holder_pid != os.getpid()
+            and _is_pid_alive(holder_pid)
+        ):
+            raise RepositoryLockedError(
+                f"The lock is held by a live process (PID {holder_pid}) on this machine, "
+                "so it is not stale. Wait for it, stop it, or use --force to break the lock."
+            )
+        # Owner proven: delete only the winning ticket, not the queue.
+        winner_nonce = status.get("nonce")
+        if not winner_nonce:
+            # The queue reports a holder but names no ticket to delete.
+            # Saying "unlocked" here would be a claim with nothing behind
+            # it, which is the whole point of this method's contract.
+            raise RepositoryLockedError(
+                "The lock queue reports a holder but names no ticket, so there is "
+                "nothing to delete. Use --force to clear the queue."
+            )
+        self._delete_tickets([status.get("ticket_name") or f"{winner_nonce}.json"])
+        self.acquired = False
+        return True
 
-        # Force: sweep every ticket in the directory.  The listing gets its
-        # own error handling so that a queue we could not read is reported as
-        # that, rather than as "nothing to release".
+    def _read_queue(self) -> dict[str, str]:
+        """``name -> body`` for every ticket; raises when that cannot be read."""
         try:
             entries = self.client.list_dir(self.repo_id, self.lock_dir)
+            if not isinstance(entries, list):
+                raise RuntimeError("unexpected response")
+            queue: dict[str, str] = {}
+            for entry in entries:
+                name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
+                if name.endswith(".json"):
+                    body = self.client.get_file_text(self.repo_id, f"{self.lock_dir}/{name}")
+                    if not body:
+                        # Listed and unreadable: the listing entry stands for the content.  A holder
+                        # that renews changes it; one that cannot read its own ticket stops by itself.
+                        if not entry.get("id") or entry.get("mtime") is None:
+                            raise RuntimeError(f"the lock ticket {name} is listed but could not be read")
+                        body = f"unreadable {entry['id']} {entry['mtime']} {entry.get('size')}"
+                    queue[name] = str(body)
         except Exception as ex:
             raise RepositoryLockedError(
                 f"Could not list the lock queue to force-unlock ({ex}); nothing was deleted."
             ) from ex
-        if not isinstance(entries, list):
-            raise RepositoryLockedError(
-                "Could not list the lock queue to force-unlock (unexpected response); "
-                "nothing was deleted."
+        return queue
+
+    def _watch_seconds(self, queue: dict[str, str]) -> float:
+        """The longest lease among the tickets still in force; 0 when none is."""
+        now = self._get_server_time()
+        longest = 0.0
+        for body in queue.values():
+            try:
+                info = json.loads(body)
+                if self._is_lock_active(info, now, quiet=True):
+                    longest = max(longest, float(info.get("lease", self.lease)))
+            except Exception:
+                longest = _FORCE_WATCH_CAP_SECONDS     # unreadable: its lease is unknown
+        return min(longest, _FORCE_WATCH_CAP_SECONDS)
+
+    def _watch_queue(self) -> list[str]:
+        """The ticket names ``unlock --force`` may delete.
+
+        A push renews its ticket as it works and a queued push re-sends its own, so a
+        ticket that changes, or one that appears, within a full lease means somebody is
+        there: nothing is deleted.  Tickets whose lease is over (or whose local process is
+        gone) are not waited for: a plain push reaps them.  This narrows the risk and does
+        not remove it: a push stalled for a whole lease renews nothing and looks abandoned.
+        """
+        first = self._read_queue()
+        wait = self._watch_seconds(first)
+        latest = first
+        if wait > 0:
+            sys.stderr.write(
+                f"Watching the lock for {int(wait)}s before breaking it: nothing is deleted "
+                "if a push renews its ticket or another one queues.\n"
             )
-
-        names = [
-            str(entry.get("name", ""))
-            for entry in entries
-            if isinstance(entry, dict) and str(entry.get("name", "")).endswith(".json")
-        ]
-        if not names:
-            # The status check saw a holder but the queue is now empty: another
-            # client released it in between.  "Nothing to release" is the
-            # honest answer, and the CLI prints exactly that.
-            return False
-
-        self._delete_tickets(names)
-        self.acquired = False
-        return True
+            sys.stderr.flush()
+        waited = 0.0
+        while waited < wait:
+            step = min(_FORCE_WATCH_STEP_SECONDS, wait - waited)
+            time.sleep(step)
+            waited += step
+            latest = self._read_queue()
+            if any(first.get(name) != seen for name, seen in latest.items()):
+                raise RepositoryLockedError(
+                    "A lock ticket was renewed or a new one appeared, so a push is running or "
+                    "waiting; nothing was deleted. Wait for it, or stop it and run this again."
+                )
+        return list(latest)
 
     def _delete_tickets(self, names: list[str]) -> None:
         """Delete lock tickets by name, raising if any of them survives.

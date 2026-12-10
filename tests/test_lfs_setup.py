@@ -55,6 +55,16 @@ class TestLfsSetup(_Repo):
         self.assertEqual(self.cfg("lfs.standalonetransferagent"), "seafile")
         self.assertIn("now stores large files in seafile://code/proj", out)
 
+    def test_a_path_set_by_hand_is_kept_and_another_agent_is_named(self):
+        git(self.repo, "remote", "add", "origin", "seafile://code/proj")
+        git(self.repo, "config", "lfs.customtransfer.seafile.path", "C:/venv/git-remote-seafile.exe")
+        git(self.repo, "config", "lfs.standalonetransferagent", "other-agent")
+        rc, out, err = self.setup_lfs()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.cfg("lfs.customtransfer.seafile.path"), "C:/venv/git-remote-seafile.exe")
+        self.assertIn("Note: keeping lfs.customtransfer.seafile.path", out)
+        self.assertIn("Note: lfs.standalonetransferagent was other-agent", out)
+
     def test_a_library_name_with_a_space_is_quoted_so_git_lfs_keeps_it_whole(self):
         """Triage T24, measured with git-lfs 3.8.1: unquoted, ``seafile://My Library/proj``
         reached the agent as ``seafile://My`` and ``Library/proj``; quoted, as one argument."""

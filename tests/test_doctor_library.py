@@ -8,6 +8,7 @@ import unittest
 from unittest.mock import MagicMock, patch
 
 from git_remote_seafile.cli import main
+from git_remote_seafile.helper import RemoteHelper
 from git_remote_seafile.client import SeafileClient, SeafilePermanentError, SeafileAPIError
 from git_remote_seafile.library_setup import (
     RECOMMENDED_HISTORY_DAYS,
@@ -47,7 +48,7 @@ class _Helper:
         self._rid = value
 
 
-def run_doctor(helper, *flags, tty=False, answer=""):
+def run_doctor(helper, *flags, tty=False, answer="", warnings=()):
     out, err = io.StringIO(), io.StringIO()
     argv = ["git-remote-seafile", "doctor", "seafile://newlib/x", *flags]
     stdin = MagicMock()
@@ -58,7 +59,7 @@ def run_doctor(helper, *flags, tty=False, answer=""):
             patch("git_remote_seafile.cli.RemoteHelper", return_value=helper), \
             patch("git_remote_seafile.cli.get_local_work_tree", return_value=None), \
             patch("git_remote_seafile.cli.discover_local_synced_libraries", return_value=[]), \
-            patch("git_remote_seafile.cli.check_preflight_safety", return_value=[]):
+            patch("git_remote_seafile.cli.check_preflight_safety", return_value=list(warnings)):
         code = main()
     return code, out.getvalue(), err.getvalue()
 
@@ -192,6 +193,21 @@ class TestDoctorFlagsAStaleLfsLibrary(unittest.TestCase):
         self.assertNotIn("Git LFS", out)
 
 
+class TestDoctorSaysWhatTheSafetyChecksDid(unittest.TestCase):
+    def test_their_warnings_are_shown_as_they_are(self):
+        with patch.dict("os.environ", {"SEAFILE_SKIP_SAFETY_CHECKS": ""}), \
+                patch("git_remote_seafile.cli.is_safety_checks_enabled", return_value=True):
+            _code, out, _ = run_doctor(_Helper(exists=True), warnings=["Notice: inside a synced library"])
+        self.assertIn("Notice: inside a synced library", out)
+        self.assertNotIn("Warning: Notice:", out)
+
+    def test_switched_off_is_not_called_passed(self):
+        with patch("git_remote_seafile.cli.is_safety_checks_enabled", return_value=False):
+            _code, out, _ = run_doctor(_Helper(exists=True))
+        self.assertIn("safety checks are switched off", out)
+        self.assertNotIn("safety checks passed", out)
+
+
 class TestAuthHintsNameLogin(unittest.TestCase):
     def test_doctor_with_a_rejected_token_says_how_to_sign_in_again(self):
         helper = _Helper(exists=True)
@@ -244,6 +260,24 @@ class TestClientLibraryCalls(unittest.TestCase):
         self.client.session.put.return_value = MagicMock(status_code=403)
         self.assertFalse(self.client.set_history_limit("rid", 30))
 
+
+
+
+class PushWarnsWithoutHistoryTest(unittest.TestCase):
+    def _said(self, answer) -> str:
+        helper = MagicMock()
+        if isinstance(answer, Exception):
+            helper.client.get_history_limit.side_effect = answer
+        else:
+            helper.client.get_history_limit.return_value = answer
+        with patch("sys.stderr", io.StringIO()) as err:
+            RemoteHelper._warn_without_history(helper)
+        return err.getvalue()
+
+    def test_only_a_library_without_history_is_named(self):
+        self.assertIn("keeps no history", self._said(0))
+        for answer in (30, -1, None, False, MagicMock(), RuntimeError("403")):
+            self.assertEqual(self._said(answer), "", repr(answer))
 
 if __name__ == "__main__":
     unittest.main()
