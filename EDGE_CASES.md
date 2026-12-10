@@ -46,6 +46,8 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | S15 | Folder permissions on Pro | A folder the account may not see is not listed; a recursive delete of its parent still removes its contents | `test_e2e_prune::PruneLimitTests::test_an_account_that_may_not_see_every_folder_is_refused_with_no_override`; `test_helper::PruneEmptyRefParentsTests::test_an_account_that_may_not_see_every_ref_deletes_no_folder`; real-server `test_realserver::SharedUserTests` |
 | S16 | Library deleted, moved or renamed in the web UI | Looks like an empty remote (404); a fetch with `--prune` would delete every tracking branch | `test_e2e::TestAVanishedRepositoryIsRecognisedWhateverTheRefspec`; `test_git_util::AdvertisedRecordTests` |
 | S17 | Desktop sync of the remote's library, or edits in the web UI | Not supported: sync clients rewrite names and mtimes, the web UI can delete or restore files | LIMITATIONS "Supported setups"; none (cannot be reproduced on the stub) |
+| S18 | A web restore or trash revert onto a name that is taken | The reverted file replaces the newer one there (a newer branch value leaves the listing); a folder comes back as `name (1)` (from the source, untried) | none (measured on CE and Pro, review of the prune design) |
+| S19 | A folder creation and an upload of one name at once | The file takes the name and the folder is renamed `name (1)` or `(SFConflict ...)`; what is inside goes out of git's view and is not deleted | none (measured, 200 trials, review 48) |
 
 ## 2. Refs and pushes
 
@@ -77,6 +79,10 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | R24 | `--force-with-lease` of a branch this clone has no tracking ref of | Git says "must not exist" with an all-zero id; read as such, so a new branch is published | FIXED (0.10.20) | `test_helper::TestRemoteHelper::test_an_all_zero_lease_means_the_ref_must_not_exist`; `test_e2e::TestLeaseOptionsAsGitSendsThem::test_force_with_lease_publishes_a_new_branch` |
 | R25 | A clone made with `--filter` sends the filter again on every fetch | The note that it is ignored says which config line to unset | GUARD | `test_quiet_failures::FailuresThatUsedToBeSilentTests::test_the_filter_note_says_how_to_stop_it_repeating` |
 | R26 | `--depth`, `--filter` and other requests the helper cannot honour (git drops the `unsupported` reply silently) | A note says what was ignored | FIXED (0.10.20) | `test_quiet_failures::FailuresThatUsedToBeSilentTests::test_a_shallow_or_partial_clone_request_is_reported_once` |
+| R27 | A client of v0.10.8 or older pushes `feature` where `feature/...` branches exist | The whole folder of branches is replaced by one file and the push reports success | LIMIT | none (an old client cannot be run here); LIMITATIONS says such clients are not supported |
+| R28 | A branch moved away and back while an update was stalled | The update applies: the server's condition is on the content, not on the history | LIMIT | none (measured, review 48) |
+| R29 | An empty folder left under `refs/heads` (a Pro non-owner deleting the last branch, a failed push that lost its lock, or by hand) | Every fetch and `ls-remote` stops with "twice answered empty" until the owner removes it or a branch is pushed there | LIMIT | `test_refs::TestEmptyListingOfAKnownDirectory::test_strict_listing_treats_it_as_a_read_failure` |
+| R30 | A push of several refs | Not atomic: some can land and others fail. `--atomic` is refused | LIMIT | none (there is no multi-ref write) |
 
 ## 3. The lock
 
@@ -92,6 +98,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | L8 | `unlock --force` | Watches the queue for one lease and refuses if it is renewed; a push stalled that long still looks abandoned | LIMIT | `test_lock::TestConcurrencyAndLocking::test_force_unlock_reports_a_partial_sweep` |
 | L9 | A push stalled past its lock while another pushes | The late write is refused for an existing branch that changed; see R11 for a deleted one | GUARD / LIMIT | drill `mu_stall.py` (update and create: no loss) |
 | L10 | No `Date` header | The local clock is used and said once; the lock stays usable, but another client's ticket that only *looks* expired on that clock is left in place (a note says so; `unlock --force <url>` removes it) | GUARD | `test_client::TestClientFailsLoudly::test_get_server_time_warns_once_when_it_uses_the_local_clock`; `test_lock::TestConcurrencyAndLocking::test_without_the_servers_time_an_expired_looking_ticket_is_not_removed` |
+| L11 | A writer whose server replies carry no `Date` header | It stamps its ticket with its own clock; a reader with the server's time can judge a live ticket of a slow clock expired | LIMIT | none (needs a proxy that strips `Date` for one machine only) |
 
 ## 4. Packs, gc and prune
 
@@ -107,6 +114,11 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | G8 | A push stalled longer than the prune grace | Can lose what it needs (it is still in that clone) | LIMIT | none (needs a clock jump of the grace period) |
 | G9 | Machines older than 0.10.10 running payload gc | Delete at once and can remove an object just reused | LIMIT | none (an old client) |
 | G10 | The tail merge after a push | Waits at most 15 s for the lock; never fails the push | GUARD | `test_e2e_lost_update::TestTheAutomaticMergeDoesNotQueueForLong::test_it_waits_no_longer_than_before` |
+| G11 | The aside folder restored together with its old record, or a v0.10.13 or 0.10.14 machine pruned in between | A pack with an old time and no "seen" time is due on the next `gc --prune` | LIMIT | none |
+| G12 | A late or repeated delete of a pack after the same objects were pushed again (pack names come from content) | It removes the new upload; clones fail until the next prune rescues the objects from the set-aside pack | LIMIT | none (needs a very late request) |
+| G13 | A pack stored damaged at exactly the right size | A push proves packs by size only, so the ref is written; clones then fail, and a later push skips the name it already sees at that size | LIMIT | none (a recorded cost decision, DESIGN section 4.5) |
+| G14 | A full `gc` that read an older value of a ref than the packs it listed | Keeps every object; it used to delete the newest commit's pack | FIXED (0.10.9) | `test_gc_keeps::AnOldRefAnswer::test_the_newest_commit_survives_a_gc_that_saw_the_ref_before_it` |
+| G15 | An upload error whose text contains "HTTP 413" (for example from a path) | Read as a size refusal: the packs are rebuilt smaller before the real error shows | LIMIT | none |
 
 ## 5. Git LFS
 
@@ -124,8 +136,10 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | F10 | A path in the object id | Refused | GUARD | `test_lfs::TestLFSTransferAgent::test_lfs_rejects_invalid_oid_path_traversal` |
 | F11 | A library name with a space | The agent URL is quoted; a split URL is refused | GUARD | `test_lfs_setup::TestLfsSetup::test_the_transfer_agent_refuses_a_url_git_lfs_split` |
 | F12 | No git folder found by `lfs-transfer` | Looks at `GIT_DIR` and `./.git`; warns when none | FIXED (0.10.17) | `test_cli::TestCLISetHeadAndLFSTransfer::test_lfs_transfer_without_a_git_folder_falls_back_to_the_repository_folder_or_warns` |
+| F13 | `lfs.standalonetransferagent` set by hand in a repository that has a second remote (GitHub) | Large files of a push to that remote go to Seafile, and it holds pointers it cannot resolve. `lfs-setup` refuses to set this without `--all-remotes` | LIMIT | `test_lfs_setup::TestLfsSetup::test_another_remote_stops_the_all_remotes_selector_unless_asked` |
+| F14 | A proxy that answers a rename with 307 or 308 | Every Git LFS and payload upload fails, with an error; nothing is deleted | LIMIT | none |
 
-## 6. The snapshot payload and views
+## 6. The snapshot tool: capture, restore, payload and views
 
 | ID | Case | What happens | Class | Tests and evidence |
 |---|---|---|---|---|
@@ -145,6 +159,28 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | P14 | Names Windows cannot hold, names over 255 bytes, a volume that folds names | Set aside or warned about; never silently merged | ENV | `test_snapshot_payload::PayloadManifestAndSelectionTests::test_windows_name_rules`; `test_snapshot_tool::RestoreNameLimitTests::test_a_volume_that_counts_bytes_sets_aside_a_name_over_255_of_them` |
 | P15 | A deleted branch that a scheduled vault still pushes | Comes back; a keep job stops on a deleted branch | LIMIT | `test_snapshot_payload::LostRefConsentTests::test_a_keep_job_stops_on_a_deleted_branch_and_nothing_is_touched` |
 | P16 | A restore drill | A good snapshot passes and its folder is removed; a damaged object fails it and keeps the folder | GUARD | `test_snapshot_runreport::RestoreDrillTests::test_a_good_snapshot_passes_and_the_directory_is_removed`; `test_snapshot_runreport::RestoreDrillTests::test_a_damaged_object_fails_the_drill_and_keeps_the_directory` |
+| P17 | `--exclude /private`, meant as the top-level folder only | The leading `/` is ignored and every `private` at any depth is left out. Kept on purpose: narrowing it would start uploading what is left out today | LIMIT | `test_snapshot_capture::ExcludeAnchorTests::test_only_a_directory_the_tool_found_is_anchored` |
+| P18 | `--default-excludes` on a source that is not itself a git repository | `node_modules`, `.venv`, `__pycache__` and the like are dropped by name, hand-written files in them too | LIMIT | none |
+| P19 | A source that mixes case-sensitive and case-folding folders (a WSL folder, Windows' per-folder flag) | The first name probed decides; if it folds, one file of each case pair in a sensitive folder is left out and the run exits 0 | LIMIT | none |
+| P20 | Writes through a memory-mapped view on Windows (numpy memmap, SQLite, LMDB) | Size and times do not change, so the snapshot keeps the old bytes. `--payload-rehash` or `--rebuild-index` finds them | LIMIT | none (documented in PAYLOAD.md) |
+| P21 | A volume with no change time (FAT, exFAT, some shares), and a same-size rewrite that keeps the old time | Trusted from the cache once older than the one-hour margin | LIMIT | `test_snapshot_payload::PayloadBasicsTests::test_a_volume_with_no_change_time_gets_the_hour_margin` |
+| P22 | What a snapshot never holds: empty folders, a nested repository's own `.git`, what is behind a Windows junction, folder times | Junctions are warned about; the rest is documented | LIMIT | `test_snapshot_tool::SnapshotGuardTests::test_paths_behind_a_junction_are_left_out_and_reported` |
+| P23 | A file that is always being written | The run fails with git's message and makes no snapshot | GUARD | `test_snapshot_tool::ChangedWhileReadTests::test_a_file_that_keeps_changing_fails_with_gits_message` |
+| P24 | `--payload-skip-changing`, then `--payload-keep` with deletion | A file that was always skipped can lose its only stored version; the run names it and needs `--payload-accept-loss` | LIMIT | `test_snapshot_payload::PayloadRememberVerifyViewAndClockTests::test_payload_keep_names_the_paths_whose_last_stored_version_goes` |
+| P25 | Objects uploaded but not pushed for longer than the grace period (a machine offline, a very slow push, or the vault pushed with plain `git push`) | A delete run elsewhere sets them aside and later deletes them; if the file changed meanwhile that version is gone | LIMIT | none (assumption A6 in PAYLOAD.md) |
+| P26 | Two delete runs at once, a branch made and lost between two runs, or `payload/gc-seen.json` removed | The check for lost history does not fire and that history's objects can be set aside | LIMIT | `test_snapshot_payload::PayloadRetentionTests::test_a_listed_fence_baseline_the_file_host_will_not_serve_is_not_a_first_run` (the case that is caught) |
+| P27 | The new time stamp of a payload gc run file is answered success and not stored | Not noticed: the grace period counts from the start of the run | LIMIT | none (listed unchecked in `test_write_sites`) |
+| P28 | Two machines or containers with the same host name sharing one vault | The second takes the first's live lock for a dead process and both run | LIMIT | none |
+| P29 | A restore that fails part way | Cannot be continued: delete the partial folder and start again | LIMIT | none (needs a design) |
+| P30 | A restored folder snapshotted again | Refused, with how to go on | GUARD | `test_snapshot_tool::CodeRemoteRefusalTests::test_a_restored_folder_is_told_how_to_go_on_and_not_to_lift_the_guard` |
+| P31 | A run killed while staging | Leaves `.git/index.lock`; every later run fails and says which file to delete | GUARD | `test_snapshot_tool::StaleGitLockHintTests::test_a_leftover_index_lock_is_explained_not_just_quoted` |
+| P32 | Unused Git LFS objects, leftovers of killed uploads, old snapshot history | Nothing removes them; the library only grows | LIMIT | none (there is no LFS collector) |
+| P33 | A snapshot lands while a payload delete run is deciding | Nothing is lost: objects are set aside first | FIXED (0.10.10) | `test_snapshot_payload::PayloadRetentionTests::test_a_snapshot_that_lands_while_gc_is_deciding_loses_nothing` |
+| P34 | The machine's global git config or hooks (`core.ignoreStat`, `pre-push`) | Do not reach the vault; `ignoreStat` used to freeze files for good | FIXED (0.10.12) | `test_snapshot_capture::MachineGitConfigTests::test_a_global_hook_and_ignore_stat_do_not_reach_the_vault` |
+| P35 | A graft file or replace ref in the environment | Ignored: it would narrow the history that deletes are decided from | FIXED (0.10.12) | `test_e2e_prune::PruneTests::test_a_graft_file_and_replace_refs_in_the_environment_change_nothing` |
+| P36 | The remote's default branch was deleted | Restore still works | FIXED (0.10.12) | `test_snapshot_capture::RestoreTests::test_a_deleted_default_branch_does_not_stop_a_restore` |
+| P37 | A file that cannot be examined (its folder lost the search bit) | Reported as unreadable; it used to leave the snapshot as deleted | FIXED (0.10.12) | `test_snapshot_capture::CaptureTests::test_a_file_that_cannot_be_stat_ed_is_not_taken_for_deleted` |
+| P38 | Offline snapshots (`--no-push`) followed by one failed push | Kept; the retry used to drop them | FIXED | `test_snapshot_tool::PushRaceTests::test_offline_snapshots_survive_a_push_that_fails_once` |
 
 ## 7. Commands
 
@@ -158,6 +194,8 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | C6 | `login` with an unreadable credentials file | Keeps the file | FIXED (0.10.15) | `test_login` |
 | C7 | `set-head` whose write the server answers with success and does not apply | The command reads HEAD back and fails | GUARD | `test_cli::TestCLISetHeadAndLFSTransfer::test_cli_set_head_fails_when_the_write_does_not_read_back` |
 | C8 | `repair` of a URL with no branch or tag (a mistyped path) | Exits 1 and says nothing was checked | FIXED (0.10.20) | `test_quiet_failures::FailuresThatUsedToBeSilentTests::test_a_repair_that_found_no_refs_does_not_say_all_is_well` |
+| C9 | `repair --dry-run` with read-only access | Fails: it takes the lock before looking | LIMIT | none |
+| C10 | `repair` from a shallow clone | Refused; it used to report a ref repaired with its history missing | FIXED | `test_repair::TestRepair::test_a_shallow_clone_is_refused_and_uploads_nothing` |
 
 ## 8. The machine (ENV)
 
@@ -169,6 +207,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | E4 | A 4 GiB pack on Windows with `core.autocrlf=true` | Git stalls or truncates; the helper warns | `test_helper::CheckoutStallWarningTests::test_a_4_gib_pack_on_windows_with_autocrlf_warns` |
 | E5 | pytest with its stdin capture on Windows | Breaks child processes (`WinError 6`); run the suite with `tools/run_tests_parallel.py` or `python -m unittest` | none |
 | E6 | A branch or tag with non-ASCII characters where Python's file system encoding is ASCII (the C locale with UTF-8 mode and locale coercion off) | The push is rejected with an `'ascii' codec can't encode` error; nothing is changed. Listing and fetching work | LIMIT | none: the test class that needs such a name is skipped there |
+| E7 | A restored executable | Gets the execute bit for user, group and others, whatever the umask | LIMIT | none |
 
 ## 9. What is not covered, and why
 

@@ -456,7 +456,7 @@ The pre-release round on the prepared 0.9.25: four reports, 24 consolidated item
 |---|---|---|:---:|:---:|:---:|
 | **R47 lock** | `lock.py` | The lock is not a guarantee (old answers, late writes, a sleeping machine). Candidate: a write-once ref log, or ref updates with `update-api?head=` (measured 2026-12-05: keeps the other writer's value; a late write can revive a deleted branch). | L | High | design, needs the maintainer |
 | **R44 delete ref** | `helper.py` | `push :branch` and ref folder pruning: a late or repeated request can delete a newer value. | M | High | open |
-| **R48 repair** | `lfs.py`, `75_payload.py` | Repair of a damaged object still renames and deletes by name; draft: overwrite small objects, report large ones, or commit blocks. | M | Medium | design reviewed, not built |
+| **R48 repair** | `lfs.py`, `75_payload.py` | **Done:** a damaged object is overwritten in one operation with verified bytes (not at 1 GiB or more). | M | Medium | done (0.10.18) |
 | **R51 leftovers** | `76_payload_gc.py` | A rename back onto a fresh upload leaves `<sha> (1)`, never collected; a listing without file times sets nothing aside and does not say so; `gc-pending.json` of 0.10.9 stays on the server. | S | Low | backlog |
 | **R57 anchor** | `70_stage.py` | A typed pattern cannot name one folder at the source's root only (`/x` means `x` at any depth). Changing that would start uploading what such jobs leave out today. | S | Low | needs the maintainer |
 | **R54 resume** | `90_restore.py` | A restore that failed partway cannot be continued: the rerun refuses the non-empty folder and starts over. Needs a small design (writing into a non-empty folder). | M | Medium | needs design |

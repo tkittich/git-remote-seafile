@@ -698,7 +698,7 @@ A Seafile server stores files and runs no git. It has no "change this only if no
 | `gc --prune` | Sets aside, and a later run drops. A branch deleted by mistake is gone after the grace period and one more run; a push stalled longer than the grace period is not covered. |
 | `push origin :branch` (deleting a remote branch) | Refused if somebody pushed to the branch since your push began. **Not guaranteed** if the request itself is delayed or repeated on the way: it can remove a branch pushed again in the meantime. |
 | `unlock --force` | It refuses when a push renews the lock while it watches (one lease). A push stalled for a whole lease still looks abandoned. |
-| Git LFS upload | Yes under the setup above, except two machines repairing one damaged object at the same moment: **not guaranteed** (see [LIMITATIONS.md](LIMITATIONS.md)); run the push again from one machine. |
+| Git LFS upload | Yes under the setup above. From v0.10.18 two machines repairing one damaged object at once both write the same verified bytes. |
 | `git seafile-snapshot payload gc` with deletion | Yes beside other machines, when every machine that runs it is v0.10.10 or later. An older one can remove an object another machine has just reused. From v0.10.11 it also stops after a branch or tag was deleted or moved. |
 
 ### Supported setups
@@ -1088,7 +1088,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 
 | Limitation | What it means for you |
 | :--- | :--- |
-| No retention or pruning | Every snapshot is kept forever; pruning would rewrite history. Choose the remote knowing it only grows. |
+| Snapshot history is never pruned | Every snapshot is kept; pruning would rewrite history. Large files stored in payload mode can be removed with `--payload-gc --payload-keep`. |
 | Secrets are permanent | `.env` and keys are captured by design and Git history is forever. Every run lists the credential-shaped paths; push only to a library only you can read. |
 | File modes and symlinks on Windows | The executable bit is not reliably recorded; symlinks restore as text files unless `core.symlinks` is enabled. The snapshot tool's restore reports each such link in a `Warning:` and verifies everything else; any other mismatch stops it. |
 | Embedded git repositories | The files are captured (ignored ones too); the nested `.git` (history, branches, stashes) is not, so back that up separately. `--no-embedded-repos` records only the commit id, as 0.9.0 did. |
