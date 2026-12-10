@@ -148,7 +148,7 @@ def add_payload_gc_arguments(parser: Any) -> None:
     parser.add_argument(
         "--payload-delete",
         action="store_true",
-        help="with --payload-gc: act. A run only sets unreferenced objects aside; a "
+        help="with payload gc: act. A run only sets unreferenced objects aside; a "
         "later run deletes those still unreferenced after the grace period",
     )
     parser.add_argument(
@@ -182,7 +182,7 @@ def add_payload_gc_arguments(parser: Any) -> None:
     parser.add_argument(
         "--payload-accept-loss",
         action="store_true",
-        help="with --payload-gc --payload-delete: go on although --payload-keep makes older "
+        help="with payload gc --payload-delete: go on although --payload-keep makes older "
         "snapshots unrestorable. It does not accept a deleted or rewritten branch or tag",
     )
     parser.add_argument(
@@ -190,7 +190,7 @@ def add_payload_gc_arguments(parser: Any) -> None:
         action="append",
         default=None,
         metavar="REF=ID",
-        help="with --payload-gc --payload-delete: accept the loss of one branch or tag deleted, moved "
+        help="with payload gc --payload-delete: accept the loss of one branch or tag deleted, moved "
         "or force-pushed since the last --payload-delete run, as the refusal prints it. Repeatable; "
         "the values must be exactly the losses found",
     )
@@ -205,7 +205,7 @@ def add_payload_gc_arguments(parser: Any) -> None:
         type=float,
         default=DEFAULT_GRACE_DAYS,
         metavar="DAYS",
-        help=f"with --payload-gc: how old an unreferenced object must be to be set aside, and "
+        help=f"with payload gc: how old an unreferenced object must be to be set aside, and "
         f"how long it must stay aside before it is deleted (default {DEFAULT_GRACE_DAYS:g}, minimum {_MIN_GRACE_DAYS:g})",
     )
 

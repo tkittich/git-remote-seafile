@@ -2882,8 +2882,8 @@ class SeafileClient:
             file_resp.close()
 
     def rename_entry(self, repo_id: str, path: str, new_name: str) -> bool:
-        """Rename a file or directory in place (same parent).  False when refused,
-        which includes a name already taken."""
+        """Rename a file or directory in place (same parent).  False when refused.  A name already
+        taken is NOT refused: the server answers success and stores ``name (1)``."""
         return self.rename_entry_result(repo_id, path, new_name)[0] in (200, 201)
 
     def rename_entry_result(self, repo_id: str, path: str, new_name: str) -> "tuple[int, str | None]":

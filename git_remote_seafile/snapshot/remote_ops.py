@@ -130,7 +130,7 @@ def check_remote_is_not_a_code_remote(
         if is_restored_snapshot(source):
             raise common.SnapshotError(
                 f"refusing to push the vault to '{remote}': {source} is a restored snapshot, and its "
-                f".git is the copy of the vault that --restore made.\n"
+                f".git is the copy of the vault that a restore made.\n"
                 f"To go on backing up this folder, move that .git folder somewhere outside it and run "
                 f"the snapshot again. The earlier snapshots on the remote stay."
             )
