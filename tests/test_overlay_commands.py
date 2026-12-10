@@ -46,7 +46,7 @@ class Commands(_Cli):
         import hashlib
         sha = hashlib.sha256(b"content of q").hexdigest()
         self.store.client.rename_entry_result(self.store.repo_id, f"{self.store.root}/blobs/{sha[:2]}/{sha}", f"{sha}.gc-deadbeef")
-        self.store.client.upload_file(self.store.repo_id, f"{self.store.root}/settings", "e" * 64, b"not a record")
+        self.store.client.upload_file(self.store.repo_id, f"{self.store.root}/settings", "e" * 64, b"not a record", replace=True)
         self.store.cache.clear()
 
     def state(self) -> "tuple":

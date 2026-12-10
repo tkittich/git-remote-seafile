@@ -518,7 +518,7 @@ def _upload_all(
                     fh.seek(0)
                     reader = _HashingFile(fh, size, meter)
                     try:
-                        ok = worker.upload_file(rid, directory, temp, reader)
+                        ok = worker.upload_file(rid, directory, temp, reader, replace=True)
                         break
                     except UploadSourceChangedError:
                         # The bytes sent were not the same on every attempt of a chunk: the file changed while it

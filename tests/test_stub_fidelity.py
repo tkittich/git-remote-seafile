@@ -97,7 +97,7 @@ class DeleteAndRenameTests(Base):
     def test_a_folders_id_changes_on_every_write_even_one_that_is_undone(self):
         """Round 20 (GLM run F, F7): the content-only id came back to its old value after a rename and its reverse."""
         self.stub.faults["listing_ids"] = 1
-        self.client.upload_file(self.rid, "/d", "a.txt", b"x")
+        self.client.upload_file(self.rid, "/d", "a.txt", b"x", replace=True)
         before = self.stub.dir_id(self.rid, "/d")
         self.client.rename_entry_result(self.rid, "/d/a.txt", "b.txt")
         self.client.rename_entry_result(self.rid, "/d/b.txt", "a.txt")
@@ -106,12 +106,12 @@ class DeleteAndRenameTests(Base):
 
     def test_a_folder_with_one_subfolder_does_not_share_its_childs_id(self):
         """Round 20 (Gemini): ``layers/`` holding only ``0/`` hashed to the same id as ``layers/0/``."""
-        self.client.upload_file(self.rid, "/d/0", "a.txt", b"x")
+        self.client.upload_file(self.rid, "/d/0", "a.txt", b"x", replace=True)
         self.assertNotEqual(self.stub.dir_id(self.rid, "/d"), self.stub.dir_id(self.rid, "/d/0"))
 
     def test_oid_drop_nth_answers_one_listing_without_its_header(self):
         self.stub.faults["listing_ids"] = 1
-        self.client.upload_file(self.rid, "/d", "a.txt", b"x")
+        self.client.upload_file(self.rid, "/d", "a.txt", b"x", replace=True)
         self.stub.faults["oid_drop_nth"] = self.stub.dir_calls + 1
         dropped = self.client.list_dir_listing(self.rid, "/d", fresh=True)
         self.assertIsNotNone(dropped)
@@ -240,7 +240,7 @@ class Round21StubTests(Base):
             self.http.post(self.url("dir", "/e"), data={"operation": "mkdir"})
             after_mkdir = self.stub.dir_id(self.rid, "/e")
             self.assertNotEqual(before, after_mkdir)
-            self.client.upload_file(self.rid, "/e", "a.txt", b"x")
+            self.client.upload_file(self.rid, "/e", "a.txt", b"x", replace=True)
             self.client.delete_entry(self.rid, "/e/a.txt")
             self.assertNotEqual(self.stub.dir_id(self.rid, "/e"), after_mkdir, "upload and delete leave the folder empty and changed (F7)")
         finally:
@@ -250,7 +250,7 @@ class Round21StubTests(Base):
         self.stub.explicit_dirs = True
         try:
             self.stub.clock = 1000
-            self.client.upload_file(self.rid, "/d", "a.txt", b"x")
+            self.client.upload_file(self.rid, "/d", "a.txt", b"x", replace=True)
             self.http.post(self.url("dir", "/d/sub"), data={"operation": "mkdir"})
             self.assertEqual(self.http.delete(self.url("file", "/d")).status_code, 200)
             self.assertNotIn("/d", self.stub.dirs.get(self.rid, set()))
@@ -260,7 +260,7 @@ class Round21StubTests(Base):
             self.stub.explicit_dirs = False
 
     def test_reset_forgets_the_writes_it_counted(self):
-        self.client.upload_file(self.rid, "/d", "a.txt", b"x")
+        self.client.upload_file(self.rid, "/d", "a.txt", b"x", replace=True)
         self.assertGreater(self.stub.write_calls, 0)
         self.stub.reset()
         self.assertEqual(self.stub.write_calls, 0)
@@ -268,7 +268,7 @@ class Round21StubTests(Base):
     def test_the_second_of_two_renames_of_one_source_keeps_the_listed_time(self):
         """F15: a rename keeps the file's listed time; the twin of ``rename_both_win`` did not (it was stamped when it was moved)."""
         self.stub.clock = 1000
-        self.client.upload_file(self.rid, "/d", "o", b"object")
+        self.client.upload_file(self.rid, "/d", "o", b"object", replace=True)
         self.stub.faults["rename_both_win"] = 1
         self.assertEqual(self.rename("/d/o", "o.gc-1").status_code, 301)
         self.stub.clock = 5000

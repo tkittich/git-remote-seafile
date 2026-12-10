@@ -741,7 +741,7 @@ def payload_gc(
         payload_upload._api(lambda: client.mkdir_p(rid, base), f"creating {base}")
         payload_upload._api(lambda: client.upload_file(
             rid, base, _PENDING_NAME, payload_guards.encode_pending(fresh)
-        ), "writing gc state")
+        , replace=True), "writing gc state")
     if stopped_early:
         raise common.SnapshotError(
             f"the remote's branches or tags changed while objects were being deleted (another "

@@ -87,7 +87,7 @@ class RecoverTests(StoreCase):
         pins.write(self.store, "keep", [REF])
         self.tombstone()
         numbered = f"{SHA} (1).gc-a1b2c3"
-        self.client.upload_file(self.rid, FOLDER, numbered, b"other")
+        self.client.upload_file(self.rid, FOLDER, numbered, b"other", replace=True)
         self.stub.files[self.rid].pop(f"{FOLDER}/{SHA}.gc-a1b2c3")
         report = recover.recover(self.store)
         self.assertEqual(report.unpinned, [])
@@ -121,7 +121,7 @@ class RecoverTests(StoreCase):
     def test_a_tombstone_beside_an_object_with_the_same_file_id_is_a_duplicate_and_is_deleted(self):
         pins.write(self.store, "keep", [REF])
         name = f"{SHA}.gc-a1b2c3"
-        self.client.upload_file(self.rid, FOLDER, name, DATA)         # the same bytes: the same file id (F8)
+        self.client.upload_file(self.rid, FOLDER, name, DATA, replace=True)         # the same bytes: the same file id (F8)
         report = recover.recover(self.store)
         self.assertEqual(report.duplicates_deleted, [name])
         self.assertEqual(self.files(), {f"{FOLDER}/{SHA}"})
@@ -129,7 +129,7 @@ class RecoverTests(StoreCase):
     def test_a_tombstone_beside_an_object_with_another_file_id_is_reported_and_left(self):
         pins.write(self.store, "keep", [REF])
         name = f"{SHA}.gc-a1b2c3"
-        self.client.upload_file(self.rid, FOLDER, name, DATA + b"damaged")          # other bytes
+        self.client.upload_file(self.rid, FOLDER, name, DATA + b"damaged", replace=True)          # other bytes
         report = recover.recover(self.store)
         self.assertEqual(report.differs, [name])
         self.assertFalse(report.clean)
@@ -137,7 +137,7 @@ class RecoverTests(StoreCase):
 
     def test_a_folder_named_like_a_tombstone_is_never_touched(self):
         pins.write(self.store, "keep", [REF])
-        self.client.upload_file(self.rid, f"{FOLDER}/{SHA}.gc-a1b2c3", "inside", b"precious")
+        self.client.upload_file(self.rid, f"{FOLDER}/{SHA}.gc-a1b2c3", "inside", b"precious", replace=True)
         self.stub.files[self.rid].pop(f"{FOLDER}/{SHA}")                # the object is absent too
         report = recover.recover(self.store)
         self.assertEqual(report.renamed_back, [])
