@@ -397,6 +397,7 @@ def build_snapshot(
         ]
     else:
         extra_dirs = []
+        drop_twin_spellings(git_dir, work_tree)
 
     # Embedded repositories: their files (the default), or their commit id.
     # Decided from the *directories* that hold a .git, not from gitlinks in the
@@ -409,7 +410,6 @@ def build_snapshot(
         capture=capture_embedded, extra_dirs=extra_dirs, report=embedded_report,
         unreadable=unreadable,
     )
-    drop_twin_spellings(git_dir, work_tree)   # last: an embedded repository's files are in by now
 
     unreadable = [
         d for d in dict.fromkeys(unreadable)

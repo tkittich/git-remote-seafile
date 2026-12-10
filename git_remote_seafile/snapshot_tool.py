@@ -3834,6 +3834,7 @@ def build_snapshot(
         ]
     else:
         extra_dirs = []
+        drop_twin_spellings(git_dir, work_tree)
 
     # Embedded repositories: their files (the default), or their commit id.
     # Decided from the *directories* that hold a .git, not from gitlinks in the
@@ -3846,7 +3847,6 @@ def build_snapshot(
         capture=capture_embedded, extra_dirs=extra_dirs, report=embedded_report,
         unreadable=unreadable,
     )
-    drop_twin_spellings(git_dir, work_tree)   # last: an embedded repository's files are in by now
 
     unreadable = [
         d for d in dict.fromkeys(unreadable)
@@ -4420,6 +4420,11 @@ def handle_embedded_repositories(
             git_dir, work_tree, excludes, skip_paths, extra_dirs, unreadable
         )
     paths = index_paths(git_dir, work_tree)
+    if capture and embedded_roots(paths, work_tree):
+        # A repository renamed by case is staged under its new name only now, after the run's own
+        # clean-up of old spellings: without this its files were recorded twice.
+        drop_twin_spellings(git_dir, work_tree)
+        paths = index_paths(git_dir, work_tree)
     # Outermost repositories only: a repository inside another is part of that
     # one's files, and its own gitlink would make "a file and a directory".
     outer: list[str] = []
@@ -4633,8 +4638,13 @@ def drop_twin_spellings(git_dir: Path, work_tree: Path) -> None:
     name on APFS (review c305b0a fable-S1-10, reproduced on macOS CI).  Only index entries sharing a folded name are
     looked at, so a tree without twins costs one ``ls-files``.
     """
-    # Whatever the vault's case rule: only ``samestat`` decides that two entries are one file, so two
-    # real files always stay.  The cost is one ``ls-files``.
+    # Also in a vault made case-sensitive for one folder of a folding source: a file renamed by case
+    # elsewhere still answers to its old name.  Two real files are never one `samestat`, so both stay.
+    if not any(
+        git(git_dir, work_tree, ["config", "--bool", key], cwd=work_tree, check=False).stdout.strip() == "true"
+        for key in ("core.ignorecase", "snapshot.casepairs")
+    ):
+        return
     entries = [p for p in git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0") if p]
     old = old_spellings(work_tree, entries)
     if old:
