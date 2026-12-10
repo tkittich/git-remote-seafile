@@ -423,6 +423,46 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         self.assertTrue(lock.acquired)
         self.assertNotIn("/path/.git-lock.d/alice-nonce.json", store.files)
 
+    def _expired_store(self, **overrides):
+        store = _SharedLockStore()
+        ticket = {"owner": "alice", "machine": "nodeA", "nonce": "alice-nonce",
+                  "timestamp": time.time() - 3600, "lease": 60}
+        ticket.update(overrides)
+        store.put_ticket("/path/.git-lock.d/alice-nonce.json", ticket)
+        return store
+
+    def test_without_the_servers_time_an_expired_looking_ticket_is_not_removed(self):
+        """Class E: with no Date header the judgment rests on this machine's clock, and a clock running
+        ahead would delete a holder that is alive."""
+        store = self._expired_store()
+        client = store.client("token123")
+        client.server_time_measured = False
+        lock = RemoteLock(client, "repo1", "/path", timeout=0, lease=60, settle=0)
+        with patch("sys.stderr", new_callable=io.StringIO) as err:
+            with self.assertRaises(RepositoryLockedError):
+                lock.acquire()
+        self.assertIn("/path/.git-lock.d/alice-nonce.json", store.files)
+        self.assertIn("the server sent no Date header, so a lock ticket that looks expired", err.getvalue())
+        self.assertEqual(err.getvalue().count("sent no Date header"), 1, "said once, not on every poll")
+
+    def test_with_the_servers_time_an_expired_ticket_is_still_removed(self):
+        store = self._expired_store()
+        client = store.client("token123")
+        client.server_time_measured = True
+        lock = RemoteLock(client, "repo1", "/path", timeout=5, lease=60, settle=0)
+        lock.acquire()
+        self.assertTrue(lock.acquired)
+        self.assertNotIn("/path/.git-lock.d/alice-nonce.json", store.files)
+
+    def test_without_the_servers_time_a_malformed_ticket_is_still_removed(self):
+        store = self._expired_store(lease="NOT_A_NUMBER")
+        client = store.client("token123")
+        client.server_time_measured = False
+        lock = RemoteLock(client, "repo1", "/path", timeout=5, lease=60, settle=0)
+        lock.acquire()
+        self.assertTrue(lock.acquired)
+        self.assertNotIn("/path/.git-lock.d/alice-nonce.json", store.files)
+
     def test_a_lease_above_the_cap_is_lowered_with_a_warning(self):
         store = _SharedLockStore()
         with patch("sys.stderr", new_callable=io.StringIO) as err:

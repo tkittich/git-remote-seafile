@@ -322,6 +322,7 @@ class RemoteLock:
         if settle is None:
             settle = default_lock_settle()
         self.timeout = timeout
+        self._said_no_clock = False
         if lease > MAX_LEASE_SECONDS:
             sys.stderr.write(
                 f"Warning: seafile.locklease={lease} is above the {MAX_LEASE_SECONDS} second limit, "
@@ -471,7 +472,24 @@ class RemoteLock:
             lock_lease = 0.0
 
         expires_at = lock_time + lock_lease
-        return now < expires_at
+        if now < expires_at:
+            return True
+        # It looks expired.  Without the server's time that judgment rests on this machine's clock, and
+        # a clock running ahead would remove a holder that is alive: another client's ticket stays
+        # (class E).  A malformed one (zeroed above) is removed as before, and so is our own judged here.
+        if (getattr(self.client, "server_time_measured", None) is False and info.get("nonce") != self._nonce
+                and lock_time > 0 and lock_lease > 0):
+            if not quiet and not self._said_no_clock:
+                self._said_no_clock = True
+                sys.stderr.write(
+                    "Note: the server sent no Date header, so a lock ticket that looks expired on this "
+                    "machine's clock is left in place. If no push is running, "
+                    "'git-remote-seafile unlock --force <url>' removes it."
+                    "\n"
+                )
+                sys.stderr.flush()
+            return True
+        return False
 
     def _body_is_active(self, body: str, now: float) -> bool:
         try:
