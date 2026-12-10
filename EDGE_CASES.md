@@ -208,7 +208,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | E3 | A non-UTF-8 file name, a symlink, a name with a colon on Windows | Skipped on a volume that cannot hold it, tested elsewhere | `test_snapshot_tool::OddNameAndLockFailureTests::test_a_non_utf8_name_survives_an_exclude_run` (Linux CI) |
 | E4 | A 4 GiB pack on Windows with `core.autocrlf=true` | Git stalls or truncates; the helper warns | `test_helper::CheckoutStallWarningTests::test_a_4_gib_pack_on_windows_with_autocrlf_warns` |
 | E5 | pytest with its stdin capture on Windows | Breaks child processes (`WinError 6`); run the suite with `tools/run_tests_parallel.py` or `python -m unittest` | none |
-| E6 | A branch or tag with non-ASCII characters where Python's file system encoding is ASCII (the C locale with UTF-8 mode and locale coercion off) | The push is rejected with an `'ascii' codec can't encode` error; nothing is changed. Listing and fetching work | LIMIT | none: the test class that needs such a name is skipped there |
+| E6 | A branch or tag with non-ASCII characters where Python's file system encoding is ASCII (the C locale with UTF-8 mode and locale coercion off) | The helper starts itself again in Python's UTF-8 mode, so the name can be handed to git. Before 0.10.22 the push was rejected with an encoding error | FIXED (0.10.22) | `test_e2e::TestLeaseOptionsAsGitSendsThem::test_force_with_lease_on_a_non_ascii_branch` (run in that locale by CI); `test_quiet_failures::FailuresThatUsedToBeSilentTests::test_a_restart_into_utf8_mode_that_fails_is_said` |
 | E7 | A restored executable | Gets the execute bit for user, group and others, whatever the umask | LIMIT | none |
 
 ## 9. What is not covered, and why

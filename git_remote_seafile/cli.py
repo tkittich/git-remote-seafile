@@ -1276,7 +1276,45 @@ def main() -> int:
         raise
 
 
+#: Set across the restart below; holds the PYTHONUTF8 the caller had.
+_UTF8_RESTART = "GRS_UTF8_RESTART"
+
+
+def _restart_in_utf8_mode_if_needed(args: list[str]) -> None:
+    """Start again in Python's UTF-8 mode when this process cannot name a non-ASCII ref.
+
+    With an ASCII file system encoding (the C locale with UTF-8 mode and locale
+    coercion off) a branch such as ``caf\u00e9`` cannot be handed to git: every
+    push of it was rejected with "'ascii' codec can't encode" (EDGE_CASES E6).
+    Restarted rather than patched at each call, so that every path that carries a
+    name is covered.  Before anything is read from stdin.  The caller's own
+    PYTHONUTF8 is put back for the processes this one starts.
+    """
+    before = os.environ.pop(_UTF8_RESTART, None)
+    if before is not None:
+        if before:
+            os.environ["PYTHONUTF8"] = before
+        else:
+            os.environ.pop("PYTHONUTF8", None)
+        return
+    if os.name != "posix" or sys.getfilesystemencoding() != "ascii":
+        return
+    if not any(arg.lower().startswith("seafile://") for arg in args):
+        return
+    env = dict(os.environ)
+    env[_UTF8_RESTART] = env.get("PYTHONUTF8", "")
+    env["PYTHONUTF8"] = "1"
+    try:
+        os.execve(sys.executable, [sys.executable, *sys.orig_argv[1:]], env)
+    except OSError as ex:
+        sys.stderr.write(
+            f"Warning: could not restart in UTF-8 mode ({ex}); a branch or tag with non-ASCII "
+            "characters cannot be pushed in this locale. Set PYTHONUTF8=1.\n"
+        )
+
+
 def _main() -> int:
+    _restart_in_utf8_mode_if_needed(sys.argv[1:])
     _unwind_on_termination()
     if hasattr(sys.stdout, "reconfigure"):
         try:

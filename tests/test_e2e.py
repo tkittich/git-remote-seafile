@@ -1058,12 +1058,12 @@ class TestForceWithLease(E2ETestCase):
         self.assertEqual(self._remote_main("lease_stale"), moved, "the lease did not protect the remote")
 
 
-@unittest.skipIf(sys.getfilesystemencoding() == "ascii",
-                 "a non-ASCII branch name cannot be passed to git here (EDGE_CASES.md E6)")
 class TestLeaseOptionsAsGitSendsThem(E2ETestCase):
     """Real git, with its default ``core.quotePath``, on a non-ASCII branch."""
 
-    BRANCH = "café"
+    #: The UTF-8 bytes of "caf\u00e9" as this process can pass them on, whatever its encoding
+    #: (surrogate escapes under ASCII), so these run in the C locale too.
+    BRANCH = b"caf\xc3\xa9".decode(sys.getfilesystemencoding(), "surrogateescape")
 
     def setUp(self):
         super().setUp()
@@ -1080,7 +1080,8 @@ class TestLeaseOptionsAsGitSendsThem(E2ETestCase):
 
     def _remote_branch(self, name):
         out = run_git(["ls-remote", self.url(name)], self.work, self.env).stdout
-        found = [line.split()[0] for line in out.splitlines() if line.endswith(self.BRANCH)]
+        # The one branch besides what a push of main would make: matched by its ASCII start.
+        found = [line.split()[0] for line in out.splitlines() if "refs/heads/caf" in line]
         return found[0] if found else None
 
     def test_force_with_lease_on_a_non_ascii_branch(self):

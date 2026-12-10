@@ -237,6 +237,21 @@ class FailuresThatUsedToBeSilentTests(unittest.TestCase):
         self.assertEqual(code, 1, out.getvalue())
         self.assertIn("there is no branch or tag at this URL", err.getvalue())
 
+    def test_a_restart_into_utf8_mode_that_fails_is_said(self):
+        err = io.StringIO()
+        with patch.object(cli.os, "name", "posix"), patch.object(cli.sys, "getfilesystemencoding", return_value="ascii"), \
+                patch.object(cli.os, "execve", side_effect=OSError("no exec")), patch("sys.stderr", err), \
+                patch.dict(cli.os.environ, {}, clear=False):
+            cli.os.environ.pop("GRS_UTF8_RESTART", None)
+            cli._restart_in_utf8_mode_if_needed(["origin", "seafile://lib/repo"])
+        self.assertIn("could not restart in UTF-8 mode", err.getvalue())
+
+    def test_no_restart_where_names_can_be_encoded(self):
+        with patch.object(cli.sys, "getfilesystemencoding", return_value="utf-8"), \
+                patch.object(cli.os, "execve") as again:
+            cli._restart_in_utf8_mode_if_needed(["origin", "seafile://lib/repo"])
+        again.assert_not_called()
+
     def test_a_failing_object_query_is_reported(self):
         err = io.StringIO()
         with patch.object(git_util.subprocess, "Popen", side_effect=OSError("no git")), \

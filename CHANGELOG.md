@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- A branch or tag with non-ASCII characters can be pushed when the system locale is not UTF-8 and Python's UTF-8 mode is off: the helper starts itself again in UTF-8 mode. It was rejected with an encoding error.
+
 ## [0.10.21] - 2026-12-10
 
 The snapshot tool: a file that could be left out of a backup, a lock that could be taken from a running snapshot, and messages where there were none.
