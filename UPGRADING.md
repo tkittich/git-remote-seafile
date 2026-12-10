@@ -4,6 +4,8 @@ What may change for you from one release to the next, newest first. There is no 
 
 **There is no v0.11 release, and which versions are supported (2026-12-08).** An earlier note here announced what v0.11 would break. v0.11 will not be released, so none of that applies: an option that a mode accepts and never reads is still only warned about (the warning still names 0.11), and `--no-embedded-repos` works as before. Only the newest 0.10 release is supported, and there are no backports.
 
+**Upgrading to v0.10.19** Nothing about what is stored changes and no setting is renamed. Three runs can now stop where they used to go on: a push against a server that sends no `Date` header no longer removes another client's lock ticket that looks expired (`unlock --force <url>` removes a left-over one); `--payload-gc --payload-delete` stops when it cannot save its record of the branch tips; `gc --prune` deletes nothing set aside when it cannot save its own.
+
 **Upgrading to v0.10.18** Nothing about what is stored changes. Repairing a damaged Git LFS or payload object now overwrites it instead of deleting and renaming; upgrade every machine that pushes, because an older one still deletes and renames. A `seafile.locklease` above 900 is lowered to 900 with a warning.
 
 **Upgrading to v0.10.17** Nothing about what is stored changes and no setting is renamed. A push whose connection died while the branch was being written used to report an error even when the server had applied the write. It now reads the branch once and, when it holds the pushed commit, reports success with a note. A script that treated that error as "retry" will see a success instead; a retry of an already pushed commit is harmless.

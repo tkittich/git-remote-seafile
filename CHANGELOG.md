@@ -7,9 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.19] - 2026-12-10
+
+A small release of the 0.10 line: fewer deletes on a judgment that was not proven.
+
 - Lock: when the server sends no `Date` header, another client's lock ticket that only looks expired on this machine's clock is no longer removed (a clock running ahead would delete a holder that is alive). A note says so; `unlock --force <url>` removes a ticket that is really left over.
 - `set-head` reads HEAD back and fails when the write did not land, instead of reporting success; it also refuses to write where HEAD is a folder.
 - `gc --prune` reads its record back before it deletes on the strength of it: an upload answered with success that did not land could leave a pack restored from the trash due at once, with no grace period.
+- `--payload-gc --payload-delete` saves its record of the branch tips, and reads it back, before it sets aside or deletes anything; if that cannot be proven the run stops and nothing has moved. Saved afterwards and lost, a later run could miss a rewritten history and delete without asking.
 - Tests: every write to the server is listed with how its outcome is known (`tests/test_write_sites.py`); the contract suite covers `update-api` on a deleted, absent or unknown head, `replace=1` onto a folder and writers at once.
 
 ## [0.10.18] - 2026-12-10
@@ -2457,6 +2462,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.19]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.18...v0.10.19
 [0.10.18]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.17...v0.10.18
 [0.10.17]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.16...v0.10.17
 [0.10.16]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.15...v0.10.16
