@@ -4544,6 +4544,39 @@ def old_spellings(work_tree: Path, paths: "list[str]") -> list[str]:
     return old
 
 
+def deeper_exclude_note(excluded: "list[str]", excludes: "list[str] | tuple[str, ...]") -> str:
+    """What a pattern typed with a leading ``/`` left out below the top folder, or ``""``.
+
+    ``/private`` reads as "the top folder's private" and means every ``private`` at any depth.  The
+    meaning stays (narrowing it would start uploading what is left out today, r57); it is said.
+    """
+    lines: list[str] = []
+    for pattern in excludes:
+        name = pattern.replace("\\", "/").rstrip("/")
+        if isinstance(pattern, AnchoredExclude) or not name.startswith("/"):
+            continue
+        name = name.lstrip("/").lower()
+        if not name or "/" in name:
+            continue      # two parts or more already match from the top only
+        deeper: set[str] = set()
+        for path in excluded:
+            parts = path.split("/")
+            if fnmatch.fnmatchcase(parts[0].lower(), name):
+                continue
+            for n in range(1, len(parts)):
+                if fnmatch.fnmatchcase(parts[n].lower(), name):
+                    deeper.add("/".join(parts[: n + 1]))
+                    break
+        if deeper:
+            shown = ", ".join(sorted(deeper)[:5]) + (f" and {len(deeper) - 5} more" if len(deeper) > 5 else "")
+            lines.append(
+                f"Note: --exclude {pattern!r} also left out {shown}: the leading '/' does not limit "
+                "it to the top folder. To exclude one folder only, give its path with two parts or "
+                "more, for example 'parent/name'."
+            )
+    return chr(10).join(lines)
+
+
 def case_twins(work_tree: Path, kept: list[str]) -> list[str]:
     """Index entries that are the old spelling of a file kept under a new one (the filtered route).
 
@@ -12917,6 +12950,8 @@ def run_command(args: argparse.Namespace) -> int:
                 ))
             if excluded:
                 print(excluded_summary(excluded, exclude))
+                if note := deeper_exclude_note(excluded, exclude):
+                    print(note)
 
             suggest_excludes(git_dir, source, excluded)
 

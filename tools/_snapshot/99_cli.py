@@ -316,6 +316,8 @@ def run_command(args: argparse.Namespace) -> int:
                 ))
             if excluded:
                 print(excluded_summary(excluded, exclude))
+                if note := deeper_exclude_note(excluded, exclude):
+                    print(note)
 
             suggest_excludes(git_dir, source, excluded)
 

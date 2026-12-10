@@ -34,6 +34,20 @@ class ExcludeAnchorTests(_Fixture):
         for typed in ("/.env", "./.env", ".env"):
             self.assertTrue(snap.exclude_matches("app/.env", typed), typed)
 
+    def test_a_slash_pattern_that_reaches_deeper_is_said(self):
+        self.write("private/a.txt")
+        self.write("notes/Private/b.txt")
+        self.write("keep.txt")
+        rc, out, err = self.snapshot("--exclude", "/private")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("also left out notes/Private", out)
+        self.assertIn("does not limit it to the top folder", out)
+        self.assertEqual([f for f in self.vault_files() if f.endswith(("a.txt", "b.txt", "keep.txt"))], ["keep.txt"])
+
+    def test_a_pattern_that_stays_at_the_top_says_nothing_more(self):
+        self.assertEqual(snap.deeper_exclude_note(["private/a.txt"], ["/private"]), "")
+        self.assertEqual(snap.deeper_exclude_note(["notes/private/b"], ["private"]), "", "no slash, no surprise")
+
     def test_default_excludes_keeps_a_committed_folder_of_the_same_name_deeper(self):
         self.write(".gitignore", b"/build/\n")
         self.write("pyproject.toml", b"[project]\n")
