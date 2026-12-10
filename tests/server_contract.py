@@ -16,6 +16,10 @@ A user of this class provides ``self.client`` (a ``SeafileClient``), ``self.rid`
 
 from __future__ import annotations
 
+import threading
+
+from git_remote_seafile.client import SeafileAPIError, SeafileClient
+
 
 class ServerContract:
     client: "object"
@@ -108,3 +112,58 @@ class ServerContract:
         self.client.update_file(self.rid, f"{self.folder}/cas/main", b"three\n", head=old, read_timeout=60)  # type: ignore[attr-defined]
         self.assertEqual(self._read("cas", "main"), "two")
         self.assertEqual(len([n for n in self._names("cas") if "SFConflict" in n]), 1, self._names("cas"))
+
+    # -- update-api when the file is not what it was at the head (probe_cas2) ---------------
+    def test_contract_an_update_of_a_file_deleted_since_the_head_creates_it_again(self):
+        """Why a ref deleted by another client can come back (EDGE_CASES R-rows): nothing refuses this."""
+        self._put("cas-gone", "main", b"one\n")
+        head = self.client.head_commit_id(self.rid)  # type: ignore[attr-defined]
+        self.client.delete_entry(self.rid, f"{self.folder}/cas-gone/main")  # type: ignore[attr-defined]
+        self.client.update_file(self.rid, f"{self.folder}/cas-gone/main", b"two\n", head=head, read_timeout=60)  # type: ignore[attr-defined]
+        self.assertEqual(self._read("cas-gone", "main"), "two")
+
+    def test_contract_an_update_of_a_file_that_was_not_there_at_the_head_is_refused(self):
+        self._put("cas-absent", "other", b"x\n")
+        head = self.client.head_commit_id(self.rid)  # type: ignore[attr-defined]
+        with self.assertRaises(SeafileAPIError):  # type: ignore[attr-defined]
+            self.client.update_file(self.rid, f"{self.folder}/cas-absent/never", b"y\n", head=head, read_timeout=60)  # type: ignore[attr-defined]
+        self.assertEqual(self._names("cas-absent"), ["other"])
+
+    def test_contract_an_update_with_a_head_that_does_not_exist_changes_nothing(self):
+        self._put("cas-bogus", "main", b"one\n")
+        with self.assertRaises(SeafileAPIError):  # type: ignore[attr-defined]
+            self.client.update_file(self.rid, f"{self.folder}/cas-bogus/main", b"two\n", head="0" * 40, read_timeout=60)  # type: ignore[attr-defined]
+        self.assertEqual(self._read("cas-bogus", "main"), "one")
+
+    # -- the dangerous one (haiwen/seafile#3130, M4) -------------------------------------
+    def test_contract_an_upload_with_replace_onto_a_folder_takes_the_folder_and_its_contents(self):
+        """Why every ``replace=1`` onto a name that may be a folder is checked first (``refuse_folder``, the
+        repair's listing).  If a server release changes this, this test says so."""
+        self._put("onto-folder/name", "precious", b"keep me")
+        self.assertTrue(self.client.upload_file(self.rid, f"{self.folder}/onto-folder", "name", b"file", replace=True))  # type: ignore[attr-defined]
+        entries = self.client.list_dir(self.rid, f"{self.folder}/onto-folder")  # type: ignore[attr-defined]
+        self.assertEqual([(e["name"], e["type"]) for e in entries], [("name", "file")])
+
+    # -- writers at once (M1) ----------------------------------------------------------------
+    def test_contract_writers_overwriting_one_name_with_the_same_bytes_leave_those_bytes(self):
+        """Two repairers of one damaged object (sizes under the chunk threshold)."""
+        good = b"g" * 4096
+        self._put("race", "name", b"damaged")
+        for _round in range(5):
+            clients = [SeafileClient(server_url=self.client.server_url, token=self.client.token) for _ in range(3)]  # type: ignore[attr-defined]
+            errors: list[str] = []
+
+            def write(client: SeafileClient) -> None:
+                try:
+                    client.upload_file(self.rid, f"{self.folder}/race", "name", good, replace=True)
+                except Exception as exc:
+                    errors.append(str(exc))
+
+            threads = [threading.Thread(target=write, args=(c,)) for c in clients]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            self.assertEqual(errors, [])
+            self.assertEqual(self._read("race", "name"), good.decode())
+            self.assertIn("name", self._names("race"))
