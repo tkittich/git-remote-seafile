@@ -179,7 +179,7 @@ class SingleRequestRetryTests(unittest.TestCase):
             return unittest.mock.MagicMock(status_code=status, text="x")
 
         with patch.object(self.client, "_xfer", xfer):
-            self.client.upload_file("rid", "/d", "obj.part-1", reader)
+            self.client.upload_file("rid", "/d", "obj.part-1", reader, replace=True)
         return reader
 
     def test_a_retry_that_read_the_same_bytes_publishes_with_the_digest_of_those_bytes(self):

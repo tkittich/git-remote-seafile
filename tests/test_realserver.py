@@ -255,7 +255,7 @@ class RealServerTests(unittest.TestCase):
         self.client.mkdir_p(self.rid, many)
         with ThreadPoolExecutor(max_workers=8) as pool:
             done = list(pool.map(
-                lambda i: self.client.upload_file(self.rid, many, f"f{i:04d}.txt", b"x"),
+                lambda i: self.client.upload_file(self.rid, many, f"f{i:04d}.txt", b"x", replace=True),
                 range(count),
             ))
         self.assertTrue(all(done))

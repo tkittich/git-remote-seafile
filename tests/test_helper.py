@@ -3140,7 +3140,7 @@ class _FakeRemote:
 
     def update_file(self, repo_id, path, content, **kwargs):
         parent, _, name = path.rpartition("/")
-        self.upload_file(repo_id, parent, name, content)
+        self.upload_file(repo_id, parent, name, content, replace=True)
 
 
 class TestPushRefReadBack(unittest.TestCase):
