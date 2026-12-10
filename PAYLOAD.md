@@ -41,7 +41,7 @@ encryption and retention policy.
 | :-- | :--- | :--- |
 | R1 | A restored tree is byte-identical to the source at snapshot time, payload files included. | `test_restore_downloads_and_verifies_the_payload`; the real-server soak is the maintainer's to run (not rerunnable by a reviewer) |
 | R2 | A snapshot never references an object that was not verified present before the vault was pushed. | ordering in D5; `test_every_object_named_is_rechecked_just_before_the_push` (asserts the object is present *at the moment the ref is pushed*), `test_a_failed_parallel_upload_names_the_file_and_resumes` |
-| R3 | A run never replaces an object with different bytes, and never deletes one. (It does replace a *wrong-size* object, which is damage, with the correct bytes.) | `test_a_file_removed_from_the_source_keeps_its_object`, `test_a_name_another_writer_just_stored_is_not_deleted_by_a_collision`, `test_a_rename_onto_a_taken_name_makes_a_copy_and_it_is_judged` (the server's rename is create-or-duplicate: measured on CE 13.0.28; the wrong-size branch and the leave-a-right-sized-object-alone branch are both pinned there), `test_a_damaged_object_no_longer_blocks_snapshots_through_the_stub` |
+| R3 | A run never replaces an object with different bytes, and never deletes one. (It does replace a *wrong-size* object, which is damage, with the correct bytes.) | `test_a_file_removed_from_the_source_keeps_its_object`, `test_a_name_another_writer_just_stored_is_not_deleted_by_a_collision`, `test_a_rename_onto_a_taken_name_makes_a_copy_that_is_left_alone` (the server's rename is create-or-duplicate: measured on CE 13.0.28; the wrong-size branch and the leave-a-right-sized-object-alone branch are both pinned there), `test_a_damaged_object_no_longer_blocks_snapshots_through_the_stub` |
 | R4 | An unchanged tree uploads nothing and commits nothing. (A payload file whose only change is its modification time is a change to the manifest: it is hashed again and commits, with no upload.) | `test_an_unchanged_tree_uploads_nothing_and_commits_nothing`, `test_a_payload_file_whose_only_change_is_its_mtime_is_hashed_again_and_commits` |
 | R5 | A rename or duplicate uploads nothing. | `test_a_rename_uploads_nothing`, `test_duplicate_content_is_one_object` |
 | R6 | A file that changed between hashing and upload is never stored under another content's name. | `test_a_file_that_changes_between_hash_and_upload_is_refused` (the refusal) and `test_the_stat_check_itself_notices_a_size_or_a_time_that_moved` (the check, unpatched), `test_bytes_that_differ_from_the_hash_are_never_named_after_it` (the digest of the bytes sent) |
@@ -261,27 +261,32 @@ problem, handled differently:
 ### D9. Retention — **decided** (`payload gc`)
 
 Nothing in a snapshot run deletes. `payload gc --remote URL [--vault DIR]`
-reports; with `--payload-delete` it **marks, and later deletes, in two phases**:
+reports; with `--payload-delete` it **sets aside, and in a later run deletes**:
 
-- the first run records, in `payload/gc-pending.json` on the server and by the
-  server's clock (the `Date` estimate, which does not jump with either
-  machine's wall clock), every object no snapshot references; a later run deletes an
-  object only if it has been recorded unreferenced for `--payload-grace-days`
-  (default 7, minimum 1) **and is still unreferenced**. An object a run reused in
-  the meantime is referenced again when the second run looks, so it survives;
-  entries written by older versions carry that machine's local-clock stamp,
-  and the one-off skew between it and the server is the same bounded quantity
-  §6.1 records below. A mark list that is not a JSON object stops the run, and a
-  mark whose time cannot be one this tool wrote (zero, negative, more than a day
-  ahead, not a number) is marked afresh with a `Warning:` -- "now minus a stamp
-  of -1" would otherwise call the grace period over at once;
-- **a deletion needs a server clock it can trust:** it stops, with nothing marked or deleted, when the
-  server sent no `Date` header (only this machine's clock would remain) or when the server's clock and
-  this machine's differ by more than an hour (one of them has stepped, which collapses the grace period --
-  a step smaller than that hour goes unseen and shortens the period by as much, which against a grace
-  of at least a day is small; the bound was a day before 0.9.23, and two clocks kept by NTP agree to
-  well under a second; `test_a_delete_is_refused_when_the_server_clock_is_more_than_an_hour_away`).
-  A report still runs;
+- an object no snapshot references, whose listed time is at least `--payload-grace-days`
+  old (default 7, minimum 1), is renamed to `<name>.gc-<run>`. Nothing is deleted
+  by the run that renames it. A writer never counts an aside name as stored: it
+  uploads the object again, or, for a snapshot it is about to push, renames the aside copy back;
+- a later run deletes an aside name only if it listed it **before reading the
+  history**, the history does not reference the object, and the run that set it
+  aside is a grace period old. Both times are the server's, on the run files in
+  `payload/gc-runs/`; no client clock is involved. An aside name whose object is
+  referenced again is renamed back; one whose run file is gone starts waiting afresh;
+- **why that cannot delete what a push names:** a push that lands before the history
+  is read makes the object referenced; one that lands after it looked at the server
+  before the rename, a grace period earlier. Until 0.10.9 the run deleted at once
+  and re-read the refs every 25 objects, and a snapshot that reused an object in
+  between ended with success and without the object (reproduced);
+- a push that lands just as an object is renamed aside names an object that is set
+  aside: nothing is lost, `restore` and `--payload-verify` read the aside copy (read
+  only, checked by hash), and the next `--payload-delete` run renames it back;
+- assumed: listings and ref reads are current, and no push takes a day between
+  checking an object and writing its ref. A `--payload-delete` run of 0.10.9 or
+  older on the same vault still deletes at once;
+- **the age rule (`--payload-keep-days`) reads this machine's idea of the server's clock**, so a run with it
+  that deletes stops, with nothing moved or deleted, when the server sent no `Date` header or when the
+  server's clock and this machine's differ by more than an hour
+  (`test_a_delete_with_the_age_rule_is_refused_when_the_server_clock_is_more_than_an_hour_away`);
 - it reads the manifest of **every commit reachable from every branch and tag of the remote**
   (fetched into a scratch repository, with `SEAFILE_STRICT_REFS=1` so the helper's
   listing fails rather than skip a ref it cannot read -- a skipped branch would make
@@ -293,9 +298,6 @@ reports; with `--payload-delete` it **marks, and later deletes, in two phases**:
   where it lies (its object store is an alternate of the scratch repository, so
   the fetch copies nothing); the remote's packs are downloaded, so the run is
   refused first when the temporary directory's volume cannot hold them;
-- **immediately before the first deletion it lists the remote's refs again** and stops
-  with nothing deleted if they differ from the ones it decided from: a snapshot pushed
-  in the interval may name an object that was unused when the history was read;
 - a manifest it cannot read, or of a format it does not know, stops it: "cannot
   parse" is never "references nothing";
 - Seafile conflict copies under `refs/` stop it (a snapshot reachable only from one
@@ -455,7 +457,7 @@ data, or surprise. Disposition is one of **fixed**, **handled**, **specified**
 | A3 | File edited after hashing, before upload | bytes under another content's name | **fixed** (the first handling was wrong, see 6.1): D5 hashes the bytes as they are sent |
 | A4 | Same-size edit within the timestamp granularity | cached hash would be trusted | **handled**: D6 racy rule against the filesystem's hash time (a share's own clock, measured by a probe file), plus inode, device and the change time (on NTFS the real one, not `st_ctime`, which is the creation time); `test_a_file_edited_within_the_racy_window_is_rehashed`, `test_a_share_whose_clock_is_behind_does_not_vouch_for_a_fresh_edit`, `test_the_change_time_in_the_key_moves_on_a_real_in_place_edit` |
 | A5 | mtime restored by a copy tool (`cp -p`, `robocopy`) | cache trusted, content differs | **handled**: inode in the cache key catches most; `--payload-rehash` for the rest |
-| A6 | Another machine's un-pushed snapshot references an object; retention deletes it | data loss | **handled within the grace period**: D9 two-phase, every branch and tag of the remote plus the local vault's (which must be one). Another machine's objects that are uploaded but not pushed are invisible to this machine's retention; a snapshot that names an object already stored clears that object's retention mark, so the grace period restarts for it, and they survive `--payload-grace-days` after which that machine's next run re-uploads them (source unchanged) or refuses to push. Run retention from one machine. A machine offline for longer than the grace period loses the objects it uploaded but did not push: if the source file changed meanwhile, its push is refused naming the snapshot, and the bytes of that intermediate version are gone |
+| A6 | Another machine's un-pushed snapshot references an object; retention deletes it | data loss | **handled within the grace period**: D9 sets aside and deletes later, over every branch and tag of the remote plus the local vault's (which must be one). Another machine's objects that are uploaded but not pushed are invisible to this machine's retention; they are left alone while younger than `--payload-grace-days`, a set-aside one is renamed back once referenced, and a push re-checks and re-uploads what is missing (source unchanged) or refuses. Run retention from one machine. A machine offline for longer than the grace period loses the objects it uploaded but did not push: if the source file changed meanwhile, its push is refused naming the snapshot, and the bytes of that intermediate version are gone |
 | A7 | Run interrupted after upload, before push | orphan objects | **handled**: harmless, reused (D5) |
 | A8 | An object is truncated or altered on the server, same size | upload skipped as "present"; backup silently bad until a restore | **handled**: the tool no longer creates this state itself (D5); `payload verify [N\|all]` downloads and hashes a sample of the newest snapshot's objects; schedule it as a drill |
 | A9 | `(SFConflict ...)` copies appear next to an object | listing sees a non-hash name | **handled**: ignored, not collected (delete by hand; it costs quota at full size) |
@@ -485,7 +487,7 @@ data, or surprise. Disposition is one of **fixed**, **handled**, **specified**
 | A30 | A symlink `tool -> .git` and a manifest path `tool/hooks/pre-commit` | an executable hook written into the restored repository | **fixed** (0.9.2): protected directories are refused after links are followed; `test_a_link_to_dot_git_cannot_carry_a_payload_write_into_the_repository` |
 | A31 | A manifest that declares a small size for a huge object | the disk fills before the sizes are compared | **fixed** (0.9.2): the download is cut off at the declared size; `test_download_file_to_stops_at_the_size_the_caller_expects` |
 | A32 | A pid recycled by another process after a crash | the lock reads as held; every later snapshot is refused | **fixed** (0.9.2): the lock records the process start time; `test_a_live_pid_with_a_different_start_time_is_a_dead_holder` |
-| A33 | `--payload-delete` decides from a listing that skipped a branch, or from a decision minutes old | objects of the skipped branch, or of a snapshot pushed meanwhile, look unused | **fixed** (0.9.2): the listing is strict (`SEAFILE_STRICT_REFS`) and the refs are read again before the first deletion; `test_a_push_that_lands_while_gc_is_deciding_stops_the_deletion`. **Narrowed further** (0.9.3): they are read again every 25 deletions or 10 s, and a change stops the run (`test_a_push_that_lands_during_the_deletion_loop_stops_it`). *Residual, narrowed again (0.9.3):* a push that verified an object, then lands after that object was deleted, still names it; the retention run takes no remote lock, and a lock would not close this either, because the push checks the objects before it takes the lock. The pushing run now lists the objects its manifest names once more after the push, re-uploads any that went missing while the source file is as it was, and otherwise fails naming them (`test_an_object_deleted_between_the_check_and_the_push_is_put_back`) *Strict walk completed (0.9.18, REVIEW.af9e9e1 T3.1):* an entry of an unknown type, a name git refuses, a ref nested past the walk's depth and a ref file holding no object id used to be skipped with a `Warning:` even under `SEAFILE_STRICT_REFS`, so the branch behind one lost its objects after the grace period (reproduced against the stub); each now stops the listing; `test_an_entry_of_an_unknown_type_stops_a_strict_walk_and_only_warns_a_lax_one`, `test_a_strict_listing_stops_at_a_ref_that_holds_no_object_id`. |
+| A33 | `--payload-delete` decides from a listing that skipped a branch, or while another machine pushes | objects of the skipped branch, or of a snapshot pushed meanwhile, look unused | **fixed**: the listing is strict (`SEAFILE_STRICT_REFS`); from 0.10.10 an unused object is set aside and deleted only by a later run that listed it before reading the history (D9), so a push that lands meanwhile loses nothing (`test_a_snapshot_that_lands_while_gc_is_deciding_loses_nothing`). The pushing run also lists its objects again after the push and re-uploads what went missing (`test_an_object_deleted_between_the_check_and_the_push_is_put_back`). *Strict walk completed (0.9.18, REVIEW.af9e9e1 T3.1):* an entry of an unknown type, a name git refuses, a ref nested past the walk's depth and a ref file holding no object id used to be skipped with a `Warning:` even under `SEAFILE_STRICT_REFS`, so the branch behind one lost its objects after the grace period (reproduced against the stub); each now stops the listing; `test_an_entry_of_an_unknown_type_stops_a_strict_walk_and_only_warns_a_lax_one`, `test_a_strict_listing_stops_at_a_ref_that_holds_no_object_id`. |
 | A34 | A file on a mount under the source, or on a share whose clock cannot be probed | the machine-clock racy rule is wrong there | **fixed** (0.9.2): a one-hour margin, and the device and the inode change time are in the cache key; `test_an_unprobed_share_is_trusted_only_for_files_an_hour_older_than_their_hash` |
 | A35 | A vault read in place that is shallow, a partial clone, or missing an object (ROADMAP V7) | a manifest silently drops out of the history (`cat-file --batch-check` words an absent manifest and a lost manifest blob the same way), so live payload objects look unreferenced and `--payload-delete` removes them | **fixed** (0.9.20): retention refuses a shallow or promisor repository, and for a vault read in place lists every reachable object (`rev-list --all --objects --missing=print`) and refuses on a missing one; a remote's history is connectivity-checked by git's own fetch; `test_a_vault_that_lost_a_manifest_blob_is_refused`, `test_a_shallow_vault_is_refused`, `test_a_partial_clone_is_refused`; from 0.10.0 also on the deleting path (`--remote` with `--vault`, where the vault is read through an alternate that no fetch walks): `test_a_vault_that_lost_a_manifest_blob_is_refused_on_the_deleting_path_too` |
 

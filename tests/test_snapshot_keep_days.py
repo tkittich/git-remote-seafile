@@ -139,6 +139,16 @@ class GuardTests(_AgeFixture):
         rc, text = self.days("--payload-delete", "--payload-no-vault", "--payload-accept-loss")
         self.assertEqual(rc, 0, text)
 
+    def test_a_delete_with_the_age_rule_is_refused_when_the_server_clock_is_more_than_an_hour_away(self):
+        old = [self.take(OLD) for _ in range(3)]
+        self.write_record({commit: OLD_SECONDS for commit in old})
+        before = set(self.server_files())
+        with unittest.mock.patch.object(SeafileClient, "get_server_time", lambda client: time.time() + 7200):
+            rc, text = self.days("--payload-delete", "--payload-no-vault", "--payload-accept-loss")
+        self.assertNotEqual(rc, 0, text)
+        self.assertIn("this machine's differ by", text)
+        self.assertEqual(set(self.server_files()), before)
+
     def test_without_a_server_clock_the_age_rule_is_not_applied(self):
         old = [self.take(OLD) for _ in range(3)]
         self.write_record({commit: OLD_SECONDS for commit in old})
