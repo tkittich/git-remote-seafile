@@ -876,6 +876,7 @@ def _cmd_repair(rest: list[str]) -> int:
         for name, sha in res["broken_refs"]:
             print(f"  {name} ({sha[:12]})")
         print("Re-run without --dry-run to upload them from this clone.")
+        print("(A dry run takes no lock: if a push or gc was running, run it again first.)")
         return 1
     if status == "ok":
         print(

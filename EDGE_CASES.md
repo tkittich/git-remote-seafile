@@ -194,7 +194,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | C6 | `login` with an unreadable credentials file | Keeps the file | FIXED (0.10.15) | `test_login` |
 | C7 | `set-head` whose write the server answers with success and does not apply | The command reads HEAD back and fails | GUARD | `test_cli::TestCLISetHeadAndLFSTransfer::test_cli_set_head_fails_when_the_write_does_not_read_back` |
 | C8 | `repair` of a URL with no branch or tag (a mistyped path) | Exits 1 and says nothing was checked | FIXED (0.10.20) | `test_quiet_failures::FailuresThatUsedToBeSilentTests::test_a_repair_that_found_no_refs_does_not_say_all_is_well` |
-| C9 | `repair --dry-run` with read-only access | Fails: it takes the lock before looking | LIMIT | none |
+| C9 | `repair --dry-run` with read-only access | Works: a dry run takes no lock and writes nothing, and says its answer can be off while a push or gc runs | FIXED (0.10.21) | `test_repair::TestRepair::test_a_dry_run_takes_no_lock_and_writes_nothing` |
 | C10 | `repair` from a shallow clone | Refused; it used to report a ref repaired with its history missing | FIXED | `test_repair::TestRepair::test_a_shallow_clone_is_refused_and_uploads_nothing` |
 
 ## 8. The machine (ENV)
