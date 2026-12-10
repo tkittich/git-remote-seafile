@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Snapshot: a folder that holds two files differing only in case, inside a source that otherwise ignores case (a WSL folder on Windows, a per-folder case setting), had **one of the two left out of the backup, with exit status 0**. Both are recorded now, and a note says so.
+
 ## [0.10.20] - 2026-12-10
 
 Git 2.34 to 2.36 work again, and failures that said nothing now say what happened.

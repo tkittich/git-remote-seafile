@@ -173,7 +173,7 @@ def run_command(args: argparse.Namespace) -> int:
             # same settings a real run would apply.
             ensure_identity(vault, source, vault_config=vault_config)
             ensure_byte_exact(vault, git_dir, vault_config=vault_config)
-            ensure_case_rule(vault, git_dir, source, vault_config)
+            ensure_case_rule(vault, git_dir, source, vault_config, exclude)
             if args.no_object_compression:
                 apply_large_payload_profile(vault, git_dir)
             else:
@@ -184,7 +184,7 @@ def run_command(args: argparse.Namespace) -> int:
             # beats a commit-tree traceback), read-only: a dry run writes nothing
             ensure_identity(vault, source, vault_config=vault_config,
                             write_identity=False)
-            note_case_rule_unapplied(vault, source, vault_config)
+            note_case_rule_unapplied(vault, source, vault_config, exclude)
             if not args.no_object_compression:
                 choose_profile(vault, git_dir, source, exclude, vault_config, write=False,
                                skip=payload_skip or None)

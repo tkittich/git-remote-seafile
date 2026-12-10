@@ -464,8 +464,12 @@ def drop_twin_spellings(git_dir: Path, work_tree: Path) -> None:
     name on APFS (review c305b0a fable-S1-10, reproduced on macOS CI).  Only index entries sharing a folded name are
     looked at, so a tree without twins costs one ``ls-files``.
     """
-    if git(git_dir, work_tree, ["config", "--bool", "core.ignorecase"], cwd=work_tree,
-           check=False).stdout.strip() != "true":
+    # Also in a vault made case-sensitive for one folder of a folding source: a file renamed by case
+    # elsewhere still answers to its old name.  Two real files are never one `samestat`, so both stay.
+    if not any(
+        git(git_dir, work_tree, ["config", "--bool", key], cwd=work_tree, check=False).stdout.strip() == "true"
+        for key in ("core.ignorecase", "snapshot.casepairs")
+    ):
         return
     entries = [p for p in git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0") if p]
     old = old_spellings(work_tree, entries)

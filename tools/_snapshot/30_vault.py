@@ -363,8 +363,64 @@ def source_folds_case(source: Path, limit: int = 64, max_folders: int = 2000) ->
     return None
 
 
+def folder_with_case_pair(source: Path, excludes: "list[str] | tuple[str, ...]" = ()) -> "tuple[str, str, str] | None":
+    """``(folder, name, other name)`` of the first folder under *source* that lists two names differing only in case.
+
+    The probe above answers for the first folder it can ask.  On Windows and macOS one source can
+    mix the two kinds (a folder WSL made, or one with the per-directory flag), and under
+    ``core.ignorecase`` git records one file of such a pair and says nothing (EDGE_CASES P19,
+    reproduced).  Names only, no file is read.  Compared as git compares them.
+    """
+    root = str(source)
+    for dirpath, dirnames, filenames in walk_long(root):
+        rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        rel = "" if rel == "." else rel + "/"
+        names: dict[str, str] = {}
+        keep: list[str] = []
+        for name, is_dir in [(d, True) for d in dirnames] + [(f, False) for f in filenames]:
+            if name == ".git" or any(exclude_matches(rel + name, pat) for pat in excludes):
+                continue
+            key = ignorecase_key(name)
+            if key in names:
+                return rel.rstrip("/") or ".", names[key], name
+            names[key] = name
+            if is_dir:
+                try:     # a junction is not followed, as git does not follow it
+                    if getattr(os.lstat(extended_path(Path(dirpath, name))), "st_file_attributes", 0) & 0x400:
+                        continue
+                except OSError:
+                    continue
+                keep.append(name)
+        dirnames[:] = keep
+    return None
+
+
+def _source_case_rule(source: Path, vault_config: dict[str, list[str]],
+                      excludes: "list[str] | tuple[str, ...]") -> "tuple[bool | None, tuple[str, str, str] | None]":
+    """``(does the source fold case, a pair found just now)``.
+
+    Once a pair has been seen the vault stays case-sensitive: with one of the two deleted
+    later, a vault that folded again would keep the deleted name in every snapshot.
+    """
+    if vault_config.get("snapshot.casepairs") == ["true"]:
+        return False, None
+    folds = source_folds_case(source)
+    if folds is False:
+        return False, None
+    pair = folder_with_case_pair(source, excludes)
+    return (False, pair) if pair else (folds, None)
+
+
+def _case_pair_note(pair: "tuple[str, str, str]") -> str:
+    folder, first, second = pair
+    return (f"Note: the folder {folder!r} holds both {first!r} and {second!r}, names that differ only "
+            "in case. Both are recorded, and this vault keeps names apart by case from now on. "
+            "An ordinary Windows or macOS folder cannot hold both, so restore into a case-sensitive one.")
+
+
 def note_case_rule_unapplied(vault: Path, source: Path,
-                             vault_config: dict[str, list[str]] | None = None) -> None:
+                             vault_config: dict[str, list[str]] | None = None,
+                             excludes: "list[str] | tuple[str, ...]" = ()) -> None:
     """A preview writes no config, so it cannot apply the source's case rule (AA9).
 
     Over a case-sensitive source and a fresh case-insensitive vault the real run sets
@@ -373,11 +429,13 @@ def note_case_rule_unapplied(vault: Path, source: Path,
     """
     if not _SOURCE_CASE_PROBE:
         return
-    folds = source_folds_case(source)
-    if folds is None:
-        return
     if vault_config is None:
         vault_config = _read_local_config_map(vault)
+    folds, pair = _source_case_rule(source, vault_config, excludes)
+    if pair:
+        print(_case_pair_note(pair), file=sys.stderr, flush=True)
+    if folds is None:
+        return
     wanted = "true" if folds else "false"
     if (vault_config.get("core.ignorecase") or [""])[0] != wanted:
         print("Note: A real run sets core.ignorecase to " + wanted + " for this source; "
@@ -386,15 +444,20 @@ def note_case_rule_unapplied(vault: Path, source: Path,
 
 
 def ensure_case_rule(vault: Path, git_dir: Path, source: Path,
-                     vault_config: dict[str, list[str]] | None = None) -> None:
+                     vault_config: dict[str, list[str]] | None = None,
+                     excludes: "list[str] | tuple[str, ...]" = ()) -> None:
     """Set the vault's ``core.ignorecase`` to how the *source* folds names."""
     if not _SOURCE_CASE_PROBE:
         return
-    folds = source_folds_case(source)
-    if folds is None:
-        return
     if vault_config is None:
         vault_config = _read_local_config_map(vault)
+    folds, pair = _source_case_rule(source, vault_config, excludes)
+    if pair:
+        git(git_dir, vault, ["config", "snapshot.casepairs", "true"], cwd=vault)
+        vault_config["snapshot.casepairs"] = ["true"]
+        print(_case_pair_note(pair), file=sys.stderr, flush=True)
+    if folds is None:
+        return
     wanted = "true" if folds else "false"
     if (vault_config.get("core.ignorecase") or [""])[0] != wanted:
         git(git_dir, vault, ["config", "core.ignorecase", wanted], cwd=vault)

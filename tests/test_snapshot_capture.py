@@ -160,6 +160,57 @@ class CaptureTests(_Fixture):
         self.assertNotIn("  again", out)
 
 
+class CasePairTests(_Fixture):
+    """Two names differing only in case, in one folder of an otherwise folding source (EDGE_CASES P19)."""
+
+    def sensitive_folder(self, rel: str):
+        folder = self.src / rel
+        folder.mkdir(parents=True, exist_ok=True)
+        if os.name == "nt":
+            subprocess.run(["fsutil", "file", "setCaseSensitiveInfo", str(folder), "enable"],
+                           capture_output=True)
+        (folder / "x.txt").write_bytes(b"lower\n")
+        (folder / "X.txt").write_bytes(b"UPPER\n")
+        if len(os.listdir(folder)) != 2:
+            self.skipTest("this volume cannot hold two names differing only in case")
+        return folder
+
+    def test_both_files_of_a_pair_are_recorded_and_it_is_said(self):
+        self.write("Readme.txt")                      # the probe answers from here first
+        folder = self.sensitive_folder("data")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("data/x.txt", self.vault_files())
+        self.assertIn("data/X.txt", self.vault_files())
+        if os.name == "nt":
+            self.assertIn("names that differ only in case", out + err)
+        # One of the two deleted later leaves the other, and only the other.
+        (folder / "x.txt").unlink()
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual([f for f in self.vault_files() if f.startswith("data/")], ["data/X.txt"])
+
+    def test_a_rename_by_case_elsewhere_leaves_one_spelling(self):
+        self.write("Readme.txt")
+        self.sensitive_folder("data")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        os.rename(self.src / "Readme.txt", self.src / "README.txt")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual([f for f in self.vault_files() if f.lower() == "readme.txt"], ["README.txt"])
+
+    def test_a_pair_is_found_and_reported_whatever_the_disk(self):
+        """The same without a volume that can hold a pair: the listing is made up."""
+        listing = [(str(self.src), ["data"], ["Readme.txt"]),
+                   (str(self.src / "data"), [], ["x.txt", "X.txt"])]
+        (self.src / "data").mkdir(parents=True, exist_ok=True)
+        with unittest.mock.patch.object(snap, "walk_long", return_value=iter(listing)):
+            self.assertEqual(snap.folder_with_case_pair(self.src), ("data", "x.txt", "X.txt"))
+        with unittest.mock.patch.object(snap, "walk_long", return_value=iter(listing)):
+            self.assertIsNone(snap.folder_with_case_pair(self.src, ["data"]), "an excluded folder is not asked")
+
+
 class RestoreTests(_Fixture):
     def push(self, *spec: str) -> None:
         proc = subprocess.run(["git", "-C", str(self.vault), "push", "-q", self.remote, *spec],
