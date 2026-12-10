@@ -4640,10 +4640,10 @@ def drop_twin_spellings(git_dir: Path, work_tree: Path) -> None:
     """
     # Also in a vault made case-sensitive for one folder of a folding source: a file renamed by case
     # elsewhere still answers to its old name.  Two real files are never one `samestat`, so both stay.
-    if not any(
-        git(git_dir, work_tree, ["config", "--bool", key], cwd=work_tree, check=False).stdout.strip() == "true"
-        for key in ("core.ignorecase", "snapshot.casepairs")
-    ):
+    # One call for both: a run's git calls are budgeted (GitCallBudgetTests).
+    rules = git(git_dir, work_tree, ["config", "--bool", "--get-regexp", r"^(core\.ignorecase|snapshot\.casepairs)$"],
+                cwd=work_tree, check=False).stdout
+    if not any(line.endswith(" true") for line in rules.splitlines()):
         return
     entries = [p for p in git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0") if p]
     old = old_spellings(work_tree, entries)
