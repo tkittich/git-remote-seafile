@@ -487,6 +487,8 @@ The pre-release round on the prepared 0.9.25: four reports, 24 consolidated item
 
 One line per capability — see [CHANGELOG.md](CHANGELOG.md) for the full detail and `archive/` for the reviews behind each cycle.
 
+**v0.10.21 — what a backup holds.** Both names of a case pair are recorded; a vault lock from another machine or container with this host name is not taken for stale; a leading-slash exclude says what it reached; `repair --dry-run` with read access; two silent cases of `--payload-gc` speak.
+
 **v0.10.20 — old Git, and nothing silent.** Git 2.34 to 2.36 work (issue 7); `--force-with-lease` on non-ASCII names; `--force-if-includes`; ignored requests and failed clean-ups are reported (`tests/test_quiet_failures.py`); a branch that moved is not deleted.
 
 **v0.10.10–v0.10.19 — several users, and proof before delete.** Conditional ref updates; payload gc that sets aside first; view replacement and object repair without a blind delete; every write read back or classified (see CHANGELOG).

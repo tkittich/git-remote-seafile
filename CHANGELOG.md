@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.21] - 2026-12-10
+
+The snapshot tool: a file that could be left out of a backup, a lock that could be taken from a running snapshot, and messages where there were none.
+
 - `--payload-gc` says when it has no record of the branches and tags from an earlier delete run (so a lost one cannot be noticed), and when unused objects have no modification time (so they are never removed). Both were silent.
 - `repair --dry-run` works with read-only access: it takes no lock, since writing the lock is itself a write.
 - Snapshot: `--exclude /name` also leaves out every `name` deeper in the tree (the leading `/` is ignored, as before). A note now lists what it left out below the top folder.
@@ -2480,6 +2484,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.21]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.20...v0.10.21
 [0.10.20]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.19...v0.10.20
 [0.10.19]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.18...v0.10.19
 [0.10.18]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.17...v0.10.18
