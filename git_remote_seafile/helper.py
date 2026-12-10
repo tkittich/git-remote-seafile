@@ -96,6 +96,19 @@ def _flatten(text: object) -> str:
     return str(text).replace("\r", " ").replace("\n", " ").strip()
 
 
+#: Options git sends for something the user asked for and this helper cannot do.
+#: Git drops the "unsupported" reply without a word, so the helper says it.
+_IGNORED_REQUESTS = {
+    "depth": "--depth is ignored: the whole history is fetched, not a shallow one",
+    "deepen-since": "--shallow-since is ignored: the whole history is fetched",
+    "deepen-not": "--shallow-exclude is ignored: the whole history is fetched",
+    "deepen-relative": "--deepen is ignored: the whole history is fetched",
+    "filter": "--filter is ignored: every object is fetched, not a partial clone",
+    "refetch": "--refetch is ignored: packs this clone already holds are not downloaded again",
+    "family": "-4/-6 is ignored: the address family is chosen by the system",
+}
+
+
 #: The error after a ref write or delete whose lease was then proven lost.  The client
 #: whose push this one may have replaced was told ``ok``; its commits are only in its
 #: own clone until it pushes again, which is what the reader has to pass on (review
@@ -116,7 +129,10 @@ def _proto_error(dst: str, message: object) -> None:
     ``str(ex).replace(...)`` while the delete path emitted the raw exception,
     and the documentation claimed a shared sanitizer existed.  Now one does.
     """
-    sys.stdout.write(f"error {dst} {_flatten(message)}\n")
+    # An exception with no text (a bare TimeoutError) would leave git printing a
+    # rejection with an empty reason.
+    reason = _flatten(message) or f"{type(message).__name__} (no further detail)"
+    sys.stdout.write(f"error {dst} {reason}\n")
 
 
 def _destination_error(dst: str) -> str | None:
@@ -274,6 +290,8 @@ class RemoteHelper:
     #: to that option, so answering ``unsupported`` does not stop the push: a
     #: leased deletion would go ahead unchecked.  Every push is refused instead.
     unreadable_lease: str | None = None
+    #: Options already reported as ignored (git sends some twice).  Replaced, never mutated.
+    _said_ignored: frozenset[str] = frozenset()
     #: Hash width (40 or 64) of the refs already on the remote, probed at most
     #: once per push under the lock; ``None`` is "no ref to read" or "could not
     #: tell", and the string ``"unprobed"`` is "not asked yet".  Reset per push.
@@ -908,6 +926,14 @@ class RemoteHelper:
         except Exception:
             return True
 
+    def _say_ignored(self, opt: str) -> None:
+        """Note once that a requested option has no effect here."""
+        if opt in self._said_ignored:
+            return
+        self._said_ignored = self._said_ignored | {opt}
+        sys.stderr.write(f"Note: seafile:// remotes do not support this; {_IGNORED_REQUESTS[opt]}.\n")
+        sys.stderr.flush()
+
     def _accept_cas(self, value: str) -> bool:
         """Record one ``option cas <ref>:<sha>``; False if it is not that shape.
 
@@ -1043,12 +1069,17 @@ class RemoteHelper:
     def _still_there(self, ref_file: str, before: str) -> bool:
         """True only when a read-back returns the very value that was deleted.
 
-        A read that fails proves nothing either way and is not an error: the
-        delete itself was acknowledged.
+        A read that fails proves nothing either way and is not an error (the
+        delete itself was acknowledged), but it is said.
         """
         try:
             after = self.client.get_file_text(self.repo_id, ref_file)
-        except Exception:
+        except Exception as ex:
+            sys.stderr.write(
+                f"Warning: {ref_file} could not be read back after deleting it ({_flatten(ex)}); "
+                "the deletion is unverified. 'git ls-remote' shows whether it is gone.\n"
+            )
+            sys.stderr.flush()
             return False
         return isinstance(after, str) and isinstance(before, str) and after == before
 
@@ -1312,9 +1343,15 @@ class RemoteHelper:
                         if not self._lease_allows_cleanup(lock, name):
                             continue
                         try:
-                            self.client.delete_entry(self.repo_id, f"{pack_dir}/{name}")
+                            gone = self.client.delete_entry(self.repo_id, f"{pack_dir}/{name}")
                         except Exception:
-                            pass
+                            gone = False
+                        # Only a file known to have landed: the others may never have existed.
+                        if not gone and name in landed:
+                            sys.stderr.write(
+                                f"Warning: could not remove {pack_dir}/{name}, left by the refused "
+                                "attempt. 'git-remote-seafile gc <url>' tidies it up.\n"
+                            )
                     raise _UploadRefused(up_size, status, ex) from ex
                 if not have_pack:
                     sent_bytes += up_size
@@ -2342,6 +2379,8 @@ class RemoteHelper:
                 elif opt in ("progress", "verbosity"):
                     sys.stdout.write("ok\n")
                 else:
+                    if opt in _IGNORED_REQUESTS and val != "false":
+                        self._say_ignored(opt)
                     sys.stdout.write("unsupported\n")
                 sys.stdout.flush()
             elif command == "list":

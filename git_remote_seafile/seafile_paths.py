@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
 
 
@@ -44,8 +45,11 @@ def get_seafile_data_dirs() -> list[Path]:
                     p = Path(raw)
                     if p not in dirs:
                         dirs.append(p)
-            except Exception:
-                pass
+            except Exception as ex:
+                sys.stderr.write(
+                    f"Warning: {ini_path} could not be read ({ex}), so a synced folder it points "
+                    "to may be missed by the safety check.\n"
+                )
 
     standard_roots = [
         Path.home() / "ccnet",

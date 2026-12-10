@@ -1118,11 +1118,10 @@ class RemoteLock:
         lapsed and another client reaped it, this is a no-op and their lock
         state is untouched.
 
-        Unlike ``unlock()`` this stays best-effort and silent on failure, and
-        deliberately so: it runs at the end of a push that has already
-        succeeded, and a lock artifact we failed to delete expires on its own.
-        Raising here would turn a completed push into a reported failure, which
-        trades a real result for a tidier queue.
+        Unlike ``unlock()`` this stays best-effort: it runs at the end of a
+        push that has already succeeded, so a ticket that could not be deleted
+        is a warning, not an error.  Raising here would turn a completed push
+        into a reported failure, which trades a real result for a tidier queue.
         """
         if not self.acquired:
             return
@@ -1143,7 +1142,7 @@ class RemoteLock:
         a copy of a released holder's ticket from a live holder whose original was reaped, and
         guessing wrong lets a second holder in.  A copy made after the last scan is not known
         here and ends with its lease, as it did before (a push that saw no copy lists nothing
-        extra, so the common case costs no request).  Best effort and silent, like release().
+        extra, so the common case costs no request).  Best effort, like release(): what could not be deleted is warned about.
         """
         if not self._nonce:
             return
@@ -1160,12 +1159,35 @@ class RemoteLock:
                 )
             except Exception:
                 pass
+        left: list[str] = []
+        why = "the server refused"
         for name in [f"{self._nonce}.json", *sorted(self._own_copies)]:
             try:
-                self.client.delete_entry(self.repo_id, f"{self.lock_dir}/{name}")
-            except Exception:
-                pass
+                if not self.client.delete_entry(self.repo_id, f"{self.lock_dir}/{name}"):
+                    left.append(name)
+            except Exception as ex:
+                left.append(name)
+                why = " ".join(str(ex).split()) or type(ex).__name__
         self._own_copies.clear()
+        if left:
+            self._warn_tickets_left(left, why)
+
+    def _warn_tickets_left(self, names: list[str], why: str) -> None:
+        """Say that other pushes will have to wait for a ticket this run could not delete."""
+        try:
+            listed = {str(e.get("name")) for e in self.client.list_dir(self.repo_id, self.lock_dir)
+                      if isinstance(e, dict)}
+        except Exception:
+            listed = set(names)  # cannot tell, so say it
+        still = [n for n in names if n in listed]
+        if not still:
+            return  # already gone: another client reaped it, and a delete of nothing was refused
+        sys.stderr.write(
+            f"Warning: could not remove this run's lock file {self.lock_dir}/{still[0]} ({why}). "
+            f"Other pushes may wait up to {self.lease} s for it to expire; if none is running, "
+            "'git-remote-seafile unlock --force <url>' removes it now.\n"
+        )
+        sys.stderr.flush()
 
     def get_status(self) -> dict[str, Any]:
         """Inspect current repository lock status.

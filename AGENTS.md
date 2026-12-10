@@ -243,6 +243,13 @@ real data**, even to test. Read-only commands (`--payload-verify`, report-only
 
 ## Conventions
 
+- **Failures are never silent** (the maintainer's permanent rule). Whatever goes wrong,
+  or is asked for and not done, is said to the person: an error, or a `Warning:`/`Note:`
+  when the run goes on. That includes a request the helper ignores (git ignores an
+  `unsupported` reply to most options, so say so on stderr), a cleanup that failed and
+  will block someone else, a check that could not be made, and every non-zero exit.
+  A broad `except` that says nothing needs a reason why nobody needs to know, listed in
+  `tests/test_quiet_failures.py`.
 - Comments explain *why* (a measurement, an incident, a rejected alternative), not
   what. Match the surrounding density.
 - User-visible text is part of the contract: messages name the flag that fixes the

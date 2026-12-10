@@ -1195,7 +1195,7 @@ def _run_helper(args: list[str]) -> int:
         helper.run()
         return 0
     except Exception as ex:
-        sys.stderr.write(f"git-remote-seafile fatal error: {ex}\n")
+        sys.stderr.write(f"git-remote-seafile fatal error: {str(ex) or type(ex).__name__}\n")
         return 1
 
 
@@ -1221,6 +1221,10 @@ def _is_git_invoking_the_helper(args: list[str]) -> bool:
         return False
 
 
+class _Terminated(SystemExit):
+    """The exit a termination signal asks for, told apart so that it can be reported."""
+
+
 def _unwind_on_termination() -> None:
     """Turn SIGTERM (and Ctrl-Break on Windows) into an exit that unwinds.
 
@@ -1232,7 +1236,7 @@ def _unwind_on_termination() -> None:
     thread, and a console without the signal simply keeps its default.
     """
     def handler(signum: int, frame: Any) -> None:
-        raise SystemExit(128 + signum)
+        raise _Terminated(128 + signum)
 
     for name in ("SIGTERM", "SIGBREAK"):
         number = getattr(signal, name, None)
@@ -1256,6 +1260,11 @@ def main() -> int:
     except KeyboardInterrupt:
         sys.stderr.write("\nInterrupted.\n")
         return 130
+    except _Terminated as stop:
+        # Raised so that `finally` blocks run (the lock is released); without
+        # this line a push cut off by a timeout ends with no output at all.
+        sys.stderr.write(f"\nError: stopped by a termination signal (exit status {stop.code}).\n")
+        raise
 
 
 def _main() -> int:

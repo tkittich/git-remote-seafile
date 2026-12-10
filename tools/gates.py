@@ -113,7 +113,8 @@ _SNAPSHOT_TESTS = ["test_snapshot_tool", "test_snapshot_payload", "test_snapshot
                    "test_incremental_property", "test_launcher", "test_docs_consistency", "test_realserver",
                    # Read the parts or the generated file by path, which no import scan sees
                    # (review 9fe723f, gemini G0.2): the raw-read guard and the env-scrub pin.
-                   "test_client", "test_git_util", "test_mutate_sweep", "test_write_sites"]
+                   "test_client", "test_git_util", "test_mutate_sweep", "test_write_sites",
+                   "test_quiet_failures"]
 #: Modules whose change reaches the helper process, which the snapshot tests drive.
 _HELPER_SIDE = frozenset({"helper", "packs", "gc", "diagnose"})
 _TOOL_TESTS = {

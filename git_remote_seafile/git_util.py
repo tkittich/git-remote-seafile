@@ -513,7 +513,12 @@ def filter_existing_objects(shas: list[str] | str | None) -> list[str]:
         )
         sys.stderr.flush()
         return []
-    except Exception:
+    except Exception as ex:
+        sys.stderr.write(
+            f"Warning: git cat-file --batch-check could not be run ({ex}); "
+            "assuming no objects are present, so more may be transferred than needed.\n"
+        )
+        sys.stderr.flush()
         return []
 
     existing = []
