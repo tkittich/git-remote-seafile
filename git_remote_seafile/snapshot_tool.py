@@ -4673,7 +4673,8 @@ def _read_json_marker(client: Any, rid: str, base: str, name: str) -> dict[str, 
     return data if isinstance(data, dict) else {}
 
 
-def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[str, Any]) -> None:
+def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[str, Any]) -> bool:
+    """Write a small JSON file; ``True`` only when it reads back as written."""
     try:
         client.mkdir_p(rid, base)
         body = json.dumps(data, sort_keys=True).encode("ascii")
@@ -4681,7 +4682,7 @@ def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[s
     except Exception as exc:  # a marker must never fail the run that has just succeeded
         print(f"Warning: could not write {name}: {type(exc).__name__}: {exc}",
               file=sys.stderr, flush=True)
-        return
+        return False
     # Read the marker back (ROADMAP S3, write half): the upload's 2xx is not
     # evidence the bytes are there, and a baseline that never landed erases
     # the history-rewrite fence exactly like a torn one.  The markers are
@@ -4694,8 +4695,10 @@ def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[s
             print(f"Warning: {name} did not read back as what was written; a later "
                   "run may re-decide from an empty or stale marker",
                   file=sys.stderr, flush=True)
+            return False
     except Exception:
-        pass  # the write itself succeeded; an unreachable read proves nothing
+        return False  # not proven; a caller that deletes on the strength of the file must not go on
+    return True
 
 
 def record_verification(client: Any, rid: str, base: str, checked: int, total: int) -> None:
@@ -4752,8 +4755,8 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 
 
-def write_seen_tips(client: Any, rid: str, base: str, tips: dict[str, str]) -> None:
-    _write_json_marker(client, rid, base, _SEEN_NAME, tips)
+def write_seen_tips(client: Any, rid: str, base: str, tips: dict[str, str]) -> bool:
+    return _write_json_marker(client, rid, base, _SEEN_NAME, tips)
 
 
 def change_time_ns(path: Path, st: os.stat_result) -> int:
@@ -7206,6 +7209,13 @@ def payload_gc(
     problem = _consent_problem(history.dropped, accepted or [], keep, history.expired, accept_loss)
     if problem:
         raise SnapshotError(problem)
+    # The fence goes up before anything moves: a baseline saved after the deletes, and lost, left the next
+    # run comparing against older tips, so a rewrite made since was not seen and needed no consent.
+    if not write_seen_tips(client, rid, base, history.tips):
+        raise SnapshotError(
+            f"the record of the ref tips ({base}/{_SEEN_NAME}) could not be saved and read back, so a later "
+            "run could miss a rewritten history; nothing was set aside or deleted. Run again"
+        )
     run, runs = _api(lambda: _start_run(client, rid, base), "starting the retention run")
     now = runs[run]
 
@@ -7253,7 +7263,6 @@ def payload_gc(
     for other, stamp in sorted(runs.items()):
         if other not in still_used and (other == run or now - stamp >= grace):
             client.delete_entry(rid, f"{base}/{_RUNS_DIR}/{other}")
-    write_seen_tips(client, rid, base, history.tips)
     swept = sweep_probe_debris(client, rid, f"{base}/objects")
     if swept:
         print(f"removed {swept} file(s) a killed link probe left in {base}/objects")

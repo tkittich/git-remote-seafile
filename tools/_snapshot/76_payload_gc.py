@@ -631,6 +631,13 @@ def payload_gc(
     problem = _consent_problem(history.dropped, accepted or [], keep, history.expired, accept_loss)
     if problem:
         raise SnapshotError(problem)
+    # The fence goes up before anything moves: a baseline saved after the deletes, and lost, left the next
+    # run comparing against older tips, so a rewrite made since was not seen and needed no consent.
+    if not write_seen_tips(client, rid, base, history.tips):
+        raise SnapshotError(
+            f"the record of the ref tips ({base}/{_SEEN_NAME}) could not be saved and read back, so a later "
+            "run could miss a rewritten history; nothing was set aside or deleted. Run again"
+        )
     run, runs = _api(lambda: _start_run(client, rid, base), "starting the retention run")
     now = runs[run]
 
@@ -678,7 +685,6 @@ def payload_gc(
     for other, stamp in sorted(runs.items()):
         if other not in still_used and (other == run or now - stamp >= grace):
             client.delete_entry(rid, f"{base}/{_RUNS_DIR}/{other}")
-    write_seen_tips(client, rid, base, history.tips)
     swept = sweep_probe_debris(client, rid, f"{base}/objects")
     if swept:
         print(f"removed {swept} file(s) a killed link probe left in {base}/objects")

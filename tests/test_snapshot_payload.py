@@ -2313,6 +2313,16 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn(key, self.server_files())
         self.assertEqual(self.aside(key), [])
 
+    def test_a_delete_run_whose_ref_record_does_not_save_moves_and_deletes_nothing(self):
+        self._marked_orphan()
+        self.age_runs(2)
+        before = sorted(self.server_files())
+        with unittest.mock.patch.object(snap, "write_seen_tips", return_value=False):
+            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("could not be saved and read back", out + err)
+        self.assertEqual(sorted(self.server_files()), before)
+
     def test_a_name_another_run_took_first_does_not_stop_the_run(self):
         orphan = self._marked_orphan()
         self.age_runs(2)

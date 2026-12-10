@@ -33,7 +33,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str, str]] = {
     ("git_remote_seafile/lock.py", "_refresh_lease"): (1, LATER, "every fenced step reads its own ticket first"),
     ("git_remote_seafile/prune.py", "_run"): (1, READ_BACK, "the marker's time is read from the listing, or the run refuses"),
     ("git_remote_seafile/prune.py", "_write_record"): (1, READ_BACK, "the record must read as written, or nothing is deleted on its strength"),
-    ("tools/_snapshot/72_payload_guards.py", "_write_json_marker"): (1, READ_BACK, "warns when it does not read as written"),
+    ("tools/_snapshot/72_payload_guards.py", "_write_json_marker"): (1, READ_BACK, "returns False and warns unless it reads as written; a delete run saves the ref tips this way before it moves anything"),
     ("tools/_snapshot/75_payload.py", "_commit_object"): (1, READ_BACK, "the folder is listed after the rename"),
     ("tools/_snapshot/75_payload.py", "_upload_all"): (1, READ_BACK, "hashed on the way out; _commit_object lists the result"),
     ("tools/_snapshot/75_payload.py", "one"): (1, READ_BACK, "the same call, seen again as the inner function"),

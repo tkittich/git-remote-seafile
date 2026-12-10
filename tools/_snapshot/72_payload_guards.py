@@ -180,7 +180,8 @@ def _read_json_marker(client: Any, rid: str, base: str, name: str) -> dict[str, 
     return data if isinstance(data, dict) else {}
 
 
-def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[str, Any]) -> None:
+def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[str, Any]) -> bool:
+    """Write a small JSON file; ``True`` only when it reads back as written."""
     try:
         client.mkdir_p(rid, base)
         body = json.dumps(data, sort_keys=True).encode("ascii")
@@ -188,7 +189,7 @@ def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[s
     except Exception as exc:  # a marker must never fail the run that has just succeeded
         print(f"Warning: could not write {name}: {type(exc).__name__}: {exc}",
               file=sys.stderr, flush=True)
-        return
+        return False
     # Read the marker back (ROADMAP S3, write half): the upload's 2xx is not
     # evidence the bytes are there, and a baseline that never landed erases
     # the history-rewrite fence exactly like a torn one.  The markers are
@@ -201,8 +202,10 @@ def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[s
             print(f"Warning: {name} did not read back as what was written; a later "
                   "run may re-decide from an empty or stale marker",
                   file=sys.stderr, flush=True)
+            return False
     except Exception:
-        pass  # the write itself succeeded; an unreachable read proves nothing
+        return False  # not proven; a caller that deletes on the strength of the file must not go on
+    return True
 
 
 def record_verification(client: Any, rid: str, base: str, checked: int, total: int) -> None:
@@ -259,8 +262,8 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 
 
-def write_seen_tips(client: Any, rid: str, base: str, tips: dict[str, str]) -> None:
-    _write_json_marker(client, rid, base, _SEEN_NAME, tips)
+def write_seen_tips(client: Any, rid: str, base: str, tips: dict[str, str]) -> bool:
+    return _write_json_marker(client, rid, base, _SEEN_NAME, tips)
 
 
 def change_time_ns(path: Path, st: os.stat_result) -> int:
