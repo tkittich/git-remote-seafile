@@ -276,9 +276,13 @@ class RestoreTests(_Fixture):
     def test_a_restore_that_failed_downloading_continues_when_run_again(self):
         into = self._failed_restore()
         (into / "notes.txt").write_bytes(b"edited since\n")
+        (into / ".git" / "grs-restore-999999").mkdir()          # what a killed run leaves
         rc, out, err, _ = self.restore("partial")
         self.assertEqual(rc, 0, out + err)
         self.assertIn("continuing the unfinished restore", out)
+        self.assertIn("which may not be the newest", out)
+        self.assertIn("left partial downloads", out)
+        self.assertIn("grs-restore-999999", out)
         self.assertEqual((into / "big.bin").read_bytes(), (self.src / "big.bin").read_bytes())
         self.assertEqual((into / "notes.txt").read_bytes(), b"edited since\n", "nothing is overwritten")
         rc, out, err, _ = self.restore("partial")
@@ -295,6 +299,17 @@ class RestoreTests(_Fixture):
         self.assertIn("notes.txt", out)
         self.assertNotIn("is complete", out)
         self.assertFalse((into / "notes.txt").exists())
+
+    def test_a_continued_restore_that_cannot_compare_does_not_call_itself_complete(self):
+        self._failed_restore()
+        real = snap._in_restored
+        with unittest.mock.patch.object(
+            snap, "_in_restored", lambda into, *args: None if "diff" in args else real(into, *args)
+        ):
+            rc, out, err, _ = self.restore("partial")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("could not compare the other files with the snapshot", out)
+        self.assertNotIn("is complete", out)
 
     def test_a_continued_restore_remembers_what_the_first_run_left_out(self):
         self.write("notes.txt", b"hello\n")

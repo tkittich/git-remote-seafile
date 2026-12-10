@@ -7658,17 +7658,17 @@ class RestoreRefused(SnapshotError):
 
 def mark_restore_pending(into: Path, rev: str, unholdable: int = 0, as_text: int = 0,
                          names_differ: bool = False) -> None:
+    if not (into / PAYLOAD_MANIFEST).is_file():
+        return                                      # no large files: nothing to continue
     sha = _in_restored(into, "rev-parse", "--verify", f"{rev}^{{commit}}")
-    if not sha or not (into / PAYLOAD_MANIFEST).is_file():
-        return
     left_out = [text for count, text in (
         (unholdable, f"{unholdable} file(s) whose names this volume cannot hold"),
         (as_text, f"{as_text} symbolic link(s) written as text files"),
         (names_differ, "name(s) that were not restored as named"),
     ) if count]
-    if left_out:
+    if sha and left_out:
         _in_restored(into, "config", _LEFT_OUT_MARK, "; ".join(left_out))
-    if _in_restored(into, "config", _PENDING_MARK, sha) is None:
+    if not sha or _in_restored(into, "config", _PENDING_MARK, sha) is None:
         print("Warning: could not mark this restore as resumable; if it stops while fetching large "
               "files, delete the folder and restore again.", flush=True)
     else:
@@ -7711,6 +7711,13 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
     left_out = _in_restored(into, "config", "--local", "--get", _LEFT_OUT_MARK)
     print(f"continuing the unfinished restore of {sha[:12]} in {into}: only the large files are "
           "fetched.", flush=True)
+    if not wanted:
+        print("Note: this is the snapshot the first run was restoring, which may not be the newest; for "
+              "the newest, restore into an empty folder.", flush=True)
+    leftovers = sorted(p.name for p in (into / ".git").glob("grs-restore*") if p.is_dir())
+    if leftovers:
+        print(f"Note: an earlier run left partial downloads in {into / '.git'} ({', '.join(leftovers[:5])}); "
+              "delete them to get the space back, once no other restore is using this folder.", flush=True)
     if verify:
         proc = _run(["git", "-C", str(into), "fsck", "--no-progress", "--no-dangling"], text=True,
                     encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
@@ -7720,8 +7727,12 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
     restore_payload(remote, into, allow_low_disk=allow_low_disk)
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
-    changed = (_in_restored(into, "--work-tree", str(into), "-c", "core.quotePath=false",
-                            "diff", "--name-status", "--no-renames", sha) or "").splitlines()
+    diff = _in_restored(into, "--work-tree", str(into), "-c", "core.quotePath=false",
+                        "diff", "--name-status", "--no-renames", sha)
+    changed = (diff or "").splitlines()
+    if diff is None:
+        print("\nWarning: could not compare the other files with the snapshot (git diff failed), so "
+              "whether they are all there is not known.", flush=True)
     if changed:
         print(f"\nWarning: {len(changed)} file(s) differ from the snapshot (changed or removed since the "
               "first run, or never written by it); they are left as they are:\n  "
@@ -7730,7 +7741,7 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
     clear_restore_pending(into)
     if left_out:
         print(f"\nWarning: the first run could not restore everything: {left_out}.", flush=True)
-    whole = not (left_out or changed)
+    whole = not (left_out or changed or diff is None)
     print(f"restore of {sha[:12]} into {into} is complete" if whole else
           f"the large files of {sha[:12]} are restored into {into}; see the warnings above for the rest")
     return bool(left_out)
