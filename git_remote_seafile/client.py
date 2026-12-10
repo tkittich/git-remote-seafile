@@ -1229,7 +1229,8 @@ class SeafileClient:
             # creates one on first push, and the listing alone does not say so.
             create = (
                 "" if suggestions
-                else " If it does not exist yet, create it in the Seafile web UI, or run "
+                else " If it belongs to somebody else, ask them to share it with this account. "
+                     "If it does not exist yet, create it in the Seafile web UI, or run "
                      "'git-remote-seafile doctor <seafile://url> --create-library'."
             )
             raise SeafilePermanentError(

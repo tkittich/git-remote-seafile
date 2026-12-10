@@ -215,6 +215,16 @@ class FailuresThatUsedToBeSilentTests(unittest.TestCase):
     def test_a_ticket_that_is_already_gone_is_not_reported(self):
         self.assertEqual(self._release(lambda *a: False, listed=False), "")
 
+    def test_a_repair_that_found_no_refs_does_not_say_all_is_well(self):
+        out, err = io.StringIO(), io.StringIO()
+        result = {"status": "clean", "refs": 0, "packs": 0}
+        with patch.object(cli, "RemoteHelper"), patch("git_remote_seafile.config.RemoteConfig.load"), \
+                patch("git_remote_seafile.repair.repair_remote", return_value=result), \
+                patch("sys.stdout", out), patch("sys.stderr", err):
+            code = cli._cmd_repair(["seafile://lib/mistyped"])
+        self.assertEqual(code, 1, out.getvalue())
+        self.assertIn("there is no branch or tag at this URL", err.getvalue())
+
     def test_a_failing_object_query_is_reported(self):
         err = io.StringIO()
         with patch.object(git_util.subprocess, "Popen", side_effect=OSError("no git")), \

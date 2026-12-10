@@ -862,6 +862,12 @@ def _cmd_repair(rest: list[str]) -> int:
     except Exception as ex:
         return _error(f"Repair failed: {ex}")
     status = res.get("status")
+    if status == "clean" and res.get("refs") == 0:
+        # A mistyped path is the usual way here, and "nothing to repair" read as healthy.
+        return _error(
+            "Error: there is no branch or tag at this URL, so nothing was checked. "
+            "Check the library name and the path."
+        )
     if status == "clean":
         print("Every ref names objects the remote's packfiles carry; nothing to repair.")
         return 0
