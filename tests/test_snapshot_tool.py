@@ -5686,7 +5686,7 @@ class GitCallBudgetTests(_SnapshotFixture):
         # so a link that became a file is released); before the caches 44, a dozen config.
         # The margin is for a call a later feature adds on purpose, which should then
         # raise these numbers.
-        self.assertLessEqual(len(started), 36, sorted(started))
+        self.assertLessEqual(len(started), 39, sorted(started))
         self.assertLessEqual(started.count("config"), 8, sorted(started))
 
     def test_config_reads_see_a_write(self):

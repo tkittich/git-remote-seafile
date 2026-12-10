@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from . import payload_upload
 from . import prewrite
 
 import hashlib
@@ -253,9 +252,9 @@ def add_manifest_to_index(
     git_dir: Path, work_tree: Path, manifest: dict[str, Any]
 ) -> None:
     """Record the manifest, and a note on reading it, in the vault index."""
+    from . import payload_upload
     # The note has newlines, which a text-mode pipe would translate on Windows and
     # so give the same tree a different blob on each platform; hand git a file.
-    from . import payload_upload
     note = git_dir / "payload-readme.tmp"
     note.write_bytes(PAYLOAD_README_TEXT.encode("ascii"))
     try:
@@ -560,7 +559,8 @@ def build_manifest(
     inode change time, so an in-place edit that puts the old mtime back (which
     still moves ``ctime``) is a new file, not a trusted one.
     """
-    from . import payload_upload, remote_ops
+    from . import payload_upload
+    from . import remote_ops
     entries: list[dict[str, Any]] = []
     fresh: dict[str, dict[str, int | str]] = {}
     total = len(candidates)

@@ -456,9 +456,22 @@ class Store:
         if have == size:
             return Put(ref, size, uploaded=False)
         directory = self.blob_dir(ref.hex)
-        from ..snapshot import payload_upload      # the one commit rule payload and LFS share (RESUME.md D1)
+        from ..snapshot import payload_repair, payload_upload      # the one commit rule payload and LFS share (RESUME.md D1)
         temp = ""
         try:
+            if have is not None:
+                # The name holds something of another size.  Overwritten in one operation with bytes proven
+                # to hash to it, never deleted and renamed (the rule of the released line, from 0.10.18).
+                outcome = payload_repair._repair_object(
+                    self.client, self.repo_id, directory, path.parent, path.name, ref.hex, size, None)
+                if outcome == "changed":
+                    raise StoreError(f"{path} changed while it was being read; nothing was replaced, run again")
+                if outcome.startswith("failed:"):
+                    raise StoreError(f"the damaged object {ref} was not repaired: {outcome[len('failed:'):]}")
+                if outcome == "stored":
+                    self._presence.pop(directory, None)
+                    return Put(ref, size, uploaded=True)
+                # "fresh": nothing is there any more, so it is published the ordinary way
             temp, reader = self._upload_temporary(path, size, ref, directory, progress)
             vouched = (_sha256_and_size(path)[0] == ref.hex) if reader.rewound else (
                 reader.complete and reader.hexdigest() == ref.hex)

@@ -86,6 +86,8 @@ class TheOnePlace(unittest.TestCase):
             for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
                 if line.lstrip().startswith("#"):
                     continue
+                if path.name == "prune.py" and "XDG_CONFIG_HOME=str(home)" in line:
+                    continue      # not a path of ours: an empty home, so no git setting of the machine reaches a delete decision
                 self.assertIsNone(self.FORBIDDEN.search(line), f"{path.relative_to(PKG)}:{n} builds a config or cache path itself: use git_remote_seafile.appdirs ({line.strip()[:80]})")
 
 

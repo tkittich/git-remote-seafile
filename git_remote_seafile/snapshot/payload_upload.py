@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-from . import payload_repair
-from . import payload_restore
 
 import hashlib
 import json
@@ -327,6 +325,7 @@ def _commit_object(client: Any, rid: str, directory: str, temp: str, sha: str, s
     A name held at another size is damage: the next run repairs it by overwriting (:func:`_repair_object`);
     nothing is deleted or renamed here.
     """
+    from . import payload_repair
     temp_path = f"{directory}/{temp}"
     renamed = bool(client.rename_entry(rid, temp_path, sha))
     stored = payload_repair._holds_object(client.list_dir(rid, directory), sha, size)
@@ -381,7 +380,8 @@ def _upload_all(
     under another content's name -- the failure that otherwise survives every
     later run, because "present at the right size" is all a listing can prove.
     """
-    from . import payload_restore, remote_ops
+    from . import payload_repair, payload_restore
+    from . import remote_ops
     for prefix in sorted({sha[:2] for sha in todo}):
         _api(lambda p=prefix: client.mkdir_p(rid, f"{base}/objects/{p}"),
              f"creating {base}/objects/{prefix}")
@@ -554,6 +554,7 @@ def verify_payload_before_push(
     re-uploaded from the source; anything else is a snapshot that could not be
     restored, and the push is refused naming it.
     """
+    from . import payload_restore
     span = f"{remote_tip}..{tip}" if remote_tip else tip
     listed = gitrun.git(git_dir, source, ["rev-list", span], cwd=source, check=False)
     if listed.returncode != 0:
@@ -633,6 +634,7 @@ def verify_payload_after_push(
     still holds as it was is uploaded again; anything else is reported, because
     the snapshot just pushed cannot be restored without it.
     """
+    from . import payload_restore
     files = (manifest or {}).get("files") or []
     if not files:
         return

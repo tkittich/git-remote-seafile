@@ -569,8 +569,11 @@ class InterleavingTests(Base):
         self.assertNotIn("error", outcome)
         ref = refs.full(f"sha256:{done.ref.hex}")
         names = sorted(n for n in self.files if "/blobs/" in n)
-        self.assertEqual(names, [f"{ROOT}/blobs/{ref.hex[:2]}/{ref.hex}"])          # one object, no temporary, no copy
-        self.assertEqual(self.files[names[0]], self.data)
+        obj = f"{ROOT}/blobs/{ref.hex[:2]}/{ref.hex}"
+        # No temporary.  The loser's rename landed beside the object as a numbered copy, which is left
+        # alone: nothing deletes a name it cannot prove is its own (the released line, from 0.10.18).
+        self.assertEqual(names, [obj, f"{obj} (1)"])
+        self.assertEqual([self.files[n] for n in names], [self.data, self.data])
 
     def test_a_pin_held_between_its_write_and_its_listing_while_the_pin_is_removed(self):
         base = self.store()

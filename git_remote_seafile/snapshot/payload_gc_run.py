@@ -1,8 +1,6 @@
 from __future__ import annotations
 
 import shlex
-from . import remote_ops
-from . import runreport
 
 import argparse
 import json
@@ -458,7 +456,8 @@ def payload_verify(
     remote: str, vault: Path | None, *, count: str, allow_low_disk: bool = False
 ) -> int:
     """Download a sample of the newest snapshot's objects and check their SHA-256."""
-    from . import payload_restore, runreport
+    from . import runreport
+    from . import payload_restore
     library, base, server_url = payload_upload.payload_location(remote)
     client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
     rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
@@ -508,6 +507,7 @@ def history_fetch_space_problem(
     downloads every pack; a full volume stops the run mid-fetch with whatever
     git says about it.  The packs' listed sizes are what the fetch will write.
     """
+    from . import remote_ops
     need = sum(
         e.get("size", 0) for e in client.list_dir(rid, f"{repo_path}/objects/pack")
         if e.get("type") == "file" and isinstance(e.get("size"), int)
@@ -563,6 +563,7 @@ def payload_gc(
     remote's tip) instead of being downloaded again, and nothing is renamed or
     deleted.  It must not be combined with *delete*.
     """
+    from . import remote_ops, runreport
     from . import placement, payload_history
     if from_vault and delete:
         raise common.SnapshotError("internal error: a vault-only history cannot back a deletion")

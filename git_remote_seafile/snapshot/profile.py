@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from . import lock
 
 import os
 import shutil
@@ -454,6 +453,7 @@ def maintain_vault(vault: Path, *, full_repack: bool = False) -> int:
     runs maintain the same store incrementally (loose tier only) before each
     push; this command's ``--full-repack`` is the one-shot reset of it.
     """
+    from . import lock
     from . import remote_ops, run_settings
     git_dir = vault / ".git"
     if not git_dir.is_dir():

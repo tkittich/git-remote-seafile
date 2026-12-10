@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from . import restore_names
 
 import argparse
 import os
@@ -33,6 +32,7 @@ _CLONE_FLOOR_BYTES = 1024 ** 3
 
 def _unrepresentable_paths(repo: Path, rev: str) -> list[str]:
     """Paths in *rev* whose names the destination volume cannot hold (probed off Windows)."""
+    from . import restore_names
     problem = restore_names.destination_name_problem(repo)
     if problem is None:
         return []
@@ -172,6 +172,7 @@ def links_written_as_text(repo: Path, rev: str, mismatched: list[str]) -> list[s
 
 def _prepare_rev(repo: Path, rev: str, *, detach: bool) -> None:
     """Refuse a revision that reads as a git option; make the branch local so ``branch~3`` resolves."""
+    from . import restore_names
     if rev.startswith("-"):
         # A remote ref is a file the library writer controls, and a name like
         # "--detach" is a legal one there; handed to git unguarded it parses
@@ -264,6 +265,7 @@ def verify_restore(repo: Path, rev: str, skip: "set[str] | None" = None) -> list
     filename that is not valid UTF-8 is hashed as the filename it actually is
     rather than a ``replace``-decoded approximation of it.
     """
+    from . import restore_names
     listing = gitrun._run(
         ["git", "-C", str(repo), "ls-tree", "-r", "-z", "--full-tree", rev],
         stdout=subprocess.PIPE,
@@ -504,6 +506,7 @@ def _restore(
     So: clone without checking anything out, apply the same byte-exact settings
     to the clone, and only then check out.
     """
+    from . import restore_names
     if into.exists() and not into.is_dir():
         raise common.SnapshotError(f"restore destination is not a directory: {into}")
     if into.exists() and any(into.iterdir()):

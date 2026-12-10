@@ -3,9 +3,7 @@ from __future__ import annotations
 
 from . import climb
 from . import common
-from . import payload_restore
 from . import payload_upload
-from . import remote_ops
 
 import hashlib
 import shutil
@@ -35,6 +33,7 @@ def _scratch_copy(source: Path, rel: str, sha: str, size: int) -> "Path | None":
     The source can change while it is read, so it may not be streamed onto a name that promises its hash:
     only this copy, whose digest was just proven, is uploaded.  Needs one object of scratch space.
     """
+    from . import payload_restore, remote_ops
     folder = Path(tempfile.mkdtemp(prefix="grs-repair-"))
     try:
         if shutil.disk_usage(folder).free < size + (64 << 20):

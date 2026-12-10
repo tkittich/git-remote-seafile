@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any
 
 from . import common
-from . import remote_ops
 from . import gitrun
 from . import vault_store
 from . import payload_guards
@@ -190,6 +189,7 @@ def _replace_and_build(
     """Check, replace and build one view.  The caller holds the view lock: two runs of one view
     name used to interleave their deletes and copies and mark the mixed result finished.  The lease
     is renewed while copies are placed and proven again before each step that deletes or marks."""
+    from . import remote_ops
 
     def hold(step: str) -> None:
         if not lock.verify_ownership(fresh=True):

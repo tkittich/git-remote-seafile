@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from . import payload_restore
 
 import os
 import re
@@ -532,6 +531,7 @@ class AnchoredExclude(str):
 
 def lstat_says(path: Path) -> str:
     """``"there"``, ``"gone"`` or ``"unreadable"``: only the file system saying so makes a file gone."""
+    from . import payload_restore
     try:
         os.lstat(payload_restore.extended_path(path))
     except (FileNotFoundError, NotADirectoryError):
@@ -543,6 +543,7 @@ def lstat_says(path: Path) -> str:
 
 def links_leaving_the_source(git_dir: Path, work_tree: Path) -> list[str]:
     """Captured symlinks to a folder outside the source: the link is stored, nothing under it."""
+    from . import payload_restore
     inside = os.path.join(os.path.realpath(work_tree), "")
     found: list[str] = []
     for entry in gitrun.git(git_dir, work_tree, ["ls-files", "-s", "-z"], cwd=work_tree).stdout.split("\0"):
