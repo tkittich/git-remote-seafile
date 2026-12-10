@@ -153,7 +153,7 @@ class ServerContract:
             clients = [SeafileClient(server_url=self.client.server_url, token=self.client.token) for _ in range(3)]  # type: ignore[attr-defined]
             errors: list[str] = []
 
-            def write(client: SeafileClient) -> None:
+            def write(client: SeafileClient, errors: list[str] = errors) -> None:
                 try:
                     client.upload_file(self.rid, f"{self.folder}/race", "name", good, replace=True)
                 except Exception as exc:
