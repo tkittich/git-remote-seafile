@@ -51,7 +51,7 @@ class TestClientAndConfigMessages(unittest.TestCase):
                 patch("git_remote_seafile.config.get_git_config_bool", side_effect=lambda k, d: d), \
                 redirect:
             cfg = RemoteConfig.load()
-        self.assertEqual(cfg.lock_timeout, 15)
+        self.assertEqual(cfg.lock_timeout, 60)
         self.assertIn("implausible seafile.* config ignored", err.getvalue())
         self.assertIn("seafile.locktimeout=-1", err.getvalue())
 

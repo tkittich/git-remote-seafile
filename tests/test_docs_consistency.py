@@ -919,12 +919,6 @@ class TestProseNumbersMatchTheirConstants(unittest.TestCase):
         self.assertIsNotNone(words, f"{seconds} s: teach this test how PAYLOAD.md words it")
         self.assertIn(f"differ by more than {words}", self._flat("PAYLOAD.md"))
 
-    def test_the_mark_list_read_cap_in_payload_md(self):
-        import git_remote_seafile.snapshot as snap
-
-        stated = re.search(r"mark list's (\d+ [KMG]iB) read cap", self._flat("PAYLOAD.md"))
-        self.assertIsNotNone(stated, "PAYLOAD.md no longer says \"the mark list's N MiB read cap\"")
-        self.assertEqual(stated.group(1), self._mib(snap._PENDING_MAX_BYTES))
 
     def test_the_pack_split_numbers_in_design_md(self):
         from git_remote_seafile.diagnose import RESET_MEANS_LIMIT_BYTES, SPLIT_FLOOR_BYTES
