@@ -71,6 +71,8 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | R18 | A library restored to an older state | Branches go back with it; a clone that has the newer commits can push them again | LIMIT | `test_edge_cases::EdgeCaseTests::test_a_remote_restored_to_an_older_state_takes_a_newer_clone_back` |
 | R19 | Clients older than 0.10.13 on one repository | They overwrite a branch without the condition and can undo another's push after a stall | LIMIT | none (an old client cannot be run here); UPGRADING |
 | R20 | A caching proxy in front of the API | Not supported: an old answer can let an update replace a newer one or two clients hold the lock | LIMIT | none (S17) |
+| R21 | Git 2.34 to 2.36 send `option object-format` with no value | Answered `ok`; any other answer makes git exit 128 without a word | FIXED (after 0.10.19) | `test_helper::TestRemoteHelper::test_object_format_negotiation` |
+| R22 | A `--force-with-lease` value git has quoted (a non-ASCII name, `core.quotePath` on) | Unquoted and enforced. Git ignores the reply to this option, so a value that cannot be read refuses the push | FIXED (after 0.10.19) | `test_helper::TestRemoteHelper::test_a_quoted_cas_value_is_read`; `test_helper::TestRemoteHelper::test_a_push_after_an_unreadable_lease_is_refused`; `test_e2e::TestLeaseOptionsAsGitSendsThem::test_force_with_lease_on_a_non_ascii_branch` |
 
 ## 3. The lock
 

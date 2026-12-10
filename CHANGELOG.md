@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Git 2.34 to 2.36 (Ubuntu 22.04 ships 2.34): every push, fetch and `ls-remote` exited with status 128 and no message ([issue 7](https://github.com/tkittich/git-remote-seafile/issues/7)). Those versions send `option object-format` with no value; it is now accepted.
+- `--force-with-lease` on a branch or tag with non-ASCII characters: git quotes the value it sends, which was not understood. A forced update was refused as non-fast-forward, and a leased deletion was carried out without the server-side check. A lease value that cannot be read now refuses the push.
+- `git push --force-if-includes` works (git does that check itself); it failed with "helper seafile does not support --force-if-includes".
+
 ## [0.10.19] - 2026-12-10
 
 A small release of the 0.10 line: fewer deletes on a judgment that was not proven.

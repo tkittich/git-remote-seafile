@@ -124,6 +124,13 @@ class TestRemoteHelper(unittest.TestCase):
             h.run()
         self.assertEqual(out.getvalue(), "ok\n")
 
+        # Git 2.34 to 2.36 send it with no value, and exit 128 silently on
+        # anything but "ok" (issue 7).
+        out = io.StringIO()
+        with patch("sys.stdin", io.StringIO("option object-format\n")), patch("sys.stdout", out):
+            h.run()
+        self.assertEqual(out.getvalue(), "ok\n")
+
         # Unsupported option replies 'unsupported\n'
         out = io.StringIO()
         with patch("sys.stdin", io.StringIO("option unknown-opt value\n")), patch("sys.stdout", out):
@@ -765,6 +772,41 @@ class TestRemoteHelper(unittest.TestCase):
             h.run()
         self.assertEqual(out.getvalue().split(), ["ok", "ok"])
         self.assertEqual(h.cas_expect, {"refs/heads/main": sha, "refs/heads/x": ""})
+
+    def test_a_quoted_cas_value_is_read(self):
+        """Git C-quotes the value for a non-ASCII ref name."""
+        h = make_helper()
+        sha = "a" * 40
+        out = io.StringIO()
+        line = 'option cas "refs/heads/caf\\303\\251:%s"\n' % sha
+        with patch("sys.stdin", io.StringIO(line)), patch("sys.stdout", out):
+            h.run()
+        self.assertEqual(out.getvalue(), "ok\n")
+        self.assertEqual(h.cas_expect, {"refs/heads/café": sha})
+        self.assertIsNone(h.unreadable_lease)
+
+    def test_a_push_after_an_unreadable_lease_is_refused(self):
+        """Git ignores the reply to ``option cas``, so the push has to refuse."""
+        for dry_run in (False, True):
+            h = make_helper()
+            h.client = MagicMock()
+            h.dry_run = dry_run
+            out = io.StringIO()
+            with patch("sys.stdin", io.StringIO('option cas "refs/heads/x\\q:"\n')), \
+                    patch("sys.stdout", out):
+                h.run()
+            with patch("sys.stdout", out), patch.object(h, "_preflight_safety"):
+                h.cmd_push([":refs/heads/x"])
+            self.assertIn("error refs/heads/x", out.getvalue())
+            self.assertIn("could not read the --force-with-lease value", out.getvalue())
+            h.client.delete_entry.assert_not_called()
+
+    def test_force_if_includes_is_accepted(self):
+        h = make_helper()
+        out = io.StringIO()
+        with patch("sys.stdin", io.StringIO("option force-if-includes true\n")), patch("sys.stdout", out):
+            h.run()
+        self.assertEqual(out.getvalue(), "ok\n")
 
     def test_a_malformed_cas_is_unsupported_not_guessed_at(self):
         h = make_helper()

@@ -51,6 +51,7 @@ from .safety import check_preflight_safety, SafetyError
 from .units import format_bytes
 from .url import mask_url, parse_seafile_url
 from .git_util import (
+    c_unquote,
     HEX_SHA_RE,
     create_packfile,
     filter_existing_objects,
@@ -269,6 +270,10 @@ class RemoteHelper:
     #: ref must not exist".  Replaced, never mutated, so the class default is
     #: safe to share.
     cas_expect: dict[str, str] = {}
+    #: An ``option cas`` value that could not be read.  Git ignores the reply
+    #: to that option, so answering ``unsupported`` does not stop the push: a
+    #: leased deletion would go ahead unchecked.  Every push is refused instead.
+    unreadable_lease: str | None = None
     #: Hash width (40 or 64) of the refs already on the remote, probed at most
     #: once per push under the lock; ``None`` is "no ref to read" or "could not
     #: tell", and the string ``"unprobed"`` is "not asked yet".  Reset per push.
@@ -906,11 +911,17 @@ class RemoteHelper:
     def _accept_cas(self, value: str) -> bool:
         """Record one ``option cas <ref>:<sha>``; False if it is not that shape.
 
-        Refused (answered ``unsupported``) rather than guessed at: a lease the
-        helper cannot read must not become a push that ignores it.
+        Git C-quotes the whole value when the ref name has non-ASCII characters
+        (``"refs/heads/caf\\303\\251:<sha>"``, with ``core.quotePath`` on, its
+        default).  A value that cannot be read is answered ``unsupported`` and
+        remembered, so the push that follows is refused.
         """
-        ref, sep, sha = value.strip().partition(":")
+        text = value.strip()
+        if text.startswith('"'):
+            text = c_unquote(text) or ""
+        ref, sep, sha = text.partition(":")
         if not sep or not ref.startswith("refs/") or (sha and not HEX_SHA_RE.fullmatch(sha)):
+            self.unreadable_lease = value
             return False
         self.cas_expect = {**self.cas_expect, ref: sha}
         return True
@@ -1899,6 +1910,17 @@ class RemoteHelper:
             sys.stdout.flush()
             return
 
+        if self.unreadable_lease is not None:
+            for spec in push_specs:
+                _proto_error(
+                    self._spec_destination(spec),
+                    "could not read the --force-with-lease value git sent "
+                    f"({self.unreadable_lease!r}); nothing was changed",
+                )
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+            return
+
         self._note_defaulted_path()
 
         # A dry run answers the same question a push does -- what would change --
@@ -2291,7 +2313,9 @@ class RemoteHelper:
                 parts = line.split(None, 2)
                 opt = parts[1] if len(parts) > 1 else ""
                 val = parts[2] if len(parts) > 2 else ""
-                if opt == "object-format" and val in ("true", "sha1", "sha256"):
+                if opt == "object-format" and val in ("", "true", "sha1", "sha256"):
+                    # No value: git 2.34 to 2.36 send the bare option and exit
+                    # 128 without a word on any reply but "ok" (issue 7).
                     # gitremote-helpers(7) documents {'true'|algorithm}: "true"
                     # asks the helper to report the format -- cmd_list does,
                     # from the refs themselves.  An explicit algorithm pins the
@@ -2309,6 +2333,11 @@ class RemoteHelper:
                     self.dry_run = val == "true"
                     sys.stdout.write("ok\n")
                 elif opt == "cas" and self._accept_cas(val):
+                    sys.stdout.write("ok\n")
+                elif opt == "force-if-includes" and val == "true":
+                    # Git makes this check itself, from the local reflog, before
+                    # it sends any push line; it only needs to hear that the
+                    # helper does not object, and dies otherwise.
                     sys.stdout.write("ok\n")
                 elif opt in ("progress", "verbosity"):
                     sys.stdout.write("ok\n")

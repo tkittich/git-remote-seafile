@@ -1058,6 +1058,68 @@ class TestForceWithLease(E2ETestCase):
         self.assertEqual(self._remote_main("lease_stale"), moved, "the lease did not protect the remote")
 
 
+class TestLeaseOptionsAsGitSendsThem(E2ETestCase):
+    """Real git, with its default ``core.quotePath``, on a non-ASCII branch."""
+
+    BRANCH = "café"
+
+    def setUp(self):
+        super().setUp()
+        self.env = dict(self.env, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.quotePath",
+                        GIT_CONFIG_VALUE_0="true")
+
+    def _pushed(self, name):
+        src = init_repo(self.work / f"src_{name}", self.env)
+        commit_file(src, "a.txt", "base\n", "base commit", self.env)
+        run_git(["remote", "add", "origin", self.url(name)], src, self.env)
+        run_git(["checkout", "-q", "-b", self.BRANCH], src, self.env)
+        run_git(["push", "-u", "origin", self.BRANCH], src, self.env)
+        return src
+
+    def _remote_branch(self, name):
+        out = run_git(["ls-remote", self.url(name)], self.work, self.env).stdout
+        found = [line.split()[0] for line in out.splitlines() if line.endswith(self.BRANCH)]
+        return found[0] if found else None
+
+    def test_force_with_lease_on_a_non_ascii_branch(self):
+        src = self._pushed("quoted_lease")
+        run_git(["commit", "--amend", "-q", "-m", "amended"], src, self.env)
+        proc = run_git(["push", "--force-with-lease", "origin", self.BRANCH], src, self.env, check=False)
+        self.assertEqual(proc.returncode, 0, f"{proc.stdout}\n{proc.stderr}")
+        head = run_git(["rev-parse", "HEAD"], src, self.env).stdout.strip()
+        self.assertEqual(self._remote_branch("quoted_lease"), head)
+
+    def _someone_else_pushes(self, name):
+        other = self.work / f"clone_{name}"
+        run_git(["clone", "--branch", self.BRANCH, self.url(name), str(other)], self.work, self.env)
+        commit_file(other, "c.txt", "elsewhere\n", "someone else", self.env)
+        run_git(["push", "origin", self.BRANCH], other, self.env)
+        return self._remote_branch(name)
+
+    def test_force_if_includes_pushes_work_that_includes_the_remote(self):
+        src = self._pushed("includes_ok")
+        run_git(["commit", "--amend", "-q", "-m", "amended"], src, self.env)
+        proc = run_git(["push", "--force-with-lease", "--force-if-includes", "origin", self.BRANCH],
+                       src, self.env, check=False)
+        if "unknown option" in proc.stderr:
+            self.skipTest("this git has no --force-if-includes (before 2.30)")
+        self.assertEqual(proc.returncode, 0, f"{proc.stdout}\n{proc.stderr}")
+
+    def test_force_if_includes_refuses_a_fetched_but_unmerged_update(self):
+        src = self._pushed("includes_stale")
+        moved = self._someone_else_pushes("includes_stale")
+        # A background fetch: the tracking ref now matches, so the lease alone would pass.
+        run_git(["fetch", "-q", "origin"], src, self.env)
+        run_git(["commit", "--amend", "-q", "-m", "amended"], src, self.env)
+        proc = run_git(["push", "--force-with-lease", "--force-if-includes", "origin", self.BRANCH],
+                       src, self.env, check=False)
+        if "unknown option" in proc.stderr:
+            self.skipTest("this git has no --force-if-includes (before 2.30)")
+        self.assertNotEqual(proc.returncode, 0, f"{proc.stdout}\n{proc.stderr}")
+        self.assertIn("rejected", proc.stderr)
+        self.assertEqual(self._remote_branch("includes_stale"), moved)
+
+
 class TestHarnessDoesNotNeedAmbientGitIdentity(E2ETestCase):
     """`commit_file` must not depend on the machine's git identity.
 

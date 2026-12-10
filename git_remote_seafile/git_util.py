@@ -1153,3 +1153,40 @@ def get_git_config_int(key: str, default: int) -> int:
         sys.stderr.flush()
         return default
 
+
+_C_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
+
+
+def c_unquote(text: str) -> str | None:
+    """Undo git's C-style quoting (``quote_c_style``); ``None`` if *text* is not that.
+
+    The input is the whole quoted string, quotes included.  Octal escapes are
+    bytes of the UTF-8 name, so they are joined before decoding.
+    """
+    if len(text) < 2 or not (text.startswith('"') and text.endswith('"')):
+        return None
+    body = text[1:-1]
+    out = bytearray()
+    i = 0
+    while i < len(body):
+        char = body[i]
+        if char == '"':
+            return None
+        if char != "\\":
+            out += char.encode("utf-8")
+            i += 1
+            continue
+        code = body[i + 1:i + 2]
+        if code in _C_ESCAPES:
+            out.append(_C_ESCAPES[code])
+            i += 2
+            continue
+        octal = body[i + 1:i + 4]
+        if len(octal) != 3 or octal[0] not in "0123" or any(c not in "01234567" for c in octal):
+            return None
+        out.append(int(octal, 8))
+        i += 4
+    try:
+        return out.decode("utf-8")
+    except UnicodeDecodeError:
+        return None
