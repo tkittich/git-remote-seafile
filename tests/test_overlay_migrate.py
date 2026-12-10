@@ -76,8 +76,9 @@ class TheLock(_Old):
         self.old_put("a.txt", b"alpha")
         failed = [(overlay_migrate.Layer("migrated/_unpinned", {}), overlay_put.PutResult("failed", why="no"))]
         with mock.patch.object(overlay_migrate, "write_plan", return_value=failed):
-            code, _out, _err = self.sf("migrate")
+            code, out, err = self.sf("migrate")
         self.assertEqual(code, 1)
+        self.assertIn("migrated/_unpinned/ was not written: no", out + err)
         self.assertFalse(self.old_client().locked)
 
     def test_init_locks_a_store_it_makes(self):

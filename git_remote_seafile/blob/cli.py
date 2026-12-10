@@ -747,8 +747,8 @@ def _gc(args: argparse.Namespace) -> int:
     risk = None
     try:
         risk = base.client.hidden_history_risk(base.repo_id, noun="pins")
-    except Exception:
-        risk = None
+    except Exception as exc:
+        risk = f"could not check whether some pins are hidden from this account ({type(exc).__name__}: {exc})"
     if risk:
         _err("Warning: " + risk)
     report = gcreport.scan(base)
