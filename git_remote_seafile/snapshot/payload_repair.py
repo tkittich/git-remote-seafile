@@ -61,7 +61,7 @@ def _scratch_copy(source: Path, rel: str, sha: str, size: int) -> "Path | None":
         raise
 
 
-def _repair_object(
+def repair_object(
     client: Any, rid: str, directory: str, source: Path, rel: str, sha: str, size: int,
     meter: "climb._ByteMeter | None",
 ) -> str:

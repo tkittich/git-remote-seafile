@@ -2719,18 +2719,18 @@ class PayloadRetentionTests(_PayloadFixture):
                 return True
 
         damaged = Fake([{"name": sha, "size": 5}])
-        self.assertEqual(snap._repair_object(damaged, "r", "/d", folder, "f.bin", sha, len(data), None), "stored")
+        self.assertEqual(snap.repair_object(damaged, "r", "/d", folder, "f.bin", sha, len(data), None), "stored")
         uploads = [c for c in damaged.calls if isinstance(c, tuple)]
         self.assertEqual([(u[1], u[2], u[3]) for u in uploads], [(sha, True, data)])
         self.assertNotIn("delete", damaged.calls)
         self.assertNotIn("rename", damaged.calls)
 
-        self.assertEqual(snap._repair_object(Fake([]), "r", "/d", folder, "f.bin", sha, len(data), None), "fresh")
+        self.assertEqual(snap.repair_object(Fake([]), "r", "/d", folder, "f.bin", sha, len(data), None), "fresh")
         again = Fake([{"name": sha, "size": len(data)}])
-        self.assertEqual(snap._repair_object(again, "r", "/d", folder, "f.bin", sha, len(data), None), "stored")
+        self.assertEqual(snap.repair_object(again, "r", "/d", folder, "f.bin", sha, len(data), None), "stored")
         self.assertEqual([c for c in again.calls if c != "list"], [])
         a_folder = Fake([{"name": sha, "type": "dir"}])
-        self.assertTrue(snap._repair_object(a_folder, "r", "/d", folder, "f.bin", sha, len(data), None).startswith("failed:"))
+        self.assertTrue(snap.repair_object(a_folder, "r", "/d", folder, "f.bin", sha, len(data), None).startswith("failed:"))
         self.assertEqual([c for c in a_folder.calls if c != "list"], [])
 
     def test_a_folder_that_appears_while_the_repair_copy_is_made_is_never_overwritten(self):
@@ -2752,7 +2752,7 @@ class PayloadRetentionTests(_PayloadFixture):
                 Fake.uploads += 1
                 return True
 
-        verdict = snap._repair_object(Fake(), "r", "/d", folder, "f.bin", sha, len(data), None)
+        verdict = snap.repair_object(Fake(), "r", "/d", folder, "f.bin", sha, len(data), None)
         self.assertTrue(verdict.startswith("failed:"), verdict)
         self.assertEqual(Fake.uploads, 0)
 
@@ -2766,7 +2766,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def upload_file(self, *a, **kw):
                 raise AssertionError("no upload")
 
-        verdict = snap._repair_object(Fake(), "r", "/d", pathlib.Path("."), "f.bin", sha, 1 << 30, None)
+        verdict = snap.repair_object(Fake(), "r", "/d", pathlib.Path("."), "f.bin", sha, 1 << 30, None)
         self.assertIn("is not repaired in place", verdict)
         self.assertTrue(verdict.startswith("failed:"))
 
@@ -2787,7 +2787,7 @@ class PayloadRetentionTests(_PayloadFixture):
                 Fake.uploads += 1
                 return True
 
-        self.assertEqual(snap._repair_object(Fake(), "r", "/d", folder, "f.bin", sha, len(data), None), "changed")
+        self.assertEqual(snap.repair_object(Fake(), "r", "/d", folder, "f.bin", sha, len(data), None), "changed")
         self.assertEqual(Fake.uploads, 0)
 
     def test_a_copy_of_the_wrong_size_is_never_moved_onto_the_name(self):

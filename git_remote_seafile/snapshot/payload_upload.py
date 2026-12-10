@@ -322,7 +322,7 @@ def _commit_object(client: Any, rid: str, directory: str, temp: str, sha: str, s
     A rename onto a taken name makes ``<sha> (1)`` (CE 13.0.28): that copy is left alone, like every
     other name this code did not just create.  Stored means the listing, after the rename, shows
     a **file** named ``<sha>`` at the expected size (RESUME.md D1 step 5: no reply names anything).
-    A name held at another size is damage: the next run repairs it by overwriting (:func:`_repair_object`);
+    A name held at another size is damage: the next run repairs it by overwriting (:func:`repair_object`);
     nothing is deleted or renamed here.
     """
     from . import payload_repair
@@ -424,7 +424,7 @@ def _upload_all(
             if worker is None:
                 worker = local.client = _open_client(server_url)
             if sha in damaged:
-                verdict = payload_repair._repair_object(worker, rid, directory, source, rel, sha, size, meter)
+                verdict = payload_repair.repair_object(worker, rid, directory, source, rel, sha, size, meter)
                 if verdict == "changed":
                     changed.append(f"{rel}: changed while it was being copied for a repair; run again")
                     changed_paths.append(rel)
