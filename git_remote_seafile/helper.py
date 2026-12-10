@@ -286,6 +286,9 @@ class RemoteHelper:
     #: ref must not exist".  Replaced, never mutated, so the class default is
     #: safe to share.
     cas_expect: dict[str, str] = {}
+    #: ``{ref: sha}`` as the last ``list`` showed it to git.  A deletion is refused
+    #: when the ref has moved since.  Replaced, never mutated.
+    _advertised: dict[str, str] = {}
     #: An ``option cas`` value that could not be read.  Git ignores the reply
     #: to that option, so answering ``unsupported`` does not stop the push: a
     #: leased deletion would go ahead unchecked.  Every push is refused instead.
@@ -614,6 +617,7 @@ class RemoteHelper:
         # first, the failure is raised while the listing is still empty and git
         # sees a helper that failed, not one that answered wrongly.
         head_content = self.client.get_file_text(self.repo_id, self._full_path("HEAD"))
+        self._advertised = dict(self._refs_cache)
 
         # A ref this clone fetched before, listed now but unreadable, is not "a planted file":
         # leaving it out makes ``git fetch --prune`` delete it here (a --mirror clone loses the
@@ -1029,6 +1033,14 @@ class RemoteHelper:
                 _proto_error(dst, "remote ref does not exist")
             elif dst in self.cas_expect and existing != self.cas_expect[dst]:
                 _proto_error(dst, "stale info")
+            elif dst not in self.cas_expect and self._advertised.get(dst, existing) != existing:
+                # The wait for the lock can be long, and somebody may have pushed in it.
+                # Git's own server refuses this: a deletion names the value it deletes.
+                _proto_error(
+                    dst,
+                    f"the ref changed since this push listed it (now {existing[:12]}); fetch, "
+                    "look at what was added, and delete it again if you still mean to",
+                )
             elif not lock.verify_ownership():
                 state = lock.ownership_state()
                 _proto_error(

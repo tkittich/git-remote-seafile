@@ -16,6 +16,7 @@ import ast
 import pathlib
 import re
 import sys
+import subprocess
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -114,6 +115,28 @@ class EdgeCaseTests(E2ETestCase):
         client = SeafileClient(server_url=self.stub.base_url, token="t")
         self.assertTrue(client.delete_entry(REPO_ID, ref))            # the delete that was sent for the older value
         self.assertNotIn(ref, self.stub.files[REPO_ID])
+
+    def test_a_delete_of_a_branch_that_moved_since_it_was_listed_is_refused(self):
+        """R23.  Git lists the refs, then the push waits (for the lock, or a slow link) while
+        somebody pushes to the branch.  Deleting it then would take their commits; git's own
+        server refuses that, and so does the helper."""
+        src, c1, c2 = self._two_commits("moved")
+        ref = "/moved/refs/heads/main"
+        self.assertEqual(self.stub.files[REPO_ID][ref].decode().strip(), c1)
+        helper = subprocess.Popen(
+            [sys.executable, "-m", "git_remote_seafile", "origin", self.url("moved")],
+            cwd=str(src), env=dict(self.env, GIT_DIR=str(src / ".git")),
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        )
+        self.addCleanup(helper.kill)
+        helper.stdin.write(b"list for-push\n")
+        helper.stdin.flush()
+        while helper.stdout.readline().strip():
+            pass                                                     # the advertisement
+        run_git(["push", "origin", "main"], src, self.env)           # somebody else: the branch now holds c2
+        out, err = helper.communicate(b"push :refs/heads/main\n\n\n", timeout=120)
+        self.assertIn(b"error refs/heads/main the ref changed since this push listed it", out, err)
+        self.assertEqual(self.stub.files[REPO_ID][ref].decode().strip(), c2)
 
     def test_a_remote_restored_to_an_older_state_takes_a_newer_clone_back(self):
         """R18.  A library restored to an older state takes its branches back with it; a clone that has

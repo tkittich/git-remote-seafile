@@ -73,6 +73,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | R20 | A caching proxy in front of the API | Not supported: an old answer can let an update replace a newer one or two clients hold the lock | LIMIT | none (S17) |
 | R21 | Git 2.34 to 2.36 send `option object-format` with no value | Answered `ok`; any other answer makes git exit 128 without a word | FIXED (after 0.10.19) | `test_helper::TestRemoteHelper::test_object_format_negotiation` |
 | R22 | A `--force-with-lease` value git has quoted (a non-ASCII name, `core.quotePath` on) | Unquoted and enforced. Git ignores the reply to this option, so a value that cannot be read refuses the push | FIXED (after 0.10.19) | `test_helper::TestRemoteHelper::test_a_quoted_cas_value_is_read`; `test_helper::TestRemoteHelper::test_a_push_after_an_unreadable_lease_is_refused`; `test_e2e::TestLeaseOptionsAsGitSendsThem::test_force_with_lease_on_a_non_ascii_branch` |
+| R23 | Somebody pushes to a branch while another machine's delete of it waits for the lock | Refused: the ref is not what that push listed | GUARD | `test_edge_cases::EdgeCaseTests::test_a_delete_of_a_branch_that_moved_since_it_was_listed_is_refused` |
 
 ## 3. The lock
 
