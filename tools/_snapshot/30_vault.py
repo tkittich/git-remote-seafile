@@ -377,13 +377,22 @@ def folder_with_case_pair(source: Path, excludes: "list[str] | tuple[str, ...]" 
         rel = "" if rel == "." else rel + "/"
         names: dict[str, str] = {}
         keep: list[str] = []
+        # Excludes are asked about folders (to leave them unentered) and about a pair that was found,
+        # not about every file: matching each name against each pattern doubled the walk.
+        def left_out(name: str, here: str = rel) -> bool:
+            return any(exclude_matches(here + name, pat) for pat in excludes)
+
         for name, is_dir in [(d, True) for d in dirnames] + [(f, False) for f in filenames]:
-            if name == ".git" or any(exclude_matches(rel + name, pat) for pat in excludes):
+            if name == ".git" or (is_dir and left_out(name)):
                 continue
-            key = ignorecase_key(name)
-            if key in names:
+            # git precomposes names on macOS before it compares them.
+            key = ignorecase_key(name if name.isascii() else unicodedata.normalize("NFC", name))
+            if key not in names:
+                names[key] = name
+            elif left_out(names[key]):
+                names[key] = name
+            elif not left_out(name):
                 return rel.rstrip("/") or ".", names[key], name
-            names[key] = name
             if is_dir:
                 try:     # a junction is not followed, as git does not follow it
                     if getattr(os.lstat(extended_path(Path(dirpath, name))), "st_file_attributes", 0) & 0x400:
@@ -411,10 +420,12 @@ def _source_case_rule(source: Path, vault_config: dict[str, list[str]],
     return (False, pair) if pair else (folds, None)
 
 
-def _case_pair_note(pair: "tuple[str, str, str]") -> str:
+def _case_pair_note(pair: "tuple[str, str, str]", preview: bool = False) -> str:
     folder, first, second = pair
+    then = ("A real run records both, and the vault then keeps names apart by case. " if preview else
+            "Both are recorded, and this vault keeps names apart by case from now on. ")
     return (f"Note: the folder {folder!r} holds both {first!r} and {second!r}, names that differ only "
-            "in case. Both are recorded, and this vault keeps names apart by case from now on. "
+            "in case. " + then +
             "An ordinary Windows or macOS folder cannot hold both, so restore into a case-sensitive one.")
 
 
@@ -433,7 +444,7 @@ def note_case_rule_unapplied(vault: Path, source: Path,
         vault_config = _read_local_config_map(vault)
     folds, pair = _source_case_rule(source, vault_config, excludes)
     if pair:
-        print(_case_pair_note(pair), file=sys.stderr, flush=True)
+        print(_case_pair_note(pair, preview=True), file=sys.stderr, flush=True)
     if folds is None:
         return
     wanted = "true" if folds else "false"

@@ -2232,6 +2232,16 @@ class StaleLockTests(_SnapshotFixture):
         self.assertIn("another machine or container with this host name", err)
         self.assertTrue(lock.exists(), "the other holder's lock was removed")
 
+    def test_a_reboot_of_the_same_machine_is_not_another_place(self):
+        with unittest.mock.patch.object(snap, "_in_container", return_value=False):
+            self.assertTrue(snap.lock_from_here("aaaa.boot1.ns1", "aaaa.boot2.ns2"), "rebooted")
+            self.assertFalse(snap.lock_from_here("aaaa.boot1.ns1", "aaaa.boot1.ns2"), "another namespace now")
+            self.assertFalse(snap.lock_from_here("bbbb.boot1.ns1", "aaaa.boot2.ns2"), "another machine")
+            self.assertFalse(snap.lock_from_here("-.boot1.ns1", "-.boot2.ns2"), "no machine id: cannot tell")
+        with unittest.mock.patch.object(snap, "_in_container", return_value=True):
+            self.assertFalse(snap.lock_from_here("aaaa.boot1.ns1", "aaaa.boot2.ns2"), "an image's machine id")
+        self.assertTrue(snap.lock_from_here("0123456789abcdef", "0123456789abcdef"))
+
     def test_a_dead_run_of_this_machine_is_still_reclaimed(self):
         self.assertEqual(self.snapshot()[0], 0)
         lock = self.vault / ".git" / "seafile-snapshot.lock"

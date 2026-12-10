@@ -490,20 +490,15 @@ def case_twins(work_tree: Path, kept: list[str]) -> list[str]:
 
 
 def drop_twin_spellings(git_dir: Path, work_tree: Path) -> None:
-    """After a plain ``git add -A`` on a volume that folds case: drop an index entry that is the old spelling of a file.
+    """After staging: drop an index entry that is the old spelling of a file.
 
     ``case_twins`` does this for the filtered route; the unfiltered route (every run on macOS and Linux with no
     exclude) never read the index, so ``Über.txt`` renamed to ``über.txt`` stayed in every snapshot beside the new
     name on APFS (review c305b0a fable-S1-10, reproduced on macOS CI).  Only index entries sharing a folded name are
     looked at, so a tree without twins costs one ``ls-files``.
     """
-    # Also in a vault made case-sensitive for one folder of a folding source: a file renamed by case
-    # elsewhere still answers to its old name.  Two real files are never one `samestat`, so both stay.
-    if not any(
-        git(git_dir, work_tree, ["config", "--bool", key], cwd=work_tree, check=False).stdout.strip() == "true"
-        for key in ("core.ignorecase", "snapshot.casepairs")
-    ):
-        return
+    # Whatever the vault's case rule: only ``samestat`` decides that two entries are one file, so two
+    # real files always stay.  The cost is one ``ls-files``.
     entries = [p for p in git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0") if p]
     old = old_spellings(work_tree, entries)
     if old:

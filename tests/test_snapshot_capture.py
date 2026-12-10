@@ -214,6 +214,18 @@ class CasePairTests(_Fixture):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual([f for f in self.vault_files() if f.lower() == "readme.txt"], ["README.txt"])
 
+    def test_an_embedded_repository_renamed_by_case_is_recorded_once(self):
+        self.write("Readme.txt")
+        self.sensitive_folder("data")
+        self.write("Lib/x.py", b"print()\n")
+        subprocess.run(["git", "-C", str(self.src / "Lib"), "init", "-q"], check=True, capture_output=True)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        os.rename(self.src / "Lib", self.src / "lib")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual([f for f in self.vault_files() if f.lower() == "lib/x.py"], ["lib/x.py"])
+
     def test_a_pair_is_found_and_reported_whatever_the_disk(self):
         """The same without a volume that can hold a pair: the listing is made up."""
         listing = [(str(self.src), ["data"], ["Readme.txt"]),
@@ -223,6 +235,9 @@ class CasePairTests(_Fixture):
             self.assertEqual(snap.folder_with_case_pair(self.src), ("data", "x.txt", "X.txt"))
         with unittest.mock.patch.object(snap, "walk_long", return_value=iter(listing)):
             self.assertIsNone(snap.folder_with_case_pair(self.src, ["data"]), "an excluded folder is not asked")
+        with unittest.mock.patch.object(snap, "walk_long", return_value=iter(listing)):
+            self.assertIsNone(snap.folder_with_case_pair(self.src, ["X.txt"]), "an excluded pair is no pair")
+        self.assertIn("A real run records both", snap._case_pair_note(("data", "x", "X"), preview=True))
 
 
 class RestoreTests(_Fixture):

@@ -130,11 +130,14 @@ def machine_token() -> str | None:
 
     A pid is only meaningful where it was taken.  The host name did not say where: two containers
     started with one name, or two machines sharing a vault over a share, each found the other's pid
-    "not running" and took its live lock (EDGE_CASES P28).  Windows' MachineGuid; on Linux the
-    machine id and the pid namespace.  ``None`` where neither can be read (the host name then
+    "not running" and took its live lock (EDGE_CASES P28).  Windows' MachineGuid; on Linux three
+    parts, machine id, boot id and pid namespace, joined by dots so that :func:`lock_from_here` can
+    tell a reboot from another place.  ``None`` where nothing can be read (the host name then
     decides, as before).
     """
-    parts: list[str] = []
+    def short(text: str) -> str:
+        return hashlib.sha256(text.encode()).hexdigest()[:16] if text else "-"
+
     if os.name == "nt":
         try:
             import winreg
@@ -143,22 +146,46 @@ def machine_token() -> str | None:
                 winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography",  # type: ignore[attr-defined,unused-ignore]
                 0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY,  # type: ignore[attr-defined,unused-ignore]
             ) as key:
-                parts.append(str(winreg.QueryValueEx(key, "MachineGuid")[0]))  # type: ignore[attr-defined,unused-ignore]
+                guid = str(winreg.QueryValueEx(key, "MachineGuid")[0])  # type: ignore[attr-defined,unused-ignore]
         except (ImportError, OSError):
             return None
-    else:
-        for name in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+        return short(guid) if guid else None
+
+    def read(*names: str) -> str:
+        for name in names:
             try:
-                parts.append(Path(name).read_text(encoding="ascii").strip())
-                break
+                return Path(name).read_text(encoding="ascii").strip()
             except (OSError, UnicodeDecodeError):
                 continue
-        try:
-            parts.append(os.readlink("/proc/self/ns/pid"))
-        except OSError:
-            pass
-    joined = "|".join(p for p in parts if p)
-    return hashlib.sha256(joined.encode()).hexdigest()[:16] if joined else None
+        return ""
+
+    try:
+        namespace = os.readlink("/proc/self/ns/pid")
+    except OSError:
+        namespace = ""
+    parts = [short(read("/etc/machine-id", "/var/lib/dbus/machine-id")),
+             short(read("/proc/sys/kernel/random/boot_id")), short(namespace)]
+    return ".".join(parts) if any(p != "-" for p in parts) else None
+
+
+def _in_container() -> bool:
+    return any(os.path.exists(marker) for marker in ("/.dockerenv", "/run/.containerenv"))
+
+
+def lock_from_here(recorded: str, mine: str) -> bool:
+    """Whether a lock's machine token means a pid can be judged here.
+
+    The same token does.  So does the same machine id after a reboot, outside a container: every
+    process of the earlier boot is gone (a WSL distribution gets a new pid namespace each time, and
+    without this its scheduled snapshot stayed locked for good after one killed run).  A container's
+    machine id comes from its image, so there nothing but an exact match counts.
+    """
+    if recorded == mine:
+        return True
+    then, now = recorded.split("."), mine.split(".")
+    if len(then) != 3 or len(now) != 3 or "-" in (then[0], then[1], now[1]):
+        return False
+    return then[0] == now[0] and then[1] != now[1] and not _in_container()
 
 
 class VaultLock:
@@ -200,7 +227,7 @@ class VaultLock:
         except OSError:
             return False
         mine = machine_token()
-        return len(parts) > 3 and mine is not None and parts[3] != mine
+        return len(parts) > 3 and mine is not None and not lock_from_here(parts[3], mine)
 
     def _remove_if_still(self, holder: tuple[str, int, str | None]) -> bool:
         """Remove the lock file only if it is still the one that was judged dead.
