@@ -212,6 +212,31 @@ class PruneTests(_Fixture):
         self.assertEqual(self.stored(self.main), {"pack"})
 
 
+class TheRecordMustReadBack(unittest.TestCase):
+    """A delete follows on the strength of the record, so an upload answered 2xx that did not land counts as
+    not recorded (review of 0.10.19)."""
+
+    def _write(self, client):
+        said: list[str] = []
+        ok = prune._write_record(client, "r", "/aside", {}, {"refs/heads/main": "a" * 40}, {}, [], {}, said.append)
+        return ok, " ".join(said)
+
+    def test_a_write_that_did_not_land_is_not_recorded(self):
+        client = unittest.mock.MagicMock()
+        with unittest.mock.patch.object(prune, "read_listed_text", return_value='{"aside": ["old.pack"]}'):
+            ok, said = self._write(client)
+        self.assertFalse(ok)
+        self.assertIn("the record of what this run saw did not read back", said)
+
+    def test_a_write_that_reads_back_is_recorded(self):
+        written = {}
+        client = unittest.mock.MagicMock()
+        client.upload_file.side_effect = lambda rid, folder, name, body, **kw: written.update(body=body.decode())
+        with unittest.mock.patch.object(prune, "read_listed_text", side_effect=lambda *a: written["body"]):
+            ok, said = self._write(client)
+        self.assertTrue(ok, said)
+
+
 class PruneRefusalTests(_Fixture):
     def refused(self, why: str) -> None:
         before = {k: v for k, v in self.stub.files[REPO_ID].items() if "/objects/" in k}

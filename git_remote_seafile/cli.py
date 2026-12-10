@@ -949,6 +949,8 @@ def _cmd_set_head(rest: list[str]) -> int:
         # target branch exists.
         old_head = helper.client.get_file_text(helper.repo_id, helper.repo_path + "/HEAD")
         head_content = f"ref: {head_target}\n".encode("utf-8")
+        # ``replace=1`` onto a folder takes the folder and everything in it (tests/server_contract.py).
+        helper.client.refuse_folder(helper.repo_id, helper.repo_path.rstrip("/") + "/HEAD")
         helper.client.upload_file(
             helper.repo_id,
             helper.repo_path,

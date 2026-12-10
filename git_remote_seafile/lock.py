@@ -482,7 +482,7 @@ class RemoteLock:
             if not quiet and not self._said_no_clock:
                 self._said_no_clock = True
                 sys.stderr.write(
-                    "Note: the server sent no Date header, so a lock ticket that looks expired on this "
+                    "Warning: the server sent no Date header, so a lock ticket that looks expired on this "
                     "machine's clock is left in place. If no push is running, "
                     "'git-remote-seafile unlock --force <url>' removes it."
                     "\n"
@@ -820,9 +820,14 @@ class RemoteLock:
                     new_holder = winner_nonce != last_winner
                     last_winner, last_position, last_stamp = winner_nonce, position, winner.get("timestamp")
                     if timed_out():
+                        held_for = f"Lock expires in {max(0, int(winner_exp - now))}s."
+                        if winner_exp <= now and getattr(self.client, "server_time_measured", None) is False:
+                            held_for = (
+                                "The ticket looks expired, but the server sends no Date header, so it is not "
+                                "removed. If no push is running, run 'git-remote-seafile unlock --force <url>'."
+                            )
                         raise RepositoryLockedError(
-                            f"Repository is locked by '{winner_owner}' on '{winner_mach}'. "
-                            f"Lock expires in {max(0, int(winner_exp - now))}s."
+                            f"Repository is locked by '{winner_owner}' on '{winner_mach}'. {held_for}"
                         )
                     if new_holder or time.monotonic() - last_said >= 15.0:
                         last_said = time.monotonic()

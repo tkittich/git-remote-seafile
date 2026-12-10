@@ -8,7 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 - Lock: when the server sends no `Date` header, another client's lock ticket that only looks expired on this machine's clock is no longer removed (a clock running ahead would delete a holder that is alive). A note says so; `unlock --force <url>` removes a ticket that is really left over.
-- `set-head` reads HEAD back and fails when the write did not land, instead of reporting success.
+- `set-head` reads HEAD back and fails when the write did not land, instead of reporting success; it also refuses to write where HEAD is a folder.
+- `gc --prune` reads its record back before it deletes on the strength of it: an upload answered with success that did not land could leave a pack restored from the trash due at once, with no grace period.
 - Tests: every write to the server is listed with how its outcome is known (`tests/test_write_sites.py`); the contract suite covers `update-api` on a deleted, absent or unknown head, `replace=1` onto a folder and writers at once.
 
 ## [0.10.18] - 2026-12-10

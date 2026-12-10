@@ -439,8 +439,10 @@ class TestConcurrencyAndLocking(unittest.TestCase):
         client.server_time_measured = False
         lock = RemoteLock(client, "repo1", "/path", timeout=0, lease=60, settle=0)
         with patch("sys.stderr", new_callable=io.StringIO) as err:
-            with self.assertRaises(RepositoryLockedError):
+            with self.assertRaises(RepositoryLockedError) as raised:
                 lock.acquire()
+        self.assertIn("The ticket looks expired, but the server sends no Date header", str(raised.exception))
+        self.assertNotIn("expires in 0s", str(raised.exception))
         self.assertIn("/path/.git-lock.d/alice-nonce.json", store.files)
         self.assertIn("the server sent no Date header, so a lock ticket that looks expired", err.getvalue())
         self.assertEqual(err.getvalue().count("sent no Date header"), 1, "said once, not on every poll")

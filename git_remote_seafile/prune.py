@@ -412,6 +412,12 @@ def _write_record(client: SeafileClient, repo_id: str, folder: str, before: dict
         client.mkdir_p(repo_id, folder)
         client.upload_file(repo_id, folder, _RECORD, json.dumps(record, sort_keys=True).encode("utf-8"),
                            replace=True)
+        # Read back: a delete follows on the strength of this record.  An upload answered 2xx that did not
+        # land left the old one, and a pack restored from the trash was then due at once, with no grace.
+        landed = read_listed_text(client, repo_id, f"{folder}/{_RECORD}")
+        if json.loads(landed or "null") != record:
+            say("Warning: the record of what this run saw did not read back as written")
+            return False
     except Exception as exc:
         say(f"Warning: could not record what this run saw ({exc})")
         return False
