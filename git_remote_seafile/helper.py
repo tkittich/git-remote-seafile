@@ -109,6 +109,13 @@ _IGNORED_REQUESTS = {
 }
 
 
+#: A deletion of a ref that no longer holds what ``list`` showed git.
+_REF_MOVED = (
+    "the ref changed since this push listed it (now {now}); fetch, "
+    "look at what was added, and delete it again if you still mean to"
+)
+
+
 #: The error after a ref write or delete whose lease was then proven lost.  The client
 #: whose push this one may have replaced was told ``ok``; its commits are only in its
 #: own clone until it pushes again, which is what the reader has to pass on (review
@@ -131,7 +138,10 @@ def _proto_error(dst: str, message: object) -> None:
     """
     # An exception with no text (a bare TimeoutError) would leave git printing a
     # rejection with an empty reason.
-    reason = _flatten(message) or f"{type(message).__name__} (no further detail)"
+    reason = _flatten(message) or (
+        f"{type(message).__name__} (no further detail)" if isinstance(message, BaseException)
+        else "no further detail"
+    )
     sys.stdout.write(f"error {dst} {reason}\n")
 
 
@@ -935,7 +945,13 @@ class RemoteHelper:
         if opt in self._said_ignored:
             return
         self._said_ignored = self._said_ignored | {opt}
-        sys.stderr.write(f"Note: seafile:// remotes do not support this; {_IGNORED_REQUESTS[opt]}.\n")
+        text = _IGNORED_REQUESTS[opt]
+        if opt == "filter":
+            text += (
+                ". A clone made with --filter asks again on every fetch; "
+                f"'git config --unset remote.{self.remote_name}.partialclonefilter' stops that"
+            )
+        sys.stderr.write(f"Note: seafile:// remotes do not support this; {text}.\n")
         sys.stderr.flush()
 
     def _accept_cas(self, value: str) -> bool:
@@ -953,6 +969,10 @@ class RemoteHelper:
         if not sep or not ref.startswith("refs/") or (sha and not HEX_SHA_RE.fullmatch(sha)):
             self.unreadable_lease = value
             return False
+        if set(sha) == {"0"}:
+            # "The ref must not exist", as git spells it (``--force-with-lease`` of a
+            # branch with no tracking ref).  Compared as an id it never matched.
+            sha = ""
         self.cas_expect = {**self.cas_expect, ref: sha}
         return True
 
@@ -989,6 +1009,8 @@ class RemoteHelper:
                         _proto_error(dst, "remote ref does not exist")
                     elif dst in self.cas_expect and current != self.cas_expect[dst]:
                         _proto_error(dst, "stale info")
+                    elif dst not in self.cas_expect and self._advertised.get(dst, current) != current:
+                        _proto_error(dst, _REF_MOVED.format(now=current[:12]))
                     else:
                         sys.stdout.write(f"ok {dst}\n")
                     continue
@@ -1036,11 +1058,7 @@ class RemoteHelper:
             elif dst not in self.cas_expect and self._advertised.get(dst, existing) != existing:
                 # The wait for the lock can be long, and somebody may have pushed in it.
                 # Git's own server refuses this: a deletion names the value it deletes.
-                _proto_error(
-                    dst,
-                    f"the ref changed since this push listed it (now {existing[:12]}); fetch, "
-                    "look at what was added, and delete it again if you still mean to",
-                )
+                _proto_error(dst, _REF_MOVED.format(now=existing[:12]))
             elif not lock.verify_ownership():
                 state = lock.ownership_state()
                 _proto_error(
@@ -1325,11 +1343,13 @@ class RemoteHelper:
                 if have_idx and have_pack:
                     continue
                 started = time.monotonic()
+                idx_sent = False
                 try:
                     if not have_idx:
                         self.client.upload_file(
                             self.repo_id, pack_dir, idx_name, up_idx, replace=True
                         )
+                        idx_sent = True
                     started = time.monotonic()
                     if not have_pack:
                         self.client.upload_file(
@@ -1359,7 +1379,7 @@ class RemoteHelper:
                         except Exception:
                             gone = False
                         # Only a file known to have landed: the others may never have existed.
-                        if not gone and name in landed:
+                        if not gone and (name in landed or (idx_sent and name == idx_name)):
                             sys.stderr.write(
                                 f"Warning: could not remove {pack_dir}/{name}, left by the refused "
                                 "attempt. 'git-remote-seafile gc <url>' tidies it up.\n"

@@ -16,7 +16,8 @@ Git 2.34 to 2.36 work again, and failures that said nothing now say what happene
 - Failures are no longer silent where they were: `--depth`, `--shallow-since`, `--deepen`, `--filter`, `--refetch` and `-4`/`-6` say that they are ignored on a `seafile://` remote; a push that cannot remove its own lock file warns that others may have to wait; a branch deletion that cannot be read back, a refused upload whose leftover cannot be removed, an unreadable `ccnet/seafile.ini` and a failing `git cat-file` are reported; a process stopped by a termination signal says so; an error with no text shows its type.
 - Deleting a branch or tag that somebody pushed to while your push was waiting is refused ("the ref changed since this push listed it"), as a plain git server does. Before, their new commits were deleted with it. A delete request that reaches the server late is still not detected.
 - `repair` on a URL with no branch or tag (a mistyped path) failed to say so: it printed "nothing to repair" and exited 0. It now exits 1 and says nothing was checked. "Library not found" mentions that a library of somebody else's has to be shared with the account.
-- `git push --force-if-includes` works (git does that check itself); it failed with "helper seafile does not support --force-if-includes".
+- `git push --force-if-includes` works (git does that check itself); it failed with "helper seafile does not support --force-if-includes". With `push.useForceIfIncludes=true` in git's config, every push failed that way.
+- `git push --force-with-lease` of a new branch was refused as `stale info`: git says "must not exist" with an all-zero id, which was compared as a commit.
 
 ## [0.10.19] - 2026-12-10
 

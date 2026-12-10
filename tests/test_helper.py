@@ -785,6 +785,26 @@ class TestRemoteHelper(unittest.TestCase):
         self.assertEqual(h.cas_expect, {"refs/heads/café": sha})
         self.assertIsNone(h.unreadable_lease)
 
+    def test_an_all_zero_lease_means_the_ref_must_not_exist(self):
+        h = make_helper()
+        out = io.StringIO()
+        lines = f"option cas refs/heads/new:{'0' * 40}\noption cas refs/heads/long:{'0' * 64}\n"
+        with patch("sys.stdin", io.StringIO(lines)), patch("sys.stdout", out):
+            h.run()
+        self.assertEqual(out.getvalue().split(), ["ok", "ok"])
+        self.assertEqual(h.cas_expect, {"refs/heads/new": "", "refs/heads/long": ""})
+
+    def test_a_dry_run_delete_of_a_moved_ref_says_so(self):
+        h = make_helper()
+        h.client = MagicMock()
+        h._repo_id = "repo1"
+        h.client.get_file_text.return_value = "b" * 40
+        h._advertised = {"refs/heads/x": "a" * 40}
+        out = io.StringIO()
+        with patch("sys.stdout", out):
+            h._push_dry_run([":refs/heads/x"])
+        self.assertIn("error refs/heads/x the ref changed since this push listed it", out.getvalue())
+
     def test_a_push_after_an_unreadable_lease_is_refused(self):
         """Git ignores the reply to ``option cas``, so the push has to refuse."""
         for dry_run in (False, True):

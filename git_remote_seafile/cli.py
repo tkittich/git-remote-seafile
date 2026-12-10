@@ -1126,6 +1126,8 @@ def _cmd_snapshot(rest: list[str]) -> int:
     from .snapshot_tool import main as snapshot_main
     try:
         return int(snapshot_main(rest))
+    except _Terminated:
+        raise  # main() reports it
     except SystemExit as exc:  # argparse: --help, or a usage error
         return int(exc.code) if isinstance(exc.code, int) else (0 if exc.code is None else 2)
 

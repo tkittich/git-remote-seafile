@@ -177,6 +177,18 @@ class FailuresThatUsedToBeSilentTests(unittest.TestCase):
         self.assertEqual(err.count("--filter is ignored"), 1)
         self.assertIn("remotes do not support this", err)
 
+    def test_the_filter_note_says_how_to_stop_it_repeating(self):
+        _, err = self._protocol("option filter blob:none\n")
+        self.assertIn("git config --unset remote.origin.partialclonefilter", err)
+
+    def test_a_termination_during_the_snapshot_subcommand_is_reported(self):
+        err = io.StringIO()
+        with patch("git_remote_seafile.snapshot_tool.main", side_effect=cli._Terminated(143)), \
+                patch("sys.argv", ["git-remote-seafile", "snapshot"]), patch("sys.stderr", err), \
+                self.assertRaises(SystemExit):
+            cli.main()
+        self.assertIn("stopped by a termination signal", err.getvalue())
+
     def test_an_option_nobody_asked_for_stays_quiet(self):
         _, err = self._protocol("option deepen-relative false\noption followtags true\noption cloning true\n")
         self.assertEqual(err, "")

@@ -1096,6 +1096,13 @@ class TestLeaseOptionsAsGitSendsThem(E2ETestCase):
         run_git(["push", "origin", self.BRANCH], other, self.env)
         return self._remote_branch(name)
 
+    def test_force_with_lease_publishes_a_new_branch(self):
+        """Git sends an all-zero id for a branch it has no tracking ref of."""
+        src = self._pushed("new_lease")
+        run_git(["checkout", "-q", "-b", "feature"], src, self.env)
+        proc = run_git(["push", "--force-with-lease", "origin", "feature"], src, self.env, check=False)
+        self.assertEqual(proc.returncode, 0, f"{proc.stdout}\n{proc.stderr}")
+
     def test_force_if_includes_pushes_work_that_includes_the_remote(self):
         src = self._pushed("includes_ok")
         run_git(["commit", "--amend", "-q", "-m", "amended"], src, self.env)
