@@ -125,14 +125,51 @@ def pid_is_alive(pid: int) -> bool:
     return True
 
 
+def machine_token() -> str | None:
+    """What tells this machine, or this container, from another with the same host name.
+
+    A pid is only meaningful where it was taken.  The host name did not say where: two containers
+    started with one name, or two machines sharing a vault over a share, each found the other's pid
+    "not running" and took its live lock (EDGE_CASES P28).  Windows' MachineGuid; on Linux the
+    machine id and the pid namespace.  ``None`` where neither can be read (the host name then
+    decides, as before).
+    """
+    parts: list[str] = []
+    if os.name == "nt":
+        try:
+            import winreg
+
+            with winreg.OpenKey(  # type: ignore[attr-defined,unused-ignore]
+                winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Microsoft\Cryptography",  # type: ignore[attr-defined,unused-ignore]
+                0, winreg.KEY_READ | winreg.KEY_WOW64_64KEY,  # type: ignore[attr-defined,unused-ignore]
+            ) as key:
+                parts.append(str(winreg.QueryValueEx(key, "MachineGuid")[0]))  # type: ignore[attr-defined,unused-ignore]
+        except (ImportError, OSError):
+            return None
+    else:
+        for name in ("/etc/machine-id", "/var/lib/dbus/machine-id"):
+            try:
+                parts.append(Path(name).read_text(encoding="ascii").strip())
+                break
+            except (OSError, UnicodeDecodeError):
+                continue
+        try:
+            parts.append(os.readlink("/proc/self/ns/pid"))
+        except OSError:
+            pass
+    joined = "|".join(p for p in parts if p)
+    return hashlib.sha256(joined.encode()).hexdigest()[:16] if joined else None
+
+
 class VaultLock:
     """An exclusive lock so two snapshots cannot interleave.
 
     The lock records the pid and hostname that took it, so one left behind by a
     killed run can be recognised and reclaimed instead of deadlocking the vault
     until someone deletes the file by hand.  Reclamation only happens when the
-    recorded host is *this* host: a pid from another machine means nothing here,
-    and guessing would be worse than refusing.
+    recorded host is *this* host (name, and :func:`machine_token` where the file
+    has one): a pid from another machine means nothing here, and guessing would
+    be worse than refusing.
     """
 
     def __init__(self, git_dir: Path) -> None:
@@ -155,6 +192,15 @@ class VaultLock:
             return parts[0], int(parts[1]), (parts[2] if len(parts) > 2 else None)
         except ValueError:
             return None
+
+    def _from_elsewhere(self) -> bool:
+        """The lock names a machine, and it is not this one.  An older version's lock names none."""
+        try:
+            parts = self.path.read_text(encoding="utf-8").split()
+        except OSError:
+            return False
+        mine = machine_token()
+        return len(parts) > 3 and mine is not None and parts[3] != mine
 
     def _remove_if_still(self, holder: tuple[str, int, str | None]) -> bool:
         """Remove the lock file only if it is still the one that was judged dead.
@@ -213,6 +259,8 @@ class VaultLock:
         host, pid, started = holder
         if host != socket.gethostname():
             return False
+        if self._from_elsewhere():
+            return False
         if pid_is_alive(pid):
             # A live pid is the holder only if it is the *same process*: one
             # whose start time differs is a recycled pid, and the run that took
@@ -242,6 +290,9 @@ class VaultLock:
                         if holder
                         else "an unknown run"
                     )
+                    if holder and holder[0] == socket.gethostname() and self._from_elsewhere():
+                        who += (", on another machine or container with this host name "
+                                "(or this container before it was restarted)")
                     raise SnapshotError(
                         f"another snapshot is running ({who}); lock: {self.path}.\n"
                         f"If you are certain that run is dead, delete the lock "
@@ -250,11 +301,14 @@ class VaultLock:
         else:  # pragma: no cover - the loop always breaks or raises
             raise SnapshotError(f"could not take the lock: {self.path}")
         token = process_start_token(os.getpid())
+        # The machine goes fourth, so only after a start time: an older version reads the third
+        # word as one.
+        machine = machine_token() if token else None
+        record = " ".join(
+            str(part) for part in (socket.gethostname(), os.getpid(), token, machine) if part
+        )
         try:
-            os.write(
-                self._fd,
-                f"{socket.gethostname()} {os.getpid()}{' ' + token if token else ''}".encode(),
-            )
+            os.write(self._fd, record.encode())
             os.fsync(self._fd)
         except OSError as exc:
             # A full disk or a failing share: without this the descriptor

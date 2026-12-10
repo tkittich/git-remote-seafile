@@ -2220,6 +2220,29 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
 class StaleLockTests(_SnapshotFixture):
     """A lock left by a dead run is reclaimed; a live or foreign one is not."""
 
+    def test_a_lock_from_another_machine_with_this_host_name_is_not_reclaimed(self):
+        """Two containers started with one name, sharing a vault: the other's pid means nothing here."""
+        if snap.machine_token() is None:
+            self.skipTest("no machine id on this platform: the host name decides")
+        self.assertEqual(self.snapshot()[0], 0)
+        lock = self.vault / ".git" / "seafile-snapshot.lock"
+        lock.write_text(f"{socket.gethostname()} 4294967295 123 0123456789abcdef", encoding="utf-8")
+        rc, out, err = self.snapshot()
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("another machine or container with this host name", err)
+        self.assertTrue(lock.exists(), "the other holder's lock was removed")
+
+    def test_a_dead_run_of_this_machine_is_still_reclaimed(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        lock = self.vault / ".git" / "seafile-snapshot.lock"
+        mine = snap.machine_token()
+        if mine is None:
+            self.skipTest("no machine id on this platform: the host name decides")
+        lock.write_text(f"{socket.gethostname()} 4294967295 123 {mine}", encoding="utf-8")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("reclaiming a stale lock", out)
+
     def test_a_stale_lock_from_a_dead_process_is_reclaimed(self):
         self.snapshot()
         lock = self.vault / ".git" / "seafile-snapshot.lock"

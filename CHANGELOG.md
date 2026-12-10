@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Snapshot: two machines or containers with the same host name sharing a vault could each take the other's live lock for a dead one, so two runs wrote at once. The lock now records which machine or container took it. After a snapshot is killed inside a container that is then restarted, the lock file has to be deleted by hand once; the message names it.
 - Snapshot: a folder that holds two files differing only in case, inside a source that otherwise ignores case (a WSL folder on Windows, a per-folder case setting), had **one of the two left out of the backup, with exit status 0**. Both are recorded now, and a note says so.
 
 ## [0.10.20] - 2026-12-10
