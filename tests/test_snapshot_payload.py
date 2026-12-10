@@ -19,6 +19,7 @@ import hashlib
 import io
 import json
 import os
+import shlex
 import pathlib
 import shutil
 import subprocess
@@ -80,6 +81,9 @@ class _PayloadFixture(unittest.TestCase):
 
     def setUp(self):
         self.stub.reset()
+        waits = unittest.mock.patch.object(snap.payload_restore, "_DOWNLOAD_WAITS", (0.0, 0.0, 0.0))     # no real pauses
+        waits.start()
+        self.addCleanup(waits.stop)
         self.case = pathlib.Path(tempfile.mkdtemp(prefix="case-", dir=self.work))
         self.addCleanup(remove_tree, self.case)
         self.src = self.case / "src"
@@ -150,16 +154,34 @@ class _PayloadFixture(unittest.TestCase):
             entry["at"] -= seconds * 1_000_000_000
         cache_path.write_text(json.dumps(cache))
 
-    def backdate_pending(self, days: float) -> None:
-        key = f"{self.base}/gc-pending.json"
-        state = json.loads(self.stub.files[REPO_ID][key])
-        old = time.time() - days * DAY
-        self.stub.files[REPO_ID][key] = json.dumps({sha: old for sha in state}).encode()
+    def _marked_orphan(self):
+        """An orphan a first run has set aside; returns its name."""
+        self.assertEqual(self.snapshot()[0], 0)
+        orphan = self.orphan()
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        return orphan
+
+    def age_runs(self, days: float) -> None:
+        """Make every retention run file look *days* old: what is set aside has waited that long."""
+        self._age(f"{self.base}/gc-runs/", days)
+
+    def age_objects(self, days: float = 30) -> None:
+        self._age(f"{self.base}/objects/", days)
+
+    def _age(self, prefix: str, days: float) -> None:
+        for key in self.stub.files[REPO_ID]:
+            if key.startswith(prefix):
+                self.stub.mtimes[(REPO_ID, key)] = int(time.time() - days * DAY)
+
+    def aside(self, key: str) -> "list[str]":
+        return [k for k in self.server_files() if k.startswith(key + ".gc-")]
 
     def orphan(self, content: bytes = b"orphaned object") -> str:
         sha = _sha(content)
         key = f"{self.objects}/{sha[:2]}/{sha}"
         self.stub.files.setdefault(REPO_ID, {})[key] = content
+        self.stub.mtimes[(REPO_ID, key)] = int(time.time() - 30 * DAY)      # old enough to be set aside
         return key
 
     # -- change detection (R4, R6, D6) --------------------------------------------
@@ -1410,11 +1432,14 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 1, out + err)
         self.assertIn("history was rewritten", err)
-        self.assertIn("--payload-accept-loss", err)
+        option = "--payload-accept-rewrite", "refs/heads/snapshot=" + "1" * 12
+        self.assertIn(" ".join(option), err)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 1)                        # still refused: nothing was marked
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1",
-                               "--payload-accept-loss")
+                               "--payload-accept-loss")      # the expiry consent: not this one
+        self.assertEqual(rc, 1, out + err)
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1", *option)
         self.assertEqual(rc, 0, out + err)
 
     def test_keep_that_expires_snapshots_needs_the_acknowledgement(self):
@@ -1717,50 +1742,136 @@ class PayloadHistoryReadTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
 
     # -- the state the delete decision rests on (REVIEW.af9e9e1 T2.1, T2.2, T8.1) -------
-    def _marked_orphan(self):
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertEqual(rc, 0, out + err)
-        return orphan, f"{self.base}/gc-pending.json"
-
-    def test_a_mark_list_that_is_not_an_object_is_refused_not_read_as_empty(self):
-        orphan, key = self._marked_orphan()
-        for text in (b"[]", b'"x"', b"null", b"7"):
-            self.stub.files[REPO_ID][key] = text
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertEqual(rc, 1, (text, out, err))
-            self.assertIn("is not an object", err)
-            self.assertIn("run again", err)
-            self.assertEqual(self.stub.files[REPO_ID][key], text, "a refusal must not rewrite the file")
-            self.assertIn(orphan, self.server_files())
-
-    def test_a_mark_without_a_usable_time_is_marked_afresh_not_treated_as_due(self):
-        """A stamp of -1 made `now - stamp` exceed any grace period: deleted on the next run."""
-        orphan, key = self._marked_orphan()
-        sha = orphan.rsplit("/", 1)[-1]
-        for bad in (-1, 0, True, 4102444800, "yesterday", None):
-            self.stub.files[REPO_ID][key] = json.dumps({sha: bad}).encode()
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertEqual(rc, 0, (bad, out, err))
-            self.assertIn("hold no usable time", out, bad)
-            self.assertIn(orphan, self.server_files(), f"a mark of {bad!r} deleted the object")
-            fresh = json.loads(self.stub.files[REPO_ID][key])[sha]
-            self.assertAlmostEqual(fresh, time.time(), delta=300, msg=bad)
-        self.backdate_pending(2)
-        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertEqual(rc, 0, out + err)
-        self.assertNotIn(orphan, self.server_files(), "a genuine old mark must still be honoured")
 
     def test_a_fence_baseline_that_is_not_an_object_stops_the_delete(self):
         """The wrong-shape half of S3; the unparseable half is tested in PayloadRetentionTests."""
-        orphan, _key = self._marked_orphan()
+        orphan = self._marked_orphan()
         self.stub.files[REPO_ID][f"{self.base}/gc-seen.json"] = b"[]"
-        self.backdate_pending(2)
+        self.age_runs(2)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("is not an object", out + err)
-        self.assertIn(orphan, self.server_files(), "nothing may be deleted without the fence")
+        self.assertTrue(self.aside(orphan), "nothing may be deleted without the fence")
+
+
+class LostRefConsentTests(_PayloadFixture):
+    """A consent to lose a snapshot ref names what is lost (design round 52).  Until 0.10.10 the flag a
+    scheduled ``--payload-keep`` job must carry also accepted a deleted branch."""
+
+    JOB = ("--payload-delete", "--payload-grace-days", "1", "--payload-keep", "5", "--payload-accept-loss")
+
+    def ref(self, name: str) -> str:
+        return f"{self.base[: -len('/payload')]}/{name}"
+
+    def other_branch(self) -> str:
+        """Snapshot, then a second branch holding an object of its own; that object's key."""
+        self.assertEqual(self.snapshot()[0], 0)
+        only = os.urandom(5000)
+        (self.src / "only-on-other.bin").write_bytes(only)
+        rc, out, err = self.snapshot("--branch", "other")
+        self.assertEqual(rc, 0, out + err)
+        self.age_objects()
+        return self.object_key(only)
+
+    def options(self, err: str) -> "list[str]":
+        """The printed options, split as a shell would."""
+        return [word for line in err.splitlines() if line.strip().startswith("--payload-accept-rewrite ")
+                for word in shlex.split(line.split("    (")[0])]
+
+    def job(self, *extra: object) -> "tuple[int, str, str]":
+        return self.gc(*self.JOB, *extra)
+
+    def test_a_keep_job_stops_on_a_deleted_branch_and_nothing_is_touched(self):
+        key = self.other_branch()
+        self.assertEqual(self.job()[0], 0)
+        del self.stub.files[REPO_ID][self.ref("refs/heads/other")]
+        before = self.server_files()
+        for _ in range(2):
+            rc, out, err = self.job()
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("refs/heads/other", err)
+        self.assertIn(key, self.server_files())
+        self.assertEqual(self.server_files(), before)
+
+    def test_a_tag_moved_forward_is_a_lost_ref(self):
+        """Snapshot history is linear, so the old tip stays an ancestor: it must not count as kept."""
+        (self.src / "pinned.bin").write_bytes(os.urandom(5000))
+        key = self.object_key((self.src / "pinned.bin").read_bytes())
+        self.assertEqual(self.snapshot()[0], 0)
+        files = self.stub.files[REPO_ID]
+        files[self.ref("refs/tags/pin")] = files[self.ref("refs/heads/snapshot")]
+        (self.src / "pinned.bin").unlink()
+        self.assertEqual(self.snapshot()[0], 0)
+        self.age_objects()
+        job = ("--payload-delete", "--payload-grace-days", "1", "--payload-keep", "1", "--payload-accept-loss")
+        self.assertEqual(self.gc(*job)[0], 0)
+        files[self.ref("refs/tags/pin")] = files[self.ref("refs/heads/snapshot")]
+        rc, out, err = self.gc(*job)
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("refs/tags/pin", err)
+        self.assertIn(key, self.server_files())
+
+    def test_the_named_loss_is_accepted_once_and_the_value_cannot_stay(self):
+        key = self.other_branch()
+        self.assertEqual(self.job()[0], 0)
+        del self.stub.files[REPO_ID][self.ref("refs/heads/other")]
+        option = self.options(self.job()[2])
+        self.assertEqual(len(option), 2)
+        rc, out, err = self.job(*option)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.aside(key)), 1)
+        rc, out, err = self.job(*option)                       # left in the job: it stops
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("matches no lost ref", err)
+
+    def test_each_lost_ref_needs_its_own_value_even_at_one_snapshot(self):
+        self.other_branch()
+        files = self.stub.files[REPO_ID]
+        files[self.ref("refs/tags/pin")] = files[self.ref("refs/heads/other")]
+        self.assertEqual(self.job()[0], 0)
+        del files[self.ref("refs/tags/pin")]
+        first = self.options(self.job()[2])
+        del files[self.ref("refs/heads/other")]                # lost too before the value was used
+        rc, out, err = self.job(*first)
+        self.assertEqual(rc, 1, out + err)
+        second = self.options(err)                             # only the one not yet named
+        self.assertEqual(len(second), 2, err)
+        both = first + second
+        rc, out, err = self.job(*both)
+        self.assertEqual(rc, 0, out + err)
+
+    def test_a_report_names_the_option_and_json_carries_the_lost_ref(self):
+        self.other_branch()
+        self.assertEqual(self.job()[0], 0)
+        del self.stub.files[REPO_ID][self.ref("refs/heads/other")]
+        rc, out, err = self.gc()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("--payload-accept-rewrite refs/heads/other=", out)
+        rc, out, err = self.job("--json")
+        self.assertEqual(rc, 1, out + err)
+        lost = json.loads(out.strip().splitlines()[-1])["result"]["lost_refs"]
+        self.assertEqual([item["ref"] for item in lost], ["refs/heads/other"])
+
+    def test_the_printed_option_pastes_back_for_an_unusual_name(self):
+        self.other_branch()
+        files = self.stub.files[REPO_ID]
+        name = "refs/tags/pin-\u00e9&(x)'"
+        files[self.ref(name)] = files[self.ref("refs/heads/other")]
+        self.assertEqual(self.job()[0], 0)
+        del files[self.ref(name)]
+        rc, out, err = self.job()
+        self.assertEqual(rc, 1, out + err)
+        option = self.options(err)
+        self.assertEqual(option[1].rsplit("=", 1)[0], name, err)
+        rc, out, err = self.job(option[0], f"'{option[1]}'")        # what cmd.exe passes for '...'
+        self.assertEqual(rc, 0, out + err)
+
+    def test_a_malformed_or_misplaced_value_is_a_usage_error(self):
+        for value in ("refs/heads/x=123", "refs/heads/x", "x=" + "a" * 12, "refs/heads/x=" + "g" * 12):
+            rc, out, err = self.gc("--payload-delete", "--payload-accept-rewrite", value)
+            self.assertEqual(rc, 2, value + out + err)
+        rc, out, err = self.gc("--payload-accept-rewrite", "refs/heads/x=" + "a" * 12)
+        self.assertEqual(rc, 2, out + err)
 
 
 class PayloadRetentionTests(_PayloadFixture):
@@ -1779,20 +1890,55 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn(orphan, self.server_files())
         self.assertNotIn(f"{self.base}/gc-pending.json", self.server_files())
 
-    def test_gc_marks_first_and_deletes_only_after_the_grace_period(self):
+    def test_gc_sets_aside_first_and_deletes_only_after_the_grace_period(self):
         self.assertEqual(self.snapshot()[0], 0)
         orphan = self.orphan()
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("marked 1 newly unreferenced", out)
-        self.assertIn(orphan, self.server_files(), "first run must only mark")
+        self.assertIn("set aside 1 unused object(s); deleted 0", out)
+        self.assertNotIn(orphan, self.server_files())
+        self.assertEqual(len(self.aside(orphan)), 1)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertIn(orphan, self.server_files(), "not yet unreferenced for the grace period")
-        self.backdate_pending(2)
+        self.assertEqual(len(self.aside(orphan)), 1, "not yet aside for the grace period")
+        self.age_runs(2)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 0, out + err)
-        self.assertNotIn(orphan, self.server_files())
+        self.assertEqual(self.aside(orphan), [])
+        self.assertIn("deleted 1 object(s)", out)
         self.assertEqual(self.object_count(), 2)
+
+    def test_a_young_object_is_left_alone(self):
+        """It may belong to a snapshot run that is still working."""
+        self.assertEqual(self.snapshot()[0], 0)
+        orphan = self.orphan()
+        del self.stub.mtimes[(REPO_ID, orphan)]
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn(orphan, self.server_files())
+
+    def test_an_aside_object_whose_run_file_is_gone_starts_waiting_again(self):
+        orphan = self._marked_orphan()
+        for key in [k for k in self.server_files() if "/gc-runs/" in k]:
+            del self.stub.files[REPO_ID][key]
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.aside(orphan)), 1, "an unknown age is not an old one")
+        self.age_runs(2)
+        self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
+        self.assertEqual(self.aside(orphan), [])
+        self.assertEqual([k for k in self.server_files() if "/gc-runs/" in k], [])
+
+    def test_a_local_clock_jump_deletes_nothing(self):
+        """Both times a deletion compares are the server's, on the run files."""
+        orphan = self._marked_orphan()
+        later = time.time() + 30 * DAY
+        # The stub's server runs in this process: give it a clock of its own, or the jump moves it too.
+        self.stub.clock = int(time.time())
+        self.addCleanup(setattr, self.stub, "clock", None)
+        with unittest.mock.patch("time.time", lambda: later):
+            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.aside(orphan)), 1)
 
     def test_a_delete_by_a_non_owner_on_pro_is_refused_and_a_report_still_runs(self):
         """ROADMAP B2: an invisible folder hides snapshots from a non-owner's history."""
@@ -1808,13 +1954,13 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(pack_reads, [], "the refusal came after the history was downloaded (E1)")
         self.assertIn("is not the library's owner", out + err)
         self.assertIn("--payload-allow-non-owner", out + err)
-        self.assertNotIn(f"{self.base}/gc-pending.json", self.server_files())
+        self.assertIn(orphan, self.server_files())
         rc, out, err = self.gc()
         self.assertEqual(rc, 0, out + err)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1",
                                "--payload-allow-non-owner")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn(orphan, self.server_files(), "the first delete run only marks")
+        self.assertTrue(self.aside(orphan), "the first delete run only sets aside")
         rc, out, err = self.run_tool("--payload-gc", "--remote", self.remote,
                                      "--payload-allow-non-owner")
         self.assertNotEqual(rc, 0)
@@ -1896,7 +2042,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def mkdir_p(self, rid, base):
                 pass
 
-            def upload_file(self, rid, base, name, body):
+            def upload_file(self, rid, base, name, body, replace):
                 return True
 
             def get_file_text(self, rid, path):
@@ -1916,7 +2062,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def mkdir_p(self, rid, base):
                 pass
 
-            def upload_file(self, rid, base, name, body):
+            def upload_file(self, rid, base, name, body, replace):
                 return True
 
             def get_file_text(self, rid, path):
@@ -1998,131 +2144,6 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(out.count("hashing ["), 0, out)
         self.assertEqual(out.count("written by another machine"), 0)
 
-    def test_a_mark_list_beyond_the_read_limit_names_the_way_out(self):
-        """The mark list used to share the 16 MiB text limit (about 190,000 entries) and
-        died with a message that named no remedy (ROADMAP S8)."""
-        self.assertEqual(self.snapshot()[0], 0)
-        key = f"{self.base}/gc-pending.json"
-        marks = json.dumps({_sha(str(i).encode()): 1.0 for i in range(100)}).encode()
-        self.stub.files[REPO_ID][key] = marks
-        with unittest.mock.patch.object(snap.payload_gc_run, "_PENDING_MAX_BYTES", len(marks) + 1):
-            rc, out, err = self.gc("--payload-delete")
-        self.assertEqual(rc, 0, out + err)
-        self.stub.files[REPO_ID][key] = marks
-        with unittest.mock.patch.object(snap.payload_gc_run, "_PENDING_MAX_BYTES", len(marks) - 1):
-            rc, out, err = self.gc("--payload-delete")
-        self.assertEqual(rc, 1, out + err)
-        self.assertIn("Remove it and run again", err)
-        self.assertIn("gc-pending.json", err)
-        self.assertEqual(self.stub.files[REPO_ID][key], marks)
-
-    def test_a_mark_list_past_the_read_limit_is_not_written(self):
-        """fable-E2 (AA44): it was written without the bound it is read with, and the next run's
-        advice ("Remove it and run again") led to the same list."""
-        marks = {_sha(str(i).encode()): 1.0 for i in range(100)}
-        size = len(json.dumps(marks, sort_keys=True).encode("ascii"))
-        with unittest.mock.patch.object(snap.payload_gc_run, "_PENDING_MAX_BYTES", size):
-            self.assertEqual(len(snap.encode_pending(marks)), size)
-        with unittest.mock.patch.object(snap.payload_gc_run, "_PENDING_MAX_BYTES", size - 1):
-            with self.assertRaises(snap.SnapshotError) as cm:
-                snap.encode_pending(marks)
-        self.assertIn("it was not written", str(cm.exception))
-
-    def test_the_mark_list_limit_is_far_above_the_text_limit_it_replaced(self):
-        """About 88 bytes an entry: 16 MiB was ~190,000 unused objects, too few."""
-        self.assertGreaterEqual(snap._PENDING_MAX_BYTES, 4 * 16 * 1024 * 1024)
-
-    def test_the_grace_clock_is_the_server_estimate_not_the_local_wall_clock(self):
-        """A local clock jump between the mark and the delete must not delete.
-
-        The wall clock of whichever machine runs the delete decided both ends
-        of the grace comparison: a jump of +8 days deleted an object marked
-        seconds before (REVIEW.sonnet-5.5 D3, reproduced).  The mark and the
-        comparison now run on the server's `Date` estimate, which does not
-        jump with either machine.
-        """
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        server_now = {"t": 50_000_000.0}
-        with unittest.mock.patch.object(snap.payload_gc_run, "_grace_now", lambda c: server_now["t"]):
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertEqual(rc, 0, out + err)
-        self.assertIn("marked 1 newly unreferenced", out)
-        # The mark was written in the server's clock, not the local one.
-        pending = json.loads(self.stub.files[REPO_ID][f"{self.base}/gc-pending.json"])
-        self.assertEqual(list(pending.values()), [50_000_000.0])
-        # Five server-seconds later, while the local wall clock jumps eight
-        # days: the object must still be inside its grace period.
-        server_now["t"] += 5.0
-        local_before = time.time()
-        jumped = lambda: local_before + 8 * DAY  # noqa: E731
-        with unittest.mock.patch.object(snap.payload_gc_run, "_grace_now", lambda c: server_now["t"]), \
-                unittest.mock.patch("time.time", jumped):
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertEqual(rc, 0, out + err)
-        self.assertIn(orphan, self.server_files(),
-                      "the local clock jump reached the grace comparison")
-
-    def test_a_delete_is_refused_when_the_server_gave_no_clock(self):
-        """A server with no ``Date`` leaves only this machine's clock, which the grace
-        period must not depend on (REVIEW.be01e37 deepseek E1).  A report still runs."""
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        no_clock = unittest.mock.patch.object(
-            SeafileClient, "server_time_measured",
-            new_callable=unittest.mock.PropertyMock, return_value=False)
-        with no_clock:
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertNotEqual(rc, 0, out + err)
-            self.assertIn("there is no server clock", out + err)
-            self.assertIn(orphan, self.server_files())
-            self.assertNotIn(f"{self.base}/gc-pending.json", self.server_files())
-            rc, out, err = self.gc()
-            self.assertEqual(rc, 0, out + err)
-
-    def test_a_delete_is_refused_when_the_server_clock_is_more_than_an_hour_away(self):
-        """A server clock step collapses a 7-day grace period (REVIEW.be01e37 sonnet D2);
-        one under the bound shortens it unseen, so the bound is an hour (ROADMAP B3)."""
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        real_now = time.time
-        stepped = unittest.mock.patch.object(
-            SeafileClient, "get_server_time", lambda self_: real_now() + 8 * DAY)
-        with stepped:
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertNotEqual(rc, 0, out + err)
-            self.assertIn("differ by 192.0 hours", out + err)
-            self.assertIn(orphan, self.server_files())
-            self.assertNotIn(f"{self.base}/gc-pending.json", self.server_files())
-            rc, out, err = self.gc()                       # the report still runs
-            self.assertEqual(rc, 0, out + err)
-        two_hours = unittest.mock.patch.object(
-            SeafileClient, "get_server_time", lambda self_: real_now() - 2 * 3600)
-        with two_hours:                                    # a day was the old bound
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertNotEqual(rc, 0, out + err)
-            self.assertIn("differ by 2.0 hours", out + err)
-            self.assertIn(orphan, self.server_files())
-            self.assertNotIn(f"{self.base}/gc-pending.json", self.server_files())
-        slightly = unittest.mock.patch.object(
-            SeafileClient, "get_server_time", lambda self_: real_now() + 1800)
-        with slightly:                                     # half an hour is not refused
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-            self.assertEqual(rc, 0, out + err)
-
-    def test_a_delete_is_refused_when_the_server_clock_cannot_be_read(self):
-        # Review 06cc623 (opus G4.1): a failed clock read skipped the hour bound silently.
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-
-        def broken(self_):
-            raise RuntimeError("no Date")
-        with unittest.mock.patch.object(SeafileClient, "get_server_time", broken):
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("clock could not be read", out + err)
-        self.assertIn(orphan, self.server_files())
-
     def test_a_report_run_seeds_the_fence_baseline(self):
         """The first delete run had nothing to compare against (ROADMAP S2).
 
@@ -2144,24 +2165,6 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         self.assertEqual(self.stub.files[REPO_ID][seen_key], before,
                          "the vault-only report rewrote the fence baseline")
-
-    def test_a_snapshot_that_reuses_a_marked_object_drops_its_mark(self):
-        """fable-D1 (review 134c8af): the grace period is counted from the mark, so an object
-        marked long ago that a snapshot started to depend on was deleted soon after, before that
-        snapshot was pushed.  A snapshot that finds the object stored and names it clears the mark."""
-        self.assertEqual(self.snapshot()[0], 0)
-        objects = sorted(k for k in self.server_files() if "/objects/" in k and len(k.rsplit("/", 1)[1]) == 64)
-        self.assertTrue(objects)
-        used = objects[0].rsplit("/", 1)[1]
-        stranger = "e" * 64
-        pending_key = f"{self.base}/gc-pending.json"
-        self.stub.files[REPO_ID][pending_key] = json.dumps(
-            {used: time.time() - 6 * 86400, stranger: time.time() - 6 * 86400}).encode()
-        (self.src / "small.txt").write_bytes(b"a change, so a snapshot is made\n")
-        self.assertEqual(self.snapshot()[0], 0)
-        marks = json.loads(self.stub.files[REPO_ID][pending_key])
-        self.assertNotIn(used, marks, "the mark of an object the snapshot names was kept")
-        self.assertIn(stranger, marks, "a mark of an unrelated object was dropped")
 
     def test_a_report_that_may_not_see_the_whole_history_seeds_no_baseline(self):
         """gemini-4-hydrogen-E6 (review 134c8af): a Pro non-owner's report goes on, and a baseline
@@ -2189,14 +2192,14 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         orphan = self.orphan()
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertEqual(rc, 0, out + err)   # the delete run marks and writes the baseline
+        self.assertEqual(rc, 0, out + err)   # the delete run sets aside and writes the baseline
         self.stub.files[REPO_ID][f"{self.base}/gc-seen.json"] = b"not json"
-        self.backdate_pending(2)
+        self.age_runs(2)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("gc-seen.json is unreadable", out + err)
         self.assertIn("Remove the file", out + err)
-        self.assertIn(orphan, self.server_files(), "nothing may be deleted without the fence")
+        self.assertTrue(self.aside(orphan), "nothing may be deleted without the fence")
 
     def test_a_listed_fence_baseline_the_file_host_will_not_serve_is_not_a_first_run(self):
         """Review 06cc623 (opus G2.2, deepseek G2.3, gemini G2.1a): a `gc-seen.json` the
@@ -2221,40 +2224,47 @@ class PayloadRetentionTests(_PayloadFixture):
                 finally:
                     self.stub.faults.pop(fault, None)
 
-    def test_a_listed_mark_list_the_file_host_will_not_serve_stops_the_delete(self):
-        """The mark list's sibling (gemini G2.1a): read as "no marks", the write-back
-        restarted every grace period.  Safe in direction, but the same misreading."""
+    def test_a_snapshot_that_lands_while_gc_is_deciding_loses_nothing(self):
+        """The 0.10.9 loss: gc read the refs, another machine pushed a snapshot reusing the object
+        and checked it was there, and gc then deleted it.  Both runs ended with success."""
         self.assertEqual(self.snapshot()[0], 0)
-        self.orphan()
-        self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
-        key = f"{self.base}/gc-pending.json"
-        before = self.stub.files[REPO_ID][key]
-        self.stub.faults["raw_404_on"] = "/gc-pending.json"
-        try:
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        finally:
-            self.stub.faults.pop("raw_404_on", None)
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("listed but its content could not be read", out + err)
-        self.assertEqual(self.stub.files[REPO_ID][key], before)
+        reuse = os.urandom(2500)
+        key = self.orphan(reuse)
+        real, done = snap._hashes_in_history, {}
 
-    def test_a_push_that_lands_while_gc_is_deciding_stops_the_deletion(self):
+        def read_then_another_machine_snapshots(*args, **kwargs):
+            history = real(*args, **kwargs)                  # gc has decided from the old refs
+            if not done:
+                done["x"] = None
+                (self.src / "reuse.bin").write_bytes(reuse)
+                done["writer"] = self.snapshot()
+            return history
+
+        with unittest.mock.patch.object(snap.payload_gc_run, "_hashes_in_history", read_then_another_machine_snapshots):
+            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(done["writer"][0], 0, done["writer"])
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(len(self.aside(key)), 1, "set aside, never deleted in the same run")
+        rc, out, err, into = self.restore("while-aside")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "reuse.bin").read_bytes(), reuse)
+        self.age_runs(2)
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("renamed back 1", out)
+        self.assertIn(key, self.server_files())
+        self.assertEqual(self.aside(key), [])
+
+    def test_an_object_in_use_and_set_aside_is_verified_where_it_is(self):
         self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
-        self.backdate_pending(2)
-        real = snap._remote_tips
-
-        def moved(remote):
-            tips = dict(real(remote))
-            tips["refs/heads/snapshot"] = "f" * 40  # somebody pushed since the history was read
-            return tips
-
-        with unittest.mock.patch.object(snap.payload_gc_run, "_remote_tips", moved):
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("nothing was deleted", out + err)
-        self.assertIn(orphan, self.server_files())
+        key = self.object_key(self.big1)
+        self.stub.files[REPO_ID][f"{key}.gc-{'a' * 16}"] = self.stub.files[REPO_ID].pop(key)
+        rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote)
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = self.gc("--payload-grace-days", "1")
+        self.assertIn("set-aside object(s) are in use again", out)
+        self.assertNotIn("NOT on the server", out)
+        self.assertNotIn(key, self.server_files(), "a report changes nothing")
 
     def test_an_object_deleted_between_the_check_and_the_push_is_put_back(self):
         """A retention run on another machine removes an object after this run
@@ -2276,49 +2286,68 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn("went missing during the push", out)
         self.assertIn(victim, self.server_files())
 
-    def test_a_push_that_lands_during_the_deletion_loop_stops_it(self):
-        """The refs are read once before the loop and again every few objects:
-        a snapshot pushed mid-loop used to be noticed by nobody."""
-        self.assertEqual(self.snapshot()[0], 0)
-        keys = [self.orphan(os.urandom(2500 + i)) for i in range(30)]
-        self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
-        self.backdate_pending(2)
-        real = snap._remote_tips
-        calls = {"n": 0}
-
-        def moved_after_the_first_look(remote):
-            calls["n"] += 1
-            tips = dict(real(remote))
-            if calls["n"] > 1:
-                tips["refs/heads/snapshot"] = "f" * 40
-            return tips
-
-        with unittest.mock.patch.object(snap.payload_gc_run, "_remote_tips", moved_after_the_first_look):
-            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("stopped after", out + err)
-        left = [k for k in keys if k in self.server_files()]
-        self.assertTrue(left, "the loop did not stop")
-        self.assertLess(len(left), len(keys), "nothing was deleted before the recheck")
-        # What was not deleted stays marked, so the next run decides it afresh.
-        self.assertIn(f"{self.base}/gc-pending.json", self.server_files())
-
     def test_an_object_referenced_again_before_the_second_phase_is_kept(self):
-        # The object a run reused, between the mark and the delete.
+        # Set aside, then named by a new snapshot: it is uploaded again and the aside copy goes later.
         self.assertEqual(self.snapshot()[0], 0)
-        (self.src / "big1.bin").write_bytes(os.urandom(6000))
-        self.assertEqual(self.snapshot()[0], 0)
-        # Drop the first snapshot's reference by moving the branch back is not
-        # possible here; instead mark an object, then name it in a new manifest.
         reuse = os.urandom(2500)
         key = self.orphan(reuse)
         self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
-        self.backdate_pending(2)
+        self.age_runs(2)
         (self.src / "reuse.bin").write_bytes(reuse)
         self.assertEqual(self.snapshot()[0], 0)
+        self.assertIn(key, self.server_files(), "a writer does not count a set-aside copy")
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 0, out + err)
         self.assertIn(key, self.server_files())
+
+    def test_a_push_takes_back_an_object_set_aside_since_its_snapshot_was_made(self):
+        """Round 51 F1: the snapshot was not pushed when retention looked, and its file changed since."""
+        self.assertEqual(self.snapshot()[0], 0)
+        reuse = os.urandom(2500)
+        key = self.orphan(reuse)
+        (self.src / "reuse.bin").write_bytes(reuse)
+        with unittest.mock.patch.object(snap.remote_ops, "push_snapshot", side_effect=snap.SnapshotError("net down")):
+            self.assertNotEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.gc("--payload-delete", "--payload-grace-days", "1")[0], 0)
+        self.assertEqual(len(self.aside(key)), 1)
+        (self.src / "reuse.bin").write_bytes(os.urandom(2600))
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn(key, self.server_files())
+        self.assertEqual(self.aside(key), [])
+
+    def test_a_delete_run_whose_ref_record_does_not_save_moves_and_deletes_nothing(self):
+        self._marked_orphan()
+        self.age_runs(2)
+        before = sorted(self.server_files())
+        with unittest.mock.patch.object(snap.payload_guards, "write_seen_tips", return_value=False):
+            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("could not be saved and read back", out + err)
+        self.assertEqual(sorted(self.server_files()), before)
+
+    def test_a_name_another_run_took_first_does_not_stop_the_run(self):
+        orphan = self._marked_orphan()
+        self.age_runs(2)
+        real = snap._start_run
+
+        def another_run_deletes_it(*args):
+            started = real(*args)
+            for key in self.aside(orphan):
+                del self.stub.files[REPO_ID][key]
+            return started
+
+        with unittest.mock.patch.object(snap.payload_gc_run, "_start_run", another_run_deletes_it):
+            rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertEqual(rc, 0, out + err)
+        # The run goes on.  The server answers 200 to a delete of a name that is gone (tests/server_contract.py), so
+        # the count of deleted objects cannot say that another run took it first; the stub now answers the same.
+        self.assertIn("object(s)", out)
+
+    def test_a_run_is_timed_from_its_last_rename(self):
+        orphan = self._marked_orphan()
+        run = self.aside(orphan)[0].rsplit(".gc-", 1)[1]
+        self.assertEqual(self.stub.files[REPO_ID][f"{self.base}/gc-runs/{run}"], b"2\n")
 
     def test_gc_protects_the_objects_of_an_unpushed_local_snapshot(self):
         self.assertEqual(self.snapshot()[0], 0)
@@ -2328,13 +2357,14 @@ class PayloadRetentionTests(_PayloadFixture):
             self.assertNotEqual(self.snapshot()[0], 0)
         key = self.object_key(s2)
         self.assertIn(key, self.server_files())
+        self.age_objects()
         for _ in range(2):
             self.gc("--payload-delete", "--payload-grace-days", "1", "--vault", self.vault)
-            self.backdate_pending(2) if f"{self.base}/gc-pending.json" in self.server_files() else None
+            self.age_runs(2)
         self.assertIn(key, self.server_files(), "the local vault's snapshot must protect its object")
         # Without --vault the same object is unreferenced, which is the point.
         self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.backdate_pending(2)
+        self.age_runs(2)
         self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertNotIn(key, self.server_files())
 
@@ -2352,8 +2382,7 @@ class PayloadRetentionTests(_PayloadFixture):
         self.stub.files[REPO_ID][part] = b"y"
         for _ in range(2):
             self.gc("--payload-delete", "--payload-grace-days", "1")
-            if f"{self.base}/gc-pending.json" in self.server_files():
-                self.backdate_pending(2)
+            self.age_runs(2)
         self.assertIn(stranger, self.server_files())
         self.assertIn(part, self.server_files())
         rc, out, err = self.gc("--payload-grace-days", "1")
@@ -2479,9 +2508,7 @@ class PayloadRetentionTests(_PayloadFixture):
         with unittest.mock.patch.object(SeafileClient, "rename_entry", lossy_rename),                 unittest.mock.patch.object(SeafileClient, "rename_entry_result", lossy_result):
             rc, out, err = self.snapshot("--payload-jobs", "1")
         self.assertNotEqual(rc, 0)
-        # The commit now lists the name itself and refuses to certify an object that is not there
-        # (RESUME.md D1 step 5); the later whole-vault check is the second line.
-        self.assertTrue("missing or the wrong size" in out + err or "would not name the object" in out + err, out + err)
+        self.assertIn("does not list the object under its name", out + err)
 
     def test_a_lying_listing_is_a_message_not_a_traceback(self):
         self.assertEqual(self.snapshot()[0], 0)
@@ -2511,8 +2538,7 @@ class PayloadRetentionTests(_PayloadFixture):
         key = self.object_key(s2)
         for _ in range(2):
             self.gc("--payload-delete", "--payload-grace-days", "1", "--vault", self.vault)
-            if f"{self.base}/gc-pending.json" in self.server_files():
-                self.backdate_pending(2)
+            self.age_runs(2)
         self.assertIn(key, self.server_files(), "an object named only from a tag was collected")
 
     def test_gc_refuses_a_manifest_that_is_not_json(self):
@@ -2542,12 +2568,14 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         part = f"{self.objects}/cc/{'c' * 64}.part-1234"   # a temporary lives beside its object
         self.stub.files[REPO_ID][part] = b"half an object"
+        self.age_objects()
         self.gc("--payload-delete", "--payload-grace-days", "1")
-        self.assertIn(part, self.server_files(), "marked first, not deleted")
-        self.backdate_pending(2)
+        self.assertTrue(self.aside(part), "set aside first, not deleted")
+        self.age_runs(2)
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn(part, self.server_files())
+        self.assertEqual(self.aside(part), [])
         self.assertEqual(self.object_count(), 2)
 
     def test_restore_sets_the_recorded_mode_and_mtime(self):
@@ -2593,107 +2621,9 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertTrue(snap._commit_object(fake, "r", "/d", "h" * 64 + ".part-1", "h" * 64, 10))
         self.assertEqual(fake.deleted, ["/d/" + "h" * 64 + ".part-1"])
 
-    def test_a_rename_that_reported_success_but_left_no_object_is_not_a_commit(self):
-        """No duplicate is not success on its own: the name must be listed at our size (RESUME.md D1 step 5)."""
-        sha = "d" * 64
-
-        class Fake:
-            def __init__(self, listing):
-                self.listing = listing
-
-            def rename_entry(self, rid, path, new):
-                return True
-
-            def list_dir(self, rid, directory):
-                return self.listing
-
-            def delete_entry(self, rid, path):
-                return True
-
-        for listing in ([], [{"name": sha, "size": 3}], [{"name": sha, "type": "dir"}]):
-            with self.subTest(listing=listing):
-                self.assertFalse(snap._commit_object(Fake(listing), "r", "/d", f"{sha}.part-1", sha, 15))
-        self.assertTrue(snap._commit_object(Fake([{"name": sha, "size": 15, "type": "file"}]), "r", "/d", f"{sha}.part-1", sha, 15))
-
-    def test_only_our_own_copy_is_deleted_when_the_rename_says_where_it_landed(self):
-        """Two writers repairing one damaged object left none (measured, RESUME.md D1 revision 3)."""
-        sha = "e" * 64
-
-        class Fake:
-            def __init__(self, landing):
-                self.landing = landing
-                self.deleted = []
-                self.files = {sha: b"bad", f"{sha} (1)": b"w" * 15, f"{sha} (2)": b"w" * 15}
-
-            def rename_entry_result(self, rid, path, new):
-                return 200, self.landing
-
-            def rename_entry(self, rid, path, new):
-                src = path.rsplit("/", 1)[-1]
-                self.files[new] = self.files.pop(src)
-                return True
-
-            def list_dir(self, rid, directory):
-                return [{"name": n, "size": len(b), "type": "file"} for n, b in self.files.items()]
-
-            def delete_entry(self, rid, path):
-                leaf = path.rsplit("/", 1)[-1]
-                self.deleted.append(leaf)
-                self.files.pop(leaf, None)
-                return True
-
-        mine = Fake(f"{sha} (1)")
-        self.assertTrue(snap._commit_object(mine, "r", "/d", f"{sha}.part-1", sha, 15))
-        self.assertEqual(mine.files.get(sha), b"w" * 15)
-        self.assertIn(f"{sha} (2)", mine.files, "another writer's copy is not ours to delete")
-        self.assertNotIn(f"{sha} (2)", mine.deleted)
-
-        already_good = Fake(f"{sha} (2)")
-        already_good.files[sha] = b"g" * 15
-        self.assertTrue(snap._commit_object(already_good, "r", "/d", f"{sha}.part-1", sha, 15))
-        self.assertEqual(already_good.deleted, [f"{sha} (2)"], "a right-sized object stays; only our copy goes")
-
-        nothing_named = Fake(None)         # a success that names no landing place
-        self.assertFalse(snap._commit_object(nothing_named, "r", "/d", f"{sha}.part-1", sha, 15))
-        self.assertEqual(nothing_named.deleted, [])
-
-    def test_only_a_file_named_exactly_name_and_a_number_counts_as_a_copy(self):
-        """A folder, an upload temporary's copy and a user's own name are not copies (RESUME.md D1 step 5)."""
-        sha = "f" * 64
-
-        class Fake:
-            def __init__(self):
-                self.deleted = []
-                self.listing = [
-                    {"name": sha, "size": 15, "type": "file"},
-                    {"name": f"{sha} (2)", "type": "dir"},
-                    {"name": f"{sha} (1).part-9", "size": 15, "type": "file"},
-                    {"name": f"{sha} (backup)", "size": 15, "type": "file"},
-                ]
-
-            def rename_entry_result(self, rid, path, new):
-                return 200, new
-
-            def list_dir(self, rid, directory):
-                return self.listing
-
-            def delete_entry(self, rid, path):
-                self.deleted.append(path.rsplit("/", 1)[-1])
-                return True
-
-        fake = Fake()
-        self.assertTrue(snap._commit_object(fake, "r", "/d", f"{sha}.part-1", sha, 15))
-        self.assertEqual(fake.deleted, [])
-
-    def test_a_rename_onto_a_taken_name_makes_a_copy_and_it_is_judged(self):
-        """The server's rename is create-or-duplicate (measured on CE 13.0.28).
-
-        The old code returned True on the rename's 200 and never looked: a
-        damaged wrong-size object under <sha> then blocked every later snapshot
-        that needed the content, each retry leaving another full-size copy
-        (REVIEW.sonnet-5.5 E7, reproduced on the real server; the stub models
-        the duplicate since 0.9.13).
-        """
+    def test_a_rename_onto_a_taken_name_makes_a_copy_that_is_left_alone(self):
+        """The server's rename is create-or-duplicate (measured on CE 13.0.28).  The commit lists the folder
+        afterwards and says whether a file of the right size holds the name; it deletes nothing."""
         sha = "h" * 64
 
         class Fake:
@@ -2702,50 +2632,39 @@ class PayloadRetentionTests(_PayloadFixture):
                 self.files: dict[str, bytes] = {sha: b"stale"}
 
             def rename_entry(self, rid, path, new):
-                # Create-or-duplicate on leaf names, like the server's API.
                 src = path.rsplit("/", 1)[-1]
                 if src not in self.files:
                     return False
-                if new in self.files:
+                if new in self.files:          # create-or-duplicate on leaf names, like the server's API
                     self.files[f"{new} (1)"] = self.files.pop(src)
                     return True
                 self.files[new] = self.files.pop(src)
                 return True
 
             def list_dir(self, rid, directory):
-                return [
-                    {"name": name, "size": len(body)} for name, body in self.files.items()
-                ]
+                return [{"name": name, "size": len(body)} for name, body in self.files.items()]
 
             def delete_entry(self, rid, path):
-                leaf = path.rsplit("/", 1)[-1]
-                self.deleted.append(leaf)
-                self.files.pop(leaf, None)
+                self.deleted.append(path.rsplit("/", 1)[-1])
                 return True
 
-        # Wrong-size object under the hash name: replaced by the good one.
+        # A wrong-size object under the hash name: not stored (the next run repairs it by overwriting); nothing deleted.
         wrong = Fake()
         wrong.files[f"{sha}.part-1"] = b"good-bytes-here"
-        ok = snap._commit_object(wrong, "r", "/d", f"{sha}.part-1", sha, 15)
-        self.assertTrue(ok)
-        self.assertEqual(wrong.files.get(sha), b"good-bytes-here")
-        self.assertNotIn(f"{sha} (1)", wrong.files, "the duplicate copy must be swept")
+        self.assertFalse(snap._commit_object(wrong, "r", "/d", f"{sha}.part-1", sha, 15))
+        self.assertEqual(wrong.files[sha], b"stale")
+        self.assertEqual(wrong.deleted, [])
 
-        # Right-size object with different planted bytes: left alone and the
-        # copy dropped -- S17's missing scenario (nothing would have failed if
-        # this branch overwrote an object that was already correct).
+        # The right bytes under the name already: stored; the numbered copy stays, the right object is never replaced.
         right = Fake()
         right.files[sha] = b"x" * 15
         right.files[f"{sha}.part-1"] = b"y" * 15
-        ok = snap._commit_object(right, "r", "/d", f"{sha}.part-1", sha, 15)
-        self.assertTrue(ok)
-        self.assertEqual(right.files.get(sha), b"x" * 15, "a correct object is never replaced")
-        self.assertNotIn(f"{sha} (1)", right.files)
-        self.assertNotIn(sha, right.deleted, "the right-sized object was not deleted")
+        self.assertTrue(snap._commit_object(right, "r", "/d", f"{sha}.part-1", sha, 15))
+        self.assertEqual(right.files[sha], b"x" * 15)
+        self.assertEqual(right.deleted, [])
 
-    def test_a_stale_listing_does_not_delete_the_object_another_writer_just_settled(self):
-        """gemini-4-hydrogen-E1: two writers settle one damaged object from the same listing; the
-        second one's delete would take the first one's good result and leave nothing."""
+    def test_a_commit_never_deletes_what_it_did_not_create(self):
+        """Replaces the stale-listing tests: with no delete by a judgment there is no stale judgment to make."""
         sha = "h" * 64
 
         class Fake:
@@ -2758,9 +2677,8 @@ class PayloadRetentionTests(_PayloadFixture):
 
             def list_dir(self, rid, directory):
                 self.reads += 1
-                if self.reads == 1:      # what this writer saw: damage and its own copy
+                if self.reads == 1:
                     return [{"name": sha, "size": 3}, {"name": f"{sha} (1)", "size": 15}]
-                # by now the other writer has put the whole object under the name
                 return [{"name": sha, "size": 15}, {"name": f"{sha} (1)", "size": 15}]
 
             def delete_entry(self, rid, path):
@@ -2768,31 +2686,109 @@ class PayloadRetentionTests(_PayloadFixture):
                 return True
 
         fake = Fake()
-        self.assertTrue(snap._commit_object(fake, "r", "/d", f"{sha}.part-1", sha, 15))
-        self.assertNotIn(sha, fake.deleted)
+        snap._commit_object(fake, "r", "/d", f"{sha}.part-1", sha, 15)
+        self.assertEqual(fake.deleted, [])
 
-    def test_a_damaged_copy_another_writer_already_deleted_does_not_strand_the_duplicate(self):
-        """gemini-4-hydrogen-S2-7: ``delete_entry`` said False for a name that was already gone, and the
-        whole copy was left under ``<sha> (1)``; lfs.py ignores that result and the move says if the name is free."""
-        sha = "h" * 64
+    def test_a_damaged_object_is_overwritten_from_a_verified_copy_and_nothing_is_deleted_or_renamed(self):
+        data = b"payload-bytes" * 100
+        sha = hashlib.sha256(data).hexdigest()
+        folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "f.bin").write_bytes(data)
 
         class Fake:
-            def __init__(self):
-                self.renamed = []
-
-            def rename_entry(self, rid, path, new):
-                self.renamed.append((path.rsplit("/", 1)[-1], new))
-                return True
+            def __init__(self, listing):
+                self.listing = listing
+                self.calls = []
 
             def list_dir(self, rid, directory):
-                return [{"name": sha, "size": 3}, {"name": f"{sha} (1)", "size": 15}]
+                self.calls.append("list")
+                return self.listing
 
-            def delete_entry(self, rid, path):
-                return False      # somebody else got there first
+            def upload_file(self, rid, directory, name, content, replace=False, **kw):
+                self.calls.append(("upload", name, replace, content.read()))
+                self.listing = [{"name": sha, "size": len(data)}]
+                return True
 
-        fake = Fake()
-        self.assertTrue(snap._commit_object(fake, "r", "/d", f"{sha}.part-1", sha, 15))
-        self.assertIn((f"{sha} (1)", sha), fake.renamed)
+            def delete_entry(self, *a):
+                self.calls.append("delete")
+                return True
+
+            def rename_entry(self, *a):
+                self.calls.append("rename")
+                return True
+
+        damaged = Fake([{"name": sha, "size": 5}])
+        self.assertEqual(snap._repair_object(damaged, "r", "/d", folder, "f.bin", sha, len(data), None), "stored")
+        uploads = [c for c in damaged.calls if isinstance(c, tuple)]
+        self.assertEqual([(u[1], u[2], u[3]) for u in uploads], [(sha, True, data)])
+        self.assertNotIn("delete", damaged.calls)
+        self.assertNotIn("rename", damaged.calls)
+
+        self.assertEqual(snap._repair_object(Fake([]), "r", "/d", folder, "f.bin", sha, len(data), None), "fresh")
+        again = Fake([{"name": sha, "size": len(data)}])
+        self.assertEqual(snap._repair_object(again, "r", "/d", folder, "f.bin", sha, len(data), None), "stored")
+        self.assertEqual([c for c in again.calls if c != "list"], [])
+        a_folder = Fake([{"name": sha, "type": "dir"}])
+        self.assertTrue(snap._repair_object(a_folder, "r", "/d", folder, "f.bin", sha, len(data), None).startswith("failed:"))
+        self.assertEqual([c for c in a_folder.calls if c != "list"], [])
+
+    def test_a_folder_that_appears_while_the_repair_copy_is_made_is_never_overwritten(self):
+        data = b"payload-bytes" * 100
+        sha = hashlib.sha256(data).hexdigest()
+        folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "f.bin").write_bytes(data)
+
+        class Fake:
+            reads = 0
+            uploads = 0
+
+            def list_dir(self, rid, directory):
+                Fake.reads += 1
+                return [{"name": sha, "size": 5}] if Fake.reads == 1 else [{"name": sha, "type": "dir"}]
+
+            def upload_file(self, *a, **kw):
+                Fake.uploads += 1
+                return True
+
+        verdict = snap._repair_object(Fake(), "r", "/d", folder, "f.bin", sha, len(data), None)
+        self.assertTrue(verdict.startswith("failed:"), verdict)
+        self.assertEqual(Fake.uploads, 0)
+
+    def test_an_object_of_a_gibibyte_or_more_is_not_repaired_in_place(self):
+        sha = "a" * 64
+
+        class Fake:
+            def list_dir(self, rid, directory):
+                return [{"name": sha, "size": 5}]
+
+            def upload_file(self, *a, **kw):
+                raise AssertionError("no upload")
+
+        verdict = snap._repair_object(Fake(), "r", "/d", pathlib.Path("."), "f.bin", sha, 1 << 30, None)
+        self.assertIn("is not repaired in place", verdict)
+        self.assertTrue(verdict.startswith("failed:"))
+
+    def test_a_source_that_changed_is_never_uploaded_onto_the_name_for_a_repair(self):
+        data = b"payload-bytes" * 100
+        sha = hashlib.sha256(data).hexdigest()
+        folder = pathlib.Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, folder, True)
+        (folder / "f.bin").write_bytes(b"other" * 260)           # same length, other bytes
+
+        class Fake:
+            uploads = 0
+
+            def list_dir(self, rid, directory):
+                return [{"name": sha, "size": 5}]
+
+            def upload_file(self, *a, **kw):
+                Fake.uploads += 1
+                return True
+
+        self.assertEqual(snap._repair_object(Fake(), "r", "/d", folder, "f.bin", sha, len(data), None), "changed")
+        self.assertEqual(Fake.uploads, 0)
 
     def test_a_copy_of_the_wrong_size_is_never_moved_onto_the_name(self):
         sha = "h" * 64
@@ -2839,6 +2835,13 @@ class PayloadRetentionTests(_PayloadFixture):
 
 
 class ViewOrderTests(unittest.TestCase):
+    def test_a_name_that_is_the_hash_of_another_object_in_the_folder_is_found(self):
+        a, b = "a" * 64, "b" * 64
+        made = [("d", "x.bin", a), ("d", a, b), ("d", b, b), ("e", a, b), ("", "y.bin", a)]
+        self.assertEqual(snap.hash_name_clashes(made), [("d", a, b)])     # (d, a): another object's hash;
+        # ("d", b, b) is named by its own hash, which view_order handles; ("e", a, b): `a` is not in e.
+
+
     def test_a_file_named_by_its_own_hash_is_placed_after_a_copy_of_the_same_bytes(self):
         """fable-S3-2 (review c305b0a): the copy for ``zz-copy.bin`` found ``<sha>`` taken, was numbered
         ``<sha> (1)``, and the rename then moved the first file; the view lost the name ``<sha>``."""
@@ -2913,9 +2916,11 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         with unittest.mock.patch.object(
                 snap.restore_names, "destination_name_problem",
                 lambda _into: lambda name: "has a colon this volume refuses" if ":" in name else None):
-            with self.assertRaises(snap.SnapshotError) as ctx:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out):
                 snap._restore_payload_files(None, "rid", "/base", files, into, into / ".scratch")
-        self.assertIn("a:b.bin: skipped, the name has a colon this volume refuses", str(ctx.exception))
+        self.assertIn("a:b.bin: the name has a colon this volume refuses", out.getvalue())
+        self.assertIn("payload verified: 0 file(s)", out.getvalue())
 
     def test_a_payload_file_with_a_pre_1970_mtime_does_not_brick_the_vault(self):
         """gemini-S2-1 (review c305b0a): such an mtime was committed in the manifest and then refused by
@@ -2985,8 +2990,9 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertIn("unused : 0 object(s)", out)
         args = ("--payload-delete", "--payload-grace-days", "1", "--payload-keep", "1",
                 "--payload-accept-loss")
+        self.age_objects()
         self.assertEqual(self.gc(*args)[0], 0)
-        self.backdate_pending(2)
+        self.age_runs(2)
         rc, out, err = self.gc(*args)
         self.assertEqual(rc, 0, out + err)
         files = self.server_files()
@@ -3038,8 +3044,9 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         args = ("--payload-delete", "--payload-grace-days", "1", "--payload-keep", "1",
                 "--payload-accept-loss")
+        self.age_objects()
         self.assertEqual(self.gc(*args)[0], 0)
-        self.backdate_pending(2)
+        self.age_runs(2)
         rc, out, err = self.gc(*args)
         self.assertEqual(rc, 0, out + err)
         files = self.server_files()
@@ -3154,6 +3161,215 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertNotEqual(self.server_files()["/pvault-view/current/big1.bin"], self.big1)
 
+    def test_replace_deletes_only_a_finished_view_of_this_vault(self):
+        """--payload-view-replace is a delete: it needs proof the folder is a finished view of this vault."""
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "current")[0], 0)
+        self.assertIn("/pvault-view/current.grs-view", self.server_files())     # written last
+        # A folder of someone else's at the same place, e.g. another vault's store: no marker, not touched.
+        self.stub.files[REPO_ID]["/pvault-view/payload/ab/precious"] = b"someone else's object"
+        rc, out, err = self.view("--payload-view-name", "payload", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("not a finished view of this vault", out + err)
+        self.assertEqual(self.server_files()["/pvault-view/payload/ab/precious"], b"someone else's object")
+        # A marker that names another vault proves nothing either.
+        self.stub.files[REPO_ID]["/pvault-view/other.grs-view"] = b'{"vault": "/elsewhere"}\n'
+        self.stub.files[REPO_ID]["/pvault-view/other/f"] = b"x"
+        rc, out, err = self.view("--payload-view-name", "other", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(self.server_files()["/pvault-view/other/f"], b"x")
+        # Without --replace the message does not offer a flag that would not work.
+        rc, out, err = self.view("--payload-view-name", "payload")
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("or pass --payload-view-replace", out + err)
+
+    def test_a_view_that_stops_half_way_is_not_marked_and_is_not_replaced(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        calls = []
+        real = snap._place_object
+
+        def failing(*a, **k):
+            calls.append(1)
+            if len(calls) == 2:
+                raise snap.SnapshotError("the server would not rename an object")
+            return real(*a, **k)
+
+        with unittest.mock.patch.object(snap.payload_view_run, "_place_object", failing):
+            rc, out, err = self.view("--payload-view-name", "half")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("may be unfinished", out + err)
+        self.assertNotIn("/pvault-view/half.grs-view", self.server_files())
+        rc, out, err = self.view("--payload-view-name", "half", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("not a finished view", out + err)
+
+    def test_a_marker_proves_the_folder_it_was_written_for_and_no_other(self):
+        """The marker alone is not proof: the folder beside it must be the one it was written for."""
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "current")[0], 0)
+        files = self.stub.files[REPO_ID]
+        # 1. The view is deleted by hand but its marker stays, and a person makes their own `current`.
+        for key in [k for k in files if k.startswith("/pvault-view/current/")]:
+            del files[key]
+        self.stub.dirs.get(REPO_ID, set()).difference_update(
+            {d for d in self.stub.dirs.get(REPO_ID, set()) if d.startswith("/pvault-view/current")})
+        files["/pvault-view/current/mine.txt"] = b"my own file"
+        rc, out, err = self.view("--payload-view-name", "current", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertEqual(self.server_files()["/pvault-view/current/mine.txt"], b"my own file")
+        # 2. A finished view a person has edited is not the folder the marker was written for.
+        self.assertEqual(self.view("--payload-view-name", "edited")[0], 0)
+        files["/pvault-view/edited/added-by-hand.txt"] = b"x"
+        rc, out, err = self.view("--payload-view-name", "edited", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("added-by-hand.txt", [k.rsplit("/", 1)[-1] for k in self.server_files()])
+
+    def test_a_marker_without_its_folder_is_removed_before_a_new_build(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "gone")[0], 0)
+        files = self.stub.files[REPO_ID]
+        for key in [k for k in files if k.startswith("/pvault-view/gone/")]:
+            del files[key]
+        self.stub.dirs.get(REPO_ID, set()).difference_update(
+            {d for d in self.stub.dirs.get(REPO_ID, set()) if d.startswith("/pvault-view/gone")})
+        calls = []
+        real = snap._place_object
+
+        def failing(*a, **k):
+            calls.append(1)
+            if len(calls) == 2:
+                raise snap.SnapshotError("the server would not rename an object")
+            return real(*a, **k)
+
+        with unittest.mock.patch.object(snap.payload_view_run, "_place_object", failing):
+            rc, out, err = self.view("--payload-view-name", "gone")
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("/pvault-view/gone.grs-view", self.server_files())   # the stale marker is gone
+        # And a replace that completes writes a marker for the new folder, which can be replaced again.
+        self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "cur", "--payload-view-replace")[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "cur", "--payload-view-replace")[0], 0)
+
+    def test_a_replace_whose_marker_cannot_be_removed_deletes_nothing(self):
+        from git_remote_seafile.client import SeafileClient
+
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        before = dict(self.server_files())
+        real = SeafileClient.delete_entry
+
+        def refusing(client, repo_id, path):
+            return False if path.endswith(".grs-view") else real(client, repo_id, path)
+
+        with unittest.mock.patch.object(SeafileClient, "delete_entry", refusing):
+            rc, out, err = self.view("--payload-view-name", "cur", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("nothing was deleted", out + err)
+        self.assertEqual(self.server_files(), before)
+
+    def test_the_view_lock_is_renewed_while_copies_are_placed(self):
+        """RemoteLock has no background renewal: a build of thousands of copies outlasts the lease
+        unless the loop renews it (review of 0.10.17, finding 1)."""
+        from git_remote_seafile import lock as lock_module
+
+        self.assertEqual(self.snapshot()[0], 0)
+        renewals = []
+        real = lock_module.RemoteLock
+
+        class Counting(real):
+            def maybe_renew(self, interval=20.0):
+                renewals.append(1)
+                return super().maybe_renew(interval)
+
+        with unittest.mock.patch.object(lock_module, "RemoteLock", Counting):
+            self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        self.assertGreaterEqual(len(renewals), 2, "one renewal attempt per copy placed")
+
+    def test_a_view_whose_lock_was_lost_changes_nothing_more(self):
+        """The lease is proven again before every step that deletes or marks; a lost lock stops the run."""
+        from git_remote_seafile import lock as lock_module
+
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        before = dict(self.server_files())
+        real = lock_module.RemoteLock
+
+        class Lost(real):
+            def verify_ownership(self, *, fresh=False):
+                return False
+
+        with unittest.mock.patch.object(lock_module, "RemoteLock", Lost):
+            rc, out, err = self.view("--payload-view-name", "cur", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("the view lock was lost", out + err)
+        self.assertEqual(self.server_files(), before)
+
+    def test_a_view_is_built_under_the_vault_views_lock(self):
+        """Two runs of one view name used to interleave their deletes and copies and mark the mixed
+        result finished.  The check, delete, build and marker are one step under a lock."""
+        from git_remote_seafile import lock as lock_module
+
+        self.assertEqual(self.snapshot()[0], 0)
+        taken = []
+        real = lock_module.RemoteLock
+
+        class Recording(real):
+            def __init__(self, client, repo_id, repo_path, *a, **k):
+                taken.append(repo_path)
+                super().__init__(client, repo_id, repo_path, *a, **k)
+
+        with unittest.mock.patch.object(lock_module, "RemoteLock", Recording):
+            self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        self.assertEqual(taken, ["/pvault-view"])
+
+        class Busy:
+            def __init__(self, *a, **k):
+                pass
+
+            def acquire(self):
+                raise lock_module.RepositoryLockedError("held by another machine")
+
+            def release(self):
+                pass
+
+        before = dict(self.server_files())
+        with unittest.mock.patch.object(lock_module, "RemoteLock", Busy):
+            rc, out, err = self.view("--payload-view-name", "cur", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("another run is building a view", out + err)
+        self.assertEqual(self.server_files(), before)               # nothing deleted, nothing built
+
+    def test_a_file_added_between_the_check_and_the_delete_stops_the_replace(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.view("--payload-view-name", "cur")[0], 0)
+        real = snap._view_dir_id
+        calls = []
+
+        def changing(client, rid, root):
+            calls.append(root)
+            found = real(client, rid, root)
+            if len(calls) == 2:                  # the re-read just before the delete: someone added a file
+                return "changed-" + str(found)
+            return found
+
+        before = dict(self.server_files())
+        with unittest.mock.patch.object(snap.payload_view_run, "_view_dir_id", changing):
+            rc, out, err = self.view("--payload-view-name", "cur", "--payload-view-replace")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("changed while it was being replaced", out + err)
+        folder = {k: v for k, v in self.server_files().items() if k.startswith("/pvault-view/cur/")}
+        self.assertEqual(folder, {k: v for k, v in before.items() if k.startswith("/pvault-view/cur/")})
+
+    def test_a_view_name_too_long_for_its_marker_is_refused(self):
+        rc, out, err = self.run_tool("--payload-view", "--payload-view-name", "v" * 250, "--remote", self.remote)
+        self.assertEqual(rc, snap.EXIT_USAGE, out + err)
+
+    def test_view_names_a_server_could_read_as_another_folder_are_refused(self):
+        for bad in (" v", "v ", "v.", "a\tb", "x.grs-view"):
+            rc, out, err = self.run_tool("--payload-view", "--payload-view-name", bad, "--remote", self.remote)
+            self.assertEqual(rc, snap.EXIT_USAGE, (bad, out + err))
+            self.assertIn("plain directory name", err)
+
     def test_identical_files_in_one_directory_are_both_named(self):
         (self.src / "twin.bin").write_bytes(self.big1)
         self.assertEqual(self.snapshot()[0], 0)
@@ -3171,6 +3387,27 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertIn("1 file(s) were left out", out)
         self.assertIn("cannot be held", out)
+
+    def test_a_file_named_with_the_hash_of_another_object_is_left_out_not_mixed_up(self):
+        """A copy lands under its object's hash, then is renamed.  A file named with the hash of another
+        object in the same folder took that name first, and the other object's rename moved it instead."""
+        import hashlib
+
+        # "zz-victim.bin" sorts after any hex name, so the trap (named with its hash) is placed first.
+        victim = os.urandom(4000)
+        trap = hashlib.sha256(victim).hexdigest()
+        (self.src / "sub" / "zz-victim.bin").write_bytes(victim)
+        (self.src / "sub" / trap).write_bytes(os.urandom(3000))
+        self.assertEqual(self.snapshot()[0], 0)
+        rc, out, err = self.view("--payload-view-name", "v")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("is the hash of another object in the same folder", out)
+        files = self.server_files()
+        self.assertEqual(files["/pvault-view/v/sub/zz-victim.bin"], victim)    # the right bytes, not the trap's
+        self.assertEqual(files["/pvault-view/v/sub/big2.bin"], self.big2)
+        self.assertFalse([k for k in files if k.startswith("/pvault-view/v/") and " (1)" in k], files.keys())
+        self.assertEqual(files["/pvault-view/v/big1.bin"], self.big1)
+        self.assertNotIn("/pvault-view/v/sub/" + trap, files)
 
     def test_a_view_reports_two_names_that_collapse_to_one(self):
         """fable-S3-9: the server holds NFC names, so a composed and a decomposed spelling are one name."""
