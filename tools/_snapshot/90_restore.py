@@ -386,17 +386,29 @@ def restore(
 
     A run that fails after the clone leaves a partial tree, and the retry then
     stops with "destination is not empty" -- naming nothing about why it is
-    not.  The failure says where the partial restore is and that it has to go
-    before trying again.  It is not deleted for the user: a restore that failed
-    its byte check is the evidence worth looking at.
+    not.  The failure says where the partial restore is and what to do: run it
+    again when only large files are missing, otherwise delete it first.  It is not
+    deleted for the user: a restore that failed its byte check is the evidence
+    worth looking at.
     """
     if into.exists() and not into.is_dir():
         raise SnapshotError(f"restore destination is not a directory: {into}")
+    again = "Run the same command again to continue; what was restored is kept."
+    if payload_sample is None and into.is_dir() and pending_restore(into):
+        try:
+            continue_restore(remote, into, branch, ref, branch_explicit, allow_low_disk)
+        except SnapshotError as exc:
+            if "unfinished restore" in str(exc):
+                raise      # a refusal to continue: running it again would refuse again
+            raise SnapshotError(f"{exc}\n{again}") from exc
+        return False
     was_empty = not into.exists() or not any(into.iterdir())
     try:
         return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
                         payload_sample)
     except SnapshotError as exc:
+        if payload_sample is None and pending_restore(into):
+            raise SnapshotError(f"{exc}\n{again}") from exc
         if was_empty and into.exists() and any(into.iterdir()):
             raise SnapshotError(
                 f"{exc}\nThe partial restore was left in {into} for inspection; "
@@ -601,7 +613,10 @@ def _restore(
             )
         print("git fsck: object store intact")
 
+    if payload_sample is None:
+        mark_restore_pending(into, verified_rev)
     restore_payload(remote, into, allow_low_disk=allow_low_disk, sample=payload_sample)
+    clear_restore_pending(into)
 
     files = 0
     for _folder, dirs, names in walk_long(into):

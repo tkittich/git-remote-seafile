@@ -260,6 +260,50 @@ class RestoreTests(_Fixture):
         rc, out, err, into = self.restore("only-the-tag", "--ref", "pin")
         self.assertEqual(rc, 0, out + err)
 
+    def _failed_restore(self):
+        """A restore whose large file fails to download: returns the destination."""
+        self.write("notes.txt", b"hello\n")
+        self.write("big.bin", os.urandom(5000))
+        self.assertEqual(self.snapshot()[0], 0)
+        with unittest.mock.patch.object(snap, "_download_verified", return_value="the link dropped"):
+            rc, out, err, into = self.restore("partial")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("Run the same command again to continue", err)
+        self.assertEqual((into / "notes.txt").read_bytes(), b"hello\n")
+        self.assertFalse((into / "big.bin").exists())
+        return into
+
+    def test_a_restore_that_failed_downloading_continues_when_run_again(self):
+        into = self._failed_restore()
+        (into / "notes.txt").write_bytes(b"edited since\n")
+        rc, out, err, _ = self.restore("partial")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("continuing the unfinished restore", out)
+        self.assertEqual((into / "big.bin").read_bytes(), (self.src / "big.bin").read_bytes())
+        self.assertEqual((into / "notes.txt").read_bytes(), b"edited since\n", "nothing is overwritten")
+        rc, out, err, _ = self.restore("partial")
+        self.assertNotEqual(rc, 0, "a finished restore is a non-empty folder like any other")
+        self.assertIn("destination is not empty", err)
+
+    def test_a_continued_restore_does_not_overwrite_a_file_in_the_way(self):
+        into = self._failed_restore()
+        (into / "big.bin").write_bytes(b"mine")
+        rc, out, err, _ = self.restore("partial")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertEqual((into / "big.bin").read_bytes(), b"mine")
+
+    def test_an_unfinished_restore_is_not_continued_from_something_else(self):
+        into = self._failed_restore()
+        rc, out, err = self.run_tool("--restore", "--remote", self.remote + "-other", "--into", into)
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("it was made from", err)
+        manifest = into / snap.PAYLOAD_MANIFEST
+        manifest.write_bytes(manifest.read_bytes() + b" ")
+        rc, out, err, _ = self.restore("partial")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("has been changed", err)
+        self.assertFalse((into / "big.bin").exists())
+
     def test_the_reserved_names_git_refuses_are_recognised(self):
         for name in ("aux .txt", "CONIN$", "conout$.log", "nul  ", "com1.tar.gz"):
             self.assertIsNotNone(snap.windows_name_problem(name), name)

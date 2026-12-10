@@ -132,6 +132,63 @@ def _download_verified(
     return last
 
 
+#: Set in a restored repository once its git part is verified and its payload is still to come;
+#: the value is the commit.  The same command then continues instead of refusing a non-empty folder.
+_PENDING_MARK = "seafilesnapshot.restorepending"
+
+
+def _in_restored(into: Path, *args: str) -> "str | None":
+    """The output of git in the restored folder, or ``None`` if it failed.  That folder only, never a parent."""
+    if not (into / ".git").is_dir():
+        return None
+    proc = _run(["git", "--git-dir", str(into / ".git"), *args], text=True, encoding="utf-8", errors="replace",
+                stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def pending_restore(into: Path) -> "str | None":
+    """The commit an unfinished restore in *into* was restoring, or ``None``."""
+    return _in_restored(into, "config", "--local", "--get", _PENDING_MARK) or None
+
+
+def mark_restore_pending(into: Path, rev: str) -> None:
+    sha = _in_restored(into, "rev-parse", "--verify", f"{rev}^{{commit}}")
+    if sha and (into / PAYLOAD_MANIFEST).is_file():
+        _in_restored(into, "config", _PENDING_MARK, sha)
+
+
+def clear_restore_pending(into: Path) -> None:
+    if pending_restore(into) and _in_restored(into, "config", "--unset", _PENDING_MARK) is None:
+        print(f"Warning: could not clear {_PENDING_MARK} in {into}; running this restore again "
+              "would check the large files once more.", flush=True)
+
+
+def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", branch_explicit: bool,
+                     allow_low_disk: bool) -> None:
+    """Download what an unfinished restore in *into* still lacks.  Deletes and overwrites nothing."""
+    sha = pending_restore(into) or ""
+
+    def refuse(why: str) -> "SnapshotError":
+        return SnapshotError(f"{into} holds an unfinished restore of {sha[:12]}, but {why}. "
+                             "Restore into an empty folder instead.")
+
+    origin = _in_restored(into, "config", "--local", "--get", "remote.origin.url")
+    if origin != remote:
+        raise refuse(f"it was made from {origin!r}, not from {remote!r}")
+    wanted = ref or (branch if branch_explicit else None)
+    if wanted and _in_restored(into, "rev-parse", "--verify", f"{wanted}^{{commit}}") != sha:
+        raise refuse(f"'{wanted}' is not that commit there")
+    committed = _in_restored(into, "rev-parse", "--verify", f"{sha}:{PAYLOAD_MANIFEST}")
+    on_disk = _in_restored(into, "hash-object", "--no-filters", "--", str(into / PAYLOAD_MANIFEST))
+    if committed is None or committed != on_disk:
+        raise refuse(f"its {PAYLOAD_MANIFEST} is missing or has been changed")
+    print(f"continuing the unfinished restore of {sha[:12]} in {into}: only the large files are "
+          "fetched; the others were verified by the first run and are not checked again.", flush=True)
+    restore_payload(remote, into, allow_low_disk=allow_low_disk)
+    clear_restore_pending(into)
+    print(f"restore of {sha[:12]} into {into} is complete")
+
+
 def restore_payload(
     remote: str, into: Path, *, allow_low_disk: bool = False, sample: int | None = None
 ) -> None:

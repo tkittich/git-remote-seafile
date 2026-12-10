@@ -198,7 +198,9 @@ git seafile-snapshot --restore \
 ```
 
 `--restore` takes `--remote` (the vault to restore from) and `--into` (a new,
-empty directory); `--source` and `--vault` do not apply — the tree comes from
+empty directory, or one where a restore stopped while downloading large files:
+running the same command again continues it, keeping what is there);
+`--source` and `--vault` do not apply — the tree comes from
 the remote, and the guard refuses flags that would be ignored. `--restore`
 clones `--no-checkout`, re-applies the settings above, then checks out — and
 verifies the result on **every** run with
