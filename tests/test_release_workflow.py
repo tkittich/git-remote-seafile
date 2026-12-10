@@ -298,6 +298,8 @@ class TestReleaseNotesFormat(unittest.TestCase):
             # meaningful; a bare `git clone --depth=1` cannot.
             self.skipTest("no tags in this clone (shallow checkout)")
         for path in self.files:
+            if path.name.startswith("v0.11."):
+                continue        # 0.11 was withdrawn and its tags deleted; its notes stay as written
             match = COMPARE_LINK.match(
                 [ln for ln in path.read_text(encoding="utf-8").splitlines() if ln.strip()][-1]
             )

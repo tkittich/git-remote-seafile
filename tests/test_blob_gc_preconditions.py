@@ -110,10 +110,12 @@ class FreshListingTests(_InitialisedStore):
         self.assertNotEqual(urls[0], urls[1])
         self.assertTrue(all(kw.get("headers", {}).get("Cache-Control") == "no-cache" for u, kw in seen if "/dir/?p=" in u))
 
-    def test_an_ordinary_listing_stays_cacheable_and_unchanged(self):
+    def test_an_ordinary_listing_is_asked_afresh_too(self):
+        # From the 0.10 line: the git helper decides from every listing (who holds the lock, what a ref
+        # says), so none may be answered from a cache.
         seen = self._urls(lambda: self.store.client.list_dir(self.store.repo_id, "/"))
         urls = [u for u, _ in seen if "/dir/?p=" in u]
-        self.assertTrue(urls and all("_=" not in u for u in urls))
+        self.assertTrue(urls and all("&_=" in u for u in urls))
 
     def test_put_with_a_pin_decides_presence_from_a_fresh_listing(self):
         # Rule ``put_fresh`` (PROTOCOL.md section 9): F1 is read-your-writes within one folder, so the write of the pin in pins/
@@ -126,10 +128,10 @@ class FreshListingTests(_InitialisedStore):
         self.assertIn("&_=", blob_listings[0], blob_listings)
         self.assertIn("&_=", blob_listings[-1], blob_listings)
 
-    def test_put_without_a_pin_may_still_use_the_cheap_listing(self):
+    def test_put_without_a_pin_also_asks_afresh(self):
         seen = self._urls(lambda: self.store.put(self.source))
         first = [u for u, _ in seen if "/dir/?p=" in u and f"/blobs/{SHA[:2]}" in u][0]
-        self.assertNotIn("_=", first)
+        self.assertIn("&_=", first)
 
 
 class TypedDeleteTests(_InitialisedStore):
@@ -157,11 +159,14 @@ class TypedDeleteTests(_InitialisedStore):
 
 
 class ClientIsUnchangedForPlainCallers(unittest.TestCase):
-    def test_list_dir_keeps_its_call_shape_without_fresh(self):
+    def test_list_dir_asks_for_a_listing_no_cache_can_answer(self):
         client = SeafileClient(server_url="https://seafile.example.com", token="t")
         client.session.get = MagicMock(return_value=MagicMock(status_code=200, json=lambda: [], text="[]", headers={}))  # type: ignore[method-assign]
         client.list_dir("repo1", "/x")
-        client.session.get.assert_called_once_with("https://seafile.example.com/api2/repos/repo1/dir/?p=/x", timeout=client.timeout)
+        client.session.get.assert_called_once()
+        (url,), kwargs = client.session.get.call_args
+        self.assertTrue(url.startswith("https://seafile.example.com/api2/repos/repo1/dir/?p=/x&_="), url)
+        self.assertEqual(kwargs, {"timeout": client.timeout, "headers": {"Cache-Control": "no-cache"}})
 
 
 if __name__ == "__main__":
