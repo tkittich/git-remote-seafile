@@ -1058,6 +1058,8 @@ class TestForceWithLease(E2ETestCase):
         self.assertEqual(self._remote_main("lease_stale"), moved, "the lease did not protect the remote")
 
 
+@unittest.skipIf(sys.getfilesystemencoding() == "ascii",
+                 "a non-ASCII branch name cannot be passed to git here (EDGE_CASES.md E6)")
 class TestLeaseOptionsAsGitSendsThem(E2ETestCase):
     """Real git, with its default ``core.quotePath``, on a non-ASCII branch."""
 

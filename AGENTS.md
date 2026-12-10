@@ -243,6 +243,10 @@ real data**, even to test. Read-only commands (`--payload-verify`, report-only
 
 ## Conventions
 
+- **Keep `EDGE_CASES.md` current without being asked** (the maintainer's standing rule).
+  A new bug, race or limitation, fixed or not, gets its row in the same session it is
+  found, with the test that pins it (or `none` and why), including what a review finds.
+  Its root class goes in `ROOT_CLASSES.md` where the specs are kept.
 - **Failures are never silent** (the maintainer's permanent rule). Whatever goes wrong,
   or is asked for and not done, is said to the person: an error, or a `Warning:`/`Note:`
   when the run goes on. That includes a request the helper ignores (git ignores an

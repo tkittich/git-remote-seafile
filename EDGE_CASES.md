@@ -74,6 +74,9 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | R21 | Git 2.34 to 2.36 send `option object-format` with no value | Answered `ok`; any other answer makes git exit 128 without a word | FIXED (0.10.20) | `test_helper::TestRemoteHelper::test_object_format_negotiation` |
 | R22 | A `--force-with-lease` value git has quoted (a non-ASCII name, `core.quotePath` on) | Unquoted and enforced. Git ignores the reply to this option, so a value that cannot be read refuses the push | FIXED (0.10.20) | `test_helper::TestRemoteHelper::test_a_quoted_cas_value_is_read`; `test_helper::TestRemoteHelper::test_a_push_after_an_unreadable_lease_is_refused`; `test_e2e::TestLeaseOptionsAsGitSendsThem::test_force_with_lease_on_a_non_ascii_branch` |
 | R23 | Somebody pushes to a branch while another machine's delete of it waits for the lock | Refused: the ref is not what that push listed | GUARD | `test_edge_cases::EdgeCaseTests::test_a_delete_of_a_branch_that_moved_since_it_was_listed_is_refused` |
+| R24 | `--force-with-lease` of a branch this clone has no tracking ref of | Git says "must not exist" with an all-zero id; read as such, so a new branch is published | FIXED (0.10.20) | `test_helper::TestRemoteHelper::test_an_all_zero_lease_means_the_ref_must_not_exist`; `test_e2e::TestLeaseOptionsAsGitSendsThem::test_force_with_lease_publishes_a_new_branch` |
+| R25 | A clone made with `--filter` sends the filter again on every fetch | The note that it is ignored says which config line to unset | GUARD | `test_quiet_failures::FailuresThatUsedToBeSilentTests::test_the_filter_note_says_how_to_stop_it_repeating` |
+| R26 | `--depth`, `--filter` and other requests the helper cannot honour (git drops the `unsupported` reply silently) | A note says what was ignored | FIXED (0.10.20) | `test_quiet_failures::FailuresThatUsedToBeSilentTests::test_a_shallow_or_partial_clone_request_is_reported_once` |
 
 ## 3. The lock
 
@@ -154,6 +157,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | C5 | `doctor` and `check-safety` with the safety checks switched off | Say so instead of saying the checks passed | FIXED (0.10.15) | `test_r61_commands` |
 | C6 | `login` with an unreadable credentials file | Keeps the file | FIXED (0.10.15) | `test_login` |
 | C7 | `set-head` whose write the server answers with success and does not apply | The command reads HEAD back and fails | GUARD | `test_cli::TestCLISetHeadAndLFSTransfer::test_cli_set_head_fails_when_the_write_does_not_read_back` |
+| C8 | `repair` of a URL with no branch or tag (a mistyped path) | Exits 1 and says nothing was checked | FIXED (0.10.20) | `test_quiet_failures::FailuresThatUsedToBeSilentTests::test_a_repair_that_found_no_refs_does_not_say_all_is_well` |
 
 ## 8. The machine (ENV)
 
@@ -164,6 +168,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | E3 | A non-UTF-8 file name, a symlink, a name with a colon on Windows | Skipped on a volume that cannot hold it, tested elsewhere | `test_snapshot_tool::OddNameAndLockFailureTests::test_a_non_utf8_name_survives_an_exclude_run` (Linux CI) |
 | E4 | A 4 GiB pack on Windows with `core.autocrlf=true` | Git stalls or truncates; the helper warns | `test_helper::CheckoutStallWarningTests::test_a_4_gib_pack_on_windows_with_autocrlf_warns` |
 | E5 | pytest with its stdin capture on Windows | Breaks child processes (`WinError 6`); run the suite with `tools/run_tests_parallel.py` or `python -m unittest` | none |
+| E6 | A branch or tag with non-ASCII characters where Python's file system encoding is ASCII (the C locale with UTF-8 mode and locale coercion off) | The push is rejected with an `'ascii' codec can't encode` error; nothing is changed. Listing and fetching work | LIMIT | none: the test class that needs such a name is skipped there |
 
 ## 9. What is not covered, and why
 
