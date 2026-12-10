@@ -76,7 +76,7 @@ def main(argv: "list[str] | None" = None) -> int:
                 posts.clear()
                 t0 = time.monotonic()
                 with open(path, "rb") as handle:
-                    client.upload_file(repo, "/", os.path.basename(path), handle)
+                    client.upload_file(repo, "/", os.path.basename(path), handle, replace=True)
                 total = time.monotonic() - t0
                 listed = [e for e in client.list_dir(repo, "/") if isinstance(e, dict) and e.get("name") == os.path.basename(path)]
                 lat = [d for _, d in posts]

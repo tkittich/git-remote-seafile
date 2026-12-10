@@ -8,6 +8,7 @@ from pathlib import Path
 from typing import Any
 
 from . import common
+from . import remote_ops
 from . import gitrun
 from . import vault_store
 from . import payload_guards
@@ -32,6 +33,41 @@ from . import payload_gc_run
 
 _VIEW_NAME_BYTES = 255
 
+#: A finished view <repo>-view/<name> has a small file <repo>-view/<name>.grs-view beside it, written
+#: LAST and naming the vault.  It is the proof for the one delete this tool makes in a view
+#: (--payload-view-replace): a folder without it is not known to be a finished view of this vault
+#: (another tool's folder, a build that stopped half way) and is never deleted.
+_VIEW_MARKER_SUFFIX = ".grs-view"
+
+
+def _view_marker_text(repo_path: str, snapshot: Any, dir_id: str) -> bytes:
+    return (json.dumps({"vault": repo_path, "snapshot": snapshot, "dir_id": dir_id,
+                        "tool": "git-seafile-snapshot"}, sort_keys=True) + "\n").encode("utf-8")
+
+
+def _view_marker(client: Any, rid: str, marker: str) -> "dict[str, Any] | None":
+    """The marker file's content as a dict: ``None`` when there is no marker, ``{}`` when it is unreadable."""
+    from git_remote_seafile.client import read_listed_text
+
+    text = payload_upload._api(lambda: read_listed_text(client, rid, marker), f"reading {marker}")
+    if not text:
+        return None
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _view_dir_id(client: Any, rid: str, root: str) -> "str | None":
+    """The server's id of the folder *root* (a hash of everything in it), from its parent's listing."""
+    parent, _sep, leaf = root.rpartition("/")
+    for entry in payload_upload._api(lambda: client.list_dir(rid, parent), f"listing {parent}") or []:
+        if entry.get("name") == leaf and entry.get("type") == "dir":
+            ident = entry.get("id")
+            return ident if isinstance(ident, str) and ident else None
+    return None
+
 
 def add_payload_view_arguments(parser: Any) -> None:
     parser.add_argument(
@@ -45,7 +81,8 @@ def add_payload_view_arguments(parser: Any) -> None:
         "--payload-view-replace",
         action="store_true",
         help="with payload view: delete an existing view of that name first, so "
-        "'current' can be rebuilt in place",
+        "'current' can be rebuilt in place. Only a finished view of this vault is deleted "
+        "(it has a <name>.grs-view marker beside it); anything else is left and reported",
     )
 
 
@@ -55,7 +92,16 @@ def payload_view_conflicts(args: argparse.Namespace) -> list[str]:
         if not args.remote:
             problems.append("payload view requires --remote <url>")
         name = args.payload_view_name
-        if name is not None and (not name or "/" in name or "\\" in name or name in (".", "..")):
+        if name is not None and (
+            not name or "/" in name or "\\" in name or name in (".", "..")
+            # A server strips edge spaces and trailing dots from a name, so such a name could address a
+            # different folder than the one checked; a control character is no name at all; the
+            # marker's own suffix would let a view's name collide with another view's marker.
+            or name != name.strip(" ") or name.endswith(".") or any(ord(ch) < 32 or ord(ch) == 127 for ch in name)
+            or name.endswith(_VIEW_MARKER_SUFFIX) or name == ".git-lock.d"
+            # the marker <name>.grs-view must itself be a nameable file
+            or len(name.encode("utf-8")) > _VIEW_NAME_BYTES - len(_VIEW_MARKER_SUFFIX)
+        ):
             problems.append("--payload-view-name must be a plain directory name")
     return problems
 
@@ -113,6 +159,19 @@ def _place_object(client: Any, rid: str, source_dir: str, sha: str, target: str,
         raise common.SnapshotError(f"the server would not rename an object to {name!r}")
 
 
+def hash_name_clashes(made: "list[tuple[str, str, str]]") -> "list[tuple[str, str, str]]":
+    """Entries named with the hash of ANOTHER object placed in the same folder.
+
+    A copy lands under its object's hash and is then renamed, so such a name is taken by the first
+    copy and the other object's rename would move the wrong file.  (An entry named by its own hash is
+    handled by :func:`view_order`.)
+    """
+    shas_in: dict[str, set[str]] = {}
+    for directory, _name, sha in made:
+        shas_in.setdefault(directory, set()).add(sha)
+    return [(d, n, s) for d, n, s in made if n != s and n in shas_in[d]]
+
+
 def view_order(made: "list[tuple[str, str, str]]") -> "list[tuple[str, str, str]]":
     """The order a view is built in: within a folder, a file named by its own hash goes last.
 
@@ -124,33 +183,73 @@ def view_order(made: "list[tuple[str, str, str]]") -> "list[tuple[str, str, str]
     return sorted(made, key=lambda entry: (entry[0], entry[1] == entry[2], entry[1], entry[2]))
 
 
-def payload_view(
-    remote: str, ref: str, *, name: str | None, replace: bool, vault: Path | None = None
+def _replace_and_build(
+    client: Any, rid: str, library: str, base: str, repo_path: str, root: str, view_name: str,
+    manifest: dict[str, Any], files: list[dict[str, Any]], replace: bool, lock: Any,
 ) -> int:
-    from . import remote_ops
-    manifest = _manifest_at(remote, ref)
-    files = payload_manifest.validate_manifest(manifest, Path(tempfile.gettempdir()) / "grs-view-validate")
-    library, base, server_url = payload_upload.payload_location(remote)
-    repo_path = base[: -len("/payload")]
-    client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
-    rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
-    view_name = name or manifest.get("snapshot")
-    if not view_name:
-        raise common.SnapshotError("the manifest names no snapshot id; give the view a name")
-    root = f"{repo_path}-view/{view_name}"
+    """Check, replace and build one view.  The caller holds the view lock: two runs of one view
+    name used to interleave their deletes and copies and mark the mixed result finished.  The lease
+    is renewed while copies are placed and proven again before each step that deletes or marks."""
 
-    held = payload_upload._remote_objects(client, rid, base, {item["sha256"] for item in files})
-    absent = [item["path"] for item in files if held.get(item["sha256"]) != item["size"]]
-    if absent:
-        raise common.SnapshotError(
-            f"{len(absent)} object(s) of this snapshot are missing from the server (first: "
-            f"{absent[0]}); a view of it would be incomplete"
-        )
-    if payload_upload._api(lambda: client.dir_exists(rid, root), f"checking {root}"):
+    def hold(step: str) -> None:
+        if not lock.verify_ownership(fresh=True):
+            raise common.SnapshotError(
+                f"the view lock was lost before {step}, so another run may be working on this "
+                "vault's views; nothing more was changed. Wait for it, then run this again"
+            )
+
+    marker = f"{root}{_VIEW_MARKER_SUFFIX}"
+    marker_data = _view_marker(client, rid, marker)
+    if not payload_upload._api(lambda: client.dir_exists(rid, root), f"checking {root}"):
+        if marker_data is not None:
+            # A marker with no folder: a view deleted by hand, or a replace that stopped between its
+            # two deletes.  It describes nothing, and left in place it would make the half-built view
+            # about to be made look finished.  Removed only if it names this vault.
+            if marker_data.get("vault") != repo_path:
+                raise common.SnapshotError(
+                    f"{marker} exists and "
+                    + (f"names another vault ({marker_data.get('vault')!r}); " if marker_data else "cannot be read; ")
+                    + "nothing was changed. Pick another --payload-view-name"
+                )
+            hold("removing a stale marker")
+            if not payload_upload._api(lambda: client.delete_entry(rid, marker), f"removing {marker}"):
+                raise common.SnapshotError(f"the server would not remove the stale {marker}; delete it by hand and retry")
+    else:
+        # The proof is two things together: the marker names this vault, AND the folder is exactly
+        # the one the marker was written for (its listed directory id, a hash of everything in it,
+        # was recorded when the build finished).  A folder a person emptied and refilled, renamed
+        # into place or made themselves under a leftover marker has another id and is never deleted.
+        have = _view_dir_id(client, rid, root)
+        recorded = marker_data or {}
+        ours = recorded.get("vault") == repo_path and bool(recorded.get("dir_id")) \
+            and recorded.get("dir_id") == have
         if not replace:
             raise common.SnapshotError(
-                f"{root} already exists; pick another --payload-view-name or pass "
-                "--payload-view-replace"
+                f"{root} already exists; pick another --payload-view-name"
+                + (" or pass --payload-view-replace" if ours else
+                   " (it is not a finished view of this vault, so --payload-view-replace would "
+                   "not remove it: delete it by hand if it is yours)")
+            )
+        if not ours:
+            raise common.SnapshotError(
+                f"{root} exists but is not a finished view of this vault (no {marker} naming "
+                f"{repo_path}): a view that stopped half way, one made by an older version, or a "
+                "folder that is not a view at all. Nothing was deleted; delete it by hand if it "
+                "is yours, or pick another --payload-view-name"
+            )
+        # The marker goes first: a folder left without one fails safe (never deleted again), whereas a
+        # marker left without its folder could make a half-built replacement look finished.
+        hold("replacing the old view")
+        if not payload_upload._api(lambda: client.delete_entry(rid, marker), f"removing {marker}"):
+            raise common.SnapshotError(f"the server would not remove {marker}; nothing was deleted")
+        # Read the folder's id again, just before the delete: a file added since the first read
+        # (web page, sync client) changes it, and then the folder stays (without a marker: never
+        # deleted again) rather than losing that file.
+        hold("deleting the old view")
+        if _view_dir_id(client, rid, root) != have:
+            raise common.SnapshotError(
+                f"{root} changed while it was being replaced; it was left as it is. Delete it by hand "
+                "if you no longer need it"
             )
         if not payload_upload._api(lambda: client.delete_entry(rid, root), f"removing the old {root}"):
             # delete_entry answers False for a refusal the server reports as a
@@ -176,6 +275,15 @@ def payload_view(
         seen.add(shown)
         made.append(("/".join(parts[:-1]), parts[-1], item["sha256"]))
 
+    # A copy lands under its object's hash and is then renamed.  A file named with the hash of ANOTHER
+    # object placed in the same folder would take that name first, and the other object's rename would
+    # move this file instead (the wrong bytes under a right-looking name).  Such a file is reported
+    # and left out, as one the server cannot name is.
+    clashing = hash_name_clashes(made)
+    for d, n, _s in clashing:
+        skipped.append(f"{d + '/' if d else ''}{n}: its name is the hash of another object in the same folder")
+    made = [entry for entry in made if entry not in clashing]
+
     # A server-side copy adds no blocks, but the library's quota counts each copy
     # at its full size (measured, SNAPSHOT.md 15.1, and again on a real server:
     # a view of one 70 MiB object grew the library by 70.0 MiB): a view of a
@@ -185,31 +293,99 @@ def payload_view(
     counted = sum(sizes[sha] for _d, _n, sha in made)
     payload_guards.payload_preflight(client, rid, counted, action="copies (counted at full size)")
     print(f"building {root}: {len(made)} file(s) ...", flush=True)
-    payload_upload._api(lambda: client.mkdir_p(rid, root), f"creating {root}")
-    done_dirs: set[str] = set()
-    for index, (directory, shown_name, sha) in enumerate(view_order(made), 1):
-        target = root + ("/" + directory if directory else "")
-        if target not in done_dirs:
-            payload_upload._api(lambda t=target: client.mkdir_p(rid, t), f"creating {target}")
-            done_dirs.add(target)
-        source_dir = f"{base}/{payload_upload.object_dir(sha)}"
-        payload_upload._api(
-            lambda s=source_dir, h=sha, t=target, n=shown_name:
-            _place_object(client, rid, s, h, t, n),
-            f"placing {shown_name}",
-        )
-        if index % 100 == 0 or index == len(made):
-            print(f"built [{index}/{len(made)}]", flush=True)
+    try:
+        payload_upload._api(lambda: client.mkdir_p(rid, root), f"creating {root}")
+        done_dirs: set[str] = set()
+        for index, (directory, shown_name, sha) in enumerate(view_order(made), 1):
+            lock.maybe_renew(20.0)
+            target = root + ("/" + directory if directory else "")
+            if target not in done_dirs:
+                payload_upload._api(lambda t=target: client.mkdir_p(rid, t), f"creating {target}")
+                done_dirs.add(target)
+            source_dir = f"{base}/{payload_upload.object_dir(sha)}"
+            payload_upload._api(
+                lambda s=source_dir, h=sha, t=target, n=shown_name:
+                _place_object(client, rid, s, h, t, n),
+                f"placing {shown_name}",
+            )
+            if index % 100 == 0 or index == len(made):
+                print(f"built [{index}/{len(made)}]", flush=True)
+        # Last: only a view that was built to the end carries the marker, and the marker records the
+        # folder's directory id as it stands now.
+        hold("marking the view finished")
+        built_id = _view_dir_id(client, rid, root)
+        if not built_id:
+            raise common.SnapshotError(f"the server did not list {root} with an id, so it cannot be marked")
+        if not payload_upload._api(
+            lambda: client.upload_file(rid, f"{repo_path}-view", f"{view_name}{_VIEW_MARKER_SUFFIX}",
+                                       _view_marker_text(repo_path, manifest.get("snapshot"), built_id),
+                                       replace=True),
+            f"writing {marker}",
+        ):
+            raise common.SnapshotError(f"the server would not take {marker}")
+    except common.SnapshotError as ex:
+        raise common.SnapshotError(
+            f"{ex}\nThe view {root} may be unfinished: do not rely on it. "
+            "--payload-view-replace only removes a view that was marked finished; delete this one "
+            "by hand, then run this again."
+        ) from None
     print(
         f"view ready: {library}:{root} ({len(made)} file(s), {remote_ops.human_bytes(counted)}; the server "
         "copied them without moving data, but the library's quota and size now count each "
-        "copy at its full size -- delete the view when you are done with it)"
+        f"copy at its full size -- delete the view and its {view_name}{_VIEW_MARKER_SUFFIX} file when "
+        "you are done with it)"
     )
     if skipped:
         shown = "\n  ".join(skipped[:20])
         more = f"\n  ... and {len(skipped) - 20} more" if len(skipped) > 20 else ""
         print(f"Warning: {len(skipped)} file(s) were left out of the view:\n  {shown}{more}")
     return 0
+
+
+def payload_view(
+    remote: str, ref: str, *, name: str | None, replace: bool, vault: Path | None = None
+) -> int:
+    manifest = _manifest_at(remote, ref)
+    files = payload_manifest.validate_manifest(manifest, Path(tempfile.gettempdir()) / "grs-view-validate")
+    library, base, server_url = payload_upload.payload_location(remote)
+    repo_path = base[: -len("/payload")]
+    client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
+    rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
+    view_name = name or manifest.get("snapshot")
+    if view_name:
+        # the server holds names in NFC; a decomposed spelling would never match its listing
+        view_name = unicodedata.normalize("NFC", view_name)
+    if not view_name:
+        raise common.SnapshotError("the manifest names no snapshot id; give the view a name")
+    root = f"{repo_path}-view/{view_name}"
+
+    held = payload_upload._remote_objects(client, rid, base, {item["sha256"] for item in files})
+    absent = [item["path"] for item in files if held.get(item["sha256"]) != item["size"]]
+    if absent:
+        raise common.SnapshotError(
+            f"{len(absent)} object(s) of this snapshot are missing from the server (first: "
+            f"{absent[0]}); a view of it would be incomplete"
+        )
+    from git_remote_seafile.lock import RemoteLock, RepositoryLockedError
+
+    # One lock for the vault's views: a view is checked, deleted, built and marked as one step.
+    # Without it two scheduled refreshes of one name mixed their copies and marked the result finished.
+    lock = RemoteLock(client, rid, f"{repo_path}-view")
+    try:
+        lock.acquire()
+    except RepositoryLockedError as ex:
+        raise common.SnapshotError(
+            f"another run is building a view of this vault ({ex}); wait for it, then run this again. If no run "
+            f"is, its lock is at seafile://{server_url.rstrip('/') + '/' if server_url else ''}{library}/{repo_path.strip('/')}-view"
+        ) from None
+    except Exception as ex:
+        raise common.SnapshotError(f"the lock for this vault's views could not be taken: {ex}") from None
+    try:
+        return _replace_and_build(
+            client, rid, library, base, repo_path, root, view_name, manifest, files, replace, lock
+        )
+    finally:
+        lock.release()
 
 
 def payload_command(args: argparse.Namespace) -> int | None:
@@ -228,7 +404,8 @@ def payload_command(args: argparse.Namespace) -> int | None:
         return payload_gc_run.payload_gc(
             args.remote, vault, delete=args.payload_delete,
             grace_days=args.payload_grace_days, keep=args.payload_keep, keep_days=args.payload_keep_days,
-            accept_loss=args.payload_accept_loss, allow_low_disk=args.allow_low_disk,
+            accept_loss=args.payload_accept_loss, accepted=args.payload_accept_rewrite,
+            allow_low_disk=args.allow_low_disk,
             allow_non_owner=args.payload_allow_non_owner,
         )
     return None

@@ -77,9 +77,9 @@ def main(argv: "list[str] | None" = None) -> int:
 
     # M1: the same URL after a write
     via_proxy.mkdir_p(repo, "/a")
-    via_proxy.upload_file(repo, "/a", "first", b"1")
+    via_proxy.upload_file(repo, "/a", "first", b"1", replace=True)
     before = listing(proxy, token, repo, "/a")
-    via_proxy.upload_file(repo, "/a", "second", b"2")
+    via_proxy.upload_file(repo, "/a", "second", b"2", replace=True)
     again = listing(proxy, token, repo, "/a")
     truth = listing(direct, token, repo, "/a")
     out["M1"] = {"first_listing": before["names"], "same_url_after_write": again["names"], "x_cache": again["x_cache"], "truth": truth["names"],
@@ -88,9 +88,9 @@ def main(argv: "list[str] | None" = None) -> int:
     # M2: a write to pins/ and a cached listing of blobs/<xx>/
     via_proxy.mkdir_p(repo, "/blobs/ab")
     via_proxy.mkdir_p(repo, "/pins/keep")
-    via_proxy.upload_file(repo, "/blobs/ab", "X", b"x")
+    via_proxy.upload_file(repo, "/blobs/ab", "X", b"x", replace=True)
     warmed = listing(proxy, token, repo, "/blobs/ab")
-    via_proxy.upload_file(repo, "/pins/keep", "r1.refs", b"sha256:ab\n")
+    via_proxy.upload_file(repo, "/pins/keep", "r1.refs", b"sha256:ab\n", replace=True)
     after_pin = listing(proxy, token, repo, "/blobs/ab")
     requests.delete(f"{direct}/api2/repos/{repo}/file/?p=/blobs/ab/X", headers={"Authorization": f"Token {token}"}, timeout=60)
     still = listing(proxy, token, repo, "/blobs/ab")
@@ -107,7 +107,7 @@ def main(argv: "list[str] | None" = None) -> int:
     parent = listing(direct, token, repo, "/")
     pins_id = parent["ids"].get("pins")
     first = listing(proxy, token, repo, "/pins", f"&oid={pins_id}")
-    via_proxy.upload_file(repo, "/pins/keep", "r2.refs", b"sha256:cd\n")          # the folder changes
+    via_proxy.upload_file(repo, "/pins/keep", "r2.refs", b"sha256:cd\n", replace=True)          # the folder changes
     second = listing(proxy, token, repo, "/pins", f"&oid={pins_id}")              # the same URL: asks "has it changed?"
     nonced = listing(proxy, token, repo, "/pins", f"&oid={pins_id}&_={uuid.uuid4().hex}")
     out["M4"] = {"id_given": pins_id, "first_answer": first["body"] or first["names"], "first_x_cache": first["x_cache"],
@@ -131,9 +131,9 @@ def main(argv: "list[str] | None" = None) -> int:
         # comparing it with the id the (fresh) parent entry gave catches it
         blind = args.blind_proxy.rstrip("/")
         via_proxy.mkdir_p(repo, "/q/sub")
-        via_proxy.upload_file(repo, "/q/sub", "one", b"1")
+        via_proxy.upload_file(repo, "/q/sub", "one", b"1", replace=True)
         warmed = listing(blind, token, repo, "/q/sub", f"&_={uuid.uuid4().hex}")
-        via_proxy.upload_file(repo, "/q/sub", "two", b"2")
+        via_proxy.upload_file(repo, "/q/sub", "two", b"2", replace=True)
         stale = listing(blind, token, repo, "/q/sub", f"&_={uuid.uuid4().hex}")                  # a new nonce, the same cache entry
         fresh_parent = listing(direct, token, repo, "/q")                                         # the parent, read where the nonce works
         entry_id = fresh_parent["ids"].get("sub")

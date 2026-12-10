@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from . import restore_names
+
 import argparse
 import os
 import re
@@ -31,7 +33,6 @@ _CLONE_FLOOR_BYTES = 1024 ** 3
 
 def _unrepresentable_paths(repo: Path, rev: str) -> list[str]:
     """Paths in *rev* whose names the destination volume cannot hold (probed off Windows)."""
-    from . import restore_names
     problem = restore_names.destination_name_problem(repo)
     if problem is None:
         return []
@@ -171,7 +172,6 @@ def links_written_as_text(repo: Path, rev: str, mismatched: list[str]) -> list[s
 
 def _prepare_rev(repo: Path, rev: str, *, detach: bool) -> None:
     """Refuse a revision that reads as a git option; make the branch local so ``branch~3`` resolves."""
-    from . import restore_names
     if rev.startswith("-"):
         # A remote ref is a file the library writer controls, and a name like
         # "--detach" is a legal one there; handed to git unguarded it parses
@@ -264,7 +264,6 @@ def verify_restore(repo: Path, rev: str, skip: "set[str] | None" = None) -> list
     filename that is not valid UTF-8 is hashed as the filename it actually is
     rather than a ``replace``-decoded approximation of it.
     """
-    from . import restore_names
     listing = gitrun._run(
         ["git", "-C", str(repo), "ls-tree", "-r", "-z", "--full-tree", rev],
         stdout=subprocess.PIPE,
@@ -454,7 +453,7 @@ def restore(
     allow_low_disk: bool = False,
     payload_sample: int | None = None,
     only: "list[str] | None" = None,
-) -> None:
+) -> bool:
     """Materialise a snapshot into a new directory; say what a failure leaves behind.
 
     A run that fails after the clone leaves a partial tree, and the retry then
@@ -467,8 +466,8 @@ def restore(
         raise common.SnapshotError(f"restore destination is not a directory: {into}")
     was_empty = not into.exists() or not any(into.iterdir())
     try:
-        _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
-                 payload_sample, only)
+        return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
+                        payload_sample, only)
     except common.SnapshotError as exc:
         if was_empty and into.exists() and any(into.iterdir()):
             raise common.SnapshotError(
@@ -488,8 +487,8 @@ def _restore(
     allow_low_disk: bool = False,
     payload_sample: int | None = None,
     only: "list[str] | None" = None,
-) -> None:
-    """Materialise a snapshot into a new directory, byte-for-byte.
+) -> bool:
+    """Materialise a snapshot into a new directory, byte-for-byte; True when not every file or name could be.
 
     ``branch_explicit`` is False when the caller only assumed the default
     branch name.  A restore starts from nothing -- there is no vault here to
@@ -505,7 +504,6 @@ def _restore(
     So: clone without checking anything out, apply the same byte-exact settings
     to the clone, and only then check out.
     """
-    from . import restore_names
     if into.exists() and not into.is_dir():
         raise common.SnapshotError(f"restore destination is not a directory: {into}")
     if into.exists() and any(into.iterdir()):
@@ -548,8 +546,14 @@ def _restore(
         )
 
     vault_store.ensure_byte_exact(into, into / ".git")
+    gitrun._run(["git", "-C", str(into), "config", remote_ops._RESTORED_MARK, "true"])
 
-    if not branch_explicit:
+    # A tag or commit needs no branch: demanding one failed the restore of a pin whose branch was
+    # gone (review r54).
+    pinned = ref is not None and ref != branch and gitrun._run(
+        ["git", "-C", str(into), "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode == 0
+    if not branch_explicit and not pinned:
         branch = _resolve_assumed_branch(into, branch)
 
     # A --no-checkout clone has no local branch, so a revision like
@@ -562,33 +566,7 @@ def _restore(
     verified_rev = branch
     selection: "restore_only.Selection | None" = None
     if ref and ref != branch:
-        # Whether the clone already made the branch depends on what the remote
-        # advertises as HEAD: a remote whose HEAD is this branch (the helper's
-        # case) gets a local branch from `clone --no-checkout`; a bare remote
-        # with another HEAD does not.  Creating it unconditionally failed with
-        # "a branch named ... already exists" on the first kind.
-        exists = gitrun._run(
-            ["git", "-C", str(into), "rev-parse", "--verify", "--quiet", f"refs/heads/{branch}"],
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-        ).returncode == 0
-        if not exists:
-            made = gitrun._run(
-                ["git", "-C", str(into), "branch", branch, f"origin/{branch}"],
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
-            if made.returncode != 0:
-                raise common.SnapshotError(
-                    f"could not materialise '{branch}' in the clone "
-                    f"(rc={made.returncode})\n{made.stderr.strip()}"
-                )
+        restore_names._ensure_local_branch(into, branch)      # for a revision named from it: snapshot~3
         proc = gitrun._run(
             ["git", "-C", str(into), "rev-parse", "--verify", f"{ref}^{{commit}}"],
             text=True,
@@ -727,6 +705,7 @@ def _restore(
         + (f" ({len(unholdable)} unrepresentable name(s) excluded)" if unholdable else "")
         + (f" ({len(as_text)} link(s) written as text)" if as_text else "")
     )
+    return partial
 
 
 def _remove_tree(path: Path) -> None:
@@ -759,11 +738,13 @@ def restore_drill(
         raise
     started = time.monotonic()
     print(f"restore drill: restoring into {into} (removed afterwards)", flush=True)
-    restore(remote, into, branch, ref, verify=True, branch_explicit=branch_explicit,
-            allow_low_disk=allow_low_disk, payload_sample=sample)
+    partial = restore(remote, into, branch, ref, verify=True, branch_explicit=branch_explicit,
+                      allow_low_disk=allow_low_disk, payload_sample=sample)
     seconds = time.monotonic() - started
     _remove_tree(scratch)
-    print(f"restore drill passed in {gitrun._fmt_elapsed(seconds)}: the snapshot restores byte-exact, "
+    verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial
+               else "the snapshot restores byte-exact")
+    print(f"restore drill passed in {gitrun._fmt_elapsed(seconds)}: {verdict}, "
           "git fsck is clean and every sampled payload file matches its SHA-256", flush=True)
     runreport.RUN_FACTS.update(drill_seconds=round(seconds, 1), sample=sample)
 

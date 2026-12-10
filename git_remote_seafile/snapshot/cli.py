@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from . import prewrite
+
 import argparse
 import json
 import socket
@@ -60,7 +62,8 @@ def main(argv: list[str] | None = None) -> int:
                 "error": "the command line was wrong (see stderr)", "result": {},
             }, sort_keys=True), flush=True)
         raise
-    return runreport.run_reported(args, run_command)
+    with gitrun.pinned_git_environment():
+        return runreport.run_reported(args, run_command)
 
 
 def run_command(args: argparse.Namespace) -> int:
@@ -263,6 +266,7 @@ def run_command(args: argparse.Namespace) -> int:
                     print(f"pushing source repo to '{code_remote}' ...")
                     proc = gitrun._run(
                         ["git", "-C", str(source), "push", code_remote],
+                        env={k: v for k, v in gitrun._CALLER_ENVIRONMENT.items() if k not in gitrun._REPO_ENV_VARS},
                         text=True,
                         encoding="utf-8",
                         errors="replace",
@@ -271,10 +275,12 @@ def run_command(args: argparse.Namespace) -> int:
                     )
                     sys.stdout.write(proc.stdout)
                     if proc.returncode != 0:
-                        raise common.SnapshotError(
-                            f"pushing the source repo failed (rc={proc.returncode}); "
-                            f"snapshot aborted before the vault was changed"
-                        )
+                        # The backup goes on: it is what holds the commits this push could not
+                        # send (a colleague pushed first; no upstream; a detached HEAD).
+                        print(f"Warning: pushing the source repo to '{code_remote}' failed "
+                              f"(rc={proc.returncode}); the snapshot is taken all the same\n",
+                              file=sys.stderr, flush=True)
+                        late_failure = True
 
             # Decide the base *after* consulting the remote, so a second machine
             # appends to the shared chain rather than building an unrelated one.
@@ -347,6 +353,13 @@ def run_command(args: argparse.Namespace) -> int:
 
             if embedded_report:
                 print(embedded.embedded_note(embedded_report))
+
+            outside = prewrite.links_leaving_the_source(git_dir, source)
+            if outside:
+                print(f"\nNote: {len(outside)} link(s) point at a folder outside the source. The link is "
+                      "stored, what it points at is NOT:\n  " + "\n  ".join(outside[:10])
+                      + (f"\n  ... and {len(outside) - 10} more" if len(outside) > 10 else "")
+                      + "\nSnapshot that folder on its own, or move it inside the source.", flush=True)
 
             gitlinks = stage.find_gitlinks(git_dir, source, tree)
             if gitlinks:
@@ -506,7 +519,7 @@ def run_command(args: argparse.Namespace) -> int:
             print(note, file=sys.stderr, flush=True)
         if late_failure:
             # The document's ``error`` was null on a run that exited 1 (gemini-4-hydrogen-E5).
-            print("Error: the snapshot was pushed, but a check behind the push failed", file=sys.stderr, flush=True)
+            print("Error: the snapshot was taken, but something else in this run failed (see the warnings above)", file=sys.stderr, flush=True)
         return 1 if late_failure else 0
 
     except common.SnapshotError as exc:

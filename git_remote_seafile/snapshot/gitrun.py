@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import contextlib
+import tempfile
+from typing import Iterator
+
 import os
 import re
 import subprocess
@@ -499,6 +503,44 @@ _REPO_ENV_VARS = (
     "GIT_ALTERNATE_OBJECT_DIRECTORIES", "GIT_COMMON_DIR", "GIT_NAMESPACE",
     "GIT_PREFIX", "GIT_CEILING_DIRECTORIES",
 )
+
+
+#: What the machine's git configuration must not decide for a vault or for a read of the source:
+#: a global hook ran in the source and could fail every run, ``core.ignoreStat`` left edits out for
+#: good, a global fsmonitor started daemons inside the source (review r55).
+#: ``core.fsmonitor`` is empty, not "false": git before 2.36 would run a hook command of that name.
+#: ``core.hooksPath`` is added per run: an empty folder this run owns.  Never "/dev/null": on Windows
+#: that is a real path at the root of the drive, where another user could put programs (review r57).
+_PINNED_GIT_CONFIG = (
+    ("core.fsmonitor", ""), ("core.untrackedCache", "false"),
+    ("core.ignoreStat", "false"), ("core.checkStat", "default"),
+)
+#: The environment the tool was started in, for the one command that is the user's own: the push of
+#: the source repository, whose hooks must run.
+_CALLER_ENVIRONMENT: dict[str, str] = {}
+
+
+@contextlib.contextmanager
+def pinned_git_environment() -> "Iterator[None]":
+    """Every child of a run -- git, and the remote helper's git -- sees the pinned settings and no
+    replace refs or graft file, either of which would narrow what history is read."""
+    saved = dict(os.environ)
+    _CALLER_ENVIRONMENT.clear()
+    _CALLER_ENVIRONMENT.update(saved)
+    with tempfile.TemporaryDirectory(prefix="grs-no-hooks-", ignore_cleanup_errors=True) as no_hooks:
+        settings = (("core.hooksPath", Path(no_hooks).as_posix()), *_PINNED_GIT_CONFIG)
+        # Quoted as git's own sq_quote does: a user name with an apostrophe is in the temporary path.
+        pinned = " ".join("'" + f"{key}={value}".replace("'", "'\\''") + "'" for key, value in settings)
+        # Last wins, so these follow whatever the caller passed with ``git -c``.
+        os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [saved.get("GIT_CONFIG_PARAMETERS"), pinned]))
+        os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+        for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE"):
+            os.environ.pop(var, None)
+        try:
+            yield
+        finally:
+            os.environ.clear()
+            os.environ.update(saved)
 
 
 def git(

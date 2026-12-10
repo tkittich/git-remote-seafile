@@ -1,5 +1,9 @@
 from __future__ import annotations
 
+import errno
+import re
+from . import payload_gc_run
+
 import json
 import os
 import random
@@ -68,6 +72,39 @@ def _retries_a_held_placement() -> bool:
     return os.name == "nt"
 
 
+def _download_aside(client: Any, rid: str, source_path: str, part: Path, size: int) -> bool:
+    """Read a copy a retention run set aside (``<sha>.gc-<run>``).  Read only; the caller checks the bytes."""
+    folder, _, sha = source_path.rpartition("/")
+    for entry in client.list_dir(rid, folder):
+        name = str(entry.get("name", ""))
+        match = payload_gc_run._ASIDE_NAME.match(name)
+        if match and match.group(1) == sha:
+            if client.download_file_to(rid, f"{folder}/{name}", part, max_bytes=size):
+                return True
+    return False
+
+
+def take_back_aside(client: Any, rid: str, base: str, wanted: dict[str, int]) -> set[str]:
+    """Rename back the objects of *wanted* (``{sha: size}``) a retention run set aside; those now stored.
+
+    For a push that names them and has nothing under their name: a snapshot not yet pushed when the
+    run looked, whose source may since have changed.  Safe beside a retention run, which only ever
+    deletes aside names."""
+    for sha, size in wanted.items():
+        folder = f"{base}/{payload_upload.object_dir(sha)}"
+        for entry in client.list_dir(rid, folder):
+            match = payload_gc_run._ASIDE_NAME.match(str(entry.get("name", "")))
+            if match and match.group(1) == sha and entry.get("size") == size:
+                if client.rename_entry(rid, f"{folder}/{entry['name']}", sha):
+                    break
+    held = payload_upload._remote_objects(client, rid, base, set(wanted))
+    return {sha for sha, size in wanted.items() if held.get(sha) == size}
+
+
+#: Seconds before each attempt after a failed transfer: a dropped link is back within these.
+_DOWNLOAD_WAITS = (0.0, 2.0, 10.0, 30.0)
+
+
 def _download_verified(
     client: Any, rid: str, source_path: str, dest: Path, item: dict[str, Any], scratch: Path
 ) -> str | None:
@@ -82,12 +119,17 @@ def _download_verified(
     last = ""
     verified = False
     part.unlink(missing_ok=True)      # a first attempt starts from nothing; only a retry resumes (RESUME.md D2)
-    for _attempt in range(3):
+    failed_transfer = False
+    for wait_seconds in _DOWNLOAD_WAITS:
+        if failed_transfer:
+            time.sleep(wait_seconds)
+        failed_transfer = False
         try:
             # A failed transfer leaves its bytes, and the retry continues them; a partial that hashed wrong was
             # deleted below, so the next attempt starts from byte 0 and never resumes the same bad bytes.
             held = part.stat().st_size if part.exists() else 0
-            if not client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held):
+            if not (client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held)
+                    or _download_aside(client, rid, source_path, part, item["size"])):
                 part.unlink(missing_ok=True)
                 return "object not found on the server"
             if part.stat().st_size != item["size"]:
@@ -102,8 +144,13 @@ def _download_verified(
             break
         except common.SnapshotError as exc:
             last = str(exc)
-        except Exception as exc:  # transient network or API error: try again, from where it stopped
+        except Exception as exc:  # transient network or API error: wait, then continue from where it stopped
+            if getattr(exc, "errno", None) == errno.ENOSPC:
+                part.unlink(missing_ok=True)
+                raise common.SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
             last = f"{type(exc).__name__}: {exc}"
+            # A dropped or busy link; a refused token or a missing right answers the same for ever.
+            failed_transfer = isinstance(exc, OSError) or re.search(r"HTTP (429|5\d\d)\b", last) is not None
     if verified:
         # Placing the file is not the transfer: a name this volume refuses or a read-only folder fails
         # the same way every time, and trying again re-downloads the whole object (fable-S3-6).
@@ -136,10 +183,10 @@ def restore_payload(
 ) -> None:
     """Download and verify the payload a restored snapshot's manifest names.
 
-    A security problem in the manifest refuses it whole.  An entry this platform
-    cannot hold, one that would overwrite something already there, or one that
-    fails to download or verify is skipped and reported -- the rest is restored
-    -- and the run then fails.  A file already in place that verifies is kept, so
+    A security problem in the manifest refuses it whole.  A name this volume cannot
+    hold is left out with a ``Warning:``, as a git-stored one is.  An entry that would
+    overwrite something already there, or fails to download or verify, is reported --
+    the rest is restored -- and the run then fails.  A file already in place that verifies is kept, so
     a rerun into the same directory picks up where it stopped.  With *sample* only
     that many files, chosen at random, are fetched (the restore drill).  With *only* (a
     ``restore_only.Selection``) the manifest is read from *rev* of the clone -- a partial restore
@@ -221,6 +268,7 @@ def _restore_payload_files(
 ) -> None:
     from . import remote_ops, restore_names
     problems: list[str] = []
+    unholdable: list[str] = []
     done = 0
     #: (device, file index) -> the manifest path that owns that file on disk: two entries that
     #: a folding volume maps to one file must not both count as restored (review dfd2269,
@@ -238,7 +286,7 @@ def _restore_payload_files(
         rel, sha = item["path"], item["sha256"]
         why = name_problem(rel) if name_problem is not None else None
         if why:
-            problems.append(f"{rel}: skipped, the name {why}")
+            unholdable.append(f"{rel}: the name {why}")
             continue
         dest = extended_path(into / rel)
         try:
@@ -279,6 +327,11 @@ def _restore_payload_files(
         if now - last_pulse >= payload_upload._PULSE_SECONDS:
             last_pulse = now
             print(payload_upload._progress_line(fetched, total_bytes, now - started, "downloaded"), flush=True)
+    if unholdable:
+        print(f"\nWarning: {len(unholdable)} payload file(s) have names this volume cannot hold and were not "
+              "restored:\n  " + "\n  ".join(unholdable[:20])
+              + (f"\n  ... and {len(unholdable) - 20} more" if len(unholdable) > 20 else "")
+              + "\nRestore onto a Linux or macOS file system to get them.", flush=True)
     if problems:
         shown = "\n  ".join(problems[:20])
         more = f"\n  ... and {len(problems) - 20} more" if len(problems) > 20 else ""
@@ -286,7 +339,7 @@ def _restore_payload_files(
             f"{len(problems)} of {len(files)} payload file(s) were not restored "
             f"({done} were, and verified):\n  {shown}{more}"
         )
-    print(f"payload verified: {len(files)} file(s), SHA-256 matches the manifest")
+    print(f"payload verified: {done} file(s), SHA-256 matches the manifest")
 
 
 def portable_name_warning(paths: list[str]) -> str | None:

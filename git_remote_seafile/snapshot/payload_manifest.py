@@ -1,5 +1,8 @@
 from __future__ import annotations
 
+from . import payload_upload
+from . import prewrite
+
 import hashlib
 import json
 import os
@@ -165,8 +168,6 @@ def path_security_problem(rel: str) -> str | None:
             return "reaches .git"
     if parts[0].translate(_HFS_IGNORABLE).rstrip(". ").casefold() == payload_upload.PAYLOAD_RESERVED_DIR:
         return f"is inside the reserved {payload_upload.PAYLOAD_RESERVED_DIR} directory"
-    if re.match(r"^[A-Za-z]:", parts[0]) and os.name == "nt":
-        return "names a drive"
     return None
 
 
@@ -201,6 +202,8 @@ def validate_manifest(manifest: Any, into: Path) -> list[dict[str, Any]]:
         problem = path_security_problem(rel)
         if problem is not None:
             raise common.SnapshotError(f"the payload manifest names a path that {problem}: {rel!r}")
+        if os.name == "nt" and ":" in rel:
+            continue      # never written there (windows_name_problem), and "Q: x" would resolve to a drive
         resolved = (into / rel).resolve()
         try:
             resolved.relative_to(root)
@@ -660,7 +663,13 @@ def build_manifest(
             with lock:
                 print(f"hashing [{position[rel]}/{total}] {rel} ({remote_ops.human_bytes(size)})", flush=True)
         started = time.time_ns() + clock_offset_ns
-        digest = payload_upload._sha256_file(source / rel, meter, cancel)
+        try:
+            digest = payload_upload._sha256_file(source / rel, meter, cancel)
+        except common.SnapshotError:
+            if prewrite.lstat_says(source / rel) != "gone":
+                raise
+            print(f"Note: {rel} was deleted while the run read the tree; it is not in this snapshot", flush=True)
+            return
         entry: dict[str, int | str] = {
             "size": size, "mtime_ns": mtime_ns, "ino": ino, "sha256": digest, "at": started,
         }
@@ -684,7 +693,7 @@ def build_manifest(
     hashing.run_hashing(
         todo, {rel: candidates[rel][0] for rel in todo}, hash_one, meter, cancel, quiet=quiet
     )
-    for rel in order:
+    for rel in (r for r in order if r in fresh):
         size, mtime_ns, mode, _ino, *_rest = candidates[rel]
         entries.append(
             {"path": rel, "size": size, "mode": mode, "sha256": fresh[rel]["sha256"],

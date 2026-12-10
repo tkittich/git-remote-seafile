@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from . import lock
+
 import os
 import shutil
 import stat
@@ -442,8 +444,8 @@ def maintain_vault(vault: Path, *, full_repack: bool = False) -> int:
 
     Everything here works on ``.git/objects`` alone -- the worktree and the
     source tree are never read for content or written at all, which is what
-    makes this safe beside a live snapshot job (the two only contend for git's
-    lock).  A full repack reads every object once and writes the new packfile
+    makes this safe beside a live snapshot job: the part that deletes holds the
+    vault lock, so a snapshot started meanwhile is refused.  A full repack reads every object once and writes the new packfile
     next to the old one until it is swapped in, so the free-space check below
     uses the whole store size as the headroom it needs.
 
@@ -452,7 +454,7 @@ def maintain_vault(vault: Path, *, full_repack: bool = False) -> int:
     runs maintain the same store incrementally (loose tier only) before each
     push; this command's ``--full-repack`` is the one-shot reset of it.
     """
-    from . import lock, remote_ops, run_settings
+    from . import remote_ops, run_settings
     git_dir = vault / ".git"
     if not git_dir.is_dir():
         raise common.SnapshotError(f"no vault repository at {vault} -- nothing to maintain")
@@ -492,15 +494,17 @@ def maintain_vault(vault: Path, *, full_repack: bool = False) -> int:
             "until the new ones are complete, so it needs roughly that much headroom"
         )
 
+    # All of it under the lock: a prune beside a running snapshot removed the commit that
+    # run had made and not yet named (review r61).
     with lock.VaultLock(git_dir):
         sweep_temp_packs(git_dir)
 
-    print("repacking (this reads every object once; large vaults take a while) ...")
-    gitrun.git(
-        git_dir, None, ["repack", "-a", "-d"], cwd=vault,
-        status="repacking the vault's object store", measure_dir=git_dir / "objects",
-    )
-    gitrun.git(git_dir, None, ["prune"], cwd=vault)
+        print("repacking (this reads every object once; large vaults take a while) ...")
+        gitrun.git(
+            git_dir, None, ["repack", "-a", "-d"], cwd=vault,
+            status="repacking the vault's object store", measure_dir=git_dir / "objects",
+        )
+        gitrun.git(git_dir, None, ["prune"], cwd=vault)
 
     after = _object_store_stats(git_dir, vault)
     print(f"done: {after.get('count', 0)} loose object(s), "

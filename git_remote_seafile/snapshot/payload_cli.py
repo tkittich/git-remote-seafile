@@ -468,7 +468,6 @@ def publish_payload(
         payload_guards.payload_preflight(client, rid, todo_bytes)
     if dry_run:
         return len(todo), todo_bytes
-    payload_history.release_reused_marks(client, rid, base, {sha for sha in by_sha if sha not in todo})
     left_out = payload_upload._upload_all(client, rid, server_url, base, source, todo, jobs, skip_changing) if todo else []
     if left_out:
         left_out, by_sha = payload_history.drop_changed_files(

@@ -195,15 +195,16 @@ def _read_json_marker(client: Any, rid: str, base: str, name: str) -> dict[str, 
     return data if isinstance(data, dict) else {}
 
 
-def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[str, Any]) -> None:
+def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[str, Any]) -> bool:
+    """Write a small JSON file; ``True`` only when it reads back as written."""
     try:
         client.mkdir_p(rid, base)
         body = json.dumps(data, sort_keys=True).encode("ascii")
-        client.upload_file(rid, base, name, body)
+        client.upload_file(rid, base, name, body, replace=True)
     except Exception as exc:  # a marker must never fail the run that has just succeeded
         print(f"Warning: could not write {name}: {type(exc).__name__}: {exc}",
               file=sys.stderr, flush=True)
-        return
+        return False
     # Read the marker back (ROADMAP S3, write half): the upload's 2xx is not
     # evidence the bytes are there, and a baseline that never landed erases
     # the history-rewrite fence exactly like a torn one.  The markers are
@@ -216,8 +217,10 @@ def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[s
             print(f"Warning: {name} did not read back as what was written; a later "
                   "run may re-decide from an empty or stale marker",
                   file=sys.stderr, flush=True)
+            return False
     except Exception:
-        pass  # the write itself succeeded; an unreachable read proves nothing
+        return False  # not proven; a caller that deletes on the strength of the file must not go on
+    return True
 
 
 def record_verification(client: Any, rid: str, base: str, checked: int, total: int) -> None:
@@ -241,8 +244,7 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     A marker that is *there* but unreadable or unparseable is an error, not an
     empty history: treating it as ``{}`` erased the history-rewrite fence, and
     a delete run then marked objects that rewritten snapshots still need
-    (ROADMAP S3, read half).  The remedy names the file, like the reader for
-    ``gc-pending.json`` beside it.  "There" is what the folder lists: a listed
+    (ROADMAP S3, read half).  The remedy names the file.  "There" is what the folder lists: a listed
     file the file host answers 404 for, or serves empty, raises too (review
     06cc623: it read as a first run, and even a report-only run rewrote it).
     """
@@ -253,8 +255,8 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     except Exception as exc:
         raise common.SnapshotError(
             f"could not read {base}/{_SEEN_NAME} ({type(exc).__name__}: {exc}); the "
-            "history-rewrite fence cannot be checked. Retry, or remove the file (it "
-            "will be re-created from the tips this run sees)"
+            "history-rewrite fence cannot be checked. Retry. Removing the file starts a "
+            "fresh baseline: any ref lost since the last delete run then goes unnoticed"
         ) from None
     if not text:
         return {}
@@ -263,19 +265,20 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     except (ValueError, RecursionError):
         raise common.SnapshotError(
             f"{base}/{_SEEN_NAME} is unreadable; the history-rewrite fence cannot be "
-            "checked. Remove the file to start a fresh baseline -- after checking "
-            "that no snapshot history was rewritten"
+            "checked. Remove the file to start a fresh baseline; "
+            "any ref lost since the last delete run then goes unnoticed"
         ) from None
     if not isinstance(data, dict):
         raise common.SnapshotError(
             f"{base}/{_SEEN_NAME} is not an object; the history-rewrite fence cannot "
-            "be checked. Remove the file to start a fresh baseline"
+            "be checked. Remove the file to start a fresh baseline; "
+            "any ref lost since the last delete run then goes unnoticed"
         )
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 
 
-def write_seen_tips(client: Any, rid: str, base: str, tips: dict[str, str]) -> None:
-    _write_json_marker(client, rid, base, _SEEN_NAME, tips)
+def write_seen_tips(client: Any, rid: str, base: str, tips: dict[str, str]) -> bool:
+    return _write_json_marker(client, rid, base, _SEEN_NAME, tips)
 
 
 #: When this tool first saw each commit, by the server's clock (PAYLOAD.md D9a): the age rule of
@@ -475,16 +478,6 @@ def require_complete_history(repo: Path, *, walk: bool) -> None:
         )
 
 
-#: A retention run refuses to delete when the server's clock and this machine's differ
-#: by more than this: one of them has stepped, and a step is exactly what turns "marked
-#: seconds ago" into "marked a week ago" (PAYLOAD D9).  An hour, not a day: a step the
-#: check cannot see shortens the grace period by as much, unseen, and two clocks kept
-#: by NTP agree to well under a second (review 4f1cdd4, deepseek-v4.1-flash D1;
-#: ROADMAP B3).  The offset is the client's median over the replies' ``Date``
-#: headers, which have one-second resolution, so an hour is far above its noise.
-_MAX_CLOCK_SKEW_SECONDS = 3600.0
-
-
 def _require_whole_history(client: Any, rid: str, delete: bool, *, check: bool = True) -> bool:
     """Refuse a deletion by an account that may not see the whole history (ROADMAP B2).
 
@@ -512,6 +505,17 @@ def _require_whole_history(client: Any, rid: str, delete: bool, *, check: bool =
             + owner_advice(risk, "--payload-allow-non-owner")
         )
     return False
+
+
+
+#: A retention run refuses to delete when the server's clock and this machine's differ
+#: by more than this: one of them has stepped, and a step is exactly what turns "marked
+#: seconds ago" into "marked a week ago" (PAYLOAD D9).  An hour, not a day: a step the
+#: check cannot see shortens the grace period by as much, unseen, and two clocks kept
+#: by NTP agree to well under a second (review 4f1cdd4, deepseek-v4.1-flash D1;
+#: ROADMAP B3).  The offset is the client's median over the replies' ``Date``
+#: headers, which have one-second resolution, so an hour is far above its noise.
+_MAX_CLOCK_SKEW_SECONDS = 3600.0
 
 
 def _require_server_clock(client: Any, delete: bool) -> None:
@@ -564,22 +568,3 @@ def _rule_differs(previous: dict[str, Any], rule: str, min_size: Any, ratio: Any
     theirs = previous.get("ratio")
     return (isinstance(theirs, (int, float)) and not isinstance(theirs, bool)
             and isinstance(ratio, (int, float)) and abs(float(theirs) - float(ratio)) > 1e-9)
-
-
-def encode_pending(fresh: dict[str, Any]) -> bytes:
-    """The mark list as it is written, refused when the next run could not read it back.
-
-    It is read with ``_PENDING_MAX_BYTES``; writing a list past that left a state the next run
-    refused with advice that led to the same list (review 9fe723f, fable-E2).  Nothing is
-    written then, and the list already there stays.
-    """
-    from . import payload_gc_run, remote_ops
-    data = json.dumps(fresh, sort_keys=True).encode("ascii")
-    if len(data) > payload_gc_run._PENDING_MAX_BYTES:
-        raise common.SnapshotError(
-            f"the mark list would hold {len(fresh)} unused objects ({remote_ops.human_bytes(len(data))}), more "
-            f"than the {remote_ops.human_bytes(payload_gc_run._PENDING_MAX_BYTES)} a later run reads; it was not written and "
-            "the list already on the server is unchanged. Delete the objects that are due first "
-            "(payload gc --payload-delete) so fewer remain on the list"
-        )
-    return data
