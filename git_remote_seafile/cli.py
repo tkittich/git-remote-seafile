@@ -956,6 +956,13 @@ def _cmd_set_head(rest: list[str]) -> int:
             head_content,
             replace=True,
         )
+        # A 2xx is not proof (class B: every write whose outcome matters is read back).
+        now_held = helper.client.get_file_text(helper.repo_id, helper.repo_path + "/HEAD")
+        if (now_held or "").strip() != f"ref: {head_target}":
+            return _error(
+                f"Failed to set HEAD: the server accepted the write but HEAD on {mask_url(url)} reads "
+                f"as {(now_held or '').strip() or 'nothing'}; run it again"
+            )
         print(f"Updated remote HEAD on {mask_url(url)} to {head_target} (was {(old_head or '').strip() or 'unset'})")
         return 0
     except Exception as ex:

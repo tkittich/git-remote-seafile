@@ -653,7 +653,8 @@ class TestCLISetHeadAndLFSTransfer(unittest.TestCase):
         mock_helper.repo_id = "repo1"
         mock_helper.repo_path = "/git-repo"
         mock_helper.client.list_dir.return_value = [{"name": "dev", "type": "file"}]
-        mock_helper.client.get_file_text.return_value = "1" * 40
+        heads = iter(["1" * 40, "ref: refs/heads/dev"])       # before the write, and read back after it
+        mock_helper.client.get_file_text.side_effect = lambda rid, path: next(heads) if path.endswith("/HEAD") else "1" * 40
 
         with patch.object(sys, "argv", ["git-remote-seafile", "set-head", "seafile://code/repo", "dev"]):
             with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
@@ -664,6 +665,24 @@ class TestCLISetHeadAndLFSTransfer(unittest.TestCase):
                 )
                 self.assertIn("Updated remote HEAD", mock_out.getvalue())
                 self.assertIn("(was " + "1" * 40 + ")", mock_out.getvalue())
+
+    @patch("git_remote_seafile.cli.RemoteHelper")
+    def test_cli_set_head_fails_when_the_write_does_not_read_back(self, mock_helper_cls):
+        mock_helper = MagicMock()
+        mock_helper_cls.return_value = mock_helper
+        mock_helper.repo_id = "repo1"
+        mock_helper.repo_path = "/git-repo"
+        mock_helper.client.list_dir.return_value = [{"name": "dev", "type": "file"}]
+        mock_helper.client.get_file_text.side_effect = (
+            lambda rid, path: "ref: refs/heads/main" if path.endswith("/HEAD") else "1" * 40)       # the write did not land
+
+        with patch.object(sys, "argv", ["git-remote-seafile", "set-head", "seafile://code/repo", "dev"]):
+            with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
+                with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
+                    code = main()
+        self.assertEqual(code, 1)
+        self.assertIn("the server accepted the write but HEAD", mock_err.getvalue())
+        self.assertNotIn("Updated remote HEAD", mock_out.getvalue())
 
     @patch("git_remote_seafile.cli.RemoteHelper")
     def test_cli_set_head_rejects_nonexistent_branch(self, mock_helper_cls):
