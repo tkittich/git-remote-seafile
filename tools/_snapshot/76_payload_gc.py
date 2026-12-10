@@ -615,9 +615,9 @@ def payload_gc(
         # would mask a rewrite that happened since the last delete run — and
         # never on the vault-only weekly report, whose tips may be stale.
         if not seen and not from_vault and history.tips and not partial_view:
-            write_seen_tips(client, rid, base, history.tips)
-            print("fence baseline: recorded the ref tips this report saw (the "
-                  "first --payload-delete run compares against them)")
+            if write_seen_tips(client, rid, base, history.tips):      # a failed save has warned
+                print("fence baseline: recorded the ref tips this report saw (the "
+                      "first --payload-delete run compares against them)")
         if unused or aside:
             print("\nnothing changed (report only); --payload-delete sets unused objects aside now "
                   "and deletes them once they have stayed aside and unused for the grace period")

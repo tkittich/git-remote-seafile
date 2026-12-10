@@ -382,7 +382,7 @@ def payload_view(
     except RepositoryLockedError as ex:
         raise SnapshotError(
             f"another run is building a view of this vault ({ex}); wait for it, then run this again. If no run "
-            f"is, its lock is at seafile://{library}/{repo_path.strip('/')}-view"
+            f"is, its lock is at seafile://{server_url.rstrip('/') + '/' if server_url else ''}{library}/{repo_path.strip('/')}-view"
         ) from None
     except Exception as ex:
         raise SnapshotError(f"the lock for this vault's views could not be taken: {ex}") from None
