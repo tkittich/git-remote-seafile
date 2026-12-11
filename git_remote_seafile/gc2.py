@@ -32,6 +32,7 @@ class Report:
     deleted: int = 0
     swept: int = 0
     merged: int = 0
+    moved: int = 0
     kept: str = ""
     notes: "list[str] | None" = None
 
@@ -244,20 +245,127 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, max_pack_bytes: "int | None" = None,
+         say: Callable[[str], None] = lambda text: None) -> None:
+    """``gc --full``: move what no branch or tag reaches out of the live packs, into a *removed* pack that is kept a month.
+
+    Every live pack is downloaded and checked; the objects the refs reach are packed again (live), the others are packed apart (removed).  Before the entry
+    is written, a scratch repository holding only the live packs walks every ref to the end; the old packs are retired as *replaced* (a day), the removed pack
+    as *removed* (a month).  A ref already recorded as broken stays broken and is left out of the proof.
+    """
+    import hashlib
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    from . import push2, remote2
+    from .git_util import run_git_checked
+    from .upgrade2 import UpgradeError, Walk
+
+    base = repo_path.rstrip("/")
+    head = repolog.read_head(client, repo_id, base)
+    if head is None or head.seq < 0:
+        return
+    state = head.state
+    if not state.packs:
+        return
+    folder = f"{base}/{remote2.PACK_FOLDER}"
+    tmp = Path(tempfile.mkdtemp(prefix="git-seaf-full-"))
+    try:
+        walk = Walk(client, repo_id, tmp / "scratch")
+        (tmp / "scratch").mkdir()
+        say(f"Reading {len(state.packs)} packfile(s)...")
+        try:
+            walk.add(folder, {p.name: p.size for p in state.packs}, {})
+        except (UpgradeError, RuntimeError) as exc:
+            report.note(f"a packfile could not be read ({exc}); nothing was moved: run 'git-remote-seafile repair <url>'")
+            return
+        if any(walk.hashes[p.name] != p.sha256 for p in state.packs):
+            report.note("a packfile does not hash to its record; nothing was moved: run 'git-remote-seafile repair <url>'")
+            return
+        assert walk.bare is not None
+        sound = {n: s for n, s in state.refs.items() if n not in state.broken}
+        tips = sorted(set(sound.values()))
+        everything = set(run_git_checked(["-C", str(walk.bare), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], walk.env,
+                                         capture_output=True, text=True).stdout.split())
+        reach = run_git_checked(["-C", str(walk.bare), "rev-list", "--objects", "--stdin"], walk.env, input="\n".join(tips) + "\n",
+                                capture_output=True, text=True)
+        live = {line.split()[0] for line in reach.stdout.splitlines() if line.strip()}
+        unreachable = everything - live
+        if not unreachable:
+            say("Every object in the repository is reached by a branch or tag: nothing to move.")
+            return
+
+        def pack_of(ids: "set[str]", name: str) -> "list[Path]":
+            out = tmp / name
+            out.mkdir()
+            cmd = ["-C", str(walk.bare), "pack-objects", str(out / "pack")] + ([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])
+            run_git_checked(cmd, walk.env, input="\n".join(sorted(ids)) + "\n", text=True, capture_output=True)
+            return sorted(out.glob("pack-*.pack"))
+
+        live_files, removed_files = pack_of(live, "live"), pack_of(unreachable, "removed")
+        # The proof: a repository holding only the live packs walks every sound ref to the end.
+        proof = Walk(client, repo_id, tmp / "proof")
+        (tmp / "proof").mkdir()
+        proof.bare, proof.local = (tmp / "proof" / "bare.git"), (tmp / "proof" / "bare.git" / "objects" / "pack")
+        run_git_checked(["init", "--bare", str(proof.bare)], proof.env, capture_output=True)
+        for pack_path in live_files:
+            for part in (pack_path, pack_path.with_suffix(".idx")):
+                shutil.copyfile(part, proof.local / part.name)
+        if proof.incomplete(sound):
+            report.note("the live packs would not hold everything the branches reach; nothing was moved")
+            return
+        uploaded = [push2.upload_pack(client, repo_id, folder, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], head.top + 1)
+                    for p in live_files + removed_files]
+        for pack in uploaded:
+            back = tmp / f"back-{pack.name}"
+            if not client.download_file_to(repo_id, f"{folder}/{pack.name}", back) or hashlib.sha256(back.read_bytes()).hexdigest() != pack.sha256:
+                report.note(f"{pack.name} could not be read back as uploaded; nothing was moved")
+                return
+        live_new, removed_new = uploaded[:len(live_files)], uploaded[len(live_files):]
+        old = {p.name for p in state.packs}
+        old_names = [f"objects/pack2/{n}" for n in sorted(old)] + [f"objects/pack2/{n[:-5]}.idx" for n in sorted(old)]
+        replaced_list = lists2.write_list(client, repo_id, base, "replaced", head.top + 1, old_names)
+        removed_list = lists2.write_list(client, repo_id, base, "removed", head.top + 1,
+                                         [f"objects/pack2/{p.name}" for p in removed_new] + [f"objects/pack2/{p.name[:-5]}.idx" for p in removed_new])
+
+        def change(parent: "repolog.State | None", seq: int) -> repolog.State:
+            assert parent is not None
+            if not old <= {p.name for p in parent.packs}:
+                raise RuntimeError("another gc has already replaced some of these packs")
+            if {p.name for p in parent.packs} - old:
+                raise RuntimeError("a push added packs while this ran; run gc --full again")
+            return replace(parent, packs=tuple(live_new), retired=parent.retired + (repolog.Retired(replaced_list[0], replaced_list[1], "replaced", seq),
+                                                                                   repolog.Retired(removed_list[0], removed_list[1], "removed", seq)))
+
+        try:
+            repolog.commit(client, repo_id, base, change)
+        except RuntimeError as exc:
+            report.note(str(exc))
+            return
+        report.moved = len(unreachable)
+        say(f"Moved {len(unreachable)} object(s) that no branch or tag reaches into a pack that is kept for a month.")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def gc(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None] = lambda text: None,
        now: "float | None" = None, threshold: int = 20, freeze_bytes: int = 512 * 1024 * 1024,
-       max_pack_bytes: "int | None" = None) -> Report:
-    """One ``gc`` of a repository in format 2: forget, sweep, merge small packs."""
+       max_pack_bytes: "int | None" = None, full_run: bool = False) -> Report:
+    """One ``gc`` of a repository in format 2: forget, sweep, merge small packs; with *full_run* also move unreachable objects aside."""
     report = Report()
     forget(client, repo_id, repo_path, report, now=now, say=say)
     sweep(client, repo_id, repo_path, report, now=now)
-    merge_small(client, repo_id, repo_path, report, threshold=threshold, freeze_bytes=freeze_bytes, max_pack_bytes=max_pack_bytes, say=say)
+    if full_run:
+        full(client, repo_id, repo_path, report, max_pack_bytes=max_pack_bytes, say=say)
+    else:
+        merge_small(client, repo_id, repo_path, report, threshold=threshold, freeze_bytes=freeze_bytes, max_pack_bytes=max_pack_bytes, say=say)
     return report
 
 
 def summary(report: Report) -> str:
     parts = [f"forgot {report.forgotten} retired list(s)", f"deleted {report.deleted} old file(s)", f"swept {report.swept} unnamed upload(s)",
-             f"merged {report.merged} small packfile(s)"]
+             f"merged {report.merged} small packfile(s)", f"moved {report.moved} unreachable object(s) aside"]
     text = "gc: " + ", ".join(parts) + "."
     if report.notes:
         text += " Notes: " + "; ".join(report.notes) + "."

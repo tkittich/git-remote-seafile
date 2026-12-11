@@ -253,3 +253,93 @@ class MergeTests(unittest.TestCase):
         report = gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
         self.assertEqual(report.merged, 0)
         self.assertTrue(report.notes)
+
+
+class FullTests(unittest.TestCase):
+    """``gc --full``: what no branch reaches goes into a pack kept a month, and nothing a branch reaches is touched."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-full-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        self.rid = self.client.get_repo_id("testlib")
+        self.files = self.stub.files.setdefault(self.rid, {})
+        self.tag = self.id().rsplit(".", 1)[-1]
+        self.src = init_repo(self.work / f"src-{self.tag}", self.env)
+        run_git(["remote", "add", "origin", URL], self.src, self.env)
+        commit_file(self.src, "a.txt", "one\n", "first", self.env)
+        run_git(["push", "origin", "main"], self.src, self.env)
+        run_git(["checkout", "-q", "-b", "side"], self.src, self.env)
+        commit_file(self.src, "only-on-side.txt", "side data\n", "side", self.env)
+        run_git(["push", "origin", "side"], self.src, self.env)
+        run_git(["checkout", "-q", "main"], self.src, self.env)
+        self.side_tip = run_git(["rev-parse", "side"], self.src, self.env).stdout.strip()
+        run_git(["push", "origin", ":side"], self.src, self.env)               # the branch is deleted: its commit is reached by nothing
+
+    def head(self) -> repolog.Head:
+        found = repolog.read_head(self.client, self.rid, REPO)
+        assert found is not None
+        return found
+
+    def test_the_commit_of_a_deleted_branch_moves_into_a_pack_that_is_kept_a_month(self):
+        report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertGreater(report.moved, 0)
+        state = self.head().state
+        self.assertEqual(sorted(r.kind for r in state.retired), ["removed", "replaced"])
+        dst = self.work / f"clone-{self.tag}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout.strip(), run_git(["rev-parse", "main"], self.src, self.env).stdout.strip())
+        self.assertNotEqual(run_git(["cat-file", "-e", self.side_tip], dst, self.env, check=False).returncode, 0, "the deleted branch's commit is not served")
+        run_git(["fsck", "--connectivity-only"], dst, self.env)
+
+    def test_the_moved_objects_are_still_on_the_server_for_a_month_and_gone_after(self):
+        gc2.gc(self.client, self.rid, REPO, full_run=True)
+        times = gc2._entry_times(self.client, self.rid, REPO, {self.head().seq})
+        t = max(times.values())
+        removed = next(r for r in self.head().state.retired if r.kind == "removed")
+        names = lists2.read_list(self.client, self.rid, REPO, removed.name, removed.sha256)
+        gc2.gc(self.client, self.rid, REPO, now=t + 5 * DAY)
+        self.assertTrue(all(f"{REPO}/{n}" in self.files for n in names), "kept after five days")
+        gc2.gc(self.client, self.rid, REPO, now=t + 31 * DAY)
+        self.assertTrue(all(f"{REPO}/{n}" not in self.files for n in names), "gone after a month")
+        dst = self.work / f"clone2-{self.tag}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+
+    def test_when_every_object_is_reached_nothing_changes(self):
+        gc2.gc(self.client, self.rid, REPO, full_run=True)
+        before = len(self.head().state.retired)
+        report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertEqual(report.moved, 0)
+        self.assertEqual(len(self.head().state.retired), before)
+
+    def test_a_push_that_lands_while_it_runs_makes_it_stop_without_harm(self):
+        from unittest.mock import patch
+
+        real = gc2.lists2.write_list
+        once = []
+
+        def push_meanwhile(*args, **kwargs):
+            if not once:
+                once.append(1)
+                commit_file(self.src, "late.txt", "late\n", "late", self.env)
+                run_git(["push", "origin", "main"], self.src, self.env)
+            return real(*args, **kwargs)
+
+        with patch.object(gc2.lists2, "write_list", push_meanwhile):
+            report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertEqual(report.moved, 0)
+        self.assertTrue(report.notes)
+        dst = self.work / f"clone3-{self.tag}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertTrue((dst / "late.txt").is_file())

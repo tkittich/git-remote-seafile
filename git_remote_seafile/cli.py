@@ -53,8 +53,12 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
      (("--user NAME", "The account to sign in as (asked for when omitted)"),
       ("--store WHERE", "Where the token goes: git's credential store (the default when git has one), "
                         "or the file ~/.git-seafile.json"))),
-    ("gc", "git-remote-seafile gc <seafile://url>",
-     "Tidy a repository in the 0.12 format: delete what is old enough, sweep uploads nobody named, merge small packfiles", ()),
+    ("gc", "git-remote-seafile gc <seafile://url> [--full]",
+     "Tidy a repository in the 0.12 format: delete what is old enough, sweep uploads nobody named, merge small packfiles",
+     (("--full", "Also move what no branch or tag reaches into a pack that is kept for a month, then deleted (reads every packfile)"),)),
+    ("upgrade", "git-remote-seafile upgrade <seafile://url> [--yes]",
+     "Move a repository made by an earlier version to the 0.12 format, in place (older versions then stop working with it)",
+     (("--yes", "Go ahead without asking (needed when not run on a terminal)"),)),
     ("repair", "git-remote-seafile repair <seafile://url> [--dry-run]",
      "Restore what a packfile the log names lost, from this clone; nothing is deleted",
      (("--dry-run", "Report what is wrong without uploading anything"),)),
@@ -482,7 +486,7 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
 #: Options that were taken away: (command, option) -> what happens now.  A script that still passes one is told.
 REMOVED_OPTIONS = {
     ("gc", "--allow-non-owner"): "run gc as the library's owner, who sees every ref",
-    ("gc", "--prune"): "gc of the 0.12 format does not remove unreachable commits yet; plain gc tidies what it can",
+    ("gc", "--prune"): "use gc --full: it moves what no branch or tag reaches aside and deletes it a month later",
     ("gc", "--tail"): "plain gc merges small packfiles by itself",
     ("gc", "--min-packs"): "plain gc merges small packfiles by itself (set seafile.gcthreshold to change when)",
     ("gc", "--grace-days"): "retired files are kept a day or a month by rule, not by option",
@@ -661,7 +665,7 @@ def _cmd_lfs_transfer(rest: list[str]) -> int:
 
 
 
-def _gc_format_2(helper: RemoteHelper) -> int:
+def _gc_format_2(helper: RemoteHelper, full_run: bool = False) -> int:
     """``gc`` of a repository in format 2: forget what is old enough, sweep unnamed uploads, merge small packs."""
     from . import gc2
     from .config import RemoteConfig, remote_name_for_url
@@ -669,7 +673,7 @@ def _gc_format_2(helper: RemoteHelper) -> int:
     try:
         config = RemoteConfig.load(remote_name_for_url(helper.raw_url))
         report = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=lambda text: print(text), threshold=config.gc_threshold,
-                        freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes)
+                        freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes, full_run=full_run)
     except Exception as ex:
         return _error(f"gc failed: {ex}")
     print(gc2.summary(report))
@@ -697,7 +701,7 @@ def _cmd_gc(rest: list[str]) -> int:
     if not positional:
         return _usage("gc")
     helper, code = _in_format_2(positional[0], "gc")
-    return code if helper is None else _gc_format_2(helper)
+    return code if helper is None else _gc_format_2(helper, "--full" in rest)
 
 
 def _cmd_repair(rest: list[str]) -> int:
