@@ -296,7 +296,7 @@ reports; with `--payload-delete` it **sets aside, and in a later run deletes**:
   refused first when the temporary directory's volume cannot hold them;
 - a manifest it cannot read, or of a format it does not know, stops it: "cannot
   parse" is never "references nothing";
-- Seafile conflict copies under `refs/` stop it (a snapshot reachable only from one
+- Seafile conflict copies and numbered copies (`snapshot (1)`) under `refs/` stop it (a snapshot reachable only from one
   is invisible to git);
 - it refuses to act when it found no manifest at all;
 - it deletes only 64-hex names and `<64 hex>.part-<token>` temporaries: the temporaries of

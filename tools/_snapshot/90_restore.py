@@ -614,7 +614,7 @@ def _restore(
 
     if payload_sample is None:
         mark_restore_pending(into, verified_rev, len(unholdable), len(as_text), bool(names_said))
-    restore_payload(remote, into, allow_low_disk=allow_low_disk, sample=payload_sample)
+    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, sample=payload_sample)
     clear_restore_pending(into)
 
     files = 0
@@ -625,13 +625,14 @@ def _restore(
     print(f"restored {files} files from {target} into {into}")
     # After a renamed, collided or excluded name the proof covers the files that were
     # written, not the whole snapshot (AA14); the exit status is unchanged.
-    partial = bool(unholdable or as_text or names_differ)
+    partial = bool(unholdable or as_text or names_differ or skipped)
     print(
         ("verified byte-exact for the files written, against " if partial
          else "verified byte-exact against ") + (
             verified_rev[:12] if re.fullmatch(r"[0-9a-f]{40,64}", verified_rev) else verified_rev)
         + (f" ({len(unholdable)} unrepresentable name(s) excluded)" if unholdable else "")
         + (f" ({len(as_text)} link(s) written as text)" if as_text else "")
+        + (f" ({skipped} large file(s) not restored)" if skipped else "")
     )
     return partial
 

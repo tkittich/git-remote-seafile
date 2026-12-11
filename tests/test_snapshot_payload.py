@@ -2442,6 +2442,14 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertNotEqual(rc, 0)
         self.assertIn("conflict copies", out + err)
 
+    def test_gc_refuses_when_a_ref_is_a_numbered_copy(self):
+        """P44: a snapshot reachable only from `snapshot (1)` looked unused."""
+        self.assertEqual(self.snapshot()[0], 0)
+        self.stub.files[REPO_ID]["/pvault/refs/heads/snapshot (1)"] = b"0" * 40
+        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
+        self.assertNotEqual(rc, 0)
+        self.assertIn("numbered copies", out + err)
+
     def test_gc_refuses_a_history_it_cannot_read(self):
         self.assertEqual(self.snapshot()[0], 0)
         # A manifest of a format this tool does not know, committed to the local

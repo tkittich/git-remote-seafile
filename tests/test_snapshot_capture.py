@@ -311,6 +311,21 @@ class RestoreTests(_Fixture):
         self.assertIn("could not compare the other files with the snapshot", out)
         self.assertNotIn("is complete", out)
 
+    def test_a_large_file_this_disk_cannot_name_is_not_called_restored(self):
+        """P45: the run ended "is complete" (continued) or "verified byte-exact" with the file missing."""
+        self._failed_restore()
+        refuse = unittest.mock.patch.object(
+            snap, "destination_name_problem", lambda into: lambda rel: "is refused here" if rel == "big.bin" else None)
+        with refuse:
+            rc, out, err, into = self.restore("partial")
+        self.assertIn("were not restored", out.replace("were not\nrestored", "were not restored"))
+        self.assertNotIn("is complete", out)
+        self.assertFalse((into / "big.bin").exists())
+        with refuse:
+            rc, out, err, into = self.restore("fresh")
+        self.assertIn("1 large file(s) not restored", out)
+        self.assertNotIn("verified byte-exact against", out)
+
     def test_a_continued_restore_remembers_what_the_first_run_left_out(self):
         self.write("notes.txt", b"hello\n")
         self.write("big.bin", os.urandom(5000))

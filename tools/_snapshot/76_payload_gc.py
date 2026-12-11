@@ -399,7 +399,9 @@ def _hashes_in_history(
 
 
 def _refs_the_helper_cannot_see(client: Any, rid: str, repo_path: str) -> list[str]:
-    """Names under ``refs/`` that are Seafile conflict copies (invisible to git)."""
+    """Names under ``refs/`` that are copies Seafile made (invisible to git): conflict copies, and numbered
+    ones (``snapshot (1)``), which no ref can be called."""
+    from git_remote_seafile.refs import is_conflict_copy, is_numbered_copy
     found: list[str] = []
     stack = [f"{repo_path}/refs"]
     while stack:
@@ -407,7 +409,7 @@ def _refs_the_helper_cannot_see(client: Any, rid: str, repo_path: str) -> list[s
         for entry in client.list_dir(rid, directory):
             name = entry.get("name", "")
             full = f"{directory}/{name}"
-            if "(SFConflict" in name:
+            if is_conflict_copy(name) or is_numbered_copy(name):
                 found.append(full)
             if entry.get("type") == "dir":
                 stack.append(full)
@@ -526,7 +528,7 @@ def payload_gc(
     conflicts = _api(lambda: _refs_the_helper_cannot_see(client, rid, repo_path), "listing refs")
     if conflicts:
         raise SnapshotError(
-            f"{len(conflicts)} ref(s) are Seafile conflict copies the history reader cannot "
+            f"{len(conflicts)} ref(s) are Seafile conflict copies or numbered copies the history reader cannot "
             f"see (first: {conflicts[0]}); a snapshot reachable only from one would look "
             "unreferenced. Resolve them (keep one ref, delete the copies; git-remote-seafile doctor on the "
             "vault's URL lists every one) and run again"

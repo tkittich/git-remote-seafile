@@ -228,7 +228,7 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
         if proc.returncode != 0:
             raise SnapshotError(f"git fsck failed in {into} (rc={proc.returncode})\n{proc.stdout.strip()}")
         print("git fsck: object store intact")
-    restore_payload(remote, into, allow_low_disk=allow_low_disk)
+    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk)
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
     diff = _in_restored(into, "--work-tree", str(into), "-c", "core.quotePath=false",
@@ -245,15 +245,15 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
     clear_restore_pending(into)
     if left_out:
         print(f"\nWarning: the first run could not restore everything: {left_out}.", flush=True)
-    whole = not (left_out or changed or diff is None)
+    whole = not (left_out or changed or diff is None or skipped)
     print(f"restore of {sha[:12]} into {into} is complete" if whole else
-          f"the large files of {sha[:12]} are restored into {into}; see the warnings above for the rest")
-    return bool(left_out)
+          f"restore of {sha[:12]} into {into} is not complete: see the warnings above")
+    return bool(left_out or skipped)
 
 
 def restore_payload(
     remote: str, into: Path, *, allow_low_disk: bool = False, sample: int | None = None
-) -> None:
+) -> int:
     """Download and verify the payload a restored snapshot's manifest names.
 
     A security problem in the manifest refuses it whole.  A name this volume cannot
@@ -262,10 +262,12 @@ def restore_payload(
     the rest is restored -- and the run then fails.  A file already in place that verifies is kept, so
     a rerun into the same directory picks up where it stopped.  With *sample* only
     that many files, chosen at random, are fetched (the restore drill).
+
+    Returns how many files were left out for their names.
     """
     manifest_path = into / PAYLOAD_MANIFEST
     if not manifest_path.is_file():
-        return
+        return 0
     try:
         manifest = json.loads(manifest_path.read_bytes())
     except (ValueError, RecursionError) as exc:
@@ -285,7 +287,7 @@ def restore_payload(
     scratch = extended_path(into / ".git" / f"grs-restore-{os.getpid()}")     # one per run
     scratch.mkdir(parents=True, exist_ok=True)
     try:
-        _restore_payload_files(client, rid, base, files, into, scratch)
+        return _restore_payload_files(client, rid, base, files, into, scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -327,7 +329,7 @@ def _spelled_differently(listings: "dict[Path, set[str]]", dest: Path, rel: str)
 
 def _restore_payload_files(
     client: Any, rid: str, base: str, files: list[dict[str, Any]], into: Path, scratch: Path
-) -> None:
+) -> int:
     problems: list[str] = []
     unholdable: list[str] = []
     done = 0
@@ -398,6 +400,7 @@ def _restore_payload_files(
             f"({done} were, and verified):\n  {shown}{more}"
         )
     print(f"payload verified: {done} file(s), SHA-256 matches the manifest")
+    return len(unholdable)
 
 
 def portable_name_warning(paths: list[str]) -> str | None:

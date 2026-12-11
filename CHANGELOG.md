@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Snapshot restore: a large file whose name the disk cannot hold is no longer followed by "restore is complete" or "verified byte-exact". The ending says it is missing, and a restore drill does not pass it as byte-exact.
+- `--payload-gc` stops when a branch has a numbered copy beside it (`snapshot (1)`), as it already did for conflict copies. Large files used only by that copy counted as unused.
+
 ## [0.10.22] - 2026-12-11
 
 A restore that stopped can be continued, and two things that failed or said nothing.
