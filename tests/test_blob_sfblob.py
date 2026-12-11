@@ -95,6 +95,20 @@ class TheDispatcher(unittest.TestCase):
             self.assertEqual(run("raw", "gc")[0], 0)
         old.assert_called_once_with(["gc"])
 
+    def test_raw_gc_does_not_run_when_it_cannot_look_whether_the_store_is_an_overlay(self):
+        class Base:
+            root = "/s"
+
+            def _list(self, root):
+                raise RuntimeError("502")
+
+        with mock.patch.object(cli, "store_url", return_value="seafile://lib/s"), mock.patch.object(cli, "open_store", return_value=Base()), \
+                mock.patch.object(cli, "main", return_value=0) as old:
+            code, _o, err = run("raw", "gc")
+        self.assertEqual(code, 1)
+        self.assertIn("could not look whether this is an overlay store, so gc was not run: 502", err)
+        old.assert_not_called()
+
     def test_every_hint_that_names_a_command_names_one_of_the_ten(self):
         self.assertTrue(all(re.match(r"^[a-z]+$", v) for v in sfblob.NEW_VERBS))
 

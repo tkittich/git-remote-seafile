@@ -116,7 +116,6 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("blob/overlay_cli.py", "_libraries_here"): (1, ADVICE),
     ("blob/overlay_put.py", "write_record"): (1, CLEANUP),
     ("blob/recover.py", "_revert_one"): (2, REPORTED),
-    ("blob/sfblob.py", "_overlay_store_refusal"): (1, "the command that follows reaches the same store and reports; see EDGE_CASES_0.12 for the window"),
     ("blob/store.py", "_drop"): (1, CLEANUP),
     ("blob/tree.py", "close"): (1, "closing a connection that is finished with"),
 }

@@ -63,10 +63,13 @@ def _overlay_store_refusal(args: "list[str]") -> "str | None":
             given = a.split("=", 1)[1]
     try:
         url = cli.store_url(given)
+    except cli.UsageError:  # no store named: 0.11 says so in its own words
+        return None
+    try:
         base = cli.open_store(url, None)
         names = {str(e.get("name", "")) for e in base._list(base.root)}
-    except Exception:  # noqa: BLE001 - no store, no network: 0.11 says so in its own words
-        return None
+    except Exception as exc:  # noqa: BLE001 - not knowing is not "no": gc must not run on an overlay store
+        return f"could not look whether this is an overlay store, so gc was not run: {exc}"
     if "layers" in names or "pending" in names:
         return ("this store is an overlay store: 0.11's gc would call every object a layer names unused. "
                 "space is freed by the store's own housekeeping, which runs by itself after a put or a delete, and from a plain `sfblob status`, once `sfblob config housekeeping auto` is set (`sfblob status` shows what is waiting)")
