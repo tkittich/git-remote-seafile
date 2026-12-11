@@ -709,6 +709,7 @@ REMOVED_IN_0_12 = {
     "test_a_lease_lost_while_the_ref_was_written_is_not_reported_ok", "test_cmd_push_non_fast_forward_rejected",
     "test_cmd_push_tag_creation_and_deletion", "test_gc", "test_a_conflict_copy_of_a_released_holders_ticket_holds_the_lock_for_one_lease",
     "test_a_shallow_clone_is_refused_and_uploads_nothing", "test_lock", "test_pack_split",
+    "test_a_held_pack_at_another_size_is_uploaded_over_not_trusted", "test_e2e_stale_clone_pack", "test_e2e_unreadable_advertised_ref",
 }
 
 

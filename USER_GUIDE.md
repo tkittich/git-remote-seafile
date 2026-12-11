@@ -15,7 +15,7 @@
 9. [Concurrency & Conflict Prevention](#9-concurrency--conflict-prevention)
 10. [Remote Packfile Compaction (`git-remote-seafile gc`)](#10-remote-packfile-compaction-git-remote-seafile-gc)
 11. [Git LFS (Large File Storage) Integration](#11-git-lfs-large-file-storage-integration)
-12. [Multi-User Distributed Locking](#12-multi-user-distributed-locking)
+12. [Several Users at Once](#12-several-users-at-once)
 13. [Desktop Integration & Path Helper](#13-desktop-integration--path-helper)
 14. [Troubleshooting & Diagnostics](#14-troubleshooting--diagnostics)
 15. [Whole-Tree Snapshots (`git seafile-snapshot`)](#15-whole-tree-snapshots-git-seafile-snapshot)
@@ -290,8 +290,7 @@ What may change for you in each release (newest first) is in **[UPGRADING.md](UP
 
 Two compatibility facts are worth knowing before upgrading a fleet:
 
-- **v0.7.0 removed the legacy lock protocol outright.** The `.git-lock.json` single-file lock was replaced by the `.git-lock.d/` ticket queue, and the helper no longer looks for, or deletes, an old mirror — a leftover `.git-lock.json` is harmless clutter you can delete by hand. Do not run a v0.1–v0.3 helper against the same repository as a v0.7.0+ one: those clients predate the ticket protocol and cannot see its locks.
-- **v0.8.4's lock grant marker is a fleet property.** The marker stops a later arrival from preempting a live holder, but only once **every** client pushing to that repository is on v0.8.4 or later. A newer client will not preempt an older holder; an older client ignores the marker and can still preempt a newer one. Upgrading one machine is not the same as being protected.
+- **Older lock protocols are gone.** Since 0.12 there is no lock at all (section 12); a leftover `.git-lock.json` or `.git-lock.d/` folder from an old version is harmless clutter. After `upgrade` the one ticket left there is the fence that keeps old versions out. Do not run a v0.1–v0.3 helper against a repository that a newer one wrote.
 
 There is no `protocol: 2` marker file in a repository to make old and new clients refuse each other, so a mixed fleet is a matter of discipline rather than enforcement.
 
@@ -392,7 +391,7 @@ Every subcommand follows one convention, so scripts can rely on it:
 
 | | |
 |---|---|
-| stdout | The command's result or report, including the verdict of a report command (`doctor`'s `[FAIL]`, `lock-status`'s `LOCKED`). |
+| stdout | The command's result or report, including the verdict of a report command (`doctor`'s `[FAIL]`). |
 | stderr | Usage errors, failures that prevented a result, and warnings. |
 | exit `0` | Done, or nothing to do. |
 | exit `1` | The command ran and the answer is "no", or it failed. |
@@ -403,12 +402,10 @@ Every subcommand follows one convention, so scripts can rely on it:
 | Git config key | Environment variable | Default | Purpose |
 | :--- | :--- | :--- | :--- |
 | `seafile.gittimeout` | `SEAFILE_GIT_TIMEOUT` | `300` | Seconds one git subprocess may run before it is killed. Raise it when a multi-GB push, fetch or `gc` times out (system/global scope or environment only). |
-| `seafile.gcthreshold` | — | `20` | Count of *small* packfiles at which a push suggests `gc --tail`. Large packs never count toward it. |
-| `seafile.gcmaxpackmib` | — | `1024` | The largest pack the helper writes, in MiB (`pack-objects --max-pack-size`, for pushes, tail merges and full `gc`): a bigger push arrives as several packs. `remote.<name>.seafilegcmaxpackmib` sets it for one remote and wins over this key; the helper writes that one itself after a refused upload. Packs at least half this size count as full and are left where they stand by tail merge. A single object larger than this still becomes one larger pack (uploaded in chunks); the cap bounds everything else, which keeps each upload and each merge short. One tested server accepted 1.75 GiB in a single request and reset 2 GiB. |
+| `seafile.gcthreshold` | — | `20` | Count of *small* packfiles at which a push suggests `gc`, and at which `gc` merges them. Large packs never count toward it. |
+| `seafile.gcmaxpackmib` | — | `1024` | The largest pack the helper writes, in MiB (`pack-objects --max-pack-size`, for pushes and for `gc`): a bigger push arrives as several packs. `remote.<name>.seafilegcmaxpackmib` sets it for one remote and wins over this key; the helper writes that one itself after a refused upload. Packs at least half this size count as full and are left where they stand by `gc`. A single object larger than this still becomes one larger pack (uploaded in chunks); the cap bounds everything else, which keeps each upload and each merge short. One tested server accepted 1.75 GiB in a single request and reset 2 GiB. |
 | `seafile.forcefilehost` | `SEAFILE_FORCE_FILE_HOST` | `false` | Force download/upload links onto your server's **host** (a wrong scheme on the same host is always corrected). |
 | — | `SEAFILE_STRICT_REFS` | unset | Set to `1` by a caller that decides what to *delete* from what it fetches (the snapshot tool's `payload gc`): the listing then fails, instead of warning and leaving out a ref whose file cannot be read. Not a setting to put in your shell profile. |
-| `seafile.locktimeout` | — | `60` | Seconds to wait for the remote lock *since the queue last moved*: a waiter whose turn is getting closer keeps waiting, so a push behind several others can wait longer in total (capped at the larger of 10 x this and 120 s). The check runs between steps, so "locked" can arrive up to one settlement window (the length of this client's own ticket upload, at most 10 s) after the value you typed. |
-| `seafile.locklease` | — | `60` | Duration in seconds before an inactive lock lease is considered expired. |
 
 `git-remote-seafile doctor` lists the settings that are not at their default on your machine, with the value in force and where it comes from.
 
@@ -416,16 +413,14 @@ Every subcommand follows one convention, so scripts can rely on it:
 # Examples
 git config seafile.gcthreshold 25
 git config seafile.forcefilehost true
-git config seafile.locktimeout 30
-git config seafile.locklease 120
 
 # The trusted-scope key is set globally, not per repository:
 git config --global seafile.gittimeout 1800
 ```
 
-> Values that would defeat the mechanism outright are refused with a stderr warning and the documented default is used instead: a negative `seafile.locktimeout`, a zero or negative `seafile.locklease` (which would expire every lock immediately), a `seafile.gcthreshold` below 1 (which would compact on every push), a `seafile.gcmaxpackmib` below 1 (which would make even the large consolidated packs movable), and a `seafile.gittimeout` that is not a positive number of seconds (which would kill every git command outright).
+> Values that would defeat the mechanism outright are refused with a stderr warning and the documented default is used instead: a `seafile.gcthreshold` below 1 (which would compact on every push), a `seafile.gcmaxpackmib` below 1 (which would make even the large consolidated packs movable), and a `seafile.gittimeout` that is not a positive number of seconds (which would kill every git command outright).
 >
-> **Retired keys.** `seafile.locksettle` (the settlement window is one second, longer on a slow link — it follows this client's own ticket upload, up to ten seconds — and it is a race guard, and the only thing switching it off bought was a second per push) and `seafile.gcmaxmib` and `seafile.autogc` (a push merges nothing since 0.12; run `gc --tail`) are no longer settings. A value still present in your git config is ignored without a message (releases 0.8.8 to 0.9.2 reported it once per push).
+> **Retired keys.** `seafile.locktimeout`, `seafile.locklease`, `seafile.locksettle` (there is no lock since 0.12), `seafile.gcmaxmib` and `seafile.autogc` (a push merges nothing; plain `gc` merges) are no longer settings. A value still present in your git config is ignored.
 
 **`seafile.gittimeout` is read from the trusted scope only** — the environment, or the system and global git config. A repository shipping it in its own `.git/config` is ignored, because a repository that could raise a safety ceiling is a repository that has taken away the protection it exists to provide. See [RUNBOOK.md](RUNBOOK.md) §7 for what the timeout bounds and when to raise it.
 
@@ -564,9 +559,9 @@ A Seafile library keeps a history of every change to its files, and has a settin
 | **Don't keep history** | Nothing can be recovered on the server. Deleted blocks are reclaimed at the next server GC. | Scratch and test libraries, or a remote that is a pure mirror of a repository you still have elsewhere. |
 | **Keep full history** | Every deleted pack, merged-away pack and removed payload object stays on the server's disk forever. | Avoid for remotes: the history view is also noisy, because each push is about 13 entries (ticket create/renew/delete, pack, index, ref). |
 
-Why not full history: Git already records the history of what you store, so the library's own history only duplicates it. What it *does* keep is everything the tool later removes. A tail merge or `gc` deletes the packs it merged; `payload gc --payload-delete` deletes unreferenced objects; a snapshot vault that rewrites history leaves old packs behind. With full history none of that space comes back, however many times you compact.
+Why not full history: Git already records the history of what you store, so the library's own history only duplicates it. What it *does* keep is everything the tool later removes. `gc` deletes the packs it merged; `payload gc --payload-delete` deletes unreferenced objects; a snapshot vault that rewrites history leaves old packs behind. With full history none of that space comes back, however many times you compact.
 
-Why not no history, for data you care about: the server's history is the only undo for an operation that went wrong *outside* Git: a `gc` interrupted at the wrong moment, a `--payload-delete` run against the wrong remote, a client that ignored the lock and overwrote a ref, or an `unlock`/web-UI delete by mistake. Seven days costs little and covers a weekend and a slow reaction.
+Why not no history, for data you care about: the server's history is the only undo for an operation that went wrong *outside* Git: a `--payload-delete` run against the wrong remote, a client that ignored the log and overwrote a file, or a web-UI delete by mistake. (Restoring an earlier state is safe: clones notice it, see section 12). Seven days costs little and covers a weekend and a slow reaction.
 
 Things to know:
 
@@ -607,7 +602,7 @@ git push origin :old-branch   # Deletes remote branch
 ```
 
 `--dry-run` works too, and it is genuinely read-only: the helper reports which
-refs would move without acquiring the push lock, building a packfile, or writing
+refs would move without building a packfile, or writing
 a single ref.
 
 ```bash
@@ -680,52 +675,42 @@ git push origin main
    > real Seafile CE 13.0.28, twelve simultaneous `replace=1` uploads of one path
    > all returned success and left the path plus six
    > `<name> (SFConflict <user> <date>)` copies beside it. That is why the design
-   > avoids the situation (the lock, then re-read, compare and read-back — and a
-   > check of the directory for conflict copies after every ref write,
-   > `DESIGN.md` §3.3), and why a bypassed lock shows up as a warning naming the
-   > copy rather than as a silent loss. Six clients pushing at once through the
-   > lock produced no copies.
+   > avoids the situation (every change is a write-once log entry that counts
+   > only when it reads back as the writer's own bytes — `DESIGN_0.12`, and a
+   > check of the directory for conflict copies), and why a bypassed rule shows up
+   > as a warning naming the copy rather than as a silent loss.
 
 ---
 
-## 10. Remote Packfile Compaction (`git-remote-seafile gc`)
+## 10. Cleaning Up (`git-remote-seafile gc`)
 
-Each `git push` uploads a small `.pack` file containing the newest commits. Over time (e.g. after 50+ pushes), cloning may download dozens of small packfiles.
+Each `git push` uploads one small pack. Over time (50+ pushes) a clone downloads dozens of them. `gc` keeps the repository tidy; a push never deletes anything.
 
-### 10.1 Manual Compaction
-You can compact all packfiles on Seafile into a single optimized, delta-compressed packfile at any time:
+### 10.1 What `gc` Does
 
 ```bash
 git-remote-seafile gc seafile://code/myproject
+git-remote-seafile gc seafile://code/myproject --full
 ```
 
-- **Options**: `--min-packs N` (default: 2) — only repack if at least $N$ packfiles exist.
-- **Run it as the library's owner on Seafile Professional.** A folder permission can hide refs from another account (an *invisible* folder is left out of its listing), and gc mirrors only the refs it lists, so for an account that does not own the library gc refuses before touching anything.
-- **`--tail`**: merge only the small packs (§10.3), leave large ones where they are, prune nothing. It honours the pack-count threshold, so "skipped" is a normal answer.
-- **Scratch space is checked first.** gc downloads every pack into the temporary directory and writes the repacked one beside it, so it needs about twice the packs' size free there; when that is not free it refuses before downloading anything and says how much it needs (`TMPDIR`, or `TEMP` on Windows, moves the scratch elsewhere). `--allow-low-disk` starts anyway. `gc --tail` and `repair` check the same way (the tail merge asks for up to three times the packs it merges, because its read-back downloads the merged pack beside them).
-- Automatically locks the remote repository during compaction to prevent push conflicts; the lock lease is refreshed during pack downloads, and ownership is re-validated before the deletions begin *and again before each obsolete pack is removed*.
-- **Exit codes**: `0` on success and on a benign skip (fewer than `--min-packs` packfiles), `1` on a failed compaction (download error, size mismatch, invalid pack name) — safe to gate a scheduled CI job on.
-- **Off-namespace refs are refused.** The compaction mirror carries only `refs/heads` and `refs/tags`; if the library holds refs anywhere else under `refs/` (hand-created `refs/notes/...`, another tool's refs) — or a ref name git could not honour — gc refuses *before downloading anything*, naming the offending refs: it cannot mirror them. (A full gc keeps every object, so nothing of theirs would be lost.) Move such refs into `refs/heads` or `refs/tags` first.
-- **Obsolete packs are deleted only after the consolidated packfile is verified.** The remote pack directory is listed again and every new `.pack`/`.idx` must be present at the size it has locally, and each is then downloaded once and compared by SHA-256 with what was uploaded (about 0.015 s per MiB, under the lock already held). An upload that returned success is not evidence that the bytes are there — a truncated write, a quota error a proxy answered `2xx`, and an `.idx` that never landed all look identical from the client — and what gc deletes are the packfiles the repository is *currently* served from. When the check cannot be satisfied (a file missing, a size that disagrees, or a listing that fails) gc refuses, names what it could not verify, and leaves every old packfile in place: until the new ones are proven present, they are still the only complete copy. Deletions that fail individually are named on stderr and in the result summary and simply remain for a later `gc` run. If ownership is lost part-way through the deletions, the run stops there, reports it, and leaves the rest — the consolidated packfiles are already verified by that point, so nothing is lost. That outcome is reported as `status: "incomplete"` and the command exits non-zero rather than printing a plain success, so a scheduled job can tell it from a compaction that finished; the leftovers are unreferenced and a later `gc` removes them.
-- **Scratch space**: compaction downloads the remote's packfiles, repacks them, and re-uploads the result, all under the system temporary directory. Point `TMPDIR` (Linux/macOS) or `TEMP`/`TMP` (Windows) at a volume with room for roughly 2–3× the repository's packed size before compacting a large library; otherwise the run fails late, after it has already taken the lock.
+- **Plain `gc`** forgets what is old enough, sweeps uploads that no push ever named, and merges small packs once there are `seafile.gcthreshold` (default 20) of them. Nothing a branch or tag reaches is ever removed.
+- **Every delete takes two steps.** The log first gets an entry that no longer names the file, and that entry is read back as yours. Only then is the file deleted. A delete that is late or sent twice costs nothing, because no entry names the file and no name is used twice. If the log cannot be read and hash-checked, nothing is deleted in that run.
+- **How long things are kept.** A pack that a merge replaced: 1 day. A file `upgrade` set aside: 30 days. Uploads that no entry names: 90 days. A pack that failed its check is never deleted by `gc`; `repair` and you decide.
+- **`--full`** also moves the packs that no branch or tag reaches (rolled-back work) aside, repacks the rest, and deletes the moved packs a month later. Run it as the library's owner on Seafile Professional: a folder permission can hide refs from another account, and `gc` only knows the refs it can list. It refuses otherwise and says why.
+- **Scratch space.** Merging downloads the small packs into the temporary directory and writes the merged pack beside them: about twice their size must be free there. `gc` checks first and stops before downloading when it is not. Point `TMPDIR` (Linux/macOS) or `TEMP`/`TMP` (Windows) at a volume with room.
+- **Exit codes.** `0` on success and on "nothing to do"; `1` when something failed, so a scheduled job can gate on it.
+- **Large files kept by the snapshot tool** are cleaned by `git seafile-snapshot payload gc` (section 15), which keeps its own two-step design.
 
 ### 10.2 The Tip After a Push
-**A push deletes nothing on the server.** After a push, the helper counts the *small* remote packfiles (below half of `seafile.gcmaxpackmib`, default 1 GiB, so below 512 MiB; larger ones are never counted). When there are 20 or more (`seafile.gcthreshold`) it says so, at most once a day per remote:
+After a push the helper counts the small packs (below half of `seafile.gcmaxpackmib`, default 1 GiB). From `seafile.gcthreshold` (default 20) it prints:
 
 ```text
 Notice: Remote repository has 22 small packfiles (threshold: 20), totaling 0.1 GiB.
-Tip: Run 'git-remote-seafile gc seafile://... --tail' to merge them.
+Tip: Run 'git-remote-seafile gc seafile://...' to merge them.
 ```
 
-Before 0.12 the helper ran that merge itself, inside the push (`seafile.autogc`). That setting is gone.
+Before 0.12 the helper merged inside the push (`seafile.autogc`). That setting is gone.
 
-### 10.3 The Tail Merge (`gc --tail`)
-
-```bash
-git-remote-seafile gc seafile://code/myproject --tail
-```
-
-It never touches large packs: every pack at or above half of `seafile.gcmaxpackmib` stays where it is, and only the smaller ones are downloaded, merged into self-contained packs of at most `seafile.gcmaxpackmib` each, uploaded and removed. The cost therefore tracks the small packs, not the size of your history. It holds the repository lock while it works, so run it when nobody is waiting to push, by hand or from a schedule. A full `gc` (§10.1) is the only one that re-deltas across the whole history; a remote that is never merged grows without bound.
 
 ### 10.4 Multiple Commits, Rollbacks, Branching & Performance Impact
 
@@ -734,11 +719,11 @@ Understanding how `git-remote-seafile` handles complex Git workflows and remote 
 #### 1. Batch Commits (Pushing 1 vs. 100 Commits)
 - **$O(1)$ Network Overhead**: Whether you push 1 commit or 100 commits at once, Git discovers all reachable new objects and bundles them into **a single `.pack` and `.idx` pair**.
 - **Bandwidth Efficiency**: Git applies delta compression across commits locally before upload, minimizing upload size.
-- **Latency**: the upload is a fixed 1–2 files regardless of commit batch size, so push time does not grow with the number of commits. A push does carry one fixed cost: the distributed lock's settlement window (§12, one second; longer when this machine's own ticket upload was slower), which is paid before the transfer starts.
+- **Latency**: the upload is a fixed 1–2 files regardless of commit batch size, so push time does not grow with the number of commits.
 
 #### 2. Rollbacks & Force Pushes (`git reset --hard`, `git push --force`)
 - **Fast & Safe**: A force-push (`+refs/heads/main`) updates the remote branch ref to the older commit SHA without uploading any unnecessary packfiles.
-- **Storage Lifecycle & Pruning**: The rolled-back commits remain in existing packfiles as *unreachable (dangling) objects*. Compaction (`git-remote-seafile gc`) replaces the remote packfiles with an optimized packfile and **keeps unreachable objects**: it cannot prove that the refs it read are the newest, and removing on an old answer lost data. To shed them, push into a new, empty remote folder and remove the old one. Obsolete packfiles are removed from the repository immediately; raw block storage reclamation on the Seafile server requires the server administrator to run `seaf-gc` after the library's history retention window.
+- **Storage Lifecycle & Pruning**: The rolled-back commits remain in existing packfiles as *unreachable (dangling) objects*. Plain `gc` keeps them. `gc --full` moves the packs that no branch or tag reaches aside and deletes them a month later (a month in which a restored branch would still find them). Raw block storage on the Seafile server is reclaimed only when its administrator runs `seaf-gc` after the library's history retention window.
 
 #### 3. Branching & Multi-Branch Management
 - **Branch Independence**: Every branch has its own ref file (`refs/heads/<branch>`). Pushing a new branch only uploads objects unique to that branch (base commits on `main` are not re-uploaded).
@@ -750,13 +735,12 @@ Seafile CE 13.0.28, one server, small commits; your network will differ.
 
 | What | Measured |
 | :--- | :--- |
-| An ordinary push | about 2.3 s, nearly all of it the lock's request round trips and settlement window |
-| Library history entries per push | about 13 (ticket create/renew/delete, pack, index, ref) — each push is a burst of small commits in the library's history |
-| A tail merge of 20 small packs | about 4 s, and about 65 history entries (20 packs and their indexes deleted) |
-| A 4 GiB tail merge (9 packs → 4) | 3 min 43 s with the lock held throughout: ~64 s download, ~30 s repack, ~2 min upload; peak scratch 8 GiB (2× the data), peak memory ~4 GiB while git maps the packs |
+| An ordinary push | about 1 s on the test server (before 0.12: 2.3 s, most of it the lock) |
+| Library history entries per push | about 5 (pack, index, log entry, and the read-back) — each push is a burst of small commits in the library's history |
+| A merge of 20 small packs | about 4 s, and about 65 history entries (20 packs and their indexes deleted) |
+| A 4 GiB merge (9 packs → 4) | 3 min 43 s measured with the old lock held throughout: ~64 s download, ~30 s repack, ~2 min upload; peak scratch 8 GiB (2× the data), peak memory ~4 GiB while git maps the packs. Pushes made meanwhile are not blocked since 0.12 |
 | Largest single request accepted | 1.75 GiB; a 2 GiB request was reset — hence the pack size cap, and chunked upload (`Content-Range`) for anything over 1 GiB: 2.5 GiB and 5 GiB files were assembled, downloaded and compared byte-identical |
 
-A push that arrives during a merge waits for the lock and, after `seafile.locktimeout`, is told the repository is locked; it succeeds when retried.
 
 ---
 
@@ -821,80 +805,17 @@ A multi-gigabyte repository transfer or model therefore does not need multi-giga
 
 ---
 
-## 12. Multi-User Distributed Locking
+## 12. Several Users at Once
 
-For teams where multiple developers or automated CI/CD runners push simultaneously, `git-remote-seafile` includes an automatic **distributed lease lock**:
+For teams, or CI runners that push at the same time, there is no lock and nothing to clear. Every change to the repository (a push, a `set-head`, a `gc`) is one write-once entry in the repository's log, `log/<number>`. The entry is a file whose name is the next number; **it counts only if reading it back returns your own bytes.** Two clients that write the same number at once both look, and only one is the writer; the other is told its push was not accepted and runs `git pull` or pushes again.
 
-> [!IMPORTANT]
-> **The lock is cooperative and advisory, not enforced.** Seafile exposes no atomic server-side mutex, so nothing prevents a client that ignores the protocol — or two clients racing on an eventually-consistent directory listing — from both concluding they hold the lock. What actually keeps a push safe is what happens *around* the lock: while it is held the remote refs are re-read, the fast-forward check runs against those fresh tips, and each ref is re-read once more immediately before it is written. Treat the lock as coordination that makes the ordinary case orderly, not as a guarantee the server enforces.
+- **A crashed push leaves nothing to wait for.** Its uploads are named by no entry, so they are not part of the repository; `gc` sweeps them later.
+- **A slow push does not block another one.** They may take turns, but nobody holds anything.
+- **A stale clone is told so.** `git push` of a branch that moved says `stale info` as with any remote; `--force-with-lease` works.
+- **Several accounts** on one library work the same way. A reader with read-only access can clone and fetch; a push needs write permission.
+- **The log never goes back unseen.** Each clone remembers the newest entry it has seen (`.git/seafile-log-seen.json`). If the repository is later at an earlier entry (a folder restored from a backup or from the library's history), the clone refuses with "put back to an earlier state". If that was on purpose: `git-remote-seafile doctor <url> --accept-rollback`.
+- **Old versions cannot write by mistake.** `upgrade` leaves a marker that makes version 0.10 and earlier fail on the repository instead of writing into it.
 
-- **Ticket-Based Protocol**: During every `git push`, the helper writes a unique lock ticket (`.git-lock.d/<nonce>.json`) at the remote repository root on Seafile. A ticket that has been *granted* the lock records that fact (`"holding": true`), and the queue orders granted tickets ahead of every ticket that has merely asked for it.
-- **Time decides who waits, never who holds**: among tickets at the same rank the queue falls back to acquisition time — each client's *estimate* of server time, taken from its own clock plus the offset implied by the HTTP `Date:` response header. That estimate is good enough to order a queue and far too coarse to decide ownership: `Date:` has one-second resolution, so two clients routinely disagree by a fraction of a second, and an estimate half a second behind an active holder's is indistinguishable from a genuinely earlier arrival. Before v0.8.4 it was the ordering key, and a newcomer could therefore acquire a lock an active holder was still pushing under. It is no longer the key; it is only the tie-break.
-- **Mixed-version fleets**: the grant marker is honoured by v0.8.4 and later, so it takes effect only once every client pushing to the repository is on v0.8.4+. A newer client will not preempt an older holder, but an older client ignores the marker and can still preempt a newer holder. Finish the upgrade across the fleet to get the guarantee.
-- **Settlement Window**: A win is confirmed by reading the queue a *second* time, one second later. A single read is not enough to claim the lock: a peer that started before you but is still uploading is invisible to it, so you would both read the queue, both find yourselves first, and both push. The wait gives any in-flight peer time to land, after which both clients compare the same set of tickets and the same one wins. This is the one cost the lock adds to a push, and it is fixed: skipping the re-scan is a trade of a correctness property for a second, so it is not offered as a setting.
-- **Legacy Note**: The v0.1–v0.3 single-file `.git-lock.json` mirror was removed in v0.7.0. The ticket queue in `.git-lock.d/` is the only lock protocol; a leftover mirror on the remote is ignored (delete it by hand if you like). Do not mix this version with a v0.1–v0.3 helper on the same repository.
-- **Dead Local PID Fast-Reclaim**: If an active lock belongs to the current machine (verified via hostname and machine hardware/container network identifier) and the holding process has crashed or exited, the helper detects the dead PID and immediately reclaims the lock without waiting for the timeout. (The machine identifier derives from the hardware MAC: in VMs or containers that randomize it per boot, a rebooted holder is no longer recognized as local, so reclaim falls back to normal lease expiry — safe, just slower.)
-- **In-Transfer Lease Renewal**: During active multi-gigabyte packfile uploads, packfile downloads, and remote compaction, `git-remote-seafile` automatically refreshes the lock lease every 20 seconds of sustained transfer progress without spawning background daemon threads. Local compute phases (pack generation and `git repack`) renew from inside the phase, so a pack build longer than the lease keeps it; a lease proven lost mid-upload stops the upload rather than streaming a doomed push. Before any destructive step (ref writes, ref deletion, obsolete pack deletion) the client re-validates its hold two ways — that its lock ticket is still its own, and that no other active ticket has been granted the lock ahead of it. A lease that lapsed and was taken over is refused as `another client took over the lock`; a ticket that was overtaken while still alive is refused as `another client was granted the lock while this ticket was still held`.
-- If another developer is pushing, subsequent pushes wait in a queue. The wait is `seafile.locktimeout` (60 s) counted from the last time the queue moved, so a push that is moving up is not told "locked" while the queue drains; a queue stuck behind one holder still times out after that, and nothing waits past the larger of 10 x the timeout and 120 s.
-- **Lease Safety**: If a client crashes or loses power mid-push, the lock automatically expires after 60 seconds (configurable via `seafile.locklease`), preventing permanent repository deadlocks.
-
-### Inspecting Lock Status (`lock-status`)
-Check whether a remote repository is currently locked:
-```bash
-git-remote-seafile lock-status seafile://code/myproject
-```
-Example outputs:
-```text
-Repository at seafile://code/myproject is LOCKED:
-  Owner    : 1a2b3c4d
-  Machine  : workstation-1
-  PID      : 12345
-  Nonce    : e6b1f24d78a945b0
-  Protocol : ticket
-  Expires  : in 42s
-```
-(The owner is the first 8 hex digits of a SHA-256 hash of the account token — a stable identifier that never reveals the token itself.)
-A winning ticket from a client older than v0.8.4 — or one left behind by an abandoned queue — carries no grant marker, and the output says so with an extra line:
-```text
-  Granted  : not marked -- a pre-v0.8.4 ticket, or an abandoned queue that --force would clear
-```
-That is not an error in itself, but it does mean the marker-based protection is not in force for this lock, so a concurrent push is worth ruling out before trusting it.
-If every ticket in the queue has expired (its holder crashed and the lease ran
-out), the holder is still shown but flagged as stale — a plain push would reap
-it and take the lock without any intervention:
-```text
-Repository at seafile://code/myproject is LOCKED:
-  State    : STALE -- the ticket's lease has expired, so a plain push would reclaim it
-  Owner    : 1a2b3c4d
-  Machine  : workstation-1
-  PID      : 12345
-  Nonce    : e6b1f24d78a945b0
-  Protocol : ticket
-  Expires  : in 0s
-```
-or when idle:
-```text
-Repository at seafile://code/myproject is UNLOCKED.
-```
-
-### Breaking or Clearing a Lock (`unlock`)
-Release a stale lock held by your machine, or forcibly break an abandoned lock:
-```bash
-# Release cooperative lock held by your machine/account
-git-remote-seafile unlock seafile://code/myproject
-# Output: Unlocked repository at seafile://code/myproject.
-
-# Forcibly break any active lock (emergency recovery)
-git-remote-seafile unlock seafile://code/myproject --force
-# Output: Forcibly unlocked repository at seafile://code/myproject.
-
-# When there is no lock at all, it says so rather than claiming success:
-# Output: Repository at seafile://code/myproject is not locked; nothing to release.
-```
-
-Both forms accept the flag before or after the URL, and `--help` prints the syntax.
-
----
 
 ## 13. Desktop Integration & Path Helper
 
@@ -919,7 +840,7 @@ git-remote-seafile doctor seafile://code/myproject
 
 ### Deeper Recovery
 
-The table below covers the common failures. For a repository that is unreadable, a lock held by a machine that no longer exists, half-uploaded packfiles, or conflict artifacts inside `refs/`, see [RUNBOOK.md](RUNBOOK.md) — it gives the diagnosis and the recovery step for each, and lists what to capture before opening an issue.
+The table below covers the common failures. For a repository that is unreadable, a repository put back to an earlier state, half-uploaded packfiles, or conflict artifacts inside `refs/`, see [RUNBOOK.md](RUNBOOK.md) — it gives the diagnosis and the recovery step for each, and lists what to capture before opening an issue.
 
 ### Common Issues
 
@@ -935,33 +856,25 @@ The table below covers the common failures. For a repository that is unreadable,
 | `Warning: the server refused an upload of … (HTTP 413)` (or `the connection was closed`) | A reverse proxy's request-size limit (nginx `client_max_body_size`) is smaller than the pack | Nothing to do: the push removes what it uploaded, rebuilds in smaller packs and goes on, up to six times. After a 413 it keeps four fifths of the size that worked as `remote.<name>.seafilegcmaxpackmib` in that repository and says so in a `Notice:`. If the push gives up, the limit is below 4 MiB and the proxy needs raising ([RUNBOOK.md](RUNBOOK.md) section 2). |
 | `login`: `Error: http://… is plain HTTP` | `login` will not send a password unencrypted | Use the server's `https://` address. |
 | `HTTP 403 Forbidden` on push | Read-only library permissions | Ensure your Seafile account has Read-Write permission on the target library. |
-| `Failed to acquire lock: Failed to check dir /<folder>: HTTP 403 ... This account may not see here` (or `may not write here`, `Failed to create directory`) | The account has the library but not this folder: on Seafile Professional a folder permission (read-only, online preview or edit, invisible) applies to the folder and everything below it, and the lock is simply the first thing a push writes. | Push somewhere the account may write, or ask the library owner to change the folder permission (library settings -> Folder Permission). |
 | `Failed to get download link for /<path>/HEAD: HTTP 403` (or `HTTP 500` with an HTML page) on the **first** push to a new path | Seafile Professional answers a file read under a folder that does not exist with 403 (one level missing) or a 500 page (two or more); Community Edition answers 404 (issue 6, measured on Pro 13.0.29). Later versions ask for the folder's listing and treat a missing folder as "not there yet". A 403 that remains means the account may not read that folder. | Upgrade. If the message still appears, check the library's and the folder's permissions, then run `git-remote-seafile doctor <url>` and add its output to the issue. Do not create `refs/heads/<branch>` by hand: a folder where a ref file belongs makes every run fail with `twice answered empty`. |
-| `Push failed: Repository is locked by '<owner>' on '<machine>'` | Another client is mid-push and holds the lock | Wait for that push to finish, or raise `seafile.locktimeout`. If the other client crashed, the lease expires on its own (`seafile.locklease`, default 60s). `git-remote-seafile lock-status <url>` names the holder; `unlock <url> --force` breaks a stale lock. |
 | `the uploaded packfile could not be verified on the remote (... bytes on the remote but ... locally); no ref was updated` | The push uploaded a pack and the directory listing does not show it whole (a truncated write, a proxy that answered 2xx for a failed upload) | Nothing was published; re-run the push. If it repeats, check the server and any proxy limits (`seafile.gcmaxpackmib`, §14 *Size and storage*). |
-| `could not confirm lock ownership before updating this ref` | A long multi-ref push outlived its lease, or another client took the lock | The refs written so far are intact; re-run the push. Raise `seafile.locklease` for very slow links. |
 | `error <ref> stale info` | `git push --force-with-lease` and the remote moved since you last fetched | `git fetch`, look at what landed, and push again. |
-| `... holds no HEAD, no refs and no packfiles, but this clone tracks branches from remote '<name>'` on a fetch or pull | The repository's folder was moved, renamed or deleted in the web UI, or the remote's URL points at an empty path | If it moved: `git remote set-url <name> <new url>`. If it was deleted on purpose: delete its tracking branches (`git branch -r -d <name>/<branch>`), or push to recreate it. Nothing was fetched and no branch was pruned. |
-| `... holds no HEAD, no refs and no packfiles, but this clone fetched N ref(s) from remote '<name>' before` on a fetch | The same, for a clone that tracks nothing by configuration: a `git clone --bare` fetched with a refspec on the command line, or tags (`--prune-tags`). The helper remembers what each remote advertised (`<git-dir>/seafile-advertised/<remote>`, per URL) and refuses an empty advertisement for one that was not empty | If it moved: `git remote set-url <name> <new url>`. If it was deleted on purpose: delete `<git-dir>/seafile-advertised/<name>` (the message names the path). Nothing was fetched and nothing pruned. |
+| `... was put back to an earlier state (or replaced): this clone has seen log entry N and the repository's newest is M` on a fetch, pull or push | The repository's folder was restored from a backup or from the library's history, moved, replaced, or deleted in the web UI; the clone remembers the newest entry it has seen (`.git/seafile-log-seen.json`) and will not take an older state silently | If it moved: `git remote set-url <name> <new url>`. If it was restored on purpose: `git-remote-seafile doctor <url> --accept-rollback`, then fetch. Nothing was fetched and no branch was pruned. |
 | `Warning: the ref <name> is listed but its content could not be read (missing or empty); it is not advertised` | A ref file the server lists could not be downloaded (a transient failure, or a damaged file) | Re-run. A branch that is missing from `git ls-remote` for this reason is *not* gone; do not run `gc` until it reads. `gc` refuses in this state. |
 | `pack-<hash>.pack already on the remote; not uploaded again` (a `Note:` during a push) | The remote already holds a pack of that name at the size this push would send: an earlier push or another clone built the same object set. A name held at another size is not skipped, it is uploaded over | Nothing to do. The listing that verifies the push covers that pack too. |
-| `the ref <name> is listed but its content could not be read, and this clone fetched it before` (a fetch stops) | A ref this clone has fetched is listed but its file is empty, missing, not an object id (a proxy's error page) or over 4 KiB. Advertising the rest would let `git fetch --prune` delete the branch here | Retry. If it stays, restore the ref's file on the server, or delete it there if the branch is meant to go. Nothing was fetched or pruned. |
-| `<library>:<path> lists no branch, but this clone has fetched N from remote '<name>'` (a fetch stops) | `refs/heads` was moved, renamed or deleted on the server, or the account can no longer see it, while tags remain | Restore the folder. If every branch was deleted on purpose, delete the advertised-refs record the message names and the tracking branches, as it says. |
 | `answered with Content-Encoding` (a download is refused) | A file host or proxy compressed a pack or object download; its length is then wrong | The client asks for `identity`; fix the proxy so it does not compress `/seafhttp/` responses. |
 | `--x does not apply to --mode` (exit 2; a `Warning:` up to 0.10.x) | The mode never reads that option; it was always ignored | Drop the option; the run is the same without it. See "Options by mode" in `SNAPSHOT.md` |
 | `restore destination is not a directory` (a restore stops) | `--into` names an existing file | Give a new or empty directory |
 | `cannot expand ~name` / `has no parent to put a vault beside` (the snapshot tool stops) | A path with `~user` for a user the machine does not know, or a source that is a drive root with no `--vault` | Spell the path out; pass `--vault <directory>` |
 | `push complete (the remote already has this snapshot)` | The push landed and only its answer was lost; the tool found its own commit on the remote and did not push again | Nothing: the snapshot is stored once |
 | `error <ref> the remote lists this ref (or could not list its folder) but its content could not be read` | The ref file is listed (or its folder listing failed twice) but its download failed or came back empty, so the push cannot check what it would replace | Run `git-remote-seafile doctor <url>` and push again once the ref reads. A plain `git push --force` overwrites it anyway, if replacing it is what you want. |
-| `Compaction refused: this account (...) is not the library's owner (...)` (or `--payload-delete`: `... snapshots under a hidden folder would look unreferenced`) | Seafile Professional, and the account is not the library's owner: a folder permission could hide refs or snapshots from it, and retention would delete what only those reach | Run it as the library's owner. A report and the tail merge are not affected. |
+| `gc --full refused: this account (...) is not the library's owner (...)` (or `--payload-delete`: `... snapshots under a hidden folder would look unreferenced`) | Seafile Professional, and the account is not the library's owner: a folder permission could hide refs or snapshots from it, and retention would delete what only those reach | Run it as the library's owner. A report and plain `gc` are not affected. |
 | `... this library is owned by a group (...), so no account is its owner ...` | A Seafile Professional group (department) library: there is no owner account to run it as | A full `gc` and `--payload-delete` cannot run on it. Keep what needs them in a library an account owns. `gc --tail` works. |
 | `... the server did not say which edition it runs ...` | `/api2/server-info/` failed or gave no feature list (a proxy rule, an outage), so the tool cannot tell Community Edition from Professional | Retry; if it persists, fix the proxy so that the request gets through. |
 | `Note: ... This report may count live objects as unused` (from `payload gc` without `--payload-delete`) | The account is not the library's owner on Seafile Professional, so a folder permission may hide refs, and objects only those refs reach are printed as unused | Read the number as an upper bound; delete nothing from it, and run `payload gc` as the owner for a count to rely on. |
-| `the lock ticket ... is listed but could not be read, so the queue cannot be trusted` | A ticket in `.git-lock.d/` cannot be downloaded or is empty, so the push cannot tell whether another client holds the lock | `git-remote-seafile lock-status <url>`; once no push is running, delete that file in the web UI (or `unlock`). |
-| `Warning: <ref> was written and read back, but the lock could not be proven afterwards` | The ref was written and verified; only the lock re-check after it failed (a transient read or write error) | Nothing to do unless another client pushed at the same moment: fetch and check. A lock that was *lost* is an error instead (`the lock was lost while this ref was being written`): fetch, check the remote, and push again. |
 | `lfs-transfer`: `the server accepted the upload but lists <oid> ...` | The server or a proxy answered success for an LFS upload it did not store whole | Push again; if it repeats, check the proxy's request-size limit and the library's quota. |
 | `Warning: <path> (1) appeared beside <path> as it was created ... it is left for you to delete in the web UI` | Two clients created the same folder at once (two first pushes to one new path); Seafile then makes a numbered copy. The helper removes such a copy only of its own folders (`.git-lock.d`, `refs`, `pack` ...), not of a folder you named | Nothing uses the copy. Delete it in the web UI when it is empty; the repository is the folder without the number. |
-| `refusing to compact ...: git reads back N of M mirrored refs` / `... was listed by its parent directory but is now missing (404)` | `gc` could not prove it knows every ref, so it stopped before deleting anything | Nothing was deleted. Re-run once the listing is stable; it is the guard working. |
+| `gc: the log could not be read and checked, so nothing is deleted` / `... entry N was not read back as ours` | `gc` could not prove its change was recorded, so it stopped before deleting anything | Nothing was deleted. Re-run once the server answers normally; it is the guard working. |
 | `fatal: bad object <sha>` on clone or checkout | A ref names objects no remote packfile carries — a pack was removed out of band, or an upload was interrupted after the ref landed | From a clone that holds the objects (`git fsck --full` proves it): `git-remote-seafile repair <url> --dry-run` names the broken refs, and re-running without `--dry-run` uploads what they need. It never deletes and never rewrites a ref; the manual alternative is [RUNBOOK.md](RUNBOOK.md) §3.2. `repair` downloads every remote pack first and refuses, naming what it needs, when the temporary directory cannot hold about twice them (`--allow-low-disk` starts anyway). |
 | `the server returned a transfer link with an unreadable host` | A download or upload link had a backslash, userinfo or control character in its host | The helper will not send anything to it. Check the server's `SERVICE_URL` / `FILE_SERVER_ROOT` settings. |
 | `N director(ies) could not be read, so what is under them is not in the snapshot` | The snapshot tool met a directory it cannot open (a permission, an ACL) | Make it readable, or `--exclude` it on purpose. |
@@ -974,10 +887,9 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 
 | Limitation | What it means for you | What to do |
 | :--- | :--- | :--- |
-| **The lock is advisory.** Seafile has no atomic compare-and-swap, so the ticket lock reduces contention but cannot *force* exclusion on a client that ignores it. | Two helpers cooperate and never collide. A non-cooperating writer (an old version, a script, the web UI) can overwrite a ref. Measured: simultaneous same-path uploads all report success and leave `(SFConflict …)` copies beside the file. | The helper re-reads every ref after writing it and warns when a conflict copy appears; a peer that writes *between* the helper's last read and its write is not noticed by either side, and the loser's commits are then pruned by the next full `gc`. Recovery is in [RUNBOOK.md](RUNBOOK.md) §5. Keep all writers on the helper. |
+| **Nothing is enforced by the server.** Seafile has no atomic compare-and-swap, so exclusion rests on the log: a change counts only when it reads back as your own bytes. | Helpers of this version never collide. A writer that ignores the log (an old version, a script, the web UI) can still overwrite a file. Old versions are fenced out by `upgrade`. Measured: simultaneous same-path uploads all report success and leave `(SFConflict …)` copies beside the file. | The helper reads every change back and warns about copies; do not edit the repository's folder by hand. |
 | **Pushes are not atomic across refs.** `--atomic` is not supported; refs are written one at a time. | A push of several branches can land some and fail others; each ref is reported separately, exactly as git expects. | Re-run the push; completed refs are no-ops. |
 | **A lost race is reported, not retried.** If another client moved the branch between the check and the write, you get `fetch first`. | Your push did not land; nothing is corrupted. | `git fetch`, integrate, push again. |
-| **A merge holds the lock.** `gc --tail` costs about 0.05 s per MiB under the repository lock (a 4 GiB merge measured 3 min 43 s). | Another person pushing during that window is told the repository is locked after `seafile.locktimeout`. A retry succeeds. | Run it when nobody is pushing, for example from a nightly schedule. |
 | **Each push is a burst of library commits.** Measured: about 13 history entries per push (ticket create/renew/delete, pack, index, ref). | The library's history view is noisy, and server history grows with every push. | Use a library dedicated to remotes, not your document library. |
 
 #### Size and storage
@@ -988,7 +900,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | **LFS objects are never reclaimed.** No command compacts or expires `/lfs/`, and an object whose name and size match is not uploaded again. | A repository that churns large LFS files grows `/lfs/` for good; a damaged object of the right size is accepted until a checkout fails its hash. | Delete unreferenced objects by hand in the web UI; `git lfs fsck` after a clone. |
 | **One object cannot be split.** A single blob larger than the cap becomes one larger pack. | It uploads in chunks and works, but it is not subject to the cap and a merge never moves it. | Nothing; it is frozen where it stands. |
 | **Git for Windows cannot handle a 4 GiB+ blob with `core.autocrlf=true`** (its default). Measured: `git add` silently truncated a 5 GiB file to 1 GiB, and `git clone` of a real 5 GiB blob did not finish in 240 s. With `core.autocrlf=false` the same file added in 110 s and cloned in 11 s, byte-identical. | A very large raw-data file can be **silently corrupted at `git add`** before the helper ever sees it, and cannot be recovered from git afterwards. | Set `core.autocrlf=false` *before* adding such files (or mark them `-text` in `.gitattributes`), or use the snapshot tool, which always stages byte-exact. The helper warns when it sees a 4 GiB+ pack on Windows. |
-| **Deleting history does not free server space immediately.** Removing a pack removes it from the library; the blocks are reclaimed only when the server's garbage collection runs after its retention window. | Compaction removes superseded packs and keeps every object; the server's disk follows when `seaf-gc` runs. | A server-administrator task. |
+| **Deleting history does not free server space immediately.** Removing a pack removes it from the library; the blocks are reclaimed only when the server's garbage collection runs after its retention window. | `gc` removes superseded packs after a day and keeps every reachable object; the server's disk follows when `seaf-gc` runs. | A server-administrator task. |
 | **Tail merge never prunes.** It is a pure union of the small packs. | Objects from deleted branches survive, through a full `gc` too. | Run `git-remote-seafile gc <url>` occasionally for re-deltification; to shed objects, push into a new remote folder. |
 | **Merging and `gc` need scratch space.** Measured: scratch about 2x the data, memory about the data size while git maps the packs. | A large manual `gc` can fail late if the temp volume is small. | Point `TMPDIR` / `TEMP` at a volume with 2–3x the repository's packed size. |
 
@@ -998,11 +910,9 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | :--- | :--- | :--- |
 | **Encrypted libraries are refused.** | The helper stops with a clear message; the server serves their files only after a password the helper cannot supply. | Use an unencrypted library. For at-rest encryption, encrypt the volume or use a tool built for it. |
 | **Validated against both editions of 13.0.** The real-server suite runs in CI against CE and Pro 13.0.29 containers and passed by hand before that (CE 13.0.28 before it): round trip, SHA-1 and SHA-256, concurrency, large files, Pro folder permissions. Clustered or object-store backends and releases before 13.0 are *expected* to work on the documented `/api2` surface but are not tested. | A problem on another deployment is not unexpected, just unreported. | Run `git-remote-seafile doctor <url>` first; report what it prints. |
-| **Seafile's server-side file locking is not used.** It is Pro-only and its owner is the Seafile user, not the machine. | No change to behaviour. | None. |
-| **On Pro, a folder permission inside a repository is not seen through.** A folder set *invisible* for an account is left out of that account's listing of its parent, and listing it answers 403 (measured on Pro 13.0.29). `gc` and `--payload-delete` decide what to keep from the refs they can list, so on Pro both refuse for an account that does not own the library; the tail merge prunes nothing and is not affected. A fetch by such an account warns when a branch this clone tracks is missing from the listing, since `git fetch --prune` would delete it here. Deleting the last branch under a folder (`git push origin :refs/heads/team/topic`) normally removes the emptied folder too; for such an account it does not, because Pro's folder delete is recursive and measured to take a child the account cannot see (0.9.24 and earlier did remove it): the empty folder stays, a `Note:` says so, and until the owner removes it (or a branch is pushed there again) a fetch of the repository stops at that folder and names it, which is the loud failure the refs listing's guard exists for. | Run by an account that cannot see every ref, `gc` would repack without the hidden branches' commits, and retention would delete objects only a hidden snapshot names. | Put folder permissions on folders that hold whole repositories, never inside one, and run `gc` and `--payload-delete` as the library owner. |
+| **On Pro, a folder permission inside a repository is not seen through.** A folder set *invisible* for an account is left out of that account's listing of its parent, and listing it answers 403 (measured on Pro 13.0.29). | `gc --full` and `--payload-delete` decide what to keep from the refs they can list, so on Pro both refuse for an account that does not own the library. Plain `gc` deletes nothing a branch reaches, and refs live in the log, not in folders, so a push or fetch is not affected. | Put folder permissions on folders that are not the repository's, or run `gc --full` as the owner. |
 | **The first push to an empty remote decides the object format.** With no refs there is nothing to infer SHA-256 from. | A SHA-256 repository works, but the format is only visible once a ref exists. | None; it is correct after the first push. |
 | **A deleted or renamed library is noticed late.** The library id is cached for the process, so the failure appears at the point of use with the server's error. | A confusing 404 rather than "library not found". | Re-run; the cache is per process. |
-| **Server time has one-second resolution.** The lock orders clients by the server's `Date`, never the local clock. | Two pushes inside the same second are ordered by tie-breaks, not by who was "first". | None; it is a fairness detail, not a correctness one. |
 
 #### Git features
 
