@@ -171,10 +171,10 @@ class TheTwoRoutesAgree(unittest.TestCase):
         self.assertIn("a" * 64, st.keep_set(105, drift=0)[1])
         self.assertEqual(st.keep_set(105, drift=0), st.keep_set_slow(105, drift=0))
 
-    def test_a_late_layer_names_nothing(self):
+    def test_a_late_layer_shows_nothing_and_still_keeps_what_it_names(self):
         st = self._store(layer_listed=50, layer_expires=10, record_listed=20)
         self.assertEqual(st.valid_layers(), [])
-        self.assertNotIn("a" * 64, st.keep_set(1000, drift=0)[0])       # a late layer names nothing: its object is not kept by it (a mutation that kept it only leaked)
+        self.assertIn("a" * 64, st.keep_set(1000, drift=0)[0])          # a copy or a sync gives a good layer a new time: it must never free its files
         self.assertEqual(st.keep_set(1000, drift=0), st.keep_set_slow(1000, drift=0))
 
     def test_on_random_stores_the_candidates_are_the_same(self):

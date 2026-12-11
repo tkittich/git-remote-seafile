@@ -13,6 +13,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile.blob import cache as cache_mod, overlay_cli, store  # noqa: E402
 from git_remote_seafile.blob import overlay_ops  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 
@@ -406,6 +408,33 @@ class AnUndoListedLate(_Cli):
         self.stub.clock += 2
         self.sf("free")
         self.assertIn(blob, self.stub.files[self.rid])
+
+
+class ALayerListedLate(_Cli):
+    def test_free_keeps_the_files_of_a_layer_that_was_copied_or_synced(self):
+        """Nobody deleted anything: one layer file got a new time.  A machine with no memory of it freed everything only that layer named."""
+        self.ok("init", ADDRESS)
+        self.stub.faults["keep_days"] = -1
+        self.write("a.txt", b"an older file")
+        self.ok("put", "a.txt")
+        self.stub.clock += 2
+        before = set(self.stub.files[self.rid])
+        self.write("precious.txt", b"never deleted by anyone")
+        self.ok("put", "precious.txt")
+        layer = next(k for k in set(self.stub.files[self.rid]) - before if "/layers/" in k)
+        sha = hashlib.sha256(b"never deleted by anyone").hexdigest()
+        blob = next(k for k in self.stub.files[self.rid] if k.endswith("/" + sha))
+        self.stub.clock += 30 * 86400
+        self.stub.mtimes[(self.rid, layer)] = self.stub.clock
+        self.stub.touch(self.rid, layer)
+        self.stub.clock += 2
+        cold_store = store.Store(SeafileClient(server_url=self.stub.base_url, token="t"), self.rid, self.store.root,
+                                 cache_mod.Cache(self.work / "cache2"))
+        cold = overlay_cli.Machine(home=str(self.home), config_dir=self.work / "cfg2", cache_dir=self.work / "cache2",
+                                   cwd=lambda: self.cwd, env={}, label="m2", open_store=lambda address: cold_store, now=self.now)
+        self.sf("init", ADDRESS, machine=cold)
+        code, out, err = self.sf("free", machine=cold)
+        self.assertIn(blob, self.stub.files[self.rid], out + err)
 
 
 if __name__ == "__main__":

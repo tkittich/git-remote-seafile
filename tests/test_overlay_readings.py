@@ -46,8 +46,11 @@ def readings_candidates(st: ov.Store, now: int, *, drift: int = ov.DRIFT, undo_w
                 if hid and not any(now >= max(d.mtime, layer.mtime) + d.obj["wait"] + drift for d in hid):
                     kept.add(h)
     universe: set[str] = set()
-    for late in st.late_layers():                                 # D60: what only a late layer names is freeable too (no reading returns it)
+    replaced = {i for x in layers for i in x.obj.get("supersedes", ())}
+    for late in st.late_layers():                                 # a late layer keeps what it names; one its own writer replaced does not
         universe.update(ov.files_of(late).values())
+        if late.id not in replaced:
+            kept.update(ov.files_of(late).values())
     for layer in layers:
         universe.update(ov.files_of(layer).values())
     for lid in st.gone_layers():

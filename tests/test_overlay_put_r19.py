@@ -138,7 +138,7 @@ class TheObjectsOfAPutThatDied(_Base):
         self.assertIn(digest, report.due)
         self.assertIn(digest, report.dead_puts)
 
-    def test_an_object_only_a_late_layer_names_is_a_candidate_in_both_routes(self):
+    def test_an_object_only_a_late_layer_names_is_kept_in_both_routes(self):
         spec = self.file("a.txt", b"alpha")
         digest, size = op.sha256_file(spec.source)
         w = self.writer()
@@ -150,7 +150,7 @@ class TheObjectsOfAPutThatDied(_Base):
         self.assertEqual(len(valid.late_layers()), 1)
         keep, cand = valid.keep_set(1600)
         _, slow = valid.keep_set_slow(1600)
-        self.assertEqual((digest in cand, digest in slow, digest in keep), (True, True, False))
+        self.assertEqual((digest in cand, digest in slow, digest in keep), (False, False, True))
 
 
 class AfterRead(_Base):

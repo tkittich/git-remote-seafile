@@ -169,6 +169,10 @@ class Store:
     def late_layers(self) -> "list[Rec]":
         return [x for x in self.layers if x.mtime > x.obj["expires"]]
 
+    def replaced_layers(self) -> "set[str]":
+        """The layers a **counted** layer says it replaced: a put that landed too late and started again (``supersedes``)."""
+        return {i for x in self.valid_layers() for i in x.obj.get("supersedes", ())}
+
     def _undos_by_record(self, *, keeping: bool = False) -> "dict[str, list[Rec]]":
         """Undo records that count (listed at or before the ``expires`` they were judged by), by the delete record they cancel.
 
@@ -317,8 +321,9 @@ class Store:
                 yield (h, "entry", p, t)
         for pf in self.pending:
             yield from ((h, "pending", None, pf.mtime + pf.obj["ttl"] + drift + 1) for h in pf.obj["objects"])      # freeable when ``now > mtime + ttl + drift``
-        for late in self.late_layers():                                 # a late layer names nothing, so what only it names is a candidate: no reading returns it
-            yield from ((h, "late", late.id, -math.inf) for h in files_of(late).values())
+        replaced = self.replaced_layers()
+        for late in self.late_layers():                                 # a doubtful record may only keep: only a late layer its own writer replaced frees what it names
+            yield from ((h, "late", late.id, -math.inf if late.id in replaced else math.inf) for h in files_of(late).values())
 
     def fates(self, *, drift: int = DRIFT) -> "dict[str, float]":
         """**The free date of every object**: the latest date among all its namings (``entry_dates``), ``math.inf`` while any naming still keeps it.  An object is a
@@ -364,8 +369,9 @@ class Store:
         cand: set[str] = set()
         for layer in self.layers:
             if layer.mtime > layer.obj["expires"]:
-                for node in layer.obj["tree"].values():                 # a late layer: what only it names is a candidate
-                    cand.update(e[5] for e in node["entries"] if e[1] == "f")
+                replaced = any(layer.id in x.obj.get("supersedes", ()) for x in self.layers if x.mtime <= x.obj["expires"])
+                for node in layer.obj["tree"].values():                 # a late layer keeps what it names, unless its own writer replaced it
+                    (cand if replaced else keep).update(e[5] for e in node["entries"] if e[1] == "f")
                 continue
             whole = [d for d in self.deletes if d.obj["layer"] == layer.id
                      and not any(u.obj["cancels"] == d.id and u.obj["paths"] == "all" for u in live)]
