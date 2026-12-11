@@ -113,6 +113,12 @@ class ReadBackProofTests(StoreCase):
                 self.store.put(self.source)
         self.assertIn("was not repaired: not enough free space", str(caught.exception))
 
+    def test_a_repair_another_writer_made_first_is_not_reported_as_an_upload(self):
+        self.store.put(self.source)
+        self.stub.files[self.rid][f"{ROOT}/blobs/{SHA[:2]}/{SHA}"] = DATA[:100]
+        with patch("git_remote_seafile.snapshot.payload_repair.repair_object", return_value="present"):
+            self.assertFalse(self.store.put(self.source).uploaded)
+
     def test_a_proved_upload_over_http_is_stored_under_its_name(self):
         self.store.verify_by_download = True
         self.assertTrue(self.store.put(self.source).uploaded)

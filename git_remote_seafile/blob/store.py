@@ -459,8 +459,9 @@ class Store:
         from ..snapshot import payload_upload      # the one commit rule payload and LFS share (RESUME.md D1)
         temp = ""
         try:
-            if have is not None and self._repair(path, directory, ref, size):
-                return Put(ref, size, uploaded=True)
+            repaired = self._repair(path, directory, ref, size) if have is not None else None
+            if repaired is not None:
+                return Put(ref, size, uploaded=repaired)
             temp, reader = self._upload_temporary(path, size, ref, directory, progress)
             vouched = (_sha256_and_size(path)[0] == ref.hex) if reader.rewound else (
                 reader.complete and reader.hexdigest() == ref.hex)
@@ -492,10 +493,11 @@ class Store:
             self._drop(directory, temp)
             raise
 
-    def _repair(self, path: Path, directory: str, ref: refs.Ref, size: int) -> bool:
+    def _repair(self, path: Path, directory: str, ref: refs.Ref, size: int) -> "bool | None":
         """The name holds something of another size: overwrite it in one operation with bytes proven to hash to it,
-        never delete and rename (the rule of the released line, from 0.10.18).  False when nothing is there any more,
-        so the object is published the ordinary way."""
+        never delete and rename (the rule of the released line, from 0.10.18).  True when this call uploaded it, False
+        when another writer had repaired it, None when nothing is there any more, so the object is published the
+        ordinary way."""
         from ..snapshot import common, payload_repair
         try:
             outcome = payload_repair.repair_object(
@@ -506,8 +508,8 @@ class Store:
             raise StoreError(f"{path} changed while it was being read; nothing was replaced, run again")
         if outcome.startswith("failed:"):
             raise StoreError(f"the damaged object {ref} was not repaired: {outcome[len('failed:'):]}")
-        if outcome != "stored":
-            return False
+        if outcome not in ("stored", "present"):
+            return None
         self._presence.pop(directory, None)
         if self.verify_by_download:
             # An overwrite goes straight onto the name, so this proof comes after.  Wrong bytes there are reported, not
@@ -518,7 +520,7 @@ class Store:
                 then=f"the file was left as it is, and a later put will count it as present. Check it with "
                      f"`sfblob raw verify --deep {ref}`; if that fails too, delete {where} in the library by hand "
                      "and run again")
-        return True
+        return outcome == "stored"
 
     def _upload_temporary(self, path: Path, size: int, ref: refs.Ref, directory: str,
                           progress: "Callable[[int, int], None] | None") -> "tuple[str, HashingReader]":

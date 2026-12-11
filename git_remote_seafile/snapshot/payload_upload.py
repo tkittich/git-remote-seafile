@@ -436,6 +436,8 @@ def _upload_all(
                     with lock:
                         uploaded[0] += size
                     return None
+                if verdict == "present":
+                    return None
             try:
                 fh = open(payload_restore.extended_path(source / rel), "rb")
             except OSError as exc:

@@ -65,7 +65,9 @@ def repair_object(
     client: Any, rid: str, directory: str, source: Path, rel: str, sha: str, size: int,
     meter: "climb._ByteMeter | None",
 ) -> str:
-    """Overwrite a damaged ``<sha>`` with bytes proven to hash to it.  One of ``stored``, ``changed``, ``failed:<why>``, ``fresh``.
+    """Overwrite a damaged ``<sha>`` with bytes proven to hash to it.  One of ``stored``, ``present``, ``changed``, ``failed:<why>``, ``fresh``.
+
+    ``present`` means another writer repaired it first: nothing was uploaded.
 
     ``fresh`` means nothing is held under the name any more, so the caller publishes the ordinary way.
     One server operation (``replace=1``) with the same bytes every honest writer sends: the name is never
@@ -78,7 +80,7 @@ def repair_object(
     if entry.get("type") == "dir":
         return "failed:a folder holds the object's name; nothing was replaced or deleted"
     if entry.get("size") == size:
-        return "stored"                              # another writer repaired it a moment ago
+        return "present"                             # another writer repaired it a moment ago
     if size >= _REPAIR_MAX_BYTES:
         return ("failed:the object is damaged on the server (another size) and is 1 GiB or more, which is not "
                 "repaired in place (a chunked overwrite is unsafe beside another writer); delete that file by "
@@ -94,7 +96,7 @@ def repair_object(
         if entry.get("type") == "dir":
             return "failed:a folder holds the object's name; nothing was replaced or deleted"
         if entry.get("size") == size:
-            return "stored"
+            return "present"
         with open(scratch, "rb") as fh:
             if not client.upload_file(rid, directory, sha, payload_upload._HashingFile(fh, size, meter), replace=True):
                 return "failed:the server did not accept the repair"
