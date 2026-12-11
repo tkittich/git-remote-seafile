@@ -286,15 +286,15 @@ class RealServerTests(unittest.TestCase):
             self._git(["rev-parse", "--show-object-format"], dst).stdout.strip(), fmt
         )
 
-        # nested branch: create, list, delete, and the empty parent is pruned
+        # nested branch: create, list and delete (refs live in the log: no folder is made or left)
         self._git(["checkout", "-q", "-b", "feature/x"], src)
         self._commit(src, "x.txt", "x\n", "fx")
         self._git(["push", "-q", "origin", "feature/x"], src)
         refs = [l.split("\t")[1] for l in self._git(["ls-remote", url], self.tmp).stdout.splitlines()]
         self.assertIn("refs/heads/feature/x", refs)
         self._git(["push", "-q", "origin", ":feature/x"], src)
-        names = [e["name"] for e in self.client.list_dir(self.rid, f"/{self.base}/{name}/refs/heads")]
-        self.assertEqual(names, ["main"])
+        refs = [l.split("\t")[1] for l in self._git(["ls-remote", url], self.tmp).stdout.splitlines()]
+        self.assertNotIn("refs/heads/feature/x", refs)
 
         # fetch picks up a new commit from another clone
         self._git(["checkout", "-q", "main"], src)
@@ -302,38 +302,6 @@ class RealServerTests(unittest.TestCase):
         self._git(["push", "-q", "origin", "main"], src)
         self._git(["pull", "-q", "--ff-only", "origin", "main"], dst)
         self.assertEqual(self._git(["rev-list", "--count", "HEAD"], dst).stdout.strip(), "5")
-
-    def test_an_empty_ref_folder_is_measured_against_a_listing_of_the_refs(self):
-        # ROADMAP AA10: a nested push makes refs/heads/<dir>/ before it writes the ref, and a
-        # failed write leaves the folder empty.  Does an empty folder stop a ref listing on
-        # this server?  The helper treats a folder its parent lists that answers empty twice as
-        # a read failure (a short listing looks the same), so it says no, loudly; this records
-        # what the server answers and keeps the way out honest: delete the folder, it lists.
-        name = "aa10"
-        url = self._url(name)
-        src = self._repo(f"src_{name}")
-        self._commit(src, "a.txt", "one\n", "c1")
-        self._git(["remote", "add", "origin", url], src)
-        self._git(["push", "-q", "origin", "main"], src)
-        folder = f"/{self.base}/{name}/refs/heads/feature-empty"
-        # mkdir answers 201 on CE and Pro 13.0.29 (the first container run of this test).
-        self.assertIn(self._api("POST", "dir", folder, data={"operation": "mkdir"}).status_code, (200, 201))
-        try:
-            # list_dir answers [] for a 404 too: prove the folder is there before "lists empty".
-            self.assertTrue(self.client.dir_exists(self.rid, folder), "the mkdir made no folder")
-            self.assertEqual(self.client.list_dir(self.rid, folder), [], "a new folder lists empty")
-            listed = self._git(["ls-remote", url], self.tmp, check=False)
-            print(f"\nMEASURED (AA10, {'Pro' if self._is_pro() else 'CE'}): ls-remote with an empty "
-                  f"refs/heads/feature-empty exits {listed.returncode}; "
-                  f"{(listed.stderr.strip().splitlines() or ['no stderr'])[-1][:160]}", flush=True)
-            if listed.returncode != 0:
-                self.assertIn("feature-empty", listed.stderr)
-            else:
-                self.assertIn("refs/heads/main", listed.stdout)
-        finally:
-            self._api("DELETE", "file", folder)
-        after = self._git(["ls-remote", url], self.tmp)
-        self.assertIn("refs/heads/main", after.stdout)
 
     def test_a_missing_folder_lists_as_404_and_its_files_read_as_absent(self):
         """What the issue 6 fix rests on, on the server itself.
@@ -368,8 +336,11 @@ class RealServerTests(unittest.TestCase):
         self._round_trip("rt_sha256", "sha256")
 
     def _packs(self, name):
-        entries = self.client.list_dir(self.rid, f"/{self.base}/{name}/objects/pack")
-        return sorted(e["name"] for e in entries if e["name"].endswith(".pack"))
+        """The packs the log names now (the folder also holds replaced packs until `gc` forgets them)."""
+        from git_remote_seafile import repolog
+
+        head = repolog.read_head(self.client, self.rid, f"/{self.base}/{name}")
+        return sorted(p.name for p in head.state.packs)
 
     def _gc(self, repo, name, *args):
         p = subprocess.run(["git-remote-seafile", "gc", self._url(name), *args], cwd=str(repo),
@@ -378,12 +349,11 @@ class RealServerTests(unittest.TestCase):
             self.fail(f"gc {args} rc={p.returncode}\n{p.stdout}\n{p.stderr}")
         return p.stdout + p.stderr
 
-    def test_tail_merge_and_full_gc_leave_a_repository_that_still_clones(self):
+    def test_merge_and_full_gc_leave_a_repository_that_still_clones(self):
         """The two manual compactions on a real server, each followed by a clone that must be whole.
 
-        Auto-gc is off so each push leaves its own pack; ``gc --tail`` (what
-        auto-gc runs) merges them below the threshold of 3, and plain ``gc``
-        rewrites everything into one.  After each the remote is cloned and
+        A push leaves its own pack; plain ``gc`` merges the small ones at the threshold of 3,
+        and ``gc --full`` rewrites everything into one.  After each the remote is cloned and
         checked, because a merge that deleted a pack too early shows up there.
         """
         name = "gc_manual"
@@ -402,22 +372,22 @@ class RealServerTests(unittest.TestCase):
                              str(commits))
             self.assertEqual(self._git(["fsck", "--no-dangling"], dst, check=False).returncode, 0)
 
-        out = self._gc(src, name, "--tail")
+        out = self._gc(src, name)
         self.assertEqual(len(self._packs(name)), 1, out)
-        cloned("tail", 5)
+        cloned("merge", 5)
 
         for n in range(5, 7):
             self._commit(src, f"f{n}.txt", f"{n}\n" * 400, f"c{n}")
             self._git(["push", "-q", "origin", "main"], src)
         self.assertEqual(len(self._packs(name)), 3)
-        out = self._gc(src, name)
+        out = self._gc(src, name, "--full")
         self.assertEqual(len(self._packs(name)), 1, out)
         cloned("full", 7)
         names = [e["name"] for e in self.client.list_dir(self.rid, f"/{self.base}/{name}")]
         self.assertFalse([n for n in names if "SFConflict" in n], names)
 
     # -- concurrency ----------------------------------------------------------------
-    def test_concurrent_pushers_through_the_lock_leave_no_conflict_copies(self):
+    def test_concurrent_pushers_through_the_log_leave_no_conflict_copies(self):
         url = self._url("fan")
         seed = self._repo("fan_seed")
         self._commit(seed, "a.txt", "seed\n", "seed")
@@ -449,10 +419,12 @@ class RealServerTests(unittest.TestCase):
             t.join()
 
         self.assertEqual(sorted(codes.values()), [0] * n, codes)
-        heads = [e["name"] for e in self.client.list_dir(self.rid, f"/{self.base}/fan/refs/heads")]
+        listing = self._git(["ls-remote", url], self.tmp).stdout
+        heads = [l.split("\t")[1].removeprefix("refs/heads/") for l in listing.splitlines() if "\trefs/heads/" in l]
         self.assertEqual(sorted(heads), sorted(["main"] + [f"b{i}" for i in range(n)]))
-        self.assertFalse([h for h in heads if "SFConflict" in h], heads)
-        self.assertEqual(self.client.list_dir(self.rid, f"/{self.base}/fan/.git-lock.d"), [])
+        names = [e["name"] for shard in self.client.list_dir(self.rid, f"/{self.base}/fan/log")
+                 for e in self.client.list_dir(self.rid, f"/{self.base}/fan/log/{shard['name']}")]
+        self.assertFalse([x for x in names if "(" in x], names)       # no numbered or conflict copy of an entry
 
     def test_concurrent_same_path_uploads_report_success_and_leave_conflict_copies(self):
         """The reason the lock exists, observed rather than assumed."""
@@ -839,7 +811,7 @@ class ProxyBodyLimitTests(_RealServerFixture):
         return made
 
     def _pack_sizes(self, name):
-        listing = self.client.list_dir(self.rid, f"/{self.base}/{name}/objects/pack")
+        listing = self.client.list_dir(self.rid, f"/{self.base}/{name}/objects/pack2")
         return {e["name"]: e["size"] for e in listing if e.get("name", "").endswith(".pack")}
 
     def test_a_push_larger_than_the_proxy_limit_arrives_whole_in_smaller_packs(self):
