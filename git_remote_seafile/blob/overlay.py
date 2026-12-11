@@ -169,11 +169,14 @@ class Store:
     def late_layers(self) -> "list[Rec]":
         return [x for x in self.layers if x.mtime > x.obj["expires"]]
 
-    def _undos_by_record(self) -> "dict[str, list[Rec]]":
-        """Undo records that count (listed at or before the ``expires`` they were judged by), by the delete record they cancel."""
+    def _undos_by_record(self, *, keeping: bool = False) -> "dict[str, list[Rec]]":
+        """Undo records that count (listed at or before the ``expires`` they were judged by), by the delete record they cancel.
+
+        ``keeping`` is for deciding what may be freed, where **a doubtful record may only keep**: every undo counts, a late one too.  A re-upload or a sync
+        of one undo file gives it a new time, and ignoring it brought the delete back and freed what the person had restored."""
         out: dict[str, list[Rec]] = {}
         for u in self.undos:
-            if u.mtime <= u.obj["expires"]:
+            if keeping or u.mtime <= u.obj["expires"]:
                 out.setdefault(u.obj["cancels"], []).append(u)
         return out
 
@@ -204,10 +207,10 @@ class Store:
             return False
         return not self._cancelled(self._undos_by_record(), d, path)
 
-    def gone_layers(self) -> "dict[str, list[Rec]]":
+    def gone_layers(self, *, keeping: bool = False) -> "dict[str, list[Rec]]":
         """Layers a live ``delete --at ID`` hides, by layer id, with every record that hides it (an undo with ``paths: "all"`` cancels one; a list-form undo of a
         layer delete is ignored: the format says a layer comes back whole or not at all, section 7 of the design)."""
-        undos = self._undos_by_record()
+        undos = self._undos_by_record(keeping=keeping)
         out: dict[str, list[Rec]] = {}
         for d in self.deletes:
             if d.obj["layer"] is not None and not any(u.obj["paths"] == "all" for u in undos.get(d.id, ())):
@@ -300,8 +303,8 @@ class Store:
         ``key`` its id), ``pending`` or ``late``.  An entry hidden by several records is freeable as soon as **one** is past ``max(record's listed time, the entry's layer's listed time) +
         wait + drift`` (the earliest rule, the date ``delete`` prints; an entry that landed after its hiding record has its own window, so a put that lands hidden still has an undo
         window).  Taken over entries ``(layer, path)``: the same bytes under two names survive the delete of one."""
-        gone = self.gone_layers()
-        undos, index = self._undos_by_record(), self._path_deletes()
+        gone = self.gone_layers(keeping=True)
+        undos, index = self._undos_by_record(keeping=True), self._path_deletes()
         for layer in self.valid_layers():
             recs = gone.get(layer.id)
             if recs is not None:
@@ -352,7 +355,7 @@ class Store:
     def keep_set_slow(self, now: int, *, drift: int = DRIFT) -> "tuple[set[str], set[str]]":
         """The same answer as ``keep_set`` by a **deliberately dumb second route**: no trie, no index, no cache,
         every rule written out per entry.  Housekeeping frees only what **both routes** call a candidate and refuses, naming the object, when they disagree."""
-        live = [u for u in self.undos if u.mtime <= u.obj["expires"]]
+        live = self.undos                                               # a late undo keeps too (see ``_undos_by_record``)
         by_path: dict[str, list[Rec]] = {}                              # the path deletes by their exact path: a plain dict, no trie; an entry looks at its own prefixes (round 20, D90: the scan
         for d in self.deletes:                                          # of every delete per entry was O(entries x deletes), 36 s at 100k x 1k)
             if d.obj["path"] is not None:

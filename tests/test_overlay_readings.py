@@ -9,6 +9,7 @@ reading shows), where the pair of routes and the models are the only checks.  Ru
 
 from __future__ import annotations
 
+import dataclasses
 import random
 import unittest
 
@@ -18,6 +19,8 @@ from git_remote_seafile.blob import overlay as ov
 
 def readings_candidates(st: ov.Store, now: int, *, drift: int = ov.DRIFT, undo_window: bool = True):
     """(keep, candidates) by the readings.  ``undo_window=False`` is the draft's wording (D44, the gate paragraph)."""
+    # A doubtful record may only keep: what is freed is judged as if every undo counted, a late one too.
+    st = dataclasses.replace(st, undos=[dataclasses.replace(u, obj={**u.obj, "expires": 10**12}) for u in st.undos])
     layers = st.valid_layers()
     by_id = {x.id: x for x in layers}
     kept: set[str] = set()

@@ -384,5 +384,29 @@ class TheProvedDelete(_Cli):
         self.assertIn("a.txt", self.writer.read_store().view())
 
 
+class AnUndoListedLate(_Cli):
+    def test_it_still_keeps_the_bytes_when_free_runs(self):
+        """A re-upload or a sync gives the file a new time; the undo then counts for no reading, but it was written, so nothing is freed on its account."""
+        self.ok("init", ADDRESS)
+        self.stub.faults["keep_days"] = -1
+        self.ok("config", "wait", "2h")
+        self.write("a.txt", b"the file the user took back")
+        self.ok("put", "a.txt")
+        sha = hashlib.sha256(b"the file the user took back").hexdigest()
+        blob = next(k for k in self.stub.files[self.rid] if k.endswith("/" + sha))
+        self.stub.clock += 2
+        self.ok("delete", "a.txt", "--yes")
+        self.stub.clock += 2
+        self.ok("undo", "a.txt")
+        self.assertIn("a.txt", self.writer.read_store().view_entries())
+        undo = next(k for k in self.stub.files[self.rid] if "/undos/" in k or "/deletes/" in k and self.writer.read_store().undos[0].id in k)
+        self.stub.clock += 30 * 86400
+        self.stub.mtimes[(self.rid, undo)] = self.stub.clock
+        self.stub.touch(self.rid, undo)
+        self.stub.clock += 2
+        self.sf("free")
+        self.assertIn(blob, self.stub.files[self.rid])
+
+
 if __name__ == "__main__":
     unittest.main()
