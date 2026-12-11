@@ -66,9 +66,7 @@ include tools/release_check.py
 include tools/mutate_check.py
 include tools/guard_mutations.py
 include tools/mutations_overlay.py
-include tools/soak_blob.py
 include tools/soak.py
-include tools/soak_child.py
 include tools/view_model.py
 include tools/pending_model.py
 include tools/stale_model.py

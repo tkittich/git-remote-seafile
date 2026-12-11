@@ -103,12 +103,6 @@ class RecoverTests(StoreCase):
         self.assertEqual(report.renamed_back, [SHA])
         self.assertEqual(self.files(), {f"{FOLDER}/{SHA}"})
 
-    def test_the_soak_reads_a_tombstones_object_with_the_one_parser(self):
-        """Round 19 (DeepSeek): ``name.partition(".gc-")`` read ``<sha> (1).gc-<run>`` as the object ``<sha> (1)``, so the soak deleted a pinned object's numbered tombstone."""
-        text = (pathlib.Path(__file__).resolve().parent.parent / "tools" / "soak_blob.py").read_text(encoding="utf-8")
-        self.assertNotIn('.partition(".gc-")', text)
-        self.assertIn("recover.TOMBSTONE", text)
-
     def test_an_unpinned_tombstone_is_left_to_the_quarantine(self):
         pins.write(self.store, "other", [refs.full("sha256:" + "ab" * 32)])
         name = self.tombstone()

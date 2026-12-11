@@ -259,7 +259,7 @@ With the released rule (no delete of a name that cannot be proved one's own), tw
 | Case | What happens | Status |
 |---|---|---|
 | A log that holds no ref, advertised with `@refs/heads/main HEAD` | git makes a half-made clone ("remote HEAD refers to nonexistent ref") instead of "cloned an empty repository". 0.10 does the same for a repository whose branches were all deleted but whose HEAD file remains | FIXED in format 2 (HEAD advertised only when its ref exists, `tests/test_helper_log.py`); OPEN in format 1 (class J) |
-| The type check (`mypy`) had failed on two old tool files since 0.12 removed the 0.11 commands | The pre-commit gate was red for a reason unrelated to the change in hand | FIXED; `tools/soak_blob.py` and `soak_child.py` still drive removed commands and should go |
+| The type check (`mypy`) had failed on two old tool files since 0.12 removed the 0.11 commands | The pre-commit gate was red for a reason unrelated to the change in hand | FIXED; `tools/soak_blob.py` and `soak_child.py` drove removed commands and were deleted on 2026-12-12 (`tools/soak.py` is the soak) |
 
 #### Was: before any 0.12 work, bring over the 0.10 fixes (done 2026-12-11)
 
