@@ -42,6 +42,6 @@ def _plant() -> None:
 
 if __name__ == "__main__":
     _plant()
-    from git_remote_seafile.blob.cli import main
+    from git_remote_seafile.blob.cli import main  # type: ignore[import-not-found]  # removed in 0.12 with the 0.11 commands; soak_blob.py has not been moved over
 
     sys.exit(main())

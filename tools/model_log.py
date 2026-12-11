@@ -26,6 +26,8 @@ listing), delete requests arrive at any later time and any number of times, and 
 ever at any step.
 """
 
+# mypy: ignore-errors
+# A model: a throwaway state search, not part of the package.
 from __future__ import annotations
 
 import sys
