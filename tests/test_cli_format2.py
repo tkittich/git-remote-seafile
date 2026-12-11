@@ -1,0 +1,96 @@
+"""The commands of a world without the lock: what the removed ones say, and set-head, gc and repair on the log."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import format1  # noqa: E402
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
+
+from git_remote_seafile import repolog, upgrade2  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+URL = "seafile://testlib/cmd"
+
+
+class CommandTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-cmd2-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        self.rid = self.client.get_repo_id("testlib")
+        self.src = init_repo(self.work / f"src-{self.id().rsplit('.', 1)[-1]}", self.env)
+        commit_file(self.src, "a.txt", "one\n", "first", self.env)
+        run_git(["remote", "add", "origin", URL], self.src, self.env)
+
+    def old_format(self):
+        format1.push(self.client, self.rid, "/cmd", self.src, self.env, ["refs/heads/main"])
+
+    def new_format(self):
+        self.old_format()
+        upgrade2.upgrade(self.client, self.rid, "/cmd", say=lambda text: None)
+
+    def run_cmd(self, *args, check=False):
+        return run_helper(list(args), self.src, self.env, check=check)
+
+    def test_the_commands_of_the_lock_say_there_is_none(self):
+        for command in ("unlock", "lock-status"):
+            with self.subTest(command):
+                done = self.run_cmd(command, URL)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("no lock in the 0.12 format", done.stderr)
+
+    def test_the_removed_gc_options_say_what_to_do(self):
+        self.new_format()
+        for option, words in (("--prune", "gc --full"), ("--tail", "merges small packfiles by itself"), ("--min-packs=3", "seafile.gcthreshold")):
+            with self.subTest(option):
+                done = self.run_cmd("gc", URL, option)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn(words, done.stderr)
+
+    def test_gc_and_repair_of_an_old_format_repository_say_to_upgrade(self):
+        self.old_format()
+        for command in ("gc", "repair"):
+            with self.subTest(command):
+                done = self.run_cmd(command, URL)
+                self.assertNotEqual(done.returncode, 0)
+                self.assertIn("run 'git-remote-seafile upgrade", done.stderr)
+
+    def test_set_head_writes_the_log_and_the_clone_sees_it(self):
+        self.new_format()
+        run_git(["branch", "other"], self.src, self.env)
+        run_git(["push", "origin", "other"], self.src, self.env)
+        done = self.run_cmd("set-head", URL, "other", check=True)
+        self.assertIn("Updated remote HEAD", done.stdout)
+        self.assertEqual(repolog.read_head(self.client, self.rid, "/cmd").state.head, "refs/heads/other")
+        dst = self.work / f"clone-{self.id().rsplit('.', 1)[-1]}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertEqual(run_git(["branch", "--show-current"], dst, self.env).stdout.strip(), "other")
+
+    def test_set_head_refuses_a_branch_that_does_not_exist(self):
+        self.new_format()
+        done = self.run_cmd("set-head", URL, "nothing")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("does not exist", done.stderr)
+        self.assertEqual(repolog.read_head(self.client, self.rid, "/cmd").state.head, "refs/heads/main")
+
+
+if __name__ == "__main__":
+    unittest.main()

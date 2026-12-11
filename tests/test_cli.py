@@ -7,11 +7,10 @@ import os
 import sys
 import unittest
 from pathlib import Path
-from unittest.mock import ANY, MagicMock, patch
+from unittest.mock import MagicMock, patch
 
 from git_remote_seafile.cli import _COMMANDS, main, print_command_help
 from git_remote_seafile.client import SeafileAuthError
-from git_remote_seafile.lock import RepositoryLockedError
 
 
 class TestDoctor(unittest.TestCase):
@@ -114,11 +113,11 @@ class TestAnOptionTheCommandDoesNotHaveIsRefused(unittest.TestCase):
     def test_the_options_the_command_lists_still_pass(self):
         from git_remote_seafile.cli import _unknown_option
 
-        self.assertIsNone(_unknown_option("repair", ["seafile://lib/x", "--dry-run", "--allow-low-disk"]))
-        self.assertIsNone(_unknown_option("gc", ["--min-packs", "-3", "seafile://lib/x", "--tail"]))
-        self.assertIsNone(_unknown_option("gc", ["seafile://lib/x", "--min-packs=3"]))
-        self.assertEqual(_unknown_option("gc", ["seafile://lib/x", "--tial"]), "--tial")
-        self.assertEqual(_unknown_option("unlock", ["seafile://lib/x", "--froce"]), "--froce")
+        self.assertIsNone(_unknown_option("repair", ["seafile://lib/x", "--dry-run"]))
+        self.assertIsNone(_unknown_option("gc", ["seafile://lib/x", "--full"]))
+        self.assertIsNone(_unknown_option("upgrade", ["seafile://lib/x", "--yes"]))
+        self.assertEqual(_unknown_option("gc", ["seafile://lib/x", "--ful"]), "--ful")
+        self.assertEqual(_unknown_option("upgrade", ["seafile://lib/x", "--ues"]), "--ues")
 
 
 class TestCtrlCIsNotATraceback(unittest.TestCase):
@@ -166,33 +165,6 @@ class TestTerminationUnwinds(unittest.TestCase):
             signal.signal(signal.SIGTERM, before)
 
 
-class TestGcTail(unittest.TestCase):
-    def _run(self, result):
-        helper = MagicMock(repo_id="rid", repo_path="/r")
-        out, err = io.StringIO(), io.StringIO()
-        with patch.object(sys, "argv", ["git-remote-seafile", "gc", "--tail", "seafile://lib/r"]),              patch("sys.stdout", out), patch("sys.stderr", err),              patch("git_remote_seafile.cli.RemoteHelper", return_value=helper),              patch("git_remote_seafile.gc.tail_merge", return_value=result) as merge:
-            code = main()
-        return code, out.getvalue(), err.getvalue(), merge
-
-    def test_ok_reports_what_was_merged(self):
-        code, out, _, merge = self._run({
-            "status": "ok", "merged_packs": 5, "frozen_packs": 2,
-            "new_pack_bytes": 1024, "tail_bytes": 4096,
-        })
-        self.assertEqual(code, 0)
-        self.assertIn("Merged 5 small packfiles", out)
-        self.assertIn("2 large packfile(s) left in place", out)
-        merge.assert_called_once()
-
-    def test_skipped_is_not_a_failure(self):
-        code, out, _, _ = self._run({"status": "skipped", "message": "Only 1 movable packfile(s)"})
-        self.assertEqual(code, 0)
-        self.assertIn("Only 1 movable", out)
-
-    def test_error_exits_nonzero_on_stderr(self):
-        code, _, err, _ = self._run({"status": "error", "message": "boom"})
-        self.assertEqual(code, 1)
-        self.assertIn("boom", err)
 
 
 class TestStderrEncoding(unittest.TestCase):
@@ -261,14 +233,15 @@ class TestCLICommandHelp(unittest.TestCase):
 
     def test_the_help_flags_are_documented(self):
         _, listing = self._run([])
-        self.assertIn("--min-packs", listing)
-        self.assertIn("--force", listing)
+        self.assertIn("--full", listing)
+        self.assertIn("--yes", listing)
+        self.assertIn("--accept-rollback", listing)
 
         _, gc_help = self._run(["gc", "--help"])
-        self.assertIn("--min-packs N", gc_help)
+        self.assertIn("--full", gc_help)
 
-        _, unlock_help = self._run(["unlock", "--help"])
-        self.assertIn("--force", unlock_help)
+        _, upgrade_help = self._run(["upgrade", "--help"])
+        self.assertIn("--yes", upgrade_help)
 
     def test_subcommand_help_never_reaches_the_network(self):
         with patch("git_remote_seafile.cli.RemoteHelper") as mock_helper_cls:
@@ -285,46 +258,9 @@ class TestCLIFlagPlacement(unittest.TestCase):
     "library not found: '--min-packs'".
     """
 
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    @patch("git_remote_seafile.gc.compact_repository")
-    def test_gc_reads_the_url_past_a_leading_flag(self, mock_compact, mock_helper_cls):
-        mock_compact.return_value = {"status": "skipped", "message": "Only 0 packfile(s) present."}
-        with patch.object(sys, "argv", ["git-remote-seafile", "gc", "--min-packs", "3", "seafile://code/repo"]):
-            with patch("sys.stdout", new_callable=io.StringIO):
-                code = main()
-        self.assertEqual(code, 0)
-        mock_helper_cls.assert_called_once_with("gc", "seafile://code/repo")
-        self.assertEqual(mock_compact.call_args.kwargs["min_packs"], 3)
 
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    @patch("git_remote_seafile.gc.compact_repository")
-    def test_gc_accepts_the_equals_form(self, mock_compact, mock_helper_cls):
-        mock_compact.return_value = {"status": "skipped", "message": "Only 0 packfile(s) present."}
-        with patch.object(sys, "argv", ["git-remote-seafile", "gc", "--min-packs=4", "seafile://code/repo"]):
-            with patch("sys.stdout", new_callable=io.StringIO):
-                code = main()
-        self.assertEqual(code, 0)
-        mock_helper_cls.assert_called_once_with("gc", "seafile://code/repo")
-        self.assertEqual(mock_compact.call_args.kwargs["min_packs"], 4)
 
-    @patch("git_remote_seafile.cli.RemoteLock")
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_unlock_reads_the_url_past_force(self, mock_helper_cls, mock_lock_cls):
-        with patch.object(sys, "argv", ["git-remote-seafile", "unlock", "--force", "seafile://code/myrepo"]):
-            with patch("sys.stdout", new_callable=io.StringIO):
-                code = main()
-        self.assertEqual(code, 0)
-        mock_helper_cls.assert_called_once_with("unlock", "seafile://code/myrepo")
-        mock_lock_cls.return_value.unlock.assert_called_once_with(force=True)
 
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_unlock_with_only_flags_prints_usage(self, mock_helper_cls):
-        with patch.object(sys, "argv", ["git-remote-seafile", "unlock", "--force"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_out:
-                code = main()
-        self.assertEqual(code, 2)
-        self.assertIn("Usage:", mock_out.getvalue())
-        mock_helper_cls.assert_not_called()
 
 
 class TestDoctorChecksTheLogin(unittest.TestCase):
@@ -414,234 +350,10 @@ class TestDesktopUrlOfALibraryTop(unittest.TestCase):
         self.assertIn("records no server address", mock_err.getvalue())
 
 
-class TestCLITestsAndGC(unittest.TestCase):
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_unlock_command_surfaces_helper_failure_cleanly(self, mock_helper_cls):
-        mock_helper_cls.side_effect = RuntimeError("no credentials")
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "unlock", "seafile://code/repo"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-                code = main()
-                self.assertEqual(code, 1)
-                self.assertIn("Failed to unlock repository: no credentials", mock_err.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteLock")
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_unlock_reports_locked_error_cleanly(self, mock_helper_cls, mock_lock_cls):
-        mock_helper_cls.return_value = MagicMock()
-        mock_lock_cls.return_value.unlock.side_effect = RepositoryLockedError("held by someone else")
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "unlock", "seafile://code/repo"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-                code = main()
-                self.assertEqual(code, 1)
-                self.assertIn("Error: held by someone else", mock_err.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    @patch("git_remote_seafile.gc.compact_repository")
-    def test_cli_gc_reports_a_growth_honestly(self, mock_gc, mock_helper_cls):
-        """Pin the printed line, because that is what a user actually reads.
-
-        ``compact_repository`` is mocked but ``describe_size_delta`` is not, so
-        this also proves the CLI routes the value through the helper instead of
-        formatting it inline -- reverting the call site fails this test.
-        """
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_helper.client = MagicMock()
-        mock_helper.repo_id = "repo1"
-        mock_helper.repo_path = "repo"
-
-        mock_gc.return_value = {"status": "ok", "old_packs": 3, "new_packs": 1, "saved_kb": -7}
-        with patch.object(sys, "argv", ["git-remote-seafile", "gc", "seafile://code/repo"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-
-        output = mock_out.getvalue()
-        self.assertEqual(code, 0)
-        self.assertIn("grew by ~7.0 KiB", output)
-        self.assertNotIn("saved -7", output)
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    @patch("git_remote_seafile.gc.compact_repository")
-    def test_cli_gc_command(self, mock_gc, mock_helper_cls):
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_helper.client = MagicMock()
-        mock_helper.repo_id = "repo1"
-        mock_helper.repo_path = "repo"
-
-        # Success case
-        mock_gc.return_value = {"status": "ok", "old_packs": 5, "new_packs": 1, "saved_kb": 100}
-        with patch.object(sys, "argv", ["git-remote-seafile", "gc", "seafile://code/repo", "--min-packs", "3"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 0)
-                self.assertIn("Compacted 5 packfiles into 1", mock_out.getvalue())
-
-        # Skipped case
-        mock_gc.return_value = {"status": "skipped", "message": "Only 1 packfile present."}
-        with patch.object(sys, "argv", ["git-remote-seafile", "gc", "seafile://code/repo"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 0)
-                self.assertIn("Only 1 packfile present.", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    @patch("git_remote_seafile.gc.compact_repository")
-    def test_cli_gc_error_status_exits_nonzero(self, mock_gc, mock_helper_cls):
-        """An aborted compaction is a failure; scripts gate on the exit code."""
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_helper.client = MagicMock()
-        mock_helper.repo_id = "repo1"
-        mock_helper.repo_path = "repo"
-
-        mock_gc.return_value = {
-            "status": "error",
-            "message": "Packfile pack-1.pack is listed at /repo/objects/pack but could not be downloaded",
-        }
-        with patch.object(sys, "argv", ["git-remote-seafile", "gc", "seafile://code/repo"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_out:
-                code = main()
-        self.assertEqual(code, 1)
-        self.assertIn("could not be downloaded", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    @patch("git_remote_seafile.gc.compact_repository")
-    def test_cli_gc_incomplete_status_exits_nonzero(self, mock_gc, mock_helper_cls):
-        """N6 -- a compaction that stopped short is not a success.
-
-        The consolidation is verified and nothing was lost, so this is not an
-        error either.  It is a third outcome, and a scheduled job that reads only
-        the exit code has to be able to tell it from a finished compaction.
-        """
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_helper.client = MagicMock()
-        mock_helper.repo_id = "repo1"
-        mock_helper.repo_path = "repo"
-
-        mock_gc.return_value = {
-            "status": "incomplete",
-            "old_packs": 3,
-            "new_packs": 1,
-            "saved_kb": 40,
-            "cleanup_stopped": "stopped deleting obsolete packfiles: lease lost.",
-        }
-        with patch.object(sys, "argv", ["git-remote-seafile", "gc", "seafile://code/repo"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-
-        output = mock_out.getvalue()
-        self.assertEqual(code, 1)
-        self.assertIn("Compacted 3 packfiles into 1", output)
-        self.assertIn("did not finish removing the superseded ones", output)
-        self.assertIn("stopped deleting obsolete packfiles", output)
-
-
 class TestCLISetHeadAndLFSTransfer(unittest.TestCase):
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_cli_set_head(self, mock_helper_cls):
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_helper.repo_id = "repo1"
-        mock_helper.repo_path = "/git-repo"
-        mock_helper.client.list_dir.return_value = [{"name": "dev", "type": "file"}]
-        heads = iter(["1" * 40, "ref: refs/heads/dev"])       # before the write, and read back after it
-        mock_helper.client.get_file_text.side_effect = lambda rid, path: next(heads) if path.endswith("/HEAD") else "1" * 40
 
-        with patch.object(sys, "argv", ["git-remote-seafile", "set-head", "seafile://code/repo", "dev"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 0)
-                mock_helper.client.upload_file.assert_called_once_with(
-                    "repo1", "/git-repo", "HEAD", b"ref: refs/heads/dev\n", replace=True
-                )
-                self.assertIn("Updated remote HEAD", mock_out.getvalue())
-                self.assertIn("(was " + "1" * 40 + ")", mock_out.getvalue())
 
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_cli_set_head_fails_when_the_write_does_not_read_back(self, mock_helper_cls):
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_helper.repo_id = "repo1"
-        mock_helper.repo_path = "/git-repo"
-        mock_helper.client.list_dir.return_value = [{"name": "dev", "type": "file"}]
-        mock_helper.client.get_file_text.side_effect = (
-            lambda rid, path: "ref: refs/heads/main" if path.endswith("/HEAD") else "1" * 40)       # the write did not land
 
-        with patch.object(sys, "argv", ["git-remote-seafile", "set-head", "seafile://code/repo", "dev"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-                with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                    code = main()
-        self.assertEqual(code, 1)
-        self.assertIn("the server accepted the write but HEAD", mock_err.getvalue())
-        self.assertNotIn("Updated remote HEAD", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_cli_set_head_rejects_nonexistent_branch(self, mock_helper_cls):
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_helper.repo_id = "repo1"
-        mock_helper.repo_path = "/git-repo"
-        mock_helper.client.list_dir.return_value = [{"name": "main", "type": "file"}]
-        mock_helper.client.get_file_text.return_value = "1" * 40
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "set-head", "seafile://code/repo", "dev"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-                code = main()
-                self.assertEqual(code, 1)
-                self.assertIn("does not exist", mock_err.getvalue())
-                mock_helper.client.upload_file.assert_not_called()
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_cli_gc_min_packs_validation(self, mock_helper_cls):
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_helper.repo_id = "repo1"
-        mock_helper.repo_path = "/git-repo"
-
-        with patch("git_remote_seafile.gc.compact_repository") as mock_compact:
-            mock_compact.return_value = {"status": "ok", "old_packs": 3, "new_packs": 1, "saved_kb": 10}
-
-            # Valid integer
-            with patch.object(sys, "argv", ["git-remote-seafile", "gc", "seafile://code/repo", "--min-packs", "5"]):
-                code = main()
-                self.assertEqual(code, 0)
-                mock_compact.assert_called_with(
-                    mock_helper.client, "repo1", "/git-repo", min_packs=5, config=ANY, allow_low_disk=False
-                )
-
-            # Invalid non-integer
-            with patch.object(sys, "argv", ["git-remote-seafile", "gc", "seafile://code/repo", "--min-packs", "invalid"]):
-                with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-                    code = main()
-                    self.assertEqual(code, 0)
-                    self.assertIn("invalid --min-packs value", mock_err.getvalue())
-                    mock_compact.assert_called_with(
-                        mock_helper.client, "repo1", "/git-repo", min_packs=2, config=ANY, allow_low_disk=False
-                    )
-
-            # Invalid non-positive integer
-            with patch.object(sys, "argv", ["git-remote-seafile", "gc", "seafile://code/repo", "--min-packs", "0"]):
-                with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-                    code = main()
-                    self.assertEqual(code, 0)
-                    self.assertIn("--min-packs must be a positive integer", mock_err.getvalue())
-                    mock_compact.assert_called_with(
-                        mock_helper.client, "repo1", "/git-repo", min_packs=2, config=ANY, allow_low_disk=False
-                    )
-
-            # Missing integer value
-            with patch.object(sys, "argv", ["git-remote-seafile", "gc", "seafile://code/repo", "--min-packs"]):
-                with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-                    code = main()
-                    self.assertEqual(code, 0)
-                    self.assertIn("--min-packs requires an integer value", mock_err.getvalue())
-                    mock_compact.assert_called_with(
-                        mock_helper.client, "repo1", "/git-repo", min_packs=2, config=ANY, allow_low_disk=False
-                    )
 
     @patch("git_remote_seafile.cli.RemoteHelper")
     @patch("git_remote_seafile.lfs.LFSTransferAgent")
@@ -947,124 +659,6 @@ class TestCLIDesktopUrl(unittest.TestCase):
         self.assertIn("Cannot determine the Seafile server", mock_out.getvalue())
 
 
-class TestCLILockManagement(unittest.TestCase):
-    def test_lock_status_missing_args(self):
-        with patch.object(sys, "argv", ["git-remote-seafile", "lock-status"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 2)
-                self.assertIn("Usage:", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteLock")
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_lock_status_unlocked(self, mock_helper_cls, mock_lock_cls):
-        mock_lock = MagicMock()
-        mock_lock_cls.return_value = mock_lock
-        mock_lock.get_status.return_value = {"locked": False}
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "lock-status", "seafile://code/myrepo"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 0)
-                self.assertIn("UNLOCKED", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteLock")
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_lock_status_locked(self, mock_helper_cls, mock_lock_cls):
-        mock_lock = MagicMock()
-        mock_lock_cls.return_value = mock_lock
-        mock_lock.get_status.return_value = {
-            "locked": True,
-            "owner": "alice",
-            "machine": "nodeA",
-            "pid": 1234,
-            "nonce": "nonce123",
-            "protocol": "ticket",
-            "expires_in": 45,
-        }
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "lock-status", "seafile://code/myrepo"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 0)
-                output = mock_out.getvalue()
-                self.assertIn("LOCKED", output)
-                self.assertIn("alice", output)
-                self.assertIn("nodeA", output)
-                self.assertIn("1234", output)
-
-    def test_unlock_missing_args(self):
-        with patch.object(sys, "argv", ["git-remote-seafile", "unlock"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 2)
-                self.assertIn("Usage:", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteLock")
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_unlock_success(self, mock_helper_cls, mock_lock_cls):
-        mock_lock = MagicMock()
-        mock_lock_cls.return_value = mock_lock
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "unlock", "seafile://code/myrepo"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 0)
-                self.assertIn("Unlocked repository", mock_out.getvalue())
-                mock_lock.unlock.assert_called_once_with(force=False)
-
-    @patch("git_remote_seafile.cli.RemoteLock")
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_unlock_when_nothing_is_locked_says_so(self, mock_helper_cls, mock_lock_cls):
-        # unlock() used to return True unconditionally, so the CLI reported a
-        # successful unlock for a repository that had no lock at all.
-        mock_lock = MagicMock()
-        mock_lock.unlock.return_value = False
-        mock_lock_cls.return_value = mock_lock
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "unlock", "seafile://code/myrepo"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-        self.assertEqual(code, 0)
-        self.assertIn("not locked; nothing to release", mock_out.getvalue())
-        self.assertNotIn("Unlocked repository", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteLock")
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_unlock_force(self, mock_helper_cls, mock_lock_cls):
-        mock_lock = MagicMock()
-        mock_lock_cls.return_value = mock_lock
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "unlock", "seafile://code/myrepo", "--force"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 0)
-                self.assertIn("Forcibly unlocked repository", mock_out.getvalue())
-                mock_lock.unlock.assert_called_once_with(force=True)
-
-    @patch("git_remote_seafile.cli.RemoteLock")
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_unlock_held_by_other_fails_without_force(self, mock_helper_cls, mock_lock_cls):
-        from git_remote_seafile.lock import RepositoryLockedError
-        mock_lock = MagicMock()
-        mock_lock_cls.return_value = mock_lock
-        mock_lock.unlock.side_effect = RepositoryLockedError("Repository is locked by bob on otherhost")
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "unlock", "seafile://code/myrepo"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-                code = main()
-                self.assertEqual(code, 1)
-                self.assertIn("Error: Repository is locked by bob on otherhost", mock_err.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_cli_uppercase_scheme_dispatches_to_helper(self, mock_helper_cls):
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        with patch.object(sys, "argv", ["git-remote-seafile", "origin", "SEAFILE://code/myrepo"]):
-            code = main()
-            self.assertEqual(code, 0)
-            mock_helper_cls.assert_called_once_with("origin", "SEAFILE://code/myrepo")
-            mock_helper.run.assert_called_once()
 
 
 class TestModuleEntryPoint(unittest.TestCase):
