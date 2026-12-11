@@ -460,17 +460,30 @@ def restore(
 
     A run that fails after the clone leaves a partial tree, and the retry then
     stops with "destination is not empty" -- naming nothing about why it is
-    not.  The failure says where the partial restore is and that it has to go
-    before trying again.  It is not deleted for the user: a restore that failed
-    its byte check is the evidence worth looking at.
+    not.  The failure says where the partial restore is and what to do: run it
+    again when only large files are missing, otherwise delete it first.  It is not
+    deleted for the user: a restore that failed its byte check is the evidence
+    worth looking at.
     """
     if into.exists() and not into.is_dir():
         raise common.SnapshotError(f"restore destination is not a directory: {into}")
+    again = "Once the cause is fixed, run the same command again to continue; what was restored is kept."
+    resumable = payload_sample is None and only is None          # a drill and a partial restore start over
+    if resumable and into.is_dir() and payload_restore.pending_restore(into):
+        try:
+            return payload_restore.continue_restore(
+                remote, into, branch, ref, branch_explicit, allow_low_disk, verify)
+        except payload_restore.RestoreRefused:
+            raise
+        except common.SnapshotError as exc:
+            raise common.SnapshotError(f"{exc}\n{again}") from exc
     was_empty = not into.exists() or not any(into.iterdir())
     try:
         return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
                         payload_sample, only)
     except common.SnapshotError as exc:
+        if resumable and payload_restore.pending_restore(into):
+            raise common.SnapshotError(f"{exc}\n{again}") from exc
         if was_empty and into.exists() and any(into.iterdir()):
             raise common.SnapshotError(
                 f"{exc}\nThe partial restore was left in {into} for inspection; "
@@ -685,10 +698,13 @@ def _restore(
             )
         print("git fsck: object store intact")
 
+    if payload_sample is None and selection is None:
+        payload_restore.mark_restore_pending(into, verified_rev, len(unholdable), len(as_text), names_differ)
     payload_restore.restore_payload(
         remote, into, allow_low_disk=allow_low_disk, sample=payload_sample,
         rev=verified_rev if selection is not None else None, only=selection,
     )
+    payload_restore.clear_restore_pending(into)
 
     files = 0
     for _folder, dirs, names in payload_restore.walk_long(into):

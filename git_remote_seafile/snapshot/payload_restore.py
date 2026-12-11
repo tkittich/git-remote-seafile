@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import common
+from . import gitrun
 from . import payload_guards
 from . import payload_manifest
 from . import payload_upload
@@ -177,6 +178,131 @@ def _download_verified(
     return last
 
 
+#: Set in a restored repository once its git part is verified and its payload is still to come;
+#: the value is the commit.  The same command then continues instead of refusing a non-empty folder.
+_PENDING_MARK = "seafilesnapshot.restorepending"
+
+#: What the first run could not restore, kept with the mark so that a continued run does not
+#: end by claiming more than the first one would have.
+_LEFT_OUT_MARK = "seafilesnapshot.restoreleftout"
+
+
+class RestoreRefused(common.SnapshotError):
+    """An unfinished restore that must not be continued: running it again would refuse again."""
+
+
+def in_restored(into: Path, *args: str) -> "str | None":
+    """The output of git in the restored folder, or ``None`` if it failed.  That folder only, never a parent."""
+    if not (into / ".git").is_dir():
+        return None
+    proc = gitrun.git(into / ".git", into, list(args), cwd=into, check=False)
+    return proc.stdout.strip() if proc.returncode == 0 else None
+
+
+def pending_restore(into: Path) -> "str | None":
+    """The commit an unfinished restore in *into* was restoring, or ``None``."""
+    return in_restored(into, "config", "--local", "--get", _PENDING_MARK) or None
+
+
+def mark_restore_pending(into: Path, rev: str, unholdable: int = 0, as_text: int = 0,
+                         names_differ: bool = False) -> None:
+    if not (into / payload_upload.PAYLOAD_MANIFEST).is_file():
+        return                                      # no large files: nothing to continue
+    sha = in_restored(into, "rev-parse", "--verify", f"{rev}^{{commit}}")
+    left_out = [text for count, text in (
+        (unholdable, f"{unholdable} file(s) whose names this volume cannot hold"),
+        (as_text, f"{as_text} symbolic link(s) written as text files"),
+        (names_differ, "name(s) that were not restored as named"),
+    ) if count]
+    if sha and left_out:
+        in_restored(into, "config", _LEFT_OUT_MARK, "; ".join(left_out))
+    if not sha or in_restored(into, "config", _PENDING_MARK, sha) is None:
+        print("Warning: could not mark this restore as resumable; if it stops while fetching large "
+              "files, delete the folder and restore again.", flush=True)
+    else:
+        print("fetching large files; if this stops, run the same command again to continue.", flush=True)
+
+
+def clear_restore_pending(into: Path) -> None:
+    if not pending_restore(into):
+        return
+    in_restored(into, "config", "--unset", _LEFT_OUT_MARK)       # absent unless something was left out
+    if in_restored(into, "config", "--unset", _PENDING_MARK) is None:
+        print(f"Warning: could not clear {_PENDING_MARK} in {into}; running this restore again "
+              "would check the large files once more.", flush=True)
+
+
+def _require_same_restore(remote: str, into: Path, sha: str, wanted: "str | None") -> None:
+    """Refuse to continue unless *into* still is the restore of *sha* that this command asks for."""
+    def refuse(why: str) -> RestoreRefused:
+        return RestoreRefused(f"{into} holds an unfinished restore of {sha[:12]}, but {why}. "
+                              "Restore into an empty folder instead.")
+
+    origin = in_restored(into, "config", "--local", "--get", "remote.origin.url")
+    if origin != remote:
+        raise refuse(f"it was made from {origin!r}, not from {remote!r}")
+    if wanted and in_restored(into, "rev-parse", "--verify", f"{wanted}^{{commit}}") != sha:
+        raise refuse(f"'{wanted}' is not that commit there")
+    if in_restored(into, "rev-parse", "--verify", "HEAD") != sha:
+        raise refuse("another commit has been checked out there since")
+    committed = in_restored(into, "rev-parse", "--verify", f"{sha}:{payload_upload.PAYLOAD_MANIFEST}")
+    on_disk = in_restored(into, "hash-object", "--no-filters", "--", str(into / payload_upload.PAYLOAD_MANIFEST))
+    if committed is None or committed != on_disk:
+        raise refuse(f"its {payload_upload.PAYLOAD_MANIFEST} is missing or has been changed")
+
+
+def _end_continued_restore(into: Path, sha: str) -> bool:
+    """Say what is not as the snapshot has it; True when the first run left something out."""
+    left_out = in_restored(into, "config", "--local", "--get", _LEFT_OUT_MARK)
+    # The other files were verified by the first run.  What differs from the snapshot now (edited,
+    # deleted, or never written) is named, not changed.
+    diff = in_restored(into, "-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", sha)
+    changed = (diff or "").splitlines()
+    if diff is None:
+        print("\nWarning: could not compare the other files with the snapshot (git diff failed), so "
+              "whether they are all there is not known.", flush=True)
+    if changed:
+        print(f"\nWarning: {len(changed)} file(s) differ from the snapshot (changed or removed since the "
+              "first run, or never written by it); they are left as they are:\n  "
+              + "\n  ".join(changed[:10]) + (f"\n  ... and {len(changed) - 10} more" if len(changed) > 10 else ""),
+              flush=True)
+    clear_restore_pending(into)
+    if left_out:
+        print(f"\nWarning: the first run could not restore everything: {left_out}.", flush=True)
+    whole = not (left_out or changed or diff is None)
+    print(f"restore of {sha[:12]} into {into} is complete" if whole else
+          f"the large files of {sha[:12]} are restored into {into}; see the warnings above for the rest")
+    return bool(left_out)
+
+
+def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", branch_explicit: bool,
+                     allow_low_disk: bool, verify: bool = False) -> bool:
+    """Download what an unfinished restore in *into* still lacks; True when the whole is not restored.
+
+    Deletes and overwrites nothing.
+    """
+    sha = pending_restore(into) or ""
+    wanted = ref or (branch if branch_explicit else None)
+    _require_same_restore(remote, into, sha, wanted)
+    print(f"continuing the unfinished restore of {sha[:12]} in {into}: only the large files are "
+          "fetched.", flush=True)
+    if not wanted:
+        print("Note: this is the snapshot the first run was restoring, which may not be the newest; for "
+              "the newest, restore into an empty folder.", flush=True)
+    leftovers = sorted(p.name for p in (into / ".git").glob("grs-restore*") if p.is_dir())
+    if leftovers:
+        print(f"Note: an earlier run left partial downloads in {into / '.git'} ({', '.join(leftovers[:5])}); "
+              "delete them to get the space back, once no other restore is using this folder.", flush=True)
+    if verify:
+        proc = gitrun.git(into / ".git", into, ["fsck", "--no-progress", "--no-dangling"], cwd=into, check=False)
+        if proc.returncode != 0:
+            raise common.SnapshotError(
+                f"git fsck failed in {into} (rc={proc.returncode})\n{(proc.stdout + proc.stderr).strip()}")
+        print("git fsck: object store intact")
+    restore_payload(remote, into, allow_low_disk=allow_low_disk)
+    return _end_continued_restore(into, sha)
+
+
 def restore_payload(
     remote: str, into: Path, *, allow_low_disk: bool = False, sample: int | None = None,
     rev: "str | None" = None, only: Any = None,
@@ -220,7 +346,7 @@ def restore_payload(
     rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     of = f" of {in_manifest}" if len(files) < in_manifest else ""
     print(f"restoring {len(files)}{of} payload file(s) from {base}/objects ...", flush=True)
-    scratch = extended_path(into / ".git" / "grs-restore")
+    scratch = extended_path(into / ".git" / f"grs-restore-{os.getpid()}")     # one per run
     scratch.mkdir(parents=True, exist_ok=True)
     try:
         _restore_payload_files(client, rid, base, files, into, scratch)
