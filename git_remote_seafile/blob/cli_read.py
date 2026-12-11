@@ -175,10 +175,36 @@ class _FolderTimes:
         return unset
 
 
+def _get_by_hash(m: Machine, p: Printer, args: argparse.Namespace, store: Any) -> int:
+    """``get sha256:HEX -o PATH``: the object with those bytes, whatever it is called (0.11 gave out these references, and scripts and git files still hold them)."""
+    if not args.output or not all(x.startswith(refs.PREFIX) for x in args.paths):
+        raise Refusal("needs-output", "a sha256: reference is not a place: it needs -o, and does not mix with paths", "sfblob get sha256:HEX -o FILE")
+    out = Path(args.output)
+    if not out.is_absolute():
+        out = Path(m.cwd()) / out
+    if len(args.paths) > 1 and not out.is_dir():
+        raise Refusal("needs-output", f"{len(args.paths)} references need a folder", "sfblob get sha256:HEX sha256:HEX -o FOLDER")
+    written = []
+    for typed in args.paths:
+        try:
+            ref = store.resolve(refs.parse(typed))
+        except refs.RefError as exc:
+            raise Refusal("name", str(exc), "a reference is sha256: and 6 to 64 hex characters") from None
+        target = out / f"sha256-{ref.hex[:12]}" if out.is_dir() else out
+        if not args.dry_run:
+            store.get_to(ref, target)
+        p.line(f"{'would restore' if args.dry_run else 'restored'} {ref} to {target}")
+        written.append(str(target))
+    p.result({"restored": written, "dry_run": bool(args.dry_run)})
+    return 0
+
+
 def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store
     read_warning(store, p)
+    if any(x.startswith(refs.PREFIX) for x in args.paths):
+        return _get_by_hash(m, p, args, store)
     st = sess.writer.read_store()
     view, folders = reading_at(st, args.at, overlay_ops.server_now(store, st))
     known: "dict[str, Any]" = {**dict.fromkeys(folders), **view}          # a name that is only an empty folder can be asked for

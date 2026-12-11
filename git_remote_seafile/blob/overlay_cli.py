@@ -46,12 +46,15 @@ def _parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="verb", required=True)
     a = sub.add_parser("init", parents=[common], help="set up a store on this machine")
     a.add_argument("address", nargs="?")
-    a = sub.add_parser("migrate", parents=[common], help="name what a 0.11 store holds under migrated/ (changes and frees nothing)")
-    a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (``put --record``) that names files")
-    a.add_argument("--from-payload-vault", metavar="URL", default=None, help="name a git vault's payload files (a snapshot's manifest): copies the objects inside the library, the vault is unchanged")
-    a.add_argument("--snapshot", metavar="REV", default=None, help="with --from-payload-vault: the vault's revision (default: the newest branch)")
-    a.add_argument("--name", metavar="NAME", default=None, help="with --from-payload-vault: the folder under payload/ (default: the vault's folder name)")
-    a.add_argument("--yes", action="store_true")
+    for verb, words in (("upgrade", "bring a store made by 0.11 up to date (names what it holds under migrated/; frees nothing)"),
+                        ("migrate", "the same as upgrade")):
+        a = sub.add_parser(verb, parents=[common], help=words)
+        a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (``put --record``) that names files")
+        a.add_argument("--forget-pins", action="store_true", help="afterwards remove 0.11's pins whose files all have a name now (a pinned store is never freed)")
+        a.add_argument("--from-payload-vault", metavar="URL", default=None, help="name a git vault's payload files (a snapshot's manifest): copies the objects inside the library, the vault is unchanged")
+        a.add_argument("--snapshot", metavar="REV", default=None, help="with --from-payload-vault: the vault's revision (default: the newest branch)")
+        a.add_argument("--name", metavar="NAME", default=None, help="with --from-payload-vault: the folder under payload/ (default: the vault's folder name)")
+        a.add_argument("--yes", action="store_true")
     a = sub.add_parser("root", parents=[common], help="make a folder a root: one name on every machine")
     a.add_argument("name")
     a.add_argument("folder", nargs="?")
@@ -61,7 +64,7 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--exclude", metavar="PATTERN", action="append", default=[])
     a.add_argument("--rehash", action="store_true", help="read every file again, also one that looks unchanged")
     a = sub.add_parser("get", parents=[common], help="restore what you put")
-    a.add_argument("paths", nargs="+")
+    a.add_argument("paths", nargs="+", help="paths or stored names; or sha256:HEX references, with -o")
     a.add_argument("-o", "--output", metavar="DIR", default=None)
     a.add_argument("--overwrite", action="store_true")
     a.add_argument("--at", metavar="ID|AGE|DATE", default=None)
@@ -101,7 +104,7 @@ class Command:
     dry_run: bool = True            # it has a dry run, which writes nothing (``client.WriteRefused`` stops a write it forgot); otherwise ``--dry-run`` is refused
 
 
-COMMANDS = {"init": Command(cmd_init), "migrate": Command(cmd_migrate), "free": Command(cmd_free, dry_run=False), "root": Command(cmd_root), "put": Command(cmd_put), "get": Command(cmd_get),
+COMMANDS = {"init": Command(cmd_init), "upgrade": Command(cmd_migrate), "migrate": Command(cmd_migrate), "free": Command(cmd_free, dry_run=False), "root": Command(cmd_root), "put": Command(cmd_put), "get": Command(cmd_get),
             "delete": Command(cmd_delete), "undo": Command(cmd_undo), "config": Command(cmd_config), "status": Command(cmd_status), "ls": Command(cmd_ls)}
 
 

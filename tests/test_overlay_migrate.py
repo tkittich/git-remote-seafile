@@ -254,3 +254,49 @@ class TheRound27Findings(_Old):
         code, _o, err = self.sf("put", "n.txt")
         self.assertEqual(code, 0, err)
         self.assertIn("this store was made by 0.11", err)
+
+
+class TheWayFrom011(_Old):
+    """0.11's own commands are gone: ``upgrade`` is the way over, and a ``sha256:`` reference still fetches its bytes."""
+
+    def pin_files(self) -> "list[str]":
+        return [k for k in self.stub.files.get(self.rid, {}) if "/pins/" in k]
+
+    def test_a_reference_from_011_fetches_the_bytes_after_the_upgrade(self):
+        x = self.old_put("x.txt", b"kept in a script")
+        self.ok("upgrade")
+        self.ok("get", f"sha256:{x[:12]}", "-o", "back.bin")
+        self.assertEqual((self.home / "back.bin").read_bytes(), b"kept in a script")
+        (self.home / "out").mkdir()
+        self.ok("get", f"sha256:{x}", "-o", "out")
+        self.assertEqual((self.home / "out" / f"sha256-{x[:12]}").read_bytes(), b"kept in a script")
+
+    def test_a_reference_needs_somewhere_to_go_and_overwrites_nothing(self):
+        x = self.old_put("x.txt", b"bytes")
+        self.ok("upgrade")
+        code, _out, err = self.sf("get", f"sha256:{x}")
+        self.assertEqual(code, 1)
+        self.assertIn("needs -o", err)
+        self.write("mine.bin", b"mine")
+        code, _out, err = self.sf("get", f"sha256:{x}", "-o", "mine.bin")
+        self.assertNotEqual(code, 0)
+        self.assertEqual((self.home / "mine.bin").read_bytes(), b"mine")
+
+    def test_the_pins_stay_unless_asked_and_go_once_their_files_have_names(self):
+        x = self.old_put("x.txt", b"pinned bytes")
+        pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])
+        self.ok("upgrade")
+        self.assertEqual(len(self.pin_files()), 1)
+        out = self.ok("upgrade", "--forget-pins")
+        self.assertIn("forgot the 0.11 pin keep", out)
+        self.assertEqual(self.pin_files(), [])
+        self.assertIn("x.txt" if "x.txt" in self.ok("ls", "migrated/keep") else f"sha256-{x[:12]}", self.ok("ls", "migrated/keep"))
+
+    def test_a_pin_with_an_object_no_name_holds_is_kept(self):
+        x = self.old_put("x.txt", b"pinned bytes")
+        pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])
+        empty = mock.Mock(view_entries=lambda: {})
+        with mock.patch("git_remote_seafile.blob.overlay_ops.proved_read", return_value=empty):
+            code, out, err = self.sf("upgrade", "--forget-pins")
+        self.assertIn("the pin keep is kept", out + err)
+        self.assertEqual(len(self.pin_files()), 1)

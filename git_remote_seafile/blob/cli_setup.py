@@ -74,6 +74,24 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 
 
 # ---- migrate ------------------------------------------------------------------------------------------------------------------------------------------
+def _forget_pins(p: Printer, sess: Session) -> None:
+    """Remove each 0.11 pin whose every object has a name in a proved read: the pin then protects nothing the names do not, and while one is listed nothing in the store is ever freed."""
+    from . import gcreport, overlay_ops, pins
+    store = sess.store
+    held = pins.read_all(store, strict=True)
+    if not held:
+        return
+    present = gcreport.scan(store).objects
+    named = {v[0] for v in overlay_ops.proved_read(sess.writer).view_entries().values()}
+    for pin, wanted in sorted(held.items()):
+        unnamed = [r for r in wanted if r.hex in present and r.hex not in named]
+        if unnamed:
+            p.note(f"Note: the pin {pin} is kept, because it holds {_n(len(unnamed), 'object')} with no name yet; run `sfblob upgrade` again")
+            continue
+        pins.remove(store, pin)
+        p.line(f"forgot the 0.11 pin {pin}: every file it kept has a name")
+
+
 def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     """A 0.11 store becomes readable here (BLOB_FOR_A_PERSON.md section 11): one layer per pin, one for what no pin holds; additive, nothing is freed."""
     from . import overlay_migrate
@@ -123,6 +141,8 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         store.lock()
         write(overlay_migrate.make_plan(store, sess.writer.read_store(), [Path(x) for x in args.record], every=True))
         p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob migrate` once more if one was)")
+    if args.forget_pins and not failed:
+        _forget_pins(p, sess)
     if plan.holes:
         by_pin: "dict[str, int]" = {}
         for pin, _h in plan.holes:
