@@ -90,23 +90,15 @@ class UnusedOptionTests(unittest.TestCase):
                 snap.validate_args(snap.parse_args(argv))
 
 
-class GitlinkTests(unittest.TestCase):
-    def test_no_embedded_repos_needs_allow_gitlinks(self):
-        rc, text = _main("--no-push", "--no-embedded-repos")
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--no-embedded-repos records an embedded repository as a gitlink", text)
-        self.assertIn("add --allow-gitlinks", text)
-        snap.validate_args(snap.parse_args(["--no-push", "--no-embedded-repos", "--allow-gitlinks"]))
-
-    def test_allow_gitlinks_alone_or_in_another_mode_is_refused(self):
-        rc, text = _main("--no-push", "--allow-gitlinks")
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--allow-gitlinks only applies together with --no-embedded-repos", text)
-        for base in (DRILL, RESTORE, ["status"], ["maintain"], GC):
-            with self.subTest(base=base):
-                rc, text = _main(*base, "--allow-gitlinks")
-                self.assertEqual(rc, snap.EXIT_USAGE)
-                self.assertIn(f"--allow-gitlinks does not apply to {' '.join(base[:2]) if base[0] == 'payload' else base[0]}", text)
+class RemovedOptionTests(unittest.TestCase):
+    def test_an_option_that_was_taken_away_says_what_happens_now(self):
+        for flag in snap.cli_args.REMOVED_OPTIONS:
+            with self.subTest(flag=flag):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), self.assertRaises(SystemExit) as caught:
+                    snap.parse_args(["--no-push", flag])
+                self.assertEqual(caught.exception.code, snap.EXIT_USAGE)
+                self.assertIn(f"{flag} was removed in 0.12", err.getvalue())
 
 
 if __name__ == "__main__":

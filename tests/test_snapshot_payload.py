@@ -3304,9 +3304,6 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         )
         self.assertEqual(rc, 1, out + err)
         self.assertIn("seafile:// remote", err)
-        rc, out, err = self.run_tool("--payload-gc", "--remote", self.remote, "--no-embedded-repos")
-        self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        self.assertIn("--no-embedded-repos does not apply to payload gc", err)
 
     def test_a_preview_does_not_write_a_probe_file_into_the_source(self):
         with unittest.mock.patch.object(snap.payload_manifest, "fs_clock_offset_ns", return_value=0) as offset:

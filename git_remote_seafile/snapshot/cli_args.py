@@ -219,23 +219,11 @@ def add_options(out: Declared) -> None:
         "use this after large deletions to reclaim space",
     )
     out.add_argument(
-        "--no-embedded-repos",
-        action="store_true",
-        help="record a nested git repository (a directory with its own .git) only as "
-        "its commit id, as 0.9.0 did, instead of capturing its files",
-    )
-    out.add_argument(
         "--refuse-secrets",
         action="store_true",
         help="stop a snapshot run, before the branch moves and before anything is pushed, when a captured "
         "path looks like a credential (.env, private keys, ...), instead of only warning about it; leave the "
         "path out with --exclude to go on",
-    )
-    out.add_argument(
-        "--allow-gitlinks",
-        action="store_true",
-        help="with --no-embedded-repos: accept that an embedded repository is recorded as a gitlink "
-        "(its commit id, not its files), so a restore gives an empty directory",
     )
     out.add_argument(
         "--rebuild-index",
@@ -360,6 +348,13 @@ def option_table() -> dict[str, str]:
     return _TABLE
 
 
+#: Options that were taken away, and what happens now: a scheduled job that still passes one is told, not just refused.
+REMOVED_OPTIONS = {
+    "--no-embedded-repos": "the files of a nested repository are always captured",
+    "--allow-gitlinks": "the files of a nested repository are always captured",
+}
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """A command line as the flat namespace the run code reads.
 
@@ -374,6 +369,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     except subcommands.UsageError as exc:
         build_parser("snapshot").error(str(exc))
     subcommands.say_legacy(legacy)
+    for token in rest:
+        if token == "--":
+            break
+        flag = token.split("=", 1)[0]
+        if flag in REMOVED_OPTIONS:
+            build_parser(mode).error(f"{flag} was removed in 0.12: {REMOVED_OPTIONS[flag]}")
     args = build_parser(mode).parse_args(rest)
     # Python before 3.12 gives an *absent* positional that has a ``type`` its default run through that type (``Path("==SUPPRESS==")``),
     # so the sentinel is compared by its text: otherwise SOURCE looked typed on every command (CI, Python 3.10 and 3.11).

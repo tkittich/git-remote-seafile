@@ -8,7 +8,6 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
-from . import common
 from . import gitrun
 from . import prewrite
 from . import stage
@@ -191,8 +190,7 @@ def embedded_note(report: list[tuple[str, int]]) -> str:
         "as ordinary\nfiles; their .git directories (history, branches, stashes) were not:"
     ]
     lines += [f"  {path} ({count} file(s))" for path, count in report]
-    lines.append("  Back the history up separately, or pass --no-embedded-repos "
-                 "--allow-gitlinks to record only each repository's commit id.")
+    lines.append("  Back the history up separately.")
     return "\n".join(lines)
 
 
@@ -282,30 +280,24 @@ def handle_embedded_repositories(
     excludes: list[str],
     skip_paths: "frozenset[str] | None",
     *,
-    capture: bool,
     extra_dirs: "list[str] | None" = None,
     report: "list[tuple[str, int]] | None" = None,
     unreadable: "list[str] | None" = None,
 ) -> None:
-    """Leave the index holding every embedded repository the way the run asked.
+    """Leave the index holding the files of every embedded repository.
 
-    With ``capture`` (the default) the files go in, gitlinks and repositories
-    with no commit included.  Without it each embedded repository is recorded
-    as its commit id again, and any files an earlier run captured are removed,
-    so the flag means the same on the second run as on the first.  ``report``
-    receives ``(directory, files)`` for every embedded repository whose files
-    are in the snapshot, on every run (the note that their history is not
-    captured used to be printed on the first run only).  ``unreadable`` is the
-    list build_snapshot's refusal reads: a directory inside an embedded
-    repository the walk cannot open lands there, because git's own warning
-    cannot see inside one.
+    Gitlinks and repositories with no commit are included.  ``report`` receives
+    ``(directory, files)`` for every embedded repository whose files are in the
+    snapshot, on every run (the note that their history is not captured used to
+    be printed on the first run only).  ``unreadable`` is the list
+    build_snapshot's refusal reads: a directory inside an embedded repository the
+    walk cannot open lands there, because git's own warning cannot see inside one.
     """
-    if capture:
-        inline_embedded_repositories(
-            git_dir, work_tree, excludes, skip_paths, extra_dirs, unreadable
-        )
+    inline_embedded_repositories(
+        git_dir, work_tree, excludes, skip_paths, extra_dirs, unreadable
+    )
     paths = stage.index_paths(git_dir, work_tree)
-    if capture and embedded_roots(paths, work_tree):
+    if embedded_roots(paths, work_tree):
         # A repository renamed by case is staged under its new name only now, after the run's own
         # clean-up of old spellings: without this its files were recorded twice.
         drop_twin_spellings(git_dir, work_tree)
@@ -327,42 +319,9 @@ def handle_embedded_repositories(
                 under[ancestor].append(path)
                 break
             ancestor = ancestor.rpartition("/")[0]
-    if capture:
-        if report is not None:
-            for root in outer:
-                report.append((root, len(under[root])))
-        return
-    # Opt-out: the commit id, not the files -- of the *nested* repository.  The
-    # vault's own git directory must not be consulted for it: ``git()`` always
-    # passes --git-dir, so a ``-C`` through it names the vault's HEAD.
-    env = dict(os.environ)
-    for var in gitrun._REPO_ENV_VARS:
-        env.pop(var, None)
-    for root in outer:
-        if not under[root]:
-            continue
-        # The directory is asked, not its ancestors: a ``.git`` that is not a repository (an
-        # empty folder left by an interrupted clone) made ``rev-parse`` walk up and answer with
-        # the *source's* HEAD, which was then recorded as the directory's commit (fable-S1-2).
-        env["GIT_CEILING_DIRECTORIES"] = str((work_tree / root).parent)
-        head = gitrun._run(
-            ["git", "-C", str(work_tree / root), "rev-parse", "--verify", "-q", "HEAD"],
-            text=True, encoding="utf-8", errors="replace",
-            stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, env=env,
-        )
-        sha = head.stdout.strip() if head.returncode == 0 else ""
-        if not sha:
-            raise common.SnapshotError(
-                f"{root} is a git repository with no commit, which cannot be recorded as a "
-                "commit id (--no-embedded-repos). Leave that flag out to capture its files, "
-                "or --exclude the directory."
-            )
-        stage.drop_from_index(git_dir, work_tree, under[root])
-        gitrun.git(
-            git_dir, work_tree,
-            ["update-index", "--add", "--cacheinfo", f"160000,{sha},{root}"],
-            cwd=work_tree,
-        )
+    if report is not None:
+        for root in outer:
+            report.append((root, len(under[root])))
 
 
 def _skip_key(path: str) -> str:

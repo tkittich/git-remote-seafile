@@ -96,16 +96,6 @@ def validate_args(args: argparse.Namespace) -> None:
         except common.SnapshotError as exc:
             problems.append(str(exc))
 
-    if args.no_embedded_repos and not args.allow_gitlinks:
-        # A gitlink is a commit id: a restore gives an empty directory, so it is chosen in so many words.
-        problems.append(
-            "--no-embedded-repos records an embedded repository as a gitlink (its commit id, not its "
-            "files), so a restore gives an empty directory; add --allow-gitlinks to accept that, or "
-            "drop --no-embedded-repos to capture the files"
-        )
-    if args.allow_gitlinks and not args.no_embedded_repos:
-        problems.append("--allow-gitlinks only applies together with --no-embedded-repos")
-
     if args.mode == "snapshot" and args.no_push:
         if args.remote:
             problems.append("--no-push and --remote contradict each other")

@@ -207,7 +207,6 @@ def build_snapshot(
     make_commit: bool = True,
     skip_paths: "frozenset[str] | None" = None,
     manifest: "dict[str, Any] | None" = None,
-    capture_embedded: bool = True,
     embedded_report: "list[tuple[str, int]] | None" = None,
     record_mtimes: bool = False,
     staging_bytes: int = 0,
@@ -236,8 +235,8 @@ def build_snapshot(
     the caller may have just re-based on the remote tip.  The branch is *not*
     moved here: that is the caller's job, so a dry run can stop one step short.
 
-    An embedded repository is captured as its files (:func:`inline_embedded_repositories`)
-    unless ``capture_embedded`` is false; each one is appended to ``embedded_report``.
+    An embedded repository is captured as its files (:func:`inline_embedded_repositories`);
+    each one is appended to ``embedded_report``.
     """
     from . import embedded, payload_guards, mtimes, payload_manifest, payload_upload
     prewrite.release_links_that_became_files(git_dir, work_tree)
@@ -287,7 +286,7 @@ def build_snapshot(
     if filtered:
         nested: list[str] = []
         candidates = stageable_paths(
-            git_dir, work_tree, nested_out=nested if capture_embedded else None,
+            git_dir, work_tree, nested_out=nested,
             warnings_out=unreadable,
         )
         if behind_junction is not None:
@@ -378,9 +377,8 @@ def build_snapshot(
                     if "does not have a commit checked out" not in str(exc):
                         raise
                     raise common.SnapshotError(
-                        "a directory in the source is a git repository with no commit, which cannot "
-                        "be recorded as a commit id (--no-embedded-repos). Leave that flag out to "
-                        "capture its files, or --exclude the directory.\n" + str(exc)
+                        "a directory in the source is a git repository with no commit, which git "
+                        "refuses to add; --exclude the directory.\n" + str(exc)
                     ) from None
         # `git add` stages no deletion through a pathspec, and this index
         # persists between runs, so anything it still holds that is not in
@@ -423,7 +421,7 @@ def build_snapshot(
     # repository it refuses to enter, so its stderr guard is blind there.
     embedded.handle_embedded_repositories(
         git_dir, work_tree, excludes, skip_paths,
-        capture=capture_embedded, extra_dirs=extra_dirs, report=embedded_report,
+        extra_dirs=extra_dirs, report=embedded_report,
         unreadable=unreadable,
     )
 

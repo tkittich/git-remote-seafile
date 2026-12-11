@@ -68,8 +68,6 @@ class RestoreMatchesTheSnapshot(base._IncrementalFixture):
             rc = snap.main(["--source", str(self.src), "--vault", str(vault), "--remote", str(remote), *flags])
         said = (err.getvalue() or out.getvalue()).strip()[-1500:]    # a long path pushed the reason out of 300
         if rc != 0:
-            if ("does not have a commit checked out" in said or "repository with no commit" in said) and "--no-embedded-repos" in flags:
-                raise unittest.SkipTest("documented refusal")       # a repository without a commit
             self.fail(f"{where}: the snapshot failed: {said}")
         held = self._held(vault)
         into = self.tmp / f"restored-{step}"
@@ -90,7 +88,7 @@ class RestoreMatchesTheSnapshot(base._IncrementalFixture):
         rng = random.Random(seed)
         remote = self.tmp / "remote.git"
         base._git("init", "-q", "--bare", str(remote), cwd=self.tmp)
-        no_embedded = rng.random() < 0.25
+        rng.random()          # the draw an option used, kept so each seed still makes the same tree
         log = []
         for step in range(base.STEPS):
             for _ in range(rng.randint(1, 3)):
@@ -98,8 +96,6 @@ class RestoreMatchesTheSnapshot(base._IncrementalFixture):
             flags = []
             for pattern in rng.choice(base.EXCLUDES):
                 flags += ["--exclude", pattern]
-            if no_embedded:
-                flags += ["--no-embedded-repos", "--allow-gitlinks"]
             log.append(f"step {step} flags={flags}")
             try:
                 self._step_check(seed, step, remote, flags, f"seed {seed}, " + "; ".join(log[-3:]))

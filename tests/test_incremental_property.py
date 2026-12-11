@@ -184,7 +184,7 @@ class _IncrementalFixture(unittest.TestCase):   # no tests of its own: other pro
     def _run_seed(self, seed: int) -> None:
         rng = random.Random(seed)
         log = []
-        no_embedded = rng.random() < 0.25     # one choice per vault: switching it between runs is refused by design
+        rng.random()          # the draw an option used, kept so each seed still makes the same tree
         default_excludes = rng.random() < 0.3     # what it expands to is worked out again on every run
         for step in range(STEPS):
             for _ in range(rng.randint(1, 3)):
@@ -192,8 +192,6 @@ class _IncrementalFixture(unittest.TestCase):   # no tests of its own: other pro
             flags = []
             for pattern in rng.choice(EXCLUDES):
                 flags += ["--exclude", pattern]
-            if no_embedded:
-                flags += ["--no-embedded-repos", "--allow-gitlinks"]
             if default_excludes:
                 flags.append("--default-excludes")
             incremental, said_inc = self._snapshot(self.tmp / "vault", flags)
@@ -203,14 +201,7 @@ class _IncrementalFixture(unittest.TestCase):   # no tests of its own: other pro
             fresh, said_fresh = self._snapshot(fresh_dir, flags)
             log.append(f"step {step} flags={flags}")
             where = f"seed {seed}, " + "; ".join(log[-3:])
-            if no_embedded and incremental is not None and fresh is None and "does not have a commit checked out" in said_fresh:
-                # Seed 2129: a repository without a commit whose every file the excludes remove.  The
-                # incremental run has nothing of it left to record, a fresh run still hands the directory to
-                # ``add``.  The stricter run is the harmless one; with a file left, both refuse.
-                return
             self.assertEqual(incremental is None, fresh is None, f"{where}: {said_inc or said_fresh}")
-            if incremental is None and no_embedded and "does not have a commit checked out" in (said_inc + said_fresh):
-                return          # by design: --no-embedded-repos cannot record a repository without a commit
             if step == 0:
                 self.assertIsNotNone(incremental, f"{where}: the first snapshot failed, so nothing was compared: {said_inc}")
             if incremental is not None:

@@ -414,22 +414,6 @@ class SnapshotGuardTests(_SnapshotFixture):
         self.assertNotIn("nested/ignored.log", tree)
         self.assertNotIn("160000", _git(self.vault, "ls-tree", "-r", BRANCH).stdout)
 
-    def test_no_embedded_repos_keeps_the_gitlink_and_the_warning(self):
-        self._nested_repo()
-        rc, out, _ = self.snapshot("--no-embedded-repos", "--allow-gitlinks")
-        self.assertEqual(rc, 0)
-        self.assertIn("Warning: these paths are embedded", out)
-        self.assertNotIn("nested/inner.txt", self.tree())
-
-    @unittest.skipIf(os.name == "nt", "a double quote cannot be in a Windows file name")
-    def test_a_gitlink_with_a_quote_in_its_name_is_named_as_it_is_spelled(self):
-        """N-ONLY-2: ``ls-tree -r`` without ``-z`` C-quotes a path with ``"``, a backslash, a tab or a newline even
-        under ``core.quotepath=false`` (which only spares non-ASCII), so the warning printed ``"a\\"b"``."""
-        self._nested_repo('a"b')
-        rc, out, _ = self.snapshot("--no-embedded-repos", "--allow-gitlinks")
-        self.assertEqual(rc, 0)
-        self.assertIn('\n  a"b\n', out)
-
     def test_a_repository_with_no_commit_is_captured_not_a_crash(self):
         bare = self.code / "fresh"
         bare.mkdir()
@@ -662,36 +646,17 @@ class SnapshotGuardTests(_SnapshotFixture):
         self.assertIn("gone", staged)
         self.assertNotIn("plain", staged)
 
-    def test_no_embedded_repos_with_a_commitless_repository_names_the_fix(self):
-        bare = self.code / "fresh"
-        bare.mkdir()
-        _git(bare, "init", "-q", "-b", "main", ".")
-        (bare / "notes.txt").write_bytes(b"uncommitted\n")
-        rc, out, err = self.snapshot("--no-embedded-repos", "--allow-gitlinks")
-        self.assertEqual(rc, 1)
-        self.assertIn("--exclude", err)
-        self.assertIn("no commit", err)
-
     def test_an_empty_dot_git_folder_is_not_recorded_as_the_sources_own_commit(self):
         """fable-S1-2 (review c305b0a): ``sub/.git`` that is not a repository made ``rev-parse`` walk up
         and answer with the source's HEAD, which was recorded as ``sub``'s commit and its files dropped."""
         (self.code / "sub" / ".git").mkdir(parents=True)
         (self.code / "sub" / "data.txt").write_bytes(b"only copy\n")
         source_head = _git(self.code, "rev-parse", "HEAD").stdout.strip()
-        rc, out, err = self.snapshot("--no-embedded-repos", "--allow-gitlinks")
-        listing = _git(self.vault, "ls-tree", "-r", BRANCH).stdout if rc == 0 else ""
-        self.assertNotIn(source_head, listing, "the source's own commit was recorded for sub")
-        self.assertTrue(rc != 0 or "sub/data.txt" in listing, out + err)
-
-    def test_the_flag_means_the_same_on_the_second_run_as_on_the_first(self):
-        self._nested_repo()
-        self.assertEqual(self.snapshot()[0], 0)
-        self.assertIn("nested/inner.txt", self.tree())
-        rc, out, err = self.snapshot("--no-embedded-repos", "--allow-gitlinks")
+        rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
-        self.assertNotIn("nested/inner.txt", self.tree())
-        self.assertIn("160000", _git(self.vault, "ls-tree", "-r", BRANCH).stdout)
-        self.assertIn("Warning: these paths are embedded", out)
+        listing = _git(self.vault, "ls-tree", "-r", BRANCH).stdout
+        self.assertNotIn(source_head, listing, "the source's own commit was recorded for sub")
+        self.assertIn("sub/data.txt", listing)
 
     def test_the_history_note_is_printed_on_every_capturing_run(self):
         nested = self._nested_repo()
@@ -876,45 +841,6 @@ class SnapshotGuardTests(_SnapshotFixture):
             self.assertEqual(env.get("LANGUAGE"), "C")
             self.assertEqual(env.get("LC_ALL"), "C")
 
-    def test_the_opt_out_names_the_nested_repositorys_own_head(self):
-        nested = self._nested_repo()
-        want = _git(nested, "rev-parse", "HEAD").stdout.strip()
-        self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.snapshot("--no-embedded-repos", "--allow-gitlinks")
-        self.assertEqual(rc, 0, out + err)
-        listing = _git(self.vault, "ls-tree", BRANCH, "nested").stdout
-        self.assertIn(f"160000 commit {want}", listing)
-        vault_head = _git(self.vault, "rev-parse", BRANCH).stdout.strip()
-        self.assertNotIn(vault_head, listing, "the gitlink names the vault's own commit")
-
-    def test_the_opt_out_after_capturing_a_commitless_repository_names_the_fix(self):
-        bare = self.code / "fresh"
-        bare.mkdir()
-        _git(bare, "init", "-q", "-b", "main", ".")
-        (bare / "notes.txt").write_bytes(b"uncommitted\n")
-        self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.snapshot("--no-embedded-repos", "--allow-gitlinks")
-        self.assertEqual(rc, 1, out + err)
-        self.assertIn("--exclude", err)
-
-    def test_a_repository_inside_a_repository_is_one_gitlink_under_the_opt_out(self):
-        nested = self._nested_repo()
-        deep = nested / "deep"
-        deep.mkdir()
-        (deep / "d.txt").write_bytes(b"deep repo\n")
-        _git(deep, "init", "-q", "-b", "main", ".")
-        _git(deep, "config", "user.email", "d@example.com")
-        _git(deep, "config", "user.name", "D")
-        _git(deep, "add", "-A")
-        _git(deep, "commit", "-qm", "deep")
-        self.assertEqual(self.snapshot()[0], 0)
-        self.assertIn("nested/deep/d.txt", self.tree())
-        rc, out, err = self.snapshot("--no-embedded-repos", "--allow-gitlinks")
-        self.assertEqual(rc, 0, out + err)
-        links = [l for l in _git(self.vault, "ls-tree", "-r", BRANCH).stdout.splitlines() if l.startswith("160000")]
-        self.assertEqual(len(links), 1, links)
-        self.assertTrue(links[0].endswith("\tnested"), links)
-
     @unittest.skipUnless(os.name == "nt", "a directory junction is a Windows reparse point")
     def test_a_junction_to_a_repository_outside_the_source_is_not_followed(self):
         outside = self.tmp / "elsewhere-repo"
@@ -937,9 +863,13 @@ class SnapshotGuardTests(_SnapshotFixture):
         self.assertIn("behind a Windows junction", out)
 
     def test_a_vault_that_holds_a_gitlink_converts_on_the_next_run(self):
-        self._nested_repo()
-        self.assertEqual(self.snapshot("--no-embedded-repos", "--allow-gitlinks")[0], 0)
-        self.assertNotIn("nested/inner.txt", self.tree())
+        """As an older version, or its ``--no-embedded-repos``, left a vault."""
+        nested = self._nested_repo()
+        self.assertEqual(self.snapshot()[0], 0)
+        sha = _git(nested, "rev-parse", "HEAD").stdout.strip()
+        _git(self.vault, "rm", "-r", "-q", "--cached", "nested")
+        _git(self.vault, "update-index", "--add", "--cacheinfo", f"160000,{sha},nested")
+        self.assertIn("160000", _git(self.vault, "ls-files", "-s").stdout)
         self.assertEqual(self.snapshot()[0], 0)
         self.assertIn("nested/inner.txt", self.tree())
 
@@ -2451,7 +2381,16 @@ class RestoreVerificationTests(_SnapshotFixture):
         _git(inner, "-c", "user.email=e@x", "-c", "user.name=v",
              "commit", "-q", "-m", "inner")
 
-        self.snapshot("--remote", str(self.remote), "--no-embedded-repos", "--allow-gitlinks")
+        self.snapshot("--remote", str(self.remote))
+        # A snapshot as an older version wrote it: the commit id of the nested repository, not its files.
+        sha = _git(inner, "rev-parse", "HEAD").stdout.strip()
+        _git(self.vault, "rm", "-r", "-q", "--cached", "vendor-lib")
+        _git(self.vault, "update-index", "--add", "--cacheinfo", f"160000,{sha},vendor-lib")
+        tree = _git(self.vault, "write-tree").stdout.strip()
+        commit = _git(self.vault, "-c", "user.email=e@x", "-c", "user.name=v", "commit-tree", tree,
+                      "-p", BRANCH, "-m", "with a gitlink").stdout.strip()
+        _git(self.vault, "update-ref", f"refs/heads/{BRANCH}", commit)
+        _git(self.vault, "push", "-q", str(self.remote), BRANCH)
         rc, out, err = self.restore_to(self.restored)
         self.assertEqual(rc, 0, err)
         self.assertIn("embedded git repositories", out)
@@ -6784,11 +6723,6 @@ class StatusTests(_SnapshotFixture):
         self.assertIn("new: sub_new/a.txt", out)
         self.assertNotIn("sub_new/.git", out)
         self.assertIn("1 new", out)
-
-    def test_no_embedded_repos_is_refused_where_it_cannot_apply(self):
-        rc, out, err = self.status("--no-embedded-repos")
-        self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        self.assertIn("--no-embedded-repos does not apply to status", err)
 
     def test_status_refuses_to_combine_with_the_other_modes(self):
         rc, out, err = self.status("--restore")

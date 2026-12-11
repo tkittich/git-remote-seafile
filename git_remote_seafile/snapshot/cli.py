@@ -320,7 +320,6 @@ def run_command(args: argparse.Namespace) -> int:
                 git_dir, source, base, exclude, message,
                 make_commit=not args.dry_run,
                 skip_paths=payload_skip or None, manifest=manifest,
-                capture_embedded=not args.no_embedded_repos,
                 embedded_report=embedded_report,
                 staging_bytes=staging_expect,
                 record_mtimes=mtimes.resolve_record_mtimes(
