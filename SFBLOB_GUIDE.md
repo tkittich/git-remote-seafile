@@ -2,9 +2,9 @@
 
 Keep files on a Seafile library and get them back, with the names you gave them. Put a folder today, put it again after you changed it, restore any of it, delete it, and take the delete back for a while. Nothing is ever changed in place, so a mistake is a command away from being undone.
 
-> **Status.** This guide is for the commands of 0.12 (`init root put get ls delete undo free status config migrate`). Until the release switch they run as `python -m git_remote_seafile.blob.overlay_cli ...`; after it, as `sfblob ...`, and 0.11's commands live under `sfblob raw ...` (they are described in [BLOB_GUIDE.md](BLOB_GUIDE.md)).
+> This guide is for 0.12. 0.11's commands are gone; `sfblob upgrade` brings a store made by 0.11 up to date ([section 7](#7-coming-from-011-migrate)).
 
-It is for people who keep **their own files** (photos, datasets, documents, backups) on a Seafile library and want them stored and found by name, not by hash. If you want a reference (`sha256:...`) that you put in git, use the 0.11 commands under `sfblob raw`.
+It is for people who keep **their own files** (photos, datasets, documents, backups) on a Seafile library and want them stored and found by name. A reference of 0.11 (`sha256:...`) still fetches its bytes: `sfblob get sha256:... -o PATH`.
 
 ## Contents
 
@@ -15,7 +15,7 @@ It is for people who keep **their own files** (photos, datasets, documents, back
 - [5. Is it all right? `status`](#5-is-it-all-right-status)
 - [6. A library you share](#6-a-library-you-share)
 - [7. Coming from 0.11: `migrate`](#7-coming-from-011-migrate), with [Files that have not changed](#files-that-have-not-changed) and [Many small files](#many-small-files)
-- [8. Scripts, and 0.11's commands](#8-scripts-and-011s-commands)
+- [8. Scripts](#8-scripts)
 - [9. What to know before you rely on it](#9-what-to-know-before-you-rely-on-it), including [Known limits](#known-limits)
 - [10. Commands](#10-commands)
 - [When the server says slow down](#when-the-server-says-slow-down)
@@ -118,7 +118,7 @@ sfblob migrate --record blobs.txt   # names files from a 0.11 record file (repea
 sfblob ls migrated
 ```
 
-For each pin there is a folder `migrated/<pin>/`, and the objects no pin holds go to `migrated/_unpinned/`, so nothing you stored becomes garbage because of the migration. Names come from a record file you point to, else from this machine's put log, else they are `sha256-<12 hex>`. 0.11 kept neither times nor the executable bit: every migrated file has the time of the migration and is not executable. Pins that name an object the store does not hold (0.11 allowed it) are listed. **It frees nothing and changes no object or pin. It does close the store to 0.11 writers:** when everything is named, `migrate` locks the store, and from then on a 0.11 client can read it (`get`, `ls`, `verify`) but `put`, `pin` and `unpin` are refused. Stop 0.11 machines writing to it first. This cannot be skipped: 0.11 files are referred to from outside the store (your record files), so **nothing is ever freed from a store 0.11 may still write to**. **While the store has a pin, `free` frees nothing**: a pin keeps files for 0.11 clients that the new commands cannot weigh. When no 0.11 machine uses the store, remove each pin (`sfblob raw pin ls`, then `sfblob raw unpin NAME`); the names `migrate` made keep the files. A second run writes nothing unless a pin changed; a file you deleted from `migrated/` comes back if a pin still names it.
+For each pin there is a folder `migrated/<pin>/`, and the objects no pin holds go to `migrated/_unpinned/`, so nothing you stored becomes garbage because of the migration. Names come from a record file you point to, else from this machine's put log, else they are `sha256-<12 hex>`. 0.11 kept neither times nor the executable bit: every migrated file has the time of the migration and is not executable. Pins that name an object the store does not hold (0.11 allowed it) are listed. **It frees nothing and changes no object or pin. It does close the store to 0.11 writers:** when everything is named, `migrate` locks the store, and from then on a 0.11 client can read it (`get`, `ls`, `verify`) but `put`, `pin` and `unpin` are refused. Stop 0.11 machines writing to it first. This cannot be skipped: 0.11 files are referred to from outside the store (your record files), so **nothing is ever freed from a store 0.11 may still write to**. **While the store has a pin, `free` frees nothing**: a pin keeps files for 0.11 clients that the new commands cannot weigh. When no 0.11 machine uses the store, run `sfblob upgrade --forget-pins`; the names `migrate` made keep the files. A second run writes nothing unless a pin changed; a file you deleted from `migrated/` comes back if a pin still names it.
 
 ## Files that have not changed
 
@@ -159,9 +159,9 @@ Two kinds, in the places your operating system keeps them, under a folder called
 
 `GIT_REMOTE_SEAFILE_HOME=DIR` puts both under `DIR` (as `config/` and `cache/`); `GIT_REMOTE_SEAFILE_CONFIG_DIR` and `GIT_REMOTE_SEAFILE_CACHE_DIR` move one kind. Your login is not here: it is `SEAFILE_TOKEN`, else `~/.git-seafile.json`, else the Seafile desktop client's account. The store's own setting (`wait`) is not on the machine at all: it is a record in the library. A machine that used an earlier 0.12 build has its config copied once from the old `sfblob` folder (the old folder is left as it was).
 
-## 8. Scripts, and 0.11's commands
+## 8. Scripts
 
-0.11's commands (`path`, `cat`, `exists`, `stat`, `pin`, `unpin`, `gc`, `verify`, `usage`, `log`, `cache`, `payload-record`, and 0.11's own `put`, `get`, `ls`, `init`, `status`) live under `sfblob raw ...`: `sfblob raw pin ...`. **They are deprecated and might be removed in 0.13.** Every command of this guide takes `--json` and prints one document with `"schema": 1` and `"ok": true|false` (false whenever the exit code is not 0); a refusal has `code`, `reason` and `hint`. Exit codes: `0` done, `1` refused or failed (the hint is a command that works; a server error answers `1` too), `2` a mistake on the command line (it prints no document, except for a `--dry-run` a command does not have), `3` the network could not be reached or dropped the connection (run the same command again), `4` part of a `get` or an `undo` could not be done. A command that cannot be sure does nothing and says why.
+Every command of this guide takes `--json` and prints one document with `"schema": 1` and `"ok": true|false` (false whenever the exit code is not 0); a refusal has `code`, `reason` and `hint`. Exit codes: `0` done, `1` refused or failed (the hint is a command that works; a server error answers `1` too), `2` a mistake on the command line (it prints no document, except for a `--dry-run` a command does not have), `3` the network could not be reached or dropped the connection (run the same command again), `4` part of a `get` or an `undo` could not be done. A command that cannot be sure does nothing and says why.
 
 ## 9. What to know before you rely on it
 

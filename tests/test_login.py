@@ -288,6 +288,21 @@ class TestLoginStoreCredential(_Fixture):
         self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["token"], "tok123")
         self.assertFalse((Path(self._tmp.name) / "cred").exists())
 
+    def test_a_file_that_already_holds_this_servers_token_keeps_it_in_the_file(self):
+        self._git_home("helper = store --file " + str(Path(self._tmp.name) / "cred").replace("\\", "/"))
+        self.config.write_text(json.dumps({"server": "https://s.example", "token": "old"}), encoding="utf-8")
+        rc, out, err = self._default_login()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["token"], "tok123")
+        self.assertIn("the file already holds a token for this server", err)
+
+    def test_a_helper_that_forgets_by_itself_is_not_used_by_default(self):
+        self._git_home("helper = cache --timeout=900")
+        rc, out, err = self._default_login()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["token"], "tok123")
+        self.assertIn("`cache`, which forgets the token after a while", err)
+
     def test_the_other_values_of_store_are_a_usage_error(self):
         with patch("sys.stderr", io.StringIO()) as err:
             rc = run_login(["--store", "keyring"], interactive=True, config_path=self.config)

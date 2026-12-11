@@ -88,7 +88,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     if reverted is not None and reverted < now - settings_mod.RESTORE_QUIET:
         reverted = None                                                 # old news: only a restore inside RESTORE_QUIET (a week) is said
     return {"store": name, "address": entry["address"], "staging": _staging(store), "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
-            "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows,
+            "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "late_kept": len([x for x in st.late_layers() if x.id not in st.replaced_layers()]) + len([u for u in st.undos if u.mtime > u.obj["expires"]]), "deleted": rows,
             "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
             "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer, "_sess": sess}
 
@@ -283,6 +283,10 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if pins_mod.read_all(doc["_store"]):                  # the same meaning of "has pins" as the housekeeper's: an empty pin folder is none
                 how = ": they stay while the store has 0.11 pins (remove them once no 0.11 machine uses this store: the guide, section 7)"
             p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
+        hidden = doc["late_kept"]
+        if hidden:
+            p.note(f"Note: {_n(hidden, 'record')} of this store {'is' if hidden == 1 else 'are'} listed after {'its' if hidden == 1 else 'their'} own date (was the store copied or synced?): "
+                   "what they name is not shown, and is kept: `free` never removes it")
         if doc["dead_runs"]:
             p.line(f"  {_n(doc['dead_runs'], 'freeing run')} ended without finishing; the next `sfblob free` takes over what is left")
         if doc["pending_expired"]:

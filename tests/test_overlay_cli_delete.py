@@ -408,6 +408,8 @@ class AnUndoListedLate(_Cli):
         self.stub.clock += 2
         self.sf("free")
         self.assertIn(blob, self.stub.files[self.rid])
+        code, out, err = self.sf("status")
+        self.assertIn("what they name is not shown, and is kept", err)
 
 
 class ALayerListedLate(_Cli):

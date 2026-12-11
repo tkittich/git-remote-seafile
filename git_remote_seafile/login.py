@@ -229,6 +229,22 @@ def _store_in_git(path: Path, server: str, token: str, username: str, *, require
     return 0
 
 
+def _why_the_file(path: Path, server: str) -> "str | None":
+    """Why the default keeps the token in the file: moving it would break something that works now."""
+    from . import gitcred
+
+    try:
+        held = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        held = None
+    if isinstance(held, dict) and held.get("token") and isinstance(held.get("server"), str) \
+            and normalize_netloc(held["server"]) == normalize_netloc(server):
+        return "the file already holds a token for this server, and something may be relying on it"
+    if gitcred.have_git() and gitcred.forgets_by_itself():
+        return "git's credential helper is `cache`, which forgets the token after a while"
+    return None
+
+
 def run_login(
     args: list[str],
     *,
@@ -287,7 +303,9 @@ def run_login(
         sys.stderr.write("\nError: login cancelled; nothing was saved.\n")
         return 1
     path = config_path or Path.home() / CONFIG_NAME
-    if store != "file":
+    if store is None and (why := _why_the_file(path, server)):
+        sys.stderr.write(f"Note: {why}, so the token goes into {path} (`--store credential` chooses git's store).\n")
+    elif store != "file":
         done = _store_in_git(path, server, token, username, required=store == "credential")
         if done is not None:
             return done

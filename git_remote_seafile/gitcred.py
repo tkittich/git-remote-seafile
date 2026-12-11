@@ -264,6 +264,17 @@ def reject(server_url: str, username: str, timeout: float = TIMEOUT) -> bool:
     return not answer.get("password")
 
 
+def forgets_by_itself() -> bool:
+    """True when git's credential helper keeps a token only in memory (``cache``: 15 minutes by default)."""
+    try:
+        proc = subprocess.run(["git", "config", "--get-all", "credential.helper"], capture_output=True, text=True,
+                              timeout=TIMEOUT, env=_env())
+    except (OSError, subprocess.SubprocessError):
+        return False
+    helpers = [line.split() for line in proc.stdout.splitlines()]
+    return any(words and words[0] == "cache" for words in helpers)
+
+
 def have_git() -> bool:
     try:
         return subprocess.run(

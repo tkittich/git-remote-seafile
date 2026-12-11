@@ -77,6 +77,13 @@ class OldModeFlagTests(unittest.TestCase):
                     self.assertIn(f"{flag} was removed in 0.12: it is the command `git seafile-snapshot {command}`", err)
 
 
+class OldModeFlagAfterACommandTests(unittest.TestCase):
+    def test_it_names_the_command_there_too(self):
+        rc, out, err = _main("snapshot", "--status")
+        self.assertEqual(rc, snap.EXIT_USAGE, out + err)
+        self.assertIn("--status was removed in 0.12: it is the command `git seafile-snapshot status`", err)
+
+
 class HelpTests(unittest.TestCase):
     def test_a_command_help_lists_only_the_options_it_reads(self):
         rc, out, err = _main("restore", "--help")

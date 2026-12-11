@@ -336,6 +336,7 @@ def option_table() -> dict[str, str]:
 
 #: Options that were taken away, and what happens now: a scheduled job that still passes one is told, not just refused.
 REMOVED_OPTIONS = {
+    "--payload-view": "`restore --only PATH --into DIR` gets files back",
     "--no-embedded-repos": "the files of a nested repository are always captured",
     "--allow-gitlinks": "the files of a nested repository are always captured",
     "--allow-shared-remote": "a snapshot holds your ignored files (.env, keys) and is never pushed where the code goes",
@@ -366,6 +367,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
         flag = token.split("=", 1)[0]
         if flag in REMOVED_OPTIONS:
             build_parser(mode).error(f"{flag} was removed in 0.12: {REMOVED_OPTIONS[flag]}")
+        if flag in subcommands.OLD_FLAGS:
+            build_parser(mode).error(
+                f"{flag} was removed in 0.12: it is the command `git seafile-snapshot {subcommands.OLD_FLAGS[flag]}`")
     args = build_parser(mode).parse_args(rest)
     # Python before 3.12 gives an *absent* positional that has a ``type`` its default run through that type (``Path("==SUPPRESS==")``),
     # so the sentinel is compared by its text: otherwise SOURCE looked typed on every command (CI, Python 3.10 and 3.11).

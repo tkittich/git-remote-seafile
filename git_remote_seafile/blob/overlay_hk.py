@@ -43,7 +43,7 @@ UNLOCKED = "nothing is freed: 0.11 may still write to this store, and what it re
 def pins_message(pinned: "list[str]") -> str:
     shown = ", ".join(pinned[:5]) + (f" and {len(pinned) - 5} more" if len(pinned) > 5 else "")
     return (f"this store has 0.11 pins ({shown}), which keep files for 0.11 clients: nothing is freed while they exist; when no 0.11 machine uses this store, "
-            "remove each with the 0.11 command `raw unpin NAME`")
+            "`sfblob upgrade --forget-pins` removes them")
 
 
 @dataclass
@@ -176,7 +176,7 @@ class Housekeeper:
         setting = st.setting("housekeeping")
         mode = str(setting.obj["value"]) if setting is not None else "report-only"
         if mode == "off":
-            report.refused = "housekeeping is off for this store (`config housekeeping report-only` turns it on)"
+            report.refused = "freeing was switched off for this store; `sfblob free` frees it"
             return True
         if mode not in ("report-only", "tombstone", "auto"):               # fail closed: an unknown value is not a mode
             report.refused = f"the housekeeping setting is {mode!r}, which this version does not know: nothing is decided"

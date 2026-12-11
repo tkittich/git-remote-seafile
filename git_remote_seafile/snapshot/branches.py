@@ -192,6 +192,8 @@ def reconcile_with_remote(
 
     if not _share_history(git_dir, work_tree, local, tip):
         raise common.SnapshotError(UNRELATED_HELP)
+    from . import payload_cli, runreport
+
     # Both sides have snapshots of their own: this machine's get a branch of their own, and nothing is dropped.
     kept = f"{branch}-kept-{local[:12]}"
     counted = gitrun.git(git_dir, work_tree, ["rev-list", "--count", f"{tip}..{local}"], cwd=work_tree, check=False)
@@ -202,6 +204,11 @@ def reconcile_with_remote(
     if move:
         set_branch(git_dir, work_tree, kept, local, None)
         set_branch(git_dir, work_tree, branch, tip, local)
+        # Said again at the end, where a long run's reader looks, and in the --json document.
+        payload_cli.END_OF_RUN_NOTES.append(
+            f"Notice: {how_many} snapshot(s) are only in this vault, on branch '{kept}': they are not on the remote."
+        )
+        runreport.RUN_FACTS["kept_branch"] = kept
     return tip
 
 
