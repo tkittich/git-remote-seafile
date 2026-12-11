@@ -1,7 +1,6 @@
-"""Every server delete, rename and overwrite of the git remote and the snapshot tool, with what makes it safe (review r43).
+"""Every server delete, rename, move and overwrite in the package, with what makes it safe (review r43; the blob store since the review of the 0.12 port).
 
-A new call site, or one more in a listed function, fails here until it is entered with its pattern and verdict.  A removed one fails too: the list only says what is true.  The blob store has
-its own proofs (``blob/proof.py``) and is not listed.
+A new call site, or one more in a listed function, fails here until it is entered with its pattern and verdict.  A removed one fails too: the list only says what is true.  For the blob store's housekeeping the proof itself is in ``blob/proof.py``; the row says which kind it rests on.
 
 Patterns: ``own`` a name only this actor makes; ``copy`` a server-numbered copy; ``content`` a name that is a hash of the bytes; ``shared`` a name others write; ``folder`` a shared folder.
 Verdicts: ``safe``; ``residual`` (narrow, or loses only derived state); ``UNSAFE`` (an old, late or repeated answer or request loses data).  An UNSAFE row is work to do, not permission."""
@@ -13,13 +12,40 @@ import pathlib
 import unittest
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
-KINDS = ("delete_entry", "delete_file_checked", "batch_delete_files", "rename_entry", "rename_entry_result")
+KINDS = ("delete_entry", "delete_file_checked", "batch_delete_files", "rename_entry", "rename_entry_result",
+         "move_entries", "copy_entries", "upload_parts", "set_history_limit")
 
 #: (file, function, call) -> (how many, pattern, verdict, what it removes or overwrites)
 INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
+    ("blob/batch_put.py", "drop_copies", "delete_file_checked"): (1, "copy", "residual", "a numbered copy with the object's own file id, by the confirm listing: an object set aside since leaves the tombstone"),
+    ("blob/batch_put.py", "move_folder", "move_entries"): (1, "content", "safe", "staged objects onto their names: a taken name makes a copy"),
+    ("blob/batch_put.py", "upload", "delete_entry"): (1, "own", "safe", "the own staging folder"),
+    ("blob/batch_put.py", "upload", "upload_parts"): (1, "own", "safe", "into the own staging folder"),
+    ("blob/cli_status.py", "_delete_by_name", "delete_file_checked"): (1, "shared", "residual", "a damaged record, read again first, on the operator's yes"),
+    ("blob/overlay_gc.py", "_collect_copies", "rename_entry_result"): (1, "content", "safe", "a copy that hashes right back onto its name: a taken name makes a copy"),
+    ("blob/overlay_gc.py", "_delete_expired_pending", "delete_file_checked"): (1, "shared", "residual", "another put's pending file, long expired by the server's clock, with none of its objects still due"),
+    ("blob/overlay_gc.py", "_delete_own", "batch_delete_files"): (1, "own", "residual", "this run's tombstones, from a proved listing and a keep set read after them"),
+    ("blob/overlay_gc.py", "_sweep_staging", "delete_entry"): (1, "folder", "residual", "a staging folder whose pending file is absent under the same root"),
+    ("blob/overlay_gc.py", "quarantine", "rename_entry_result"): (1, "content", "safe", "a dead run's tombstone to this run's name: a rename loses no bytes"),
+    ("blob/overlay_gc.py", "rename_one", "rename_entry_result"): (1, "content", "safe", "an unused object aside as a tombstone: a rename loses no bytes"),
+    ("blob/overlay_hk.py", "_prune", "delete_file_checked"): (1, "shared", "residual", "run files of old runs that left no tombstone"),
+    ("blob/overlay_hk.py", "_remove_closed", "delete_file_checked"): (1, "shared", "residual", "files of dead runs whose every tombstone this run adopted and listed in its done file"),
+    ("blob/overlay_payload.py", "copy_objects", "copy_entries"): (1, "content", "safe", "vault objects into the store: a taken name makes a copy"),
+    ("blob/overlay_put.py", "delete_copies", "delete_file_checked"): (1, "own", "safe", "the own record's copies"),
+    ("blob/overlay_put.py", "write_record", "delete_file_checked"): (1, "own", "safe", "the own record, cut short"),
+    ("blob/pins.py", "remove", "delete_entry"): (1, "shared", "safe", "unpin: the pin files listed, each under a random name no later pin reuses"),
+    ("blob/recover.py", "_delete_duplicate", "delete_file_checked"): (1, "copy", "residual", "a tombstone with the object's own file id, by a listing: the object removed since leaves no second copy"),
+    ("blob/recover.py", "_rename_back", "delete_file_checked"): (1, "copy", "residual", "a numbered copy with the file id now under the object's name"),
+    ("blob/recover.py", "_rename_back", "rename_entry_result"): (1, "content", "safe", "a tombstone back onto its name: a taken name makes a copy"),
+    ("blob/recover.py", "_revert_one", "delete_file_checked"): (1, "shared", "residual", "a tombstone this run brought back from the trash, read whole and found wrong"),
+    ("blob/recover.py", "_revert_one", "revert"): (1, "shared", "residual", "a tombstone restored from the library's trash under its old name"),
+    ("blob/store.py", "_drop", "delete_entry"): (1, "own", "safe", "the own temporary"),
+    ("blob/store.py", "_upload_temporary", "overwrite"): (1, "own", "safe", "the own temporary"),
+    ("blob/store.py", "lock", "overwrite"): (1, "shared", "residual", "the store's marker, read back"),
     ("client.py", "_drop_mkdir_copies", "delete_entry"): (1, "folder", "residual", "a numbered folder a concurrent mkdir made, after listing it empty"),
-    ("client.py", "delete_file_checked", "delete_entry"): (1, "shared", "safe", "a wrapper: its callers are in the blob store"),
+    ("client.py", "delete_file_checked", "delete_entry"): (1, "shared", "safe", "a wrapper: its callers are listed"),
     ("client.py", "rename_entry", "rename_entry_result"): (1, "shared", "safe", "a wrapper"),
+    ("cli.py", "_doctor_history", "set_history_limit"): (1, "shared", "residual", "the library's history length, when the operator passes --set-history: a shorter one shortens every recovery"),
     ("cli.py", "_cmd_set_head", "overwrite"): (1, "shared", "residual", "HEAD, without the lock: the default branch only"),
     ("cli.py", "_doctor", "delete_entry"): (1, "own", "safe", "the doctor's probe file"),
     ("cli.py", "_doctor", "overwrite"): (1, "own", "safe", "the doctor's probe file"),
@@ -38,6 +64,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("lfs.py", "_drop_part", "delete_entry"): (1, "own", "safe", "the own temporary"),
     ("lfs.py", "handle_upload", "overwrite"): (2, "content", "residual", "the own temporary; and a damaged object under 1 GiB, overwritten with bytes proven to hash to its name"),
     ("lfs.py", "handle_upload", "rename_entry"): (1, "content", "safe", "temporary onto the object name: a taken name makes a copy"),
+    ("library_setup.py", "create_library", "set_history_limit"): (1, "own", "safe", "a library this call has just created"),
     ("lock.py", "_delete_own_tickets", "delete_entry"): (1, "own", "safe", "the own ticket and its copies"),
     ("lock.py", "_delete_tickets", "delete_entry"): (1, "shared", "residual", "unlock: the operator's call; no safety may rest on the lock"),
     ("lock.py", "_refresh_lease", "overwrite"): (1, "own", "residual", "the own ticket; a late renewal brings a reaped one back"),
@@ -59,6 +86,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("snapshot/payload_upload.py", "_commit_object", "rename_entry"): (1, "content", "safe", "temporary onto the object name: a taken name makes a copy"),
     ("snapshot/payload_upload.py", "one", "delete_entry"): (5, "own", "safe", "the own temporary"),
     ("snapshot/payload_upload.py", "one", "overwrite"): (1, "own", "safe", "the own temporary"),
+    ("snapshot/payload_view_run.py", "_place_object", "copy_entries"): (1, "own", "safe", "into the view being built"),
     ("snapshot/payload_view_run.py", "_place_object", "rename_entry"): (1, "own", "safe", "inside the view being built"),
     ("snapshot/payload_view_run.py", "_replace_and_build", "delete_entry"): (3, "folder", "residual", "a marker, and the old view when its folder id is the one the marker recorded; derived data: a late repeat removes the new one"),
     ("snapshot/payload_view_run.py", "_replace_and_build", "overwrite"): (1, "shared", "residual", "the view's marker, written under the view lock"),
@@ -71,8 +99,6 @@ def found() -> "collections.Counter[tuple[str, str, str]]":
     out: "collections.Counter[tuple[str, str, str]]" = collections.Counter()
     for path in sorted(PACKAGE.rglob("*.py")):
         rel = path.relative_to(PACKAGE).as_posix()
-        if rel.startswith("blob/"):
-            continue
 
         def walk(node: ast.AST, function: str, rel: str = rel) -> None:
             if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -84,6 +110,9 @@ def found() -> "collections.Counter[tuple[str, str, str]]":
                 out[(rel, function, "overwrite")] += 1
             if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "update_file":
                 out[(rel, function, "overwrite")] += 1
+            if isinstance(node, ast.JoinedStr) and any(
+                    isinstance(part, ast.Constant) and "/file/revert/" in str(part.value) for part in node.values):
+                out[(rel, function, "revert")] += 1
             for child in ast.iter_child_nodes(node):
                 walk(child, function)
 
