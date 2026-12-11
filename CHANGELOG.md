@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### 0.12 (the new repository format; breaks compatibility with 0.11 and earlier)
+
+- **A repository is now a log of write-once entries** (`log/`), not ref files and a lock. A change counts only when it reads back as the writer's own bytes; two machines pushing at once cannot overwrite each other, a crashed push leaves nothing held, and a repository put back to an earlier state is noticed by every clone (`doctor <url> --accept-rollback`). Run `git-remote-seafile upgrade <url>` once per repository (in place, forward only, entry 0 is the commit point). Older versions are fenced out of an upgraded repository: they fail and change nothing (tried with 0.10.23, 0.9.13 and 0.8.0).
+- **`gc <url>` is one command** (forget what is old enough, sweep uploads nobody named, merge small packs) plus `gc --full`. Every delete follows an entry that no longer names the file, read back as ours; a list that cannot be read and checked means nothing is deleted. `repair` only adds.
+- **Gone:** the lock and its settings (`seafile.locktimeout`, `locklease`, `locksettle`), `lock-status`, `unlock`, `seafile.autogc`, `gc --tail/--prune/--min-packs/--grace-days/--allow-low-disk`, and writing to the old format (a push to one is refused with the upgrade hint; fetch and clone still work).
+- Found while porting the tests (EDGE_CASES section 11): a failed first push no longer makes the path look like an old repository; the fence's marker is not reported as a conflict copy; the empty-repository guard counts packs in both layouts.
+- Large files of the snapshot tool keep the 0.10 layout and `payload gc` keeps its two-step design in 0.12.0.
+- See [UPGRADING.md](UPGRADING.md), [USER_GUIDE.md](USER_GUIDE.md) sections 10 and 12 and [RUNBOOK.md](RUNBOOK.md).
+
 - `gc` gives its output packs a name of their own run: a delete from an earlier run that arrived late could remove a later pack of the same bytes.
 
 - **A full `gc` could delete the only pack holding the newest commits** when a ref was answered from an older state or written very late. It now keeps unreachable objects (`repack -k`), so it no longer removes the objects of deleted or force-pushed branches. The bug is in 0.10.7 and earlier.
