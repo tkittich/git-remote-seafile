@@ -72,6 +72,16 @@ class TestTheChangedMap(unittest.TestCase):
         # One shared file among many still runs everything.
         self.assertIsNone(gates.suite_for_changes(["README.md", "git_remote_seafile/client.py"]))
 
+    def test_a_tool_script_runs_only_the_tests_that_name_it(self):
+        # A one-line fix to tools/model_log.py ran all 1,129 tests: an unmapped tool is not shared code.
+        got = gates.suite_for_changes(["tools/model_log.py"])
+        self.assertIsNotNone(got)
+        self.assertLess(len(got), 12, got)          # the always-set and the few tests that name it, not the suite
+        self.assertNotIn("test_lfs", got)
+        soak = gates.suite_for_changes(["tools/soak.py"])
+        self.assertIn("test_soak", soak)
+        self.assertNotIn("test_lfs", soak)
+
     def test_documents_alone_run_no_suite(self):
         self.assertEqual(gates.suite_for_changes(["README.md", "DESIGN.md", "notes.txt"]), [])
 

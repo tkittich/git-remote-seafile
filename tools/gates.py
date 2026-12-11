@@ -231,6 +231,16 @@ def _blob_imports(root: Path) -> set[str]:
     return found
 
 
+def _tests_naming(stem: str, root: Path) -> set[str]:
+    """The test modules whose text names the tool script *stem* (``tools/<stem>`` or an import of it)."""
+    found = set()
+    for test in (root / "tests").glob("test_*.py"):
+        text = test.read_text(encoding="utf-8", errors="replace")
+        if f"tools/{stem}" in text or f'"{stem}.py"' in text or re.search(rf"^\s*(?:import|from) {re.escape(stem)}\b", text, re.M):
+            found.add(test.stem)
+    return found
+
+
 def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
     """The test modules the changed *paths* can reach; ``None`` means the whole suite.
 
@@ -286,6 +296,10 @@ def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
             modules.update(_SNAPSHOT_TESTS)
         elif path in _TOOL_TESTS:
             modules.update(_TOOL_TESTS[path])
+        elif path.startswith("tools/") and path.endswith(".py"):
+            # Any other tool script: the tests that name it, and none when no test does (a model, a probe, a benchmark).  It used to
+            # fall through to "unknown, run everything": a one-line fix to a model file ran 1,129 tests.
+            modules.update(_tests_naming(name[:-3], root))
         elif path.startswith("tests/test_") and path.endswith(".py"):
             # Its importers too: a base class edited here is run by the modules that subclass
             # it (fable-G0.6: test_e2e.py is the base of four others).
