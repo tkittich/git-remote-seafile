@@ -9,6 +9,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 from git_remote_seafile import fence2, repolog, upgrade2  # noqa: E402
@@ -40,7 +41,7 @@ class Doctor2Tests(unittest.TestCase):
         src = init_repo(self.work / f"src-{self.id().rsplit('.', 1)[-1]}", self.env)
         commit_file(src, "a.txt", "one\n", "first", self.env)
         run_git(["remote", "add", "origin", URL], src, self.env)
-        run_git(["push", "origin", "main"], src, self.env)
+        format1.push(self.client, self.rid, REPO, src, self.env, ["refs/heads/main"])
         upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
         self.src = src
 

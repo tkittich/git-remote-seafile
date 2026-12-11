@@ -13,7 +13,6 @@ from urllib.parse import quote
 from .helper import RemoteHelper
 from . import fence2, repolog
 from .client import SeafileAPIError, SeafileAuthError, SeafileClient, SeafilePermanentError
-from .lock import RemoteLock, RepositoryLockedError
 from .safety import (
     SafetyError,
     check_preflight_safety,
@@ -54,29 +53,11 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
      (("--user NAME", "The account to sign in as (asked for when omitted)"),
       ("--store WHERE", "Where the token goes: git's credential store (the default when git has one), "
                         "or the file ~/.git-seafile.json"))),
-    ("gc", "git-remote-seafile gc <seafile://url> [[--min-packs N | --tail] | "
-           "--prune [--grace-days N]] [--allow-low-disk]",
-     "Compact multiple remote packfiles",
-     (("--min-packs N",
-       "Only compact when the remote holds at least N packfiles (default: 2)"),
-      ("--tail",
-       "Merge only the small packfiles, leave large ones in place, no pruning"),
-      ("--prune",
-       "Remove what no branch or tag reaches: this run sets it aside, a run at least the grace "
-       "period later drops it. Never automatic"),
-      ("--grace-days N",
-       "With --prune: how long a set-aside object waits before it is dropped (default 7, at least 1)"),
-      ("--allow-low-disk",
-       "Start even when the temporary directory looks too small for the download "
-       "(about twice the packs' size)"))),
-    ("upgrade", "git-remote-seafile upgrade <seafile://url> [--yes]",
-     "Move a repository made by an earlier version to the 0.12 format, in place (older versions then stop working with it)",
-     (("--yes", "Go ahead without asking (needed when not run on a terminal)"),)),
-    ("repair", "git-remote-seafile repair <seafile://url> [--dry-run] [--allow-low-disk]",
-     "Restore refs whose objects no remote packfile carries, from this clone",
-     (("--dry-run", "Report the broken refs without uploading anything"),
-      ("--allow-low-disk",
-       "Start even when the temporary directory looks too small for the download"))),
+    ("gc", "git-remote-seafile gc <seafile://url>",
+     "Tidy a repository in the 0.12 format: delete what is old enough, sweep uploads nobody named, merge small packfiles", ()),
+    ("repair", "git-remote-seafile repair <seafile://url> [--dry-run]",
+     "Restore what a packfile the log names lost, from this clone; nothing is deleted",
+     (("--dry-run", "Report what is wrong without uploading anything"),)),
     ("lfs-transfer", "git-remote-seafile lfs-transfer <seafile://url>",
      "Git LFS Custom Transfer Agent", ()),
     ("lfs-setup", "git-remote-seafile lfs-setup [<seafile://url>] [--all-remotes]",
@@ -86,11 +67,6 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
        "(it applies to every remote)"),)),
     ("set-head", "git-remote-seafile set-head <seafile://url> <branch>",
      "Set default branch (HEAD) on remote", ()),
-    ("lock-status", "git-remote-seafile lock-status <seafile://url>",
-     "Inspect repository lock state", ()),
-    ("unlock", "git-remote-seafile unlock <seafile://url> [--force]",
-     "Clear repository lock",
-     (("--force", "Clear the lock even when another machine holds it"),)),
     ("desktop-url", "git-remote-seafile desktop-url <path>",
      "Generate seafile:// URL from local path", ()),
     ("snapshot", "git-remote-seafile snapshot [SOURCE] [options]",
@@ -223,37 +199,6 @@ def _unknown_option(command: str, rest: list[str]) -> str | None:
     return None
 
 
-def _parse_min_packs(args: list[str], default: int = 2) -> int:
-    """Read `--min-packs N` / `--min-packs=N`, warning and falling back on junk."""
-    raw: str | None = None
-    for index, arg in enumerate(args):
-        if arg == "--min-packs":
-            if index + 1 >= len(args):
-                sys.stderr.write(
-                    f"Warning: --min-packs requires an integer value. Using default ({default}).\n"
-                )
-                return default
-            raw = args[index + 1]
-            break
-        if arg.startswith("--min-packs="):
-            raw = arg.split("=", 1)[1]
-            break
-
-    if raw is None:
-        return default
-    try:
-        value = int(raw)
-    except ValueError:
-        sys.stderr.write(
-            f"Warning: invalid --min-packs value '{raw}'. Using default ({default}).\n"
-        )
-        return default
-    if value < 1:
-        sys.stderr.write(
-            f"Warning: --min-packs must be a positive integer, got '{raw}'. Using default ({default}).\n"
-        )
-        return default
-    return value
 
 
 def _account_email(resp: Any) -> str | None:
@@ -537,6 +482,12 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
 #: Options that were taken away: (command, option) -> what happens now.  A script that still passes one is told.
 REMOVED_OPTIONS = {
     ("gc", "--allow-non-owner"): "run gc as the library's owner, who sees every ref",
+    ("gc", "--prune"): "gc of the 0.12 format does not remove unreachable commits yet; plain gc tidies what it can",
+    ("gc", "--tail"): "plain gc merges small packfiles by itself",
+    ("gc", "--min-packs"): "plain gc merges small packfiles by itself (set seafile.gcthreshold to change when)",
+    ("gc", "--grace-days"): "retired files are kept a day or a month by rule, not by option",
+    ("gc", "--allow-low-disk"): "gc of the 0.12 format works in memory and small files; there is no disk check to override",
+    ("repair", "--allow-low-disk"): "repair checks the room it needs by itself",
     ("doctor", "--upload-limit"): "a push whose upload the server refuses splits its packs by itself and remembers the size",
     ("doctor", "--max-mib"): "a push whose upload the server refuses splits its packs by itself and remembers the size",
 }
@@ -548,6 +499,8 @@ REMOVED_COMMANDS = {
     "config": "git-remote-seafile doctor",
     "test": "git-remote-seafile doctor <seafile://url>",
     "check-safety": "git-remote-seafile doctor <seafile://url>",
+    "lock-status": "there is no lock in the 0.12 format: pushes are ordered by the log; 'git-remote-seafile doctor <seafile://url>' shows the state",
+    "unlock": "there is no lock in the 0.12 format; 'git-remote-seafile doctor <seafile://url>' shows the state",
 }
 
 
@@ -636,165 +589,14 @@ def _cmd_doctor(rest: list[str]) -> int:
     return _doctor(url, create_library="--create-library" in rest, set_history=set_history)
 
 
-def _gc_tail(url: str, allow_low_disk: bool = False) -> int:
-    """``gc --tail``: merge only the small packs.  Below the threshold "skipped" is a normal answer."""
-    try:
-        from .config import RemoteConfig, remote_name_for_url
-        from .gc import describe_size_delta, tail_merge
-        helper = RemoteHelper("gc", url)
-        res = tail_merge(
-            helper.client, helper.repo_id, helper.repo_path,
-            config=RemoteConfig.load(remote_name_for_url(url)),
-            allow_low_disk=allow_low_disk,
-        )
-    except Exception as ex:
-        return _error(f"Tail merge failed: {ex}")
-    status = res.get("status")
-    if status in ("ok", "incomplete"):
-        delta = describe_size_delta((res["tail_bytes"] - res["new_pack_bytes"]) // 1024)
-        print(
-            f"Merged {res['merged_packs']} small packfiles ({delta}); "
-            f"{res['frozen_packs']} large packfile(s) left in place."
-        )
-        if status == "incomplete":
-            stopped = str(res.get("cleanup_stopped", "")).strip()
-            if stopped:
-                print(stopped)
-            return 1
-        return 0
-    if status == "error":
-        return _error(str(res.get("message", "Tail merge failed.")))
-    print(res.get("message", "Tail merge skipped."))
-    return 0
 
 
-def _grace_days(rest: list[str]) -> float | None:
-    """``--grace-days N`` / ``--grace-days=N``: the number, ``None`` when absent, 0 when unreadable."""
-    for index, arg in enumerate(rest):
-        if arg == "--grace-days" or arg.startswith("--grace-days="):
-            raw = arg.partition("=")[2] if "=" in arg else (rest[index + 1] if index + 1 < len(rest) else "")
-            try:
-                return float(raw)
-            except ValueError:
-                return 0.0
-    return None
 
 
-def _gc_prune(helper: Any, url: str, grace: float | None, allow_low_disk: bool) -> int:
-    from .config import RemoteConfig, remote_name_for_url
-    from .prune import DEFAULT_GRACE_DAYS, prune_repository
-
-    days = DEFAULT_GRACE_DAYS if grace is None else grace
-    res = prune_repository(helper.client, helper.repo_id, helper.repo_path, grace_days=days,
-                           config=RemoteConfig.load(remote_name_for_url(url)), allow_low_disk=allow_low_disk)
-    if res["status"] == "error":
-        return _error(f"Prune stopped, nothing was dropped: {res['message']}")
-    print(f"Set aside {res['set_aside']} object(s) no branch or tag reaches; brought back {res['rescued']}; "
-          f"dropped {res['dropped']}.")
-    if res["set_aside"]:
-        print(f"A later 'gc --prune' drops what was set aside once it is older than that run's "
-              f"--grace-days (default {DEFAULT_GRACE_DAYS:g}).")
-    if res["dropped"]:
-        print("Dropped objects stay in the library's history and trash until those expire.")
-    return 0 if res["status"] == "ok" else 1
 
 
-def _gc_format_2(helper: RemoteHelper, other_form: bool) -> int:
-    """``gc`` of a repository in format 2: forget what is old enough and sweep unnamed uploads."""
-    from . import gc2
-
-    if other_form:
-        return _error("--prune, --tail and --min-packs are not available for a repository in format 2 yet: plain gc forgets and sweeps")
-    try:
-        from .config import RemoteConfig, remote_name_for_url
-
-        config = RemoteConfig.load(remote_name_for_url(helper.raw_url))
-        report = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=lambda text: print(text), threshold=config.gc_threshold,
-                        freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes)
-    except Exception as ex:
-        return _error(f"gc failed: {ex}")
-    print(gc2.summary(report))
-    return 1 if report.notes else 0
 
 
-def _cmd_gc(rest: list[str]) -> int:
-    positional = _positional_args(rest, value_options=("--min-packs", "--grace-days"))
-    if not positional:
-        return _usage("gc")
-    url = positional[0]
-    allow_low_disk = "--allow-low-disk" in rest
-    prune = "--prune" in rest
-    grace = _grace_days(rest)
-    other = any(a == "--tail" or a.startswith("--min-packs") for a in rest)
-    if (grace is not None and not prune) or (prune and other):
-        return _usage("gc")
-    if grace is not None and not 1 <= grace < float("inf"):
-        sys.stderr.write("Error: --grace-days takes a number of days, at least 1\n")
-        return 2
-    try:
-        helper2 = RemoteHelper("gc", url)
-        in_format_2 = repolog.read_head(helper2.client, helper2.repo_id, helper2.repo_path) is not None
-    except Exception as ex:
-        return _error(f"Could not look at {mask_url(url)}: {ex}")
-    if in_format_2:
-        return _gc_format_2(helper2, prune or other)
-    if "--tail" in rest:
-        return _gc_tail(url, allow_low_disk)
-    min_packs = _parse_min_packs(rest)
-    try:
-        from .config import RemoteConfig, remote_name_for_url
-        helper = RemoteHelper("gc", url)
-        # A full gc mirrors only the refs it can list.  On Pro a folder
-        # permission can hide refs from an account that is not the owner (ROADMAP
-        # B2, measured); the tail merge prunes nothing, so only this path asks.
-        if prune:      # it asks about the account itself, under the lock, and takes no override
-            return _gc_prune(helper, url, grace, allow_low_disk)
-        risk = helper.client.hidden_history_risk(helper.repo_id)
-        if isinstance(risk, str) and risk:
-            from .client import owner_advice
-            return _error(
-                f"Compaction refused: {risk}; gc cannot see the refs "
-                f"reach. Nothing was changed: {owner_advice(risk)}."
-            )
-        from .gc import compact_repository, describe_size_delta
-        res = compact_repository(
-            helper.client,
-            helper.repo_id,
-            helper.repo_path,
-            min_packs=min_packs,
-            config=RemoteConfig.load(remote_name_for_url(url)),
-            allow_low_disk=allow_low_disk,
-        )
-    except Exception as ex:
-        return _error(f"{'Prune' if prune else 'Compaction'} failed: {ex}")
-    status = res.get("status")
-    if status == "ok":
-        print(
-            f"Compacted {res['old_packs']} packfiles into {res['new_packs']} "
-            f"({describe_size_delta(res['saved_kb'])})."
-        )
-        return 0
-    if status == "incomplete":
-        # The consolidation succeeded and was verified; the *cleanup* stopped
-        # short because ownership of the lock was lost.  Nothing was lost, so
-        # this is not an error -- but it is not "ok" either, and a scheduled job
-        # that reads only the exit code has to tell a finished compaction from
-        # one that left orphans.
-        print(
-            f"Compacted {res['old_packs']} packfiles into {res['new_packs']} "
-            f"({describe_size_delta(res['saved_kb'])}) but did not finish "
-            f"removing the superseded ones."
-        )
-        stopped = str(res.get("cleanup_stopped", "")).strip()
-        if stopped:
-            print(stopped)
-        return 1
-    if status == "error":
-        # An aborted compaction is a real failure (download error, size
-        # mismatch, invalid pack name); scripts must see it.
-        return _error(str(res.get("message", "Compaction failed.")))
-    print(res.get("message", "Compaction skipped."))
-    return 0
 
 
 def _repair_format_2(helper: RemoteHelper, dry_run: bool) -> int:
@@ -809,58 +611,6 @@ def _repair_format_2(helper: RemoteHelper, dry_run: bool) -> int:
     return 1 if dry_run and "nothing to repair" not in text else 0
 
 
-def _cmd_repair(rest: list[str]) -> int:
-    positional = _positional_args(rest)
-    if not positional:
-        return _usage("repair")
-    url = positional[0]
-    dry_run = "--dry-run" in rest
-    try:
-        from .config import RemoteConfig, remote_name_for_url
-        from .repair import repair_remote
-        helper = RemoteHelper("repair", url)
-        if repolog.read_head(helper.client, helper.repo_id, helper.repo_path) is not None:
-            return _repair_format_2(helper, dry_run)
-        res = repair_remote(
-            helper.client,
-            helper.repo_id,
-            helper.repo_path,
-            dry_run=dry_run,
-            config=RemoteConfig.load(remote_name_for_url(url)),
-            allow_low_disk="--allow-low-disk" in rest,
-        )
-    except Exception as ex:
-        return _error(f"Repair failed: {ex}")
-    status = res.get("status")
-    if status == "clean" and res.get("refs") == 0:
-        # A mistyped path is the usual way here, and "nothing to repair" read as healthy.
-        return _error(
-            "Error: there is no branch or tag at this URL, so nothing was checked. "
-            "Check the library name and the path."
-        )
-    if status == "clean":
-        print("Every ref names objects the remote's packfiles carry; nothing to repair.")
-        return 0
-    if status == "broken":
-        print(f"{len(res['broken_refs'])} ref(s) name objects no remote packfile carries:")
-        for name, sha in res["broken_refs"]:
-            print(f"  {name} ({sha[:12]})")
-        print("Re-run without --dry-run to upload them from this clone.")
-        print("(A dry run takes no lock: if a push or gc was running, run it again first.)")
-        return 1
-    if status == "ok":
-        print(
-            f"Repaired {len(res['repaired'])} ref(s): uploaded "
-            f"{len(res['packs_uploaded'])} packfile(s) to the remote."
-        )
-        return 0
-    if status in ("partial", "error") and "unrepaired" in res:
-        for name in res["repaired"]:
-            print(f"  repaired: {name}")
-        for name, why in res["unrepaired"]:
-            print(f"  not repaired: {name} -- {why}")
-        return 1
-    return _error(str(res.get("message", "Repair failed.")))
 
 
 def _cmd_lfs_transfer(rest: list[str]) -> int:
@@ -905,111 +655,84 @@ def _cmd_lfs_transfer(rest: list[str]) -> int:
         return _error(f"LFS transfer error: {ex}")
 
 
+
+
+
+
+
+
+def _gc_format_2(helper: RemoteHelper) -> int:
+    """``gc`` of a repository in format 2: forget what is old enough, sweep unnamed uploads, merge small packs."""
+    from . import gc2
+    from .config import RemoteConfig, remote_name_for_url
+
+    try:
+        config = RemoteConfig.load(remote_name_for_url(helper.raw_url))
+        report = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=lambda text: print(text), threshold=config.gc_threshold,
+                        freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes)
+    except Exception as ex:
+        return _error(f"gc failed: {ex}")
+    print(gc2.summary(report))
+    return 1 if report.notes else 0
+
+
+_OLD_FORMAT = ("this repository is in the old format, which this version only reads: run 'git-remote-seafile upgrade {url}' once "
+               "(update every machine that uses it first)")
+
+
+def _in_format_2(url: str, what: str) -> "tuple[RemoteHelper | None, int]":
+    """``(helper, 0)`` for a repository in format 2; ``(None, exit code)`` after saying why *what* cannot be done."""
+    try:
+        helper = RemoteHelper(what, url)
+        head = repolog.read_head(helper.client, helper.repo_id, helper.repo_path)
+    except Exception as ex:
+        return None, _error(f"Could not look at {mask_url(url)}: {ex}")
+    if head is None:
+        return None, _error(_OLD_FORMAT.format(url=mask_url(url)))
+    return helper, 0
+
+
+def _cmd_gc(rest: list[str]) -> int:
+    positional = _positional_args(rest)
+    if not positional:
+        return _usage("gc")
+    helper, code = _in_format_2(positional[0], "gc")
+    return code if helper is None else _gc_format_2(helper)
+
+
+def _cmd_repair(rest: list[str]) -> int:
+    positional = _positional_args(rest)
+    if not positional:
+        return _usage("repair")
+    helper, code = _in_format_2(positional[0], "repair")
+    return code if helper is None else _repair_format_2(helper, "--dry-run" in rest)
+
+
 def _cmd_set_head(rest: list[str]) -> int:
     positional = _positional_args(rest)
     if len(positional) < 2:
         return _usage("set-head")
     url, branch = positional[0], positional[1]
+    helper, code = _in_format_2(url, "set-head")
+    if helper is None:
+        return code
+    target = branch if branch.startswith("refs/heads/") else f"refs/heads/{branch}"
+    old: list[str] = []
+
+    def change(state: "repolog.State | None") -> "repolog.State":
+        assert state is not None
+        if target not in state.refs:
+            raise ValueError(f"branch '{target}' does not exist on remote {mask_url(url)}")
+        old.append(state.head)
+        return repolog.replace_state(state, head=target)
+
     try:
-        helper = RemoteHelper("set-head", url)
-        head_target = branch if branch.startswith("refs/heads/") else f"refs/heads/{branch}"
-        from .refs import iter_refs
-        existing_branches = {
-            ref_name
-            for ref_name, _ in iter_refs(helper.client, helper.repo_id, helper.repo_path, "refs/heads")
-        }
-        if head_target not in existing_branches:
-            return _error(f"Error: branch '{head_target}' does not exist on remote {mask_url(url)}")
-        # set-head is an explicit administrative maintenance command. It bypasses
-        # RemoteLock to allow recovering remotes where an interrupted operation
-        # left a broken HEAD or stale lock, while strictly validating that the
-        # target branch exists.
-        old_head = helper.client.get_file_text(helper.repo_id, helper.repo_path + "/HEAD")
-        head_content = f"ref: {head_target}\n".encode("utf-8")
-        # ``replace=1`` onto a folder takes the folder and everything in it (tests/server_contract.py).
-        helper.client.refuse_folder(helper.repo_id, helper.repo_path.rstrip("/") + "/HEAD")
-        helper.client.upload_file(
-            helper.repo_id,
-            helper.repo_path,
-            "HEAD",
-            head_content,
-            replace=True,
-        )
-        # A 2xx is not proof (class B: every write whose outcome matters is read back).
-        now_held = helper.client.get_file_text(helper.repo_id, helper.repo_path + "/HEAD")
-        if (now_held or "").strip() != f"ref: {head_target}":
-            return _error(
-                f"Failed to set HEAD: the server accepted the write but HEAD on {mask_url(url)} reads "
-                f"as {(now_held or '').strip() or 'nothing'}; run it again"
-            )
-        print(f"Updated remote HEAD on {mask_url(url)} to {head_target} (was {(old_head or '').strip() or 'unset'})")
-        return 0
+        repolog.commit(helper.client, helper.repo_id, helper.repo_path, change)
+    except ValueError as ex:
+        return _error(f"Error: {ex}")
     except Exception as ex:
         return _error(f"Failed to set HEAD: {ex}")
-
-
-def _cmd_lock_status(rest: list[str]) -> int:
-    positional = _positional_args(rest)
-    if not positional:
-        return _usage("lock-status")
-    url = positional[0]
-    try:
-        helper = RemoteHelper("lock-status", url)
-        lock = RemoteLock(helper.client, helper.repo_id, helper.repo_path)
-        status = lock.get_status()
-    except Exception as ex:
-        return _error(f"Failed to check lock status: {ex}")
-    if status.get("locked") is None:
-        # A listing failure is not "unlocked": reporting it as such sent
-        # operators to `unlock --force` on a false confidence.
-        return _error(
-            f"Could not inspect the lock queue for {mask_url(url)} "
-            f"({status.get('error', 'unknown error')})."
-        )
-    if not status.get("locked"):
-        print(f"Repository at {mask_url(url)} is UNLOCKED.")
-        return 0
-    print(f"Repository at {mask_url(url)} is LOCKED:")
-    if status.get("stale"):
-        print("  State    : STALE -- the ticket's lease has expired, so a plain push would reclaim it")
-    print(f"  Owner    : {status.get('owner')}")
-    print(f"  Machine  : {status.get('machine')}")
-    if status.get("pid"):
-        print(f"  PID      : {status.get('pid')}")
-    if status.get("nonce"):
-        print(f"  Nonce    : {status.get('nonce')}")
-    print(f"  Protocol : {status.get('protocol')}")
-    if not status.get("holding"):
-        # The grant marker is what stops a newcomer from preempting an active
-        # holder, so its absence is worth naming: either the winning ticket is
-        # from a client older than v0.8.4, or the queue is abandoned and needs
-        # --force.
-        print("  Granted  : not marked -- a pre-v0.8.4 ticket, or an "
-              "abandoned queue that --force would clear")
-    print(f"  Expires  : in {status.get('expires_in')}s")
-    return 0
-
-
-def _cmd_unlock(rest: list[str]) -> int:
-    positional = _positional_args(rest)
-    if not positional:
-        return _usage("unlock")
-    url = positional[0]
-    force = "--force" in rest
-    try:
-        helper = RemoteHelper("unlock", url)
-        lock = RemoteLock(helper.client, helper.repo_id, helper.repo_path)
-        was_locked = lock.unlock(force=force)
-    except RepositoryLockedError as rle:
-        return _error(f"Error: {rle}")
-    except Exception as ex:
-        return _error(f"Failed to unlock repository: {ex}")
-    if not was_locked:
-        print(f"Repository at {mask_url(url)} is not locked; nothing to release.")
-    elif force:
-        print(f"Forcibly unlocked repository at {mask_url(url)}.")
-    else:
-        print(f"Unlocked repository at {mask_url(url)}.")
+    print(f"Updated remote HEAD on {mask_url(url)} to {target} (was {old[-1] if old else 'unset'})")
     return 0
 
 
@@ -1133,8 +856,6 @@ _HANDLERS = {
     "lfs-transfer": _cmd_lfs_transfer,
     "lfs-setup": _cmd_lfs_setup,
     "set-head": _cmd_set_head,
-    "lock-status": _cmd_lock_status,
-    "unlock": _cmd_unlock,
     "desktop-url": _cmd_desktop_url,
     "snapshot": _cmd_snapshot,
     "version": _cmd_version,

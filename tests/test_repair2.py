@@ -9,6 +9,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 from git_remote_seafile import lists2, repolog, upgrade2  # noqa: E402
@@ -41,9 +42,9 @@ class Repair2Tests(unittest.TestCase):
         self.src = init_repo(self.work / f"src-{self.tag}", self.env)
         commit_file(self.src, "a.txt", "one\n", "first", self.env)
         run_git(["remote", "add", "origin", URL], self.src, self.env)
-        run_git(["push", "origin", "main"], self.src, self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
         commit_file(self.src, "b.txt", "two\n", "second", self.env)
-        run_git(["push", "origin", "main"], self.src, self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
         upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
 
     def repair(self, *extra, cwd=None, check=True):

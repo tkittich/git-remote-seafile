@@ -16,7 +16,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from _helpers import remove_tree  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import fence2, push2, repolog  # noqa: E402
+from git_remote_seafile import fence2, repolog  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -31,7 +31,6 @@ class FenceCase(unittest.TestCase):
         cls._tmp = tempfile.TemporaryDirectory(prefix="grs-fence-")
         cls.work = pathlib.Path(cls._tmp.name)
         cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
-        cls.env[push2.NEW_REPOSITORIES_VARIABLE] = "1"
 
     @classmethod
     def tearDownClass(cls):

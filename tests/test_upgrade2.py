@@ -10,6 +10,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 from git_remote_seafile import fence2, repolog, upgrade2  # noqa: E402
@@ -42,11 +43,11 @@ class UpgradeCase(unittest.TestCase):
         self.src = init_repo(self.work / f"src-{self.tag}", self.env)
         commit_file(self.src, "README.txt", "one\n", "first", self.env)
         run_git(["remote", "add", "origin", URL], self.src, self.env)
-        run_git(["push", "origin", "main"], self.src, self.env)            # format 1: the default
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])            # made as an earlier version made it
         run_git(["branch", "side"], self.src, self.env)
         run_git(["tag", "v1"], self.src, self.env)
         commit_file(self.src, "b.txt", "two\n", "second", self.env)
-        run_git(["push", "origin", "main", "side", "v1"], self.src, self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main", "refs/heads/side", "refs/tags/v1"])
 
     def upgrade(self, check=True):
         return run_helper(["upgrade", URL, "--yes"], self.src, self.env, check=check)

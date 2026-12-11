@@ -25,7 +25,6 @@ class PushCase(unittest.TestCase):
         cls._tmp = tempfile.TemporaryDirectory(prefix="grs-push2-")
         cls.work = pathlib.Path(cls._tmp.name)
         cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
-        cls.env[push2.NEW_REPOSITORIES_VARIABLE] = "1"
 
     @classmethod
     def tearDownClass(cls):
@@ -50,6 +49,9 @@ class PushCase(unittest.TestCase):
 
     def push(self, *args, check=True):
         return run_git(["push", *args], self.src, self.env, check=check)
+
+    def push_args(self, *args):
+        return run_git(["push", *args, "origin", "main"], self.src, self.env, check=False)
 
     def clone(self, name: str) -> pathlib.Path:
         dst = self.work / f"{name}-{self.tag}"
@@ -84,11 +86,25 @@ class CreateAndUpdateTests(PushCase):
         dst = self.clone("c")
         self.assertEqual((dst / "README.txt").read_text(encoding="utf-8").replace("\r\n", "\n"), "one\n")
 
-    def test_without_the_variable_an_empty_repository_is_still_made_in_format_1(self):
-        env = {k: v for k, v in self.env.items() if k != push2.NEW_REPOSITORIES_VARIABLE}
-        run_git(["push", "origin", "main"], self.src, env)
-        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO))
-        self.assertIn(f"{REPO}/refs/heads/main", self.files)
+    def test_a_push_to_a_repository_in_the_old_format_is_refused_and_writes_nothing(self):
+        import format1
+
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+        before = dict(self.files)
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        done = self.push("origin", "main", check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("old format", done.stderr)
+        self.assertIn("git-remote-seafile upgrade", done.stderr)
+        self.assertEqual(self.files, before)
+
+    def test_a_dry_run_against_the_old_format_says_so(self):
+        import format1
+
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        done = self.push_args("--dry-run")
+        self.assertIn("old format", done.stderr)
 
     def test_a_later_push_adds_an_entry_and_one_pack_and_replaces_nothing(self):
         self.push("origin", "main")

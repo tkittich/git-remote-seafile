@@ -10,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
 
 from git_remote_seafile import fence2, gc2, lists2, repolog, upgrade2  # noqa: E402
@@ -43,9 +44,9 @@ class Gc2Case(unittest.TestCase):
         self.src = init_repo(self.work / f"src-{tag}", self.env)
         commit_file(self.src, "README.txt", "one\n", "first", self.env)
         run_git(["remote", "add", "origin", URL], self.src, self.env)
-        run_git(["push", "origin", "main"], self.src, self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
         commit_file(self.src, "b.txt", "two\n", "second", self.env)
-        run_git(["push", "origin", "main"], self.src, self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
         upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
         self.tag = tag
 
@@ -206,12 +207,9 @@ class MergeTests(unittest.TestCase):
         self.files = self.stub.files.setdefault(self.rid, {})
         self.src = init_repo(self.work / f"src-{self.id().rsplit('.', 1)[-1]}", self.env)
         run_git(["remote", "add", "origin", URL], self.src, self.env)
-        env = dict(self.env)
-        env["GRS_NEW_REPOSITORIES_IN_FORMAT_2"] = "1"
-        self.env2 = env
         for i in range(5):
             commit_file(self.src, f"f{i}.txt", f"{i}\n", f"c{i}", self.env)
-            run_git(["push", "origin", "main"], self.src, env)
+            run_git(["push", "origin", "main"], self.src, self.env)
 
     def head(self) -> repolog.Head:
         found = repolog.read_head(self.client, self.rid, REPO)

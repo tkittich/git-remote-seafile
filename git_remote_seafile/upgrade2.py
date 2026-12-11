@@ -20,7 +20,7 @@ from typing import Any, Callable
 from . import fence2, lists2, repolog
 from .client import SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
-from .gc import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
+from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, run_git_checked
 from .packs import is_valid_pack_name
 from .refs import is_valid_ref_name

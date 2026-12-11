@@ -376,6 +376,11 @@ def _unknown(seq: int, why: str) -> str:
             "Run the command again; it will see which")
 
 
+def replace_state(state: State, **changes: Any) -> State:
+    """*state* with some fields changed (a frozen state is never edited in place)."""
+    return replace(state, **changes)
+
+
 def commit(
     client: SeafileClient, repo_id: str, repo_path: str,
     change: "Callable[..., State]", *, tries: int = COMMIT_TRIES,
@@ -388,7 +393,7 @@ def commit(
     It raises to refuse, for instance when a ref it meant
     to move has moved: a loser must judge the new state, never resend what it built on the old one.
     """
-    numbered = len(inspect.signature(change).parameters) >= 2
+    numbered = sum(1 for p in inspect.signature(change).parameters.values() if p.default is p.empty) >= 2
     for _attempt in range(tries):
         parent = read_head(client, repo_id, repo_path)
         seen = None if parent is None or parent.seq < 0 else replace(parent.state, refs=dict(parent.state.refs))

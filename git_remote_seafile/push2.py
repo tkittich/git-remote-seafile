@@ -29,14 +29,8 @@ from .units import format_bytes
 REBUILDS = 3
 #: How often one pack file goes up again, under a new name, after the server stored it wrongly.
 UPLOAD_TRIES = 3
-NEW_REPOSITORIES_VARIABLE = "GRS_NEW_REPOSITORIES_IN_FORMAT_2"
 
 _FORMAT_OF_WIDTH = {40: "sha1", 64: "sha256"}
-
-
-def creates_format_2() -> bool:
-    """Whether a push to a repository that holds nothing makes it in format 2.  Off until ``upgrade`` and the snapshot tool are ready."""
-    return os.environ.get(NEW_REPOSITORIES_VARIABLE) == "1"
 
 
 @dataclass(frozen=True)
@@ -330,4 +324,16 @@ def _max_pack_bytes(helper: Any) -> "int | None":
         return None
 
 
-__all__ = ["Update", "creates_format_2", "dry_run", "push", "upload_pack"]
+OLD_FORMAT = ("this repository is in the old format, which this version does not write: run 'git-remote-seafile upgrade <url>' once "
+              "(update every machine that uses it first)")
+
+
+def refuse_old_format(helper: Any, specs: list[str], reported: set[str], proto_error: Callable[[str, object], None]) -> None:
+    """Answer every spec of a push to a repository in format 1: it must be upgraded, and nothing is written."""
+    for spec in specs:
+        dst = helper._spec_destination(spec)
+        proto_error(dst, OLD_FORMAT)
+        reported.add(dst)
+
+
+__all__ = ["OLD_FORMAT", "Update", "dry_run", "push", "refuse_old_format", "upload_pack"]
