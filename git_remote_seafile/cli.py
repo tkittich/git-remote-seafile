@@ -46,10 +46,11 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
        f"Create the library when it does not exist (with {RECOMMENDED_HISTORY_DAYS} days of "
        "history); on a terminal doctor asks instead"),
       ("--set-history DAYS", "Change how many days of history the library keeps (1 to 3650)"))),
-    ("login", "git-remote-seafile login [<server>] [--user NAME] [--store credential]",
+    ("login", "git-remote-seafile login [<server>] [--user NAME] [--store credential|file]",
      "Sign in with your username and password and save the API token (no desktop client needed)",
      (("--user NAME", "The account to sign in as (asked for when omitted)"),
-      ("--store credential", "Keep the token in git's credential store, not in ~/.git-seafile.json"))),
+      ("--store WHERE", "Where the token goes: git's credential store (the default when git has one), "
+                        "or the file ~/.git-seafile.json"))),
     ("gc", "git-remote-seafile gc <seafile://url> [[--min-packs N | --tail] | "
            "--prune [--grace-days N]] [--allow-low-disk]",
      "Compact multiple remote packfiles",

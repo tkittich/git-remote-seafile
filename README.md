@@ -71,7 +71,7 @@ Something not working? `git-remote-seafile doctor <url>` checks, in order, the l
 
 | Command | Description |
 | :--- | :--- |
-| `git-remote-seafile login [server] [--user NAME]` | Sign in with your username and password (and a two-factor code if the server asks) and save the API token to `~/.git-seafile.json`. For machines without the Seafile desktop client; the password is never stored. `--store credential` keeps the token in git's credential store instead of the file. |
+| `git-remote-seafile login [server] [--user NAME]` | Sign in with your username and password (and a two-factor code if the server asks) and save the API token in git's credential store, or in `~/.git-seafile.json` when git has none (`--store file` or `--store credential` chooses). For machines without the Seafile desktop client; the password is never stored. |
 | `git-remote-seafile doctor [url] [--create-library] [--set-history DAYS]` | Check everything. With no URL: your login, and any settings not at their default. With a URL: also how it is read, the safety guards, reading its branches and tags, a write/delete probe, the library's history setting, whether this repository's Git LFS settings still name its remote's library, and a search for conflict copies. `--create-library` makes a missing library (30 days of history), `--set-history` changes the days kept. |
 | `git-remote-seafile lock-status <url>` | Inspect remote repository lock status and lease holder details. |
 | `git-remote-seafile unlock <url> [--force]` | Release a held lock or forcibly break an abandoned lock. |

@@ -37,6 +37,20 @@ class _Fixture(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.addCleanup(self._tmp.cleanup)
         self.config = Path(self._tmp.name) / ".git-seafile.json"
+        # No test may reach the developer's own credential store: git sees only this file, with no helper.
+        self._git_home("helper =")
+
+    def _git_home(self, helper_line):
+        home = Path(self._tmp.name)
+        cfg = home / "gitconfig"
+        cfg.write_text(f"[credential]\n\t{helper_line}\n", encoding="utf-8")
+        env = {"GIT_CONFIG_GLOBAL": str(cfg), "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(home),
+               "USERPROFILE": str(home), "PATH": os.environ.get("PATH", ""),
+               "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")}
+        patcher = patch.dict("os.environ", env, clear=True)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return home
 
     def login(self, args, answers, post, **kw):
         """Run the command with scripted prompts; returns (rc, stdout, stderr)."""
@@ -198,7 +212,7 @@ class TestLogin(_Fixture):
 
     def test_save_is_atomic_and_leaves_no_temp_file(self):
         save_credentials(self.config, "https://s.example", "t", "u")
-        self.assertEqual([p.name for p in self.config.parent.iterdir()], [self.config.name])
+        self.assertEqual(sorted(p.name for p in self.config.parent.iterdir()), [self.config.name, "gitconfig"])
 
     def test_it_is_a_listed_subcommand(self):
         out = io.StringIO()
@@ -213,18 +227,6 @@ class TestLogin(_Fixture):
 @unittest.skipUnless(gitcred.have_git(), "git is not installed")
 class TestLoginStoreCredential(_Fixture):
     """CREDENTIAL.md R7: approve, prove by read-back, only then drop the plaintext token."""
-
-    def _git_home(self, helper_line):
-        home = Path(self._tmp.name)
-        cfg = home / "gitconfig"
-        cfg.write_text(f"[credential]\n\t{helper_line}\n", encoding="utf-8")
-        env = {"GIT_CONFIG_GLOBAL": str(cfg), "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(home),
-               "USERPROFILE": str(home), "PATH": os.environ.get("PATH", ""),
-               "SYSTEMROOT": os.environ.get("SYSTEMROOT", "")}
-        patcher = patch.dict("os.environ", env, clear=True)
-        patcher.start()
-        self.addCleanup(patcher.stop)
-        return home
 
     def _login(self):
         post = MagicMock(return_value=_resp(200, {"token": "tok123"}))
@@ -260,6 +262,31 @@ class TestLoginStoreCredential(_Fixture):
         rc, out, err = self._login()
         self.assertEqual(rc, 1)
         self.assertEqual(self.config.read_text(encoding="utf-8"), original)
+
+    def _default_login(self, *extra):
+        post = MagicMock(return_value=_resp(200, {"token": "tok123"}))
+        return self.login(["https://s.example", "--user", "me@example.com", *extra], [], post)
+
+    def test_without_the_option_the_token_goes_to_git_when_git_can_keep_it(self):
+        self._git_home("helper = store --file " + str(Path(self._tmp.name) / "cred").replace("\\", "/"))
+        rc, out, err = self._default_login()
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("tok123", self.config.read_text(encoding="utf-8"))
+        self.assertEqual(gitcred.fill("https://s.example", "me@example.com").found.token, "tok123")
+        self.assertIn("a scheduled job that runs without your desktop session may not reach it", out)
+
+    def test_without_the_option_and_without_a_helper_the_token_goes_to_the_file_and_it_is_said(self):
+        rc, out, err = self._default_login()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["token"], "tok123")
+        self.assertIn("git has no credential store that kept the token", err)
+
+    def test_store_file_does_not_ask_git(self):
+        self._git_home("helper = store --file " + str(Path(self._tmp.name) / "cred").replace("\\", "/"))
+        rc, out, err = self._default_login("--store", "file")
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(json.loads(self.config.read_text(encoding="utf-8"))["token"], "tok123")
+        self.assertFalse((Path(self._tmp.name) / "cred").exists())
 
     def test_the_other_values_of_store_are_a_usage_error(self):
         with patch("sys.stderr", io.StringIO()) as err:

@@ -62,8 +62,8 @@ that yields **both** a server and a token:
    argument or environment variable. `reject` is sent only for an entry we asked for, after a `401`.
 
 Nothing else is consulted. The helper writes a credential in exactly two cases, when you ask it
-to: `git-remote-seafile login` ([below](#signing-in-with-login)), and `login --store credential`, which
-saves the token to git's credential store instead of the file.
+to: `git-remote-seafile login` ([below](#signing-in-with-login)), which saves the token to git's
+credential store, or to the file when git has none.
 
 ### A token is only sent to the server it names
 

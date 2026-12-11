@@ -341,12 +341,16 @@ export SEAFILE_TOKEN="d82f8a19234857bf9e349204958671bc9842"
 > `~/.git-seafile.json`: a `token` with no `server` beside it in the same file is not used.
 
 ### Method D: Git's Credential Store (no token in a file)
-On a machine with no desktop client you can keep the token in whatever store git already uses
-(Windows Credential Manager, macOS keychain, libsecret) rather than in `~/.git-seafile.json`:
+On a machine with no desktop client, `login` keeps the token in whatever store git already uses
+(Windows Credential Manager, macOS keychain, libsecret), and writes it to `~/.git-seafile.json` only when
+git has no store:
 
 ```bash
-git-remote-seafile login https://seafile.example.com --user you@example.com --store credential
+git-remote-seafile login https://seafile.example.com --user you@example.com
 ```
+
+A scheduled job that runs without your desktop session may not be able to read that store: use
+`--store file` there. `--store credential` fails instead of falling back to the file.
 
 The token is saved under the name `seafile-token+you@example.com`, read back to prove it was kept, and
 only then is any old `token` removed from `~/.git-seafile.json`, which keeps just the server, the

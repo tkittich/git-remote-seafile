@@ -187,17 +187,24 @@ def save_credentials(
     return note
 
 
-def _store_in_git(path: Path, server: str, token: str, username: str) -> int:
-    """``login --store credential`` (CREDENTIAL.md R7): approve, prove by read-back, then drop the plaintext."""
+def _store_in_git(path: Path, server: str, token: str, username: str, *, required: bool) -> "int | None":
+    """Keep the token in git's credential store (CREDENTIAL.md R7): approve, prove by read-back, then drop the plaintext.
+
+    ``None`` when git did not keep it and *required* is false: nothing was changed, and the caller writes the file.
+    """
     from . import gitcred
 
     name = f"{gitcred.USERNAME}+{username}"
     try:
-        stored = gitcred.approve(server, name, token)
+        stored = gitcred.have_git() and gitcred.approve(server, name, token)
     except gitcred.CredentialRequestError as ex:
+        if not required:
+            return None
         sys.stderr.write(f"Error: {ex}; nothing was saved.\n")
         return 1
     if not stored:
+        if not required:
+            return None
         # `git credential approve` exits 0 with no helper or a failing one, so only the read-back says.
         sys.stderr.write(
             "Error: git's credential store did not keep the token (no credential.helper configured, "
@@ -216,6 +223,8 @@ def _store_in_git(path: Path, server: str, token: str, username: str) -> int:
         f"Logged in to {server} as {username}; the token is in git's credential store as '{name}', "
         f"and {path} holds no token (the password is not saved)."
     )
+    print("For scripts: a scheduled job that runs without your desktop session may not reach it; "
+          "`login --store file` writes the token to the file instead.")
     print("Next: git-remote-seafile doctor <seafile://library/path> to check a destination.")
     return 0
 
@@ -230,11 +239,11 @@ def run_login(
     known_server: str | None = None,
     interactive: bool | None = None,
 ) -> int:
-    """``login [<server>] [--user NAME]``.  Returns the exit code."""
+    """``login [<server>] [--user NAME] [--store credential|file]``.  Returns the exit code."""
     server_arg: str | None = None
     user_arg: str | None = None
     store: str | None = None
-    usage = "Usage: git-remote-seafile login [<server>] [--user NAME] [--store credential]\n"
+    usage = "Usage: git-remote-seafile login [<server>] [--user NAME] [--store credential|file]\n"
     it = iter(args)
     for arg in it:
         if arg == "--user":
@@ -243,10 +252,10 @@ def run_login(
                 sys.stderr.write(usage)
                 return 2
         elif arg == "--store":
-            if next(it, None) != "credential":
+            store = next(it, None)
+            if store not in ("credential", "file"):
                 sys.stderr.write(usage)
                 return 2
-            store = "credential"
         elif arg.startswith("-") or server_arg is not None:
             sys.stderr.write(usage)
             return 2
@@ -278,8 +287,11 @@ def run_login(
         sys.stderr.write("\nError: login cancelled; nothing was saved.\n")
         return 1
     path = config_path or Path.home() / CONFIG_NAME
-    if store:
-        return _store_in_git(path, server, token, username)
+    if store != "file":
+        done = _store_in_git(path, server, token, username, required=store == "credential")
+        if done is not None:
+            return done
+        sys.stderr.write(f"Note: git has no credential store that kept the token, so it goes into {path}.\n")
     try:
         note = save_credentials(path, server, token, username)
     except LoginError as ex:
