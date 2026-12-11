@@ -1327,6 +1327,19 @@ class TestAMergedPackStoredLongIsRemovedAgain(unittest.TestCase):
         self.assertEqual(removed, [])
         self.assertIn("nothing was removed", said)
 
+    def test_a_broken_file_that_may_have_been_there_before_is_left_and_named(self):
+        import contextlib
+        import io
+        client = MagicMock()
+        client.list_dir.return_value = [{"name": "pack-a.pack", "type": "file", "size": 2}]
+        for held, allowed, why in ((None, True, "may have been"), (frozenset({"pack-a.pack"}), True, "may have been"),
+                                   (frozenset(), False, "no longer held")):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                gc_module.remove_stored_wrong(client, "r", "/p", {"pack-a.pack": 1}, lambda name, a=allowed: a, held)
+            self.assertIn(why, err.getvalue())
+        client.delete_entry.assert_not_called()
+
     def test_a_broken_file_that_will_not_go_is_named(self):
         client = MagicMock()
         client.list_dir.return_value = [{"name": "pack-a.pack", "type": "file", "size": 2}]

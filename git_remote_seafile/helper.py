@@ -1369,14 +1369,13 @@ class RemoteHelper:
                     if isinstance(ex, UploadCorruptedError):
                         # A copy the server stored with other bytes under its final name would break every fetch (R6 N2).
                         # Only a name that was not there before the push, while the lease is still held.
-                        if held_before is not None:
-                            from .gc import remove_stored_wrong
+                        from .gc import remove_stored_wrong
 
-                            remove_stored_wrong(
-                                self.client, self.repo_id, pack_dir,
-                                {n: s for n, s in ((idx_name, idx_size), (pack_name, up_size)) if n not in held_before},
-                                lambda name: self._lease_allows_cleanup(lock, name),
-                            )
+                        sent = ((idx_name, idx_size, have_idx), (pack_name, up_size, have_pack))
+                        remove_stored_wrong(
+                            self.client, self.repo_id, pack_dir, {n: s for n, s, skipped in sent if not skipped},
+                            lambda name: self._lease_allows_cleanup(lock, name), held_before,
+                        )
                         raise
                     status = size_refusal(ex, up_size)
                     if status is None:

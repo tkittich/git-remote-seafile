@@ -296,6 +296,7 @@ def _upload_new_packs(
     new_packs: list[Path],
     on_upload_progress,
     held: Any = frozenset(),
+    allowed: Callable[[str], bool] = lambda name: True,
 ) -> set[str]:
     """Upload each new pack and its index; return the remote names written.
 
@@ -312,17 +313,19 @@ def _upload_new_packs(
     except UploadCorruptedError:
         # The server stored one of them with other bytes under its final name: left there, every fetch and the next
         # gc would die in index-pack on it (R6 N2).
-        remove_stored_wrong(client, repo_id, pack_dir, sent)
+        remove_stored_wrong(client, repo_id, pack_dir, sent, allowed)
         raise
 
 
 def remove_stored_wrong(client: SeafileClient, repo_id: str, pack_dir: str, sent: dict[str, int],
-                        allowed: Callable[[str], bool] = lambda name: True) -> None:
+                        allowed: Callable[[str], bool] = lambda name: True,
+                        held: Any = frozenset()) -> None:
     """Delete the names in *sent* (name -> bytes sent) that a listing made now shows holding another size.
 
     Only that listing proves a file is broken: a name at the size that was sent is a whole file and stays, and a
     listing that cannot be read proves nothing, so nothing is deleted.  *allowed* is asked before each delete
-    (a push asks whether it still holds the lock).  What could not be removed is named.
+    (whether the lock is still held).  A name in *held* was there before the upload and is never deleted; *held* of
+    ``None`` means that is not known, so none is.  A broken file that stays is named.
     """
     try:
         entries = client.list_dir(repo_id, pack_dir)
@@ -335,7 +338,21 @@ def remove_stored_wrong(client: SeafileClient, repo_id: str, pack_dir: str, sent
         return
     for entry in entries:
         name = str(entry.get("name", ""))
-        if name not in sent or entry.get("type") == "dir" or entry.get("size") == sent[name] or not allowed(name):
+        if name not in sent or entry.get("type") == "dir" or entry.get("size") == sent[name]:
+            continue
+        if held is None or name in held:
+            sys.stderr.write(
+                f"Warning: {pack_dir}/{name} was stored wrongly and was left, because it was (or may have been) "
+                "there before this upload. If a clone fails, run `git-remote-seafile repair <url>`.\n"
+            )
+            sys.stderr.flush()
+            continue
+        if not allowed(name):
+            sys.stderr.write(
+                f"Warning: {pack_dir}/{name} was stored wrongly and was left: the lock is no longer held. "
+                "If a clone fails, run `git-remote-seafile repair <url>`.\n"
+            )
+            sys.stderr.flush()
             continue
         try:
             gone = client.delete_entry(repo_id, f"{pack_dir}/{name}")
@@ -879,7 +896,7 @@ def tail_merge(
             new_pack_paths = [local_pack_dir / n for n in new_pack_names]
             uploaded = _upload_new_packs(
                 client, repo_id, pack_dir, new_pack_paths, on_upload_progress,
-                held=frozenset(str(k) for k in pack_sizes),
+                held=frozenset(str(k) for k in pack_sizes), allowed=lambda name: lock_still_ours(),
             )
 
             # Fencing check: verify lock ownership before touching anything else.
@@ -1232,7 +1249,7 @@ def compact_repository(
 
             new_pack_names = _upload_new_packs(
                 client, repo_id, pack_dir, new_packs, on_upload_progress,
-                held=frozenset(str(k) for k in pack_sizes),
+                held=frozenset(str(k) for k in pack_sizes), allowed=lambda name: lock_still_ours(),
             )
 
             # Fencing check: verify lock ownership before touching anything

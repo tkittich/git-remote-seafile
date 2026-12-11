@@ -57,7 +57,7 @@ M = [
     ("git_remote_seafile/snapshot/restore_only.py", ' or re.match(r"^[A-Za-z]:", path)', "", T + "SmallFixTests.test_a_drive_letter_behind_dot_slash_is_refused"),
     ("git_remote_seafile/client.py", "if not asked_git and self._credentials_from_git", "if self._credentials_from_git", T + "SmallFixTests.test_git_is_asked_for_a_credential_once_when_the_config_asks_for_it"),
     # round 7 (Opus)
-    (B + "store.py", "            except ReadBackMismatch:\n                # Wrong bytes", "            except StoreError:\n                # Wrong bytes", T + "RoundSevenTests.test_a_read_that_failed_proves_nothing_and_deletes_nothing"),
+    (B + "store.py", 'then="nothing was stored, run again")\n        except BaseException:\n            self._drop(directory, temp)', 'then="nothing was stored, run again")\n        except BaseException:\n            pass', T + "RoundSevenTests.test_a_read_that_failed_proves_nothing_and_deletes_nothing"),
     (B + "store.py", 'if unknown.get("incompat"):', "if False:", T + "RoundSevenTests.test_an_unknown_incompat_feature_refuses_everything"),
     (B + "store.py", "        self.check_root(create=True)\n        self.require_writable()", "        self.check_root(create=True)", T + "RoundSevenTests.test_an_unknown_ro_compat_feature_lets_a_store_be_read_but_not_written"),
     (B + "store.py", "        self.check_root(create=False)          # a full reference skips", "        pass          # a full reference skips", T + "RoundSevenTests.test_an_unknown_incompat_feature_refuses_everything"),
@@ -100,8 +100,8 @@ M = [
     (B + "cli.py", 'failed("network", 3, f"the server or the network failed ({exc}); run it again"', 'failed("network", 1, f"the server or the network failed ({exc}); run it again"', "tests.test_blob_round6b.CommandGuardTests.test_a_connection_error_that_escapes_a_command_exits_3_too"),
     (B + "cli.py", 'failed("network", 3, f"{exc} (the server or the network failed: run it again)"', 'failed("network", 1, f"{exc} (the server or the network failed: run it again)"', "tests.test_blob_round6b.CommandGuardTests.test_a_dropped_connection_exits_3_and_a_fact_about_the_store_exits_1"),
     # round 9: the short read-back is a failed read, a dropped connection during it is exit 3
-    (B + "store.py", "        if seen.size < size:", "        if False:", "tests.test_blob_round6b.ReadBackProofTests.test_a_body_that_ended_early_proves_nothing_and_deletes_nothing"),
-    (B + "store.py", 'raise _failure(f"could not read {ref} back to prove it', 'raise StoreError(f"could not read {ref} back to prove it', "tests.test_blob_round6b.ReadBackProofTests.test_a_dropped_connection_during_the_read_back_is_a_transport_failure_that_deletes_nothing", "error_ok"),
+    (B + "store.py", "        if seen.size < size:", "        if False:", "tests.test_blob_round6b.ReadBackProofTests.test_a_body_that_ended_early_proves_nothing_and_stores_nothing"),
+    (B + "store.py", 'raise _failure(f"could not read {what} back to prove it', 'raise StoreError(f"could not read {what} back to prove it', "tests.test_blob_round6b.ReadBackProofTests.test_a_dropped_connection_during_the_read_back_is_a_transport_failure_that_stores_nothing", "error_ok"),
     (B + "cli.py", 'cloned = subprocess.run(["git", "clone", "--bare", "--quiet", "--", url,', 'cloned = subprocess.run(["git", "clone", "--bare", "--quiet", url,', "tests.test_blob_payload_view.PayloadRecordTests.test_git_is_given_the_address_after_a_double_dash_and_not_the_callers_git_dir"),
     (B + "cli.py", "wanted = [(r, s) for r, s in wanted if int(r.hex[:2], 16) % parts == part - 1]", "pass", "tests.test_blob_round6b.CommandGuardTests.test_verify_subset_partitions_the_objects_by_fan_out_folder"),
     (B + "cli.py", "    if args.from_record:\n        from . import record", "    if False:\n        from . import record", "tests.test_blob_round6b.CommandGuardTests.test_pin_from_record_pins_every_object_the_record_names", "error_ok"),
