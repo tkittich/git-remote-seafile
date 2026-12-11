@@ -70,19 +70,19 @@ ALLOWED: dict[str, frozenset[str]] = {
         "SOURCE", "--source", "--vault", "--allow-synced", "--no-object-compression", "--full-repack",
     },
     "gc": EVERY_COMMAND | {
-        "--remote", "--vault", "--allow-low-disk", "--allow-shared-remote", "--allow-synced",
-        "--payload-grace-days", "--payload-keep", "--payload-keep-days", "--payload-delete", "--payload-no-vault",
-        "--payload-accept-loss", "--payload-accept-rewrite", "--payload-allow-non-owner",
+        "--remote", "--vault", "--allow-low-disk", "--allow-synced",
+        "--payload-grace-days", "--payload-keep", "--payload-keep-days", "--payload-delete", 
+        "--payload-accept-loss", "--payload-accept-rewrite", 
     },
     "verify": EVERY_COMMAND | {
-        "--remote", "--vault", "--allow-low-disk", "--allow-shared-remote", "--allow-synced", "--exclude",
+        "--remote", "--vault", "--allow-low-disk", "--allow-synced", "--exclude",
         "--payload-jobs", "--payload-rehash", "--payload-report-days", "--payload-skip-changing",
     },
 }
 #: What only some other command reads, so a snapshot run does not.
 NOT_SNAPSHOT = frozenset({
-    "--into", "--ref", "--verify", "--only", "--full-repack", "--payload-delete", "--payload-keep", "--payload-keep-days", "--payload-no-vault",
-    "--payload-accept-loss", "--payload-accept-rewrite", "--payload-allow-non-owner", "--payload-grace-days",
+    "--into", "--ref", "--verify", "--only", "--full-repack", "--payload-delete", "--payload-keep", "--payload-keep-days", 
+    "--payload-accept-loss", "--payload-accept-rewrite", "--payload-grace-days",
 })
 
 

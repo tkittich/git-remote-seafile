@@ -90,7 +90,7 @@ def check_paths_are_unsynced(*paths: tuple[str, Path], allow_synced: bool = Fals
     seafile-ignore.txt (the client never touches it).  Re-enabling auto sync or
     removing the rule makes this guard refuse again.  ``allow_synced`` skips the
     refusal outright; it is the escape hatch for everything else and puts the
-    risk on the person passing it, like --allow-shared-remote does.
+    risk on the person passing it.
     """
     for label, path in paths:
         matched = matched_synced_libraries(path)

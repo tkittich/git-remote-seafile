@@ -2198,14 +2198,14 @@ class TestSeafileClientOperations(unittest.TestCase):
             with self.subTest(owner=owner):
                 risk = client_for(pro, "a@x", owner).hidden_history_risk("r")
                 self.assertIn("owned by a group", risk)
-                advice = owner_advice(risk, "--allow-non-owner")
-                self.assertIn("no account can run it as the owner", advice)
-                self.assertIn("--allow-non-owner", advice)
+                advice = owner_advice(risk)
+                self.assertIn("has no owner account", advice)
+                self.assertNotIn("--allow", advice, "there is no way past it")
         # Measured on Pro 13.0.29 (ROADMAP Z22): /api2/repos/<id>/ says "share" to every non-owner,
         # group-owned or not; the v2.1 detail's owner_email is what tells them apart.
         risk = client_for(pro, "a@x", "share", detail_owner="1@seafile_group").hidden_history_risk("r")
         self.assertIn("owned by a group (1@seafile_group)", risk)
-        self.assertIn("no account can run it as the owner", owner_advice(risk, "--allow-non-owner"))
+        self.assertIn("has no owner account", owner_advice(risk))
         risk = client_for(pro, "a@x", "share", detail_owner="b@x").hidden_history_risk("r")
         self.assertIn("(a@x) is not the library's owner (b@x)", risk, "the real owner, not 'share'")
         # The detail naming this very account is the owner, whatever ``/api2/`` said (review 8eb416b).
@@ -2216,7 +2216,7 @@ class TestSeafileClientOperations(unittest.TestCase):
         # The owner is still never asked about: api2 answers "self" and nothing more is read.
         self.assertIsNone(client_for(pro, "a@x", "self", detail_owner="1@seafile_group").hidden_history_risk("r"))
         self.assertIn("as the library's owner",
-                      owner_advice("this account (a@x) is not the library's owner (b@x)", "--f"))
+                      owner_advice("this account (a@x) is not the library's owner (b@x)"))
         risk = client_for(pro, "a@x", "b@x").hidden_history_risk("r")
         self.assertIn("(a@x) is not the library's owner (b@x)", risk)
         for email, owner, status in (("a@x", None, 200), (None, "b@x", 200), ("a@x", "a@x", 404)):

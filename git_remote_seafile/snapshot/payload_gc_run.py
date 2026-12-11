@@ -175,13 +175,6 @@ def add_payload_gc_arguments(parser: Any) -> None:
         "Needs --payload-accept-loss with --payload-delete. Not remembered",
     )
     parser.add_argument(
-        "--payload-no-vault",
-        action="store_true",
-        help="with payload gc --payload-delete: delete without --vault. Snapshots that "
-        "exist only in a vault on some machine (not yet pushed) would then count as "
-        "unreferenced, so this must be said out loud",
-    )
-    parser.add_argument(
         "--payload-accept-loss",
         action="store_true",
         help="with payload gc --payload-delete: go on although --payload-keep makes older "
@@ -195,12 +188,6 @@ def add_payload_gc_arguments(parser: Any) -> None:
         help="with payload gc --payload-delete: accept the loss of one branch or tag deleted, moved "
         "or force-pushed since the last --payload-delete run, as the refusal prints it. Repeatable; "
         "the values must be exactly the losses found",
-    )
-    parser.add_argument(
-        "--payload-allow-non-owner", action="store_true",
-        help="with payload gc --payload-delete: delete although this account does not own "
-        "the library on Seafile Professional, where a folder permission could hide snapshots "
-        "from it; say so only when no folder permission applies to this account",
     )
     parser.add_argument(
         "--payload-grace-days",
@@ -232,21 +219,16 @@ def payload_gc_conflicts(args: argparse.Namespace) -> list[str]:
             problems.append("--payload-keep must be at least 1")
         if args.payload_keep_days is not None and args.payload_keep_days < 1:
             problems.append("--payload-keep-days must be at least 1")
-        if args.payload_delete and not args.vault and not args.payload_no_vault:
+        if args.payload_delete and not args.vault:
             problems.append(
                 "--payload-delete needs --vault <the long-lived vault>: a snapshot that is "
-                "only in a vault and was never pushed would look unreferenced. Pass "
-                "--payload-no-vault if the remote really is the only copy"
+                "only in a vault and was never pushed would look unreferenced"
             )
         if not args.payload_delete:
-            for flag, value in (("--payload-no-vault", args.payload_no_vault),
-                                ("--payload-allow-non-owner", args.payload_allow_non_owner),
-                                ("--payload-accept-loss", args.payload_accept_loss),
+            for flag, value in (("--payload-accept-loss", args.payload_accept_loss),
                                 ("--payload-accept-rewrite", args.payload_accept_rewrite)):
                 if value:
                     problems.append(f"{flag} only applies to payload gc --payload-delete")
-        elif args.payload_no_vault and args.vault:
-            problems.append("--payload-no-vault and --vault contradict each other")
         for value in args.payload_accept_rewrite or ():
             if not _ACCEPT_VALUE.match(_unquoted(value)):
                 problems.append(f"--payload-accept-rewrite takes REF=ID as the refusal prints it "
@@ -557,7 +539,7 @@ def _grace_now(client: Any) -> float:
 def payload_gc(
     remote: str, vault: Path | None, *, delete: bool, grace_days: float, keep: int | None = None,
     accept_loss: bool = False, from_vault: bool = False, allow_low_disk: bool = False,
-    allow_non_owner: bool = False, keep_days: int | None = None, accepted: list[str] | None = None,
+    keep_days: int | None = None, accepted: list[str] | None = None,
 ) -> int:
     """Report, and with *delete* set aside and later delete, unreferenced payload objects.
 
@@ -585,7 +567,7 @@ def payload_gc(
             "unreferenced. Resolve them (keep one ref, delete the copies; git-remote-seafile doctor on the "
             "vault's URL lists every one) and run again"
         )
-    partial_view = payload_guards._require_whole_history(client, rid, delete, check=not (allow_non_owner or from_vault))
+    partial_view = payload_guards._require_whole_history(client, rid, delete, check=not from_vault)
     if not from_vault:
         _require_room_for_history(client, rid, repo_path, allow_low_disk)
     seen = {} if from_vault else payload_guards.read_seen_tips(client, rid, base)
@@ -798,6 +780,5 @@ def payload_command(args: argparse.Namespace) -> int | None:
             grace_days=args.payload_grace_days, keep=args.payload_keep, keep_days=args.payload_keep_days,
             accept_loss=args.payload_accept_loss, accepted=args.payload_accept_rewrite,
             allow_low_disk=args.allow_low_disk,
-            allow_non_owner=args.payload_allow_non_owner,
         )
     return None

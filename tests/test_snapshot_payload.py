@@ -124,9 +124,15 @@ class _PayloadFixture(unittest.TestCase):
         return rc, out, err, into
 
     def gc(self, *extra: object) -> tuple[int, str, str]:
-        if "--payload-delete" in extra and not {"--vault", "--payload-no-vault"} & set(extra):
-            extra = (*extra, "--payload-no-vault")
+        if "--payload-delete" in extra and "--vault" not in extra:
+            extra = (*extra, "--vault", self.empty_vault())         # the history is then the remote's alone
         return self.run_tool("--payload-gc", "--remote", self.remote, *extra)
+
+    def empty_vault(self) -> pathlib.Path:
+        path = self.case / "empty-vault"
+        if not (path / ".git").exists():
+            subprocess.run(["git", "init", "-q", str(path)], check=True, capture_output=True)
+        return path
 
     def server_files(self) -> dict[str, bytes]:
         return dict(self.stub.files.get(REPO_ID, {}))
@@ -1434,15 +1440,11 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
         self.assertIn("needs git-remote-seafile 99.0.0", str(ctx.exception))
         snap.check_manifest_shape({"format": 2, "files": []})        # an older manifest is fine
 
-    def test_delete_needs_a_vault_or_an_explicit_no_vault(self):
+    def test_delete_needs_a_vault(self):
         self.assertEqual(self.snapshot()[0], 0)
         rc, out, err = self.run_tool("--payload-gc", "--remote", self.remote, "--payload-delete")
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
         self.assertIn("--payload-delete needs --vault", err)
-        rc, out, err = self.run_tool("--payload-gc", "--remote", self.remote,
-                                     "--payload-no-vault")
-        self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        self.assertIn("only applies to payload gc --payload-delete", err)
 
     def test_a_rewritten_history_stops_a_delete_until_it_is_accepted(self):
         self.assertEqual(self.snapshot()[0], 0)
@@ -1974,19 +1976,10 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertNotEqual(rc, 0, out + err)
         self.assertEqual(pack_reads, [], "the refusal came after the history was downloaded (E1)")
         self.assertIn("is not the library's owner", out + err)
-        self.assertIn("--payload-allow-non-owner", out + err)
+        self.assertIn("run it as the library's owner", out + err)
         self.assertIn(orphan, self.server_files())
         rc, out, err = self.gc()
         self.assertEqual(rc, 0, out + err)
-        rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1",
-                               "--payload-allow-non-owner")
-        self.assertEqual(rc, 0, out + err)
-        self.assertTrue(self.aside(orphan), "the first delete run only sets aside")
-        rc, out, err = self.run_tool("--payload-gc", "--remote", self.remote,
-                                     "--payload-allow-non-owner")
-        self.assertNotEqual(rc, 0)
-        self.assertIn("--payload-allow-non-owner only applies to payload gc --payload-delete",
-                      out + err)
 
     def test_a_report_by_a_non_owner_on_pro_says_its_count_may_be_too_high(self):
         """ROADMAP Z34: the history a non-owner reads may lack a hidden folder's refs, so
@@ -3126,7 +3119,7 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         )
         rc, out, err = self.run_tool(
             "--payload-gc", "--remote", other, "--payload-grace-days", "1", "--payload-delete",
-            "--payload-no-vault",
+            "--vault", self.empty_vault(),
         )
         self.assertNotEqual(rc, 0)
         self.assertIn("found no payload manifest", out + err)

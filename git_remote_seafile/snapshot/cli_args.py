@@ -157,13 +157,6 @@ def add_options(out: Declared) -> None:
         "refusing",
     )
     out.add_argument(
-        "--allow-shared-remote",
-        action="store_true",
-        help="permit --remote to be a URL the source repository already uses. "
-        "The snapshot holds the files .gitignore keeps out of the code "
-        "repository, so this publishes them; refused by default",
-    )
-    out.add_argument(
         "--allow-synced",
         action="store_true",
         help="proceed even when the source or vault (or a restore destination) "
@@ -352,6 +345,9 @@ def option_table() -> dict[str, str]:
 REMOVED_OPTIONS = {
     "--no-embedded-repos": "the files of a nested repository are always captured",
     "--allow-gitlinks": "the files of a nested repository are always captured",
+    "--allow-shared-remote": "a snapshot holds your ignored files (.env, keys) and is never pushed where the code goes",
+    "--payload-allow-non-owner": "run payload gc as the library's owner, who sees every snapshot",
+    "--payload-no-vault": "--payload-delete always needs --vault, so that a snapshot not pushed yet is seen",
 }
 
 

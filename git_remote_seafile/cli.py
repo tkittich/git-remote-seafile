@@ -59,7 +59,7 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
       ("--store credential", "Keep the token in git's credential store, not in ~/.git-seafile.json"))),
     ("check-auth", "git-remote-seafile check-auth",
      "Verify active Seafile login", ()),
-    ("gc", "git-remote-seafile gc <seafile://url> [[--min-packs N | --tail] [--allow-non-owner] | "
+    ("gc", "git-remote-seafile gc <seafile://url> [[--min-packs N | --tail] | "
            "--prune [--grace-days N]] [--allow-low-disk]",
      "Compact multiple remote packfiles",
      (("--min-packs N",
@@ -74,10 +74,7 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
        "With --prune: how long a set-aside object waits before it is dropped (default 7, at least 1)"),
       ("--allow-low-disk",
        "Start even when the temporary directory looks too small for the download "
-       "(about twice the packs' size)"),
-      ("--allow-non-owner",
-       "Compact although this account does not own the library on Seafile Professional, "
-       "where a folder permission could hide refs from it; only when none applies"))),
+       "(about twice the packs' size)"))),
     ("repair", "git-remote-seafile repair <seafile://url> [--dry-run] [--allow-low-disk]",
      "Restore refs whose objects no remote packfile carries, from this clone",
      (("--dry-run", "Report the broken refs without uploading anything"),
@@ -482,6 +479,22 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
 # --------------------------------------------------------------------------
 
 
+#: Options that were taken away: (command, option) -> what happens now.  A script that still passes one is told.
+REMOVED_OPTIONS = {
+    ("gc", "--allow-non-owner"): "run gc as the library's owner, who sees every ref",
+    ("doctor", "--upload-limit"): "a push whose upload the server refuses splits its packs by itself and remembers the size",
+    ("doctor", "--max-mib"): "a push whose upload the server refuses splits its packs by itself and remembers the size",
+}
+
+
+def _removed_option(command: str, rest: list[str]) -> str | None:
+    for arg in rest:
+        flag = arg.split("=", 1)[0]
+        if (command, flag) in REMOVED_OPTIONS:
+            return f"{flag} was removed in 0.12: {REMOVED_OPTIONS[(command, flag)]}"
+    return None
+
+
 def _usage(command: str) -> int:
     sys.stderr.write(f"Usage: {_COMMAND_TABLE[command][0]}\n")
     return 2
@@ -512,10 +525,6 @@ def _cmd_check_auth(rest: list[str]) -> int:
 
 
 def _cmd_doctor(rest: list[str]) -> int:
-    if any(a.split("=", 1)[0] in ("--upload-limit", "--max-mib") for a in rest):
-        sys.stderr.write("Error: --upload-limit was removed in 0.12: a push whose upload the server refuses splits "
-                         "its packs by itself and remembers the size\n")
-        return 2
     positional = _positional_args(rest, value_options=("--set-history",))
     set_history: int | None = None
     for index, arg in enumerate(rest):
@@ -693,7 +702,7 @@ def _cmd_gc(rest: list[str]) -> int:
     allow_low_disk = "--allow-low-disk" in rest
     prune = "--prune" in rest
     grace = _grace_days(rest)
-    other = any(a in ("--tail", "--allow-non-owner") or a.startswith("--min-packs") for a in rest)
+    other = any(a == "--tail" or a.startswith("--min-packs") for a in rest)
     if (grace is not None and not prune) or (prune and other):
         return _usage("gc")
     if grace is not None and not 1 <= grace < float("inf"):
@@ -710,14 +719,12 @@ def _cmd_gc(rest: list[str]) -> int:
         # B2, measured); the tail merge prunes nothing, so only this path asks.
         if prune:      # it asks about the account itself, under the lock, and takes no override
             return _gc_prune(helper, url, grace, allow_low_disk)
-        risk = None if "--allow-non-owner" in rest else helper.client.hidden_history_risk(
-            helper.repo_id)
+        risk = helper.client.hidden_history_risk(helper.repo_id)
         if isinstance(risk, str) and risk:
             from .client import owner_advice
-            advice = owner_advice(risk, "--allow-non-owner")
             return _error(
                 f"Compaction refused: {risk}; gc cannot see the refs "
-                f"reach. Nothing was changed. For gc, {advice}."
+                f"reach. Nothing was changed: {owner_advice(risk)}."
             )
         from .gc import compact_repository, describe_size_delta
         res = compact_repository(
@@ -1281,6 +1288,10 @@ def _main() -> int:
         if command != "snapshot" and any(arg in ("-h", "--help") for arg in args[1:]):
             print_command_help(command)
             return 0
+        removed = _removed_option(command, args[1:])
+        if removed is not None:
+            sys.stderr.write(f"Error: {removed}\n")
+            return 2
         if command != "snapshot" and command in _COMMAND_TABLE:
             unknown = _unknown_option(command, args[1:])
             if unknown is not None:

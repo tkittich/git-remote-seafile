@@ -25,7 +25,7 @@ import seafile_snapshot as snap  # noqa: E402
 class TestTheTableAndTheParserAgree(unittest.TestCase):
     def test_every_option_the_parser_defines_is_read_by_some_command(self):
         flags = frozenset(snap.option_table().values())
-        self.assertGreater(len(flags), 40, "the parser was not found")
+        self.assertGreater(len(flags), 30, "the parser was not found")
         read = set()
         for mode in snap.subcommands.BY_MODE:
             read |= snap.subcommands.allowed(mode, flags)
@@ -62,9 +62,9 @@ ACCEPTED = {
                "--exit-warnings"},
     "maintain": {"--source", "--vault", "--allow-synced", "--json", "--exit-warnings", "--no-object-compression",
                  "--full-repack"},
-    "gc": {"--allow-low-disk", "--allow-shared-remote", "--allow-synced", "--exit-warnings", "--json", "--payload-keep-days",
+    "gc": {"--allow-low-disk", "--allow-synced", "--exit-warnings", "--json", "--payload-keep-days",
            "--payload-grace-days", "--payload-keep", "--vault"},
-    "verify": {"--allow-low-disk", "--allow-shared-remote", "--allow-synced", "--exclude", "--exit-warnings", "--json",
+    "verify": {"--allow-low-disk", "--allow-synced", "--exclude", "--exit-warnings", "--json",
                "--payload-jobs", "--payload-rehash", "--payload-report-days", "--payload-skip-changing", "--vault"},
 }
 MODE_LINES = {

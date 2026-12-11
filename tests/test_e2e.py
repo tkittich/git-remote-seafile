@@ -690,12 +690,14 @@ class TestGcByAnAccountThatMayNotSeeEveryRef(E2ETestCase):
         out = res.stdout + res.stderr
         self.assertNotEqual(res.returncode, 0, out)
         self.assertIn("is not the library's owner (someone-else@example.com)", out)
-        self.assertIn("--allow-non-owner", out)
+        self.assertIn("run it as the library's owner", out)
         self.assertEqual(sorted(p for p in self.stub.packs("/gc_nonowner") if p.endswith(".pack")),
                          before, "gc changed the packs it refused to compact")
         res = run_helper(["gc", self.url("gc_nonowner"), "--allow-non-owner"],
                          self.work, self.env, check=False)
-        self.assertIn("Compacted", res.stdout + res.stderr, res.stdout + res.stderr)
+        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+        self.assertIn("--allow-non-owner was removed in 0.12", res.stderr)
+        self.assertEqual(sorted(p for p in self.stub.packs("/gc_nonowner") if p.endswith(".pack")), before)
 
     def test_the_owner_on_pro_and_anyone_on_ce_compact(self):
         for name, faults in (("gc_owner_pro", {"pro_server": 1}),

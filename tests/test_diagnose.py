@@ -74,15 +74,15 @@ class DoctorServerChecksTests(unittest.TestCase):
         self.assertTrue(capped)
 
 
-class TheRemovedProbeIsSaid(unittest.TestCase):
-    def test_the_old_options_say_what_happens_now(self):
-        for rest in (["--upload-limit", "seafile://lib"], ["--max-mib=8", "seafile://lib"]):
-            err = io.StringIO()
-            with contextlib.redirect_stderr(err), patch.object(cli, "_doctor") as doctor:
-                code = cli._cmd_doctor(rest)
-            self.assertEqual(code, 2, rest)
-            self.assertIn("--upload-limit was removed in 0.12", err.getvalue())
-            doctor.assert_not_called()
+class RemovedOptionsAreSaid(unittest.TestCase):
+    def test_an_old_option_says_what_happens_now_instead_of_no_such_option(self):
+        for (command, flag), why in cli.REMOVED_OPTIONS.items():
+            with self.subTest(flag=flag):
+                err = io.StringIO()
+                with contextlib.redirect_stderr(err), patch.object(cli.sys, "argv", ["x", command, "seafile://lib/x", flag]):
+                    code = cli.main()
+                self.assertEqual(code, 2)
+                self.assertIn(f"{flag} was removed in 0.12: {why}", err.getvalue())
 
 
 if __name__ == "__main__":

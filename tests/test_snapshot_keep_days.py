@@ -131,12 +131,12 @@ class GuardTests(_AgeFixture):
         old = [self.take(OLD) for _ in range(3)]
         self.write_record({commit: OLD_SECONDS for commit in old})
         before = set(self.server_files())
-        rc, text = self.days("--payload-delete", "--payload-no-vault")
+        rc, text = self.days("--payload-delete", "--vault", self.empty_vault())
         self.assertNotEqual(rc, 0)
         self.assertIn("--payload-keep-days 30 would make 2 older snapshot(s) unrestorable", text)
         self.assertIn("--payload-accept-loss", text)
         self.assertEqual(set(self.server_files()), before)
-        rc, text = self.days("--payload-delete", "--payload-no-vault", "--payload-accept-loss")
+        rc, text = self.days("--payload-delete", "--vault", self.empty_vault(), "--payload-accept-loss")
         self.assertEqual(rc, 0, text)
 
     def test_a_delete_with_the_age_rule_is_refused_when_the_server_clock_is_more_than_an_hour_away(self):
@@ -144,7 +144,7 @@ class GuardTests(_AgeFixture):
         self.write_record({commit: OLD_SECONDS for commit in old})
         before = set(self.server_files())
         with unittest.mock.patch.object(SeafileClient, "get_server_time", lambda client: time.time() + 7200):
-            rc, text = self.days("--payload-delete", "--payload-no-vault", "--payload-accept-loss")
+            rc, text = self.days("--payload-delete", "--vault", self.empty_vault(), "--payload-accept-loss")
         self.assertNotEqual(rc, 0, text)
         self.assertIn("this machine's differ by", text)
         self.assertEqual(set(self.server_files()), before)
@@ -167,7 +167,7 @@ class RecordTests(_AgeFixture):
         self.days()
         self.assertNotIn(self.record_key, self.server_files())
         self.write_record({"a" * 40: OLD_SECONDS, tip: OLD_SECONDS})
-        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote, "--payload-delete", "--payload-no-vault")
+        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote, "--payload-delete", "--vault", self.empty_vault())
         self.assertEqual(rc, 0, out + err)
         record = self.record()
         self.assertEqual(record[tip], OLD_SECONDS)            # kept as it was first seen
@@ -179,7 +179,7 @@ class RecordTests(_AgeFixture):
         rc, text = self.days()
         self.assertNotEqual(rc, 0)
         self.assertIn("gc-commit-seen.json is unreadable", text)
-        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote, "--payload-delete", "--payload-no-vault")
+        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote, "--payload-delete", "--vault", self.empty_vault())
         self.assertNotEqual(rc, 0)
         self.assertIn("gc-commit-seen.json is unreadable", out + err)
 
@@ -191,7 +191,7 @@ class RecordTests(_AgeFixture):
         rc, text = self.days()
         self.assertEqual(self.expired(text), 1)               # old[0] is young by the latest time
         self.assertIn(copy, self.server_files())              # a report removes nothing
-        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote, "--payload-delete", "--payload-no-vault")
+        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote, "--payload-delete", "--vault", self.empty_vault())
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn(copy, self.server_files())
         self.assertGreater(self.record()[old[0]], OLD_SECONDS)

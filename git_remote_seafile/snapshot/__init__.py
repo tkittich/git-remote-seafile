@@ -166,8 +166,7 @@ the vault at a public remote.
 
 A snapshot contains exactly the files ``.gitignore`` keeps *out* of the code
 repository, so ``--remote`` is refused when it names a place the source
-repository already pushes to -- ``--allow-shared-remote`` overrides that
-deliberately.
+repository already pushes to, and nothing overrides that.
 
 Guarding against mistakes
 ==========================

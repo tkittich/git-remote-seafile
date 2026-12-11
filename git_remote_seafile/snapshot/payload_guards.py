@@ -497,8 +497,8 @@ def _require_whole_history(client: Any, rid: str, delete: bool, *, check: bool =
     On Seafile Professional an ``invisible`` folder permission hides the folder from
     a non-owner's listing (measured, 13.0.29), so a branch or tag under it would
     read as gone and its objects as unused.  A report goes on (it deletes nothing) but
-    says its count may be too high (Z34); ``--payload-allow-non-owner`` says no folder
-    permission applies to this account, and *check* False skips the question.  Asked before the
+    says its count may be too high (Z34); *check* False skips the question (the report
+    after a push, which deletes nothing).  Asked before the
     history is downloaded, so a non-owner is not made to pay for it to be told no (fable-E1).
 
     True when a report went on although the account may not see the whole history: what it read
@@ -514,8 +514,7 @@ def _require_whole_history(client: Any, rid: str, delete: bool, *, check: bool =
 
         raise common.SnapshotError(
             f"{risk}; snapshots under a hidden folder would look unreferenced and their "
-            "objects would be deleted. Nothing was deleted. For --payload-delete, "
-            + owner_advice(risk, "--payload-allow-non-owner")
+            "objects would be deleted. Nothing was deleted: " + owner_advice(risk)
         )
     return False
 

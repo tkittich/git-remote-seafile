@@ -110,9 +110,7 @@ def is_restored_snapshot(source: Path) -> bool:
                      ("cat-file", "-e", f"HEAD:{payload_upload.PAYLOAD_RESERVED_DIR}")))
 
 
-def check_remote_is_not_a_code_remote(
-    source: Path, remote: str, *, allowed: bool
-) -> None:
+def check_remote_is_not_a_code_remote(source: Path, remote: str) -> None:
     """Refuse to push the vault to a remote the source repository already uses.
 
     A separate *local* repository keeps the snapshot out of the code
@@ -122,8 +120,6 @@ def check_remote_is_not_a_code_remote(
     exclude.  Nothing else in the design prevents that -- this check is the only
     thing standing between "a separate repository" and "the same backup".
     """
-    if allowed:
-        return
     for name, url in source_remote_urls(source):
         if not same_place(url, remote):
             continue
@@ -140,8 +136,7 @@ def check_remote_is_not_a_code_remote(
             f"A snapshot contains the files .gitignore keeps *out* of the code "
             f"repository -- .env, keys, credentials -- so pushing it there "
             f"would publish them.\n"
-            f"Point the vault at a different library, or pass "
-            f"--allow-shared-remote if that is genuinely what you want."
+            f"Point the vault at a different library."
         )
 
 

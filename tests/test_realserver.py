@@ -670,7 +670,7 @@ class RealServerTests(unittest.TestCase):
         self.client.upload_file(self.rid, f"{objects}/{sha[:2]}", sha, orphan, replace=True)
 
         gc = ("--payload-gc", "--remote", remote, "--payload-delete",
-              "--payload-grace-days", "1", "--payload-no-vault")
+              "--payload-grace-days", "1", "--vault", str(vault))
         self.assertEqual(self._snap(*gc), 0)
         self.assertIn(sha, self._objects("gcvault"), "the first run may only mark")
 

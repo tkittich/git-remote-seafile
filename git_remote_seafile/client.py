@@ -3223,12 +3223,12 @@ def is_group_owner(owner: str) -> bool:
     return owner.endswith("@seafile_group") or owner.startswith("$group")
 
 
-def owner_advice(risk: str, flag: str) -> str:
-    """What to do about *risk*: run as the owner -- or, for a group library, check and pass *flag*."""
+def owner_advice(risk: str) -> str:
+    """What to do about *risk*."""
     if "owned by a group" in risk:
-        return (f"no account can run it as the owner: check that no folder permission applies "
-                f"to this account, then pass {flag}")
-    return f"run it as the library's owner, or pass {flag} if no folder permission applies to this account"
+        return ("a library owned by a group has no owner account, so nothing can be deleted from it safely; "
+                "move the repository to a library of your own")
+    return "run it as the library's owner"
 
 
 def is_listed_file(client: Any, repo_id: str, file_path: str) -> bool:

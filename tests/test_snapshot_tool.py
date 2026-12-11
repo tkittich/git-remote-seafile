@@ -1629,11 +1629,11 @@ class CodeRemoteRefusalTests(_SnapshotFixture):
         rc, _, err = self.snapshot("--remote", self.remote)
         self.assertEqual(rc, 1)
         self.assertIn("the same place", err)
-        self.assertIn("--allow-shared-remote", err)
+        self.assertIn("a different library", err)
 
     def test_housekeeping_and_status_push_nothing_so_a_remembered_remote_never_stops_them(self):
         # fable-S4-6: the vault remembered a remote the source has since added as its own, or a code remote that
-        # went away.  --maintain and --status cannot be given --allow-shared-remote, so refusing them was a dead end.
+        # went away.  Neither pushes, so refusing them was a dead end.
         self.snapshot("--remote", self.remote)
         _git(self.code, "remote", "add", "origin", str(self.remote))
         for mode in ("--maintain", "--status"):
@@ -1654,13 +1654,6 @@ class CodeRemoteRefusalTests(_SnapshotFixture):
     def test_a_different_vault_remote_is_allowed(self):
         _git(self.code, "remote", "add", "origin", str(self.tmp / "code.git"))
         rc, _, err = self.snapshot("--remote", self.remote)
-        self.assertEqual(rc, 0, err)
-
-    def test_allow_shared_remote_overrides_the_refusal(self):
-        _git(self.code, "remote", "add", "origin", str(self.remote))
-        rc, _, err = self.snapshot(
-            "--remote", self.remote, "--allow-shared-remote"
-        )
         self.assertEqual(rc, 0, err)
 
     def test_a_second_run_against_the_same_remote_pushes_nothing(self):
@@ -1884,8 +1877,8 @@ class WarningAndTipTests(_SnapshotFixture):
             self.assertIn(flag, everyday)
         # a flag named in no section is still listed, in the last one
         advanced = text[order[-1]:text.index("payload mode")]
-        self.assertIn("--allow-shared-remote", advanced)
-        self.assertNotIn("--allow-shared-remote", everyday)
+        self.assertIn("--reset-to-remote", advanced)
+        self.assertNotIn("--reset-to-remote", everyday)
 
 
 class _Tty(io.StringIO):
@@ -4084,8 +4077,8 @@ class IncrementalStagingTests(_SnapshotFixture):
                 self.assertTrue(snap.same_place(a, b))
         _git(self.code, "remote", "add", "origin", "seafile://testlib")
         with self.assertRaises(snap.SnapshotError):
-            snap.check_remote_is_not_a_code_remote(self.code, "seafile://testlib/git-repo", allowed=False)
-        snap.check_remote_is_not_a_code_remote(self.code, "seafile://testlib/vault", allowed=False)
+            snap.check_remote_is_not_a_code_remote(self.code, "seafile://testlib/git-repo")
+        snap.check_remote_is_not_a_code_remote(self.code, "seafile://testlib/vault")
         for a, b in (("seafile://lib/a", "seafile://lib/b"), ("seafile://lib1/x", "seafile://lib2/x"),
                      ("https://one.example.com/lib/x", "https://two.example.com/lib/x")):
             with self.subTest(a=a, b=b):
