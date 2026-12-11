@@ -1,0 +1,202 @@
+"""Real git reading a repository in format 2 (the log) through the real helper: clone, ls-remote, fetch.
+
+The repository is built here, by hand, the way a writer of format 2 will build it: packs under ``objects/pack2``,
+and a log entry that lists them and holds the refs.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from e2e_harness import (  # noqa: E402
+    SeafileStub,
+    commit_file,
+    init_repo,
+    make_helper_env,
+    run_git,
+)
+
+from git_remote_seafile import repolog  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+REPO = "/fmt2"
+
+
+class Format2Case(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-fmt2-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        self.rid = self.client.get_repo_id("testlib")
+        self.files = self.stub.files.setdefault(self.rid, {})
+        self.src = init_repo(self.work / f"src-{self.id().rsplit('.', 1)[-1]}", self.env)
+        self.packs: list[repolog.Pack] = []
+        self.sent: set[str] = set()
+
+    def url(self) -> str:
+        return f"seafile://testlib{REPO}"
+
+    def make_pack(self, revs: list[str]) -> repolog.Pack:
+        """Pack what ``revs`` (git rev-list arguments) names, upload it with its index, and return how the log lists it."""
+        listing = run_git(["rev-list", "--objects", *revs], self.src, self.env).stdout
+        out = self.work / f"pack-{len(self.packs)}-{self.id().rsplit('.', 1)[-1]}"
+        out.mkdir()
+        done = subprocess.run(["git", "pack-objects", str(out / "p")], cwd=self.src, env=self.env, input=listing,
+                              capture_output=True, text=True, check=True)
+        pack_sha = done.stdout.strip()
+        name = f"pack-{pack_sha}-0-{len(self.packs):04x}"
+        data = (out / f"p-{pack_sha}.pack").read_bytes()
+        folder = f"{REPO}/objects/pack2"
+        self.client.upload_file(self.rid, folder, f"{name}.idx", (out / f"p-{pack_sha}.idx").read_bytes(), replace=False)
+        self.client.upload_file(self.rid, folder, f"{name}.pack", data, replace=False)
+        pack = repolog.Pack(f"{name}.pack", len(data), hashlib.sha256(data).hexdigest())
+        self.packs.append(pack)
+        return pack
+
+    def publish(self, *, new_packs=(), refs=None, head="refs/heads/main", drop=()) -> repolog.Head:
+        """Write the next log entry: the refs of the source repository now, and the packs so far."""
+        if refs is None:
+            lines = run_git(["for-each-ref", "--format=%(objectname) %(refname)"], self.src, self.env).stdout.split("\n")
+            refs = {ref: sha for sha, ref in (ln.split(" ", 1) for ln in lines if ln)}
+        packs = tuple(p for p in (*self.packs,) if p.name not in drop)
+
+        def change(state):
+            return repolog.State(refs=refs, head=head, object_format="sha1", packs=packs)
+
+        return repolog.commit(self.client, self.rid, REPO, change)
+
+    def first_repository(self) -> None:
+        commit_file(self.src, "README.txt", "hello from the log\n", "first", self.env)
+        self.make_pack(["--all"])
+        self.publish()
+
+    def clone(self, name: str, check: bool = True) -> pathlib.Path:
+        dst = self.work / f"{name}-{self.id().rsplit('.', 1)[-1]}"
+        done = run_git(["clone", self.url(), str(dst)], self.work, self.env, check=check)
+        self.cloned = done
+        return dst
+
+
+class ReadTests(Format2Case):
+    def test_a_clone_of_a_repository_in_format_2_has_its_files_and_history(self):
+        self.first_repository()
+        dst = self.clone("c")
+        self.assertEqual((dst / "README.txt").read_text(encoding="utf-8").replace("\r\n", "\n"), "hello from the log\n")
+        self.assertIn("first", run_git(["log", "--oneline"], dst, self.env).stdout)
+
+    def test_ls_remote_lists_the_refs_and_head_the_log_holds(self):
+        self.first_repository()
+        main = run_git(["rev-parse", "main"], self.src, self.env).stdout.strip()
+        out = run_git(["ls-remote", self.url()], self.work, self.env).stdout
+        self.assertIn(f"{main}\trefs/heads/main", out)
+        self.assertIn(f"{main}\tHEAD", out)
+
+    def test_a_repository_whose_log_holds_no_ref_clones_as_an_empty_one(self):
+        repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State())
+        dst = self.clone("empty")
+        self.assertIn("cloned an empty repository", self.cloned.stderr)
+        self.assertEqual(run_git(["for-each-ref"], dst, self.env).stdout, "")
+
+    def test_a_later_entry_is_fetched_and_only_the_new_pack_is_downloaded(self):
+        self.first_repository()
+        dst = self.clone("inc")
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        old = run_git(["rev-parse", "HEAD~1"], self.src, self.env).stdout.strip()
+        self.make_pack([f"^{old}", "HEAD"])
+        self.publish()
+        done = run_git(["fetch", "origin"], dst, self.env)
+        self.assertEqual(done.stderr.count("Downloading pack-"), 1, done.stderr)
+        run_git(["merge", "--ff-only", "origin/main"], dst, self.env)
+        self.assertTrue((dst / "b.txt").is_file())
+
+    def test_a_branch_the_log_no_longer_holds_is_pruned_by_the_fetch_that_asks_for_it(self):
+        self.first_repository()
+        run_git(["branch", "side"], self.src, self.env)
+        self.publish()
+        dst = self.clone("prune")
+        self.assertIn("origin/side", run_git(["branch", "-r"], dst, self.env).stdout)
+        run_git(["branch", "-D", "side"], self.src, self.env)
+        self.publish()
+        run_git(["fetch", "--prune", "origin"], dst, self.env)
+        self.assertNotIn("origin/side", run_git(["branch", "-r"], dst, self.env).stdout)
+
+
+class RefusalTests(Format2Case):
+    def test_a_pack_that_is_not_the_one_the_log_recorded_is_not_installed(self):
+        self.first_repository()
+        pack_path = f"{REPO}/objects/pack2/{self.packs[0].name}"
+        self.files[pack_path] = b"x" * len(self.files[pack_path])          # the same length, other bytes
+        done = self.clone("bad", check=False)
+        self.assertNotEqual(self.cloned.returncode, 0)
+        self.assertIn("does not match the hash", self.cloned.stderr)
+        self.assertFalse((done / "README.txt").exists())
+
+    def test_a_pack_the_log_lists_and_the_server_lacks_fails_loudly(self):
+        self.first_repository()
+        del self.files[f"{REPO}/objects/pack2/{self.packs[0].name}"]
+        self.clone("gone", check=False)
+        self.assertNotEqual(self.cloned.returncode, 0)
+        self.assertIn("was gone when downloaded", self.cloned.stderr + self.cloned.stdout)
+
+    def test_a_missing_log_entry_stops_the_clone_and_names_it(self):
+        self.first_repository()
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.publish()
+        commit_file(self.src, "c.txt", "three\n", "third", self.env)
+        self.publish()
+        del self.files[repolog.entry_path(REPO, 1)]
+        self.clone("gap", check=False)
+        self.assertNotEqual(self.cloned.returncode, 0)
+        self.assertIn("log entry 1 is missing", self.cloned.stderr)
+
+    def test_a_log_put_back_to_an_earlier_state_is_refused_by_a_clone_that_saw_the_later_one(self):
+        self.first_repository()
+        dst = self.clone("rb")
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.make_pack(["--all"])
+        self.publish()
+        run_git(["fetch", "origin"], dst, self.env)
+        del self.files[repolog.entry_path(REPO, 1)]
+        done = run_git(["fetch", "origin"], dst, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("put back to an earlier state", done.stderr)
+
+    def test_a_clone_made_by_another_machine_does_not_stop_this_one(self):
+        self.first_repository()
+        first = self.clone("m1")
+        second = self.clone("m2")
+        run_git(["fetch", "origin"], first, self.env)
+        run_git(["fetch", "origin"], second, self.env)
+
+    def test_an_entry_in_a_newer_format_says_to_upgrade_and_changes_nothing(self):
+        self.first_repository()
+        data = self.files[repolog.entry_path(REPO, 0)].replace(b'"format":2', b'"format":3', 1)
+        self.files[repolog.entry_path(REPO, 0)] = data          # the checksum no longer holds, so rewrite it too
+        body = data.split(b"\n")[0]
+        self.files[repolog.entry_path(REPO, 0)] = body + b"\n" + hashlib.sha256(body).hexdigest().encode() + b"\n"
+        self.clone("new", check=False)
+        self.assertNotEqual(self.cloned.returncode, 0)
+        self.assertIn("upgrade git-remote-seafile", self.cloned.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

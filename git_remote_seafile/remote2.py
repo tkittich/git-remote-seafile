@@ -1,0 +1,132 @@
+"""The helper's side of repository format 2: what ``list`` and ``fetch`` read from the log.
+
+``repolog`` is the log itself.  This module is what the git remote helper does with it: it reads the
+head, refuses one that went backwards from what this clone has seen, advertises the refs the head
+holds, and names the packs the head lists so that ``fetch`` downloads exactly those.  Nothing here writes
+to the server.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+from typing import Any
+
+from . import repolog
+from .git_util import GitError, get_git_dir
+from .refs import is_valid_ref_name
+
+#: Where the packs of a format-2 repository are (DESIGN_0.12_REDESIGN.md 3.3).
+PACK_FOLDER = "objects/pack2"
+_SEEN_FILE = "seafile-log-seen.json"
+
+
+def _clone_dir() -> "Path | None":
+    """This clone's ``.git``, or ``None`` outside one (``git ls-remote <url>`` has no clone to remember in)."""
+    try:
+        return get_git_dir()
+    except GitError:          # no repository: nothing to remember, and nothing to compare with
+        return None
+
+
+def _key(repo_id: str, repo_path: str) -> str:
+    return f"{repo_id}:{repo_path.rstrip('/')}"
+
+
+def _read_seen(path: Path) -> dict[str, Any]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return {}
+    except (OSError, ValueError) as exc:
+        # A damaged memory must not read as "this clone has seen nothing": that would switch the rollback check off.
+        raise repolog.LogError(
+            f"{path} cannot be read ({exc}), so this clone cannot tell whether the repository went backwards. "
+            "Delete the file to start remembering again"
+        ) from exc
+    if not isinstance(data, dict):
+        raise repolog.LogError(f"{path} is not what this version writes. Delete the file to start remembering again")
+    return data
+
+
+def load_seen(git_dir: Path, repo_id: str, repo_path: str) -> "tuple[int, str] | None":
+    """The ``(number, id)`` of the newest log head this clone has seen for this repository."""
+    value = _read_seen(git_dir / _SEEN_FILE).get(_key(repo_id, repo_path))
+    if value is None:
+        return None
+    if not (isinstance(value, list) and len(value) == 2 and isinstance(value[0], int) and isinstance(value[1], str)):
+        raise repolog.LogError(f"{git_dir / _SEEN_FILE} holds a value this version does not write for this repository")
+    return value[0], value[1]
+
+
+def remember_seen(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head) -> None:
+    """Record *head* as seen, never replacing a newer one."""
+    path = git_dir / _SEEN_FILE
+    data = _read_seen(path)
+    key = _key(repo_id, repo_path)
+    old = data.get(key)
+    if isinstance(old, list) and old and isinstance(old[0], int) and old[0] > head.seq:
+        return
+    data[key] = [head.seq, head.digest]
+    temp = path.with_name(f"{_SEEN_FILE}.{os.getpid()}.tmp")
+    temp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8", newline="\n")
+    os.replace(temp, path)
+
+
+def forget_seen(git_dir: Path, repo_id: str, repo_path: str) -> bool:
+    """Make this clone accept whatever the log holds now (``accept-rollback``).  ``True`` if it remembered something."""
+    path = git_dir / _SEEN_FILE
+    data = _read_seen(path)
+    if data.pop(_key(repo_id, repo_path), None) is None:
+        return False
+    temp = path.with_name(f"{_SEEN_FILE}.{os.getpid()}.tmp")
+    temp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8", newline="\n")
+    os.replace(temp, path)
+    return True
+
+
+def read_log(helper: Any) -> "repolog.Head | None":
+    """The repository's log head, or ``None`` for a repository that has none (format 1, or nothing yet).
+
+    Refuses a log that went backwards from what this clone has seen.
+    """
+    client, repo_id, repo_path = helper.client, helper.repo_id, helper.repo_path
+    head = repolog.read_head(client, repo_id, repo_path)
+    git_dir = _clone_dir()
+    seen = None if git_dir is None else load_seen(git_dir, repo_id, repo_path)
+    if seen is not None:
+        repolog.check_not_rolled_back(client, repo_id, repo_path, head, seen)
+    return head
+
+
+def list_refs(helper: Any, head: repolog.Head) -> None:
+    """Write the ref advertisement for *head* (what ``list`` answers), then remember the head as seen."""
+    state = head.state
+    refs = dict(sorted(state.refs.items()))
+    helper._refs_cache = dict(refs)
+    helper._advertised = dict(refs)
+    out = sys.stdout
+    if refs:
+        out.write(f":object-format {state.object_format}\n")
+    for name, sha in refs.items():
+        out.write(f"{sha} {name}\n")
+    # Only a HEAD that names a ref the log holds: advertised alone, it made git write a half-made clone (measured with git on an empty log).
+    if is_valid_ref_name(state.head) and state.head in refs:
+        out.write(f"@{state.head} HEAD\n")
+    out.write("\n")
+    out.flush()
+    git_dir = _clone_dir()
+    if git_dir is not None:
+        remember_seen(git_dir, helper.repo_id, helper.repo_path, head)
+
+
+def listed_packs(helper: Any, head: repolog.Head) -> "tuple[str, dict[str, dict[str, Any]], dict[str, str]]":
+    """``(remote pack folder, {name: {"size": n}}, {name: sha256})``: the packs *head* lists, as ``fetch`` wants them."""
+    packs = head.state.packs
+    return (
+        helper._full_path(PACK_FOLDER),
+        {p.name: {"name": p.name, "size": p.size} for p in packs},
+        {p.name: p.sha256 for p in packs},
+    )

@@ -10,6 +10,8 @@ import time
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
+from . import remote2
+from . import repolog
 from .client import (
     PUSH_ASSEMBLY_WAIT_SECONDS,
     REF_WRITE_READ_TIMEOUT_SECONDS,
@@ -311,6 +313,10 @@ class RemoteHelper:
     #: once per push under the lock; ``None`` is "no ref to read" or "could not
     #: tell", and the string ``"unprobed"`` is "not asked yet".  Reset per push.
     _remote_width: "int | None | str" = "unprobed"
+    #: The repository log's head once ``list`` has read it; ``None`` for a repository in format 1 (DESIGN_0.12_REDESIGN.md 3.1).
+    #: Class defaults, because several tests build a helper without ``__init__``.
+    _log: "repolog.Head | None" = None
+    _log_read: bool = False
 
     def __init__(self, remote_name: str, url: str, client: SeafileClient | None = None):
         self.remote_name = remote_name
@@ -590,6 +596,10 @@ class RemoteHelper:
     def cmd_list(self, for_push: bool = False) -> None:
         """List references on the remote Seafile repository."""
         self._refs_cache.clear()
+        self._log, self._log_read = remote2.read_log(self), True
+        if self._log is not None:          # format 2: everything is in the log's head
+            remote2.list_refs(self, self._log)
+            return
 
         # 1. Discover branches and tags.  iter_refs walks recursively, so refs
         # whose names contain a slash ("refs/heads/feature/auth") are included.
@@ -2076,6 +2086,16 @@ class RemoteHelper:
             return False
         return len(existing) == len(set(shas))
 
+    def _remote_packs(self) -> "tuple[str, dict[str, dict[str, Any]], dict[str, str]]":
+        """``(folder, {name: listing entry}, {name: recorded sha256})`` of the packs to fetch: the log's list in format 2, the folder's listing otherwise."""
+        if self._log is None and not self._log_read:
+            self._log, self._log_read = remote2.read_log(self), True
+        if self._log is not None:
+            return remote2.listed_packs(self, self._log)
+        folder = self._full_path("objects/pack")
+        entries = self.client.list_dir(self.repo_id, folder)
+        return folder, {e["name"]: e for e in entries if isinstance(e, dict) and "name" in e}, {}
+
     def cmd_fetch(self, fetch_specs: list[str]) -> None:
         """Download remote packfiles to local .git/objects/pack/.
 
@@ -2140,9 +2160,7 @@ class RemoteHelper:
             # are still there, and every remote pack was downloaded again (A9).
             installed = load_installed_packs(git_dir, self.repo_id, self.repo_path)
 
-            remote_pack_dir = self._full_path("objects/pack")
-            remote_entries = self.client.list_dir(self.repo_id, remote_pack_dir)
-            entries_by_name = {e["name"]: e for e in remote_entries if isinstance(e, dict) and "name" in e}
+            remote_pack_dir, entries_by_name, pack_hashes = self._remote_packs()
             pack_files = [name for name in entries_by_name if name.endswith(".pack")]
             _warn_if_checkout_may_stall(
                 max((int(entries_by_name[n].get("size") or 0) for n in pack_files), default=0)
@@ -2157,9 +2175,10 @@ class RemoteHelper:
                 replaced them, and the fresh glob sees what the first download
                 attempts already installed.
                 """
-                nonlocal entries_by_name, pack_files, local_packs
-                remote_entries = self.client.list_dir(self.repo_id, remote_pack_dir)
-                entries_by_name = {e["name"]: e for e in remote_entries if isinstance(e, dict) and "name" in e}
+                nonlocal entries_by_name, pack_files, local_packs, pack_hashes
+                if self._log is not None:          # a merge since our look replaced packs: read the log again
+                    self._log = repolog.read_head(self.client, self.repo_id, self.repo_path)
+                _folder, entries_by_name, pack_hashes = self._remote_packs()
                 pack_files = [name for name in entries_by_name if name.endswith(".pack")]
                 local_packs = {p.name for p in local_pack_dir.glob("pack-*.pack")} if local_pack_dir.is_dir() else set()
 
@@ -2197,6 +2216,7 @@ class RemoteHelper:
                         expected_size=size,
                         expected_idx_size=expected_idx_size,
                         installer=install_packfile,
+                        expected_sha256=pack_hashes.get(pack_name),
                     )
                 return fetched
 

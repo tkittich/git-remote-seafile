@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import hashlib
 import inspect
 import json
 import re
@@ -244,6 +245,14 @@ def fetch_pack_artifact(
     return None
 
 
+def _sha256_of(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
 def fetch_and_install_pack(
     client: SeafileClient,
     repo_id: str,
@@ -253,8 +262,12 @@ def fetch_and_install_pack(
     expected_size: int | None = None,
     expected_idx_size: int | None = None,
     installer: Any = install_packfile,
+    expected_sha256: str | None = None,
 ) -> None:
-    """Download a remote packfile and its index, verify integrity, and install atomically."""
+    """Download a remote packfile and its index, verify integrity, and install atomically.
+
+    ``expected_sha256`` is the hash the repository log records for the pack (format 2); a download
+    that does not hash to it is refused, which a size check cannot do for a same-length substitution."""
     idx_name = pack_name.removesuffix(".pack") + ".idx"
     sys.stderr.write(f"Downloading {pack_name} from Seafile...\n")
     sys.stderr.flush()
@@ -288,6 +301,12 @@ def fetch_and_install_pack(
                 "downloaded -- the local repository would be missing objects. Retry the "
                 "fetch, or run 'git-remote-seafile doctor <url>' to diagnose."
             )
+        if expected_sha256 is not None:
+            if _sha256_of(staged_pack) != expected_sha256:
+                raise SeafileAPIError(
+                    f"Packfile {pack_name} does not match the hash the repository log records for it, so it was not "
+                    "installed. Retry the fetch; if it stays, run 'git-remote-seafile doctor <url>' to diagnose."
+                )
 
         # A missing or truncated index is regenerable locally; only a size
         # mismatch is worth telling the user about.
