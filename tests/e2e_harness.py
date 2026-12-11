@@ -386,7 +386,7 @@ class _Handler(BaseHTTPRequestHandler):
             # Fail only the pack download, so the ref listing still succeeds.
             # This isolates the fetch stage: git has been told which objects to
             # expect, and then the transfer of those objects fails.
-            if f.get("raw_pack") and "/objects/pack/" in p:
+            if f.get("raw_pack") and ("/objects/pack/" in p or "/objects/pack2/" in p):
                 return self._send(f["raw_pack"], b"injected failure")
             return self._send(200, self.stub.files.get(rid, {}).get(p, b""), "application/octet-stream")
 

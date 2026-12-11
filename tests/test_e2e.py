@@ -7,7 +7,6 @@ loopback socket.  No network, no real server, no credentials.
 from __future__ import annotations
 
 import pathlib
-import shutil
 import sys
 import tempfile
 import unittest
@@ -21,7 +20,6 @@ from e2e_harness import (  # noqa: E402
     init_repo,
     make_helper_env,
     run_git,
-    run_helper,
 )
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -64,8 +62,9 @@ class TestPushFetchRoundTrip(E2ETestCase):
                          "hello from the stub\n")
         self.assertIn("initial commit", run_git(["log", "--oneline"], dst, self.env).stdout)
         # The push really stored a pack + index on the "server".
-        self.assertTrue(any(p.endswith(".pack") for p in self.stub.packs("/repo1")))
-        self.assertTrue(any(p.endswith(".idx") for p in self.stub.packs("/repo1")))
+        names = [p for p in self.stub.files[REPO_ID] if p.startswith("/repo1/objects/pack2/")]
+        self.assertTrue(any(p.endswith(".pack") for p in names))
+        self.assertTrue(any(p.endswith(".idx") for p in names))
 
     def test_incremental_fetch_pulls_only_new_commits(self):
         src = init_repo(self.work / "src2", self.env)
@@ -119,10 +118,10 @@ class TestPushFetchRoundTrip(E2ETestCase):
         proc = run_git(["push", self.url("noref256"), "main"], other, self.env, check=False)
         self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
         self.assertIn("holds sha256 objects", proc.stderr)
-        packs = [p for p in self.stub.files[REPO_ID] if p.startswith("/noref256/objects/pack/")
+        packs = [p for p in self.stub.files[REPO_ID] if p.startswith("/noref256/objects/pack2/")
                  and p.endswith(".pack")]
         self.assertTrue(packs)
-        self.assertTrue(all(len(p.rsplit("pack-", 1)[-1]) == 64 + len(".pack") for p in packs), packs)
+        self.assertTrue(all(len(p.rsplit("pack-", 1)[-1].split("-")[0]) == 64 for p in packs), packs)
 
 
 class TestFaultInjection(E2ETestCase):
@@ -177,57 +176,12 @@ class TestServerThatAnswersForbiddenForAMissingFolder(E2ETestCase):
         commit_file(src, "a.txt", "one\n", "c1", self.env)
         run_git(["remote", "add", "origin", self.url("pro_loud")], src, self.env)
         run_git(["push", "-u", "origin", "main"], src, self.env)
-        self.stub.faults["file_500_on"] = "refs/heads/main"
+        self.stub.faults["file_500_on"] = "/log/"
         proc = run_git(["ls-remote", self.url("pro_loud")], self.work, self.env, check=False)
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("HTTP 500", proc.stdout + proc.stderr)
 
 
-class TestUnverifiedUploadCleanup(E2ETestCase):
-    """A push whose pack cannot be proven present must not leave it behind.
-
-    A pack that lands truncated under a 2xx stays at its final name, where
-    every later fetch dies in index-pack and gc dies the same way -- the
-    repository is unusable until someone deletes the file by hand. The push
-    already refused; it now also removes what it posted (REVIEW.iq3_s B4).
-    """
-
-    def test_an_unverifiable_upload_is_removed_and_no_ref_moves(self):
-        src = init_repo(self.work / "src_unverified", self.env)
-        commit_file(src, "a.txt", "hello\n", "base commit", self.env)
-        run_git(["remote", "add", "origin", self.url("unverified")], src, self.env)
-
-        # Drop the pack from the store at the moment the push's verification
-        # listing reads the pack directory (the second listing of that path:
-        # the first is the mkdir existence probe before the upload).
-        seen = {"n": 0}
-
-        def drop_the_pack():
-            seen["n"] += 1
-            if seen["n"] >= 2:
-                for key in list(self.stub.files.get(REPO_ID, {})):
-                    if key.startswith("/unverified/objects/pack/") and key.endswith(".pack"):
-                        del self.stub.files[REPO_ID][key]
-
-        self.stub.get_hooks.append(
-            (lambda path: "/dir/" in path and "objects/pack" in path, drop_the_pack)
-        )
-
-        proc = run_git(["push", "-u", "origin", "main"], src, self.env, check=False)
-        self.assertNotEqual(proc.returncode, 0, "the push must not report success")
-        combined = proc.stdout + proc.stderr
-        self.assertIn("could not be verified", combined)
-        self.assertIn("removed from the remote", combined)
-
-        leftovers = self.stub.packs("/unverified")
-        self.assertEqual(
-            leftover := [n for n in leftovers], [],
-            f"nothing of this push may remain, found {leftover}",
-        )
-        # And no ref was published over the hole.
-        self.assertNotIn(
-            "/unverified/refs/heads/main", self.stub.files.get(REPO_ID, {})
-        )
 
 
 class TestPackStoredOneByteLong(E2ETestCase):
@@ -241,11 +195,13 @@ class TestPackStoredOneByteLong(E2ETestCase):
         src = init_repo(self.work / "src_long", self.env)
         commit_file(src, "a.txt", "hello" + chr(10), "base commit", self.env)
         run_git(["remote", "add", "origin", self.url("longpack")], src, self.env)
-        self.stub.faults["store_long_for"] = "/objects/pack/"
+        self.stub.faults["store_long_for"] = "/objects/pack2/"
         proc = run_git(["push", "-u", "origin", "main"], src, self.env, check=False)
         self.assertNotEqual(proc.returncode, 0)
-        self.assertEqual(self.stub.packs("/longpack"), [], "a pack stored wrong must not stay at its final name")
-        self.assertNotIn("/longpack/refs/heads/main", self.stub.files.get(REPO_ID, {}))
+        # What was stored wrong stays under names no entry names, and there is no entry: no branch exists.
+        self.assertFalse([p for p in self.stub.files.get(REPO_ID, {}) if p.startswith("/longpack/log/")], "no log entry was written")
+        done = run_git(["ls-remote", self.url("longpack")], self.work, self.env)
+        self.assertEqual(done.stdout.strip(), "")
 
 
 class TestFetchFailureIsLoud(E2ETestCase):
@@ -340,142 +296,12 @@ class TestNestedBranchRefs(E2ETestCase):
         self.assertIn("feature commit", log)
 
 
-class TestGcPreservesNestedRefs(E2ETestCase):
-    """gc must not treat a nested branch's objects as garbage.
-
-    compact_repository mirrors remote refs into a scratch bare repository so
-    that ``git repack -a -d`` knows which objects are reachable.  While that
-    mirror was single-level, any ref with a slash in its name was omitted, its
-    objects looked unreachable, and repack deleted them -- the unrecoverable
-    half of the nested-ref bug.
-    """
-
-    def test_gc_keeps_nested_branch_objects(self):
-        src = init_repo(self.work / "src_gc", self.env)
-        commit_file(src, "a.txt", "base\n", "base commit", self.env)
-        run_git(["remote", "add", "origin", self.url("gcrepo")], src, self.env)
-        run_git(["push", "-u", "origin", "main"], src, self.env)
-
-        run_git(["checkout", "-q", "-b", "topic/x"], src, self.env)
-        commit_file(src, "c.txt", "topic\n", "topic only commit", self.env)
-        run_git(["push", "-u", "origin", "topic/x"], src, self.env)
-
-        packs = [p for p in self.stub.packs("/gcrepo") if p.endswith(".pack")]
-        self.assertGreaterEqual(len(packs), 2, f"expected >=2 packs to compact, got {packs}")
-
-        res = run_helper(["gc", self.url("gcrepo")], self.work, self.env)
-        self.assertIn("Compacted", res.stdout + res.stderr, f"gc did not run:\n{res.stdout}\n{res.stderr}")
-
-        # After compaction the nested branch, and the commit unique to it, must
-        # still be retrievable by a fresh clone.
-        dst = self.work / "clone_gc"
-        run_git(["clone", self.url("gcrepo"), str(dst)], self.work, self.env)
-        log = run_git(["log", "--oneline", "origin/topic/x"], dst, self.env).stdout
-        self.assertIn("topic only commit", log)
 
 
-class TestGcRefusesUnsafeCompaction(E2ETestCase):
-    """gc must never delete packfiles it cannot prove are superseded.
-
-    compact_repository mirrors remote refs into a scratch bare repo so that
-    ``git repack -a -d`` can tell reachable objects from garbage.  If the ref
-    listing fails, the mirror comes up empty, every object looks unreachable,
-    and gc deletes the lot -- while reporting success.
-    """
-
-    def test_gc_refuses_when_ref_listing_is_empty(self):
-        src = init_repo(self.work / "src_gcunsafe", self.env)
-        commit_file(src, "a.txt", "base\n", "base commit", self.env)
-        run_git(["remote", "add", "origin", self.url("gcunsafe")], src, self.env)
-        run_git(["push", "-u", "origin", "main"], src, self.env)
-        commit_file(src, "b.txt", "more\n", "second commit", self.env)
-        run_git(["push", "origin", "main"], src, self.env)
-
-        before = sorted(p for p in self.stub.packs("/gcunsafe") if p.endswith(".pack"))
-        self.assertGreaterEqual(len(before), 2, f"need >=2 packs to compact, got {before}")
-
-        # A transient failure on the refs listing makes a populated repo look
-        # ref-less.  gc must not treat that as "everything is unreachable".
-        self.stub.faults["dir_404"] = "refs/"
-        res = run_helper(["gc", self.url("gcunsafe")], self.work, self.env, check=False)
-
-        after = sorted(p for p in self.stub.packs("/gcunsafe") if p.endswith(".pack"))
-        self.assertEqual(after, before, "gc destroyed remote packfiles after an empty ref listing")
-        self.assertNotEqual(res.returncode, 0, f"gc reported success:\n{res.stdout}\n{res.stderr}")
 
 
-class TestGcSha256Repositories(E2ETestCase):
-    """gc must compact SHA-256 remotes, not only SHA-1 ones.
-
-    The scratch bare repository used by compaction defaulted to SHA-1, so a
-    SHA-256 remote's 64-hex packs were unreadable to it -- index-pack rejected
-    them with "pack is corrupted (SHA1 mismatch)" and gc failed outright.  The
-    verify-pack/index-pack calls also need the scratch repo as their *context*
-    (-C) to pick up its object format, since they run with GIT_DIR scrubbed.
-    """
-
-    def test_gc_compacts_a_sha256_remote(self):
-        src = self.work / "src_gc_sha256"
-        run_git(["init", "--object-format=sha256", "-b", "main", str(src)], self.work, self.env)
-        commit_file(src, "a.txt", "one\n", "c1", self.env)
-        run_git(["remote", "add", "origin", self.url("gc_sha256")], src, self.env)
-        run_git(["push", "-q", "-u", "origin", "main"], src, self.env)
-        commit_file(src, "b.txt", "two\n", "c2", self.env)
-        run_git(["push", "-q", "origin", "main"], src, self.env)
-
-        before = sorted(p for p in self.stub.packs("/gc_sha256") if p.endswith(".pack"))
-        self.assertGreaterEqual(len(before), 2, f"need >=2 packs to compact, got {before}")
-
-        res = run_helper(["gc", self.url("gc_sha256")], self.work, self.env, check=False)
-        self.assertEqual(res.returncode, 0, f"gc failed on a SHA-256 remote:\n{res.stdout}\n{res.stderr}")
-        self.assertIn("Compacted", res.stdout + res.stderr)
-
-        after = sorted(p for p in self.stub.packs("/gc_sha256") if p.endswith(".pack"))
-        self.assertLess(len(after), len(before), f"gc did not reduce the pack count: {before} -> {after}")
-
-        # The compacted remote must still clone back, as SHA-256, with history intact.
-        dst = self.work / "clone_gc_sha256"
-        run_git(["clone", self.url("gc_sha256"), str(dst)], self.work, self.env)
-        self.assertEqual(
-            run_git(["rev-parse", "--show-object-format"], dst, self.env).stdout.strip(),
-            "sha256",
-        )
-        self.assertIn("c2", run_git(["log", "--oneline"], dst, self.env).stdout)
 
 
-class TestGcAfterTailMergeOnSha256(E2ETestCase):
-    """Tail merge writes ``pack-tail-<hash>.pack``; a later manual gc must cope.
-
-    The object-format detector counted what remained after stripping ``pack-``
-    and read ``tail-<64 hex>`` as a 69-character hash, so a SHA-256 remote
-    whose only packs were tail-merge packs was compacted with a SHA-1 scratch
-    repository and ``index-pack`` rejected them.
-    """
-
-    def test_manual_gc_after_a_tail_merge(self):
-        src = self.work / "src_tail_gc_sha256"
-        run_git(["init", "--object-format=sha256", "-b", "main", str(src)], self.work, self.env)
-        run_git(["config", "seafile.gcthreshold", "3"], src, self.env)
-        run_git(["remote", "add", "origin", self.url("tail_gc_sha256")], src, self.env)
-        for n in range(3):
-            commit_file(src, f"f{n}.txt", f"{n}\n" * 20, f"c{n}", self.env)
-            run_git(["push", "-q", "origin", "main"], src, self.env)
-        run_helper(["gc", "--tail", self.url("tail_gc_sha256")], src, self.env)
-
-        packs = sorted(p for p in self.stub.packs("/tail_gc_sha256") if p.endswith(".pack"))
-        self.assertTrue(
-            packs and all(p.startswith("pack-tail-") for p in packs),
-            f"expected gc --tail to leave only a tail-merge pack, got {packs}",
-        )
-
-        res = run_helper(
-            ["gc", self.url("tail_gc_sha256"), "--min-packs", "1"], self.work, self.env, check=False
-        )
-        self.assertEqual(res.returncode, 0, f"gc failed after a tail merge:\n{res.stdout}\n{res.stderr}")
-
-        dst = self.work / "clone_tail_gc_sha256"
-        run_git(["clone", self.url("tail_gc_sha256"), str(dst)], self.work, self.env)
-        self.assertIn("c2", run_git(["log", "--oneline"], dst, self.env).stdout)
 
 
 class TestPackSizeCap(E2ETestCase):
@@ -503,7 +329,7 @@ class TestPackSizeCap(E2ETestCase):
                  "commit", "-q", "-m", "big"], src, self.env)
         run_git(["push", "-q", "origin", "main"], src, self.env)
 
-        packs = sorted(p for p in self.stub.packs("/cap") if p.endswith(".pack"))
+        packs = sorted(p for p in self.stub.files[REPO_ID] if p.startswith("/cap/objects/pack2/") and p.endswith(".pack"))
         self.assertGreaterEqual(len(packs), 2, f"expected the push to be split, got {packs}")
 
         dst = self.work / "clone_cap"
@@ -512,37 +338,6 @@ class TestPackSizeCap(E2ETestCase):
         self.assertEqual((dst / "blob2.txt").stat().st_size, 1_400_000)
 
 
-class TestTailMergeUnderTheCap(E2ETestCase):
-    """A tail merge whose union exceeds the cap writes several packs, all valid."""
-
-    def test_merge_splits_at_the_cap_and_the_result_clones_and_fscks(self):
-        import os
-
-        src = self.work / "src_tail_cap"
-        run_git(["init", "-b", "main", str(src)], self.work, self.env)
-        run_git(["config", "seafile.gcmaxpackmib", "1"], src, self.env)
-        run_git(["config", "seafile.gcthreshold", "3"], src, self.env)
-        run_git(["remote", "add", "origin", self.url("tail_cap")], src, self.env)
-        for n in range(4):
-            (src / f"blob{n}.txt").write_text(os.urandom(300_000).hex())
-            run_git(["add", "--", f"blob{n}.txt"], src, self.env)
-            run_git(["-c", "user.email=e2e@example.com", "-c", "user.name=E2E Tester",
-                     "commit", "-q", "-m", f"c{n}"], src, self.env)
-            run_git(["push", "-q", "origin", "main"], src, self.env)
-        before = sorted(p for p in self.stub.packs("/tail_cap") if p.endswith(".pack"))
-        self.assertGreaterEqual(len(before), 4, before)
-
-        res = run_helper(["gc", "--tail", self.url("tail_cap")], src, self.env, check=False)
-        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-
-        after = sorted(p for p in self.stub.packs("/tail_cap") if p.endswith(".pack"))
-        self.assertTrue(all(p.startswith("pack-tail-") for p in after), after)
-        self.assertLess(len(after), len(before))
-        dst = self.work / "clone_tail_cap"
-        run_git(["clone", self.url("tail_cap"), str(dst)], self.work, self.env)
-        fsck = run_git(["fsck", "--no-dangling"], dst, self.env, check=False)
-        self.assertEqual(fsck.returncode, 0, fsck.stdout + fsck.stderr)
-        self.assertEqual(run_git(["rev-list", "--count", "HEAD"], dst, self.env).stdout.strip(), "4")
 
 
 class TestChunkedUpload(E2ETestCase):
@@ -632,7 +427,7 @@ class TestRefsListingFailureIsNotSilent(E2ETestCase):
 
     def test_ls_remote_fails_loudly_when_refs_listing_fails(self):
         self._seed("refs404a")
-        self.stub.faults["dir_404"] = "refs/"
+        self.stub.faults["dir_404"] = "/log"
         proc = run_git(["ls-remote", self.url("refs404a")], self.work, self.env, check=False)
         self.assertNotEqual(
             proc.returncode, 0,
@@ -641,7 +436,7 @@ class TestRefsListingFailureIsNotSilent(E2ETestCase):
 
     def test_clone_does_not_silently_produce_an_empty_repo(self):
         self._seed("refs404b")
-        self.stub.faults["dir_404"] = "refs/"
+        self.stub.faults["dir_404"] = "/log"
         proc = run_git(
             ["clone", self.url("refs404b"), str(self.work / "clone_refs404")],
             self.work, self.env, check=False,
@@ -667,46 +462,6 @@ class TestRefsListingFailureIsNotSilent(E2ETestCase):
         )
 
 
-class TestGcByAnAccountThatMayNotSeeEveryRef(E2ETestCase):
-    """ROADMAP B2: on Seafile Professional an ``invisible`` folder permission leaves the
-    folder out of a non-owner's listing (measured on 13.0.29), so a full gc by that
-    account would read refs under it as absent and delete their objects.  It refuses
-    on Pro unless the account owns the library or says no rule applies to it."""
-
-    def _two_packs(self, name):
-        src = init_repo(self.work / f"src_{name}", self.env)
-        commit_file(src, "a.txt", "base\n", "base", self.env)
-        run_git(["remote", "add", "origin", self.url(name)], src, self.env)
-        run_git(["push", "-u", "origin", "main"], src, self.env)
-        commit_file(src, "b.txt", "more\n", "more", self.env)
-        run_git(["push", "origin", "main"], src, self.env)
-        return sorted(p for p in self.stub.packs(f"/{name}") if p.endswith(".pack"))
-
-    def test_a_non_owner_on_pro_is_refused_and_nothing_changes(self):
-        before = self._two_packs("gc_nonowner")
-        self.stub.faults.update(pro_server=1, owner="someone-else@example.com")
-        res = run_helper(["gc", self.url("gc_nonowner")], self.work, self.env, check=False)
-        out = res.stdout + res.stderr
-        self.assertNotEqual(res.returncode, 0, out)
-        self.assertIn("is not the library's owner (someone-else@example.com)", out)
-        self.assertIn("run it as the library's owner", out)
-        self.assertEqual(sorted(p for p in self.stub.packs("/gc_nonowner") if p.endswith(".pack")),
-                         before, "gc changed the packs it refused to compact")
-        res = run_helper(["gc", self.url("gc_nonowner"), "--allow-non-owner"],
-                         self.work, self.env, check=False)
-        self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
-        self.assertIn("--allow-non-owner was removed in 0.12", res.stderr)
-        self.assertEqual(sorted(p for p in self.stub.packs("/gc_nonowner") if p.endswith(".pack")), before)
-
-    def test_the_owner_on_pro_and_anyone_on_ce_compact(self):
-        for name, faults in (("gc_owner_pro", {"pro_server": 1}),
-                             ("gc_ce_other", {"owner": "someone-else@example.com"})):
-            with self.subTest(name):
-                self.stub.reset()
-                self._two_packs(name)
-                self.stub.faults.update(faults)
-                res = run_helper(["gc", self.url(name)], self.work, self.env, check=False)
-                self.assertIn("Compacted", res.stdout + res.stderr, res.stdout + res.stderr)
 
 
 class TestAVanishedRepositoryPathIsNotAnEmptyRepository(E2ETestCase):
@@ -743,8 +498,8 @@ class TestAVanishedRepositoryPathIsNotAnEmptyRepository(E2ETestCase):
         self.assertIn("refs/remotes/origin/feature", before)
         proc = run_git(["fetch", "--prune", "origin"], src, self.env, check=False)
         self.assertNotEqual(proc.returncode, 0, f"fetch --prune succeeded:\n{proc.stderr}")
-        self.assertIn("this clone tracks", proc.stderr)
-        self.assertIn("git remote set-url origin", proc.stderr)
+        self.assertIn("put back to an earlier state", proc.stderr)
+        self.assertIn("--accept-rollback", proc.stderr)
         self.assertEqual(self._tracking(src), before, "the tracking branches were pruned")
 
     def test_a_mirror_clone_keeps_its_branches(self):
@@ -754,6 +509,9 @@ class TestAVanishedRepositoryPathIsNotAnEmptyRepository(E2ETestCase):
         self._pushed_and_moved("vanished_mirror_src")
         # Restore the repository long enough to make the mirror, then move it again.
         src = self.work / "src_vanished_mirror_src"
+        from e2e_harness import run_helper
+
+        run_helper(["doctor", self.url("vanished_mirror_src"), "--accept-rollback"], src, self.env)          # the vanished path is made anew on purpose
         run_git(["push", "origin", "main", "main:feature"], src, self.env)
         mirror = self.work / "mirror_vanished.git"
         run_git(["clone", "--mirror", self.url("vanished_mirror_src"), str(mirror)],
@@ -769,52 +527,32 @@ class TestAVanishedRepositoryPathIsNotAnEmptyRepository(E2ETestCase):
         self.assertEqual(run_git(["for-each-ref", "--format=%(refname)", "refs/heads/"], mirror,
                                  self.env).stdout.split(), heads, "the mirror was pruned")
 
-    def test_a_push_to_the_vanished_path_is_still_allowed(self):
-        # Pushing again (the repository was deleted on purpose) is how one recreates
-        # it; only the listing for a fetch refuses.
+    def test_a_push_to_the_vanished_path_waits_for_the_clone_to_accept_it_and_then_recreates_it(self):
+        # The repository was deleted: pushing again is how it is made anew, but only after this clone says it knows (a folder that was only moved
+        # would otherwise be recreated here with one branch while other clones keep the old one).
         src = self._pushed_and_moved("vanished_push")
-        proc = run_git(["push", "origin", "main"], src, self.env)
-        self.assertIn("/vanished_push/refs/heads/main", self.stub.files[REPO_ID])
-        # It says so, though: a folder that was only moved would be recreated here
-        # with one branch (review 06cc623, opus A1).
-        self.assertIn("this push creates the repository anew", proc.stderr)
-        self.assertIn("git remote set-url origin", proc.stderr)
-        again = run_git(["push", "origin", "main"], src, self.env)
-        self.assertNotIn("creates the repository anew", again.stderr)
+        refused = run_git(["push", "origin", "main"], src, self.env, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("put back to an earlier state", refused.stderr)
+        from e2e_harness import run_helper
 
-    def test_a_branch_missing_on_pro_for_a_non_owner_is_warned_about(self):
-        """Review 06cc623 (glm A1): on Pro an ``invisible`` folder leaves a branch out of
-        a non-owner's listing, which reads like a deletion, and ``fetch --prune`` then
-        drops the tracking ref.  The helper cannot tell, so it warns -- and only there:
-        the same missing branch on Community Edition is an ordinary deletion."""
-        name = "hidden_branch"
-        src = init_repo(self.work / f"src_{name}", self.env)
-        commit_file(src, "a.txt", "hello\n", "initial commit", self.env)
-        run_git(["remote", "add", "origin", self.url(name)], src, self.env)
-        run_git(["push", "-u", "origin", "main", "main:feature"], src, self.env)
-        run_git(["fetch", "origin"], src, self.env)
-        del self.stub.files[REPO_ID][f"/{name}/refs/heads/feature"]   # as the listing hides it
-        quiet = run_git(["fetch", "origin"], src, self.env)
-        self.assertNotIn("not listed by the server", quiet.stderr)
-        self.stub.faults["pro_server"] = True
-        self.stub.faults["owner"] = "someone-else@example.com"
-        try:
-            loud = run_git(["fetch", "origin"], src, self.env)
-        finally:
-            self.stub.faults.pop("pro_server", None)
-            self.stub.faults.pop("owner", None)
-        self.assertIn("not listed by the server (for example refs/heads/feature)", loud.stderr)
-        self.assertIn("is not the library's owner", loud.stderr)
+        run_helper(["doctor", self.url("vanished_push"), "--accept-rollback"], src, self.env)
+        run_git(["push", "origin", "main"], src, self.env)
+        self.assertIn("/vanished_push/log/0/0000000000", self.stub.files[REPO_ID])
+
 
     def test_a_first_clone_and_an_anonymous_ls_remote_are_not_refused(self):
         src = self._pushed_and_moved("vanished_anon")
         clone = run_git(["clone", self.url("vanished_anon"), str(self.work / "fresh_anon")],
                         self.work, self.env, check=False)
         self.assertEqual(clone.returncode, 0, clone.stderr)
-        # A URL rather than a remote name tracks nothing, even inside this clone.
-        listing = run_git(["ls-remote", self.url("vanished_anon")], src, self.env, check=False)
+        # Outside any clone nothing is remembered: an anonymous listing of a path with no log is an empty one.  (Inside a clone that has seen the log it is refused.)
+        listing = run_git(["ls-remote", self.url("vanished_anon")], self.work, self.env, check=False)
         self.assertEqual(listing.returncode, 0, listing.stderr)
         self.assertEqual(listing.stdout.strip(), "")
+        inside = run_git(["ls-remote", self.url("vanished_anon")], src, self.env, check=False)
+        self.assertNotEqual(inside.returncode, 0)
+        self.assertIn("put back to an earlier state", inside.stderr)
 
 
 class TestAVanishedRepositoryIsRecognisedWhateverTheRefspec(E2ETestCase):
@@ -855,7 +593,7 @@ class TestAVanishedRepositoryIsRecognisedWhateverTheRefspec(E2ETestCase):
         self._vanish("rs-bare")
         proc = run_git(["fetch", "--prune", "origin", "+refs/heads/*:refs/heads/*"], bare, self.env, check=False)
         self.assertNotEqual(proc.returncode, 0, f"the fetch succeeded:\n{proc.stderr}")
-        self.assertIn("this clone fetched", proc.stderr)
+        self.assertIn("put back to an earlier state", proc.stderr)
         self.assertEqual(self._refs(bare, "refs/heads/"), before, "branches were pruned")
 
     def test_prune_tags_keeps_the_tags(self):
@@ -869,12 +607,6 @@ class TestAVanishedRepositoryIsRecognisedWhateverTheRefspec(E2ETestCase):
         self.assertNotEqual(proc.returncode, 0, f"the fetch succeeded:\n{proc.stderr}")
         self.assertEqual(self._refs(bare, "refs/tags/"), before, "tags were pruned")
 
-    def test_the_record_holds_the_names_and_is_per_remote(self):
-        bare = self._bare_clone_of("rs-record")
-        record = bare / "seafile-advertised" / "origin"
-        self.assertTrue(record.is_file(), "no record was written")
-        names = record.read_text(encoding="utf-8").splitlines()[1:]
-        self.assertEqual(names, ["refs/heads/feature", "refs/heads/main", "refs/tags/v1"])
 
     def test_a_first_fetch_from_a_new_empty_remote_passes_in_a_repository_with_its_own_tags(self):
         """The case that made 'include refs/tags/' naive: no record, so no refusal."""
@@ -897,12 +629,6 @@ class TestAVanishedRepositoryIsRecognisedWhateverTheRefspec(E2ETestCase):
         proc = run_git(["fetch", "origin", "+refs/heads/*:refs/heads/*"], bare, self.env, check=False)
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
-    def test_a_record_that_cannot_be_written_does_not_break_a_fetch(self):
-        bare = self._bare_clone_of("rs-ro")
-        shutil.rmtree(bare / "seafile-advertised")
-        (bare / "seafile-advertised").write_text("in the way\n", encoding="utf-8")
-        proc = run_git(["fetch", "origin", "+refs/heads/*:refs/heads/*"], bare, self.env, check=False)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
 class TestAPushDeletesNothing(E2ETestCase):
@@ -916,77 +642,18 @@ class TestAPushDeletesNothing(E2ETestCase):
         commit_file(src, "a.txt", "one\n", "c1", self.env)
         run_git(["remote", "add", "origin", self.url("nodelete")], src, self.env)
         run_git(["push", "-u", "origin", "main"], src, self.env)
-        first = set(self.stub.packs("/nodelete"))
+        def packs():
+            return {p for p in self.stub.files[REPO_ID] if p.startswith("/nodelete/objects/pack2/")}
+
+        first = packs()
         commit_file(src, "b.txt", "two\n", "c2", self.env)
         proc = run_git(["push", "origin", "main"], src, self.env)
 
-        self.assertTrue(first < set(self.stub.packs("/nodelete")), "a pack of the first push is gone")
+        self.assertTrue(first < packs(), "a pack of the first push is gone")
         self.assertIn("seafile.autogc was removed in 0.12", proc.stderr)
-        self.assertIn("--tail' to merge them", proc.stderr)
+        self.assertIn("gc seafile://testlib/nodelete' to merge", proc.stderr)
 
 
-class TestAListedRefThatCannotBeReadIsNotOverwritten(E2ETestCase):
-    """Review 4f1cdd4 (opus-5.5 C1): a ref the listing names but the file host will not
-    serve (a 404 for that one file) or serves empty read as "not there", so a push of
-    unrelated history skipped the ancestry check and overwrote the branch as
-    ``[new branch]``.  The push must be refused and the remote ref left alone."""
-
-    def test_a_push_over_an_unreadable_listed_ref_is_refused(self):
-        for fault in ("raw_404_on", "raw_empty_on"):
-            with self.subTest(fault=fault):
-                self.stub.reset()
-                name = f"unreadable_{fault}"
-                a = init_repo(self.work / f"src_{name}_a", self.env)
-                commit_file(a, "a.txt", "A\n", "A", self.env)
-                run_git(["push", self.url(name), "main"], a, self.env)
-                key = f"/{name}/refs/heads/main"
-                before = self.stub.files[REPO_ID][key]
-                b = init_repo(self.work / f"src_{name}_b", self.env)
-                commit_file(b, "b.txt", "B\n", "unrelated history", self.env)
-                self.stub.faults[fault] = "/refs/heads/main"
-                proc = run_git(["push", self.url(name), "main"], b, self.env, check=False)
-                self.assertNotEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-                self.assertIn("but its content could not be read", proc.stderr)
-                self.assertEqual(self.stub.files[REPO_ID][key], before, "the ref was overwritten")
-
-    def test_an_unreadable_listed_head_is_not_replaced_by_a_pushed_branch(self):
-        # Review 06cc623 (gemini G2.1c): after a branch push the helper sets HEAD
-        # when there is none, and a HEAD the file host would not serve read as
-        # none -- the remote's default branch became the side branch.
-        for fault in ("raw_404_on", "raw_empty_on"):
-            with self.subTest(fault=fault):
-                self.stub.reset()
-                name = f"head_{fault}"
-                a = init_repo(self.work / f"src_{name}", self.env)
-                commit_file(a, "a.txt", "A\n", "A", self.env)
-                run_git(["push", self.url(name), "main"], a, self.env)
-                head = f"/{name}/HEAD"
-                self.assertEqual(self.stub.files[REPO_ID][head], b"ref: refs/heads/main\n")
-                run_git(["checkout", "-b", "side"], a, self.env)
-                commit_file(a, "s.txt", "S\n", "S", self.env)
-                self.stub.faults[fault] = "/HEAD"
-                proc = run_git(["push", self.url(name), "side"], a, self.env, check=False)
-                self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
-                self.assertEqual(self.stub.files[REPO_ID][head], b"ref: refs/heads/main\n",
-                                 "the default branch was replaced")
-                self.assertIn("default branch (HEAD) could not be set", proc.stderr)
-
-    def test_deleting_an_unreadable_listed_ref_names_it_and_deletes_nothing(self):
-        # Review 06cc623 (glm B4.1) read the delete path's "remote ref does not
-        # exist" as misleading.  git never sends the delete: the listing does not
-        # advertise a ref it cannot read, and its warning names the cause.
-        self.stub.reset()
-        name = "delete_unreadable"
-        a = init_repo(self.work / f"src_{name}", self.env)
-        commit_file(a, "a.txt", "A\n", "A", self.env)
-        run_git(["push", self.url(name), "main", "main:other"], a, self.env)
-        key = f"/{name}/refs/heads/other"
-        before = self.stub.files[REPO_ID][key]
-        self.stub.faults["raw_404_on"] = "/refs/heads/other"
-        proc = run_git(["push", self.url(name), ":other"], a, self.env, check=False)
-        self.assertNotEqual(proc.returncode, 0)
-        self.assertIn("is listed but its content could not be read", proc.stderr)
-        self.assertEqual(self.stub.files[REPO_ID][key], before)
 
 
 class TestForcePushOverDivergedHistory(E2ETestCase):
@@ -1181,82 +848,8 @@ class TestHarnessDoesNotNeedAmbientGitIdentity(E2ETestCase):
         )
 
 
-class TestConcurrentPushRaceCondition(E2ETestCase):
-    """N-1: A push that lands while another client waits for the lock must not be lost."""
-
-    def test_interleaved_push_during_lock_acquisition_rejected(self):
-        # 1. Machine A initializes repo and pushes c0
-        a = init_repo(self.work / "race_a", self.env)
-        commit_file(a, "file.txt", "c0\n", "c0", self.env)
-        run_git(["remote", "add", "origin", self.url("repo_race")], a, self.env)
-        run_git(["push", "-u", "origin", "main"], a, self.env)
-
-        # 2. Machine A creates a1 and pushes it to side branch 'a_tip' so objects exist on remote
-        commit_file(a, "file.txt", "a1\n", "a1", self.env)
-        a1_sha = run_git(["rev-parse", "HEAD"], a, self.env).stdout.strip()
-        run_git(["push", "origin", "main:refs/heads/a_tip"], a, self.env)
-
-        # 3. Machine B clones at c0 and creates b1
-        b = self.work / "race_b"
-        run_git(["clone", self.url("repo_race"), str(b)], self.work, self.env)
-        commit_file(b, "b.txt", "b1\n", "b1", self.env)
-
-        # 4. Install GET hook: the moment B requests an upload link for .git-lock.d,
-        # move remote refs/heads/main to a1 (simulating A landing a push right then).
-        hook_fired = []
-
-        def on_lock_attempt():
-            self.stub.files.setdefault(REPO_ID, {})["/repo_race/refs/heads/main"] = f"{a1_sha}\n".encode("utf-8")
-            hook_fired.append(True)
-
-        self.stub.get_hooks.append((
-            lambda p: "upload-link" in p and ".git-lock.d" in p,
-            on_lock_attempt,
-        ))
-
-        # 5. Machine B pushes to main. Must be rejected as non-fast-forward / fetch first!
-        proc = run_git(["push", "origin", "main"], b, self.env, check=False)
-        self.assertTrue(len(hook_fired) > 0, "Hook should have fired during push lock acquisition")
-        self.assertNotEqual(proc.returncode, 0, "Push B should have been rejected as non-fast-forward")
-        combined_err = (proc.stdout + proc.stderr).lower()
-        self.assertTrue(
-            "non-fast-forward" in combined_err or "fetch first" in combined_err,
-            f"Expected non-fast-forward error, got:\n{proc.stdout}\n{proc.stderr}",
-        )
-
-        # 6. Verify remote refs/heads/main still points to a1 (A was NOT overwritten!)
-        ls = run_git(["ls-remote", self.url("repo_race"), "refs/heads/main"], self.work, self.env)
-        self.assertIn(a1_sha, ls.stdout, "A1 must not be overwritten by B1")
 
 
-class TestDefaultSettlementWindow(E2ETestCase):
-    """The shipped settlement window must not block an ordinary push.
-
-    Every other repo here runs with ``SEAFILE_TEST_LOCK_SETTLE=0`` so the suite
-    does not pay a second per push (see e2e_harness.make_helper_env).  That leaves the *default*
-    -- one second plus a second read of the queue -- untested end to end, and a
-    lock-acquisition change that only works with the window switched off would
-    otherwise reach users.
-    """
-
-    def test_a_push_succeeds_with_the_default_window(self):
-        src = init_repo(self.work / "src_settle", self.env)
-        # The default window: drop the suite-wide override for this one run.
-        self.env = {k: v for k, v in self.env.items() if k != "SEAFILE_TEST_LOCK_SETTLE"}
-        commit_file(src, "a.txt", "hello\n", "initial commit", self.env)
-        run_git(["remote", "add", "origin", self.url("repo_settle")], src, self.env)
-
-        run_git(["push", "-u", "origin", "main"], src, self.env)
-
-        ls = run_git(["ls-remote", self.url("repo_settle"), "refs/heads/main"], self.work, self.env)
-        self.assertIn("refs/heads/main", ls.stdout)
-
-        # The lock must also have been released, not left behind by the
-        # confirming read.
-        self.assertEqual(
-            [p for p in self.stub.list_dir(REPO_ID, "/repo_settle/.git-lock.d")],
-            [],
-        )
 
 
 class TestStubRealismAndRefFault(E2ETestCase):
@@ -1298,7 +891,7 @@ class TestStubRealismAndRefFault(E2ETestCase):
         run_git(["push", "-u", "origin", "feature"], src, self.env)
 
         # 2. Inject fault on 'feature' ref only
-        self.stub.faults["file_500_on"] = "refs/heads/feature"
+        self.stub.faults["file_500_on"] = "/log/"
 
         # 3. Running ls-remote should fail loudly rather than silently dropping feature
         proc = run_git(["ls-remote", self.url("repo_ref_fault")], self.work, self.env, check=False)

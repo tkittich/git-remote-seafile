@@ -9,7 +9,8 @@ import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from . import push2, remote2
+from . import fence2, push2, remote2
+from .config import RemoteConfig
 from . import repolog
 from .client import (
     PUSH_ASSEMBLY_WAIT_SECONDS,
@@ -36,6 +37,7 @@ from .safety import check_preflight_safety, SafetyError
 from .url import mask_url, parse_seafile_url
 from .git_util import (
     c_unquote,
+    get_git_config_bool,
     HEX_SHA_RE,
     filter_existing_objects,
     install_packfile,
@@ -348,8 +350,9 @@ class RemoteHelper:
         return self._history_risk[0]
 
     def _repository_has_objects(self) -> bool:
-        """True if the remote already holds at least one packfile."""
-        return check_remote_has_packs(self.client, self.repo_id, self._full_path("objects/pack"))
+        """True if the remote already holds at least one packfile: in either layout (the old one's folder, or the log's)."""
+        return (check_remote_has_packs(self.client, self.repo_id, self._full_path("objects/pack"))
+                or check_remote_has_packs(self.client, self.repo_id, self._full_path(remote2.PACK_FOLDER)))
 
     def cmd_capabilities(self) -> None:
         """Report supported capabilities to Git."""
@@ -476,6 +479,8 @@ class RemoteHelper:
                 strict=strict, strict_listing=True, unreadable=self._unreadable_refs,
             ):
                 if not is_valid_ref_name(ref_name):
+                    if ref_name.endswith(fence2.MARKER_NAME):
+                        continue          # the marker that keeps older versions out of a repository in format 2: no ref, and nothing to warn about
                     if is_conflict_copy(ref_name):
                         sys.stderr.write(
                             f"Warning: '{ref_name}' is a Seafile conflict copy; ignoring it "
@@ -849,6 +854,28 @@ class RemoteHelper:
             )
             sys.stderr.flush()
 
+    def _gc_advice(self) -> None:
+        """Say, once a day, when merging the small packs is worth running.  A push deletes nothing itself."""
+        state = self._log.state if self._log is not None else None
+        if state is None:
+            return
+        if get_git_config("seafile.autogc") and get_git_config_bool("seafile.autogc", False):
+            sys.stderr.write(
+                "\nNotice: seafile.autogc was removed in 0.12: a push deletes nothing on the server. "
+                f"Run 'git-remote-seafile gc {mask_url(self.raw_url)}' to merge the small packs.\n\n"
+            )
+            sys.stderr.flush()
+        config = RemoteConfig.load(self.remote_name)
+        small = [p.size for p in state.packs if p.size < config.freeze_bytes]
+        if len(small) < config.gc_threshold or not _notice_due(self.raw_url):
+            return
+        sys.stderr.write(
+            f"\nNotice: Remote repository has {len(small)} small packfiles (threshold: "
+            f"{config.gc_threshold}), totaling {sum(small) / (1024**3):.1f} GiB.\n"
+            f"Tip: Run 'git-remote-seafile gc {mask_url(self.raw_url)}' to merge them.\n\n"
+        )
+        sys.stderr.flush()
+
     def _warn_without_history(self) -> None:
         """Say once per push when the library keeps no history, the only undo on the server.
 
@@ -936,6 +963,7 @@ class RemoteHelper:
             self._warn_without_history()
             if self._push_in_format_2():
                 push2.push(self, push_specs, reported, _proto_error)
+                self._gc_advice()
             else:
                 push2.refuse_old_format(self, push_specs, reported, _proto_error)
                 sys.stderr.write(f"\nPush refused: {push2.OLD_FORMAT}.\n")
@@ -981,7 +1009,8 @@ class RemoteHelper:
             self._log, self._log_read = remote2.read_log(self), True
         if self._log is not None:
             return True
-        return not self._advertised and not self._repository_has_objects()
+        # Only the old layout's folder counts: orphans a failed first push left in the log's pack folder are not a repository, and must not make the next push "an old one".
+        return not self._advertised and not check_remote_has_packs(self.client, self.repo_id, self._full_path("objects/pack"))
 
     def cmd_fetch(self, fetch_specs: list[str]) -> None:
         """Download remote packfiles to local .git/objects/pack/.

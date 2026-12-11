@@ -46,7 +46,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("client.py", "get_file_bytes"): (1, CLEANUP),
     ("client.py", "is_listed_file"): (1, "one retry; the second failure is raised"),
     ("client.py", "read"): (1, COSMETIC),
-    ("gc.py", "_fetch_and_verify_pack_pair"): (2, CLEANUP),
+    ("scratch.py", "fetch_and_verify_pack_pair"): (2, CLEANUP),
     ("gc2.py", "_delete"): (1, REPORTED),
     ("gc2.py", "_listed_names"): (1, REPORTED),
     ("git_util.py", "_communicate"): (2, "reaping a killed process; the timeout is raised"),
@@ -57,41 +57,17 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("git_util.py", "install_packfile"): (1, FALLBACK),
     ("git_util.py", "objects_may_be_incomplete"): (1, SAFER),
     ("git_util.py", "sweep_stale_scratch"): (1, CLEANUP),
-    ("helper.py", "_absent_ref_folders"): (1, SAFER),
-    ("helper.py", "_gc_advice"): (1, ADVICE),
-    ("helper.py", "_drop_empty_folders"): (1, CLEANUP),
-    ("helper.py", "_listed_as_file"): (1, SAFER),
-    ("helper.py", "_listed_as_folder"): (1, SAFER),
     ("helper.py", "_notice_due"): (2, "a notice is shown again rather than not at all"),
     ("helper.py", "_objects_present"): (1, SAFER),
     ("helper.py", "_pack_hash_width"): (1, SAFER),
-    ("helper.py", "_pack_names_on_remote"): (1, SAFER),
-    ("helper.py", "_prune_empty_ref_parents"): (1, CLEANUP),
-    ("helper.py", "_publish_ref"): (1, "the ref is read back; a copy left beside it is named by the next fetch"),
-    ("helper.py", "_ref_after_failed_write"): (1, REPORTED),
     ("helper.py", "_remote_hash_width"): (1, SAFER),
-    ("helper.py", "_upload_push_pack_once"): (3, "the git folder has a fallback; both cleanups report what stayed"),
-    ("helper.py", "_warn_if_head_dangles"): (1, ADVICE),
     ("helper.py", "_warn_if_tracked_refs_may_be_hidden"): (1, ADVICE),
-    ("helper.py", "_warn_lost_update"): (1, ADVICE),
-    ("helper.py", "_warn_numbered_copies"): (1, ADVICE),
     ("helper.py", "_warn_without_history"): (1, ADVICE),
     ("helper.py", "cmd_fetch"): (1, FALLBACK),
     ("helper.py", "cmd_list"): (1, ADVICE),
-    ("helper.py", "renew_during_compute"): (1, "the next fenced step checks the lease and reports"),
     ("lfs.py", "__init__"): (1, FALLBACK),
     ("lfs.py", "_classify"): (1, SAFER),
     ("lfs.py", "_drop_part"): (1, CLEANUP),
-    ("lock.py", "_body_is_active"): (1, "an unreadable ticket is reported by the scan that reads it"),
-    ("lock.py", "_delete_own_tickets"): (1, "a conflict copy not listed here expires with its lease"),
-    ("lock.py", "_is_pid_alive"): (2, SAFER),
-    ("lock.py", "_own_ticket_is_listed"): (1, REPORTED),
-    ("lock.py", "_refresh_lease"): (1, SAFER),
-    ("lock.py", "_scan_tickets"): (2, "an unreadable ticket raises just below in strict scans; a stale one is reaped by the next scan"),
-    ("lock.py", "_ticket_is_gone"): (1, REPORTED),
-    ("lock.py", "_warn_tickets_left"): (1, "cannot list, so it warns"),
-    ("lock.py", "_watch_seconds"): (1, SAFER),
-    ("prune.py", "_drop_quietly"): (1, CLEANUP),
     ("snapshot/payload_guards.py", "_read_json_marker"): (1, ADVICE),
     ("snapshot/payload_guards.py", "_write_json_marker"): (1, REPORTED),
     ("snapshot/payload_guards.py", "change_time_ns"): (1, FALLBACK),
@@ -104,7 +80,6 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("snapshot/placement.py", "probe_link"): (3, ADVICE),
     ("snapshot/placement.py", "sweep_probe_debris"): (2, CLEANUP),
     ("client_files.py", "rename_entry_result"): (2, "the rename is applied; only the name it landed under is unknown, which the caller handles"),
-    ("gc.py", "remove_stored_wrong"): (1, REPORTED),
     ("blob/batch_put.py", "upload"): (1, CLEANUP),
     ("blob/batch_put.py", "drop_copies"): (1, CLEANUP),
     ("blob/opening.py", "quota_warning"): (1, ADVICE),
@@ -213,13 +188,6 @@ class FailuresThatUsedToBeSilentTests(unittest.TestCase):
             _proto_error("refs/heads/main", TimeoutError())
         self.assertEqual(out.getvalue(), "error refs/heads/main TimeoutError (no further detail)\n")
 
-    def test_a_deletion_that_cannot_be_read_back_is_reported(self):
-        helper = _helper()
-        helper.client.get_file_text.side_effect = OSError("gateway")
-        err = io.StringIO()
-        with patch("sys.stderr", err):
-            self.assertFalse(helper._still_there("/repo/refs/heads/x", "abc"))
-        self.assertIn("could not be read back after deleting it (gateway)", err.getvalue())
 
     def _release(self, delete, listed) -> str:
         client = MagicMock()
@@ -241,15 +209,6 @@ class FailuresThatUsedToBeSilentTests(unittest.TestCase):
     def test_a_ticket_that_is_already_gone_is_not_reported(self):
         self.assertEqual(self._release(lambda *a: False, listed=False), "")
 
-    def test_a_repair_that_found_no_refs_does_not_say_all_is_well(self):
-        out, err = io.StringIO(), io.StringIO()
-        result = {"status": "clean", "refs": 0, "packs": 0}
-        with patch.object(cli, "RemoteHelper"), patch("git_remote_seafile.config.RemoteConfig.load"), \
-                patch("git_remote_seafile.repair.repair_remote", return_value=result), \
-                patch("sys.stdout", out), patch("sys.stderr", err):
-            code = cli._cmd_repair(["seafile://lib/mistyped"])
-        self.assertEqual(code, 1, out.getvalue())
-        self.assertIn("there is no branch or tag at this URL", err.getvalue())
 
     def test_a_restart_into_utf8_mode_that_fails_is_said(self):
         err = io.StringIO()

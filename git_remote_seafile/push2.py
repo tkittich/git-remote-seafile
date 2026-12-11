@@ -64,6 +64,14 @@ class _NothingToWrite(Exception):
     """Every ref this push meant to change has moved since it decided."""
 
 
+def _clashing_ref(name: str, refs: "dict[str, str]") -> "str | None":
+    """A ref that cannot exist beside *name*: git keeps refs as files, so ``refs/heads/a`` and ``refs/heads/a/b`` are never both there."""
+    for other in refs:
+        if other != name and (other.startswith(name + "/") or name.startswith(other + "/")):
+            return other
+    return None
+
+
 def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tuple[list[Update], dict[str, str]]":
     """``(updates, {ref: reason it is refused})`` for the specs, judged against *state* and writing nothing."""
     refs = {} if state is None else state.refs
@@ -91,8 +99,12 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
         if not local:
             refused[dst] = "local ref does not exist"
             continue
+        clash = _clashing_ref(dst, refs) if remote is None else None
+        if clash is not None:
+            refused[dst] = f"{dst} cannot be created: {clash} exists, and a branch or tag cannot be inside another"
+            continue
         wanted = None if state is None else state.object_format
-        if wanted is not None and refs and _FORMAT_OF_WIDTH.get(len(local)) != wanted:
+        if wanted is not None and _FORMAT_OF_WIDTH.get(len(local)) != wanted:          # the log's own record: it holds even when every ref is gone
             refused[dst] = (f"the remote repository holds {wanted} objects and this repository is "
                             f"{_FORMAT_OF_WIDTH.get(len(local), '?')}; push to a remote of the same object format")
             continue
@@ -260,7 +272,9 @@ class _Entry:
         applied: list[Update] = []
         for upd in self.updates:
             now = refs.get(upd.dst)
-            if not (upd.force and not upd.leased) and now != upd.expected:
+            if upd.local and now is None and _clashing_ref(upd.dst, refs) is not None:
+                self.stale[upd.dst] = f"{upd.dst} cannot be created: another branch or tag was pushed meanwhile that it would sit inside or contain"
+            elif not (upd.force and not upd.leased) and now != upd.expected:
                 self.stale[upd.dst] = "fetch first" if upd.local else _moved(now)
             elif upd.local is None and now is None:
                 self.stale[upd.dst] = "remote ref does not exist"

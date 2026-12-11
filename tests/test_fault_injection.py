@@ -74,10 +74,9 @@ class TestAWriteThatFailsOnceLosesNothing(E2ETestCase):
                     self.stub.faults.pop("fail_write_n", None)
                 tip = self._tip(src, name)
                 if tip is None and not with_baseline and not any(
-                        key.startswith(f"/{name}/refs/") for key in self.stub.files.get(REPO_ID, {})):
-                    # A first push that stored its pack and failed before the ref: the helper refuses
-                    # to call that an empty repository (DESIGN section 5, "packfiles with no listable
-                    # ref"), loudly, and the same push again heals it.  Nothing is lost.
+                        key.startswith(f"/{name}/log/") for key in self.stub.files.get(REPO_ID, {})):
+                    # A first push that stored its pack and failed before the log entry: the helper refuses to call that an empty repository
+                    # (DESIGN section 5, "packfiles with no listable ref"), loudly, and the same push again heals it.  Nothing is lost.
                     tip = ""
                 self.assertIsNotNone(tip, "the remote cannot be listed after one failed write")
                 self.assertIn(tip, {old or "", new}, "main is neither the old commit nor the new one")
@@ -86,12 +85,6 @@ class TestAWriteThatFailsOnceLosesNothing(E2ETestCase):
                 again = run_git(["push", "-u", "origin", "main"], src, self.env, check=False)
                 self.assertEqual(again.returncode, 0, again.stderr)
                 self.assertEqual(self._tip(src, name), new)
-                # A HEAD that could not be set is said in the push's own words, with the command that
-                # sets it; a repeated push has nothing to push and does not retry it.  Anything else
-                # must leave a default branch.
-                if "default branch (HEAD) could not be set" not in pushed.stderr:
-                    self.assertIn(f"/{name}/HEAD", self.stub.files.get(REPO_ID, {}),
-                                  "no default branch (HEAD) and no warning about it")
                 clone = self.work / f"clone-{name}"
                 run_git(["clone", "-b", "main", self.url(name), str(clone)], self.work, self.env)
                 self.assertEqual((clone / "b.txt").read_text(encoding="utf-8").replace("\r\n", "\n"), "two\n")

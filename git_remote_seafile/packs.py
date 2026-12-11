@@ -12,6 +12,7 @@ import tempfile
 from typing import Any
 
 from .client import SeafileClient, SeafileAPIError
+from .fence2 import PLACEHOLDER_STEM
 from .git_util import install_packfile, remove_tree
 
 #: Lowercase only.  Git writes pack names as lowercase hex, and a name that
@@ -64,7 +65,8 @@ def check_remote_has_packs(client: SeafileClient, repo_id: str, remote_pack_dir:
     entries = client.list_dir(repo_id, remote_pack_dir)  # 404 -> []; failures raise
     if not isinstance(entries, list):
         return False
-    return any(e.get("name", "").endswith(".pack") for e in entries if isinstance(e, dict))
+    # The placeholder pack of a repository in format 2 holds no object: it keeps older versions out and is not content (a first push that failed leaves it).
+    return any(e.get("name", "").endswith(".pack") and not e.get("name", "").startswith(PLACEHOLDER_STEM) for e in entries if isinstance(e, dict))
 
 
 #: Bumped if the on-disk shape changes; an unrecognised version is ignored
