@@ -14,7 +14,7 @@ from typing import Any
 from ..client import SeafileAPIError, SeafileConnectionError
 from . import hashcache
 from . import progress
-from . import names, overlay_ops
+from . import freshness, names, overlay_ops
 from . import overlay as ov
 from .names import NamesError
 from .overlay_put import FileSpec, sha256_file
@@ -118,6 +118,18 @@ def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan",
     if any(folders.get(_nfc(f)) != t for f, t in plan.folders.items()):          # a folder's time alone is a change to store
         return False
     return bool(plan.specs or plan.folders)
+
+
+def _objects_listed(writer: Any, view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> bool:
+    """Whether every object those files name is on the server at its size.  The view only says what was stored once; a person deletes the local copy after "already there", so the bytes are looked for.
+    A listing that cannot be proved answers no: the ordinary put then says what is wrong."""
+    wanted = {view[sp.path][0]: view[sp.path][1] for sp in plan.specs}
+    try:
+        found = writer.presence_folder_by_folder(sorted(wanted), writer.fresh_root(), writer.fresh_root,
+                                                 gave_up="the store kept changing while it was looked at")
+    except (freshness.NotFresh, StoreError, SeafileAPIError):
+        return False
+    return all(found.get(sha) == size for sha, size in wanted.items())
 
 
 def _nfc(path: str) -> str:
@@ -296,7 +308,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             view0 = st0.view_entries()
             beat.set(f"reading {_n(len(plan.specs), 'file')}, {_size(plan.bytes)}")
             known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
-            if _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0):
+            if _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, view0, plan):
                 p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
                 ran = _housekeep_daily(m, p, sess)                          # a cron that puts an unchanged folder every night is a command like any other
                 p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped, **({"housekeeping": ran} if ran else {})})

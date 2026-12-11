@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import pathlib
 import sys
 import unittest
@@ -63,6 +64,18 @@ class TheRepeats(_Cli):
         out = self.ok("put", "a.txt")
         self.assertIn("already there", out)
         self.assertEqual(len(self.writer.read_store().layers), n)
+
+    def test_a_put_whose_object_is_gone_from_the_server_stores_it_again(self):
+        """It said "already there" from the names alone, and a person deletes the local copy after that."""
+        self.write("a.txt", b"one")
+        self.ok("put", "a.txt")
+        sha = hashlib.sha256(b"one").hexdigest()
+        gone = [k for k in self.stub.files[self.rid] if k.endswith("/" + sha)]
+        self.assertEqual(len(gone), 1)
+        del self.stub.files[self.rid][gone[0]]
+        out = self.ok("put", "a.txt")
+        self.assertNotIn("already there", out)
+        self.assertEqual(self.stub.files[self.rid][gone[0]], b"one")
 
     def test_same_size_and_time_but_different_bytes_is_not_already_there(self):
         import os
