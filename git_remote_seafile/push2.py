@@ -17,7 +17,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
-from . import remote2, repolog
+from . import fence2, remote2, repolog
 from .client import SeafileAPIError, UploadCorruptedError
 from .git_util import (
     HEX_SHA_RE, GitError, create_packfile, get_git_dir, get_objects_to_push, is_ancestor, remove_tree, rev_parse, run_git,
@@ -232,6 +232,8 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
         head = remote2.read_log(helper)
         helper._log, helper._log_read = head, True
         state = None if head is None else head.state
+        if not _fence_holds(helper, head, specs, reported, proto_error):
+            return
         updates, refused = _decide(helper, state, specs)
         for dst, why in refused.items():
             if dst not in reported:          # a rebuilt push judges the same specs again
@@ -273,6 +275,27 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
     for upd in updates:
         proto_error(upd.dst, f"the repository kept changing under this push ({REBUILDS} packs were built); push again")
         reported.add(upd.dst)
+
+
+def _fence_holds(helper: Any, head: "repolog.Head | None", specs: list[str], reported: set[str],
+                 proto_error: Callable[[str, object], None]) -> bool:
+    """Keep older versions out (fence2): write back what is missing, and stop when one of them has written into the repository."""
+    client, rid, path = helper.client, helper.repo_id, helper.repo_path
+    if head is not None:
+        found = fence2.strays(client, rid, path, head.state.taken_in)
+        if found:
+            reason = (f"an older version of git-remote-seafile wrote into this repository ({', '.join(found[:3])}); "
+                      "it has to be taken in before anything else is pushed: run 'git-remote-seafile upgrade <url>'")
+            for spec in specs:
+                dst = helper._spec_destination(spec)
+                proto_error(dst, reason)
+                reported.add(dst)
+            return False
+    for what in fence2.put_back(client, rid, path):
+        if head is not None:
+            sys.stderr.write(f"Note: {what} was missing from this repository and has been written again.\n")
+            sys.stderr.flush()
+    return True
 
 
 def _moved(now: "str | None") -> str:

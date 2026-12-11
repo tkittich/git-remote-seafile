@@ -246,6 +246,8 @@ With the released rule (no delete of a name that cannot be proved one's own), tw
 |---|---|---|
 | An old client's `unlock --force` after `upgrade` | One old push can write into the old layout. The next 0.12 write sees it and stops until `upgrade` takes it in; nothing the log names is touched | LIMIT (detected, not prevented) |
 | The library is restored, then a cleanup runs on a machine that never saw the newer state | Retired files may be forgotten before their month. The restored repository does not need them | LIMIT (recovery time only) |
+| An older version (0.8, 0.9, 0.10) meets a repository in format 2 | Its ls-remote, clone, `fetch --prune`, push and gc all fail and change nothing; the empty marker, the valid empty pack and the never-expiring ticket are what do it | GUARD: `test_fence2::OldClientTests::test_v0_10_23` (also v0.9.13, v0.8.0; opt-in, `GRS_OLD_CLIENTS=1`; 3 minutes). Not yet run: tags 0.1 to 0.7, 0.11.3, the 0.12 release candidates, `unlock --force`, and a real server (does it accept an empty file as the marker?) |
+| A push finds a file an older version wrote under `refs/` | It stops, writes nothing, and says an older version wrote there | GUARD: `test_fence2::StrayTests::test_a_ref_file_an_old_client_wrote_stops_the_push` |
 | `upgrade` cannot be undone | It only goes forward; a rerun from any machine finishes it. Everything that can stop it is checked before the first write | by design |
 | The log is damaged and there are two possible histories | `repair` keeps both: one as the repository, the other's differing branches as `<name>-before-damage`. A deleted branch can reappear | by design |
 | A repair marks a file as damaged | It is never deleted, so its space is not freed | LIMIT |

@@ -11,7 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
 
-from git_remote_seafile import push2, repolog  # noqa: E402
+from git_remote_seafile import fence2, push2, repolog  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -79,7 +79,8 @@ class CreateAndUpdateTests(PushCase):
         self.push("-u", "origin", "main")
         self.assertEqual(self.head().state.refs, {"refs/heads/main": self.sha("main")})
         self.assertEqual(self.head().seq, 0)
-        self.assertFalse([p for p in self.files if "/refs/" in p or p.endswith("/HEAD")], "no ref files in format 2")
+        refs = [p for p in self.files if "/refs/" in p or p.endswith("/HEAD")]
+        self.assertEqual(refs, [f"{REPO}/refs/heads/{fence2.MARKER_NAME}"], "no ref files in format 2: only the fence's marker")
         dst = self.clone("c")
         self.assertEqual((dst / "README.txt").read_text(encoding="utf-8").replace("\r\n", "\n"), "one\n")
 
