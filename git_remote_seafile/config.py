@@ -14,14 +14,6 @@ from .git_util import (
     run_git,
 )
 
-#: The automatic tail merge's download budget, as a multiple of the largest
-#: pack the helper creates (`seafile.gcmaxpackmib`): 2 GiB at the default 1 GiB.
-#: Measured against a real server (soak, 2026-10-13): merging costs about
-#: 0.05 s per MiB end to end (64 MiB/s down, 32 MiB/s up), and the push lock is
-#: held throughout, so 2 GiB is roughly a minute and a half during which other
-#: pushers see "locked".  It used to be a second key (`seafile.gcmaxmib`) and
-#: 8 x -- a six-minute hold.
-GC_BUDGET_FACTOR = 2
 
 def remote_cap_key(remote_name: str | None) -> str | None:
     """The git config key that holds one remote's pack cap, or ``None`` without a remote name.
@@ -110,14 +102,9 @@ class RemoteConfig:
     lock_timeout: int
     lock_lease: int
     lock_settle: int
-    auto_gc: bool
     gc_threshold: int
     # Defaults at the dataclass level too, so constructing a config directly
     # (tests, embedded callers) never needs to know every knob.
-    # The budget is *derived* from gc_max_pack_mib by load(); the field
-    # stays so a config can still be constructed directly (tests, embedded
-    # callers) with an explicit value.
-    gc_max_mib: int = GC_BUDGET_FACTOR * 1024
     #: The largest pack the helper writes (``pack-objects --max-pack-size``),
     #: for pushes, tail merges and full gc alike.  Seafile deployments cap a
     #: single request -- measured on one server: 1.75 GiB accepted, 2 GiB reset --
@@ -155,9 +142,6 @@ class RemoteConfig:
         a race guard rather than the lock itself.  Only a negative value -- a
         settlement window that would elapse before it started -- is refused.
         """
-        # Annotated because the literal alone infers ``dict[str, int]`` -- bool
-        # is a subtype of int, so ``auto_gc`` does not widen it -- and that
-        # cannot then be splatted into the dataclass's ``auto_gc: bool`` field.
         # These read every scope, repository-local included, on purpose: the
         # lease a contender honours travels in the holder's ticket (see
         # RemoteLock._is_lock_active), so a repo-local value reaches only the
@@ -168,7 +152,6 @@ class RemoteConfig:
             "lock_timeout": get_git_config_int("seafile.locktimeout", 60),
             "lock_lease": get_git_config_int("seafile.locklease", 60),
             "lock_settle": default_lock_settle(),
-            "auto_gc": get_git_config_bool("seafile.autogc", True),
             "gc_threshold": get_git_config_int("seafile.gcthreshold", 20),
             # Per-pack freeze threshold for the tail merge: packs at or above
             # this size are left where they stand, so each cycle moves only the
@@ -199,7 +182,6 @@ class RemoteConfig:
         if values["gc_max_pack_mib"] < 1:
             fallbacks.append(f"{cap_key}={values['gc_max_pack_mib']} -> 1024")
             values["gc_max_pack_mib"] = 1024
-        values["gc_max_mib"] = GC_BUDGET_FACTOR * values["gc_max_pack_mib"]
         if fallbacks:
             sys.stderr.write(
                 "Warning: implausible seafile.* config ignored ("

@@ -7,7 +7,6 @@ import os
 import sys
 import tempfile
 import time
-from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
@@ -71,6 +70,7 @@ from .git_util import (
     rev_parse,
     get_git_dir,
     get_git_config,
+    get_git_config_bool,
     remove_tree,
     run_git,
     sweep_stale_scratch,
@@ -311,9 +311,6 @@ class RemoteHelper:
     #: once per push under the lock; ``None`` is "no ref to read" or "could not
     #: tell", and the string ``"unprobed"`` is "not asked yet".  Reset per push.
     _remote_width: "int | None | str" = "unprobed"
-    #: Upload rate (MiB/s) this push measured, or ``None`` when it moved too little
-    #: to tell; lowers the automatic merge's download budget on a slow link.
-    _push_link_mibs: float | None = None
 
     def __init__(self, remote_name: str, url: str, client: SeafileClient | None = None):
         self.remote_name = remote_name
@@ -1311,8 +1308,6 @@ class RemoteHelper:
             held_before = self._pack_names_on_remote(pack_dir)
             landed: dict[str, int] = {}
             held_ok: dict[str, int] = {}   # held at our size: checked again, never ours to delete
-            self._push_link_mibs = None
-            sent_bytes, sent_seconds = 0, 0.0
             for up_sha, up_pack, up_idx in uploads:
                 up_size = len(up_pack) if isinstance(up_pack, (bytes, bytearray)) else Path(up_pack).stat().st_size
                 sys.stderr.write(f"Uploading packfile pack-{up_sha[:8]} ({format_bytes(up_size)})...\n")
@@ -1344,7 +1339,6 @@ class RemoteHelper:
                     held_ok[pack_name] = up_size
                 if have_idx and have_pack:
                     continue
-                started = time.monotonic()
                 idx_sent = False
                 try:
                     if not have_idx:
@@ -1352,7 +1346,6 @@ class RemoteHelper:
                             self.repo_id, pack_dir, idx_name, up_idx, replace=True
                         )
                         idx_sent = True
-                    started = time.monotonic()
                     if not have_pack:
                         self.client.upload_file(
                             self.repo_id,
@@ -1399,16 +1392,11 @@ class RemoteHelper:
                             )
                     raise _UploadRefused(up_size, status, ex) from ex
                 if not have_pack:
-                    sent_bytes += up_size
-                    sent_seconds += time.monotonic() - started
                     landed[pack_name] = up_size
                 if not have_idx:
                     landed[idx_name] = (
                         len(up_idx) if isinstance(up_idx, (bytes, bytearray)) else Path(up_idx).stat().st_size
                     )
-            from .gc import link_rate_mibs
-
-            self._push_link_mibs = link_rate_mibs(sent_bytes, sent_seconds)
             try:
                 self._verify_packs_landed(pack_dir, {**held_ok, **landed})
             except Exception as verify_failure:
@@ -1858,107 +1846,29 @@ class RemoteHelper:
         sys.stdout.write(f"ok {dst}\n")
         return True
 
-    def _auto_gc_advice(self, session_config: RemoteConfig) -> int:
-        """Decide whether a tail merge is due, and tell the user what applies.
-
-        Returns the movable-pack count when one should run after the lock is
-        released, else 0.  Only *decides*: running it under the push lock
-        self-deadlocks, because tail_merge acquires the same lock and
-        RemoteLock is not reentrant.
-        """
+    def _gc_advice(self, session_config: RemoteConfig) -> None:
+        """Say, once a day, when merging the small packs is worth running.  A push deletes nothing itself."""
         try:
+            if get_git_config("seafile.autogc") and get_git_config_bool("seafile.autogc", False):
+                sys.stderr.write(
+                    "\nNotice: seafile.autogc was removed in 0.12: a push deletes nothing on the server. "
+                    f"Run 'git-remote-seafile gc {mask_url(self.raw_url)} --tail' to merge the small packs.\n\n"
+                )
+                sys.stderr.flush()
             pack_entries = self.client.list_dir(self.repo_id, self._full_path("objects/pack"))
-            freeze_at = session_config.freeze_bytes
-            # Movable vs frozen is decided by size alone -- the same split
-            # tail_merge makes under the lock, so this decision cannot drift
-            # from what the merge itself will do.
-            pack_info = [
-                (e["name"], int(e.get("size") or 0))
-                for e in pack_entries if e["name"].endswith(".pack")
-            ]
-            movable_count = sum(1 for _, size in pack_info if size < freeze_at)
-            movable_bytes = sum(size for _, size in pack_info if size < freeze_at)
-            threshold = session_config.gc_threshold
-            auto_gc = session_config.auto_gc
-
-            if movable_count < threshold:
-                return 0
-            # Tail merge downloads only the small packs and re-uploads their
-            # union.  Above the download budget it merges the smallest packs
-            # that fit (tail_merge re-decides under the lock); only when not
-            # even two fit does it defer to a manual off-hours run.
-            from .gc import auto_merge_budget, select_within_budget
-
-            budget = auto_merge_budget(session_config, self._push_link_mibs)
-            if (
-                auto_gc
-                and movable_bytes > budget
-                and not select_within_budget(
-                    [(name, size) for name, size in pack_info if size < freeze_at], budget
-                )
-            ):
-                sys.stderr.write(
-                    f"\nNotice: Movable packs total {movable_bytes / (1024**3):.1f} GiB across "
-                    f"{movable_count} packfile(s), above the automatic download budget "
-                    f"({budget // (1024 * 1024)} MiB"
-                    + (
-                        f", lowered to {self._push_link_mibs:.1f} MiB/s x 150 s by this push's own "
-                        "upload rate"
-                        if self._push_link_mibs and budget < session_config.gc_max_mib * 1024 * 1024
-                        else ", 2 x seafile.gcmaxpackmib"
-                    )
-                    + ").\n"
-                    f"Auto tail-merge was deferred: it downloads and re-uploads those packs.\n"
-                    f"Run 'git-remote-seafile gc {mask_url(self.raw_url)}' manually when the time cost suits.\n\n"
-                )
-                sys.stderr.flush()
-                return 0
-            if auto_gc:
-                return movable_count
-            if _notice_due(self.raw_url):
-                sys.stderr.write(
-                    f"\nNotice: Remote repository has {movable_count} small packfiles (threshold: {threshold}), "
-                    f"totaling {movable_bytes / (1024**3):.1f} GiB.\n"
-                    f"Tip: Run 'git-remote-seafile gc {mask_url(self.raw_url)}' to optimize remote storage,\n"
-                    f"     or run 'git config seafile.autogc true' to enable automatic tail merge\n"
-                    f"     (an automatic run merges at most 2 x seafile.gcmaxpackmib of the smallest packs).\n\n"
-                )
-                sys.stderr.flush()
+            # The same split of small and frozen packs that ``gc --tail`` makes.
+            small = [int(e.get("size") or 0) for e in pack_entries
+                     if e["name"].endswith(".pack") and int(e.get("size") or 0) < session_config.freeze_bytes]
+            if len(small) < session_config.gc_threshold or not _notice_due(self.raw_url):
+                return
+            sys.stderr.write(
+                f"\nNotice: Remote repository has {len(small)} small packfiles (threshold: "
+                f"{session_config.gc_threshold}), totaling {sum(small) / (1024**3):.1f} GiB.\n"
+                f"Tip: Run 'git-remote-seafile gc {mask_url(self.raw_url)} --tail' to merge them.\n\n"
+            )
+            sys.stderr.flush()
         except Exception:
             pass
-        return 0
-
-    def _run_auto_tail_merge(self, movable_count: int, session_config: RemoteConfig) -> None:
-        """Merge the small packs, after the push lock is released.
-
-        It must never disturb the per-ref ok/error lines already written: the
-        push succeeded, and a tail-merge problem is a separate, recoverable
-        event (gc can always be run by hand).  Under genuine contention with
-        another machine this may still time out, which is correct -- it just
-        must not self-inflict it.
-        """
-        try:
-            sys.stderr.write(
-                f"Auto-merging remote repository tail ({movable_count} small packfiles detected)...\n"
-            )
-            sys.stderr.flush()
-            from .gc import tail_merge
-
-            # The threshold and budget are re-checked inside, under the lock, so
-            # growth between this decision and the merge is covered.
-            # The push is already done, so an optional merge does not queue for long: with the
-            # session's wait it could hold ``git push`` open behind another's large upload.
-            tail_merge(
-                self.client,
-                self.repo_id,
-                self.repo_path,
-                config=replace(session_config, lock_timeout=min(session_config.lock_timeout, 15)),
-                verbose=True,
-                link_mibs=self._push_link_mibs,
-            )
-        except Exception as ex:
-            sys.stderr.write(f"Auto tail-merge skipped: {_flatten(ex)}\n")
-            sys.stderr.flush()
 
     def _warn_without_history(self) -> None:
         """Say once per push when the library keeps no history, the only undo on the server.
@@ -2042,13 +1952,11 @@ class RemoteHelper:
             sys.stdout.flush()
             return
 
-        auto_gc_movable_count = 0
         reported: set[str] = set()
         session_config: RemoteConfig | None = None
 
         try:
-            # Loaded once and reused for the push lock and the post-lock tail
-            # merge, so these values resolve through one documented dataclass.
+            # Loaded once and reused, so these values resolve through one documented dataclass.
             session_config = RemoteConfig.load(self.remote_name)
             self._warn_without_history()
             with RemoteLock(self.client, self.repo_id, self.repo_path, config=session_config) as lock:
@@ -2101,7 +2009,7 @@ class RemoteHelper:
                             sys.stderr.flush()
                         reported.add(upd.dst)
 
-                auto_gc_movable_count = self._auto_gc_advice(session_config)
+                self._gc_advice(session_config)
         except Exception as lock_err:
             for spec in push_specs:
                 dst = self._spec_destination(spec)
@@ -2109,9 +2017,6 @@ class RemoteHelper:
                     _proto_error(dst, lock_err)
             sys.stderr.write(f"\nPush failed: {lock_err}\n")
             sys.stderr.flush()
-
-        if auto_gc_movable_count and session_config is not None:
-            self._run_auto_tail_merge(auto_gc_movable_count, session_config)
 
         sys.stdout.write("\n")
         sys.stdout.flush()

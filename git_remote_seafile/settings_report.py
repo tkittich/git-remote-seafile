@@ -29,10 +29,8 @@ class Setting(NamedTuple):
 #: nothing is set; a test compares it with :meth:`RemoteConfig.load` so the two
 #: cannot drift.
 SETTINGS: tuple[Setting, ...] = (
-    Setting("seafile.autogc", None, "true", False,
-            "merge the remote's small packs after a push"),
     Setting("seafile.gcthreshold", None, "20", False,
-            "small packs at which the merge (or the gc tip) triggers"),
+            "small packs at which a push suggests gc --tail"),
     Setting("seafile.gcmaxpackmib", None, "1024", False,
             "largest pack the helper writes, in MiB; lower it behind a proxy with a body limit "
             "(remote.<name>.seafilegcmaxpackmib sets it for one remote)"),
@@ -50,7 +48,6 @@ SETTINGS: tuple[Setting, ...] = (
 def _effective(setting: Setting, cfg: RemoteConfig) -> str:
     """The value the helper acts on, for the keys ``RemoteConfig`` resolves."""
     attr = {
-        "seafile.autogc": "auto_gc",
         "seafile.gcthreshold": "gc_threshold",
         "seafile.gcmaxpackmib": "gc_max_pack_mib",
         "seafile.locktimeout": "lock_timeout",

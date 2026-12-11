@@ -272,7 +272,6 @@ class RealServerTests(unittest.TestCase):
     def _round_trip(self, name, fmt):
         url = self._url(name)
         src = self._repo(f"src_{name}", fmt)
-        self._git(["config", "seafile.autogc", "true"], src)
         self._git(["config", "seafile.gcthreshold", "3"], src)
         self._git(["remote", "add", "origin", url], src)
         for n in range(4):
@@ -389,7 +388,6 @@ class RealServerTests(unittest.TestCase):
         """
         name = "gc_manual"
         src = self._repo(f"src_{name}")
-        self._git(["config", "seafile.autogc", "false"], src)
         self._git(["config", "seafile.gcthreshold", "3"], src)
         self._git(["remote", "add", "origin", self._url(name)], src)
         for n in range(5):

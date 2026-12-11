@@ -7,7 +7,6 @@ import io
 import json
 import os
 import tempfile
-import time
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
@@ -420,70 +419,6 @@ class TestRemoteHelper(unittest.TestCase):
             with self.assertRaises(TransferAborted) as caught:
                 h._upload_push_pack(lock, pending)
         self.assertIn("aborting the upload", str(caught.exception))
-
-    @patch("git_remote_seafile.helper.rev_parse", return_value="sha123")
-    @patch("git_remote_seafile.helper.is_ancestor", return_value=True)
-    @patch("git_remote_seafile.helper.get_objects_to_push", return_value=[])
-    @patch("git_remote_seafile.gc.tail_merge")
-    def test_auto_gc_defers_on_a_slow_link_the_push_itself_measured(
-        self, mock_merge, mock_objs, mock_ancestor, mock_rev
-    ):
-        """B4: the 2 GiB budget was calibrated on a 32 MiB/s server (a minute and
-        a half); at 1 MiB/s it is over an hour inside the ``git push``.  The rate
-        the push just measured caps the budget at what that link moves in 150 s
-        each way."""
-        h = make_helper()
-        h.client = MagicMock()
-        h.repo_id = "repo1"
-        h.repo_path = "/git-repo"
-        h.raw_url = "seafile://repo/path"
-        h._refs_cache = {}
-        h._push_link_mibs = 0.005       # budget 0.75 MiB: not even two 1 MiB packs
-        mi_b = 1024**2
-        h.client.list_dir.return_value = [
-            {"name": f"pack-{i}.pack", "size": mi_b} for i in range(9)
-        ]
-        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, auto_gc=True, gc_threshold=3,
-                           gc_max_mib=8192, gc_max_pack_mib=4096)
-        err = io.StringIO()
-        with patch("sys.stderr", err):
-            advice = h._auto_gc_advice(cfg)
-        self.assertEqual(advice, 0)
-        self.assertIn("lowered to 0.0 MiB/s x 150 s by this push's own upload rate", err.getvalue())
-        mock_merge.assert_not_called()
-
-    @patch("git_remote_seafile.helper.rev_parse", return_value="a" * 40)
-    def test_a_push_of_a_real_size_measures_the_link_for_the_merge_that_may_follow(self, _rev):
-        from git_remote_seafile.helper import _PendingUpdate
-
-        h = make_helper()
-        h.client = MagicMock()
-        h.repo_id = "repo1"
-        h.repo_path = "/git-repo"
-        h._refs_cache = {}
-        h.client.list_dir.side_effect = lambda rid, path: [
-            {"name": f"pack-{'1' * 40}.pack", "size": 9 * 1024 * 1024},
-            {"name": f"pack-{'1' * 40}.idx", "size": 5},
-        ] if h.client.upload_file.called else []     # not held before the push
-        lock = MagicMock()
-        lock.maybe_renew.return_value = False
-
-        def slow_upload(_rid, _dir, name, _content, **_kw):
-            # A real upload takes time.  Without this the fake finishes inside one
-            # tick of Windows' 15.6 ms monotonic clock on Python 3.10, the elapsed
-            # time reads 0.0, and "too fast to time" is the correct answer.
-            if name.endswith(".pack"):
-                time.sleep(0.06)
-            return True
-
-        h.client.upload_file.side_effect = slow_upload
-        pending = [_PendingUpdate("refs/heads/main", "1" * 40, None, False)]
-        with patch("git_remote_seafile.helper.get_objects_to_push", return_value=["x"]), \
-                patch("git_remote_seafile.helper.create_packfile",
-                      return_value=("1" * 40, b"P" * (9 * 1024 * 1024), b"idx00")):
-            h._upload_push_pack(lock, pending)
-        self.assertIsNotNone(h._push_link_mibs)
-        self.assertGreater(h._push_link_mibs, 0)
 
     def test_reading_the_remote_refs_renews_the_lease_before_the_pack_is_built(self):
         """B5: ~33 ms a ref on a real server, so a few thousand refs outlast a 60 s
@@ -1385,152 +1320,6 @@ class TestRemoteHelper(unittest.TestCase):
         self.assertIn("ownership is unproven", output)
         self.assertNotIn("another client took over", output)
         h.client.upload_file.assert_not_called()
-
-    @patch("git_remote_seafile.helper.rev_parse", return_value="sha123")
-    @patch("git_remote_seafile.helper.is_ancestor", return_value=True)
-    @patch("git_remote_seafile.helper.get_objects_to_push", return_value=[])
-    def test_auto_gc_notification_when_disabled(self, mock_objs, mock_ancestor, mock_rev):
-        h = make_helper()
-        h.client = MagicMock()
-        h.repo_id = "repo1"
-        h.repo_path = "/git-repo"
-        h.raw_url = "seafile://repo/path"
-        h._refs_cache = {}
-
-        # 22 small remote packfiles -> threshold is 20, auto-gc disabled
-        h.client.list_dir.return_value = [{"name": f"pack-{i}.pack"} for i in range(22)]
-        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, auto_gc=False, gc_threshold=20)
-
-        err = io.StringIO()
-        with patch("sys.stderr", err), \
-             patch("git_remote_seafile.helper.RemoteLock"), \
-             patch("git_remote_seafile.helper._notice_due", return_value=True), \
-             patch("git_remote_seafile.helper.RemoteConfig.load", return_value=cfg):
-            h.cmd_push(["refs/heads/main:refs/heads/main"])
-
-        self.assertIn("Notice: Remote repository has 22 small packfiles", err.getvalue())
-        self.assertIn("Tip: Run 'git-remote-seafile gc", err.getvalue())
-
-    @patch("git_remote_seafile.helper.rev_parse", return_value="sha123")
-    @patch("git_remote_seafile.helper.is_ancestor", return_value=True)
-    @patch("git_remote_seafile.helper.get_objects_to_push", return_value=[])
-    @patch("git_remote_seafile.gc.tail_merge")
-    def test_auto_gc_triggered_when_enabled(self, mock_merge, mock_objs, mock_ancestor, mock_rev):
-        h = make_helper()
-        h.client = MagicMock()
-        h.repo_id = "repo1"
-        h.repo_path = "/git-repo"
-        h.raw_url = "seafile://repo/path"
-        h._refs_cache = {}
-
-        # 22 small remote packfiles -> threshold is 20, auto-gc enabled
-        h.client.list_dir.return_value = [{"name": f"pack-{i}.pack"} for i in range(22)]
-        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, auto_gc=True, gc_threshold=20)
-
-        with patch("git_remote_seafile.helper.RemoteLock"), \
-             patch("git_remote_seafile.helper.RemoteConfig.load", return_value=cfg):
-            h.cmd_push(["refs/heads/main:refs/heads/main"])
-
-        mock_merge.assert_called_once_with(
-            h.client, "repo1", "/git-repo", config=cfg, verbose=True, link_mibs=None,
-        )
-
-    @patch("git_remote_seafile.helper.rev_parse", return_value="sha123")
-    @patch("git_remote_seafile.helper.is_ancestor", return_value=True)
-    @patch("git_remote_seafile.helper.get_objects_to_push", return_value=[])
-    @patch("git_remote_seafile.gc.tail_merge")
-    def test_auto_gc_counts_only_small_packs_toward_the_threshold(self, mock_merge, mock_objs, mock_ancestor, mock_rev):
-        # Frozen packs (at or above seafile.gcmaxpackmib) are part of the
-        # bounded floor: they must not re-arm the threshold on their own.
-        h = make_helper()
-        h.client = MagicMock()
-        h.repo_id = "repo1"
-        h.repo_path = "/git-repo"
-        h.raw_url = "seafile://repo/path"
-        h._refs_cache = {}
-
-        # 2 small packs plus 30 frozen ones: the total count crosses the
-        # threshold, but the *movable* count does not.
-        mi_b = 1024**2
-        packs = (
-            [{"name": f"pack-small-{i}.pack", "size": mi_b // 2} for i in range(2)]
-            + [{"name": f"pack-big-{i}.pack", "size": 2 * mi_b} for i in range(30)]
-        )
-        h.client.list_dir.side_effect = lambda rid, path: packs if "objects/pack" in path else []
-        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, auto_gc=True, gc_threshold=20,
-                           gc_max_pack_mib=1)
-
-        err = io.StringIO()
-        with patch("sys.stderr", err), \
-             patch("git_remote_seafile.helper.RemoteLock"), \
-             patch("git_remote_seafile.helper.RemoteConfig.load", return_value=cfg):
-            h.cmd_push(["refs/heads/main:refs/heads/main"])
-
-        self.assertEqual(err.getvalue(), "")
-        mock_merge.assert_not_called()
-
-    @patch("git_remote_seafile.helper.rev_parse", return_value="sha123")
-    @patch("git_remote_seafile.helper.is_ancestor", return_value=True)
-    @patch("git_remote_seafile.helper.get_objects_to_push", return_value=[])
-    @patch("git_remote_seafile.gc.tail_merge")
-    def test_auto_gc_defers_when_not_even_two_packs_fit_the_budget(self, mock_merge, mock_objs, mock_ancestor, mock_rev):
-        # Enough *small* packs to cross the threshold, but not even the two
-        # smallest fit the download budget: auto-gc must notice and defer
-        # instead of round-tripping that much mid-push.
-        h = make_helper()
-        h.client = MagicMock()
-        h.repo_id = "repo1"
-        h.repo_path = "/git-repo"
-        h.raw_url = "seafile://repo/path"
-        h._refs_cache = {}
-
-        # 9 packs of ~1 MiB each: every one is movable (under the 2 MiB freeze
-        # threshold), and the 1 MiB budget holds only one of them.
-        mi_b = 1024**2
-        h.client.list_dir.return_value = [
-            {"name": f"pack-{i}.pack", "size": mi_b} for i in range(9)
-        ]
-        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, auto_gc=True, gc_threshold=3,
-                           gc_max_mib=1, gc_max_pack_mib=4)
-
-        err = io.StringIO()
-        with patch("sys.stderr", err), \
-             patch("git_remote_seafile.helper.RemoteLock"), \
-             patch("git_remote_seafile.helper.RemoteConfig.load", return_value=cfg):
-            h.cmd_push(["refs/heads/main:refs/heads/main"])
-
-        self.assertIn("Auto tail-merge was deferred", err.getvalue())
-        self.assertIn("seafile.gcmaxpackmib", err.getvalue())
-        mock_merge.assert_not_called()
-
-    @patch("git_remote_seafile.helper.rev_parse", return_value="sha123")
-    @patch("git_remote_seafile.helper.is_ancestor", return_value=True)
-    @patch("git_remote_seafile.helper.get_objects_to_push", return_value=[])
-    @patch("git_remote_seafile.gc.tail_merge")
-    def test_auto_gc_over_the_budget_still_merges_what_fits(self, mock_merge, mock_objs, mock_ancestor, mock_rev):
-        """Nine 1 MiB packs against an 8 MiB budget used to defer on every push;
-        eight of them fit, so the merge runs (tail_merge picks the subset)."""
-        h = make_helper()
-        h.client = MagicMock()
-        h.repo_id = "repo1"
-        h.repo_path = "/git-repo"
-        h.raw_url = "seafile://repo/path"
-        h._refs_cache = {}
-        mi_b = 1024**2
-        h.client.list_dir.return_value = [
-            {"name": f"pack-{i}.pack", "size": mi_b} for i in range(9)
-        ]
-        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, auto_gc=True, gc_threshold=3,
-                           gc_max_mib=8, gc_max_pack_mib=4)
-
-        err = io.StringIO()
-        with patch("sys.stderr", err), \
-             patch("git_remote_seafile.helper.RemoteLock"), \
-             patch("git_remote_seafile.helper.RemoteConfig.load", return_value=cfg):
-            h.cmd_push(["refs/heads/main:refs/heads/main"])
-
-        self.assertNotIn("was deferred", err.getvalue())
-        mock_merge.assert_called_once()
 
     @patch("git_remote_seafile.helper.install_packfile")
     @patch("git_remote_seafile.helper.get_git_dir")
@@ -3471,6 +3260,44 @@ class PruneEmptyRefParentsTests(unittest.TestCase):
         self.prune(h)
         self.prune(h, "refs/tags/a/b")
         self.assertEqual(h.client.hidden_history_risk.call_count, 1)
+
+
+
+class TestAPushSuggestsAMergeAndNeverRunsOne(unittest.TestCase):
+    def _push(self, packs, *, autogc=None):
+        h = make_helper()
+        h.client = MagicMock()
+        h.repo_id, h.repo_path, h.raw_url, h._refs_cache = "repo1", "/git-repo", "seafile://repo/path", {}
+        h.client.list_dir.side_effect = lambda rid, path: packs if "objects/pack" in path else []
+        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, gc_threshold=20, gc_max_pack_mib=1)
+        err = io.StringIO()
+        with patch("sys.stderr", err), patch("git_remote_seafile.gc.tail_merge") as merge, \
+                patch("git_remote_seafile.helper.RemoteLock"), \
+                patch("git_remote_seafile.helper.rev_parse", return_value="sha123"), \
+                patch("git_remote_seafile.helper.is_ancestor", return_value=True), \
+                patch("git_remote_seafile.helper.get_objects_to_push", return_value=[]), \
+                patch("git_remote_seafile.helper.get_git_config", return_value=autogc), \
+                patch("git_remote_seafile.helper.get_git_config_bool", return_value=autogc == "true"), \
+                patch("git_remote_seafile.helper._notice_due", return_value=True), \
+                patch("git_remote_seafile.helper.RemoteConfig.load", return_value=cfg):
+            h.cmd_push(["refs/heads/main:refs/heads/main"])
+        merge.assert_not_called()
+        return err.getvalue()
+
+    def test_many_small_packs_draw_a_tip(self):
+        said = self._push([{"name": f"pack-{i}.pack"} for i in range(22)])
+        self.assertIn("Notice: Remote repository has 22 small packfiles", said)
+        self.assertIn("--tail' to merge them", said)
+
+    def test_large_packs_do_not_count(self):
+        mi_b = 1024 ** 2
+        packs = ([{"name": f"pack-small-{i}.pack", "size": mi_b // 2} for i in range(2)]
+                 + [{"name": f"pack-big-{i}.pack", "size": 2 * mi_b} for i in range(30)])
+        self.assertEqual(self._push(packs), "")
+
+    def test_a_repository_that_asked_for_the_automatic_merge_is_told_it_is_gone(self):
+        said = self._push([], autogc="true")
+        self.assertIn("seafile.autogc was removed in 0.12: a push deletes nothing on the server", said)
 
 
 if __name__ == "__main__":

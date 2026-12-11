@@ -1407,10 +1407,9 @@ class TestTailMerge(unittest.TestCase):
     """
 
     @staticmethod
-    def _cfg(threshold=3, max_mib=8192, max_pack_mib=1024):
+    def _cfg(threshold=3, max_pack_mib=1024):
         return RemoteConfig(
-            lock_timeout=15, lock_lease=60, lock_settle=0, auto_gc=True,
-            gc_threshold=threshold, gc_max_mib=max_mib, gc_max_pack_mib=max_pack_mib,
+            lock_timeout=15, lock_lease=60, lock_settle=0, gc_threshold=threshold, gc_max_pack_mib=max_pack_mib,
         )
 
     @staticmethod
@@ -1483,7 +1482,7 @@ class TestTailMerge(unittest.TestCase):
         """Everything deleted that is not the holder's own lock ticket."""
         return [c.args[1] for c in client.delete_entry.call_args_list if ".git-lock.d" not in c.args[1]]
 
-    # --- the gates: count and budget are both about movable packs only -----
+    # --- the gate: the count of movable packs ------------------------------
 
     def test_tail_merge_skips_below_the_movable_threshold(self):
         client = self._client([{"name": "pack-1.pack", "size": len(b"PACK-DATA")}, {"name": "pack-2.pack", "size": len(b"PACK-DATA")}])
@@ -1514,99 +1513,6 @@ class TestTailMerge(unittest.TestCase):
         self.assertEqual(res["frozen_packs"], 5)
         client.get_file_bytes.assert_not_called()
         self.assertEqual(self._deleted_pack_paths(client), [])
-
-    def test_tail_merge_defers_when_not_even_two_packs_fit_the_budget(self):
-        """Five 3 MiB packs against a 2 MiB budget: defer, transferring nothing.
-
-        The budget is a download cap on the *movable* set only; frozen bytes
-        never enter it because they would never be downloaded anyway.  A merge
-        of fewer than two packs removes no file, so that is the only case left
-        that defers (a set that merely totals more than the budget is merged in
-        part: see the next test).
-        """
-        client = self._client([{"name": f"pack-{i}.pack", "size": 3 * 1024**2} for i in range(5)])
-
-        res = tail_merge(client, "repo1", "/path", config=self._cfg(threshold=3, max_mib=2), verbose=False)
-
-        self.assertEqual(res["status"], "skipped")
-        self.assertIn("deferred", res["message"])
-        client.get_file_bytes.assert_not_called()
-        self.assertEqual(self._deleted_pack_paths(client), [])
-
-    @patch("git_remote_seafile.gc.run_git_checked")
-    def test_tail_merge_over_the_budget_merges_the_smallest_packs_that_fit(self, mock_subprocess):
-        """Six 1 MiB packs against a 3 MiB budget: three are merged, three wait.
-
-        Deferring every push once the movable set outgrew the budget let the
-        pack count grow without bound (reproduced on a real server: pushes 20-26
-        all deferred, 20 -> 26 packs).  The merge is a bag union, so any subset
-        is safe; it only has to fit what one run may download.
-        """
-        body = b"x" * (1024**2)
-        client = self._client(
-            [{"name": f"pack-{i}.pack", "size": len(body)} for i in range(6)], body=body
-        )
-        mock_subprocess.side_effect = self._subprocess_fake()
-
-        res = tail_merge(client, "repo1", "/path", config=self._cfg(threshold=3, max_mib=3), verbose=False)
-
-        self.assertEqual(res["status"], "ok", res)
-        self.assertEqual(res["merged_packs"], 3)
-        self.assertEqual(res["left_for_later"], 3)
-        self.assertEqual(
-            sorted(self._deleted_pack_paths(client)),
-            [f"/path/objects/pack/pack-{i}.{ext}" for i in range(3) for ext in ("idx", "pack")],
-            "exactly the three chosen pairs; the other three are untouched",
-        )
-        downloaded = [c.args[1] for c in client.download_file_to.call_args_list]
-        self.assertFalse(any("pack-3" in str(p) or "pack-4" in str(p) or "pack-5" in str(p)
-                             for p in downloaded), "a pack left for later is not downloaded")
-
-    def test_the_download_budget_follows_the_measured_link(self):
-        from git_remote_seafile.gc import auto_merge_budget, link_rate_mibs
-
-        cfg = self._cfg(max_mib=2048)
-        static = 2048 * 1024 * 1024
-        self.assertEqual(auto_merge_budget(cfg, None), static)
-        self.assertEqual(auto_merge_budget(cfg, 0), static)
-        self.assertEqual(auto_merge_budget(cfg, 32.0), static, "a fast link keeps the static cap")
-        self.assertEqual(auto_merge_budget(cfg, 1.0), 150 * 1024 * 1024)
-        # a push that moved too little says nothing about throughput
-        self.assertIsNone(link_rate_mibs(2 * 1024 * 1024, 12.0))
-        self.assertIsNone(link_rate_mibs(64 * 1024 * 1024, 0.0))
-        self.assertAlmostEqual(link_rate_mibs(64 * 1024 * 1024, 2.0), 32.0)
-
-    @patch("git_remote_seafile.gc.run_git_checked")
-    def test_tail_merge_on_a_slow_link_merges_only_what_that_link_moves_in_time(self, mock_subprocess):
-        """Six 1 MiB packs, a generous byte budget, and a link measured at
-        0.02 MiB/s (3 MiB in 150 s): three are merged, three wait."""
-        body = b"x" * (1024**2)
-        client = self._client(
-            [{"name": f"pack-{i}.pack", "size": len(body)} for i in range(6)], body=body
-        )
-        mock_subprocess.side_effect = self._subprocess_fake()
-
-        res = tail_merge(
-            client, "repo1", "/path", config=self._cfg(threshold=3, max_mib=8192),
-            verbose=False, link_mibs=0.02,
-        )
-
-        self.assertEqual(res["status"], "ok", res)
-        self.assertEqual(res["merged_packs"], 3)
-        self.assertEqual(res["left_for_later"], 3)
-
-    def test_select_within_budget_takes_the_smallest_first_and_needs_two(self):
-        from git_remote_seafile.gc import select_within_budget
-
-        packs = [("a", 5), ("b", 1), ("c", 2), ("d", 3), ("e", None)]
-        self.assertEqual(
-            [n for n, _ in select_within_budget(packs, 6)], ["e", "b", "c", "d"]
-        )
-        self.assertEqual([n for n, _ in select_within_budget(packs, 3)], ["e", "b", "c"])
-        # the two smallest (1 + 2) do not fit 2 -> defer; one pack is not a merge
-        self.assertEqual(select_within_budget([("b", 1), ("c", 2)], 2), [])
-        self.assertEqual(select_within_budget([("b", 1)], 100), [])
-        self.assertEqual(select_within_budget([], 100), [])
 
     def test_tail_merge_refuses_an_untrusted_pack_name(self):
         """A name that could not be a real packfile aborts before any transfer.
@@ -1859,31 +1765,25 @@ class TestScratchSpaceIsCheckedBeforeAnyDownload(unittest.TestCase):
                                allow_low_disk=True)
         client.download_file_to.assert_called()
 
-    def test_the_automatic_tail_merge_skips_and_the_asked_for_one_fails(self):
-        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, auto_gc=True,
-                           gc_threshold=2, gc_max_mib=1 << 30, gc_max_pack_mib=1 << 20)
-        for respect_budget, status in ((True, "skipped"), (False, "error")):
-            client = self._client()
-            with self._free(self.GIB):
-                res = tail_merge(client, "repo1", "/path", config=cfg, verbose=False,
-                                 respect_budget=respect_budget)
-            self.assertEqual(res["status"], status, res)
-            self.assertIn("Tail merge not started", res["message"])
-            client.download_file_to.assert_not_called()
-
+    def test_a_tail_merge_without_room_fails_before_downloading(self):
+        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, gc_threshold=2, gc_max_pack_mib=1 << 20)
+        client = self._client()
+        with self._free(self.GIB):
+            res = tail_merge(client, "repo1", "/path", config=cfg, verbose=False)
+        self.assertEqual(res["status"], "error", res)
+        self.assertIn("Tail merge not started", res["message"])
+        client.download_file_to.assert_not_called()
 
     def test_the_tail_merge_counts_the_read_back_copy(self):
         """Review 4f1cdd4 (opus-5.5 G3.2): the downloads stay beside the merged pack and
         the read-back downloads the new pack once more, so the peak is about three times
         the movable packs.  Free space between two and three times them must refuse."""
-        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, auto_gc=True,
-                           gc_threshold=2, gc_max_mib=1 << 30, gc_max_pack_mib=1 << 20)
+        cfg = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, gc_threshold=2, gc_max_pack_mib=1 << 20)
         client = self._client()
         movable = 30 * self.GIB
         between = gc_module.scratch_needed(movable) + self.GIB
         with self._free(between):
-            res = tail_merge(client, "repo1", "/path", config=cfg, verbose=False,
-                             respect_budget=False)
+            res = tail_merge(client, "repo1", "/path", config=cfg, verbose=False)
         self.assertEqual(res["status"], "error", res)
         self.assertIn("Tail merge not started", res["message"])
         client.download_file_to.assert_not_called()

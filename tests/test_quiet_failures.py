@@ -56,7 +56,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("git_util.py", "objects_may_be_incomplete"): (1, SAFER),
     ("git_util.py", "sweep_stale_scratch"): (1, CLEANUP),
     ("helper.py", "_absent_ref_folders"): (1, SAFER),
-    ("helper.py", "_auto_gc_advice"): (1, ADVICE),
+    ("helper.py", "_gc_advice"): (1, ADVICE),
     ("helper.py", "_drop_empty_folders"): (1, CLEANUP),
     ("helper.py", "_listed_as_file"): (1, SAFER),
     ("helper.py", "_listed_as_folder"): (1, SAFER),

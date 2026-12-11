@@ -13,7 +13,7 @@
 7. [URL Syntax](#7-url-syntax)
 8. [Daily Workflows](#8-daily-workflows)
 9. [Concurrency & Conflict Prevention](#9-concurrency--conflict-prevention)
-10. [Remote Packfile Compaction & Auto-GC (`git-remote-seafile gc`)](#10-remote-packfile-compaction--auto-gc-git-remote-seafile-gc)
+10. [Remote Packfile Compaction (`git-remote-seafile gc`)](#10-remote-packfile-compaction-git-remote-seafile-gc)
 11. [Git LFS (Large File Storage) Integration](#11-git-lfs-large-file-storage-integration)
 12. [Multi-User Distributed Locking](#12-multi-user-distributed-locking)
 13. [Desktop Integration & Path Helper](#13-desktop-integration--path-helper)
@@ -404,9 +404,8 @@ Every subcommand follows one convention, so scripts can rely on it:
 | Git config key | Environment variable | Default | Purpose |
 | :--- | :--- | :--- | :--- |
 | `seafile.gittimeout` | `SEAFILE_GIT_TIMEOUT` | `300` | Seconds one git subprocess may run before it is killed. Raise it when a multi-GB push, fetch or `gc` times out (system/global scope or environment only). |
-| `seafile.autogc` | — | `true` | Automatically tail-merge the remote's small packfiles after a push, once their threshold is reached. Set `false` to be told instead. |
-| `seafile.gcthreshold` | — | `20` | Count of *small* packfiles at which the `gc` tip appears (or auto-GC triggers). Large packs never count toward it. |
-| `seafile.gcmaxpackmib` | — | `1024` | The largest pack the helper writes, in MiB (`pack-objects --max-pack-size`, for pushes, tail merges and full `gc`): a bigger push arrives as several packs. `remote.<name>.seafilegcmaxpackmib` sets it for one remote and wins over this key; the helper writes that one itself after a refused upload. Packs at least half this size count as full and are left where they stand by tail merge. The automatic run's download budget is 2 × this (2 GiB at the default); above it the run merges only the smallest packs that fit, and defers to a manual `gc` only when not even two do. On a slow link the budget is lower still: when the push that triggered the run uploaded at least 8 MiB, it is capped at what that measured rate moves in 150 seconds each way (150 MiB at 1 MiB/s). A single object larger than this still becomes one larger pack (uploaded in chunks); the cap bounds everything else, which keeps each upload and each merge short. One tested server accepted 1.75 GiB in a single request and reset 2 GiB. |
+| `seafile.gcthreshold` | — | `20` | Count of *small* packfiles at which a push suggests `gc --tail`. Large packs never count toward it. |
+| `seafile.gcmaxpackmib` | — | `1024` | The largest pack the helper writes, in MiB (`pack-objects --max-pack-size`, for pushes, tail merges and full `gc`): a bigger push arrives as several packs. `remote.<name>.seafilegcmaxpackmib` sets it for one remote and wins over this key; the helper writes that one itself after a refused upload. Packs at least half this size count as full and are left where they stand by tail merge. A single object larger than this still becomes one larger pack (uploaded in chunks); the cap bounds everything else, which keeps each upload and each merge short. One tested server accepted 1.75 GiB in a single request and reset 2 GiB. |
 | `seafile.forcefilehost` | `SEAFILE_FORCE_FILE_HOST` | `false` | Force download/upload links onto your server's **host** (a wrong scheme on the same host is always corrected). |
 | — | `SEAFILE_STRICT_REFS` | unset | Set to `1` by a caller that decides what to *delete* from what it fetches (the snapshot tool's `payload gc`): the listing then fails, instead of warning and leaving out a ref whose file cannot be read. Not a setting to put in your shell profile. |
 | `seafile.locktimeout` | — | `60` | Seconds to wait for the remote lock *since the queue last moved*: a waiter whose turn is getting closer keeps waiting, so a push behind several others can wait longer in total (capped at the larger of 10 x this and 120 s). The check runs between steps, so "locked" can arrive up to one settlement window (the length of this client's own ticket upload, at most 10 s) after the value you typed. |
@@ -416,7 +415,6 @@ Every subcommand follows one convention, so scripts can rely on it:
 
 ```bash
 # Examples
-git config seafile.autogc false
 git config seafile.gcthreshold 25
 git config seafile.forcefilehost true
 git config seafile.locktimeout 30
@@ -428,7 +426,7 @@ git config --global seafile.gittimeout 1800
 
 > Values that would defeat the mechanism outright are refused with a stderr warning and the documented default is used instead: a negative `seafile.locktimeout`, a zero or negative `seafile.locklease` (which would expire every lock immediately), a `seafile.gcthreshold` below 1 (which would compact on every push), a `seafile.gcmaxpackmib` below 1 (which would make even the large consolidated packs movable), and a `seafile.gittimeout` that is not a positive number of seconds (which would kill every git command outright).
 >
-> **Retired keys.** `seafile.locksettle` (the settlement window is one second, longer on a slow link — it follows this client's own ticket upload, up to ten seconds — and it is a race guard, and the only thing switching it off bought was a second per push) and `seafile.gcmaxmib` (the download budget is now 2 × `seafile.gcmaxpackmib`) are no longer settings. A value still present in your git config is ignored without a message (releases 0.8.8 to 0.9.2 reported it once per push).
+> **Retired keys.** `seafile.locksettle` (the settlement window is one second, longer on a slow link — it follows this client's own ticket upload, up to ten seconds — and it is a race guard, and the only thing switching it off bought was a second per push) and `seafile.gcmaxmib` and `seafile.autogc` (a push merges nothing since 0.12; run `gc --tail`) are no longer settings. A value still present in your git config is ignored without a message (releases 0.8.8 to 0.9.2 reported it once per push).
 
 **`seafile.gittimeout` is read from the trusted scope only** — the environment, or the system and global git config. A repository shipping it in its own `.git/config` is ignored, because a repository that could raise a safety ceiling is a repository that has taken away the protection it exists to provide. See [RUNBOOK.md](RUNBOOK.md) §7 for what the timeout bounds and when to raise it.
 
@@ -691,7 +689,7 @@ git push origin main
 
 ---
 
-## 10. Remote Packfile Compaction & Auto-GC (`git-remote-seafile gc`)
+## 10. Remote Packfile Compaction (`git-remote-seafile gc`)
 
 Each `git push` uploads a small `.pack` file containing the newest commits. Over time (e.g. after 50+ pushes), cloning may download dozens of small packfiles.
 
@@ -703,37 +701,32 @@ git-remote-seafile gc seafile://code/myproject
 ```
 
 - **Options**: `--min-packs N` (default: 2) — only repack if at least $N$ packfiles exist.
-- **Run it as the library's owner on Seafile Professional.** A folder permission can hide refs from another account (an *invisible* folder is left out of its listing), and gc mirrors only the refs it lists, so for an account that does not own the library gc refuses before touching anything. `--allow-non-owner` compacts anyway: pass it only when no folder permission applies to that account.
-- **`--tail`**: run exactly what `seafile.autogc` runs (§10.3) — merge only the small packs, leave large ones where they are, prune nothing — so you can try, time or schedule the automatic tier by hand. It honours the same threshold and download budget; "skipped" is a normal answer.
-- **Scratch space is checked first.** gc downloads every pack into the temporary directory and writes the repacked one beside it, so it needs about twice the packs' size free there; when that is not free it refuses before downloading anything and says how much it needs (`TMPDIR`, or `TEMP` on Windows, moves the scratch elsewhere). `--allow-low-disk` starts anyway. `gc --tail` and `repair` check the same way (the tail merge asks for up to three times the packs it merges, because its read-back downloads the merged pack beside them); the automatic tail merge after a push just skips.
+- **Run it as the library's owner on Seafile Professional.** A folder permission can hide refs from another account (an *invisible* folder is left out of its listing), and gc mirrors only the refs it lists, so for an account that does not own the library gc refuses before touching anything.
+- **`--tail`**: merge only the small packs (§10.3), leave large ones where they are, prune nothing. It honours the pack-count threshold, so "skipped" is a normal answer.
+- **Scratch space is checked first.** gc downloads every pack into the temporary directory and writes the repacked one beside it, so it needs about twice the packs' size free there; when that is not free it refuses before downloading anything and says how much it needs (`TMPDIR`, or `TEMP` on Windows, moves the scratch elsewhere). `--allow-low-disk` starts anyway. `gc --tail` and `repair` check the same way (the tail merge asks for up to three times the packs it merges, because its read-back downloads the merged pack beside them).
 - Automatically locks the remote repository during compaction to prevent push conflicts; the lock lease is refreshed during pack downloads, and ownership is re-validated before the deletions begin *and again before each obsolete pack is removed*.
 - **Exit codes**: `0` on success and on a benign skip (fewer than `--min-packs` packfiles), `1` on a failed compaction (download error, size mismatch, invalid pack name) — safe to gate a scheduled CI job on.
 - **Off-namespace refs are refused.** The compaction mirror carries only `refs/heads` and `refs/tags`; if the library holds refs anywhere else under `refs/` (hand-created `refs/notes/...`, another tool's refs) — or a ref name git could not honour — gc refuses *before downloading anything*, naming the offending refs: it cannot mirror them. (A full gc keeps every object, so nothing of theirs would be lost.) Move such refs into `refs/heads` or `refs/tags` first.
 - **Obsolete packs are deleted only after the consolidated packfile is verified.** The remote pack directory is listed again and every new `.pack`/`.idx` must be present at the size it has locally, and each is then downloaded once and compared by SHA-256 with what was uploaded (about 0.015 s per MiB, under the lock already held). An upload that returned success is not evidence that the bytes are there — a truncated write, a quota error a proxy answered `2xx`, and an `.idx` that never landed all look identical from the client — and what gc deletes are the packfiles the repository is *currently* served from. When the check cannot be satisfied (a file missing, a size that disagrees, or a listing that fails) gc refuses, names what it could not verify, and leaves every old packfile in place: until the new ones are proven present, they are still the only complete copy. Deletions that fail individually are named on stderr and in the result summary and simply remain for a later `gc` run. If ownership is lost part-way through the deletions, the run stops there, reports it, and leaves the rest — the consolidated packfiles are already verified by that point, so nothing is lost. That outcome is reported as `status: "incomplete"` and the command exits non-zero rather than printing a plain success, so a scheduled job can tell it from a compaction that finished; the leftovers are unreferenced and a later `gc` removes them.
 - **Scratch space**: compaction downloads the remote's packfiles, repacks them, and re-uploads the result, all under the system temporary directory. Point `TMPDIR` (Linux/macOS) or `TEMP`/`TMP` (Windows) at a volume with room for roughly 2–3× the repository's packed size before compacting a large library; otherwise the run fails late, after it has already taken the lock.
 
-### 10.2 Automatic Detection & Notification (when `seafile.autogc` is off)
-With `seafile.autogc false`, whenever you push, `git-remote-seafile` checks the number of *small* remote packfiles — packs below half of `seafile.gcmaxpackmib` (default 1 GiB, so below 512 MiB). Larger packs are frozen and never counted:
-- If the small-pack count reaches **20** (or custom threshold), it prints a non-intrusive tip to your terminal:
-  ```text
-  Notice: Remote repository has 22 small packfiles (threshold: 20), totaling 0.1 GiB.
-  Tip: Run 'git-remote-seafile gc seafile://...' to optimize remote storage,
-       or run 'git config seafile.autogc true' to enable automatic tail merge.   (shown at most once a day per remote)
-  ```
-- Your normal pushes are unchanged by this check: it reads a directory listing and prints a tip, and adds no network round-trip to the transfer. (The one fixed cost on every push is the lock's settlement window — see §12.)
+### 10.2 The Tip After a Push
+**A push deletes nothing on the server.** After a push, the helper counts the *small* remote packfiles (below half of `seafile.gcmaxpackmib`, default 1 GiB, so below 512 MiB; larger ones are never counted). When there are 20 or more (`seafile.gcthreshold`) it says so, at most once a day per remote:
 
-### 10.3 Automatic Tail Merge (`seafile.autogc`, on by default)
-`git-remote-seafile` automatically merges small packfiles after a `git push` whenever the threshold is reached. To switch that off and only be told:
-
-```bash
-# Disable the automatic tail merge (you will get a once-a-day tip instead)
-git config seafile.autogc false
-
-# (Optional) Customize threshold (default: 20)
-git config seafile.gcthreshold 25
+```text
+Notice: Remote repository has 22 small packfiles (threshold: 20), totaling 0.1 GiB.
+Tip: Run 'git-remote-seafile gc seafile://... --tail' to merge them.
 ```
 
-Unlike a full compaction, an automatic run never touches large packs: every pack at or above half of `seafile.gcmaxpackmib` (512 MiB at the default) is frozen where it stands, and only the smaller ones are downloaded, merged into self-contained packs of at most `seafile.gcmaxpackmib` each, re-uploaded and removed. Cost per cycle therefore tracks the small tail — a few megabytes in a typical repository — not the size of your history. If the movable packs total more than 2 × `seafile.gcmaxpackmib` (2 GiB at the default), the run merges the smallest ones that fit that budget and leaves the rest for the next run, so a push never holds the lock for minutes round-tripping more than that (measured: about 0.05 s per MiB on a fast link, so 2 GiB is roughly a minute and a half) and the pack count still falls; only when not even the two smallest fit is the run deferred with a notice. Manual `gc` (§10.1) remains available and is the only tier that re-deltas across the entire history. Two shapes make the pack count grow until you run it: a repository whose pushes each carry a pack above half the cap (every one is frozen, and the once-a-day tip counts only the small packs, so nothing signals it), and one whose small packs always total more than the budget (the merge is deferred, with a notice, on every push).
+Before 0.12 the helper ran that merge itself, inside the push (`seafile.autogc`). That setting is gone.
+
+### 10.3 The Tail Merge (`gc --tail`)
+
+```bash
+git-remote-seafile gc seafile://code/myproject --tail
+```
+
+It never touches large packs: every pack at or above half of `seafile.gcmaxpackmib` stays where it is, and only the smaller ones are downloaded, merged into self-contained packs of at most `seafile.gcmaxpackmib` each, uploaded and removed. The cost therefore tracks the small packs, not the size of your history. It holds the repository lock while it works, so run it when nobody is waiting to push, by hand or from a schedule. A full `gc` (§10.1) is the only one that re-deltas across the whole history; a remote that is never merged grows without bound.
 
 ### 10.4 Multiple Commits, Rollbacks, Branching & Performance Impact
 
@@ -752,27 +745,19 @@ Understanding how `git-remote-seafile` handles complex Git workflows and remote 
 - **Branch Independence**: Every branch has its own ref file (`refs/heads/<branch>`). Pushing a new branch only uploads objects unique to that branch (base commits on `main` are not re-uploaded).
 - **Global Cross-Delta Compression**: When compaction runs, `gc.py` discovers **all** remote branches and tags. Objects across all branches are packed together, optimizing deduplication and significantly reducing storage for long-lived feature branches.
 
-#### 4. Auto-GC Performance Trade-Offs (Auto-Compaction vs. Notice Mode)
+#### 4. Measured Cost
 
-| Mode | Trigger | Push Latency | Concurrency Behavior | Best Use Case |
-| :--- | :--- | :--- | :--- | :--- |
-| **Notification Mode (`autogc false`)** | Remote reaches 20 packfiles | **No added delay** | Terminal tip displayed; push never pauses | Daily development, interactive CLI usage |
-| **Auto-GC (`autogc true`, default)** | 20 *small* packfiles accumulate | **A bounded tail merge, inline** — only packs below half of `seafile.gcmaxpackmib` move, so duration tracks the small tail rather than the repository; merges the smallest packs that fit 2 × `seafile.gcmaxpackmib` when the tail exceeds it (deferred with a notice only if not even two fit) | Repositories locked via `.git-lock.d/` ticket queue during repack | Fully automated maintenance, solo developers |
-
-**Measured cost** (Seafile CE 13.0.28, one server, small commits; your network will differ):
+Seafile CE 13.0.28, one server, small commits; your network will differ.
 
 | What | Measured |
 | :--- | :--- |
 | An ordinary push | about 2.3 s, nearly all of it the lock's request round trips and settlement window |
 | Library history entries per push | about 13 (ticket create/renew/delete, pack, index, ref) — each push is a burst of small commits in the library's history |
-| The 20th push with `autogc true` | 6.5 s, and about 65 further history entries (the merge deleted 20 packs and their indexes) |
+| A tail merge of 20 small packs | about 4 s, and about 65 history entries (20 packs and their indexes deleted) |
 | A 4 GiB tail merge (9 packs → 4) | 3 min 43 s with the lock held throughout: ~64 s download, ~30 s repack, ~2 min upload; peak scratch 8 GiB (2× the data), peak memory ~4 GiB while git maps the packs |
 | Largest single request accepted | 1.75 GiB; a 2 GiB request was reset — hence the pack size cap, and chunked upload (`Content-Range`) for anything over 1 GiB: 2.5 GiB and 5 GiB files were assembled, downloaded and compared byte-identical |
 
-Another client's push arriving during a merge waits for the lock and, after `seafile.locktimeout`, is told the repository is locked; it succeeds when retried. That is the practical cost of `autogc true` on a busy shared remote, and why the automatic budget is 2 GiB.
-
-> [!TIP]
-> **Recommendation**: Leave `seafile.autogc` on (the default): the typical cost is a few seconds on every 20th push, and a remote that is never merged grows without bound. Turn it off (`git config seafile.autogc false`) on a busy shared remote where a ~minute-long merge holding the lock would be disruptive, and run `git-remote-seafile gc --tail` (or a full `gc`) from a schedule instead.
+A push that arrives during a merge waits for the lock and, after `seafile.locktimeout`, is told the repository is locked; it succeeds when retried.
 
 ---
 
@@ -993,7 +978,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | **The lock is advisory.** Seafile has no atomic compare-and-swap, so the ticket lock reduces contention but cannot *force* exclusion on a client that ignores it. | Two helpers cooperate and never collide. A non-cooperating writer (an old version, a script, the web UI) can overwrite a ref. Measured: simultaneous same-path uploads all report success and leave `(SFConflict …)` copies beside the file. | The helper re-reads every ref after writing it and warns when a conflict copy appears; a peer that writes *between* the helper's last read and its write is not noticed by either side, and the loser's commits are then pruned by the next full `gc`. Recovery is in [RUNBOOK.md](RUNBOOK.md) §5. Keep all writers on the helper. |
 | **Pushes are not atomic across refs.** `--atomic` is not supported; refs are written one at a time. | A push of several branches can land some and fail others; each ref is reported separately, exactly as git expects. | Re-run the push; completed refs are no-ops. |
 | **A lost race is reported, not retried.** If another client moved the branch between the check and the write, you get `fetch first`. | Your push did not land; nothing is corrupted. | `git fetch`, integrate, push again. |
-| **A merge holds the lock.** The automatic tail merge costs about 0.05 s per MiB and runs under the same lock, taken again right after the push has released it (a 4 GiB merge measured 3 min 43 s; if the lock cannot be had the merge is skipped and the next push retries). | Another person pushing during that window is told the repository is locked after `seafile.locktimeout`. A retry succeeds. | Keep `seafile.autogc` on for solo or small-team use; on a busy shared remote, set it to `false` and run `gc --tail` from a schedule. |
+| **A merge holds the lock.** `gc --tail` costs about 0.05 s per MiB under the repository lock (a 4 GiB merge measured 3 min 43 s). | Another person pushing during that window is told the repository is locked after `seafile.locktimeout`. A retry succeeds. | Run it when nobody is pushing, for example from a nightly schedule. |
 | **Each push is a burst of library commits.** Measured: about 13 history entries per push (ticket create/renew/delete, pack, index, ref). | The library's history view is noisy, and server history grows with every push. | Use a library dedicated to remotes, not your document library. |
 
 #### Size and storage
@@ -1043,7 +1028,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | Case-insensitive filesystems and long Windows paths | `Foo.txt`/`foo.txt` may not both round-trip; a deep restore destination can exceed 260 characters. |
 | Edits that leave no trace in the file's stats | On a filesystem with no change time of its own (FAT/exFAT, some volumes and shares), a same-size in-place rewrite with the old timestamp back defeats change detection; such files get a one-hour trust margin and the run says so. Measured on FAT32 and exFAT (SNAPSHOT.md section 5): Windows' drivers report no change time and round a modification time *up* to an even second, so a file written now can carry a time up to 2 s ahead (git then treats it as racy, and a same-size edit right after a snapshot is still caught); the Linux drivers renumber inodes on a remount or a trimmed cache, which makes every payload file be hashed again, and the run says that is why. On Windows, writes through a memory-mapped view (numpy `memmap`, SQLite/LMDB) leave *every* timestamp untouched on NTFS. `--payload-rehash` and `--rebuild-index` re-read the bytes; a writer like that should be `--exclude`d or stopped. |
 | Paths behind a Windows junction | A junction (`mklink /J`, used by pnpm and some caches) is not followed: the paths behind it are **not captured**, and the run reports them. Move the target inside the tree or `--exclude` the junction. |
-| Large payloads | The vault turns compression off and raises the big-file threshold after sampling, so a 20 GB tree stages at disk speed. A very large file that *changes* adds its own size to the remote per change until a merge; `seafile.autogc` bounds that. |
+| Large payloads | The vault turns compression off and raises the big-file threshold after sampling, so a 20 GB tree stages at disk speed. A very large file that *changes* adds its own size to the remote per change until a merge: run `git-remote-seafile gc <url> --tail` from time to time. |
 | Very large trees (measured) | A 1,000,000-file tree makes a ~156 MB manifest, parsed in ~6 s with a ~600 MB transient memory peak at restore; the retention mark list is ~88 bytes an object, and the tool refuses to read it past ~750,000 marked objects (64 MiB). `--exclude` the bulk before that. |
 
 The full snapshot caveat list, with the reasoning, is in [SNAPSHOT.md](SNAPSHOT.md) §8.

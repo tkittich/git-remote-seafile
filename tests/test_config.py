@@ -24,9 +24,7 @@ class TestConfigModule(unittest.TestCase):
             self.assertEqual(cfg.lock_timeout, 60)
             self.assertEqual(cfg.lock_lease, 60)
             self.assertEqual(cfg.lock_settle, 1)
-            self.assertTrue(cfg.auto_gc)
             self.assertEqual(cfg.gc_threshold, 20)
-            self.assertEqual(cfg.gc_max_mib, 2048)  # 2 x the 1024 MiB pack size cap
             self.assertEqual(cfg.gc_max_pack_mib, 1024)
 
     def test_remote_config_load_custom(self):
@@ -34,7 +32,6 @@ class TestConfigModule(unittest.TestCase):
             mapping = {
                 "seafile.locktimeout": "30",
                 "seafile.locklease": "120",
-                "seafile.autogc": "true",
                 "seafile.gcthreshold": "50",
                 "seafile.gcmaxpackmib": "256",
             }
@@ -45,9 +42,7 @@ class TestConfigModule(unittest.TestCase):
             self.assertEqual(cfg.lock_timeout, 30)
             self.assertEqual(cfg.lock_lease, 120)
             self.assertEqual(cfg.lock_settle, 1)
-            self.assertTrue(cfg.auto_gc)
             self.assertEqual(cfg.gc_threshold, 50)
-            self.assertEqual(cfg.gc_max_mib, 2 * 256)  # derived, not a second key
             self.assertEqual(cfg.gc_max_pack_mib, 256)
 
     def test_the_settlement_window_is_not_a_git_config_setting(self):
@@ -107,7 +102,6 @@ class TestConfigModule(unittest.TestCase):
         self.assertNotIn("seafile.gcmaxmib", asked)
         self.assertNotIn("no longer a setting", err.getvalue())
         self.assertEqual(cfg.lock_settle, 1)
-        self.assertEqual(cfg.gc_max_mib, 2 * cfg.gc_max_pack_mib)
 
     def test_a_lease_above_the_cap_is_lowered_to_it_with_a_warning(self):
         def mock_get(key: str, default: str | None = None) -> str | None:
@@ -142,7 +136,6 @@ class TestConfigModule(unittest.TestCase):
         self.assertEqual(cfg.lock_lease, 60)
         self.assertEqual(cfg.lock_settle, 1)
         self.assertEqual(cfg.gc_threshold, 20)
-        self.assertEqual(cfg.gc_max_mib, 2048)
         self.assertEqual(cfg.gc_max_pack_mib, 1024)
         self.assertIn("seafile.locklease=0 -> 60", mock_err.getvalue())
         self.assertIn("seafile.gcthreshold=0 -> 20", mock_err.getvalue())
@@ -183,7 +176,6 @@ class TestPerRemotePackCap(unittest.TestCase):
     def test_the_remotes_own_cap_wins_and_other_remotes_keep_the_repository_wide_one(self):
         self.write("[seafile]\n\tgcmaxpackmib = 512\n[remote \"origin\"]\n\tseafilegcmaxpackmib = 8\n")
         self.assertEqual(RemoteConfig.load("origin").gc_max_pack_mib, 8)
-        self.assertEqual(RemoteConfig.load("origin").gc_max_mib, 16, "the download budget follows the cap in use")
         self.assertEqual(RemoteConfig.load("mirror").gc_max_pack_mib, 512)
         self.assertEqual(RemoteConfig.load().gc_max_pack_mib, 512)
         self.assertEqual(RemoteConfig.load("seafile://lib/repo").gc_max_pack_mib, 512)

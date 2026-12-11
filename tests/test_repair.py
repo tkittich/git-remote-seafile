@@ -101,7 +101,7 @@ class _StubLock:
         pass
 
 
-_CFG = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, auto_gc=False, gc_threshold=20)
+_CFG = RemoteConfig(lock_timeout=15, lock_lease=60, lock_settle=0, gc_threshold=20)
 
 
 def _repair(client, clone: Path, **kwargs):

@@ -572,80 +572,17 @@ def _delete_superseded(
     return deleted_count, failed_deletions, cleanup_stopped
 
 
-#: How long an automatic merge may hold the lock, at the link's own measured rate.
-#: It downloads the packs and uploads their union, so it moves about twice the
-#: bytes it selects.
-AUTO_MERGE_MAX_SECONDS = 300.0
-
-#: A push of less than this says nothing about throughput: it is all request
-#: latency (REVIEW.sonnet-5.5-v0.9.14 B4: a 2 MiB push took 12 s on a server that
-#: moves 30 MiB/s).
-_RATE_MIN_BYTES = 8 * 1024 * 1024
-
-
-def link_rate_mibs(total_bytes: int, seconds: float) -> float | None:
-    """MiB/s of an upload, or ``None`` when it was too small or too fast to time."""
-    if total_bytes < _RATE_MIN_BYTES or seconds <= 0:
-        return None
-    return total_bytes / (1024 * 1024) / seconds
-
-
-def auto_merge_budget(cfg: RemoteConfig, link_mibs: float | None) -> int:
-    """Bytes an automatic merge may download.
-
-    The static cap (2 x ``seafile.gcmaxpackmib``) was calibrated on a server that
-    moves ~32 MiB/s, where it is about a minute and a half of lock hold.  On a
-    1 MiB/s link the same 2 GiB is over an hour, so when this push measured its
-    own upload rate the budget is also capped at what that rate moves in
-    ``AUTO_MERGE_MAX_SECONDS`` (download plus re-upload).  No measurement keeps
-    the static cap.
-    """
-    static = cfg.gc_max_mib * 1024 * 1024
-    if not link_mibs or link_mibs <= 0:
-        return static
-    return min(static, int(link_mibs * 1024 * 1024 * AUTO_MERGE_MAX_SECONDS / 2))
-
-
-def select_within_budget(
-    movable: list[tuple[str, Any]], budget: int
-) -> list[tuple[str, Any]]:
-    """The smallest movable packs whose total fits *budget*; ``[]`` when fewer than two do.
-
-    Smallest first removes the most files per byte downloaded, which is what the
-    merge is for.  A merge of one pack removes nothing, so fewer than two is
-    "defer", the answer for a set whose two smallest members already exceed the
-    budget.  Safe for any subset: the merge is a bag union of the objects in the
-    packs it takes, with no reachability semantics.  A size the listing omitted
-    counts as 0 here and is checked by the download itself.
-    """
-    chosen: list[tuple[str, Any]] = []
-    total = 0
-    for name, size in sorted(movable, key=lambda item: (int(item[1] or 0), item[0])):
-        step = int(size or 0)
-        if total + step > budget:
-            break
-        chosen.append((name, size))
-        total += step
-    return chosen if len(chosen) >= 2 else []
-
-
 def tail_merge(
     client: SeafileClient,
     repo_id: str,
     repo_path: str,
     config: RemoteConfig | None = None,
     verbose: bool = True,
-    respect_budget: bool = True,
-    link_mibs: float | None = None,
     allow_low_disk: bool = False,
 ) -> dict[str, Any]:
     """Merge the remote's small ("movable") packfiles.
 
-    *link_mibs* is the upload rate the push that triggered this run measured, if
-    it moved enough to measure; it lowers the download budget on a slow link
-    (:func:`auto_merge_budget`).
-
-    The automatic tier of compaction (DESIGN.md §4.5).  Unlike
+    The small tier of compaction, ``gc --tail`` (DESIGN.md §4.5).  Unlike
     :func:`compact_repository` it never moves the big packs: a pack at or above
     ``config.gc_max_pack_mib`` is frozen where it stands -- size alone decides,
     so no state records what was last touched -- and only the smaller ones are
@@ -657,11 +594,6 @@ def tail_merge(
     away.  File count stays bounded at *frozen packs + a small constant*; cost
     per cycle is 2×tail bytes, not 2×store.
 
-    ``respect_budget=False`` is for a run the user asked for by hand
-    (``gc --tail``): the download budget exists so an *automatic* merge cannot
-    hold the push lock for minutes, and a person who started one has already
-    accepted the time.
-
     Returns a dict whose ``status`` is one of:
 
     ``"ok"``
@@ -672,13 +604,7 @@ def tail_merge(
         -- the new packs are verified and in place, and the leftovers are
         unreferenced clutter a later run removes.
     ``"skipped"``
-        Nothing to do: fewer than ``config.gc_threshold`` movable packfiles --
-        or not even the two smallest fit the download budget
-        (``config.gc_max_mib``, 2 x ``gc_max_pack_mib``), when auto-GC defers to
-        a manual off-hours run instead of round-tripping that much mid-push.
-        A set whose total merely exceeds the budget is not skipped: the
-        smallest packs that fit are merged and the rest are counted in
-        ``left_for_later``.  The message says which case applied.
+        Nothing to do: fewer than ``config.gc_threshold`` movable packfiles.
     ``"error"``
         Aborted before any deletion: a pack failed to download or verify, an
         index could not be rebuilt, repacking produced nothing, or the upload
@@ -749,50 +675,18 @@ def tail_merge(
             }
 
         total_movable = sum(int(size or 0) for _, size in movable)
-        budget = auto_merge_budget(cfg, link_mibs)
-        left_for_later = 0
-        if respect_budget and total_movable > budget:
-            # Over the budget is not "do nothing": merging the smallest packs
-            # that fit still removes files, and deferring every push for ever
-            # let the pack count grow without bound (reproduced on a real
-            # server with a small seafile.gcmaxpackmib).  Only when not even
-            # two packs fit does the run defer, as before.
-            chosen = select_within_budget(movable, budget)
-            if chosen:
-                left_for_later = len(movable) - len(chosen)
-                movable = chosen
-                total_movable = sum(int(size or 0) for _, size in movable)
-        if respect_budget and total_movable > budget:
-            return {
-                "status": "skipped",
-                "movable_packs": len(movable),
-                "frozen_packs": frozen_count,
-                "total_bytes": total_movable,
-                "message": (
-                    f"Movable packs total {total_movable} bytes across {len(movable)} packfile(s); "
-                    f"the automatic download budget is {budget}. Tail merge was deferred -- run "
-                    "'git-remote-seafile gc' manually when the time cost suits."
-                ),
-            }
-
         if verbose:
-            later = (
-                f", {left_for_later} more over the download budget left for the next run"
-                if left_for_later else ""
-            )
             sys.stderr.write(
                 f"Tailing remote repository ({len(movable)} movable packfiles, "
-                f"{frozen_count} frozen{later})...\n"
+                f"{frozen_count} frozen)...\n"
             )
 
         short = None if allow_low_disk else scratch_shortfall(
             scratch_needed(total_movable, read_back=min(total_movable, cfg.max_pack_bytes))
         )
         if short:
-            # The automatic run (inside a push) skips: the push itself succeeded, and a
-            # merge that cannot fit is better tried later than failed half-way.
             return {
-                "status": "skipped" if respect_budget else "error",
+                "status": "error",
                 "movable_packs": len(movable),
                 "frozen_packs": frozen_count,
                 "message": f"Tail merge not started: {short}.",
@@ -957,7 +851,6 @@ def tail_merge(
                 "status": "incomplete" if cleanup_stopped else "ok",
                 "merged_packs": len(movable),
                 "frozen_packs": frozen_count,
-                "left_for_later": left_for_later,
                 "new_pack_bytes": new_total_bytes,
                 "tail_bytes": total_movable,
                 "deleted_packs": deleted_count,

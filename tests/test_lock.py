@@ -350,7 +350,7 @@ class TestConcurrencyAndLocking(unittest.TestCase):
     def test_the_settlement_window_comes_from_the_session_config(self):
         """RemoteConfig is the one place these three values are resolved."""
         cfg = RemoteConfig(lock_timeout=7, lock_lease=8, lock_settle=9,
-                           auto_gc=False, gc_threshold=20)
+                           gc_threshold=20)
         lock = RemoteLock(MagicMock(), "repo1", "/path", config=cfg)
         self.assertEqual(lock.timeout, 7)
         self.assertEqual(lock.lease, 8)

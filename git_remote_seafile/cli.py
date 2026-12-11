@@ -56,8 +56,7 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
      (("--min-packs N",
        "Only compact when the remote holds at least N packfiles (default: 2)"),
       ("--tail",
-       "Run exactly what seafile.autogc runs: merge only the small packfiles, "
-       "leave large ones in place, no pruning"),
+       "Merge only the small packfiles, leave large ones in place, no pruning"),
       ("--prune",
        "Remove what no branch or tag reaches: this run sets it aside, a run at least the grace "
        "period later drops it. Never automatic"),
@@ -560,13 +559,7 @@ def _cmd_doctor(rest: list[str]) -> int:
 
 
 def _gc_tail(url: str, allow_low_disk: bool = False) -> int:
-    """``gc --tail``: the automatic tier, on demand.
-
-    Lets a user run, test or schedule exactly what ``seafile.autogc`` does.
-    It honours the same movable-pack threshold, so "skipped" is a normal answer,
-    but not the download budget: that exists to keep an *automatic* merge from
-    holding the push lock for minutes, and this one was asked for.
-    """
+    """``gc --tail``: merge only the small packs.  Below the threshold "skipped" is a normal answer."""
     try:
         from .config import RemoteConfig, remote_name_for_url
         from .gc import describe_size_delta, tail_merge
@@ -574,7 +567,7 @@ def _gc_tail(url: str, allow_low_disk: bool = False) -> int:
         res = tail_merge(
             helper.client, helper.repo_id, helper.repo_path,
             config=RemoteConfig.load(remote_name_for_url(url)),
-            respect_budget=False, allow_low_disk=allow_low_disk,
+            allow_low_disk=allow_low_disk,
         )
     except Exception as ex:
         return _error(f"Tail merge failed: {ex}")

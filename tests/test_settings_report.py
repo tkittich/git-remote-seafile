@@ -39,7 +39,6 @@ class TestSettingsReport(_IsolatedGit):
     def test_the_defaults_listed_are_the_defaults_the_helper_uses(self):
         cfg = RemoteConfig.load()
         used = {
-            "seafile.autogc": str(cfg.auto_gc).lower(),
             "seafile.gcthreshold": str(cfg.gc_threshold),
             "seafile.gcmaxpackmib": str(cfg.gc_max_pack_mib),
             "seafile.locktimeout": str(cfg.lock_timeout),
@@ -52,10 +51,10 @@ class TestSettingsReport(_IsolatedGit):
 
     def test_a_git_config_value_and_its_source_are_shown(self):
         self.global_cfg.write_text(
-            "[seafile]\n\tautogc = false\n\tgittimeout = 900\n", encoding="utf-8"
+            "[seafile]\n\tgcthreshold = 5\n\tgittimeout = 900\n", encoding="utf-8"
         )
         rows = self.rows()
-        self.assertEqual(rows["seafile.autogc"], ("false", "git config"))
+        self.assertEqual(rows["seafile.gcthreshold"], ("5", "git config"))
         self.assertEqual(rows["seafile.gittimeout"], ("900", "global/system git config"))
 
     def test_the_environment_wins_and_is_named(self):

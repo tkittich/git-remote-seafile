@@ -455,17 +455,17 @@ class TestGcAfterTailMergeOnSha256(E2ETestCase):
     def test_manual_gc_after_a_tail_merge(self):
         src = self.work / "src_tail_gc_sha256"
         run_git(["init", "--object-format=sha256", "-b", "main", str(src)], self.work, self.env)
-        run_git(["config", "seafile.autogc", "true"], src, self.env)
         run_git(["config", "seafile.gcthreshold", "3"], src, self.env)
         run_git(["remote", "add", "origin", self.url("tail_gc_sha256")], src, self.env)
         for n in range(3):
             commit_file(src, f"f{n}.txt", f"{n}\n" * 20, f"c{n}", self.env)
             run_git(["push", "-q", "origin", "main"], src, self.env)
+        run_helper(["gc", "--tail", self.url("tail_gc_sha256")], src, self.env)
 
         packs = sorted(p for p in self.stub.packs("/tail_gc_sha256") if p.endswith(".pack"))
         self.assertTrue(
             packs and all(p.startswith("pack-tail-") for p in packs),
-            f"expected the third push to leave only a tail-merge pack, got {packs}",
+            f"expected gc --tail to leave only a tail-merge pack, got {packs}",
         )
 
         res = run_helper(
@@ -522,7 +522,6 @@ class TestTailMergeUnderTheCap(E2ETestCase):
         run_git(["init", "-b", "main", str(src)], self.work, self.env)
         run_git(["config", "seafile.gcmaxpackmib", "1"], src, self.env)
         run_git(["config", "seafile.gcthreshold", "3"], src, self.env)
-        run_git(["config", "seafile.autogc", "false"], src, self.env)
         run_git(["remote", "add", "origin", self.url("tail_cap")], src, self.env)
         for n in range(4):
             (src / f"blob{n}.txt").write_text(os.urandom(300_000).hex())
@@ -906,36 +905,24 @@ class TestAVanishedRepositoryIsRecognisedWhateverTheRefspec(E2ETestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
 
 
-class TestAutoGcDoesNotDeadlock(E2ETestCase):
-    """`seafile.autogc` must actually compact, not stall on its own lock.
+class TestAPushDeletesNothing(E2ETestCase):
+    """Until 0.12 a push past the threshold merged the small packs itself, and deleted the old ones."""
 
-    cmd_push held RemoteLock and then called compact_repository, which acquires
-    the same lock again.  RemoteLock is not reentrant, so the inner acquire read
-    back the caller's own unexpired lease, waited out the full timeout and
-    failed -- and that failure was swallowed.  Auto-GC therefore never compacted
-    anything, and every threshold-crossing push stalled for the whole timeout.
-    """
-
-    def test_push_compacts_once_threshold_is_reached(self):
-        src = init_repo(self.work / "src_autogc", self.env)
+    def test_pushes_past_the_threshold_leave_every_pack_even_with_the_old_setting(self):
+        src = init_repo(self.work / "src_nodelete", self.env)
         run_git(["config", "seafile.autogc", "true"], src, self.env)
         run_git(["config", "seafile.gcthreshold", "2"], src, self.env)
 
         commit_file(src, "a.txt", "one\n", "c1", self.env)
-        run_git(["remote", "add", "origin", self.url("autogc")], src, self.env)
+        run_git(["remote", "add", "origin", self.url("nodelete")], src, self.env)
         run_git(["push", "-u", "origin", "main"], src, self.env)
-
-        # Second push brings the pack count to the configured threshold.
+        first = set(self.stub.packs("/nodelete"))
         commit_file(src, "b.txt", "two\n", "c2", self.env)
-        run_git(["push", "origin", "main"], src, self.env)
+        proc = run_git(["push", "origin", "main"], src, self.env)
 
-        packs = sorted(p for p in self.stub.packs("/autogc") if p.endswith(".pack"))
-        self.assertEqual(len(packs), 1, f"auto-GC did not compact the remote: {packs}")
-
-        # The repository must still be intact and cloneable after compaction.
-        dst = self.work / "clone_autogc"
-        run_git(["clone", self.url("autogc"), str(dst)], self.work, self.env)
-        self.assertIn("c2", run_git(["log", "--oneline"], dst, self.env).stdout)
+        self.assertTrue(first < set(self.stub.packs("/nodelete")), "a pack of the first push is gone")
+        self.assertIn("seafile.autogc was removed in 0.12", proc.stderr)
+        self.assertIn("--tail' to merge them", proc.stderr)
 
 
 class TestAListedRefThatCannotBeReadIsNotOverwritten(E2ETestCase):

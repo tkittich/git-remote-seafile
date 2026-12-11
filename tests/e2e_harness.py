@@ -31,6 +31,7 @@ import zipfile
 import os
 import re
 import subprocess
+import site
 import sys
 import threading
 import time
@@ -1280,6 +1281,11 @@ def make_helper_env(bin_dir: Path, stub_url: str, repo_root: Path) -> dict:
     env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
     env["SEAFILE_SERVER"] = stub_url
     env["SEAFILE_TOKEN"] = "e2e-token"
+    # The helper keeps notes in the home folder (when it last gave a tip): not the developer's.
+    home = bin_dir.parent / "home"
+    home.mkdir(exist_ok=True)
+    env["HOME"] = env["USERPROFILE"] = str(home)
+    env.setdefault("PYTHONUSERBASE", site.getuserbase())
     # One in-process server, no concurrent writers: the settlement re-scan has
     # nothing to settle and would add a second to each of the ~600 pushes.  It
     # is exercised for real in tests/test_lock.py and, with the default, by

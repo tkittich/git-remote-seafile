@@ -20,8 +20,6 @@ from e2e_harness import REPO_ID, commit_file, init_repo, run_git  # noqa: E402
 from test_e2e import E2ETestCase  # noqa: E402
 
 from git_remote_seafile.client import RefusedWrite, SeafileAPIError, SeafileClient  # noqa: E402
-from git_remote_seafile.config import RemoteConfig  # noqa: E402
-from git_remote_seafile.helper import RemoteHelper  # noqa: E402
 
 
 class TestAWriteMadeAfterTheCheckWins(E2ETestCase):
@@ -120,16 +118,6 @@ class TestTheConditionalWrite(E2ETestCase):
                               (MagicMock(status_code=200, json=lambda: {}), "names no head commit")):
             with patch.object(client, "_ask_now", return_value=answer), self.assertRaisesRegex(SeafileAPIError, words):
                 client.head_commit_id(REPO_ID)
-
-
-class TestTheAutomaticMergeDoesNotQueueForLong(unittest.TestCase):
-    def test_it_waits_no_longer_than_before(self):
-        helper = RemoteHelper.__new__(RemoteHelper)
-        helper.client, helper.repo_id, helper.repo_path, helper._push_link_mibs = MagicMock(), "r", "/p", None
-        session = RemoteConfig(lock_timeout=60, lock_lease=60, lock_settle=1, auto_gc=True, gc_threshold=20)
-        with patch("git_remote_seafile.gc.tail_merge") as merge, patch("sys.stderr"):
-            helper._run_auto_tail_merge(20, session)
-        self.assertEqual(merge.call_args.kwargs["config"].lock_timeout, 15)
 
 
 if __name__ == "__main__":

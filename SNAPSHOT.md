@@ -440,7 +440,7 @@ gigabyte or more of compressible 4--64 MiB files also measures its link once
 (four 16 MiB uploads, deleted again; PAYLOAD.md D1); and a push whose loose tier
 has passed 256 MiB takes an incremental `repack -d` + prune pair.
 
-> **Watch the remote's packfile count.** The helper counts only *small* packs (below half of seafile.gcmaxpackmib, default 1 GiB) and warns once their number reaches the threshold (seafile.gcthreshold, default 20). With `seafile.autogc` on (the default), a bounded tail merge consolidates them inline after each qualifying push — large packs are frozen where they stand; with it off, run `git-remote-seafile gc <url>` deliberately. A remote that is never compacted grows in bytes without bound — see the
+> **Watch the remote's packfile count.** The helper counts only *small* packs (below half of seafile.gcmaxpackmib, default 1 GiB) and warns once their number reaches the threshold (seafile.gcthreshold, default 20). A push never merges them itself: run `git-remote-seafile gc <url> --tail`, for example from the same schedule as the snapshot. A remote that is never compacted grows in bytes without bound — see the
 > large-files section below for how fast that can be.
 
 ### Git's own costs, and the plumbing the staging step uses
@@ -832,10 +832,8 @@ Measured with a 32 MB incompressible file, 1 KB changed per snapshot:
 | after `gc` | **33 MB** |
 
 The three near-identical revisions *do* delta-compress to essentially one copy —
-but only once something consolidates them. With `seafile.autogc` on (the default) that happens
-automatically: each qualifying push tail-merges the small packs (re-delta included),
-so a 32 MB file snapshotted daily settles back toward one copy at a bounded download
-cost per cycle. With it off — where the helper does not compact on push —
+but only once something consolidates them: run `git-remote-seafile gc <url> --tail`
+from time to time (a push never does it by itself). Until someone does,
 the same file grows the remote by 32 MB **per day** until someone runs `git-remote-seafile gc`. This is
 the most important operational caveat for large files, and it is a compaction
 problem, not a Git one.
@@ -1067,7 +1065,7 @@ The jobs to give to restic/Borg rather than build here:
 | Deduplication across *different* files, compression | restic / Borg | Git dedups *identical* blobs exactly (see the measurement above) but not *similar* content: a one-byte difference is a whole new blob until `gc` re-deltas. |
 | Encryption at rest | restic / Borg, or an encrypted volume (Seafile encrypted libraries are **not supported**: the helper refuses them) | `git-crypt` works on the vault but encrypts per-repo, not per-file-set. |
 | **Retention and expiry** | restic / Borg | The clearest gap: the vault keeps everything and cannot prune without rewriting history. |
-| Efficient large, volatile binaries | restic / Borg via rclone, or keep them out of the vault | See the large-files section — the cost is real; the automatic tail merge (on since v0.8.8) bounds the growth, and a full `gc` re-deltas the whole history on demand. |
+| Efficient large, volatile binaries | restic / Borg via rclone, or keep them out of the vault | See the large-files section — the cost is real; `gc --tail` bounds the growth, and a full `gc` re-deltas the whole history on demand. |
 
 The honest summary: **if you want a backup system, use restic pointed at a
 Seafile-backed rclone target. If you want your ignored files to travel with the
@@ -1189,9 +1187,7 @@ Borg, and changes nothing for the helper or the vault.
 
 *Done since this list was written: nested-repository capture (0.9.1) and payload
 mode (0.9.0, [section 15.1](#151-payload-mode-large-files-by-hash---payload-min-size-on-by-default)).
-The helper already tail-merges small packs after a push (`seafile.autogc`, on by
-default, deferred with a notice above the download budget), so the snapshot tool
-needs no `gc` step of its own.*
+Merging packs is `git-remote-seafile gc <url> --tail`; a push only suggests it.*
 
 **Open questions, deliberately unresolved:**
 

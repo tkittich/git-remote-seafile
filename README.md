@@ -75,7 +75,7 @@ Something not working? `git-remote-seafile doctor <url>` checks, in order, the l
 | `git-remote-seafile doctor [url] [--create-library] [--set-history DAYS]` | Check everything. With no URL: your login, and any settings not at their default. With a URL: also how it is read, the safety guards, reading its branches and tags, a write/delete probe, the library's history setting, whether this repository's Git LFS settings still name its remote's library, and a search for conflict copies. `--create-library` makes a missing library (30 days of history), `--set-history` changes the days kept. |
 | `git-remote-seafile lock-status <url>` | Inspect remote repository lock status and lease holder details. |
 | `git-remote-seafile unlock <url> [--force]` | Release a held lock or forcibly break an abandoned lock. |
-| `git-remote-seafile gc <url> [--min-packs N]` | Consolidate and delta-compress remote packfiles. Fail-closed: refuses to compact if any pack fails to download or verify, or if refs sit outside heads/tags. An automatic version runs by default (`seafile.autogc`, on): after a qualifying push it tail-merges only the small packs (below half of `seafile.gcmaxpackmib`) inline, within a bounded download budget — large packs are frozen and never count toward the threshold. Set `git config seafile.autogc false` to be only warned. |
+| `git-remote-seafile gc <url> [--min-packs N]` | Consolidate and delta-compress remote packfiles. Fail-closed: refuses to compact if any pack fails to download or verify, or if refs sit outside heads/tags. `--tail` merges only the small packs. A push never does either by itself; it prints a tip when there are many small packs. |
 | `git-remote-seafile lfs-setup [url] [--all-remotes]` | Point Git LFS in the current repository at Seafile: writes the four `lfs.*` settings, taking the library from the repository's own `seafile://` remote. Safe to re-run; it will not send other remotes' large files to Seafile unless told to. |
 | `git-remote-seafile lfs-transfer <url>` | Git LFS Custom Transfer Agent—invoked by Git LFS itself once you point it here (`git config lfs.customtransfer.seafile.*`, see [USER_GUIDE.md](USER_GUIDE.md)). No manual invocation needed. |
 | `git-remote-seafile set-head <url> <branch>` | Set default branch (`HEAD`) pointer after verifying branch exists. |
@@ -106,7 +106,7 @@ Instead of syncing the local `.git/` folder, `git-remote-seafile` communicates d
 - **Lock Management CLI**: Built-in `lock-status` and `unlock [--force]` subcommands for operator inspection and emergency recovery.
 
 > [!NOTE]
-> **Packfiles accumulate; the file count stays bounded.** Every push adds one small packfile pair, and automatic maintenance (`seafile.autogc`) is **on** by default: the helper tail-merges the *small* packs inline after a qualifying push — large packs are frozen where they stand. `git config seafile.autogc false` turns it into a tip only. Run `git-remote-seafile gc <url>` periodically for a full delta-compaction, or a long-lived remote's bytes grow without bound.
+> **Packfiles accumulate until you merge them.** Every push adds one small packfile pair and deletes nothing; when there are 20 small ones the helper says so. Run `git-remote-seafile gc <url> --tail` for the small ones, or `gc <url>` periodically for a full delta-compaction, or a long-lived remote grows without bound.
 
 ---
 

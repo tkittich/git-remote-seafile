@@ -274,11 +274,11 @@ of a synced one — that is what `seafile-ignore.txt` and the Trap 2 guard are f
 
 ---
 
-## 6. Compaction Reported a Failure After a Successful Push
+## 6. Compaction Reported a Failure
 
-**Symptom.** The push printed `ok`, then auto-GC printed an error.
+**Symptom.** `git-remote-seafile gc` (with or without `--tail`) printed an error.
 
-**This is not data loss.** The push succeeded; compaction is housekeeping that runs afterwards. The
+**This is not data loss.** Compaction is housekeeping. The
 consolidated packfiles are verified before any old pack is removed, so a failed compaction leaves the
 old packs in place and the repository readable.
 
@@ -324,10 +324,9 @@ nobody at the keyboard.
 
 Five minutes is generous for an ordinary repository and too short for a large one. A first push of a
 few GB, an `index-pack` of one large downloaded pack, and a full `repack -a -d` during manual `gc` all
-routinely exceed it. The automatic tail merge is bounded by design — only packs below
-`seafile.gcmaxpackmib`, within the download budget (2 × `seafile.gcmaxpackmib`) — so it rarely reaches the
+routinely exceed it. `gc --tail` moves only the small packs, so it rarely reaches the
 ceiling; when any of these does, the failure is deterministic (the same repository stops at the same point every
-time), and with `seafile.autogc` enabled the failing run defers and is retried on the next push.
+time).
 
 **Fix: raise the ceiling.** It is deliberately *not* a per-repository setting, because a repository
 that could raise the ceiling could remove the protection it provides. Set it from a scope the
