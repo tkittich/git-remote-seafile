@@ -260,7 +260,7 @@ A push uploads one pack and deletes nothing. `gc` (`gc2.py`) does four things, e
 - **Forget**: files on a retired list whose age has passed (replaced packs 1 day, removed files 30 days) are deleted — never a `damaged` list, and only names that match the allowlist (`objects/pack/…`, `objects/pack2/…`, `refs.pre2-…/`), whatever a list says. The entry that drops the list is written and read back first.
 - **Sweep**: uploads below the `floor` that no entry names and that are older than 90 days.
 - **Merge**: once `seafile.gcthreshold` small packs exist they are merged into packs of at most `seafile.gcmaxpackmib`; the merged packs are listed, size-checked and verified by hash before the entry that replaces the old ones is written. The replaced packs go on a `replaced` list.
-- **`--full`**: repacks everything reachable and moves what no branch or tag reaches onto a `removed` list (a month), so a restored branch finds its objects. It needs the library's owner on Seafile Professional (a folder permission could hide refs).
+- **`--full`**: packs again what the refs reach and what they do not, and puts the second pack on a `removed` list (a month), so a restored branch finds its objects. It needs the library's owner on Seafile Professional (a folder permission could hide refs).
 
 A list that cannot be read and hash-checked means nothing is forgotten or swept in that run. Related details:
 

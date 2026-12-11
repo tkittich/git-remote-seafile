@@ -70,6 +70,15 @@ def _helper_env(tmp: Path, server_url: str, base: str) -> dict:
     return env
 
 
+def _helper(env: dict) -> list[str]:
+    """The command that runs this checkout's helper, as the harness's shim does.  (A bare name would be looked up on the *parent's* PATH on Windows, where the shim is a shell script: an installed older version ran instead.)"""
+    for folder in env.get("PATH", "").split(os.pathsep):
+        launcher = Path(folder) / "_grs_launcher.py"
+        if folder and launcher.is_file():
+            return [sys.executable, str(launcher)]
+    return ["git-remote-seafile"]
+
+
 def _require_the_same_server(env: dict, tmp: Path, server_url: str) -> None:
     """Stop the class before any push unless a helper process finds ``server_url`` too.
 
@@ -78,7 +87,7 @@ def _require_the_same_server(env: dict, tmp: Path, server_url: str) -> None:
     exactly when this guard fires (review 4f1cdd4, glm-5.3 G4.1).
     """
     proc = subprocess.run(
-        ["git-remote-seafile", "doctor"],
+        [*_helper(env), "doctor"],
         cwd=str(tmp), env=env, capture_output=True, text=True, timeout=300,
     )
     lines = (proc.stdout + proc.stderr).strip().splitlines()
@@ -343,7 +352,7 @@ class RealServerTests(unittest.TestCase):
         return sorted(p.name for p in head.state.packs)
 
     def _gc(self, repo, name, *args):
-        p = subprocess.run(["git-remote-seafile", "gc", self._url(name), *args], cwd=str(repo),
+        p = subprocess.run([*_helper(self.env), "gc", self._url(name), *args], cwd=str(repo),
                            env=self.env, capture_output=True, text=True, timeout=600)
         if p.returncode != 0:
             self.fail(f"gc {args} rc={p.returncode}\n{p.stdout}\n{p.stderr}")
@@ -380,9 +389,16 @@ class RealServerTests(unittest.TestCase):
             self._commit(src, f"f{n}.txt", f"{n}\n" * 400, f"c{n}")
             self._git(["push", "-q", "origin", "main"], src)
         self.assertEqual(len(self._packs(name)), 3)
-        out = self._gc(src, name, "--full")
+        out = self._gc(src, name)
         self.assertEqual(len(self._packs(name)), 1, out)
-        cloned("full", 7)
+        cloned("merge2", 7)
+        # A commit no branch reaches any more: `--full` sets it aside (kept a month) and the clone is still whole.
+        self._git(["reset", "-q", "--hard", "HEAD~1"], src)
+        self._git(["push", "-q", "--force", "origin", "main"], src)
+        out = self._gc(src, name, "--full")
+        self.assertIn("that no branch or tag reaches", out)
+        self.assertEqual(len(self._packs(name)), 1, out)
+        cloned("full", 6)
         names = [e["name"] for e in self.client.list_dir(self.rid, f"/{self.base}/{name}")]
         self.assertFalse([n for n in names if "SFConflict" in n], names)
 
@@ -424,7 +440,9 @@ class RealServerTests(unittest.TestCase):
         self.assertEqual(sorted(heads), sorted(["main"] + [f"b{i}" for i in range(n)]))
         names = [e["name"] for shard in self.client.list_dir(self.rid, f"/{self.base}/fan/log")
                  for e in self.client.list_dir(self.rid, f"/{self.base}/fan/log/{shard['name']}")]
-        self.assertFalse([x for x in names if "(" in x], names)       # no numbered or conflict copy of an entry
+        # The loser of a race for a number leaves its file beside the winner's as "<number> (1)" (measured, PROTOCOL F38): the log skips it.
+        plain = sorted(x for x in names if "(" not in x)
+        self.assertEqual(plain, [f"{n:010d}" for n in range(len(plain))], names)
 
     def test_concurrent_same_path_uploads_report_success_and_leave_conflict_copies(self):
         """The reason the lock exists, observed rather than assumed."""
@@ -616,13 +634,16 @@ class RealServerTests(unittest.TestCase):
         self.assertEqual((again / "small.txt").read_bytes(), b"changed\n")
 
     def test_payload_gc_removes_only_the_unreferenced_object_after_the_grace_period(self):
-        """Mark, wait out the grace period, delete -- the delete path on a real server.
+        """Set aside, wait out the grace period, delete -- the delete path on a real server.
 
-        The scratch library is the only place this may run (AGENTS.md); the
-        orphan is uploaded here and the pending list is back-dated by rewriting
-        it, which is all a grace period is.
+        The scratch library is the only place this may run (AGENTS.md).  The server writes
+        every time the run compares, so this run's own time is moved forward in the test,
+        which is all a grace period is.
         """
-        import json
+        import hashlib
+        from unittest import mock
+
+        from git_remote_seafile.snapshot import payload_gc_run
 
         src = self._payload_source("gc_src")
         vault, remote = self.tmp / "gc_vault", self._url("gcvault")
@@ -631,32 +652,45 @@ class RealServerTests(unittest.TestCase):
         kept = self._objects("gcvault")
         self.assertEqual(len(kept), 2)
 
-        import hashlib
-
         orphan = os.urandom(2048)
         sha = hashlib.sha256(orphan).hexdigest()
-        objects = f"/{self.base}/gcvault/payload/objects"
-        self.client.mkdir_p(self.rid, f"{objects}/{sha[:2]}")
-        self.client.upload_file(self.rid, f"{objects}/{sha[:2]}", sha, orphan, replace=True)
+        folder = f"/{self.base}/gcvault/payload/objects/{sha[:2]}"
+        self.client.mkdir_p(self.rid, folder)
+        self.client.upload_file(self.rid, folder, sha, orphan, replace=True)
 
         gc = ("payload", "gc", "--remote", remote, "--payload-delete", "--payload-grace-days", "1", "--vault", str(vault))
-        self.assertEqual(self._snap(*gc), 0)
-        self.assertIn(sha, self._objects("gcvault"), "the first run may only mark")
+        start = payload_gc_run._start_run
 
-        pending = f"/{self.base}/gcvault/payload/gc-pending.json"
-        marks = json.loads(self.client.get_file_text(self.rid, pending))
-        self.assertEqual(list(marks), [sha])
-        old = {key: value - 2 * 86400 for key, value in marks.items()}
-        self.client.upload_file(
-            self.rid, pending.rsplit("/", 1)[0], "gc-pending.json",
-            json.dumps(old).encode(), replace=True,
-        )
+        def later(days):
+            def started(*args):
+                run, times = start(*args)
+                times[run] += days * 86400
+                return run, times
+            return mock.patch.object(payload_gc_run, "_start_run", started)
+
+        def names():
+            return [e["name"] for e in self.client.list_dir(self.rid, folder)]
+
         self.assertEqual(self._snap(*gc), 0)
+        self.assertIn(sha, names(), "a fresh object is left alone")
+        with later(2):
+            self.assertEqual(self._snap(*gc), 0)
+        self.assertNotIn(sha, names())
+        self.assertEqual(len([n for n in names() if n.startswith(f"{sha}.gc-")]), 1)
+        with later(4):
+            self.assertEqual(self._snap(*gc), 0)
+        self.assertEqual([n for n in names() if n.startswith(sha)], [])
         self.assertEqual(self._objects("gcvault"), kept)
 
+        # A referenced object that is set aside: a restore reads it there, the next run renames it back.
+        used = sorted(kept)[0].rsplit("/", 1)[-1]
+        used_folder = f"/{self.base}/gcvault/payload/objects/{used[:2]}"
+        self.assertTrue(self.client.rename_entry(self.rid, f"{used_folder}/{used}", f"{used}.gc-{'a' * 16}"))
         into = self.tmp / "gc_restored"
         self.assertEqual(self._snap("restore", "--remote", remote, "--into", into), 0)
         self.assertEqual(self._tree(into), self._tree(src))
+        self.assertEqual(self._snap(*gc), 0)
+        self.assertEqual(self._objects("gcvault"), kept)
 
 
 
