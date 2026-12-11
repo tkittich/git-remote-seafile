@@ -1,0 +1,394 @@
+"""The log of repository format 2: one write-once file per change.
+
+A repository's whole state (branches, tags, HEAD, the list of packs) is the newest entry of
+``<repo>/log/<seq // 1000>/<seq, ten digits>``.  An entry is never overwritten and never deleted, so a
+writer wins by being first to a number.  The server's reply cannot say who was (measured: with two
+writers both are usually told they have the name, and the loser's file is stored beside it as
+``<name> (1)``), so a writer reads the plain name back and has won only if the bytes are its own.
+
+The one thing asked of the server: every successful read of a plain name returns the same bytes, now
+and later.
+
+Nothing here deletes, overwrites or sends a request twice.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+from dataclasses import dataclass, field, replace
+from typing import Any, Callable
+
+from .client import SeafileAPIError, SeafileClient
+from .git_util import HEX_SHA_RE
+from .packs import is_valid_pack_name
+from .refs import is_valid_ref_name
+
+FORMAT = 2
+#: Entries to a folder.  Part of the format: a reader finds an entry from its number.
+SHARD_SIZE = 1000
+#: A head is a few tens of kilobytes; this only bounds what a planted file can make a reader hold.
+MAX_ENTRY_BYTES = 64 * 1024 * 1024
+#: How often :func:`commit` starts again after another writer took the number.
+COMMIT_TRIES = 50
+
+_ENTRY_NAME = re.compile(r"[0-9]{10}")
+#: A file or folder name a writer made, as one path component: nothing that moves up, down or out of its folder.
+_COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ ()-]{0,199}")
+_SHARD_NAME = re.compile(r"0|[1-9][0-9]*")
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+
+
+class LogError(RuntimeError):
+    """The log cannot be used as it is.  Nothing is guessed from it."""
+
+
+class LogDamaged(LogError):
+    """An entry is missing, or one does not follow the entry before it."""
+
+
+class LogRolledBack(LogError):
+    """The log no longer holds a state this clone has seen."""
+
+
+class NewerFormat(LogError):
+    """Written by a newer version, which knows something this one does not."""
+
+
+class OutcomeUnknown(LogError):
+    """The entry was sent and could not be read back: it may be there, or arrive later."""
+
+
+class _Void(Exception):
+    """A file that is whole under its name and is not an entry: a write that was damaged on the way."""
+
+
+@dataclass(frozen=True)
+class Pack:
+    name: str
+    size: int
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Listed:
+    """A list file the head names (a large-file index): its name, used once, and the SHA-256 of its bytes."""
+
+    name: str
+    sha256: str
+
+
+#: What a retired list holds: files whose contents are also in a live file (kept a day), data that went out of use (kept a month),
+#: or a list found bad (never forgotten).  DESIGN_0.12_REDESIGN.md 3.6 to 3.8.
+RETIRED_KINDS = ("replaced", "removed", "damaged")
+
+
+@dataclass(frozen=True)
+class Retired:
+    """A retired list: the file, its hash, its kind, and the entry that added it (its age is that entry's server time)."""
+
+    name: str
+    sha256: str
+    kind: str
+    since: int
+
+
+@dataclass(frozen=True)
+class State:
+    """What a repository holds: everything an entry says, apart from its place in the log."""
+
+    refs: dict[str, str] = field(default_factory=dict)
+    head: str = "refs/heads/main"
+    object_format: str = "sha1"
+    packs: tuple[Pack, ...] = ()
+    indexes: tuple[Listed, ...] = ()
+    retired: tuple[Retired, ...] = ()
+    #: Uploads that started below this log number may no longer be named (3.6.6).  Never goes down.
+    floor: int = 0
+    #: Large-file hashes known to be gone, recorded so that a push can go on (3.4); cleared when uploaded again.
+    lost: tuple[str, ...] = ()
+    #: Refs whose objects are missing; they stay recorded until repaired, replaced or deleted (3.7).
+    broken: tuple[str, ...] = ()
+    #: The ref values the last cleanup saw, for the consent check of a deleted branch (3.6.4).
+    seen: dict[str, str] = field(default_factory=dict)
+    #: Old-layout files and folders already taken in by ``upgrade`` (3.5).
+    taken_in: tuple[str, ...] = ()
+
+
+@dataclass(frozen=True)
+class Head:
+    """The newest entry that can be read, and the highest number in use (higher if that one is void)."""
+
+    seq: int
+    digest: str
+    state: State
+    top: int
+
+
+def log_dir(repo_path: str) -> str:
+    return f"{repo_path.rstrip('/')}/log"
+
+
+def entry_path(repo_path: str, seq: int) -> str:
+    return f"{log_dir(repo_path)}/{seq // SHARD_SIZE}/{seq:010d}"
+
+
+# -- one entry as bytes ----------------------------------------------------------------------------
+
+
+def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
+    """One line of JSON with sorted keys, then the SHA-256 of that line.  The second line is the entry's id."""
+    body = json.dumps(
+        {
+            "format": FORMAT, "seq": seq, "parent": parent, "nonce": nonce,
+            "refs": state.refs, "head": state.head, "object_format": state.object_format,
+            "packs": [{"name": p.name, "size": p.size, "sha256": p.sha256} for p in state.packs],
+            "indexes": [{"name": i.name, "sha256": i.sha256} for i in state.indexes],
+            "retired": [{"name": r.name, "sha256": r.sha256, "kind": r.kind, "since": r.since} for r in state.retired],
+            "floor": state.floor, "lost": list(state.lost), "broken": list(state.broken),
+            "seen": state.seen, "taken_in": list(state.taken_in),
+        },
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("ascii")
+    return body + b"\n" + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n"
+
+
+_FIELDS = {"format", "seq", "parent", "nonce", "refs", "head", "object_format", "packs",
+           "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in"}
+
+
+def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
+    """``(id, parent id, state)`` of the bytes stored as entry *seq*."""
+    lines = data.split(b"\n")
+    if len(lines) != 3 or lines[2] or hashlib.sha256(lines[0]).hexdigest().encode("ascii") != lines[1]:
+        raise _Void()
+    digest = lines[1].decode("ascii")
+    # The checksum holds, so these are the bytes somebody meant to write: anything wrong from here on
+    # is an error, never a reason to fall back to an older entry.
+    try:
+        body = json.loads(lines[0])
+        found = body["format"]
+        if found != FORMAT:
+            raise NewerFormat(f"log entry {seq} is in format {found!r}: upgrade git-remote-seafile to use this repository")
+        if body["seq"] != seq:
+            raise LogDamaged(f"log entry {seq} says it is entry {body['seq']!r}")
+        extra = set(body) - _FIELDS
+        if extra:
+            raise NewerFormat(f"log entry {seq} has fields this version does not know ({', '.join(sorted(extra))}): "
+                              "upgrade git-remote-seafile to use this repository")
+        state = State(
+            refs=dict(body["refs"]), head=body["head"], object_format=body["object_format"],
+            packs=tuple(Pack(p["name"], p["size"], p["sha256"]) for p in body["packs"]),
+            indexes=tuple(Listed(i["name"], i["sha256"]) for i in body["indexes"]),
+            retired=tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"]) for r in body["retired"]),
+            floor=body["floor"], lost=tuple(body["lost"]), broken=tuple(body["broken"]),
+            seen=dict(body["seen"]), taken_in=tuple(body["taken_in"]),
+        )
+        parent = body["parent"]
+        _check(parent, state)
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise LogDamaged(f"log entry {seq} cannot be understood ({type(exc).__name__}: {exc})") from exc
+    return digest, parent, state
+
+
+def _check(parent: str, state: State) -> None:
+    """Raise ``ValueError`` for a value no writer of this format produces."""
+    if parent != "" and not _HEX64.fullmatch(parent):
+        raise ValueError("bad parent id")
+    if state.object_format not in ("sha1", "sha256"):
+        raise ValueError("bad object format")
+    if not is_valid_ref_name(state.head):
+        raise ValueError("bad HEAD")
+    for name, sha in state.refs.items():
+        if not is_valid_ref_name(name) or not HEX_SHA_RE.fullmatch(sha):
+            raise ValueError(f"bad ref {name!r}")
+    for pack in state.packs:
+        if not is_valid_pack_name(pack.name) or not _HEX64.fullmatch(pack.sha256):
+            raise ValueError(f"bad pack {pack.name!r}")
+        if not isinstance(pack.size, int) or isinstance(pack.size, bool) or pack.size < 0:
+            raise ValueError(f"bad size of pack {pack.name!r}")
+    files: tuple[Listed | Retired, ...] = (*state.indexes, *state.retired)
+    for listed in files:
+        if not _COMPONENT.fullmatch(listed.name) or not _HEX64.fullmatch(listed.sha256):
+            raise ValueError(f"bad list file {listed.name!r}")
+    for retired in state.retired:
+        if retired.kind not in RETIRED_KINDS or not _is_count(retired.since):
+            raise ValueError(f"bad retired list {retired.name!r}")
+    if not _is_count(state.floor):
+        raise ValueError("bad floor")
+    if not all(isinstance(h, str) and _HEX64.fullmatch(h) for h in state.lost):
+        raise ValueError("bad lost hash")
+    for name in state.broken:
+        if not isinstance(name, str) or not is_valid_ref_name(name):
+            raise ValueError(f"bad broken ref {name!r}")
+    for name, sha in state.seen.items():
+        if not is_valid_ref_name(name) or not HEX_SHA_RE.fullmatch(sha):
+            raise ValueError(f"bad seen ref {name!r}")
+    for name in state.taken_in:
+        if not isinstance(name, str) or not _COMPONENT.fullmatch(name):
+            raise ValueError(f"bad taken-in name {name!r}")
+
+
+def _is_count(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+
+
+# -- reading ---------------------------------------------------------------------------------------
+
+
+class _Reader:
+    """The listings and entries of one look at a log, each fetched once."""
+
+    def __init__(self, client: SeafileClient, repo_id: str, repo_path: str) -> None:
+        self.client, self.repo_id, self.repo_path = client, repo_id, repo_path
+        self._shards: dict[int, dict[int, int]] = {}
+
+    def shard_numbers(self) -> list[int]:
+        found = self.client.list_dir_checked(self.repo_id, log_dir(self.repo_path), fresh=True)
+        return sorted(int(e["name"]) for e in found or [] if e.get("type") == "dir" and _SHARD_NAME.fullmatch(e["name"]))
+
+    def sizes(self, shard: int) -> dict[int, int]:
+        """``{number: listed size}`` of the entries in one folder.  Numbered copies are losers' files."""
+        if shard not in self._shards:
+            folder = f"{log_dir(self.repo_path)}/{shard}"
+            found = self.client.list_dir_checked(self.repo_id, folder, fresh=True)
+            self._shards[shard] = {
+                int(e["name"]): e.get("size", -1)
+                for e in found or []
+                if e.get("type") != "dir" and _ENTRY_NAME.fullmatch(e["name"]) and int(e["name"]) // SHARD_SIZE == shard
+            }
+        return self._shards[shard]
+
+    def entry(self, seq: int) -> tuple[str, str, State]:
+        """Read entry *seq*.  ``_Void`` only for a file read whole, at its listed size, that is not an entry."""
+        size = self.sizes(seq // SHARD_SIZE).get(seq)
+        if size is None:
+            raise LogDamaged(f"log entry {seq} is missing from {self.repo_path}")
+        data = self.client.get_file_bytes(self.repo_id, entry_path(self.repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
+        if data is None or len(data) != size:
+            got = "nothing" if data is None else f"{len(data)} bytes"
+            raise SeafileAPIError(f"log entry {seq} is listed at {size} bytes and the download gave {got}")
+        return _decode(data, seq)
+
+    def newest_at_or_below(self, seq: int) -> "tuple[int, str, str, State] | None":
+        """The newest entry that is not void, looking down from *seq*."""
+        while seq >= 0:
+            try:
+                return (seq, *self.entry(seq))
+            except _Void:
+                seq -= 1
+        return None
+
+
+def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | None":
+    """The repository's state now.  ``None`` when there is no entry at all (not a format-2 repository).
+
+    Fails closed: a missing number, an entry that does not follow the one before it, or a read that
+    does not give what the listing promised stops here, because each of them could otherwise hand
+    back an older state as the current one.
+    """
+    reader = _Reader(client, repo_id, repo_path)
+    shards = reader.shard_numbers()
+    while shards and not reader.sizes(shards[-1]):
+        shards.pop()                        # a writer made the folder and has not written into it yet
+    if not shards:
+        return None
+    newest = shards[-1]
+    if shards != list(range(newest + 1)):
+        gone = min(set(range(newest + 1)) - set(shards))
+        raise LogDamaged(f"log folder {gone} is missing from {repo_path}")
+    top = max(reader.sizes(newest))
+    missing = set(range(newest * SHARD_SIZE, top + 1)) - set(reader.sizes(newest))
+    if missing:
+        raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}")
+    found = reader.newest_at_or_below(top)
+    if found is None:
+        raise LogDamaged(f"no log entry of {repo_path} can be read")
+    seq, digest, parent, state = found
+    below = reader.newest_at_or_below(seq - 1)
+    expected = below[1] if below else ""
+    if parent != expected:
+        raise LogDamaged(f"log entry {seq} does not follow the entry before it")
+    return Head(seq=seq, digest=digest, state=state, top=top)
+
+
+def check_not_rolled_back(
+    client: SeafileClient, repo_id: str, repo_path: str, head: "Head | None", seen: tuple[int, str]
+) -> None:
+    """Refuse a log that no longer holds *seen*, the ``(number, id)`` of a head this clone saw before."""
+    seq, digest = seen
+    if head is not None and head.seq == seq and head.digest == digest:
+        return
+    if head is not None and head.seq > seq:
+        try:
+            if _Reader(client, repo_id, repo_path).entry(seq)[0] == digest:
+                return
+        except _Void:
+            pass
+    now = "has no log" if head is None else f"is at entry {head.seq}"
+    raise LogRolledBack(
+        f"the repository {now}, and this clone has seen entry {seq}: it has been put back to an earlier state. "
+        "If that was meant (a library restore), run `git-remote-seafile accept-rollback`"
+    )
+
+
+# -- writing ---------------------------------------------------------------------------------------
+
+
+def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | None", state: State) -> "Head | None":
+    """Write the entry after *parent*.  The new head if it is ours, ``None`` if another writer has the number.
+
+    ``OutcomeUnknown`` when that cannot be told.  Success is never inferred from the upload's reply.
+    """
+    seq = 0 if parent is None else parent.top + 1
+    parent_id = "" if parent is None else parent.digest
+    _check(parent_id, state)
+    data = encode(seq, parent_id, state, os.urandom(16).hex())
+    folder, _, name = entry_path(repo_path, seq).rpartition("/")
+    sent_error = ""
+    try:
+        # One attempt: a second send could land after the first and leave a copy to explain.
+        client.upload_file(repo_id, folder, name, data, replace=False, attempts=1)
+    except (SeafileAPIError, OSError) as exc:        # requests' own errors are OSErrors
+        sent_error = str(exc)                        # it may have landed all the same: the read-back says
+    try:
+        stored = client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
+    except (SeafileAPIError, OSError) as exc:
+        raise OutcomeUnknown(_unknown(seq, str(exc))) from exc
+    if stored == data:
+        return Head(seq=seq, digest=data.split(b"\n")[1].decode("ascii"), state=state, top=seq)
+    if stored is None:
+        raise OutcomeUnknown(_unknown(seq, sent_error or "the server does not have it"))
+    return None
+
+
+def _unknown(seq: int, why: str) -> str:
+    return (f"log entry {seq} was sent and could not be read back ({why}): the change may or may not have been made. "
+            "Run the command again; it will see which")
+
+
+def commit(
+    client: SeafileClient, repo_id: str, repo_path: str,
+    change: Callable[["State | None"], State], *, tries: int = COMMIT_TRIES,
+) -> Head:
+    """Apply *change* to the newest state and write the result, again on a newer state if another writer got there first.
+
+    *change* is called once per attempt with the state it must build on (``None`` for a repository
+    with no log yet) and returns the new one.  It raises to refuse, for instance when a ref it meant
+    to move has moved: a loser must judge the new state, never resend what it built on the old one.
+    """
+    for _attempt in range(tries):
+        parent = read_head(client, repo_id, repo_path)
+        wanted = change(None if parent is None else replace(parent.state, refs=dict(parent.state.refs)))
+        won = append(client, repo_id, repo_path, parent, wanted)
+        if won is not None:
+            return won
+    raise LogError(f"other writers took the next log entry {tries} times in a row: run the command again")
+
+
+__all__: list[Any] = [
+    "FORMAT", "SHARD_SIZE", "Head", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
+    "Listed", "Pack", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
+]

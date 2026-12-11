@@ -1,0 +1,363 @@
+"""The log of repository format 2 (``repolog``), against a server that misbehaves as Seafile can."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import pathlib
+import sys
+import threading
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from e2e_harness import SeafileStub  # noqa: E402
+
+from git_remote_seafile import repolog  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
+
+REPO = "/repo"
+A, B, C = "a" * 40, "b" * 40, "c" * 40
+
+
+def with_ref(name: str, sha: str):
+    def change(state):
+        state = state or repolog.State()
+        state.refs[name] = sha
+        return state
+    return change
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.stub = SeafileStub().start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.stub.stop()
+
+    def setUp(self) -> None:
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="t")
+        self.rid = self.client.get_repo_id("testlib")
+        self.files = self.stub.files.setdefault(self.rid, {})
+
+    def head(self):
+        return repolog.read_head(self.client, self.rid, REPO)
+
+    def commit(self, name: str, sha: str):
+        return repolog.commit(self.client, self.rid, REPO, with_ref(name, sha))
+
+    def path(self, seq: int) -> str:
+        return repolog.entry_path(REPO, seq)
+
+    def log_names(self) -> list[str]:
+        return sorted(p for p in self.files if p.startswith(f"{REPO}/log/"))
+
+
+class ReadAndWriteTests(Base):
+    def test_a_repository_with_no_log_has_no_head(self):
+        self.assertIsNone(self.head())
+
+    def test_what_is_written_is_what_is_read(self):
+        state = repolog.State(
+            refs={"refs/heads/main": A, "refs/tags/v1": B}, head="refs/heads/main",
+            packs=(repolog.Pack("pack-" + A + ".pack", 12, "d" * 64),),
+        )
+        won = repolog.append(self.client, self.rid, REPO, None, state)
+        self.assertEqual(self.head(), won)
+        self.assertEqual((won.seq, won.top, won.state), (0, 0, state))
+
+    def test_every_field_of_the_design_survives_a_round_trip(self):
+        state = repolog.State(
+            refs={"refs/heads/main": A, "refs/heads/side": B}, head="refs/heads/main", object_format="sha1",
+            packs=(repolog.Pack("pack-" + A + "-3-ab12.pack", 7, "d" * 64),),
+            indexes=(repolog.Listed("index-3-ab12", "e" * 64),),
+            retired=(repolog.Retired("retired-4-cd34", "f" * 64, "removed", 4), repolog.Retired("retired-5-ef56", "1" * 64, "damaged", 5)),
+            floor=2, lost=("2" * 64,), broken=("refs/heads/side",), seen={"refs/heads/main": A}, taken_in=("refs.pre2-1a2b",),
+        )
+        won = repolog.append(self.client, self.rid, REPO, None, state)
+        self.assertEqual(self.head().state, state)
+        self.assertEqual(won.state, state)
+
+    def test_each_commit_is_a_new_file_and_nothing_is_replaced(self):
+        self.commit("refs/heads/main", A)
+        first = dict(self.files)
+        self.commit("refs/heads/main", B)
+        self.assertEqual(self.log_names(), [self.path(0), self.path(1)])
+        self.assertEqual(self.files[self.path(0)], first[self.path(0)])
+        self.assertEqual(self.head().state.refs, {"refs/heads/main": B})
+
+    def test_the_log_goes_on_into_the_next_folder(self):
+        with patch.object(repolog, "SHARD_SIZE", 3):
+            for i in range(8):
+                self.commit(f"refs/heads/b{i}", A)
+            self.assertEqual(self.head().seq, 7)
+            self.assertEqual(len(self.head().state.refs), 8)
+        self.assertIn(f"{REPO}/log/2/0000000007", self.files)
+
+    def test_a_folder_made_and_not_yet_written_into_is_passed_over(self):
+        with patch.object(repolog, "SHARD_SIZE", 3):
+            for i in range(3):
+                self.commit(f"refs/heads/b{i}", A)
+            self.client.mkdir_p(self.rid, f"{REPO}/log/1")
+            self.assertEqual(self.head().seq, 2)
+
+
+class TwoWritersTests(Base):
+    def test_the_second_writer_of_one_number_is_told_it_lost(self):
+        self.commit("refs/heads/main", A)
+        old = self.head()
+        self.assertIsNotNone(repolog.append(self.client, self.rid, REPO, old, with_ref("refs/heads/x", B)(None)))
+        self.assertIsNone(repolog.append(self.client, self.rid, REPO, old, with_ref("refs/heads/y", C)(None)))
+        self.assertEqual(self.head().state.refs, {"refs/heads/x": B})
+        self.assertIn(f"{self.path(1)} (1)", self.files, "the loser's file is a numbered copy that nobody reads")
+
+    def test_a_loser_builds_again_on_the_winners_state(self):
+        self.commit("refs/heads/main", A)
+        seen = []
+
+        def change(state):
+            seen.append(dict(state.refs))
+            if len(seen) == 1:
+                self.commit("refs/heads/other", B)          # another writer, between our read and our write
+            state.refs["refs/heads/mine"] = C
+            return state
+
+        repolog.commit(self.client, self.rid, REPO, change)
+        self.assertEqual(len(seen), 2)
+        self.assertEqual(self.head().state.refs, {"refs/heads/main": A, "refs/heads/other": B, "refs/heads/mine": C})
+
+    def test_a_change_may_refuse_the_state_it_finds(self):
+        self.commit("refs/heads/main", A)
+
+        def change(state):
+            raise ValueError("fetch first")
+
+        with self.assertRaisesRegex(ValueError, "fetch first"):
+            repolog.commit(self.client, self.rid, REPO, change)
+        self.assertEqual(self.head().seq, 0)
+
+    def test_it_gives_up_when_it_never_gets_a_number(self):
+        self.commit("refs/heads/main", A)
+
+        def change(state):
+            self.commit("refs/heads/other", B)
+            return state
+
+        with self.assertRaisesRegex(repolog.LogError, "other writers took"):
+            repolog.commit(self.client, self.rid, REPO, change, tries=3)
+
+    def test_writers_at_once_each_get_their_change_in_once(self):
+        self.commit("refs/heads/main", A)
+        errors: list[BaseException] = []
+        # A real server commits uploads one at a time; the stub's check-then-store does not, and two
+        # uploads of one name at the same instant would both get it.
+        one_commit_at_a_time = threading.Lock()
+
+        def one(i: int) -> None:
+            client = SeafileClient(server_url=self.stub.base_url, token="t")
+            upload = client.upload_file
+
+            def committed(*args, **kwargs):
+                with one_commit_at_a_time:
+                    return upload(*args, **kwargs)
+
+            client.upload_file = committed
+            try:
+                repolog.commit(client, self.rid, REPO, with_ref(f"refs/heads/w{i}", B))
+            except BaseException as exc:          # shown by the assertion below
+                errors.append(exc)
+
+        threads = [threading.Thread(target=one, args=(i,)) for i in range(6)]
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join(60)
+        self.assertEqual(errors, [])
+        self.assertEqual(sorted(self.head().state.refs), sorted(["refs/heads/main", *(f"refs/heads/w{i}" for i in range(6))]))
+        self.assertEqual(self.head().seq, 6)
+
+
+class UnreliableServerTests(Base):
+    def test_a_lost_reply_after_the_write_landed_is_a_win(self):
+        self.commit("refs/heads/main", A)
+        self.stub.faults["upload_lost_answer"] = "/log/"
+        self.assertEqual(self.commit("refs/heads/main", B).seq, 1)
+
+    def test_a_write_reported_done_and_not_stored_is_unknown_never_ok(self):
+        self.commit("refs/heads/main", A)
+        self.stub.faults["drop_upload"] = "/log/"
+        with self.assertRaisesRegex(repolog.OutcomeUnknown, "may or may not have been made"):
+            self.commit("refs/heads/main", B)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], A)
+
+    def test_a_failed_read_back_is_unknown(self):
+        self.commit("refs/heads/main", A)
+        real = self.client.get_file_bytes
+
+        def fail_on_new(rid, path, max_bytes=None):
+            if path.endswith("0000000001"):
+                raise SeafileAPIError("the link broke")
+            return real(rid, path, max_bytes=max_bytes)
+
+        with patch.object(self.client, "get_file_bytes", fail_on_new):
+            with self.assertRaisesRegex(repolog.OutcomeUnknown, "could not be read back"):
+                self.commit("refs/heads/main", B)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], B, "it had landed: the next look sees which")
+
+    def test_a_damaged_write_is_passed_over_and_its_number_not_used_again(self):
+        self.commit("refs/heads/main", A)
+        self.stub.faults["corrupt_upload"] = "/log/"            # stored cut short, and listed at that size
+        won = self.commit("refs/heads/main", B)
+        self.assertEqual(won.seq, 2)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], B)
+        self.assertEqual(self.log_names(), [self.path(0), self.path(1), self.path(2)])
+
+    def test_a_damaged_newest_entry_leaves_the_one_before_it_current(self):
+        self.commit("refs/heads/main", A)
+        self.commit("refs/heads/main", B)
+        self.files[self.path(1)] = self.files[self.path(1)][:20]
+        head = self.head()
+        self.assertEqual((head.seq, head.top, head.state.refs["refs/heads/main"]), (0, 1, A))
+
+    def test_a_read_shorter_than_the_listing_is_an_error_not_an_older_state(self):
+        self.commit("refs/heads/main", A)
+        self.commit("refs/heads/main", B)
+        real = self.client.get_file_bytes
+
+        def short(rid, path, max_bytes=None):
+            data = real(rid, path, max_bytes=max_bytes)
+            return data[:10] if path.endswith("0000000001") else data
+
+        with patch.object(self.client, "get_file_bytes", short):
+            with self.assertRaisesRegex(SeafileAPIError, "listed at"):
+                self.head()
+
+
+class DamagedLogTests(Base):
+    def fill(self, n: int) -> None:
+        for i in range(n):
+            self.commit(f"refs/heads/b{i}", A)
+
+    def test_a_missing_number_stops_the_reader_and_names_it(self):
+        self.fill(4)
+        del self.files[self.path(2)]
+        with self.assertRaisesRegex(repolog.LogDamaged, "log entry 2 is missing"):
+            self.head()
+
+    def test_a_missing_folder_stops_the_reader(self):
+        with patch.object(repolog, "SHARD_SIZE", 2):
+            self.fill(6)
+            for seq in (2, 3):
+                del self.files[self.path(seq)]
+            self.stub.dirs.get(self.rid, set()).discard(f"{REPO}/log/1")
+            with self.assertRaisesRegex(repolog.LogDamaged, "log folder 1 is missing"):
+                self.head()
+
+    def test_an_entry_that_does_not_follow_the_one_before_stops_the_reader(self):
+        self.fill(3)
+        other = repolog.encode(1, "0" * 64, repolog.State(), "n")
+        self.files[self.path(1)] = other
+        with self.assertRaisesRegex(repolog.LogDamaged, "does not follow"):
+            self.head()
+
+    def test_an_entry_stored_under_the_wrong_number_is_refused(self):
+        self.fill(2)
+        self.files[self.path(1)] = self.files[self.path(0)]
+        with self.assertRaisesRegex(repolog.LogDamaged, "says it is entry 0"):
+            self.head()
+
+    def written_by_hand(self, **changes) -> None:
+        """Entry 0 with fields of our choosing and a checksum that holds."""
+        body = json.loads(repolog.encode(0, "", repolog.State(), "n").split(b"\n")[0])
+        body.update(changes)
+        line = json.dumps(body, sort_keys=True, separators=(",", ":")).encode()
+        self.client.upload_file(self.rid, f"{REPO}/log/0", "0000000000",
+                                line + b"\n" + hashlib.sha256(line).hexdigest().encode() + b"\n", replace=False)
+
+    def test_an_entry_of_a_newer_format_says_to_upgrade(self):
+        self.written_by_hand(format=3)
+        with self.assertRaisesRegex(repolog.NewerFormat, "upgrade git-remote-seafile"):
+            self.head()
+
+    def test_an_entry_with_a_field_this_version_does_not_know_says_to_upgrade(self):
+        self.written_by_hand(shallow=[])
+        with self.assertRaisesRegex(repolog.NewerFormat, "fields this version does not know"):
+            self.head()
+
+    def test_a_whole_entry_with_a_value_no_writer_produces_is_refused(self):
+        for what, change in {
+            "a ref": dict(refs={"refs/heads/../../x": A}),
+            "a retired list's kind": dict(retired=[{"name": "r", "sha256": "f" * 64, "kind": "soon", "since": 0}]),
+            "a floor": dict(floor=-3),
+            "a missing field": dict(lost=None),
+        }.items():
+            with self.subTest(what):
+                self.files.clear()
+                self.stub.dirs.get(self.rid, set()).clear()
+                self.written_by_hand(**change)
+                with self.assertRaisesRegex(repolog.LogDamaged, "cannot be understood"):
+                    self.head()
+
+    def test_a_value_no_writer_may_produce_in_any_field_is_never_sent(self):
+        bad = {
+            "a pack of a hand-made name": dict(packs=(repolog.Pack("../x.pack", 1, "d" * 64),)),
+            "a negative pack size": dict(packs=(repolog.Pack("pack-" + A + ".pack", -1, "d" * 64),)),
+            "an index that climbs out of its folder": dict(indexes=(repolog.Listed("../index", "e" * 64),)),
+            "an index with a short hash": dict(indexes=(repolog.Listed("index-1", "e" * 10),)),
+            "a retired list of an unknown kind": dict(retired=(repolog.Retired("r-1", "f" * 64, "later", 1),)),
+            "a retired list that was added before the log began": dict(retired=(repolog.Retired("r-1", "f" * 64, "removed", -1),)),
+            "a floor that is not a number": dict(floor=True),
+            "a lost hash that is a ref": dict(lost=("refs/heads/main",)),
+            "a broken ref that is a path": dict(broken=("../../x",)),
+            "a seen value that is not a commit": dict(seen={"refs/heads/main": "zz"}),
+            "a taken-in name with a slash": dict(taken_in=("a/b",)),
+        }
+        for what, fields in bad.items():
+            with self.subTest(what), self.assertRaises(ValueError):
+                repolog.append(self.client, self.rid, REPO, None, repolog.State(**fields))
+        self.assertEqual(self.log_names(), [])
+
+    def test_a_state_no_writer_may_produce_is_never_sent(self):
+        with self.assertRaises(ValueError):
+            repolog.append(self.client, self.rid, REPO, None, repolog.State(refs={"refs/heads/main": "not a commit"}))
+        self.assertEqual(self.log_names(), [])
+
+
+class RollbackTests(Base):
+    def test_a_head_that_moved_on_is_fine(self):
+        first = self.commit("refs/heads/main", A)
+        for seen in (first, self.commit("refs/heads/main", B)):
+            repolog.check_not_rolled_back(self.client, self.rid, REPO, self.head(), (seen.seq, seen.digest))
+
+    def refused(self, seen) -> None:
+        with self.assertRaisesRegex(repolog.LogRolledBack, "put back to an earlier state"):
+            repolog.check_not_rolled_back(self.client, self.rid, REPO, self.head(), (seen.seq, seen.digest))
+
+    def test_a_log_that_lost_its_newest_entries_is_refused(self):
+        self.commit("refs/heads/main", A)
+        seen = self.commit("refs/heads/main", B)
+        del self.files[self.path(1)]
+        self.refused(seen)
+
+    def test_a_log_restored_and_written_on_again_is_refused(self):
+        self.commit("refs/heads/main", A)
+        seen = self.commit("refs/heads/main", B)
+        del self.files[self.path(1)]
+        self.commit("refs/heads/main", C)           # number 1 again, with other bytes
+        self.refused(seen)
+        self.commit("refs/heads/more", C)
+        self.refused(seen)
+
+    def test_a_log_that_is_gone_is_refused(self):
+        seen = self.commit("refs/heads/main", A)
+        self.files.clear()
+        self.stub.dirs.get(self.rid, set()).clear()
+        self.refused(seen)
+
+
+if __name__ == "__main__":
+    unittest.main()
