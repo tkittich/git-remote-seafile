@@ -56,7 +56,6 @@ class Bench(_Cli):
         measure("ls (record cache as the machine has it)", "ls")
         self.ok("config", "wait", "2h")
         self.ok("delete", "d", "--yes")
-        self.ok("config", "housekeeping", "auto")
         self.stub.clock += 2 * 86400
         measure("one freeing run", "free")
 

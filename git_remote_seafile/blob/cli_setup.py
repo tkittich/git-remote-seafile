@@ -154,17 +154,12 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 
 # ---- free ----------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
-    """``sfblob free``: housekeeping run after run until nothing is due.  Each run is the ordinary one (bounded by its time budget, every guard kept, a run that dies is adopted by
-    the next); this only asks for the next without waiting for the next command or the next day.  It stops when nothing is due, when a run makes no progress (and says why), at ``--max-time``,
-    or at Ctrl-C."""
+    """``sfblob free``, the one command that frees space: run after run until nothing is due.  Each run is bounded by its time budget, keeps every guard, and a run that dies is
+    adopted by the next.  It stops when nothing is due, when a run makes no progress (and says why), at ``--max-time``, or at Ctrl-C."""
     sess = open_session(m, args.store)
     sess.require_write()
     store, writer = sess.store, sess.writer
     store.check_root(create=False)
-    st = writer.read_store()
-    mode = _setting_now(st, "housekeeping")[0]
-    if mode != "auto":
-        raise Refusal("not-auto", f"housekeeping is {mode}: `free` frees nothing until it is `auto`", "sfblob config housekeeping auto   (read the guide's section 4 first)")
     limit = parse_duration(args.max_time)
     clock = m.now or time.time
     started = clock()
@@ -173,7 +168,7 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     why = "nothing is due"
     try:
         while True:
-            report = hk_mod.Housekeeper(store, m.label, local_now=clock, writer=writer).report()
+            report = hk_mod.Housekeeper(store, m.label, local_now=clock, writer=writer, mode="auto").report()
             deleted = len(report.deleted)
             total_objects += deleted
             total_bytes += report.freed_bytes
@@ -242,6 +237,8 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             docs[n] = {"value": value, "set": set_}
         p.result({"store": name, "settings": docs})
         return 0
+    if args.name == "housekeeping":
+        raise Refusal("removed-setting", "the housekeeping setting is gone: no command frees space by itself", "sfblob free   (frees what `sfblob status` says is due)")
     if args.name not in STORE_SETTINGS:
         why = settings_mod.refusal(args.name, args.value)
         raise Refusal("unknown-setting", why or f"{args.name!r} is not a setting of a store", "sfblob config   (lists the settings)")
@@ -270,7 +267,5 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if now is None or now.obj["value"] != value:
         raise Refusal("setting-lost", f"another setting of {args.name} was written at the same moment and wins", f"run it again: sfblob config {args.name} {args.value}")
     p.line(f"{args.name} = {args.value}")
-    if args.name == "housekeeping" and value == "auto":
-        p.note("Note: auto frees only what a delete made free-able and housekeeping can prove; `sfblob status` says what it did and when it last ran")
     p.result({"store": name, "name": args.name, "value": value})
     return 0

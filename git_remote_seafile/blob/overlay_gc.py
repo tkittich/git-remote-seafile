@@ -284,7 +284,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     verdict, why = st2.verdict(None, layers_seen=st.layers_seen)
     keep = _reread_keep(st2, now)
     setting2 = st2.setting("housekeeping")
-    still_auto = setting2 is not None and setting2.obj["value"] == "auto"      # a mode that was changed between the decision and this re-read is honoured: the delete below happens in this run
+    still_auto = hk.mode == "auto" or (setting2 is not None and setting2.obj["value"] == "auto")      # a mode that was changed between the decision and this re-read is honoured: the delete below happens in this run
     everything = verdict == "refuse" or bool(pinned)                    # a re-read that cannot be trusted (or that shows a 0.11 pin) names nothing it can free: every tombstone of this run goes back
     if verdict == "refuse":
         out.notes.append(f"the re-read refused ({why}): this run's tombstones go back")

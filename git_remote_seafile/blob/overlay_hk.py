@@ -35,7 +35,6 @@ from .store import Store, StoreError
 
 FREEING = frozenset({"auto"})         # the modes in which a run frees bytes (slice 3a): a run that frees nothing prints no date for when space comes back
 DAY = settings.DAY
-CATCH_UP = 3600                                                     # a run that left work (its done body says ``more``) lets the next command run one again after this long, not a day
 
 
 UNLOCKED = "nothing is freed: 0.11 may still write to this store, and what it refers to cannot be seen from here; stop 0.11 machines writing to it and run `sfblob migrate`"
@@ -158,8 +157,9 @@ def history_allows(days: "int | None", wait_seconds: int) -> "tuple[bool, str]":
 
 class Housekeeper:
     def __init__(self, store: Store, machine: str, *, local_now: "Callable[[], float]" = time.time, actor: "str | None" = None,
-                 writer: "OverlayWriter | None" = None) -> None:
+                 writer: "OverlayWriter | None" = None, mode: "str | None" = None) -> None:
         self.store = store
+        self.mode = mode                                                 # what ``sfblob free`` asks for; None reads the store's own (older) setting
         self.local_now = local_now
         self.writer = writer or OverlayWriter(store, machine, now=local_now, actor=actor)
         self.client = store.client
@@ -170,6 +170,9 @@ class Housekeeper:
     def _judge(self, st: ov.Store, report: Report) -> bool:
         """The mode the store's newest ``housekeeping`` setting names; True when the run must stop (and ``report.refused`` says why).  It runs on the first read and again on the
         held one: a setting that lands between the two is honoured."""
+        if self.mode is not None:
+            report.mode = self.mode
+            return False
         setting = st.setting("housekeeping")
         mode = str(setting.obj["value"]) if setting is not None else "report-only"
         if mode == "off":

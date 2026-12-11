@@ -40,7 +40,7 @@ class TheDeleteAndUndo(_Cli):
         self.assertIn("the bytes only they hold (5 bytes)", self.asked[0], "the plan is the question, printed once")
         self.assertIn("deleted docs/a.txt; undo until ", out)
         self.assertIn("sfblob undo docs/a.txt", out)
-        self.assertIn("housekeeping is report-only: nothing is freed until `sfblob config housekeeping auto`", out)
+        self.assertIn("nothing is freed by itself: `sfblob free` frees the space, from", out)
         code, _o, err = self.sf("get", "docs/a.txt")
         self.assertEqual(code, 1)
         self.assertIn("is not in the store", err)

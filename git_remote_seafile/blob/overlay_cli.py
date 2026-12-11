@@ -30,7 +30,7 @@ from .store import StoreError, StoreTransportError, lost_connection
 from . import overlay_hk as hk_mod  # noqa: F401  (read through this module by tests and callers)
 from .overlay_put import OverlayWriter  # noqa: F401  (the probes use it)
 from .cli_change import (cmd_delete, cmd_undo)  # noqa: F401
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, EXIT_USAGE, Machine, Printer, STORE_SETTINGS, _AGE, _DURATION, _SUBSET, _ask, _ask_on_a_terminal, _candidates, _folds_case, _housekeep_daily, _housekeep_when_due, _me, _modifier_of, _more_to_do, _name_of, _pure, _quota_full, _quote, _rescue, _rescue_any, _save, _setting_now, _sha256, _show_wait, _size, _store_made_by_011, _view_at, _what, _who_wrote, account_of, default_label, parse_duration)  # noqa: F401
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, EXIT_USAGE, Machine, Printer, STORE_SETTINGS, _AGE, _DURATION, _SUBSET, _ask, _ask_on_a_terminal, _candidates, _folds_case, _me, _modifier_of, _name_of, _pure, _quota_full, _quote, _rescue, _rescue_any, _save, _setting_now, _sha256, _show_wait, _size, _store_made_by_011, _view_at, _what, _who_wrote, account_of, default_label, parse_duration)  # noqa: F401
 from .cli_put import (_Plan, _already_there, _check_child, _excluded, _hides, _is_place, _plan_put, _put_in_flight, anchor_len, cmd_put, replaced_versions)  # noqa: F401
 from .cli_read import (_Target, _destination, _fetch, _ls_history, _prefetch_small, _resolve, _restore_rel, _under, cmd_get, cmd_ls)  # noqa: F401
 from .cli_setup import (cmd_config, cmd_free, cmd_init, cmd_migrate, cmd_root)  # noqa: F401

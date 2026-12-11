@@ -17,7 +17,7 @@ from .overlay_put import OverlayWriter
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
 from .store import Store, StoreError, lost_connection
-from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _SUBSET, _ask, _housekeep_when_due, _quote, _rescue_any, _setting_now, _show_wait, _size, _what)
+from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _SUBSET, _ask, _quote, _rescue_any, _show_wait, _size, _what)
 
 
 # ---- status -------------------------------------------------------------------------------------------------------------------------------------------
@@ -49,12 +49,10 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
         by_top[top] = by_top.get(top, 0) + size
     now = overlay_ops.server_now(store, st)
     live = overlay_ops.restorable(st, now)
-    mode, _set = _setting_now(st, "housekeeping")
     wait = overlay_ops.store_wait(st)
     days = store.client.get_history_limit(store.repo_id) if hasattr(store.client, "get_history_limit") else None
     ok, why = hk_mod.history_allows(days, max([wait] + [d.obj["wait"] for d in live]))
-    space = mode == "auto" and ok                                       # no space date while the history guard blocks freeing
-    dates = hk_mod.Housekeeper._dates(st, lambda hs: {}, int(now), space=space)
+    dates = hk_mod.Housekeeper._dates(st, lambda hs: {}, int(now), space=ok)  # no space date while the history guard blocks freeing
     by_record = {d["record"]: d for d in dates}
     rows = []
     for d in live:
@@ -90,7 +88,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     if reverted is not None and reverted < now - settings_mod.RESTORE_QUIET:
         reverted = None                                                 # old news: only a restore inside RESTORE_QUIET (a week) is said
     return {"store": name, "address": entry["address"], "staging": _staging(store), "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
-            "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows, "housekeeping": mode,
+            "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "deleted": rows,
             "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
             "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer, "_sess": sess}
 
@@ -147,7 +145,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
                 store.prove(refs.full(f"sha256:{h}"), present[h])
             except (StoreError, SeafileAPIError) as exc:
                 problems.append(f"{where[h]} ({h[:12]}) does not read back right: {exc}")
-    p.line(f"  verified {_n(len(objs), 'object')}" + (f" (part {subset[0]} of {subset[1]})" if subset else "") + (" (their bytes too)" if deep else "") + (f"; {rescued} brought back from housekeeping's quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))
+    p.line(f"  verified {_n(len(objs), 'object')}" + (f" (part {subset[0]} of {subset[1]})" if subset else "") + (" (their bytes too)" if deep else "") + (f"; {rescued} brought back from quarantine" if rescued else "") + (f"; {len(problems)} problems" if problems else ""))
     late = doc["late"]
     if late:
         p.line(f"  {_n(late, 'late layer')} (listed after their deadline: no reader counts them)")
@@ -274,28 +272,23 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if doc["quota"] is not None:
             p.line(f"  quota: {_size(doc['quota'][0])} of {_size(doc['quota'][1])} used")
         if doc["reverted"] is not None:
-            p.note(f"Note: the library was restored to an older state on {overlay_ops.iso(doc['reverted'])}: housekeeping frees nothing for a week after that")
+            p.note(f"Note: the library was restored to an older state on {overlay_ops.iso(doc['reverted'])}: nothing can be freed for a week after that")
         last = overlay_ops.iso(doc["last_run"]) if doc["last_run"] else "never"
-        p.line(f"  housekeeping: {doc['housekeeping']} (last run {last}); wait {_show_wait(doc['wait'])}; the library keeps history for "
+        p.line(f"  space last freed: {last}; wait {_show_wait(doc['wait'])}; the library keeps history for "
                + ("all time" if doc["history_days"] == -1 else ("an unknown time" if doc["history_days"] is None else f"{doc['history_days']} days")))
         if doc["history_note"]:
             p.note(f"Note: {doc['history_note']}")
         if doc["due"]["objects"]:
-            how = "" if doc["housekeeping"] == "auto" else ": housekeeping is " + doc["housekeeping"] + ", so they stay; `sfblob config housekeeping auto` frees them"
-            if doc["housekeeping"] == "auto" and doc.get("last_run"):          # say when the next automatic run may come, so "due" is not a mystery
-                nxt = doc["last_run"] + hk_mod.DAY - ov.DRIFT
-                plain = not (args.dry_run or args.verify or args.deep or args.repair or args.accept_revert)          # this very command may run it, below
-                how = (f": the next automatic run may come after {overlay_ops.iso(nxt)} (a run that left work: an hour after it)" if nxt > now_ts
-                       else (": a run is due" if plain else ": the next command that can write runs it")) + "; `sfblob free` frees them now"
+            how = ": `sfblob free` frees them" if doc["history_ok"] else ""
             if pins_mod.read_all(doc["_store"]):                  # the same meaning of "has pins" as the housekeeper's: an empty pin folder is none
                 how = ": they stay while the store has 0.11 pins (remove them once no 0.11 machine uses this store: the guide, section 7)"
             p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
         if doc["dead_runs"]:
-            p.line(f"  {_n(doc['dead_runs'], 'housekeeping run')} ended without finishing; a later run takes over what they left")
+            p.line(f"  {_n(doc['dead_runs'], 'freeing run')} ended without finishing; the next `sfblob free` takes over what is left")
         if doc["pending_expired"]:
-            p.line(f"  {_n(doc['pending_expired'], 'put')} that never finished (their bytes are freed once a week has passed)")
+            p.line(f"  {_n(doc['pending_expired'], 'put')} that never finished (`sfblob free` removes their bytes once a week has passed)")
         if doc["staging"]["folders"]:
-            p.line(f"  {_n(doc['staging']['folders'], 'staging folder')} ({_size(doc['staging']['bytes'])}) of a put that is running or did not finish: `housekeeping auto` removes one once its put is gone")
+            p.line(f"  {_n(doc['staging']['folders'], 'staging folder')} ({_size(doc['staging']['bytes'])}) of a put that is running or did not finish: `sfblob free` removes one once its put is gone")
         if doc["too_new"]:
             p.note("Warning: this store was written by a newer version: this one only reads it")
         bad = [x for x in doc["invalid"]]
@@ -327,10 +320,6 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if doc["repaired"] and doc["repaired"] >= len(bad) and not doc.get("problems"):
                 wrong = False                                                   # everything that was wrong was unreadable files, and they are gone: the run's exit says so
         problem = problem or wrong
-        if not args.dry_run and not (args.verify or args.deep or args.repair or args.accept_revert):
-            ran = _housekeep_when_due(m, p, name, doc["_sess"])                      # a plain status: the commands that check or repair are not the ones that free
-            if ran:
-                doc["ran"] = ran
         docs.append({k: v for k, v in doc.items() if not k.startswith("_")})
     roots = m.roots.load()
     if roots:

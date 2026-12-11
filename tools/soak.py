@@ -235,13 +235,10 @@ class Soak(_WithAStore):
             self.day = d
             if d == 0 and AUTO_ONLY:
                 mode = "auto"
-                self.sf(self.m_a, "config", "housekeeping", "auto")
             if d == 4 and not AUTO_ONLY:
                 mode = "tombstone"
-                self.sf(self.m_a, "config", "housekeeping", "tombstone")
             if d == 12 and not AUTO_ONLY:
                 mode = "auto"
-                self.sf(self.m_a, "config", "housekeeping", "auto")
             # two machines, a few operations a day; only paths that exist are named
             made = getattr(self, "made", set())
             if BURST and d == 8:
@@ -277,7 +274,7 @@ class Soak(_WithAStore):
                 (self.home_b / old).unlink(missing_ok=True)
                 self.step("get", self.m_b, "get", old)
             # the housekeeper: no command runs one, so the soak calls it (Cut 2 item 6)
-            hk = overlay_hk.Housekeeper(self.store, "hk", local_now=self.now)
+            hk = overlay_hk.Housekeeper(self.store, "hk", local_now=self.now, mode=mode)
             try:
                 rep = hk.report()
             except _Killed:

@@ -275,7 +275,6 @@ class TheSettingsAndTheContract(_R24):
 
     def test_delete_in_auto_prints_the_quota_date_as_a_lower_bound(self):                                      # A7, D92
         self.stub.clock += 2
-        self.ok("config", "housekeeping", "auto")
         self.write("a.txt")
         self.ok("put", "a.txt")
         out = self.ok("delete", "a.txt", "--yes")

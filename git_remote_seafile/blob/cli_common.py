@@ -1,4 +1,4 @@
-"""What every overlay command shares: the printer, the machine, the housekeeping run a command starts, and small helpers."""
+"""What every overlay command shares: the printer, the machine, and small helpers."""
 
 from __future__ import annotations
 
@@ -7,7 +7,6 @@ import json
 import os
 import re
 import socket
-import time
 import sys
 import threading
 from collections.abc import Callable
@@ -16,16 +15,14 @@ from pathlib import Path, PurePath
 from typing import Any, TextIO
 
 
-from ..client import SeafileAPIError, SeafileConnectionError
-from . import format_v1 as fmt
-from . import names, overlay_hk as hk_mod, overlay_ops, recover, settings as settings_mod
+from ..client import SeafileAPIError
+from . import names, overlay_ops, recover, settings as settings_mod
 from . import overlay as ov
-from . import runs as runs_mod
 from .names import Flavor, NamesError
 from .metacache import MetaCache
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import Store, StoreError, StoreTransportError
+from .store import Store, StoreError
 
 
 EXIT_USAGE, EXIT_TRANSPORT, EXIT_PARTIAL = 2, 3, 4
@@ -213,65 +210,6 @@ def _quote(path: str) -> str:
     return f'"{path}"' if " " in path else path
 
 
-def _more_to_do(store: Store, runs: "dict[str, Any]", last: int) -> bool:
-    """Did the newest finished run say it left work (``more`` in its done body)?  One request, asked only inside the day's wait."""
-    try:
-        newest = next(name for name, r in runs.items() if r.finished == last)
-        data = store.client.get_file_bytes(store.repo_id, f"{store.root}/gc/runs/{newest}.done", max_bytes=fmt.MAX_COMPRESSED)
-        return bool(isinstance(json.loads(data.decode("utf-8")), dict) and json.loads(data.decode("utf-8")).get("more"))
-    except (StopIteration, ValueError, AttributeError, UnicodeDecodeError, SeafileAPIError, StoreError):
-        return False
-
-
-def _housekeep_daily(m: Machine, p: Printer, sess: Session) -> "dict[str, Any] | None":
-    """The housekeeper runs by itself, **at most once a day, at the end of a put or a delete**, and only when the store's setting is ``tombstone`` or ``auto`` (the default,
-    ``report-only``, and ``off`` run nothing).  "A day" is by the store's own listed times (the newest finished run against the newest record), never this machine's clock.  A failure is a
-    note, never a failure of the command that was asked for."""
-    try:
-        store, writer = sess.store, sess.writer
-        st = writer.read_store()
-        mode = _setting_now(st, "housekeeping")[0]
-        if mode not in ("tombstone", "auto"):
-            return None
-        if not st.layers and not st.pending:
-            return None                                                 # a store with nothing in it has nothing to housekeep, and is "not an overlay store" until its first put
-        runs = runs_mod.runs(store)
-        last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
-        now_hint = overlay_ops.server_now(store, st, local_fallback=True)       # only decides whether to *try*; the run's own decisions use its run file's listed time
-        if last is not None and last > now_hint + hk_mod.DAY:
-            p.note("Note: the newest housekeeping run is listed in the future (the server's clock was ahead?): it is ignored")
-            last = None                                                 # a done file stamped ahead would shut the gate until then
-        if last is not None and now_hint - last < hk_mod.DAY - ov.DRIFT:        # a day less the drift: the done file is written seconds after the command started, so "the same time every day" is a day minus those seconds (Opus 2a)
-            if not (now_hint - last >= hk_mod.CATCH_UP and _more_to_do(store, runs, last)):
-                return None                                             # ... unless the last run left work: then an hour is enough
-        report = hk_mod.Housekeeper(store, m.label, local_now=m.now or time.time, writer=writer).report()
-    except (StoreError, SeafileAPIError, SeafileConnectionError, StoreTransportError) as exc:
-        p.note(f"Note: housekeeping did not run: {exc}")
-        return None
-    if report.refused:
-        p.note(f"Note: housekeeping did not run: {report.refused}")
-        return None
-    for n in report.notes:
-        p.note(f"Note: {n}")
-    done = {"tombstoned": len(report.tombstoned), "rescued": len(report.rescued), "deleted": len(report.deleted), "freed_bytes": report.freed_bytes, "mode": report.mode}
-    if report.tombstoned or report.deleted or report.rescued:
-        p.line(f"housekeeping ({report.mode}): set aside {_n(len(report.tombstoned), 'object')}, deleted {_n(len(report.deleted), 'quarantined object')}, {_size(report.freed_bytes)} freed"
-               + (f", brought back {_n(len(report.rescued), 'object')} that something still names" if report.rescued else ""))
-    return done
-
-
-def _housekeep_when_due(m: Machine, p: Printer, given: "str | None", sess: "Session | None" = None) -> "dict[str, Any] | None":
-    """A plain ``status`` runs the daily housekeeper too (not ``ls``, which only reads; the guide: "from any command when due, but only when the account can write").  A person who deletes and walks away
-    must still get the quota back: the run at the end of the ``delete`` found nothing due (the wait had not passed), so without this nothing would run until the next ``put`` or ``delete``.
-    A read-only share, a store that is not set up, or a failure is silence: the command that was asked for is not this one's to fail."""
-    try:
-        sess = sess or open_session(m, given)
-        sess.require_write()
-    except (Refusal, StoreError, SeafileAPIError, SeafileConnectionError, StoreTransportError):
-        return None
-    return _housekeep_daily(m, p, sess)
-
-
 def _sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -383,7 +321,7 @@ def _what(rec: Any) -> str:
 _DURATION = re.compile(r"^(\d+)(d|w|h|min)$")
 
 
-STORE_SETTINGS = ("housekeeping", "wait")
+STORE_SETTINGS = ("wait",)
 
 
 def parse_duration(text: str) -> int:
@@ -402,7 +340,7 @@ def _setting_now(st: Any, name: str) -> "tuple[Any, bool]":
     rec = st.setting(name)
     if rec is not None:
         return rec.obj["value"], True
-    return (settings_mod.DEFAULT_WAIT if name == "wait" else "report-only"), False
+    return settings_mod.DEFAULT_WAIT, False
 
 
 _SUBSET = re.compile(r"^(\d{1,4})/(\d{1,4})$")

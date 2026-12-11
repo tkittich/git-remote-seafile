@@ -21,26 +21,21 @@ class TheConfig(_Cli):
 
     def test_a_bare_config_lists_the_settings_with_their_defaults(self):
         out = self.ok("config")
-        self.assertIn("housekeeping = report-only  (the default; nothing was set)", out)
+        self.assertNotIn("housekeeping", out)
         self.assertIn("wait = 7 days  (the default; nothing was set)", out)
 
     def test_setting_a_value_writes_a_record_and_shows_it(self):
         self.stub.clock += 2
         self.assertIn("wait = 3d", self.ok("config", "wait", "3d"))
         self.assertIn("wait = 3 days", self.ok("config", "wait"))
-        self.stub.clock += 2
-        code, out, err = self.sf("config", "housekeeping", "auto")
-        self.assertEqual(code, 0, err)
-        self.assertIn("housekeeping = auto", out)
-        self.assertIn("auto frees only what a delete made free-able", err)
-        self.assertEqual(self.writer.read_store().setting("housekeeping").obj["value"], "auto")
 
-    def test_a_wait_that_is_too_short_an_unknown_mode_and_a_bad_length_are_refused_with_the_fix(self):
+    def test_a_wait_that_is_too_short_a_removed_setting_and_a_bad_length_are_refused_with_the_fix(self):
         code, _o, err = self.sf("config", "wait", "1h")
         self.assertEqual(code, 1)
         self.assertIn("wait must be at least 2 hours", err)
-        code, _o, err = self.sf("config", "housekeeping", "sometimes")
-        self.assertIn("housekeeping can be one of", err)
+        code, _o, err = self.sf("config", "housekeeping", "auto")
+        self.assertEqual(code, 1)
+        self.assertIn("the housekeeping setting is gone: no command frees space by itself", err)
         code, _o, err = self.sf("config", "wait", "soon")
         self.assertIn("write it as 7d, 2w, 12h or 90min", err)
         code, _o, err = self.sf("config", "pending-expiry", "6h")
@@ -75,7 +70,7 @@ class TheStatus(_Cli):
         self.assertIn("store lib (seafile://lib/store)", out)
         self.assertIn("2 files, 15 bytes in 1 layer", out)
         self.assertIn("largest: photos 10 bytes, docs 5 bytes", out)
-        self.assertIn("housekeeping: report-only (last run never); wait 7 days", out)
+        self.assertIn("space last freed: never; wait 7 days", out)
         self.assertIn("the library keeps history for", out)
 
     def test_a_deleted_path_shows_both_dates_and_the_undo_command(self):
@@ -178,7 +173,7 @@ class TheVerify(_Cli):
     def test_an_object_only_a_tombstone_holds_is_brought_back(self):
         self.client.rename_entry_result(self.rid, self.blob, f"{self.sha}.gc-aaaaaaaaaaaaaaaa")
         out = self.ok("status", "--verify")
-        self.assertIn("1 brought back from housekeeping's quarantine", out)
+        self.assertIn("1 brought back from quarantine", out)
         self.assertIn(self.blob, self.stub.files[self.rid])
 
     def test_a_deep_verify_finds_bytes_that_do_not_hash(self):

@@ -10,7 +10,7 @@ from . import overlay_hk as hk_mod, overlay_ops
 from . import overlay as ov
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .cli_common import (EXIT_PARTIAL, Machine, Printer, _ask, _candidates, _housekeep_daily, _quote, _show_wait, _size, _what)
+from .cli_common import (EXIT_PARTIAL, Machine, Printer, _ask, _candidates, _quote, _show_wait, _size, _what)
 from .cli_put import (_is_place)
 from .cli_read import (_resolve)
 
@@ -53,8 +53,6 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         done = overlay_ops.delete(writer, paths=paths, layers=layers, machine=m.label)
     except overlay_ops.OpsRefusal as exc:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
-    mode = st.setting("housekeeping")
-    mode_name = str(mode.obj["value"]) if mode is not None else "report-only"
     out_docs = []
     for d in done:
         what = f"layer {d.target[:12]}" if d.layer else d.target
@@ -71,14 +69,11 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.line(f"NOT deleted: {what} is still in the view after the delete was written twice (a layer listed before it still shows it): run " + (f"`sfblob ls --at {d.target[:12]}`" if d.layer else f"`sfblob ls {_quote(what)}`") + " and try again")
         out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "retried": d.retried, "proved": d.proved, "tied": d.tied, "undone": d.undone})
     can_free, why_not = hk_mod.history_allows(store.client.get_history_limit(store.repo_id), wait)
-    if mode_name == "auto" and not can_free:
+    if not can_free:
         p.line(f"the bytes cannot be freed from this account yet: {why_not}")           # never a date for a promise nothing keeps
-    elif mode_name == "auto":
-        p.line(f"space may come back from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT)} at the earliest (the bytes go at the first housekeeping run after it, and your quota returns as soon as they are deleted)")
     else:
-        p.line(f"housekeeping is {mode_name}: nothing is freed until `sfblob config housekeeping auto`; the files are hidden and `undo` brings them back until the date above")
-    hk_done = _housekeep_daily(m, p, sess)
-    p.result({"store": name, "deleted": out_docs, "housekeeping": mode_name, **({"ran": hk_done} if hk_done else {})})
+        p.line(f"nothing is freed by itself: `sfblob free` frees the space, from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT)} at the earliest")
+    p.result({"store": name, "deleted": out_docs})
     return 0 if all(d.hidden and d.proved and not d.tied for d in done) else 1
 
 

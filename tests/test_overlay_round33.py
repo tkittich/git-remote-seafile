@@ -25,7 +25,6 @@ class PinsStopFreeing(_Old):
 
     def auto(self) -> None:
         self.stub.clock += 2
-        self.ok("config", "housekeeping", "auto")
         self.stub.faults["keep_days"] = -1
         self.ok("config", "wait", "2h")
 
@@ -36,13 +35,12 @@ class PinsStopFreeing(_Old):
         self.auto()
         self.ok("delete", "migrated/trip", "--yes")
         self.stub.clock += 2 * 86400
-        said = self.sf("status")
-        print(said)
+        said = self.sf("free")
         self.assertIn("0.11 pins (trip)", said[1] + said[2])
         self.assertIn(a, self.objects())
         pins.remove(self.store, "trip")
         self.stub.clock += 2 * 86400
-        self.ok("status")
+        self.ok("free")
         self.assertNotIn(a, self.objects(), "with no pin left the deleted object is freed")
 
     def test_the_pins_come_from_the_re_read_root_and_not_from_the_decision_root(self):
@@ -62,7 +60,7 @@ class PinsStopFreeing(_Old):
             return real(hk, run)
 
         with unittest.mock.patch.object(overlay_gc, "_settle_witness", pin_then_witness):
-            self.ok("status")
+            self.sf("free")
         self.assertGreaterEqual(len(calls), 2, "the run must have reached its second witness")
         self.assertIn(h, self.objects())
 
@@ -85,7 +83,7 @@ class PinsStopFreeing(_Old):
             return real(hk, root)
 
         with unittest.mock.patch.object(overlay_hk.Housekeeper, "pins_held", pin_then_look):
-            self.ok("status")
+            self.sf("free")
         self.assertGreaterEqual(len(calls), 2, "the run must have reached its re-read")
         self.assertIn(h, self.objects())
 

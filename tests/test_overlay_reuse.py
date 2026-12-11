@@ -139,7 +139,7 @@ class TheTrash(_Cli):
     def test_verify_restores_it_too(self):
         self.serve_trash()
         code, out, _e = self.sf("status", "--verify")
-        self.assertIn("1 brought back from housekeeping's quarantine", out)
+        self.assertIn("1 brought back from quarantine", out)
 
     def test_a_trash_item_under_the_objects_own_name_is_never_brought_back(self):
         calls = self.serve_trash(name=self.sha)                                       # an object a put deleted because it was damaged
@@ -184,7 +184,7 @@ class TheQuota(_Cli):
             code, _o, err = self.sf("put", "a.txt")
         self.assertEqual(code, 1)
         self.assertIn("the library's quota looks full (990 bytes of 1000 bytes used)", err)
-        self.assertIn("free space (sfblob delete PATH) or ask for more quota", err)
+        self.assertIn("free space (sfblob delete PATH, then after its wait: sfblob free) or ask for more quota", err)
 
     def test_the_same_cut_with_room_left_stays_a_connection_failure_exit_3(self):
         self.write("a.txt", b"x" * 100)

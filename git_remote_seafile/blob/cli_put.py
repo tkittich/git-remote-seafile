@@ -22,7 +22,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .store import Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _housekeep_daily, _me, _modifier_of, _name_of, _quota_full, _quote, _sha256, _size, _store_made_by_011)
+from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _me, _modifier_of, _name_of, _quota_full, _quote, _sha256, _size, _store_made_by_011)
 
 
 def replaced_versions(store: Store, st: Any, specs: "list[FileSpec]", me: "str | None", limit: int = 5, known: "dict[Path, tuple[str, int]] | None" = None) -> "list[str]":
@@ -309,8 +309,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
             if _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, view0, plan):
                 p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
-                ran = _housekeep_daily(m, p, sess)                          # a cron that puts an unchanged folder every night is a command like any other
-                p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped, **({"housekeeping": ran} if ran else {})})
+                p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped})
                 return 0
             if not st0.layers and not st0.pending:
                 old = _store_made_by_011(store)
@@ -331,7 +330,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         except (SeafileConnectionError, StoreTransportError):
             full = _quota_full(store)
             if full:                                                        # a library over its quota cuts the upload: the server aborts the connection (measured), which is not a network fault
-                raise Refusal("quota", f"the upload was cut and the library's quota looks full ({full})", "free space (sfblob delete PATH) or ask for more quota, then run the same command again; what was stored is kept", diagnosed=True) from None
+                raise Refusal("quota", f"the upload was cut and the library's quota looks full ({full})", "free space (sfblob delete PATH, then after its wait: sfblob free) or ask for more quota, then run the same command again; what was stored is kept", diagnosed=True) from None
             raise
         except (StoreError, SeafileAPIError) as exc:
             raise Refusal("put", str(exc)) from None
@@ -352,6 +351,5 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.note(f"Warning: the layer is stored, but a delete made while this put ran hides {_n(len(result.hidden_by), 'record')} of it: sfblob undo brings it back")
     layer = result.layer.id if result.layer else ""
     p.line(f"layer {layer[:12]}   (the id of this put)")
-    hk_done = _housekeep_daily(m, p, sess)
-    p.result({"store": name, "files": len(plan.specs), "bytes": total, "new_bytes": new_bytes, "layer": layer, "skipped": plan.skipped, "names": [s.path for s in plan.specs], **({"housekeeping": hk_done} if hk_done else {})})
+    p.result({"store": name, "files": len(plan.specs), "bytes": total, "new_bytes": new_bytes, "layer": layer, "skipped": plan.skipped, "names": [s.path for s in plan.specs]})
     return 0

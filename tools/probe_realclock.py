@@ -1,4 +1,4 @@
-"""The real constants, the real clock (round 26): a delete on a **real server** with the store's shortest wait (2 hours), the real drift (1 hour), and housekeeping `auto`; about three hours.
+"""The real constants, the real clock (round 26): a delete on a **real server** with the store's shortest wait (2 hours), the real drift (1 hour), then `sfblob free`; about three hours.
 
 By default it runs against a throwaway CI container (CE or Pro, see ``tools/realserver_ci.py``: the container's real clock is as real as any, and nothing of yours is touched).  ``GRS_AUTO_REAL=<library
 name>`` uses the desktop client's login and one fresh ``grs-realclock-*`` folder of that library instead, and sets the library's history to full (``-1``) for the run, putting the old value back at the end
@@ -28,7 +28,6 @@ import requests  # noqa: E402
 from git_remote_seafile.blob import cache as cache_mod  # noqa: E402
 from git_remote_seafile.blob import overlay as ov  # noqa: E402
 from git_remote_seafile.blob import overlay_cli, recover, store  # noqa: E402
-from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 os.environ.setdefault("NO_PROXY", "127.0.0.1")
@@ -88,7 +87,6 @@ try:
     st0.check_root(create=True)
     st0.lock()                                   # as ``init`` leaves a store it makes (round 34)
     check("init", sf("init", f"seafile://{rid}{ROOT}")[0] == 0)
-    check("housekeeping auto", sf("config", "housekeeping", "auto")[0] == 0)
     check("wait 2h", sf("config", "wait", "2h")[0] == 0)
     a, b = home / "a.txt", home / "b.txt"
     a.write_bytes(os.urandom(4096))
@@ -109,18 +107,15 @@ try:
             client._json_or_none("/api2/ping/")                                  # keep the Date offset fresh
 
     sleep_until(rec.mtime + 3600)
-    code, out, err = sf("status")
-    check("inside the wait, a plain status runs and frees nothing", code == 0 and sha_a in "".join(blobs()), (out + err).strip()[-120:])
+    code, out, err = sf("free")
+    check("inside the wait, free frees nothing", code == 0 and sha_a in "".join(blobs()), (out + err).strip()[-120:])
     sleep_until(t_free + 120)
     code, out, err = sf("status")
-    print(f"{time.strftime('%H:%M:%S')}  status after the wait: exit {code}; {(out + err).strip()[-200:]}", flush=True)
-    # The housekeeper runs at most once a day: the delete's own run (at its end, nothing due yet) was three hours ago, so a plain status does not run it again (the first probe of this kind,
-    # 2026-12-02, expected otherwise and failed on that).  The next daily run is what frees the object; it is made here by hand, as the next day's `put`, `delete` or `status` would.
-    check("a plain status three hours after the last run does not run the housekeeper again (the daily gate)", sha_a in "".join(blobs()))
-    rep = hk.Housekeeper(open_store(""), "realclock", local_now=time.time).report()
-    print(f"{time.strftime('%H:%M:%S')}  the next daily run: decided={rep.decided} tombstoned={len(rep.tombstoned)} deleted={len(rep.deleted)} freed={rep.freed_bytes} refused={rep.refused!r} notes={rep.notes}", flush=True)
+    check("a plain status after the wait frees nothing", code == 0 and sha_a in "".join(blobs()), (out + err).strip()[-120:])
+    code, out, err = sf("free")
+    print(f"{time.strftime('%H:%M:%S')}  free after the wait: exit {code}; {(out + err).strip()[-200:]}", flush=True)
     names = blobs()
-    check("after free-after plus the drift, the object is gone from blobs/ (the walk-away case)", not any(sha_a in n for n in names), names)
+    check("after free-after plus the drift, the object is gone from blobs/", not any(sha_a in n for n in names), names)
     check("no tombstone is left", not any(".gc-" in n for n in names), names)
     check("the other file is untouched", any(hashlib.sha256(b.read_bytes()).hexdigest() in n for n in names))
     ok = recover.restore_from_trash(open_store(""), sha_a)

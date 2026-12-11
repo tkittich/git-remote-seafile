@@ -115,7 +115,6 @@ class TheNumberedCopies(_Left):
     def test_the_weekly_sweep_of_an_auto_run_says_how_many_are_left(self):
         sha = hashlib.sha256(b"alpha").hexdigest()
         self.seed(self.key(sha) + " (1)", b"alpha")
-        self.ok("config", "housekeeping", "auto")
         code, out, err = self.sf("free")
         self.assertIn("numbered copy(ies) in blobs/ that nothing needs are left", out + err)
         self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
@@ -130,7 +129,6 @@ class TheStagingFolderIsSeen(_Left):
 
     def test_a_run_that_removes_it_says_so(self):
         self.seed(f"{self.root}/staging/dead0000dead0000/{'1' * 64}", b"x" * 3000)
-        self.ok("config", "housekeeping", "auto")
         code, out, err = self.sf("free")
         self.assertEqual(code, 0, out + err)
         self.assertIn("removed 1 staging folder", out + err)

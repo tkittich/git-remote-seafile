@@ -34,25 +34,9 @@ class TheStatusAndRepair(_Cli):
         self.ok("init", ADDRESS)
 
     def test_an_empty_store_is_not_told_it_is_not_an_overlay_store(self):
-        self.ok("config", "housekeeping", "auto")
         code, out, err = self.sf("status")
         self.assertEqual(code, 0)
         self.assertNotIn("not an overlay store", out + err)
-
-    def test_an_unchanged_put_runs_the_housekeeper_too(self):
-        """Round 27 (Gemini C8): a cron that puts an unchanged folder every night never ran it."""
-        self.stub.clock += 2
-        self.ok("config", "housekeeping", "auto")
-        self.stub.faults["keep_days"] = -1
-        self.ok("config", "wait", "2h")
-        self.write("a.txt")
-        self.write("b.txt", b"kept")
-        self.ok("put", "a.txt", "b.txt")
-        self.ok("delete", "a.txt", "--yes")
-        self.stub.clock += 2 * 86400
-        out = self.ok("put", "b.txt")
-        self.assertIn("already there", out)
-        self.assertIn("housekeeping (auto)", out)
 
     def test_a_read_only_share_is_refused_by_repair_even_as_a_dry_run(self):
         self.write("a.txt")
@@ -114,7 +98,7 @@ class TheLsOfAnUnknownName(_Cli):
 
 
 class TheDueLine(_Cli):
-    def test_report_only_says_what_is_due_and_how_to_free_it(self):
+    def test_status_says_what_is_due_and_how_to_free_it(self):
         """Round 27 (Gemini Cut 2 #4, Opus 5a): the guide's rollout ("read what ``status`` says is due") had nothing to read."""
         self.ok("init", ADDRESS)
         self.stub.faults["keep_days"] = -1
@@ -125,8 +109,7 @@ class TheDueLine(_Cli):
         self.assertNotIn("due to free", self.ok("status"), "inside the wait: nothing is due")
         self.stub.clock += 2 * 86400
         out = self.ok("status")
-        self.assertIn("due to free now: 1 object (5 bytes): housekeeping is report-only, so they stay", out)
-        self.assertIn("sfblob config housekeeping auto", out)
+        self.assertIn("due to free now: 1 object (5 bytes): `sfblob free` frees them", out)
 
 
 class TheJsonContract(_Cli):
@@ -164,23 +147,21 @@ class TheVerifySubset(_Cli):
 
 
 class TheRound28Cli(_Cli):
-    def test_status_stops_saying_due_once_an_auto_run_has_freed_the_object(self):
+    def test_status_stops_saying_due_once_free_has_freed_the_object(self):
         """Round 28 (Gemini 4.3): the records say an object is due for ever; only what is still listed under its own name is."""
         self.ok("init", ADDRESS)
         self.stub.faults["keep_days"] = -1
         self.ok("config", "wait", "2h")
-        self.ok("config", "housekeeping", "auto")
         self.write("a.txt", b"hello")
         self.ok("put", "a.txt")
         self.ok("delete", "a.txt", "--yes")
         self.stub.clock += 2 * 86400
-        self.ok("status")                                                # the daily run frees it
+        self.ok("free")
         self.assertNotIn("due to free", self.ok("status"))
 
     def test_a_non_owners_delete_does_not_promise_a_date(self):
         """Round 28 (DeepSeek R28-3): the history length is unknown to that account, so no run ever frees from it."""
         self.ok("init", ADDRESS)
-        self.ok("config", "housekeeping", "auto")
         self.write("a.txt", b"hello")
         self.ok("put", "a.txt")
         self.store.client.get_history_limit = lambda repo: None           # type: ignore[method-assign]
@@ -224,12 +205,6 @@ class TheFreeVerb(_Cli):
         self.ok("delete", "big", "--yes")
         self.stub.clock += 2 * 86400
 
-    def test_free_refuses_when_housekeeping_is_not_auto(self):
-        self.ok("init", ADDRESS)
-        code, out, err = self.sf("free")
-        self.assertEqual(code, 1)
-        self.assertIn("housekeeping is report-only", out + err)
-
     def _with_a_limit(self, n: int):
         from git_remote_seafile.blob import overlay_gc as gc
         real = gc.BATCH_OBJECTS
@@ -238,7 +213,6 @@ class TheFreeVerb(_Cli):
 
     def test_free_runs_housekeeping_until_nothing_is_due(self):
         self._deleted_folder(30)
-        self.ok("config", "housekeeping", "auto")
         self._with_a_limit(10)
         code, out, err = self.sf("free")
         self.assertEqual(code, 0, out + err)
@@ -250,7 +224,6 @@ class TheFreeVerb(_Cli):
     def test_free_with_json_and_a_max_time_that_is_already_over_stops_after_one_run(self):
         import json
         self._deleted_folder(30)
-        self.ok("config", "housekeeping", "auto")
         self._with_a_limit(10)
         from git_remote_seafile.blob import overlay_hk as hk_mod
         real_report = hk_mod.Housekeeper.report

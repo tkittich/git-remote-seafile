@@ -27,7 +27,7 @@ LINES: "dict[str, list[tuple[str, ...]]]" = {
     "get": [("get", "docs", "--overwrite"), ("get", "docs/q.txt", "--overwrite")],
     "delete": [("delete", "docs/a.txt", "--yes")],
     "undo": [("undo", "docs/b.txt")],
-    "config": [("config", "wait", "3d"), ("config", "housekeeping", "auto")],
+    "config": [("config", "wait", "3d")],
     "status": [("status",), ("status", "--verify"), ("status", "--verify", "--deep"), ("status", "--repair", "--yes"), ("status", "--verify", "--repair", "--yes"), ("status", "--accept-revert")],
     "ls": [("ls",), ("ls", "--deleted"), ("ls", "--history")],
 }
@@ -121,7 +121,6 @@ class Commands(_Cli):
         self.assertIn("run the same command again", err)
 
     def test_ctrl_c_in_free_is_130(self):
-        self.ok("config", "housekeeping", "auto")
         with mock.patch.object(overlay_hk.Housekeeper, "report", side_effect=KeyboardInterrupt):
             code, out, err = self.sf("free")
         self.assertEqual(code, 130, (out, err))

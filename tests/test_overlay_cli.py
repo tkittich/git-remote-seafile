@@ -181,7 +181,7 @@ class ThePutAndGet(_Cli):
         f.unlink()
         code, out, err = self.sf("get", "a.txt")
         self.assertEqual(code, 0, err)
-        self.assertIn("housekeeping had quarantined the object; it was brought back", err)
+        self.assertIn("the object had been set aside to be freed; it was brought back", err)
         self.assertEqual(f.read_bytes(), b"precious")
 
     def test_ls_lists_a_folder_and_searches_a_name(self):

@@ -29,7 +29,6 @@ class FreeDryRun(_Cli):
         self.ok("init", ADDRESS)
         self.write("a.txt", b"alpha")
         self.ok("put", "a.txt")
-        self.ok("config", "housekeeping", "auto")
         before = set(self.stub.files[self.rid])
         code, _out, err = self.sf("free", "--dry-run")
         self.assertNotEqual(code, 0)
