@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.23] - 2026-12-11
+
+Two things that said or did the wrong thing.
+
 - Snapshot restore: a large file whose name the disk cannot hold is no longer followed by "restore is complete" or "verified byte-exact". The ending says it is missing, and a restore drill does not pass it as byte-exact.
 - `--payload-gc` stops when a branch has a numbered copy beside it (`snapshot (1)`), as it already did for conflict copies. Large files used only by that copy counted as unused.
 
@@ -2495,6 +2499,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.23]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.22...v0.10.23
 [0.10.22]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.21...v0.10.22
 [0.10.21]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.20...v0.10.21
 [0.10.20]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.19...v0.10.20

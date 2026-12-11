@@ -251,9 +251,9 @@ The six alternatives people reach for first — a live working tree in a synced 
 ### Recommended: an isolated tool install
 `uv` and `pipx` each install the package into its own environment and put `git-remote-seafile` and `git-seafile-snapshot` on your `PATH`, which is where Git has to find the helper:
 ```bash
-uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.22
+uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.23
 # or
-pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.22
+pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.23
 ```
 To upgrade, repeat the command with `--force`. Then run `git-remote-seafile doctor` to check the login. The two sections below install from a checkout, for development.
 
@@ -280,7 +280,7 @@ Upgrade by reinstalling. There is no migration step and no state stored outside 
 
 ```bash
 # installed with uv or pipx: repeat the install command with --force
-uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.22
+uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.10.23
 
 # installed from a checkout:
 cd /path/to/your/checkout

@@ -44,8 +44,8 @@ All limitations: [LIMITATIONS.md](LIMITATIONS.md). The full table and the recomm
 
 ```bash
 # 1. Install (the snapshot tool comes with it; both land on your PATH)
-uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.22
-#    or: pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.22
+uv tool install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.23
+#    or: pipx install git+https://github.com/tkittich/git-remote-seafile.git@v0.10.23
 
 # 2. Check the login and the destination. With the Seafile desktop client
 #    installed and signed in there is nothing to configure.
