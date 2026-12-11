@@ -1,0 +1,270 @@
+"""client_base.py - the errors and the small pure helpers of the Seafile API client (split out of client.py, unchanged)."""
+
+from __future__ import annotations
+
+import re
+from typing import Any
+from urllib.parse import unquote, urlparse
+
+import requests
+from urllib3.util import parse_url as _urllib3_parse_url
+
+from .numbering import is_numbered_copy
+
+
+def _denied_hint(resp: requests.Response, verb: str) -> str:
+    """What a 403 on a folder means, for the end of the error message; empty for other statuses.
+
+    A Pro folder permission (read-only, preview, cloud-edit, invisible) refuses with a bare
+    ``Permission denied.``, and the message it surfaces in starts with whatever the helper was
+    doing at the time -- "Failed to acquire lock: ..." on a push -- which points the reader at
+    the lock rather than at the folder's permissions.
+    """
+    if resp.status_code != 403:
+        return ""
+    return (
+        f". This account may not {verb} here: check the permissions on the library and on "
+        "this folder (a folder permission applies to everything below it)"
+    )
+
+
+#: The folders the helper and the snapshot tool lay out themselves, by name: the
+#: repository's lock directory and git layout, the LFS store and the payload store.
+#: Only a copy of one of these is removed by ``mkdir_p``.  Every other folder it
+#: creates is one a person named -- the repository's own path, a branch namespace
+#: (``refs/heads/feature/``), a payload view -- and may sit among their own files,
+#: so a copy of it is named and left (the maintainer, after review 4f1cdd4).
+_LAYOUT_DIR_NAMES = frozenset({
+    ".git-lock.d", "refs", "heads", "tags", "objects", "pack", "aside", "lfs", "payload",
+})
+
+_HEX2 = re.compile(r"[0-9a-f]{2}")
+
+#: Folders of a blob store (``<store>/blobs/<xx>``, ``<store>/pins/<name>``), recognised only when the client says it is
+#: working in a store root, so a repository that happens to hold a ``blobs`` or ``pins`` folder is unaffected.
+_STORE_LAYOUT = re.compile(r"blobs|pins|blobs/[0-9a-f]{2}|pins/[^/]+|gc|gc/runs|layers|layers/(?:[1-9][0-9]*|0)|deletes|deletes/(?:[1-9][0-9]*|0)|pending|settings|staging|staging/[0-9a-f]+")
+
+#: Where a fan-out folder may sit, relative to the repository's own path: ``lfs/xx`` and
+#: ``lfs/xx/yy`` (the LFS store), ``payload/objects/xx`` and ``objects/xx``.  A branch
+#: namespace such as ``refs/heads/ab/cd`` is not one of them (review dfd2269, gemini C2).
+_FAN_OUT = re.compile(r"(?:lfs/[0-9a-f]{2}(?:/[0-9a-f]{2})?|(?:payload/)?objects/[0-9a-f]{2})")
+
+
+def _is_layout_dir(parent: str, name: str, root: str | None = None, store: bool = False) -> bool:
+    """True for a folder the helper or the snapshot tool lays out itself.
+
+    The fixed names, and the two-hex fan-out folders under ``lfs/`` (two levels)
+    and the payload's ``objects/`` (one).  With *root* (the repository's own path),
+    only a folder strictly inside it: a repository a person named ``lfs`` or
+    ``db/ca`` is theirs, and a copy of it is named, not removed (review 06cc623:
+    opus G3.1, glm G3.1, gemini G3.1a).
+    """
+    if root is not None:
+        path = f"{parent.rstrip('/')}/{name}"
+        prefix = ("/" + root.strip("/")).rstrip("/") + "/"          # "/" for a root at the library's top
+        if not path.startswith(prefix):
+            return False
+    if name in _LAYOUT_DIR_NAMES:
+        return True
+    if root is not None:
+        rel = path[len(prefix):]
+        if store and _STORE_LAYOUT.fullmatch(rel) is not None:
+            return True          # the blob store's own folders, and only under a store root (STORE.md D2, R9)
+        return _FAN_OUT.fullmatch(rel) is not None
+    above = parent.rstrip("/").rpartition("/")[2]
+    return _HEX2.fullmatch(name) is not None and (
+        above in ("lfs", "objects") or _HEX2.fullmatch(above) is not None
+    )
+
+
+def _is_seafile_copy_of(name: str, candidate: str) -> bool:
+    """True when *candidate* is how Seafile names a second ``mkdir`` of *name*.
+
+    The number goes before the last extension: ``.git-lock.d`` -> ``.git-lock (1).d``
+    (measured, Pro 13.0.29), ``pack`` -> ``pack (1)``, ``.seafile-store`` -> `` (1).seafile-store``
+    (``numbering``).  The shape that appends the number is accepted too, so a deployment that
+    appends it is caught.
+    """
+    return is_numbered_copy(name, candidate) or re.fullmatch(re.escape(name) + r" \(\d+\)", candidate) is not None
+
+
+def _inside_scope(url: str, scope: str) -> bool:
+    """True when *url* is *scope* or under it, read the way a server reads a path.
+
+    A string prefix is not enough: ``requests`` normalises a relative ``Location`` but not an
+    absolute one, so ``https://host/seafile/../other/x`` starts with the scope and is routed to
+    another application by a front end that resolves dot segments (fable-C1).  The path is
+    percent-decoded first and refused when it holds a dot segment, an encoded slash or a
+    ``;`` parameter, however they are spelled.
+    """
+    from urllib.parse import urlsplit
+
+    try:
+        parts = urlsplit(url)                  # never urlparse: it moves the last segment's ";..." out of the path
+        base = urlsplit(scope)
+    except ValueError:
+        return False
+    if parts.scheme != base.scheme or _transfer_authority(url) != _transfer_authority(scope):
+        return False
+    raw = parts.path
+    decoded = raw
+    for _ in range(3):                       # a doubly encoded dot segment
+        decoded = unquote(decoded)
+    if ";" in decoded or "\\" in decoded or any(seg in ("..", ".") for seg in decoded.split("/")):
+        return False
+    if "%2f" in raw.lower() or "%5c" in raw.lower():
+        return False
+    prefix = base.path.rstrip("/")
+    return decoded == prefix or decoded.startswith(prefix + "/")
+
+
+def _transfer_authority(url: str) -> tuple[str, int | None] | None:
+    """``(host, port)`` of *url* as the HTTP stack will connect to it, or ``None``.
+
+    Whether the account token rides along is decided by comparing this with the
+    API server's.  It must be the parser the *connection* uses: ``urlparse`` and
+    urllib3 read ``http://other\\@api-host/x`` differently (the first sees host
+    ``api-host``, the second connects to ``other``), and a check made with one
+    parser on a request sent by the other hands the token to ``other``.  The
+    port is dropped when it is the scheme's default, so ``https://h`` and
+    ``https://h:443`` -- and a proxy's mistaken ``http://h`` -- are one place.
+    ``None`` (unparseable) never equals anything, so it never gets the token.
+    """
+    try:
+        parsed = _urllib3_parse_url(url if "://" in url else f"http://{url}")
+    except Exception:
+        return None
+    host = (parsed.host or "").lower()
+    if not host:
+        return None
+    port = parsed.port
+    if port in (80, 443):
+        port = None
+    return host, port
+
+
+def _link_authority_is_sane(url: str) -> bool:
+    """False for a transfer link whose authority cannot be read the same way twice.
+
+    A real file-server link is ``scheme://host[:port]/path``.  Backslashes,
+    userinfo and control characters in the authority exist only to make two
+    parsers disagree, so a link carrying them is refused rather than
+    interpreted.
+    """
+    if "://" not in url:
+        return True  # relative: completed against the server
+    authority = url.split("://", 1)[1]
+    for stop in ("/", "?", "#"):
+        authority = authority.split(stop, 1)[0]
+    return not any(ch in authority for ch in ("\\", "@")) and all(
+        32 < ord(ch) < 127 for ch in authority
+    )
+
+
+_LINK_IN_ERROR = re.compile(r"url: \S+")
+
+
+def _scrub_transfer_error(ex: BaseException, url: str) -> str:
+    """The text of a request error without the transfer link it names.
+
+    ``requests`` puts the request path in its messages (``Max retries exceeded
+    with url: /seafhttp/files/<token>/...``), and the path of a download or
+    upload link carries a short-lived bearer token.  ``_error_origin`` keeps it
+    out of the messages this module writes; this keeps it out of the ones
+    ``requests`` writes.
+    """
+    # The link named after "url:" first: replacing the path first left "url: <transfer" for the
+    # pattern to match and a stray "link>" behind it (gemini-4-hydrogen-G0.2).
+    text = _LINK_IN_ERROR.sub("url: <transfer link>", str(ex))
+    parsed = urlparse(url)
+    for secret in (
+        f"{parsed.path}?{parsed.query}" if parsed.query else "",
+        parsed.path,
+        parsed.query,
+    ):
+        if secret and len(secret) > 1:
+            text = text.replace(secret, "<transfer link>")
+    return text
+
+
+#: What a text file the tool reads from a library (ref, HEAD, lock ticket, a
+#: small state file) may be.  Generous for the largest of those, and far below
+#: what a hostile library could plant to exhaust memory.
+MAX_TEXT_FILE_BYTES = 16 * 1024 * 1024
+
+
+class SeafileAuthError(Exception):
+    pass
+
+
+class SeafileAPIError(Exception):
+    pass
+
+
+class NotAFileError(SeafileAPIError):
+    """A name that was to be deleted as a file holds a folder: nothing is deleted (``DELETE`` through ``/file/`` removes a folder's whole tree)."""
+
+
+class UploadCorruptedError(SeafileAPIError):
+    """The server stored a chunk of an upload one byte too long (its multipart parser, measured on CE 13.0).
+
+    The temporary cannot be repaired or restarted under the same name (the server keeps the partial by name and
+    answers ``400 Upload offset is invalid`` to a restart), so the *caller*, which chose the name, starts the object
+    again under a new one.
+    """
+
+
+class RefusedWrite(SeafileAPIError):
+    """Nothing was written: doing so would have destroyed or shadowed something else."""
+
+
+class SeafileConnectionError(SeafileAPIError, requests.RequestException):
+    """The connection dropped, timed out or was refused before the server answered.
+
+    Both a ``SeafileAPIError`` (so every ``except SeafileAPIError`` sees it) and a
+    ``requests.RequestException`` (so the handlers written for that keep working).
+    """
+
+
+class ListedButUnreadableError(SeafileAPIError):
+    """A file its folder lists could not be read (a 404 or an empty body from the file host)."""
+
+
+class WriteRefused(SeafileAPIError):
+    """A request that writes was about to be sent by a client told to send none (``--dry-run``): a defect in the command, stopped before it reached the server."""
+
+
+def _refuse_write(client_session: Any, method: str, url: str) -> None:
+    """Every request that could change something on the server passes here.  ``zip-task`` is a POST that only reads (it packs files for a download)."""
+    if getattr(client_session, "writes_refused", False) and method.upper() not in ("GET", "HEAD", "OPTIONS") and "/zip-task/" not in url:
+        from urllib.parse import urlsplit
+        raise WriteRefused(f"a dry run tried to {method.upper()} {urlsplit(url).path}: nothing was sent; please report this")
+
+
+class SeafilePermanentError(SeafileAPIError):
+    """An API failure that asking again cannot change.
+
+    A missing library, a refused token and an encrypted library are the same
+    on the second try; retrying them only prints a Warning: that makes a plain
+    mistake look like a flaky server.  Subclass of :class:`SeafileAPIError`, so
+    every existing handler keeps working.
+    """
+
+
+class TransferAborted(Exception):
+    """Raised by a progress callback to stop the transfer it observes.
+
+    The streaming upload swallows ordinary callback errors (a monitoring
+    hiccup must not kill a multi-gigabyte push), so a caller that *means* to
+    abort -- the helper, when the lock lease is provably lost and the rest of
+    the upload is doomed -- raises this instead, and the two swallow sites let
+    it through.
+    """
+
+
+class UploadSourceChangedError(Exception):
+    """The bytes a chunk was sent with were not the same on every attempt: the file changed while uploading.
+
+    Deliberately **not** a ``SeafileAPIError``: ``_upload`` retries those, and this must reach the caller,
+    which routes it to "changed while uploading" and not to "the server failed" (RESUME.md D1 8(d)).
+    """
