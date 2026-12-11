@@ -34,7 +34,7 @@ git push -u origin main
 git clone seafile://code/myproject
 ```
 
-`code` is a library on your Seafile server. A push does not create it, but `doctor` can: run it with `--create-library` (or answer `y` when it asks on a terminal) and it makes the library with 30 days of history, which is what you want -- Git is already the history, see [User Guide 8.0.1](USER_GUIDE.md#801-library-history-setting). Or make it in the web UI (**New Library**) and set *Library settings -> History Setting* to a few days. Either way leave it **unsynced** in the desktop client. Nothing else needs configuring; every setting has a default, and `git-remote-seafile config` shows the ones in force.
+`code` is a library on your Seafile server. A push does not create it, but `doctor` can: run it with `--create-library` (or answer `y` when it asks on a terminal) and it makes the library with 30 days of history, which is what you want -- Git is already the history, see [User Guide 8.0.1](USER_GUIDE.md#801-library-history-setting). Or make it in the web UI (**New Library**) and set *Library settings -> History Setting* to a few days. Either way leave it **unsynced** in the desktop client. Nothing else needs configuring; every setting has a default, and `git-remote-seafile doctor` lists any you have changed.
 
 No desktop client? Run `git-remote-seafile login`. For a script or CI set `SEAFILE_SERVER` and `SEAFILE_TOKEN`, or write `~/.git-seafile.json` -- [User Guide 6](USER_GUIDE.md#6-authentication--configuration). Installing from a checkout instead: `pip install -e .`. This repository ships wheels and sdists as [GitHub Release](https://github.com/tkittich/git-remote-seafile/releases) assets; PyPI publication is deferred to the official Seafile repository once this code is merged upstream.
 
@@ -72,17 +72,13 @@ Something not working? `git-remote-seafile doctor <url>` checks, in order, the l
 | Command | Description |
 | :--- | :--- |
 | `git-remote-seafile login [server] [--user NAME]` | Sign in with your username and password (and a two-factor code if the server asks) and save the API token to `~/.git-seafile.json`. For machines without the Seafile desktop client; the password is never stored. `--store credential` keeps the token in git's credential store instead of the file. |
-| `git-remote-seafile check-auth` | Verify authentication credentials against the Seafile server. |
-| `git-remote-seafile config` | Show every behavioural setting (`seafile.*` git config keys and their environment variables), its effective value and where the value comes from. |
-| `git-remote-seafile check-safety <url>` | Test pre-flight safety guardrails (Trap 1 & 2 path collisions). |
-| `git-remote-seafile doctor [url] [--create-library] [--set-history DAYS] [--upload-limit]` | One-shot first-use check: login, how the URL is interpreted, safety guards, a write/delete probe, the library's history setting, whether this repository's Git LFS settings still name its remote's library, and a search for conflict copies; `--create-library` makes a missing library (30 days of history), `--set-history` changes the days kept; `--upload-limit` also measures the largest upload the server or its proxy accepts and prints the matching `seafile.gcmaxpackmib`. |
+| `git-remote-seafile doctor [url] [--create-library] [--set-history DAYS]` | Check everything. With no URL: your login, and any settings not at their default. With a URL: also how it is read, the safety guards, reading its branches and tags, a write/delete probe, the library's history setting, whether this repository's Git LFS settings still name its remote's library, and a search for conflict copies. `--create-library` makes a missing library (30 days of history), `--set-history` changes the days kept. |
 | `git-remote-seafile lock-status <url>` | Inspect remote repository lock status and lease holder details. |
 | `git-remote-seafile unlock <url> [--force]` | Release a held lock or forcibly break an abandoned lock. |
 | `git-remote-seafile gc <url> [--min-packs N]` | Consolidate and delta-compress remote packfiles. Fail-closed: refuses to compact if any pack fails to download or verify, or if refs sit outside heads/tags. An automatic version runs by default (`seafile.autogc`, on): after a qualifying push it tail-merges only the small packs (below half of `seafile.gcmaxpackmib`) inline, within a bounded download budget — large packs are frozen and never count toward the threshold. Set `git config seafile.autogc false` to be only warned. |
 | `git-remote-seafile lfs-setup [url] [--all-remotes]` | Point Git LFS in the current repository at Seafile: writes the four `lfs.*` settings, taking the library from the repository's own `seafile://` remote. Safe to re-run; it will not send other remotes' large files to Seafile unless told to. |
 | `git-remote-seafile lfs-transfer <url>` | Git LFS Custom Transfer Agent—invoked by Git LFS itself once you point it here (`git config lfs.customtransfer.seafile.*`, see [USER_GUIDE.md](USER_GUIDE.md)). No manual invocation needed. |
 | `git-remote-seafile set-head <url> <branch>` | Set default branch (`HEAD`) pointer after verifying branch exists. |
-| `git-remote-seafile test <url>` | Discover refs and verify connectivity without cloning. |
 | `git-remote-seafile desktop-url <path>` | Convert a local synced directory path to a `seafile://` remote URL. |
 | `git-remote-seafile version` | Display the helper version. |
 

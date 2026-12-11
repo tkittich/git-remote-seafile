@@ -1,4 +1,4 @@
-"""settings_report.py - ``git-remote-seafile config``: every setting, its value, its source.
+"""settings_report.py - what ``git-remote-seafile doctor`` says about settings: each one, its value, its source.
 
 The behavioural settings are git config keys and environment variables, documented
 in one table in the User Guide.  Nothing in the tool said which of them were in

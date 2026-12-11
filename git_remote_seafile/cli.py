@@ -41,23 +41,15 @@ from .url import mask_url
 # happened to print when the command was called wrongly.
 _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
     ("doctor", "git-remote-seafile doctor [<seafile://url>] [--create-library] [--set-history DAYS]",
-     "Check login, library, safety, write access and conflict copies in one go",
+     "Check your login and settings; with a URL, also reading, safety, writing and conflict copies",
      (("--create-library",
        f"Create the library when it does not exist (with {RECOMMENDED_HISTORY_DAYS} days of "
        "history); on a terminal doctor asks instead"),
       ("--set-history DAYS", "Change how many days of history the library keeps (1 to 3650)"))),
-    ("config", "git-remote-seafile config",
-     "Show every behavioural setting, its value and where the value comes from", ()),
-    ("test", "git-remote-seafile test <seafile://url>",
-     "Test connection and discover refs", ()),
-    ("check-safety", "git-remote-seafile check-safety <seafile://url>",
-     "Run pre-flight safety checks (Trap 1 & 2)", ()),
     ("login", "git-remote-seafile login [<server>] [--user NAME] [--store credential]",
      "Sign in with your username and password and save the API token (no desktop client needed)",
      (("--user NAME", "The account to sign in as (asked for when omitted)"),
       ("--store credential", "Keep the token in git's credential store, not in ~/.git-seafile.json"))),
-    ("check-auth", "git-remote-seafile check-auth",
-     "Verify active Seafile login", ()),
     ("gc", "git-remote-seafile gc <seafile://url> [[--min-packs N | --tail] | "
            "--prune [--grace-days N]] [--allow-low-disk]",
      "Compact multiple remote packfiles",
@@ -349,6 +341,37 @@ def _doctor_lfs() -> None:
         )
 
 
+def _doctor_settings() -> None:
+    """Say which settings differ from their defaults, and what a push has learned about the server."""
+    from .settings_report import effective_settings, format_learned_caps, format_report, learned_pack_caps
+
+    changed = [row for row in effective_settings() if row[2] != "default"]
+    if changed:
+        print("Settings that are not at their default:")
+        print(format_report(changed))
+    else:
+        print("[ ok ] every setting is at its default")
+    learned = format_learned_caps(learned_pack_caps())
+    if learned:
+        print(learned)
+
+
+def _readable_refs(helper: Any) -> str:
+    """Read the remote's refs as a fetch would, and say what is there."""
+    import contextlib
+
+    protocol = io.StringIO()
+    # cmd_list writes the wire protocol (and enforces the empty-repository guard): captured, then counted.
+    with contextlib.redirect_stdout(protocol):
+        helper.cmd_list()
+    names = [line.partition(" ")[2] for line in protocol.getvalue().splitlines()
+             if line.strip() and not line.startswith((":", "@"))]
+    branches = sum(1 for name in names if name.startswith("refs/heads/"))
+    tags = sum(1 for name in names if name.startswith("refs/tags/"))
+    head = next((line[1:].split(" ", 1)[0] for line in protocol.getvalue().splitlines() if line.startswith("@")), "")
+    return f"can read: {branches} branch(es), {tags} tag(s)" + (f"; default branch {head}" if head else "")
+
+
 def _doctor(url: str | None, *, create_library: bool = False, set_history: int | None = None) -> int:
     """Run every first-use check in order and say what to do next.
 
@@ -379,6 +402,7 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
         )
     ok(f"logged in to {client.server_url} as {email}")
     if not url:
+        _doctor_settings()
         print("Next: git-remote-seafile doctor <seafile://library/path> to check a destination.")
         return 0
 
@@ -410,6 +434,11 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     for warning in warnings:
         print(warning)          # it carries its own level
     ok("safety checks passed")
+
+    try:
+        ok(_readable_refs(helper))
+    except Exception as ex:
+        return fail(f"cannot read the repository: {ex}")
 
     import uuid
 
@@ -480,6 +509,15 @@ REMOVED_OPTIONS = {
 }
 
 
+#: Commands that are part of another now: name -> what to type.
+REMOVED_COMMANDS = {
+    "check-auth": "git-remote-seafile doctor",
+    "config": "git-remote-seafile doctor",
+    "test": "git-remote-seafile doctor <seafile://url>",
+    "check-safety": "git-remote-seafile doctor <seafile://url>",
+}
+
+
 def _removed_option(command: str, rest: list[str]) -> str | None:
     for arg in rest:
         flag = arg.split("=", 1)[0]
@@ -496,25 +534,6 @@ def _usage(command: str) -> int:
 def _error(message: str) -> int:
     sys.stderr.write(f"{message}\n")
     return 1
-
-
-def _cmd_check_auth(rest: list[str]) -> int:
-    try:
-        client = SeafileClient()
-        info_url = f"{client.server_url}/api2/account/info/"
-        resp = client.session.get(info_url, timeout=client.timeout)
-    except Exception as ex:
-        return _error(f"Error: {ex}")
-    if resp.status_code == 200:
-        email = _account_email(resp)
-        if email is None:
-            return _error(
-                f"Error: {client.server_url} answered the account request with HTTP 200 but "
-                "not a Seafile account object; check the server URL (a proxy or login page?)"
-            )
-        print(f"Authenticated successfully with {client.server_url} as {email}")
-        return 0
-    return _error(f"Authentication failed: HTTP {resp.status_code} {client._said(resp.text)}")
 
 
 def _cmd_doctor(rest: list[str]) -> int:
@@ -538,81 +557,6 @@ def _cmd_doctor(rest: list[str]) -> int:
         sys.stderr.write("Error: --create-library and --set-history need a <seafile://url> to act on\n")
         return 2
     return _doctor(url, create_library="--create-library" in rest, set_history=set_history)
-
-
-def _cmd_check_safety(rest: list[str]) -> int:
-    positional = _positional_args(rest)
-    if not positional:
-        return _usage("check-safety")
-    try:
-        helper = RemoteHelper("check-safety", positional[0])
-        wt = get_local_work_tree()
-        synced = discover_local_synced_libraries()
-        print(f"Target Server     : {helper.client.server_url}")
-        print(f"Target Library    : {helper.library_name}")
-        print(f"Remote Path       : {helper.repo_path}")
-        print(f"Local Working Tree: {wt if wt else '(none detected)'}")
-        print(f"Synced Libraries  : {len(synced)} active on this machine")
-        for s in synced:
-            print(f"  - {s['name']} -> {s['worktree']}")
-
-        print("\nEvaluating safety guardrails (Trap 1 & Trap 2)...")
-        warnings = check_preflight_safety(
-            helper.client,
-            helper.library_name,
-            helper.repo_path,
-            local_worktree=wt,
-            push_mode=True,
-            synced_libs=synced,
-        )
-        for w in warnings:
-            print(f"\n[Warning]\n{w}")
-
-        print("\n[PASSED] Pre-flight safety checks completed successfully with no blocking issues.")
-        return 0
-    except SafetyError as safe_err:
-        print(f"\n[BLOCKED - SAFETY ERROR]\n{safe_err}")
-        return 1
-    except Exception as ex:
-        return _error(f"Safety check error: {ex}")
-
-
-def _cmd_test(rest: list[str]) -> int:
-    positional = _positional_args(rest)
-    if not positional:
-        return _usage("test")
-    try:
-        helper = RemoteHelper("test", positional[0])
-        print(f"Server      : {helper.client.server_url}")
-        print(f"Library     : {helper.library_name} (ID: {helper.repo_id})")
-        print(f"Remote Path : {helper.repo_path}")
-        print("Fetching remote ref list...")
-        # cmd_list writes the wire protocol (and enforces the empty-repo
-        # guard); capture it and render the listing for humans instead.
-        import contextlib
-
-        protocol = io.StringIO()
-        with contextlib.redirect_stdout(protocol):
-            helper.cmd_list()
-        for line in protocol.getvalue().splitlines():
-            if not line.strip() or line.startswith(":"):
-                continue
-            if line.startswith("@"):
-                print(f"  HEAD -> {line[1:].split(' ', 1)[0]}")
-            else:
-                sha, _, name = line.partition(" ")
-                print(f"  {name} {sha}")
-        print("Connection successful!")
-
-        warnings = check_preflight_safety(helper.client, helper.library_name, helper.repo_path, push_mode=False)
-        for w in warnings:
-            print(f"[Warning] {w}")
-        return 0
-    except SafetyError as safe_err:
-        print(f"[Safety Warning] {safe_err}")
-        return 1
-    except Exception as ex:
-        return _error(f"Test failed: {ex}")
 
 
 def _gc_tail(url: str, allow_low_disk: bool = False) -> int:
@@ -1064,17 +1008,6 @@ def _cmd_lfs_setup(rest: list[str]) -> int:
     return run_lfs_setup(rest)
 
 
-def _cmd_config(rest: list[str]) -> int:
-    if rest:
-        return _usage("config")
-    from .settings_report import effective_settings, format_learned_caps, format_report, learned_pack_caps
-    print(format_report(effective_settings()))
-    learned = format_learned_caps(learned_pack_caps())
-    if learned:
-        print(learned)
-    return 0
-
-
 def _cmd_version(rest: list[str]) -> int:
     from . import __version__
     print(f"git-remote-seafile v{__version__}")
@@ -1083,11 +1016,7 @@ def _cmd_version(rest: list[str]) -> int:
 
 _HANDLERS = {
     "doctor": _cmd_doctor,
-    "config": _cmd_config,
-    "test": _cmd_test,
-    "check-safety": _cmd_check_safety,
     "login": _cmd_login,
-    "check-auth": _cmd_check_auth,
     "gc": _cmd_gc,
     "repair": _cmd_repair,
     "lfs-transfer": _cmd_lfs_transfer,
@@ -1267,11 +1196,14 @@ def _main() -> int:
         return _cmd_version([])
 
     command = args[0]
-    if command in _HANDLERS and _is_git_invoking_the_helper(args):
+    if (command in _HANDLERS or command in REMOVED_COMMANDS) and _is_git_invoking_the_helper(args):
         # A remote *named* like a subcommand (`gc`, `test`, `unlock`) is run by
         # git as `git-remote-seafile <that name> <url>`; without this,
         # `git fetch gc` ran a full compaction.
         return _run_helper(args)
+    if command in REMOVED_COMMANDS:
+        sys.stderr.write(f"Error: {command} is part of doctor since 0.12; type: {REMOVED_COMMANDS[command]}\n")
+        return 2
     if command in _HANDLERS:
         # `snapshot` has a full help of its own; every other command is rendered
         # from the table above.

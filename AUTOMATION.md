@@ -134,9 +134,9 @@ overwrite an existing tree by accident, and `payload gc` without
 
 Set `SEAFILE_SERVER` and `SEAFILE_TOKEN` in the environment, or write
 `~/.git-seafile.json` (see [USER_GUIDE.md §6](USER_GUIDE.md#6-authentication--configuration)).
-Verify non-interactively with `git-remote-seafile check-auth` (whoami on the
-server) and `git-remote-seafile doctor <url>` (can authenticate; would this
-push be allowed). Never put the token in a command line, a log, or output an
+Verify non-interactively with `git-remote-seafile doctor` (which account on
+which server; writes nothing) and `git-remote-seafile doctor <url>` (would this
+push be allowed; it writes and deletes one small file to find out). Never put the token in a command line, a log, or output an
 agent echoes — it is a password.
 
 ## When something fails

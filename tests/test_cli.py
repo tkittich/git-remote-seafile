@@ -12,7 +12,6 @@ from unittest.mock import ANY, MagicMock, patch
 from git_remote_seafile.cli import _COMMANDS, main, print_command_help
 from git_remote_seafile.client import SeafileAuthError
 from git_remote_seafile.lock import RepositoryLockedError
-from git_remote_seafile.safety import SafetyError
 
 
 class TestDoctor(unittest.TestCase):
@@ -328,56 +327,62 @@ class TestCLIFlagPlacement(unittest.TestCase):
         mock_helper_cls.assert_not_called()
 
 
-class TestCLICheckAuth(unittest.TestCase):
-    @patch("git_remote_seafile.cli.SeafileClient")
-    def test_check_auth_success(self, mock_client_cls):
-        mock_client = MagicMock()
-        mock_client_cls.return_value = mock_client
-        mock_client.server_url = "https://seafile.example.com"
-        mock_resp = MagicMock(status_code=200)
-        mock_resp.json.return_value = {"email": "dev@example.com"}
-        mock_client.session.get.return_value = mock_resp
+class TestDoctorChecksTheLogin(unittest.TestCase):
+    def _run(self, client):
+        out = io.StringIO()
+        with patch("git_remote_seafile.cli.SeafileClient", **client), \
+                patch.object(sys, "argv", ["git-remote-seafile", "doctor"]), patch("sys.stdout", out):
+            code = main()
+        return code, out.getvalue()
 
-        with patch.object(sys, "argv", ["git-remote-seafile", "check-auth"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 0)
-                self.assertIn("dev@example.com", mock_out.getvalue())
+    def _answering(self, status, body=None):
+        client = MagicMock(server_url="https://seafile.example.com")
+        answer = MagicMock(status_code=status)
+        answer.json.return_value = body
+        client.session.get.return_value = answer
+        return {"return_value": client}
 
-    @patch("git_remote_seafile.cli.SeafileClient")
-    def test_check_auth_with_a_body_that_is_not_an_object_is_an_error(self, mock_client_cls):
-        mock_client = MagicMock()
-        mock_client_cls.return_value = mock_client
-        mock_client.server_url = "https://seafile.example.com"
-        mock_resp = MagicMock(status_code=200)
-        mock_resp.json.return_value = ["not", "an", "object"]
-        mock_client.session.get.return_value = mock_resp
+    def test_a_good_login_names_the_account(self):
+        code, out = self._run(self._answering(200, {"email": "dev@example.com"}))
+        self.assertEqual(code, 0, out)
+        self.assertIn("logged in to https://seafile.example.com as dev@example.com", out)
 
-        with patch.object(sys, "argv", ["git-remote-seafile", "check-auth"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-                code = main()
-        self.assertEqual(code, 1)
-        self.assertIn("not a Seafile account object", mock_err.getvalue())
-
-    @patch("git_remote_seafile.cli.SeafileClient")
-    def test_check_auth_with_an_object_that_names_no_account_is_an_error(self, mock_client_cls):
-        # A proxy or captive portal can answer 200 with some JSON object; only an
+    def test_an_answer_that_names_no_account_is_an_error(self):
+        # A proxy or captive portal can answer 200 with some JSON; only an
         # account object (it always carries the email) means "authenticated".
-        for body in ({}, {"detail": "please sign in"}, {"email": ""}, {"email": None}, {"email": 7}):
-            mock_client = MagicMock()
-            mock_client_cls.return_value = mock_client
-            mock_client.server_url = "https://seafile.example.com"
-            mock_resp = MagicMock(status_code=200)
-            mock_resp.json.return_value = body
-            mock_client.session.get.return_value = mock_resp
-            with patch.object(sys, "argv", ["git-remote-seafile", "check-auth"]):
-                with patch("sys.stderr", new_callable=io.StringIO) as mock_err, \
-                        patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                    code = main()
+        for body in (["not", "an", "object"], {}, {"detail": "please sign in"}, {"email": ""}, {"email": None}, {"email": 7}):
+            code, out = self._run(self._answering(200, body))
             self.assertEqual(code, 1, body)
-            self.assertNotIn("Authenticated", mock_out.getvalue(), body)
-            self.assertIn("not a Seafile account object", mock_err.getvalue(), body)
+            self.assertNotIn("logged in to", out, body)
+            self.assertIn("not a Seafile account object", out, body)
 
+    def test_a_rejected_token_and_a_network_error_fail(self):
+        code, out = self._run(self._answering(401))
+        self.assertEqual(code, 1)
+        self.assertIn("rejected the token (HTTP 401)", out)
+        code, out = self._run({"side_effect": RuntimeError("Network error")})
+        self.assertEqual(code, 1)
+        self.assertIn("no usable login: Network error", out)
+
+    def test_with_no_url_the_settings_that_differ_are_shown(self):
+        rows = [(MagicMock(key="seafile.autogc", meaning="merge packs"), "false", "git config"),
+                (MagicMock(key="seafile.locklease", meaning="lease"), "60", "default")]
+        with patch("git_remote_seafile.settings_report.effective_settings", return_value=rows), \
+                patch("git_remote_seafile.settings_report.learned_pack_caps", return_value=[]):
+            code, out = self._run(self._answering(200, {"email": "dev@example.com"}))
+        self.assertEqual(code, 0, out)
+        self.assertIn("seafile.autogc", out)
+        self.assertNotIn("seafile.locklease", out)
+
+    def test_the_commands_doctor_took_over_say_so(self):
+        for command in ("check-auth", "config", "test", "check-safety"):
+            err = io.StringIO()
+            with patch.object(sys, "argv", ["git-remote-seafile", command]), patch("sys.stderr", err):
+                self.assertEqual(main(), 2, command)
+            self.assertIn(f"{command} is part of doctor since 0.12", err.getvalue())
+
+
+class TestDesktopUrlOfALibraryTop(unittest.TestCase):
     @patch("git_remote_seafile.cli.SeafileClient")
     def test_desktop_url_of_a_library_top_folder_says_what_the_url_means(self, mock_client_cls):
         # The URL grammar cannot name a library itself: the id alone is read as the
@@ -408,118 +413,8 @@ class TestCLICheckAuth(unittest.TestCase):
         # this library records no server address, so the address is the default account's: said
         self.assertIn("records no server address", mock_err.getvalue())
 
-    @patch("git_remote_seafile.cli.SeafileClient")
-    def test_check_auth_failure(self, mock_client_cls):
-        mock_client = MagicMock()
-        mock_client_cls.return_value = mock_client
-        mock_client.server_url = "https://seafile.example.com"
-        mock_resp = MagicMock(status_code=401, text="Unauthorized")
-        mock_client.session.get.return_value = mock_resp
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "check-auth"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 1)
-                self.assertIn("Authentication failed", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.SeafileClient")
-    def test_check_auth_exception(self, mock_client_cls):
-        mock_client_cls.side_effect = RuntimeError("Network error")
-        with patch.object(sys, "argv", ["git-remote-seafile", "check-auth"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 1)
-                self.assertIn("Error: Network error", mock_out.getvalue())
-
-
-class TestCLICheckSafety(unittest.TestCase):
-    def test_check_safety_missing_args(self):
-        with patch.object(sys, "argv", ["git-remote-seafile", "check-safety"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 2)
-                self.assertIn("Usage:", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    @patch("git_remote_seafile.cli.check_preflight_safety")
-    @patch("git_remote_seafile.cli.discover_local_synced_libraries")
-    @patch("git_remote_seafile.cli.get_local_work_tree")
-    def test_check_safety_passed(self, mock_wt, mock_synced, mock_check, mock_helper_cls):
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_helper.client.server_url = "https://seafile.example.com"
-        mock_helper.library_name = "code"
-        mock_helper.repo_path = "myproject"
-        mock_wt.return_value = "/local/path"
-        mock_synced.return_value = [{"name": "Documents", "worktree": "/docs"}]
-        mock_check.return_value = []
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "check-safety", "seafile://code/myproject"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 0)
-                self.assertIn("[PASSED]", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    @patch("git_remote_seafile.cli.check_preflight_safety")
-    def test_check_safety_blocked(self, mock_check, mock_helper_cls):
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_check.side_effect = SafetyError("Collision detected")
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "check-safety", "seafile://code/myproject"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 1)
-                self.assertIn("[BLOCKED - SAFETY ERROR]", mock_out.getvalue())
-
 
 class TestCLITestsAndGC(unittest.TestCase):
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    @patch("git_remote_seafile.cli.check_preflight_safety")
-    def test_cli_test_command(self, mock_check, mock_helper_cls):
-        mock_helper = MagicMock()
-        mock_helper_cls.return_value = mock_helper
-        mock_helper.client.server_url = "https://seafile.example.com"
-        mock_helper.library_name = "code"
-        mock_helper.repo_id = "repo123"
-        mock_helper.repo_path = "repo"
-        mock_check.return_value = ["Minor tip"]
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "test", "seafile://code/repo"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 0)
-                self.assertIn("Connection successful!", mock_out.getvalue())
-                self.assertIn("Minor tip", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_test_command_surfaces_helper_failure_cleanly(self, mock_helper_cls):
-        """A raising RemoteHelper must yield the intended message, not a traceback.
-
-        Regression for the UnboundLocalError: the ``except SafetyError`` clause
-        named a symbol imported *inside* the try but *after* RemoteHelper was
-        constructed, so any failure before that import crashed the handler
-        itself and the user saw a raw traceback instead of "Test failed: ...".
-        """
-        mock_helper_cls.side_effect = RuntimeError("network down")
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "test", "seafile://code/repo"]):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 1)
-                self.assertIn("Test failed: network down", mock_out.getvalue())
-
-    @patch("git_remote_seafile.cli.RemoteHelper")
-    def test_test_command_reports_safety_error_cleanly(self, mock_helper_cls):
-        mock_helper_cls.side_effect = SafetyError("library root pollution")
-
-        with patch.object(sys, "argv", ["git-remote-seafile", "test", "seafile://code/repo"]):
-            with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
-                code = main()
-                self.assertEqual(code, 1)
-                self.assertIn("[Safety Warning] library root pollution", mock_out.getvalue())
-
     @patch("git_remote_seafile.cli.RemoteHelper")
     def test_unlock_command_surfaces_helper_failure_cleanly(self, mock_helper_cls):
         mock_helper_cls.side_effect = RuntimeError("no credentials")
@@ -1232,7 +1127,7 @@ class TestRemoteNamedLikeASubcommand(unittest.TestCase):
                 patch.dict("os.environ", env, clear=False), \
                 patch("sys.stdin", stdin), \
                 patch("git_remote_seafile.cli._run_helper", return_value=0) as helper, \
-                patch.dict("git_remote_seafile.cli._HANDLERS", {"gc": handler, "test": handler}):
+                patch.dict("git_remote_seafile.cli._HANDLERS", {"gc": handler}):
             if not git_dir:
                 os.environ.pop("GIT_DIR", None)
             main()
@@ -1252,10 +1147,21 @@ class TestRemoteNamedLikeASubcommand(unittest.TestCase):
     def test_a_hook_calling_the_subcommand_is_not_mistaken_for_git(self):
         # GIT_DIR is set in a hook, but what is on stdin is not the protocol
         helper, handler = self._run(
-            ["test", self.URL], git_dir=True, stdin_bytes=b"refs/heads/main abc refs/heads/main abc\n"
+            ["gc", self.URL], git_dir=True, stdin_bytes=b"refs/heads/main abc refs/heads/main abc\n"
         )
         handler.assert_called_once()
         helper.assert_not_called()
+
+
+
+class TestGitDrivingARemoteNamedLikeARemovedCommand(unittest.TestCase):
+    def test_a_remote_named_test_still_reaches_the_helper(self):
+        stdin = io.TextIOWrapper(io.BufferedReader(io.BytesIO(b"capabilities\n")), encoding="utf-8")
+        with patch.object(sys, "argv", ["git-remote-seafile", "test", "seafile://lib/repo"]), \
+                patch.dict("os.environ", {"GIT_DIR": ".git"}, clear=False), patch("sys.stdin", stdin), \
+                patch("git_remote_seafile.cli._run_helper", return_value=0) as helper:
+            self.assertEqual(main(), 0)
+        helper.assert_called_once()
 
 
 if __name__ == "__main__":

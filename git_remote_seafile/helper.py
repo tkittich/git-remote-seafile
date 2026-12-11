@@ -674,7 +674,7 @@ class RemoteHelper:
             raise SeafileAPIError(
                 f"{self.library_name}:{self.repo_path} contains packfiles but no refs could be "
                 "listed. Refusing to report an empty repository -- this is usually a transient "
-                "server error. Retry, or run 'git-remote-seafile test <url>' to diagnose."
+                "server error. Retry, or run 'git-remote-seafile doctor <url>' to diagnose."
             )
 
         # Nothing at all -- no ref, no HEAD, no pack -- is a new repository, or
@@ -2326,7 +2326,7 @@ class RemoteHelper:
                         raise SeafileAPIError(
                             f"{ex2} It was still missing after the remote pack directory "
                             "was re-listed and the download retried once; run "
-                            "'git-remote-seafile test <url>' to diagnose."
+                            "'git-remote-seafile doctor <url>' to diagnose."
                         ) from ex2
 
             fetched = download_retrying(installed)
@@ -2359,7 +2359,7 @@ class RemoteHelper:
                 raise SeafileAPIError(
                     "the requested objects are in no remote packfile even after the pack "
                     "directory was re-listed -- the remote may have lost packs; run "
-                    "'git-remote-seafile test <url>' to diagnose"
+                    "'git-remote-seafile doctor <url>' to diagnose"
                 )
 
             record_installed_packs(git_dir, self.repo_id, self.repo_path, fetched)

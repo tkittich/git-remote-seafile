@@ -32,6 +32,7 @@ class _Helper:
         self.client.create_library.return_value = "new-id"
         self.client.set_history_limit.return_value = True
         self.client.get_history_limit.return_value = history
+        self.cmd_list = lambda: None
         self.library_name = library
         self.repo_path = "/git-repo"
         self.path_defaulted = False
@@ -198,6 +199,23 @@ class TestDoctorSaysWhatTheSafetyChecksDid(unittest.TestCase):
         _code, out, _ = run_doctor(_Helper(exists=True), warnings=["Notice: inside a synced library"])
         self.assertIn("Notice: inside a synced library", out)
         self.assertNotIn("Warning: Notice:", out)
+
+
+class TestDoctorReadsTheRefs(unittest.TestCase):
+    def test_it_counts_what_a_fetch_would_see_and_a_read_that_fails_fails_the_run(self):
+        helper = _Helper(exists=True)
+        helper.cmd_list = lambda: print("@refs/heads/main HEAD\n" + "a" * 40 + " refs/heads/main\n" + "b" * 40 + " refs/tags/v1\n")
+        code, out, _ = run_doctor(helper)
+        self.assertEqual(code, 0, out)
+        self.assertIn("can read: 1 branch(es), 1 tag(s); default branch refs/heads/main", out)
+
+        def broken():
+            raise RuntimeError("HTTP 502")
+
+        helper.cmd_list = broken
+        code, out, _ = run_doctor(helper)
+        self.assertEqual(code, 1, out)
+        self.assertIn("cannot read the repository: HTTP 502", out)
 
 
 class TestAuthHintsNameLogin(unittest.TestCase):

@@ -286,7 +286,7 @@ def fetch_and_install_pack(
             raise SeafileAPIError(
                 f"Packfile {pack_name} is listed at {remote_pack_dir} but could not be "
                 "downloaded -- the local repository would be missing objects. Retry the "
-                "fetch, or run 'git-remote-seafile test <url>' to diagnose."
+                "fetch, or run 'git-remote-seafile doctor <url>' to diagnose."
             )
 
         # A missing or truncated index is regenerable locally; only a size

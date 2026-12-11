@@ -1,16 +1,14 @@
-"""test_settings_report.py - ``git-remote-seafile config`` reports what is in force."""
+"""test_settings_report.py - the settings report that ``doctor`` prints."""
 
 from __future__ import annotations
 
 import io
 import os
-import sys
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from git_remote_seafile.cli import _cmd_config, main
 from git_remote_seafile.config import RemoteConfig
 from git_remote_seafile.settings_report import SETTINGS, effective_settings, format_report
 
@@ -100,22 +98,6 @@ class TestSettingsReport(_IsolatedGit):
             self.assertEqual(learned_pack_caps(), [("origin", "512"), ("team/a.b", "100")])
         with patch("git_remote_seafile.settings_report.run_git", return_value=(b"", b"", 1)):
             self.assertEqual(learned_pack_caps(), [])
-
-    def test_the_command_prints_the_report_and_refuses_an_operand(self):
-        out = io.StringIO()
-        with patch("sys.stdout", out):
-            self.assertEqual(_cmd_config([]), 0)
-        self.assertIn("seafile.autogc", out.getvalue())
-        with patch("sys.stderr", io.StringIO()) as err:
-            self.assertEqual(_cmd_config(["seafile://x"]), 2)
-        self.assertIn("Usage: git-remote-seafile config", err.getvalue())
-
-    def test_it_is_a_listed_subcommand(self):
-        out = io.StringIO()
-        with patch.object(sys, "argv", ["git-remote-seafile", "config"]), patch("sys.stdout", out):
-            self.assertEqual(main(), 0)
-        self.assertIn("seafile.locktimeout", out.getvalue())
-
 
 if __name__ == "__main__":
     unittest.main()

@@ -293,7 +293,10 @@ class TestEnvironmentVariables(unittest.TestCase):
 class TestSubcommands(unittest.TestCase):
     def test_every_documented_subcommand_exists(self):
         """The direction that breaks users: the guide names a command that 404s."""
-        implemented = _subcommands_implemented()
+        from git_remote_seafile.cli import REMOVED_COMMANDS
+
+        # A removed command is still handled: it says what to type now.  The history pages keep its name.
+        implemented = _subcommands_implemented() | set(REMOVED_COMMANDS)
         missing = sorted(_subcommands_documented() - implemented)
         self.assertEqual(
             missing,

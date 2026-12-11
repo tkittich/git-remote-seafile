@@ -73,17 +73,17 @@ def _helper_env(tmp: Path, server_url: str, base: str) -> dict:
 def _require_the_same_server(env: dict, tmp: Path, server_url: str) -> None:
     """Stop the class before any push unless a helper process finds ``server_url`` too.
 
-    ``check-auth`` names the server the helper authenticated with and writes nothing.  The
-    guard used ``doctor``, which uploads and deletes a probe -- on whichever server the helper
-    found, which is the wrong one exactly when this guard fires (review 4f1cdd4, glm-5.3 G4.1).
+    ``doctor`` with no URL names the server the helper authenticated with and writes nothing.  With a
+    URL it uploads and deletes a probe -- on whichever server the helper found, which is the wrong one
+    exactly when this guard fires (review 4f1cdd4, glm-5.3 G4.1).
     """
     proc = subprocess.run(
-        ["git-remote-seafile", "check-auth"],
+        ["git-remote-seafile", "doctor"],
         cwd=str(tmp), env=env, capture_output=True, text=True, timeout=300,
     )
     lines = (proc.stdout + proc.stderr).strip().splitlines()
-    first = next((line for line in lines if "Authenticated successfully with" in line), "")
-    if f"Authenticated successfully with {server_url.rstrip('/')} as" not in first:
+    first = next((line for line in lines if "logged in to" in line), "")
+    if f"logged in to {server_url.rstrip('/')} as" not in first:
         raise RuntimeError(
             f"refusing to run: the helper processes would log in elsewhere than {server_url} "
             f"({first or (lines[0] if lines else 'doctor printed nothing')!r}); pass the same "

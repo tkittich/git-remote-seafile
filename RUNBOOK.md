@@ -18,16 +18,13 @@ from a repository problem, which is most of the work.
 
 ```bash
 # Can the helper authenticate, and to which server and user?
-git-remote-seafile check-auth
+git-remote-seafile doctor
 
-# Would a push to this URL be allowed, and why not?
-git-remote-seafile check-safety seafile://code/myproject
-
-# Round-trip test of the remote: refs, and a real fetch
-git-remote-seafile test seafile://code/myproject
+# Would a push to this URL be allowed, and why not?  Can the remote be read and written?
+git-remote-seafile doctor seafile://code/myproject
 ```
 
-`check-auth` resolving a *different server than you expected* is the most common cause of a
+`doctor` resolving a *different server than you expected* is the most common cause of a
 confusing failure — see [SECURITY.md](SECURITY.md) on credential precedence. Note that
 `SEAFILE_TOKEN` is ignored unless `SEAFILE_SERVER` is also set; a CI job that exports only the token
 will fail here with a message saying so.
@@ -117,7 +114,7 @@ These are three different things:
 To confirm which guard tripped, without pushing:
 
 ```bash
-git-remote-seafile check-safety seafile://code/myproject
+git-remote-seafile doctor seafile://code/myproject
 ```
 
 ---

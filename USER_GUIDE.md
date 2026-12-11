@@ -200,7 +200,7 @@ Trap 1 therefore blocks clone and fetch as well. Trap 2 stays push-only **by des
 #### 🔍 Pre-Flight Verification via CLI
 You can test any remote URL against your local environment before pushing:
 ```bash
-git-remote-seafile check-safety seafile://Documents/seafile-git/myproject
+git-remote-seafile doctor seafile://Documents/seafile-git/myproject
 ```
 
 #### ⚙️ CI and headless machines
@@ -360,11 +360,12 @@ names or `SEAFILE_TOKEN` for that case. A token the server refuses with `401` is
 ### Verifying Authentication
 Run the built-in diagnostic check:
 ```bash
-git-remote-seafile check-auth
+git-remote-seafile doctor
 ```
 Expected output:
 ```text
-Authenticated successfully with https://seafile.example.com as user@example.com
+[ ok ] logged in to https://seafile.example.com as user@example.com
+[ ok ] every setting is at its default
 ```
 
 ### First-Use Check (`doctor`)
@@ -411,7 +412,7 @@ Every subcommand follows one convention, so scripts can rely on it:
 | `seafile.locktimeout` | — | `60` | Seconds to wait for the remote lock *since the queue last moved*: a waiter whose turn is getting closer keeps waiting, so a push behind several others can wait longer in total (capped at the larger of 10 x this and 120 s). The check runs between steps, so "locked" can arrive up to one settlement window (the length of this client's own ticket upload, at most 10 s) after the value you typed. |
 | `seafile.locklease` | — | `60` | Duration in seconds before an inactive lock lease is considered expired. |
 
-`git-remote-seafile config` prints this table for your machine: each setting, the value in force and where it comes from (the environment, your git config, or the default).
+`git-remote-seafile doctor` lists the settings that are not at their default on your machine, with the value in force and where it comes from.
 
 ```bash
 # Examples
@@ -927,9 +928,9 @@ An official Qt desktop client patch is also provided in `contrib/seafile-client-
 ## 14. Troubleshooting & Diagnostics
 
 ### Test Remote Connection
-Inspect repository references without cloning:
+Check that the remote can be read and written, without cloning:
 ```bash
-git-remote-seafile test seafile://code/myproject
+git-remote-seafile doctor seafile://code/myproject
 ```
 
 ### Deeper Recovery
@@ -967,7 +968,7 @@ The table below covers the common failures. For a repository that is unreadable,
 | `restore destination is not a directory` (a restore stops) | `--into` names an existing file | Give a new or empty directory |
 | `cannot expand ~name` / `has no parent to put a vault beside` (the snapshot tool stops) | A path with `~user` for a user the machine does not know, or a source that is a drive root with no `--vault` | Spell the path out; pass `--vault <directory>` |
 | `push complete (the remote already has this snapshot)` | The push landed and only its answer was lost; the tool found its own commit on the remote and did not push again | Nothing: the snapshot is stored once |
-| `error <ref> the remote lists this ref (or could not list its folder) but its content could not be read` | The ref file is listed (or its folder listing failed twice) but its download failed or came back empty, so the push cannot check what it would replace | Run `git-remote-seafile test <url>` and push again once the ref reads. A plain `git push --force` overwrites it anyway, if replacing it is what you want. |
+| `error <ref> the remote lists this ref (or could not list its folder) but its content could not be read` | The ref file is listed (or its folder listing failed twice) but its download failed or came back empty, so the push cannot check what it would replace | Run `git-remote-seafile doctor <url>` and push again once the ref reads. A plain `git push --force` overwrites it anyway, if replacing it is what you want. |
 | `Compaction refused: this account (...) is not the library's owner (...)` (or `--payload-delete`: `... snapshots under a hidden folder would look unreferenced`) | Seafile Professional, and the account is not the library's owner: a folder permission could hide refs or snapshots from it, and retention would delete what only those reach; gc refuses likewise | Run it as the library's owner. If no folder permission applies to this account, pass `--allow-non-owner` (gc) or `--payload-allow-non-owner` (`--payload-delete`). A report and the tail merge are not affected. |
 | `... this library is owned by a group (...), so no account is its owner ...` | A Seafile Professional group (department) library: there is no owner account to run it as | Check that no folder permission applies to this account, then pass `--allow-non-owner` (gc) or `--payload-allow-non-owner` (`--payload-delete`). |
 | `... the server did not say which edition it runs ...` | `/api2/server-info/` failed or gave no feature list (a proxy rule, an outage), so the tool cannot tell Community Edition from Professional | Retry; if it persists and the server is Community Edition, or no folder permission applies, pass `--allow-non-owner` / `--payload-allow-non-owner`. |
