@@ -31,6 +31,7 @@ class Report:
     forgotten: int = 0
     deleted: int = 0
     swept: int = 0
+    merged: int = 0
     kept: str = ""
     notes: "list[str] | None" = None
 
@@ -160,17 +161,103 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
             report.swept += 1
 
 
+def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, threshold: int, freeze_bytes: int,
+                max_pack_bytes: "int | None" = None, say: Callable[[str], None] = lambda text: None) -> None:
+    """Merge the small packs into one: a union by object id with no reachability, so no object can drop out.
+
+    The new pack is read back and compared by SHA-256, and holds as many objects as the union; one entry lists it and puts the old ones in a retired list of
+    the *replaced* kind.  The old packs are deleted only by a later ``forget``.
+    """
+    import hashlib
+    import shutil
+    import tempfile
+    from pathlib import Path
+
+    from . import push2, remote2
+    from .git_util import run_git_checked
+    from .upgrade2 import UpgradeError, Walk
+
+    base = repo_path.rstrip("/")
+    head = repolog.read_head(client, repo_id, base)
+    if head is None or head.seq < 0:
+        return
+    movable = [p for p in head.state.packs if p.size < freeze_bytes]
+    if len(movable) < threshold:
+        return
+    folder = f"{base}/{remote2.PACK_FOLDER}"
+    tmp = Path(tempfile.mkdtemp(prefix="git-seaf-merge-"))
+    try:
+        walk = Walk(client, repo_id, tmp / "scratch")
+        (tmp / "scratch").mkdir()
+        say(f"Merging {len(movable)} small packfiles...")
+        try:
+            walk.add(folder, {p.name: p.size for p in movable}, {})
+        except (UpgradeError, RuntimeError) as exc:
+            report.note(f"the small packs could not all be read ({exc}); not merged: run 'git-remote-seafile repair <url>'")
+            return
+        if any(walk.hashes[p.name] != p.sha256 for p in movable):
+            report.note("a small pack does not hash to its record; not merged: run 'git-remote-seafile repair <url>'")
+            return
+        assert walk.bare is not None
+        ids = run_git_checked(["-C", str(walk.bare), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], walk.env,
+                              capture_output=True, text=True).stdout.split()
+        out = tmp / "out"
+        out.mkdir()
+        cmd = ["-C", str(walk.bare), "pack-objects", str(out / "pack")] + ([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])
+        run_git_checked(cmd, walk.env, input="\n".join(sorted(ids)) + "\n", text=True, capture_output=True)
+        made = sorted(out.glob("pack-*.pack"))
+        counted = 0
+        for pack_path in made:
+            shown = run_git_checked(["-C", str(walk.bare), "show-index"], walk.env, input=pack_path.with_suffix(".idx").read_bytes(), capture_output=True)
+            counted += len(shown.stdout.splitlines())
+        if not made or counted != len(ids):
+            report.note(f"the merged pack holds {counted} object(s) and the small packs {len(ids)}; not merged")
+            return
+        new = [push2.upload_pack(client, repo_id, folder, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], head.top + 1) for p in made]
+        for pack in new:
+            back = tmp / f"back-{pack.name}"
+            if not client.download_file_to(repo_id, f"{folder}/{pack.name}", back):
+                report.note(f"{pack.name} could not be read back; not merged")
+                return
+            if hashlib.sha256(back.read_bytes()).hexdigest() != pack.sha256:
+                report.note(f"{pack.name} is not what was uploaded; not merged")
+                return
+        names = [f"objects/pack2/{p.name}" for p in movable] + [f"objects/pack2/{p.name[:-5]}.idx" for p in movable]
+        list_name, digest = lists2.write_list(client, repo_id, base, "replaced", head.top + 1, names)
+        old = {p.name for p in movable}
+
+        def change(state: "repolog.State | None", seq: int) -> repolog.State:
+            assert state is not None
+            if not old <= {p.name for p in state.packs}:
+                raise RuntimeError("another gc has already replaced some of these packs")          # 3.6.1: what is replaced must still be named by the parent
+            kept = tuple(p for p in state.packs if p.name not in old)
+            return replace(state, packs=kept + tuple(new), retired=state.retired + (repolog.Retired(list_name, digest, "replaced", seq),))
+
+        try:
+            repolog.commit(client, repo_id, base, change)
+        except RuntimeError as exc:
+            report.note(str(exc))
+            return
+        report.merged = len(movable)
+        say(f"Merged {len(movable)} packfiles into {len(new)}.")
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def gc(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None] = lambda text: None,
-       now: "float | None" = None) -> Report:
-    """One ``gc`` of a repository in format 2: forget, then sweep."""
+       now: "float | None" = None, threshold: int = 20, freeze_bytes: int = 512 * 1024 * 1024,
+       max_pack_bytes: "int | None" = None) -> Report:
+    """One ``gc`` of a repository in format 2: forget, sweep, merge small packs."""
     report = Report()
     forget(client, repo_id, repo_path, report, now=now, say=say)
     sweep(client, repo_id, repo_path, report, now=now)
+    merge_small(client, repo_id, repo_path, report, threshold=threshold, freeze_bytes=freeze_bytes, max_pack_bytes=max_pack_bytes, say=say)
     return report
 
 
 def summary(report: Report) -> str:
-    parts = [f"forgot {report.forgotten} retired list(s)", f"deleted {report.deleted} old file(s)", f"swept {report.swept} unnamed upload(s)"]
+    parts = [f"forgot {report.forgotten} retired list(s)", f"deleted {report.deleted} old file(s)", f"swept {report.swept} unnamed upload(s)",
+             f"merged {report.merged} small packfile(s)"]
     text = "gc: " + ", ".join(parts) + "."
     if report.notes:
         text += " Notes: " + "; ".join(report.notes) + "."

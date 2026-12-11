@@ -182,3 +182,76 @@ class SweepTests(Gc2Case):
 if __name__ == "__main__":
     unittest.main()
     _ = json
+
+
+class MergeTests(unittest.TestCase):
+    """Many small packs become one; the old ones are replaced, kept a day, then deleted."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-merge-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        self.rid = self.client.get_repo_id("testlib")
+        self.files = self.stub.files.setdefault(self.rid, {})
+        self.src = init_repo(self.work / f"src-{self.id().rsplit('.', 1)[-1]}", self.env)
+        run_git(["remote", "add", "origin", URL], self.src, self.env)
+        env = dict(self.env)
+        env["GRS_NEW_REPOSITORIES_IN_FORMAT_2"] = "1"
+        self.env2 = env
+        for i in range(5):
+            commit_file(self.src, f"f{i}.txt", f"{i}\n", f"c{i}", self.env)
+            run_git(["push", "origin", "main"], self.src, env)
+
+    def head(self) -> repolog.Head:
+        found = repolog.read_head(self.client, self.rid, REPO)
+        assert found is not None
+        return found
+
+    def test_five_small_packs_become_one_and_nothing_is_lost(self):
+        self.assertEqual(len(self.head().state.packs), 5)
+        report = gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
+        self.assertEqual(report.merged, 5)
+        state = self.head().state
+        self.assertEqual(len(state.packs), 1)
+        self.assertEqual([r.kind for r in state.retired], ["replaced"])
+        dst = self.work / f"clone-{self.id().rsplit('.', 1)[-1]}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertEqual(run_git(["rev-list", "--count", "HEAD"], dst, self.env).stdout.strip(), "5")
+        run_git(["fsck", "--connectivity-only"], dst, self.env)
+        self.assertEqual(len([p for p in self.files if p.startswith(f"{REPO}/objects/pack2/") and p.endswith(".pack")]), 6, "the old packs stay for a day")
+
+    def test_the_replaced_packs_are_deleted_a_day_later_and_the_clone_still_works(self):
+        gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
+        times = gc2._entry_times(self.client, self.rid, REPO, {self.head().seq})
+        later = max(times.values()) + 2 * DAY
+        report = gc2.gc(self.client, self.rid, REPO, now=later, threshold=3, freeze_bytes=10 ** 9)
+        self.assertEqual(report.forgotten, 1)
+        self.assertEqual(len([p for p in self.files if p.startswith(f"{REPO}/objects/pack2/") and p.endswith(".pack")]), 1)
+        dst = self.work / f"clone2-{self.id().rsplit('.', 1)[-1]}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertEqual(run_git(["rev-list", "--count", "HEAD"], dst, self.env).stdout.strip(), "5")
+
+    def test_fewer_packs_than_the_threshold_are_left_alone(self):
+        before = dict(self.files)
+        report = gc2.gc(self.client, self.rid, REPO, threshold=20, freeze_bytes=10 ** 9)
+        self.assertEqual(report.merged, 0)
+        self.assertEqual(self.files, before)
+
+    def test_a_pack_that_does_not_hash_to_its_record_is_not_merged(self):
+        pack = self.head().state.packs[0].name
+        path = f"{REPO}/objects/pack2/{pack}"
+        self.files[path] = b"x" * len(self.files[path])
+        report = gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
+        self.assertEqual(report.merged, 0)
+        self.assertTrue(report.notes)

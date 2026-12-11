@@ -706,7 +706,11 @@ def _gc_format_2(helper: RemoteHelper, other_form: bool) -> int:
     if other_form:
         return _error("--prune, --tail and --min-packs are not available for a repository in format 2 yet: plain gc forgets and sweeps")
     try:
-        report = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=lambda text: print(text))
+        from .config import RemoteConfig, remote_name_for_url
+
+        config = RemoteConfig.load(remote_name_for_url(helper.raw_url))
+        report = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=lambda text: print(text), threshold=config.gc_threshold,
+                        freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes)
     except Exception as ex:
         return _error(f"gc failed: {ex}")
     print(gc2.summary(report))

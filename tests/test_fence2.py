@@ -13,6 +13,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _helpers import remove_tree  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 from git_remote_seafile import fence2, push2, repolog  # noqa: E402
@@ -147,7 +148,7 @@ class OldClientTests(unittest.TestCase):
 
     def old_tag(self, tag: str) -> None:
         work = pathlib.Path(tempfile.mkdtemp(prefix=f"grs-old-{tag}-"))
-        self.addCleanup(lambda: __import__("shutil").rmtree(work, ignore_errors=True))
+        self.addCleanup(remove_tree, work)
         code = work / "code"
         if not _export(tag, code):
             self.skipTest(f"{tag} is not among this repository's tags")
