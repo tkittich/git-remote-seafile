@@ -19,6 +19,8 @@ from typing import Any, Callable
 
 from . import fence2, remote2, repolog
 from .client import SeafileAPIError, UploadCorruptedError
+from .config import remote_cap_key
+from .diagnose import MIB, PACK_HEADROOM, size_refusal, split_cap_bytes
 from .git_util import (
     HEX_SHA_RE, GitError, create_packfile, get_git_dir, get_objects_to_push, is_ancestor, remove_tree, rev_parse, run_git,
 )
@@ -40,6 +42,18 @@ class Update:
     expected: "str | None"       # the value the decision was made on; None: the ref did not exist
     force: bool = False
     leased: bool = False
+
+
+class PackTooBig(SeafileAPIError):
+    """The server (or a proxy in front of it) refused an upload for its size: ``size`` bytes, ``status`` ``"413"`` or ``"reset"``."""
+
+    def __init__(self, size: int, status: str, cause: BaseException) -> None:
+        super().__init__(str(cause))
+        self.size, self.status, self.cause = size, status, cause
+
+
+#: How often the pack is built again, smaller, after the server refused one for its size.
+MAX_PACK_SPLITS = 6
 
 
 class _Rebuild(Exception):
@@ -148,6 +162,11 @@ def upload_pack(client: Any, repo_id: str, folder: str, pack_path: Path, idx_pat
         except UploadCorruptedError as exc:
             last = exc                 # stored with other bytes: the name stays an orphan nobody reads
             continue
+        except SeafileAPIError as exc:
+            status = size_refusal(exc, size)
+            if status is not None:
+                raise PackTooBig(size, status, exc) from exc          # the caller builds smaller packs
+            raise
         if sizes.get(f"{name}.pack") == size and sizes.get(f"{name}.idx") == idx_size:
             return repolog.Pack(f"{name}.pack", size, digest)
         last = SeafileAPIError(f"the server does not list {name}.pack at {size} bytes and {name}.idx at {idx_size} after the upload")
@@ -166,7 +185,44 @@ def _sha256(path: Path) -> str:
 
 def _build_and_upload(helper: Any, state: "repolog.State | None", start: int, updates: list[Update],
                       max_pack_bytes: "int | None") -> "tuple[list[repolog.Pack], set[str]]":
-    """Pack what the updates need and the remote lacks, upload it, and return the packs and the tips the pack left out."""
+    """Pack what the updates need and the remote lacks and upload it; where the server refuses a pack for its size, in smaller packs."""
+    cap, explicit = max_pack_bytes, False
+    for attempt in range(MAX_PACK_SPLITS + 1):
+        try:
+            result = _build_and_upload_once(helper, state, start, updates, cap)
+        except PackTooBig as refused:
+            smaller = split_cap_bytes(refused.size, cap)
+            if smaller is None or attempt == MAX_PACK_SPLITS:
+                raise refused.cause from None
+            explicit = explicit or refused.status == "413"
+            sys.stderr.write(f"Warning: the server refused an upload of {format_bytes(refused.size)} "
+                             f"({'HTTP 413' if refused.status == '413' else 'the connection was closed'}); "
+                             f"building smaller packs (at most {format_bytes(smaller)}) and trying again.\n")
+            sys.stderr.flush()
+            cap = smaller
+            continue
+        if cap and cap != max_pack_bytes:
+            _remember_pack_cap(helper, cap, explicit)
+        return result
+    raise AssertionError("unreachable")
+
+
+def _remember_pack_cap(helper: Any, cap: int, persist: bool) -> None:
+    """Say which size went through, and (after a real 413) keep it for this remote's later pushes."""
+    mib = max(1, int(cap * PACK_HEADROOM) // MIB)
+    kept = f"set seafile.gcmaxpackmib to {mib} to start there next time"
+    key = remote_cap_key(helper.remote_name)
+    if persist and key is not None:
+        _out, _err, code = run_git(["config", "--local", key, str(mib)])
+        if code == 0:
+            kept = f"{key} is now {mib} in this repository, so later pushes to this remote start there"
+    sys.stderr.write(f"Notice: this push went through in packs of at most {format_bytes(cap)}; {kept}.\n")
+    sys.stderr.flush()
+
+
+def _build_and_upload_once(helper: Any, state: "repolog.State | None", start: int, updates: list[Update],
+                           max_pack_bytes: "int | None") -> "tuple[list[repolog.Pack], set[str]]":
+    """One try of :func:`_build_and_upload` with a given cap."""
     targets = [u.local for u in updates if u.local]
     exclude = {v for v in ({} if state is None else state.refs).values() if v}
     objects = get_objects_to_push(targets, sorted(exclude)) if targets else []

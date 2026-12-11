@@ -39,7 +39,7 @@ class TestPushThroughABodyLimit(E2ETestCase):
     def packs(self, name: str) -> dict[str, int]:
         return {
             path: len(data) for path, data in self.stub.files.get(REPO_ID, {}).items()
-            if path.startswith(f"/{name}/objects/pack/") and path.endswith(".pack")
+            if path.startswith(f"/{name}/objects/pack2/") and path.endswith(".pack")
         }
 
     def test_a_push_the_proxy_would_refuse_goes_through_in_smaller_packs(self):
