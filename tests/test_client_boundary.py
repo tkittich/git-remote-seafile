@@ -109,6 +109,7 @@ CALLS = {
     "dir_exists": lambda c: c.dir_exists(REPO, "/a"),
     "mkdir_many": lambda c: c.mkdir_many(REPO, "/a", ["b", "c"]),
     "mkdir_p": lambda c: c.mkdir_p(REPO, "/a/b"),
+    "rename_dir": lambda c: c.rename_dir(REPO, "/a/b", "c"),
     "get_file_text": lambda c: c.get_file_text(REPO, "/a/f"),
     "get_file_bytes": lambda c: c.get_file_bytes(REPO, "/a/f", max_bytes=1000),
     "upload_file": lambda c: c.upload_file(REPO, "/a", "f", b"data", replace=False),

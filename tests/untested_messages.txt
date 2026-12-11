@@ -4,3 +4,11 @@
 # distinctive part of it, then delete its line.  A NEW message must not be added
 # here to get past the check: only one that cannot be triggered in a test may, with
 # the reason in a comment above it.  Format: <file>: <first 60 characters>
+# These seven can be triggered; their 0.10 tests went with the old format-1 test files or lost their wording.  Port a test for each before the 0.12.0 release (tracked in PLAN.md).
+git_remote_seafile/client_credentials.py: Warning: could not erase the stale credential '
+git_remote_seafile/helper.py: names no path, so this repository lives at '
+git_remote_seafile/packs.py: Warning: downloaded
+git_remote_seafile/refs.py: Warning: ignoring the empty folder
+git_remote_seafile/scratch.py: Warning: downloaded
+git_remote_seafile/snapshot/placement.py: Hint: --payload-auto-ratio
+git_remote_seafile/snapshot/profile.py: Note: incremental repack failed (

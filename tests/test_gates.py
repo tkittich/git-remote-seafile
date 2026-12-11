@@ -98,9 +98,9 @@ class TestTheChangedMap(unittest.TestCase):
                          sorted({"test_url", *[m for m in gates._ALWAYS]}))
 
     def test_a_test_module_that_reaches_the_package_through_another_one_runs(self):
-        # AA16: lock.py selected neither test_e2e_conflict_copies nor
+        # AA16: a package module selected neither test_e2e_conflict_copies nor
         # test_e2e_listing_faults, which import test_e2e and name no package module.
-        got = gates.suite_for_changes(["git_remote_seafile/lock.py"])
+        got = gates.suite_for_changes(["git_remote_seafile/push2.py"])
         self.assertIn("test_e2e_conflict_copies", got)
         self.assertIn("test_e2e_listing_faults", got)
 
@@ -136,7 +136,7 @@ class TestTheChangedMap(unittest.TestCase):
     def test_a_helper_side_change_runs_the_snapshot_tests_that_drive_the_helper(self):
         """fable-G5.1 (review 134c8af): ``test_snapshot_tool`` and ``test_snapshot_payload`` push,
         clone and run the strict fetch through the helper process, which names no import."""
-        for path in ("helper", "packs", "gc", "diagnose"):
+        for path in ("helper", "packs", "gc2", "diagnose"):
             with self.subTest(module=path):
                 modules = gates.suite_for_changes([f"git_remote_seafile/{path}.py"]) or []
                 self.assertIn("test_snapshot_payload", modules)

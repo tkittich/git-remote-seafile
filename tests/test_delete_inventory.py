@@ -45,18 +45,8 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("client_files.py", "delete_file_checked", "delete_entry"): (1, "shared", "safe", "a wrapper: its callers are listed"),
     ("client_files.py", "rename_entry", "rename_entry_result"): (1, "shared", "safe", "a wrapper"),
     ("cli.py", "_doctor_history", "set_history_limit"): (1, "shared", "residual", "the library's history length, when the operator passes --set-history: a shorter one shortens every recovery"),
-    ("cli.py", "_cmd_set_head", "overwrite"): (1, "shared", "residual", "HEAD, without the lock: the default branch only"),
     ("cli.py", "_doctor", "delete_entry"): (1, "own", "safe", "the doctor's probe file"),
     ("cli.py", "_doctor", "overwrite"): (1, "own", "safe", "the doctor's probe file"),
-    ("gc.py", "_delete_superseded", "delete_entry"): (2, "content", "residual", "superseded packs: safe against old reads (-k); a late delete after the same bytes were uploaded again is not"),
-    ("gc.py", "_send_new_packs", "overwrite"): (2, "content", "residual", "final pack and idx names not seen held, by an unproved listing"),
-    ("gc.py", "remove_stored_wrong", "delete_entry"): (1, "content", "residual", "a pack or idx name this run sent, which a listing made now shows at another size (a push also needs its lease)"),
-    ("helper.py", "_delete_remote_ref", "delete_entry"): (1, "shared", "UNSAFE", "a ref: a late delete removes a newer value (a value that moved before the request is refused)"),
-    ("helper.py", "_drop_empty_folders", "delete_entry"): (1, "folder", "UNSAFE", "folders seen empty by an unproved listing, recursively"),
-    ("helper.py", "_prune_empty_ref_parents", "delete_entry"): (1, "folder", "UNSAFE", "a ref's parent folder, recursively: a repeat removes a branch pushed since"),
-    ("helper.py", "_publish_ref", "overwrite"): (2, "shared", "residual", "refs (conditional on the head for an existing one) and HEAD: no compare-and-swap of the file exists"),
-    ("helper.py", "_upload_push_pack_once", "delete_entry"): (2, "content", "UNSAFE", "final pack names a failed push judges its own by an unproved listing"),
-    ("helper.py", "_upload_push_pack_once", "overwrite"): (2, "content", "residual", "final pack and idx names not seen held"),
     ("gc2.py", "_delete", "delete_entry"): (1, "folder", "residual", "a refs.pre2- folder (the allowlist) named by a hash-checked retired list that an entry read back as ours no longer names; the name is never used again, so a late or repeated delete removes nothing newer (3.6)"),
     ("gc2.py", "_delete", "delete_file_checked"): (1, "own", "safe", "an old pack or index (the allowlist) named by a hash-checked retired list that an entry read back as ours no longer names, or an unnamed upload below the floor (3.6); a folder under the name is refused"),
     ("upgrade2.py", "_rename_refs", "rename_dir"): (1, "folder", "residual", "refs/ moved aside under a name nobody has used, after the lock ticket and the wait for older versions: nothing is removed, a late write by an older version lands in the moved folder and is read from there (3.5)"),
@@ -65,15 +55,6 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("lfs.py", "handle_upload", "overwrite"): (2, "content", "residual", "the own temporary; and a damaged object under 1 GiB, overwritten with bytes proven to hash to its name"),
     ("lfs.py", "handle_upload", "rename_entry"): (1, "content", "safe", "temporary onto the object name: a taken name makes a copy"),
     ("library_setup.py", "create_library", "set_history_limit"): (1, "own", "safe", "a library this call has just created"),
-    ("lock.py", "_delete_own_tickets", "delete_entry"): (1, "own", "safe", "the own ticket and its copies"),
-    ("lock.py", "_delete_tickets", "delete_entry"): (1, "shared", "residual", "unlock: the operator's call; no safety may rest on the lock"),
-    ("lock.py", "_refresh_lease", "overwrite"): (1, "own", "residual", "the own ticket; a late renewal brings a reaped one back"),
-    ("lock.py", "_scan_tickets", "delete_entry"): (1, "shared", "UNSAFE", "another client's ticket judged expired by its body"),
-    ("lock.py", "acquire", "overwrite"): (2, "own", "residual", "the own ticket"),
-    ("prune.py", "_drop_quietly", "delete_entry"): (1, "own", "residual", "this run's clock marker, a killed run's old ones, and the idx of a pack already deleted"),
-    ("prune.py", "_run", "delete_entry"): (1, "content", "residual", "replaced packs, and set-aside packs a grace period old, after the packs that remain were read back and the refs re-read; a late delete after the same bytes were uploaded again is not safe"),
-    ("prune.py", "_run", "overwrite"): (1, "own", "safe", "this run's clock marker"),
-    ("prune.py", "_write_record", "overwrite"): (1, "shared", "residual", "the record of what was seen, read back before any delete rests on it"),
     ("snapshot/payload_gc_run.py", "_start_run", "overwrite"): (1, "own", "safe", "this run's file, required to be listed"),
     ("snapshot/payload_gc_run.py", "payload_gc", "delete_entry"): (2, "own", "residual", "a set-aside name listed before the history was read, unused and a grace period old; and run files nothing carries. An upload not yet pushed for two grace periods is not seen (EDGE_CASES P25)"),
     ("snapshot/payload_gc_run.py", "payload_gc", "rename_entry"): (3, "content", "residual", "an unused object aside under this run's id, a used one back, and one of unknown age to a new id: a rename loses no bytes"),
@@ -122,7 +103,7 @@ class EveryDeleteIsListed(unittest.TestCase):
 
     def test_the_unsafe_rows_only_become_fewer(self):
         unsafe = sorted(key for key, row in INVENTORY.items() if row[2] == "UNSAFE")
-        self.assertEqual(len(unsafe), 5, unsafe)
+        self.assertEqual(unsafe, [], "an UNSAFE delete is work to do before a release")
 
 
 if __name__ == "__main__":

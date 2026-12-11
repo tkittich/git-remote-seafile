@@ -109,7 +109,7 @@ _SNAPSHOT_TESTS = ["test_snapshot_tool", "test_snapshot_payload", "test_snapshot
                    # (review 9fe723f, gemini G0.2): the raw-read guard and the env-scrub pin.
                    "test_client", "test_git_util", "test_blob_round6b"]
 #: Modules whose change reaches the helper process, which the snapshot tests drive.
-_HELPER_SIDE = frozenset({"helper", "packs", "gc", "diagnose"})
+_HELPER_SIDE = frozenset({"helper", "packs", "gc2", "push2", "remote2", "repolog", "upgrade2", "repair2", "doctor2", "scratch", "lists2", "fence2", "diagnose"})
 _TOOL_TESTS = {
     "tools/gates.py": ["test_gates"],
     "tools/run_tests_parallel.py": ["test_runner_discovery", "test_gates", "test_suite_shape"],

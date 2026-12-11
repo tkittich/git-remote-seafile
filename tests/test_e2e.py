@@ -651,6 +651,7 @@ class TestAPushDeletesNothing(E2ETestCase):
 
         self.assertTrue(first < packs(), "a pack of the first push is gone")
         self.assertIn("seafile.autogc was removed in 0.12", proc.stderr)
+        self.assertIn("Notice: Remote repository has", proc.stderr)
         self.assertIn("gc seafile://testlib/nodelete' to merge", proc.stderr)
 
 
