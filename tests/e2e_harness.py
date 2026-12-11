@@ -1280,9 +1280,6 @@ def make_helper_env(bin_dir: Path, stub_url: str, repo_root: Path) -> dict:
     env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
     env["SEAFILE_SERVER"] = stub_url
     env["SEAFILE_TOKEN"] = "e2e-token"
-    # Transport-level tests: safety guardrails have their own unit tests, and
-    # this keeps the run deterministic regardless of the host's Seafile client.
-    env["SEAFILE_SKIP_SAFETY_CHECKS"] = "1"
     # One in-process server, no concurrent writers: the settlement re-scan has
     # nothing to settle and would add a second to each of the ~600 pushes.  It
     # is exercised for real in tests/test_lock.py and, with the default, by

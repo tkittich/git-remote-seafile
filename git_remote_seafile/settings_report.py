@@ -44,8 +44,6 @@ SETTINGS: tuple[Setting, ...] = (
             "rewrite transfer links onto the configured server's host"),
     Setting("seafile.gittimeout", "SEAFILE_GIT_TIMEOUT", "300", True,
             "seconds one git subprocess may run before it is killed"),
-    Setting("seafile.skipsafetychecks", "SEAFILE_SKIP_SAFETY_CHECKS", "false", True,
-            "bypass the pre-flight guardrails"),
 )
 
 
@@ -78,7 +76,7 @@ def _env_ignored_because(setting: Setting, raw: str) -> str | None:
             return None if int(raw) > 0 else "not a positive whole number"
         except ValueError:
             return "not a whole number"
-    if setting.key in ("seafile.forcefilehost", "seafile.skipsafetychecks"):
+    if setting.key == "seafile.forcefilehost":
         return None if raw.lower() in _BOOLEAN_WORDS else "not true or false"
     return None
 
@@ -122,7 +120,7 @@ def format_report(rows: list[tuple[Setting, str, str]]) -> str:
     lines.append(
         "Hint: change one with 'git config [--global] <key> <value>'; "
         "a source that says 'default' means nothing is set. "
-        "seafile.gittimeout and seafile.skipsafetychecks read only the environment "
+        "seafile.gittimeout reads only the environment "
         "and your global/system git config, never a repository's own."
     )
     return "\n".join(lines)

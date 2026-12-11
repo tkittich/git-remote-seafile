@@ -195,17 +195,9 @@ class TestDoctorFlagsAStaleLfsLibrary(unittest.TestCase):
 
 class TestDoctorSaysWhatTheSafetyChecksDid(unittest.TestCase):
     def test_their_warnings_are_shown_as_they_are(self):
-        with patch.dict("os.environ", {"SEAFILE_SKIP_SAFETY_CHECKS": ""}), \
-                patch("git_remote_seafile.cli.is_safety_checks_enabled", return_value=True):
-            _code, out, _ = run_doctor(_Helper(exists=True), warnings=["Notice: inside a synced library"])
+        _code, out, _ = run_doctor(_Helper(exists=True), warnings=["Notice: inside a synced library"])
         self.assertIn("Notice: inside a synced library", out)
         self.assertNotIn("Warning: Notice:", out)
-
-    def test_switched_off_is_not_called_passed(self):
-        with patch("git_remote_seafile.cli.is_safety_checks_enabled", return_value=False):
-            _code, out, _ = run_doctor(_Helper(exists=True))
-        self.assertIn("safety checks are switched off", out)
-        self.assertNotIn("safety checks passed", out)
 
 
 class TestAuthHintsNameLogin(unittest.TestCase):

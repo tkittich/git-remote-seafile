@@ -30,7 +30,6 @@ from git_remote_seafile.safety import (
     check_preflight_safety,
     discover_local_synced_libraries,
     is_path_ignored,
-    is_safety_checks_enabled,
     read_seafile_ignore_rules,
     safe_relative_to,
 )
@@ -39,23 +38,6 @@ from git_remote_seafile.helper import RemoteHelper
 
 
 class TestSafetyGuardrails(unittest.TestCase):
-    def test_is_safety_checks_enabled(self):
-        # Default should be enabled
-        with patch.dict(os.environ, {}, clear=True):
-            with patch("git_remote_seafile.safety.get_trusted_git_config_bool", return_value=False):
-                self.assertTrue(is_safety_checks_enabled())
-
-        # Environment variable overrides
-        for val in ("1", "true", "yes", "on", "TRUE", "Yes"):
-            with patch.dict(os.environ, {"SEAFILE_SKIP_SAFETY_CHECKS": val}):
-                self.assertFalse(is_safety_checks_enabled())
-
-        # Git config override -- the trusted (system/global-scope) reader,
-        # deliberately: repo-local config must not be able to set this key.
-        with patch.dict(os.environ, {}, clear=True):
-            with patch("git_remote_seafile.safety.get_trusted_git_config_bool", return_value=True):
-                self.assertFalse(is_safety_checks_enabled())
-
     def test_repo_local_config_cannot_disarm_safety_checks(self):
         """A repository shipping `[seafile] skipsafetychecks = true` in its own
         .git/config must not disarm the guardrails.
@@ -490,14 +472,15 @@ class TestSafetyGuardrails(unittest.TestCase):
             )
             self.assertEqual(warnings, [])
 
-    def test_skip_safety_checks_override(self):
+    def test_the_removed_skip_switch_turns_nothing_off_and_says_so(self):
         client = MagicMock()
         client.get_repo_id.return_value = "repo1"
 
         with patch.dict(os.environ, {"SEAFILE_SKIP_SAFETY_CHECKS": "1"}):
-            # Even with root pollution and collision, should return empty list
-            res = check_preflight_safety(client, "Documents", "/", push_mode=True, synced_libs=[])
-            self.assertEqual(res, [])
+            with self.assertRaises(SafetyError):
+                check_preflight_safety(client, "Documents", "/", push_mode=True, synced_libs=[])
+            said = check_preflight_safety(client, "Documents", "/repo", push_mode=True, synced_libs=[])
+        self.assertTrue(any("was removed in 0.12 and does nothing" in w for w in said), said)
 
     def test_library_typo_suggestion_is_reachable(self):
         """The suggestion must survive the path a user actually takes.

@@ -18,7 +18,6 @@ from .safety import (
     check_preflight_safety,
     discover_local_synced_libraries,
     get_local_work_tree,
-    is_safety_checks_enabled,
     safe_relative_to,
 )
 from .diagnose import (
@@ -278,9 +277,6 @@ def _account_email(resp: Any) -> str | None:
     return email if isinstance(email, str) and email.strip() else None
 
 
-_CHECKS_OFF = ("safety checks are switched off (SEAFILE_SKIP_SAFETY_CHECKS or seafile.skipsafetychecks), "
-               "so nothing was checked")
-
 
 def _ensure_library(helper: Any, create: bool) -> str | None:
     """Make sure the library exists, creating it when asked; an error message, or None.
@@ -413,10 +409,7 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
         return fail(f"safety check could not run: {ex}")
     for warning in warnings:
         print(warning)          # it carries its own level
-    if is_safety_checks_enabled():
-        ok("safety checks passed")
-    else:
-        print(f"Warning: {_CHECKS_OFF}")
+    ok("safety checks passed")
 
     import uuid
 
@@ -575,9 +568,6 @@ def _cmd_check_safety(rest: list[str]) -> int:
         for w in warnings:
             print(f"\n[Warning]\n{w}")
 
-        if not is_safety_checks_enabled():
-            print(f"\nWarning: {_CHECKS_OFF}")
-            return 0
         print("\n[PASSED] Pre-flight safety checks completed successfully with no blocking issues.")
         return 0
     except SafetyError as safe_err:

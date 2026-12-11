@@ -17,23 +17,13 @@ class SafetyError(Exception):
     pass
 
 
-def is_safety_checks_enabled() -> bool:
-    """Check if safety checks are active or bypassed."""
-    # 1. Environment variable override
+def removed_skip_switch_note() -> str | None:
+    """A note for a machine that still has the switch 0.12 took away, which turned every check off; else ``None``."""
     env_val = os.environ.get("SEAFILE_SKIP_SAFETY_CHECKS", "").strip().lower()
-    if env_val in ("1", "true", "yes", "on"):
-        return False
-    # 2. Git config override -- read through the *trusted* scope reader, not
-    # the ordinary one: an unscoped `git config --get` also reads the
-    # `.git/config` of the repository being operated on, so a hostile or
-    # careless repository could ship `[seafile] skipsafetychecks = true` in
-    # its own config and silently disarm the guardrails for every operation
-    # launched from that checkout.  Only the machine owner (system/global
-    # scopes) may set this; the repository being cloned or pushed to never
-    # gets a vote.
-    if get_trusted_git_config_bool("seafile.skipsafetychecks", False):
-        return False
-    return True
+    if env_val not in ("1", "true", "yes", "on") and not get_trusted_git_config_bool("seafile.skipsafetychecks", False):
+        return None
+    return ("Warning: SEAFILE_SKIP_SAFETY_CHECKS / seafile.skipsafetychecks was removed in 0.12 and does nothing; "
+            "the safety checks run. Unset it to stop this warning.")
 
 
 def get_local_work_tree() -> Path | None:
@@ -208,8 +198,7 @@ def covering_ignore_rule(rel_path: str, rules: list[str]) -> str | None:
     path separators ('*.tmp' matches 'a/b/tmp'), broader than the client's
     anchored globs.  Matching the client exactly would require porting its
     (platform-dependent, version-dependent) matcher; the guard's job is to
-    catch the common mistake, and the user can always bypass entirely with
-    SEAFILE_SKIP_SAFETY_CHECKS.
+    catch the common mistake.
     """
     clean_path = rel_path.strip("/").lower()
     path_parts = [p for p in clean_path.split("/") if p]
@@ -249,13 +238,11 @@ def check_preflight_safety(
     Returns a list of warning strings (if any).
     Raises SafetyError on dangerous conditions.
     """
-    if not is_safety_checks_enabled():
-        return []
-
     if not library_name:
         return []
 
-    warnings: list[str] = []
+    note = removed_skip_switch_note()
+    warnings: list[str] = [note] if note else []
 
     # 1. Check Library Root Pollution
     clean_repo_path = repo_path.strip("/")

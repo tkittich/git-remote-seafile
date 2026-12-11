@@ -203,10 +203,8 @@ You can test any remote URL against your local environment before pushing:
 git-remote-seafile check-safety seafile://Documents/seafile-git/myproject
 ```
 
-#### ⚙️ Bypassing Safety Checks (CI / Headless Environments)
-In automated CI runners or headless servers without a local desktop client, safety checks gracefully pass automatically. If you ever need to manually bypass checks:
-- **Environment variable**: `export SEAFILE_SKIP_SAFETY_CHECKS=1` (or `$env:SEAFILE_SKIP_SAFETY_CHECKS="1"` on Windows)
-- **Git configuration**: `git config seafile.skipsafetychecks true`
+#### ⚙️ CI and headless machines
+In automated CI runners or headless servers without a local desktop client, the safety checks pass automatically. They cannot be switched off: the `SEAFILE_SKIP_SAFETY_CHECKS` variable of earlier versions does nothing since 0.12 except print a warning that says so.
 
 ---
 
@@ -404,7 +402,6 @@ Every subcommand follows one convention, so scripts can rely on it:
 
 | Git config key | Environment variable | Default | Purpose |
 | :--- | :--- | :--- | :--- |
-| `seafile.skipsafetychecks` | `SEAFILE_SKIP_SAFETY_CHECKS` | `false` | Bypass the pre-flight guardrails (Trap 1, Trap 2, root pollution). |
 | `seafile.gittimeout` | `SEAFILE_GIT_TIMEOUT` | `300` | Seconds one git subprocess may run before it is killed. Raise it when a multi-GB push, fetch or `gc` times out (system/global scope or environment only). |
 | `seafile.autogc` | — | `true` | Automatically tail-merge the remote's small packfiles after a push, once their threshold is reached. Set `false` to be told instead. |
 | `seafile.gcthreshold` | — | `20` | Count of *small* packfiles at which the `gc` tip appears (or auto-GC triggers). Large packs never count toward it. |
@@ -424,8 +421,7 @@ git config seafile.forcefilehost true
 git config seafile.locktimeout 30
 git config seafile.locklease 120
 
-# The two trusted-scope keys are set globally, not per repository:
-git config --global seafile.skipsafetychecks true
+# The trusted-scope key is set globally, not per repository:
 git config --global seafile.gittimeout 1800
 ```
 
@@ -433,7 +429,7 @@ git config --global seafile.gittimeout 1800
 >
 > **Retired keys.** `seafile.locksettle` (the settlement window is one second, longer on a slow link — it follows this client's own ticket upload, up to ten seconds — and it is a race guard, and the only thing switching it off bought was a second per push) and `seafile.gcmaxmib` (the download budget is now 2 × `seafile.gcmaxpackmib`) are no longer settings. A value still present in your git config is ignored without a message (releases 0.8.8 to 0.9.2 reported it once per push).
 
-**`seafile.skipsafetychecks` and `seafile.gittimeout` are read from the trusted scope only** — the environment, or the system and global git config. A repository shipping either key in its own `.git/config` is ignored, because a repository that could disarm a guardrail or raise a safety ceiling is a repository that has taken away the protection those settings exist to provide. See [RUNBOOK.md](RUNBOOK.md) §7 for what the timeout bounds and when to raise it.
+**`seafile.gittimeout` is read from the trusted scope only** — the environment, or the system and global git config. A repository shipping it in its own `.git/config` is ignored, because a repository that could raise a safety ceiling is a repository that has taken away the protection it exists to provide. See [RUNBOOK.md](RUNBOOK.md) §7 for what the timeout bounds and when to raise it.
 
 **`seafile.forcefilehost`** deserves a note. Seafile returns a short-lived URL for every file transfer, and there are three cases to tell apart:
 
@@ -1031,7 +1027,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | `--force-with-lease` | Supported (from the release after 0.9.1; 0.9.1 and earlier rejected it as non-fast-forward). The helper accepts git's `cas` option, so a push may rewrite history over exactly the value you last saw and is refused as `stale info` if the remote moved; the lock and the re-check under it still apply. |
 | Shallow (`--depth`) or partial (`--filter`) clones | The helper installs every remote pack whatever git asked for, so these options do not reduce what is downloaded. |
 | `git lfs` | Supported through the custom transfer agent; `lfs.standalonetransferagent` is not scoped per remote, so a dual-remote setup splits objects (see §8.5 and §11.1). |
-| Hostile repository config | `seafile.skipsafetychecks` and `seafile.gittimeout` are read only from system/global git config and the environment; a repository's own config cannot weaken them. |
+| Hostile repository config | `seafile.gittimeout` is read only from system/global git config and the environment; a repository's own config cannot weaken it. |
 
 #### Whole-tree snapshots (`git seafile-snapshot`)
 

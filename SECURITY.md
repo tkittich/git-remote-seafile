@@ -324,8 +324,5 @@ to run at any time, including while another client holds the lock.
       verification (which is not possible anyway).
 - [ ] Set `NO_PROXY` to include an internal Seafile host when a proxy is configured.
 - [ ] Prefer a token scoped to the account you actually need; a Seafile token is not per-library.
-- [ ] Do not disable the pre-flight safety checks (`seafile.skipsafetychecks`) outside throwaway
-      test environments — they are what stops a push from writing packfiles over an active working
-      tree.
 - [ ] Run `check-auth` after changing credentials, to confirm the helper resolves the server and
       token you intended rather than a different tier's.

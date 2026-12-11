@@ -355,7 +355,6 @@ Before any push, the helper runs pre-flight checks to prevent data loss and file
 3. **Trap 2 (Download Reflection Loop)**: Detects pushes into synced libraries where the remote subfolder is not listed in `seafile-ignore.txt`. Aborts to prevent the desktop client from downloading server packfiles back to the local drive. The helper's parser is deliberately more permissive than the client's: it is a safety net, not a reimplementation of the client's glob rules. The direction matters: a pattern the guard reads as covering the folder but the client would not honour (case-folded matches, a wildcard crossing `/`) lets the push proceed, and the client then downloads the packs back; the guard never blocks a push the client would have ignored.
 4. **Library Typo Suggestions**: Uses fuzzy matching (`difflib.get_close_matches`) against `/api2/repos/` to suggest the intended library when a name is misspelled. Suggestions are built from the listing the lookup already fetched.
 5. **Git Protocol Conformance**: Emits standard `error <dst> safety check failed: ...` lines on `stdout` and full human-readable diagnostic guidance on `stderr`.
-6. **Bypass Controls**: Supports non-interactive CI environments via `SEAFILE_SKIP_SAFETY_CHECKS=1` or `git config seafile.skipsafetychecks true`. That key is read through the system/global-scoped reader, so a repository-local value cannot disable the guard.
 
 The Seafile ignore file is **`seafile-ignore.txt`** — no leading dot — and it is read from the **library root only**. Its patterns are root-anchored and use glib globs, where `*` crosses `/` and a trailing `/` matches a folder and everything beneath it. It is **not retroactive**: a file already synced is not removed by adding a pattern.
 
@@ -371,7 +370,6 @@ All behavioural settings resolve through one `RemoteConfig.load()` passed to bot
 | `seafile.gcthreshold`      | `20`    | Movable-pack count at which auto-GC triggers (§4.5) |
 | `seafile.gcmaxpackmib`     | `1024`  | Largest pack written (`remote.<name>.seafilegcmaxpackmib` overrides it for one remote), in MiB (`--max-pack-size` for pushes, tail merges and full gc); packs at or above half of it are never moved by tail merge; the automatic download budget is 2 × this, above which auto-GC defers to a manual run (§4.5) |
 | `seafile.forcefilehost`    | `false` | Force the file-host header on uploads                             |
-| `seafile.skipsafetychecks` | `false` | Disable pre-flight checks (system/global scope only)              |
 | `seafile.gittimeout`       | `300`   | Seconds one git subprocess may run (system/global scope or environment only) |
 
 
