@@ -4,6 +4,21 @@ Guidance for coding agents (and a short orientation for people) working in this
 repository. [CONTRIBUTING.md](CONTRIBUTING.md) is the authoritative developer guide;
 this file is the part that is easy to get wrong.
 
+## The short list (read this first, the rest is reference)
+
+1. **Where you are.** Read `PLAN.md` in the specs tree (the one current plan) before anything else, and say which worktree and branch you are in.
+   Work in small slices: one thing built, tested, committed, then the next.
+2. **Never** push, tag or release unless asked; never run anything that deletes or rewrites data against a library with real data; never put a
+   server address, account or token in the repository or a commit message.
+3. **A delete, rename or overwrite on the server** is a row of `tests/test_delete_inventory.py` and has a reviewed design first. Prove it, or do not do it.
+4. **A design** is walked through every root class of `ROOT_CLASSES.md` before a reviewer sees it (`DESIGN_REVIEW_PROMPT.md` in the specs tree is the
+   prompt); `python tools/check_specs.py` in the specs tree checks what was forgotten before.
+5. **A fix** names its cause and its siblings, and its guard test is seen to fail without the fix (`tools/mutate_check.py`, or by hand).
+6. **Before a commit:** `python tools/gates.py --changed`. A run over ten minutes goes in the background (`run_in_background`), never under a
+   command time limit. Commit with the co-author trailer.
+7. **Every find** (a bug, a race, a limit, a reviewer's finding, a surprise) goes into `EDGE_CASES.md` and `ROOT_CLASSES.md` the same day, unasked.
+8. **Say what is not verified.** A message to the maintainer is short, plain, and names what was not run.
+
 ## What this is
 
 `git-remote-seafile` is a Git remote helper that stores a repository in a Seafile
