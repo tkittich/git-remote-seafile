@@ -539,6 +539,24 @@ class _Handler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if path.startswith("/api2/repos/") and path.endswith("/dir/"):
             form = parse_qs(body.decode("utf-8", "replace"))
+            if form.get("operation") == ["rename"]:
+                # Rename a folder (the documented ``dir`` endpoint; on a real server not yet measured here): its files move under the new name; a taken name is refused.
+                rid, p = self._rid(), _norm(self._query_p())
+                files = self.stub.files.setdefault(rid, {})
+                new = _norm(p.rsplit("/", 1)[0] + "/" + form.get("newname", [""])[0])
+                below = [k for k in files if k.startswith(p + "/")]
+                if not below:
+                    return self._send(404, b'{"error":"not found"}')
+                if any(k.startswith(new + "/") for k in files) or new in files:
+                    return self._send(400, b'{"error":"The name already exists"}')
+                for key in below:
+                    files[new + key[len(p):]] = files.pop(key)
+                made = self.stub.dirs.setdefault(rid, set())
+                for d in [d for d in made if d == p or d.startswith(p + "/")]:
+                    made.discard(d)
+                    made.add(new + d[len(p):])
+                self.stub.touch(rid, p, new)
+                return self._send(200, b'"success"')
             if form.get("operation") == ["mkdir"]:
                 rid, p = self._rid(), _norm(self._query_p())
                 if self.stub.faults.get("mkdir_duplicate") == p.rsplit("/", 1)[-1]:

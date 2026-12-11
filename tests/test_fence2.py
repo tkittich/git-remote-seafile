@@ -13,7 +13,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 from git_remote_seafile import fence2, push2, repolog  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
@@ -164,10 +164,9 @@ class OldClientTests(unittest.TestCase):
         run_git(["remote", "add", "origin", url], src, env)
         run_git(["push", "origin", "main", "main:other"], src, env)
         run_git(["clone", url, str(work / "oldclone")], work, env)
-        # What `upgrade` will do to the old layout: move refs away, add the three fences.
-        for path in [p for p in files if p.startswith("/repo/refs/")]:
-            files[path.replace("/repo/refs/", "/repo/refs.pre2-aaaa/", 1)] = files.pop(path)
-        fence2.put_back(client, rid, "/repo")
+        # The real upgrade, by this version, of what the old version made.
+        new_env = make_helper_env(work / "bin-new", stub.base_url, REPO_ROOT)
+        run_helper(["upgrade", url, "--yes"], work, new_env)
         before = dict(files)
         tracking = run_git(["for-each-ref", "refs/remotes"], work / "oldclone", env).stdout
 

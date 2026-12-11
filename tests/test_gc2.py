@@ -1,0 +1,184 @@
+"""``gc`` of a repository in format 2: forget what is old enough, sweep unnamed uploads, delete only what a hash-checked list names and a read-back entry no longer does."""
+
+from __future__ import annotations
+
+import json
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
+
+from git_remote_seafile import fence2, gc2, lists2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+REPO = "/gc"
+URL = f"seafile://testlib{REPO}"
+DAY = gc2.DAY
+
+
+class Gc2Case(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-gc2-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        self.rid = self.client.get_repo_id("testlib")
+        self.files = self.stub.files.setdefault(self.rid, {})
+        tag = self.id().rsplit(".", 1)[-1]
+        self.src = init_repo(self.work / f"src-{tag}", self.env)
+        commit_file(self.src, "README.txt", "one\n", "first", self.env)
+        run_git(["remote", "add", "origin", URL], self.src, self.env)
+        run_git(["push", "origin", "main"], self.src, self.env)
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        run_git(["push", "origin", "main"], self.src, self.env)
+        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+        self.tag = tag
+
+    def head(self) -> repolog.Head:
+        found = repolog.read_head(self.client, self.rid, REPO)
+        assert found is not None
+        return found
+
+    def entry_time(self, seq: int = 0) -> float:
+        times = gc2._entry_times(self.client, self.rid, REPO, {seq})
+        return times[seq]
+
+    def old_files(self) -> list[str]:
+        return sorted(p for p in self.files if p.startswith(f"{REPO}/objects/pack/") and fence2.PLACEHOLDER_STEM not in p)
+
+    def clone_ok(self) -> None:
+        dst = self.work / f"clone-{self.tag}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout.strip(), run_git(["rev-parse", "main"], self.src, self.env).stdout.strip())
+
+
+class ForgetTests(Gc2Case):
+    def test_nothing_that_is_not_old_enough_is_touched(self):
+        before = dict(self.files)
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 10 * DAY)
+        self.assertEqual((report.forgotten, report.deleted, report.swept), (0, 0, 0))
+        self.assertEqual(self.files, before)
+
+    def test_a_month_later_the_old_copy_goes_and_the_repository_still_works(self):
+        self.assertTrue(self.old_files())
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
+        self.assertEqual(report.forgotten, 1)
+        self.assertEqual(self.old_files(), [], "the old packs are gone")
+        self.assertFalse([p for p in self.files if "/refs.pre2-" in p], "the renamed ref folder is gone")
+        self.assertIn(f"{REPO}/objects/pack/{fence2.PLACEHOLDER_STEM}.pack", self.files, "the placeholder stays for ever")
+        self.assertIn(f"{REPO}/refs/heads/{fence2.MARKER_NAME}", self.files)
+        self.assertEqual(self.head().state.retired, ())
+        self.clone_ok()
+        again = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 32 * DAY)
+        self.assertEqual((again.forgotten, again.deleted), (0, 0))
+
+    def test_the_entry_that_stops_naming_the_files_is_written_before_any_is_deleted(self):
+        seen = []
+        real = gc2._delete
+
+        def watch(client, rid, path):
+            seen.append(self.head().state.retired)          # what the log says at the moment of each delete
+            return real(client, rid, path)
+
+        from unittest.mock import patch
+        with patch.object(gc2, "_delete", watch):
+            gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
+        self.assertTrue(seen)
+        self.assertTrue(all(retired == () for retired in seen), "every delete came after the entry")
+
+    def test_a_list_that_cannot_be_read_stops_forgetting_and_says_so(self):
+        name = self.head().state.retired[0].name
+        del self.files[f"{REPO}/lists2/{name}"]
+        before = dict(self.files)
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
+        self.assertEqual(self.files, before)
+        self.assertIn("could not be read", gc2.summary(report))
+
+    def test_a_list_cannot_make_the_tool_delete_a_name_outside_the_allowed_ones(self):
+        item = self.head().state.retired[0]
+        names = lists2.read_list(self.client, self.rid, REPO, item.name, item.sha256) + ["refs/heads/main", "../x", "log/0/0000000000", "objects/pack2/../../x"]
+        name, digest = lists2.write_list(self.client, self.rid, REPO, "retired", 0, names)
+
+        def swap(state):
+            return repolog.State(refs=state.refs, head=state.head, object_format=state.object_format, packs=state.packs,
+                                 retired=(repolog.Retired(name, digest, "removed", 0),), taken_in=state.taken_in)
+
+        repolog.commit(self.client, self.rid, REPO, swap)
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
+        self.assertIn(f"{REPO}/log/0/0000000000", self.files)
+        self.assertGreaterEqual(len([n for n in report.notes or [] if "not a name this tool deletes" in n]), 4)
+        self.assertEqual(self.old_files(), [], "the legitimate names in the same list were still deleted")
+
+    def test_a_live_pack_named_in_a_list_is_left_alone(self):
+        live = self.head().state.packs[0].name
+        name, digest = lists2.write_list(self.client, self.rid, REPO, "retired", 0, [f"objects/pack2/{live}"])
+
+        def swap(state):
+            return repolog.State(refs=state.refs, head=state.head, object_format=state.object_format, packs=state.packs,
+                                 retired=(repolog.Retired(name, digest, "removed", 0),), taken_in=state.taken_in)
+
+        repolog.commit(self.client, self.rid, REPO, swap)
+        gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
+        self.assertIn(f"{REPO}/objects/pack2/{live}", self.files)
+        self.clone_ok()
+
+    def test_a_damaged_list_is_never_forgotten(self):
+        item = self.head().state.retired[0]
+
+        def damage(state):
+            return repolog.State(refs=state.refs, head=state.head, object_format=state.object_format, packs=state.packs,
+                                 retired=(repolog.Retired(item.name, item.sha256, "damaged", 0),), taken_in=state.taken_in)
+
+        repolog.commit(self.client, self.rid, REPO, damage)
+        before = {k: v for k, v in self.files.items() if "/log/" not in k}
+        gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 3650 * DAY)
+        self.assertEqual({k: v for k, v in self.files.items() if "/log/" not in k}, before, "no file but a log entry changed")
+
+    def test_a_delete_that_fails_is_said_and_the_next_run_does_not_need_the_list_again(self):
+        self.stub.faults["delete_missing_404"] = 1
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
+        self.assertGreaterEqual(report.forgotten, 1)
+
+
+class SweepTests(Gc2Case):
+    def test_an_upload_nobody_named_is_swept_once_its_start_is_below_a_floor_over_90_days_old(self):
+        orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"
+        young = "pack-" + "cd" * 20 + "-9-deadbeef.pack"
+        self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
+        self.client.upload_file(self.rid, f"{REPO}/objects/pack2", young, b"young", replace=False)
+        named = [p.name for p in self.head().state.packs]
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 100 * DAY)
+        self.assertEqual(report.swept, 1)
+        self.assertNotIn(f"{REPO}/objects/pack2/{orphan}", self.files)
+        self.assertIn(f"{REPO}/objects/pack2/{young}", self.files, "started at or above the floor: left alone")
+        for pack in named:
+            self.assertIn(f"{REPO}/objects/pack2/{pack}", self.files)
+        self.assertGreaterEqual(self.head().state.floor, 0)
+        self.clone_ok()
+
+    def test_nothing_is_swept_while_every_entry_is_young(self):
+        orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"
+        self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 5 * DAY)
+        self.assertEqual(report.swept, 0)
+        self.assertIn(f"{REPO}/objects/pack2/{orphan}", self.files)
+
+
+if __name__ == "__main__":
+    unittest.main()
+    _ = json

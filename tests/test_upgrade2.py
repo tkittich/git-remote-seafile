@@ -1,0 +1,198 @@
+"""``upgrade``: a repository made by an earlier version moves to format 2 in place, and what an old client writes afterwards is taken in."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
+
+from git_remote_seafile import fence2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+REPO = "/old"
+URL = f"seafile://testlib{REPO}"
+
+
+class UpgradeCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-upgrade-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        self.rid = self.client.get_repo_id("testlib")
+        self.files = self.stub.files.setdefault(self.rid, {})
+        self.tag = self.id().rsplit(".", 1)[-1]
+        self.src = init_repo(self.work / f"src-{self.tag}", self.env)
+        commit_file(self.src, "README.txt", "one\n", "first", self.env)
+        run_git(["remote", "add", "origin", URL], self.src, self.env)
+        run_git(["push", "origin", "main"], self.src, self.env)            # format 1: the default
+        run_git(["branch", "side"], self.src, self.env)
+        run_git(["tag", "v1"], self.src, self.env)
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        run_git(["push", "origin", "main", "side", "v1"], self.src, self.env)
+
+    def upgrade(self, check=True):
+        return run_helper(["upgrade", URL, "--yes"], self.src, self.env, check=check)
+
+    def head(self) -> repolog.Head:
+        found = repolog.read_head(self.client, self.rid, REPO)
+        assert found is not None
+        return found
+
+    def sha(self, rev, repo=None):
+        return run_git(["rev-parse", rev], repo or self.src, self.env).stdout.strip()
+
+
+class UpgradeTests(UpgradeCase):
+    def test_every_branch_tag_and_pack_moves_and_nothing_is_deleted(self):
+        before = dict(self.files)
+        done = self.upgrade()
+        self.assertIn("Upgraded", done.stdout)
+        state = self.head().state
+        self.assertEqual(state.refs, {"refs/heads/main": self.sha("main"), "refs/heads/side": self.sha("side"), "refs/tags/v1": self.sha("v1")})
+        self.assertEqual(state.head, "refs/heads/main")
+        self.assertEqual(len(state.packs), 2)
+        self.assertEqual(state.broken, ())
+        for path, data in before.items():
+            if "/refs/" in path:
+                self.assertNotIn(path, self.files, "the ref files moved to the renamed folder")
+                moved = path.replace(f"{REPO}/refs/", f"{REPO}/{state.taken_in[0]}/", 1)
+                self.assertEqual(self.files[moved], data)
+            else:
+                self.assertEqual(self.files[path], data, f"{path} was changed")
+        for pack in state.packs:
+            self.assertIn(f"{REPO}/objects/pack2/{pack.name}", self.files)
+            self.assertIn(f"{REPO}/objects/pack/{pack.name}", self.files, "the old copy stays")
+        self.assertEqual(len(state.retired), 1)
+        names = repolog_list(self.client, self.rid, state)
+        self.assertTrue(all(n.startswith(("objects/pack/", "refs.pre2-")) for n in names), names)
+        self.assertIn(f"{REPO}/refs/heads/{fence2.MARKER_NAME}", self.files)
+
+    def test_the_repository_clones_and_pushes_in_the_new_format_afterwards(self):
+        clone_before = self.work / f"before-{self.tag}"
+        run_git(["clone", URL, str(clone_before)], self.work, self.env)
+        self.upgrade()
+        dst = self.work / f"after-{self.tag}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertEqual(self.sha("HEAD", dst), self.sha("main"))
+        commit_file(self.src, "c.txt", "three\n", "third", self.env)
+        run_git(["push", "origin", "main"], self.src, self.env)
+        run_git(["fetch", "origin"], clone_before, self.env)            # a clone made before the upgrade goes on
+        self.assertEqual(self.sha("origin/main", clone_before), self.sha("main"))
+        self.assertEqual(self.head().seq, 1)
+
+    def test_a_second_upgrade_has_nothing_to_do(self):
+        self.upgrade()
+        before = dict(self.files)
+        done = self.upgrade()
+        self.assertIn("already in format 2", done.stdout)
+        self.assertEqual(self.files, before)
+
+    def test_it_asks_unless_it_is_told_to_go_on_and_changes_nothing_when_it_cannot_ask(self):
+        before = dict(self.files)
+        done = run_helper(["upgrade", URL], self.src, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("add --yes", done.stderr)
+        self.assertEqual(self.files, before)
+
+    def test_a_repository_with_nothing_in_it_has_nothing_to_upgrade(self):
+        done = run_helper(["upgrade", "seafile://testlib/empty", "--yes"], self.src, self.env)
+        self.assertIn("nothing to upgrade", done.stdout)
+
+    def test_conflict_copies_stop_it_before_anything_is_written(self):
+        self.files[f"{REPO}/refs/heads/main (SFConflict a@b 2026-12-01-00-00-00)"] = b"a" * 40 + b"\n"
+        before = dict(self.files)
+        done = self.upgrade(check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("conflict copies", done.stderr)
+        self.assertEqual(self.files, before)
+
+    def test_a_repository_with_large_files_is_refused_for_now(self):
+        self.files[f"{REPO}/payload/objects/ab/{'ab' * 32}"] = b"x"
+        done = self.upgrade(check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("snapshot vault", done.stderr)
+
+    def test_a_ref_that_was_already_missing_its_objects_is_recorded_as_broken_and_the_upgrade_goes_on(self):
+        packs = sorted(p for p in self.files if p.startswith(f"{REPO}/objects/pack/") and p.endswith(".pack"))
+        newest = packs[-1]
+        del self.files[newest]
+        del self.files[newest[:-5] + ".idx"]
+        done = self.upgrade()
+        self.assertIn("recorded as broken", done.stdout)
+        self.assertTrue(self.head().state.broken)
+
+
+class RerunTests(UpgradeCase):
+    def test_a_failure_after_the_refs_moved_is_finished_by_running_it_again(self):
+        say = lambda text: None  # noqa: E731
+        real = upgrade2._copy_packs
+        calls = []
+
+        def fail_once(*args, **kwargs):
+            calls.append(1)
+            if len(calls) == 1:
+                raise upgrade2.UpgradeError("the server refused to copy")
+            return real(*args, **kwargs)
+
+        with patch.object(upgrade2, "_copy_packs", fail_once):
+            with self.assertRaises(upgrade2.UpgradeError):
+                upgrade2.upgrade(self.client, self.rid, REPO, say=say)
+            self.assertIsNone(repolog.read_head(self.client, self.rid, REPO), "entry 0 is not written")
+            self.assertTrue([n for n in self.stub.files[self.rid] if "/refs.pre2-" in n], "the refs were moved")
+            self.assertIn("Upgraded", upgrade2.upgrade(self.client, self.rid, REPO, say=say))
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
+    def test_two_upgrades_leave_one_log_and_the_second_says_so(self):
+        say = lambda text: None  # noqa: E731
+        first = upgrade2.upgrade(self.client, self.rid, REPO, say=say)
+        second = upgrade2.upgrade(self.client, self.rid, REPO, say=say)
+        self.assertIn("Upgraded", first)
+        self.assertIn("already in format 2", second)
+        self.assertEqual(self.head().seq, 0)
+
+
+class TakeInTests(UpgradeCase):
+    def test_what_an_old_client_wrote_after_the_upgrade_is_kept_under_a_side_name_and_pushing_goes_on(self):
+        self.upgrade()
+        side = self.sha("side")
+        self.files[f"{REPO}/refs/heads/late"] = side.encode() + b"\n"                      # an old push after the upgrade
+        commit_file(self.src, "c.txt", "three\n", "third", self.env)
+        refused = run_git(["push", "origin", "main"], self.src, self.env, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("run 'git-remote-seafile upgrade", refused.stderr)
+        done = self.upgrade()
+        self.assertIn("Taken in", done.stdout)
+        self.assertEqual(self.head().state.refs["refs/heads/late-from-old-client"], side)
+        run_git(["push", "origin", "main"], self.src, self.env)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
+
+def repolog_list(client, rid, state):
+    from git_remote_seafile import lists2
+
+    out = []
+    for item in state.retired:
+        out += lists2.read_list(client, rid, REPO, item.name, item.sha256)
+    return out
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -11,7 +11,8 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 from .helper import RemoteHelper
-from .client import SeafileAuthError, SeafileClient, SeafilePermanentError
+from . import repolog
+from .client import SeafileAPIError, SeafileAuthError, SeafileClient, SeafilePermanentError
 from .lock import RemoteLock, RepositoryLockedError
 from .safety import (
     SafetyError,
@@ -68,6 +69,9 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
       ("--allow-low-disk",
        "Start even when the temporary directory looks too small for the download "
        "(about twice the packs' size)"))),
+    ("upgrade", "git-remote-seafile upgrade <seafile://url> [--yes]",
+     "Move a repository made by an earlier version to the 0.12 format, in place (older versions then stop working with it)",
+     (("--yes", "Go ahead without asking (needed when not run on a terminal)"),)),
     ("repair", "git-remote-seafile repair <seafile://url> [--dry-run] [--allow-low-disk]",
      "Restore refs whose objects no remote packfile carries, from this clone",
      (("--dry-run", "Report the broken refs without uploading anything"),
@@ -538,6 +542,37 @@ def _error(message: str) -> int:
     return 1
 
 
+def _cmd_upgrade(rest: list[str]) -> int:
+    from . import upgrade2
+
+    positional = _positional_args(rest)
+    if not positional:
+        return _usage("upgrade")
+    try:
+        helper = RemoteHelper("upgrade", positional[0])
+        state, lines = upgrade2.describe(helper.client, helper.repo_id, helper.repo_path)
+    except Exception as ex:
+        return _error(f"Could not look at {mask_url(positional[0])}: {ex}")
+    print("\n".join(lines))
+    if state in ("upgraded", "empty"):
+        return 0
+    if "--yes" not in rest:
+        if not sys.stdin.isatty():
+            return _error("this changes the repository for every machine that uses it: run it on a terminal, or add --yes")
+        try:
+            answer = input("Go ahead? [y/N] ")
+        except EOFError:          # a terminal that is not one (a pipe, NUL): nobody to ask
+            return _error("this changes the repository for every machine that uses it: run it on a terminal, or add --yes")
+        if answer.strip().lower() not in ("y", "yes"):
+            print("Nothing was changed.")
+            return 1
+    try:
+        print(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say))
+    except (upgrade2.UpgradeError, SeafileAPIError) as ex:
+        return _error(str(ex))
+    return 0
+
+
 def _accept_rollback(url: "str | None") -> int:
     from . import remote2
 
@@ -637,6 +672,20 @@ def _gc_prune(helper: Any, url: str, grace: float | None, allow_low_disk: bool) 
     return 0 if res["status"] == "ok" else 1
 
 
+def _gc_format_2(helper: RemoteHelper, other_form: bool) -> int:
+    """``gc`` of a repository in format 2: forget what is old enough and sweep unnamed uploads."""
+    from . import gc2
+
+    if other_form:
+        return _error("--prune, --tail and --min-packs are not available for a repository in format 2 yet: plain gc forgets and sweeps")
+    try:
+        report = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=lambda text: print(text))
+    except Exception as ex:
+        return _error(f"gc failed: {ex}")
+    print(gc2.summary(report))
+    return 1 if report.notes else 0
+
+
 def _cmd_gc(rest: list[str]) -> int:
     positional = _positional_args(rest, value_options=("--min-packs", "--grace-days"))
     if not positional:
@@ -651,6 +700,13 @@ def _cmd_gc(rest: list[str]) -> int:
     if grace is not None and not 1 <= grace < float("inf"):
         sys.stderr.write("Error: --grace-days takes a number of days, at least 1\n")
         return 2
+    try:
+        helper2 = RemoteHelper("gc", url)
+        in_format_2 = repolog.read_head(helper2.client, helper2.repo_id, helper2.repo_path) is not None
+    except Exception as ex:
+        return _error(f"Could not look at {mask_url(url)}: {ex}")
+    if in_format_2:
+        return _gc_format_2(helper2, prune or other)
     if "--tail" in rest:
         return _gc_tail(url, allow_low_disk)
     min_packs = _parse_min_packs(rest)
@@ -1028,6 +1084,7 @@ _HANDLERS = {
     "login": _cmd_login,
     "gc": _cmd_gc,
     "repair": _cmd_repair,
+    "upgrade": _cmd_upgrade,
     "lfs-transfer": _cmd_lfs_transfer,
     "lfs-setup": _cmd_lfs_setup,
     "set-head": _cmd_set_head,

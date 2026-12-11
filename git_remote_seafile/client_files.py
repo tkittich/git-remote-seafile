@@ -75,6 +75,20 @@ class _FileOpsMixin(ClientHost):
             leaf = ""
         return resp.status_code, (leaf or None)
 
+    def rename_dir(self, repo_id: str, path: str, new_name: str) -> bool:
+        """Rename a folder in place (same parent), through the folder endpoint.  ``False`` when the server refuses.
+
+        A name already taken must be avoided by the caller (it picks a name nobody has used): what the server does with a taken folder name is not measured.
+        """
+        clean_path = "/" + path.strip("/")
+        url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
+        resp = self._send_waiting_out_a_throttle(lambda: self.session.post(
+            url, data={"operation": "rename", "newname": new_name}, timeout=self.timeout, allow_redirects=False))
+        if resp.status_code in (200, 201):
+            self._forget_dirs_under(repo_id, clean_path)
+            return True
+        return False
+
     def uploaded_bytes(self, repo_id: str, parent_dir: str, file_name: str) -> "int | None":
         """Bytes the server holds of a chunked upload in progress under *file_name*; ``None`` when unanswered.
 

@@ -1,0 +1,39 @@
+"""List files of repository format 2: a name used once, holding names (DESIGN_0.12_REDESIGN.md 3.4, 3.6).
+
+The head of the log names a list file and its SHA-256; the file says what is in it.  A retired list (what a cleanup took out of use, kept for a
+while before it is deleted) is one of these.  Written once under ``<repo>/lists2/<kind>-<start>-<random>``, never changed.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+
+from .client import SeafileAPIError, SeafileClient
+
+FOLDER = "lists2"
+
+
+def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, start: int, names: list[str]) -> "tuple[str, str]":
+    """Upload a list of *names*, read it back, and return ``(file name, SHA-256 of its bytes)``."""
+    data = json.dumps({"format": 2, "names": sorted(names)}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    digest = hashlib.sha256(data).hexdigest()
+    name = f"{kind}-{start}-{os.urandom(4).hex()}"
+    folder = f"{repo_path.rstrip('/')}/{FOLDER}"
+    client.upload_file(repo_id, folder, name, data, replace=False, attempts=1)
+    stored = client.get_file_bytes(repo_id, f"{folder}/{name}")
+    if stored != data:
+        raise SeafileAPIError(f"the list file {name} could not be read back as written")
+    return name, digest
+
+
+def read_list(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> list[str]:
+    """The names in a list file, checked against the hash the log records for it."""
+    data = client.get_file_bytes(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{name}")
+    if data is None or hashlib.sha256(data).hexdigest() != sha256:
+        raise SeafileAPIError(f"the list file {name} is missing or is not the one the log records")
+    body = json.loads(data)
+    if not isinstance(body, dict) or body.get("format") != 2 or not isinstance(body.get("names"), list):
+        raise SeafileAPIError(f"the list file {name} is not in a format this version reads")
+    return [str(n) for n in body["names"]]

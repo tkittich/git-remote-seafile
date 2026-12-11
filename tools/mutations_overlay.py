@@ -30,7 +30,7 @@ M = [   # (what the rule is, file, text that occurs once, its removal)
     ("the newest setting is by sequence", B + "overlay.py", 'key=lambda x: (x.obj["seq"], x.mtime, x.id)', "key=lambda x: (x.mtime, x.id)"),
     ("a lost connection a handler reworded is still exit 3", B + "overlay_cli.py", "        if not r.diagnosed and lost_connection(r):", "        if False:"),
     ("a lost connection is not an answer about the library", "git_remote_seafile/client.py", "        except SeafileConnectionError:\n            if lost_raises:\n                raise\n", "        except SeafileConnectionError:\n"),
-    ("a dry run's client sends nothing that writes", "git_remote_seafile/client.py", '        raise WriteRefused(', '        return\n        raise WriteRefused('),
+    ("a dry run's client sends nothing that writes", "git_remote_seafile/client_base.py", '        raise WriteRefused(', '        return\n        raise WriteRefused('),
     ("a dry run's verify rescues nothing", B + "cli_status.py", "            if dry_run:                                       # a rescue", "            if False:                                         # a rescue"),
     ("the re-read's root is newer than every rename", B + "overlay_gc.py", '    if witness not in freshness._child(hk.store, gc, "runs", "gc/runs").names():', "    if False:"),
     ("the re-read is witnessed after the tombstones were seen", B + "overlay_gc.py", "    if wanted_all:\n        witness = _settle_witness(hk, run)", "    if False:\n        witness = _settle_witness(hk, run)"),

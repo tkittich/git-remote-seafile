@@ -15,6 +15,7 @@ Nothing here deletes, overwrites or sends a request twice.
 from __future__ import annotations
 
 import hashlib
+import inspect
 import json
 import os
 import re
@@ -377,17 +378,21 @@ def _unknown(seq: int, why: str) -> str:
 
 def commit(
     client: SeafileClient, repo_id: str, repo_path: str,
-    change: Callable[["State | None"], State], *, tries: int = COMMIT_TRIES,
+    change: "Callable[..., State]", *, tries: int = COMMIT_TRIES,
 ) -> Head:
     """Apply *change* to the newest state and write the result, again on a newer state if another writer got there first.
 
     *change* is called once per attempt with the state it must build on (``None`` for a repository
-    with no log yet) and returns the new one.  It raises to refuse, for instance when a ref it meant
+    with no log yet) and returns the new one.  A *change* that takes a second argument is given the
+    number of the entry it would be (for what an entry records about itself: a retired list's age).
+    It raises to refuse, for instance when a ref it meant
     to move has moved: a loser must judge the new state, never resend what it built on the old one.
     """
+    numbered = len(inspect.signature(change).parameters) >= 2
     for _attempt in range(tries):
         parent = read_head(client, repo_id, repo_path)
-        wanted = change(None if parent is None or parent.seq < 0 else replace(parent.state, refs=dict(parent.state.refs)))
+        seen = None if parent is None or parent.seq < 0 else replace(parent.state, refs=dict(parent.state.refs))
+        wanted = change(seen, 0 if parent is None else parent.top + 1) if numbered else change(seen)
         won = append(client, repo_id, repo_path, parent, wanted)
         if won is not None:
             return won

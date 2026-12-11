@@ -12,7 +12,7 @@ import pathlib
 import unittest
 
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
-KINDS = ("delete_entry", "delete_file_checked", "batch_delete_files", "rename_entry", "rename_entry_result",
+KINDS = ("delete_entry", "delete_file_checked", "batch_delete_files", "rename_entry", "rename_entry_result", "rename_dir",
          "move_entries", "copy_entries", "upload_parts", "set_history_limit")
 
 #: (file, function, call) -> (how many, pattern, verdict, what it removes or overwrites)
@@ -41,9 +41,9 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("blob/store.py", "_drop", "delete_entry"): (1, "own", "safe", "the own temporary"),
     ("blob/store.py", "_upload_temporary", "overwrite"): (1, "own", "safe", "the own temporary"),
     ("blob/store.py", "lock", "overwrite"): (1, "shared", "residual", "the store's marker, read back"),
-    ("client.py", "_drop_mkdir_copies", "delete_entry"): (1, "folder", "residual", "a numbered folder a concurrent mkdir made, after listing it empty"),
-    ("client.py", "delete_file_checked", "delete_entry"): (1, "shared", "safe", "a wrapper: its callers are listed"),
-    ("client.py", "rename_entry", "rename_entry_result"): (1, "shared", "safe", "a wrapper"),
+    ("client_dirs.py", "_drop_mkdir_copies", "delete_entry"): (1, "folder", "residual", "a numbered folder a concurrent mkdir made, after listing it empty"),
+    ("client_files.py", "delete_file_checked", "delete_entry"): (1, "shared", "safe", "a wrapper: its callers are listed"),
+    ("client_files.py", "rename_entry", "rename_entry_result"): (1, "shared", "safe", "a wrapper"),
     ("cli.py", "_doctor_history", "set_history_limit"): (1, "shared", "residual", "the library's history length, when the operator passes --set-history: a shorter one shortens every recovery"),
     ("cli.py", "_cmd_set_head", "overwrite"): (1, "shared", "residual", "HEAD, without the lock: the default branch only"),
     ("cli.py", "_doctor", "delete_entry"): (1, "own", "safe", "the doctor's probe file"),
@@ -57,6 +57,10 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("helper.py", "_publish_ref", "overwrite"): (2, "shared", "residual", "refs (conditional on the head for an existing one) and HEAD: no compare-and-swap of the file exists"),
     ("helper.py", "_upload_push_pack_once", "delete_entry"): (2, "content", "UNSAFE", "final pack names a failed push judges its own by an unproved listing"),
     ("helper.py", "_upload_push_pack_once", "overwrite"): (2, "content", "residual", "final pack and idx names not seen held"),
+    ("gc2.py", "_delete", "delete_entry"): (1, "folder", "residual", "a refs.pre2- folder (the allowlist) named by a hash-checked retired list that an entry read back as ours no longer names; the name is never used again, so a late or repeated delete removes nothing newer (3.6)"),
+    ("gc2.py", "_delete", "delete_file_checked"): (1, "own", "safe", "an old pack or index (the allowlist) named by a hash-checked retired list that an entry read back as ours no longer names, or an unnamed upload below the floor (3.6); a folder under the name is refused"),
+    ("upgrade2.py", "_rename_refs", "rename_dir"): (1, "folder", "residual", "refs/ moved aside under a name nobody has used, after the lock ticket and the wait for older versions: nothing is removed, a late write by an older version lands in the moved folder and is read from there (3.5)"),
+    ("upgrade2.py", "_copy_packs", "copy_entries"): (1, "own", "safe", "the old packs and indexes copied into objects/pack2 under their own names; nothing is removed or overwritten (3.5)"),
     ("lfs.py", "_drop_part", "delete_entry"): (1, "own", "safe", "the own temporary"),
     ("lfs.py", "handle_upload", "overwrite"): (2, "content", "residual", "the own temporary; and a damaged object under 1 GiB, overwritten with bytes proven to hash to its name"),
     ("lfs.py", "handle_upload", "rename_entry"): (1, "content", "safe", "temporary onto the object name: a taken name makes a copy"),

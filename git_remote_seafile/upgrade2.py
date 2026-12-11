@@ -1,0 +1,423 @@
+"""``upgrade``: move a repository made by an earlier version to format 2, in place (DESIGN_0.12_REDESIGN.md 3.5), and take in what an old client wrote afterwards.
+
+Entry 0 of the log is written last and is the only commit point; everything before it can be run again, from any machine.  Nothing is deleted: the old
+packs and the renamed ref folder are named in a retired list in entry 0, and ``gc`` removes them a month later.
+
+Not done by this version, and refused with a message instead: a repository that holds large files (``payload/``, a snapshot vault).
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+from typing import Any, Callable
+
+from . import fence2, lists2, repolog
+from .client import SeafileClient, read_listed_text
+from .diagnose import find_conflict_copies
+from .gc import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
+from .git_util import HEX_SHA_RE, clean_git_env, run_git_checked
+from .packs import is_valid_pack_name
+from .refs import is_valid_ref_name
+
+#: The longest an older client's lock lease can be trusted to run (0.10.18 capped it).
+LEASE_CAP = 900.0
+_PLACEHOLDER = fence2.PLACEHOLDER_STEM
+PACK2 = "objects/pack2"
+
+
+class UpgradeError(RuntimeError):
+    """The upgrade cannot go on; what it says is true of the repository as found, and nothing it did can hurt."""
+
+
+def _names(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
+    return {e["name"]: e.get("type", "file") for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
+
+
+def _tree(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
+    """``{path relative to folder: text}`` of every file under *folder*, the marker left out.  A file that is listed and cannot be read is an error."""
+    found: dict[str, str] = {}
+    stack = [""]
+    while stack:
+        rel = stack.pop()
+        for name, kind in sorted(_names(client, repo_id, f"{folder}/{rel}".rstrip("/")).items()):
+            path = f"{rel}/{name}".lstrip("/")
+            if name == fence2.MARKER_NAME:
+                continue
+            if kind == "dir":
+                stack.append(path)
+                continue
+            text = read_listed_text(client, repo_id, f"{folder}/{path}")
+            if text is None:
+                raise UpgradeError(f"{folder}/{path} is listed and could not be read")
+            found[path] = text.strip()
+    return found
+
+
+def _refs_of(tree: "dict[str, str]") -> "dict[str, str]":
+    refs: dict[str, str] = {}
+    for rel, sha in tree.items():
+        name = f"refs/{rel}"
+        if not is_valid_ref_name(name) or not HEX_SHA_RE.fullmatch(sha):
+            raise UpgradeError(f"{name} does not hold a branch or tag the helper can read ({sha[:40]!r}); fix or remove it, and run the upgrade again")
+        refs[name] = sha
+    return refs
+
+
+def _packs(client: SeafileClient, repo_id: str, folder: str) -> "tuple[dict[str, int], dict[str, int]]":
+    """``({pack name: size}, {index name: size})`` of the folder, without the placeholder."""
+    packs: dict[str, int] = {}
+    idx: dict[str, int] = {}
+    for entry in client.list_dir(repo_id, folder, fresh=True):
+        name = entry.get("name", "") if isinstance(entry, dict) else ""
+        if name.startswith(_PLACEHOLDER) or entry.get("type") == "dir":
+            continue
+        if name.endswith(".pack"):
+            if not is_valid_pack_name(name):
+                raise UpgradeError(f"{folder}/{name} is not a name this tool writes")
+            packs[name] = int(entry.get("size") or 0)
+        elif name.endswith(".idx"):
+            idx[name] = int(entry.get("size") or 0)
+    return packs, idx
+
+
+class _Walk:
+    """Every pack downloaded into a scratch repository, for the hashes the log records and for checking which refs are complete."""
+
+    def __init__(self, client: SeafileClient, repo_id: str, tmp: Path) -> None:
+        self.client, self.repo_id, self.tmp = client, repo_id, tmp
+        self.env = clean_git_env()
+        self.bare: "Path | None" = None
+        self.local: "Path | None" = None
+        self.hashes: dict[str, str] = {}
+
+    def add(self, folder: str, packs: "dict[str, int]", idx: "dict[str, int]") -> None:
+        import hashlib
+
+        if self.bare is None:
+            self.bare, self.local = init_scratch(self.tmp, list(packs), self.env)
+        assert self.bare is not None and self.local is not None
+        for name, size in sorted(packs.items()):
+            if name in self.hashes:
+                continue
+            problem = fetch_and_verify_pack_pair(
+                self.client, self.repo_id, folder, name, size, idx.get(name[:-5] + ".idx"), self.local, self.bare, self.env,
+                lambda done, total: None, op="upgrade")
+            if problem is not None:
+                raise UpgradeError(f"{name}: {problem}")
+            digest = hashlib.sha256()
+            with open(self.local / name, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+            self.hashes[name] = digest.hexdigest()
+
+    def incomplete(self, refs: "dict[str, str]") -> list[str]:
+        """The refs whose history cannot be walked to the end in what was downloaded."""
+        if not refs:
+            return []
+        if self.bare is None:
+            return sorted(refs)
+
+        def walks(shas: list[str]) -> bool:
+            done = run_git_checked(["-C", str(self.bare), "rev-list", "--objects", "--quiet", "--stdin"], self.env,
+                                   input="\n".join(shas) + "\n", text=True, capture_output=True)
+            return done.returncode == 0
+
+        if walks(sorted(set(refs.values()))):
+            return []
+        return sorted(name for name, sha in refs.items() if not walks([sha]))
+
+    def is_ancestor(self, older: str, newer: str) -> bool:
+        if self.bare is None:
+            return False
+        done = run_git_checked(["-C", str(self.bare), "merge-base", "--is-ancestor", older, newer], self.env, capture_output=True)
+        return done.returncode == 0
+
+
+def _side_name(name: str, taken: "set[str]") -> str:
+    """``<name>-from-old-client``, numbered when that is taken, and never a name git could not hold beside a ref of the log."""
+    base = f"{name}-from-old-client"
+    candidate, n = base, 1
+    while candidate in taken or any(t.startswith(candidate + "/") or candidate.startswith(t + "/") for t in taken):
+        n += 1
+        candidate = f"{base}-{n}"
+    return candidate
+
+
+def _merge_sources(sources: "list[dict[str, str]]", walk: _Walk) -> "tuple[dict[str, str], dict[str, str]]":
+    """``(refs, side refs)``: the first source's values; another's different value wins if it is a descendant, else it goes to a side name."""
+    refs: dict[str, str] = {}
+    side: dict[str, str] = {}
+    for source in sources:
+        for name, sha in source.items():
+            have = refs.get(name)
+            if have is None or have == sha:
+                refs[name] = sha
+            elif walk.is_ancestor(have, sha):
+                refs[name] = sha
+            elif not walk.is_ancestor(sha, have):
+                side[name] = sha
+    taken = set(refs)
+    placed: dict[str, str] = {}
+    for name, sha in sorted(side.items()):
+        target = _side_name(name, taken | set(placed))
+        placed[target] = sha
+    return refs, placed
+
+
+def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: Callable[[str], None],
+                          sleep: Callable[[float], None] = time.sleep) -> None:
+    """Wait until no other ticket holds the lock within its lease: an old push or gc in flight must end before the refs are moved."""
+    folder = f"{base}/{fence2.TICKET_FOLDER}"
+    deadline = time.time() + LEASE_CAP + 60
+    said = False
+    while True:
+        now = client.get_server_time()
+        wait = 0.0
+        for name in sorted(_names(client, repo_id, folder)):
+            if name == f"{fence2.TICKET_NONCE}.json":
+                continue
+            text = client.get_file_text(repo_id, f"{folder}/{name}")
+            try:
+                ticket = json.loads(text or "")
+                holding = bool(ticket.get("holding"))
+                ends = float(ticket["timestamp"]) + min(float(ticket.get("lease", LEASE_CAP)), LEASE_CAP)
+            except (ValueError, KeyError, TypeError, AttributeError) as exc:
+                raise UpgradeError(f"the lock ticket {folder}/{name} cannot be read ({type(exc).__name__}), so it cannot be told whether an older version is "
+                                   "pushing now; run 'git-remote-seafile unlock <url> --force' if it is stale, then upgrade again") from exc
+            if holding and ends > now:
+                wait = max(wait, ends - now)
+        if wait <= 0:
+            return
+        if time.time() > deadline:
+            raise UpgradeError("an older version has held the repository's lock for longer than a lease can last; run 'git-remote-seafile lock-status <url>'")
+        if not said:
+            say(f"Waiting for an older version that is using the repository ({int(wait)} s at most)...")
+            said = True
+        sleep(min(5.0, wait))
+
+
+def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", idx: "dict[str, int]") -> None:
+    """Copy the old packs and indexes into ``objects/pack2`` on the server (metadata only), and check that each landed at its size."""
+    target = f"{base}/{PACK2}"
+    client.mkdir_p(repo_id, target)
+    have = _names_with_sizes(client, repo_id, target)
+    wanted = {**packs, **{n: s for n, s in idx.items()}}
+    todo = sorted(n for n, s in wanted.items() if have.get(n) != s)
+    for i in range(0, len(todo), 50):
+        if not client.copy_entries(repo_id, f"{base}/objects/pack", todo[i:i + 50], target):
+            raise UpgradeError("the server refused to copy the packs; nothing has been lost, run the upgrade again")
+    have = _names_with_sizes(client, repo_id, target)
+    missing = [n for n, s in wanted.items() if have.get(n) != s]
+    if missing:
+        raise UpgradeError(f"{len(missing)} copied file(s) are not in {PACK2} at their size (for example {missing[0]}); run the upgrade again")
+
+
+def _names_with_sizes(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, int]":
+    return {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
+
+
+def _object_format(refs: "dict[str, str]", packs: "dict[str, int]") -> str:
+    if any(len(v) == 64 for v in refs.values()):
+        return "sha256"
+    if any(len(n.rsplit("-", 1)[-1].split(".")[0]) == 64 for n in packs):
+        return "sha256"
+    return "sha1"
+
+
+def _rename_refs(client: SeafileClient, repo_id: str, base: str) -> "str | None":
+    """Move ``refs/`` out of the way under a name never used, unless it holds only the marker; return the new name."""
+    root = _names(client, repo_id, base)
+    if "refs" not in root:
+        return None
+    if not _tree(client, repo_id, f"{base}/refs"):
+        return None
+    new = f"refs.pre2-{os.urandom(4).hex()}"
+    renamed = client.rename_dir(repo_id, f"{base}/refs", new)
+    after = _names(client, repo_id, base)
+    if not renamed or new not in after:
+        raise UpgradeError("the server did not move refs/ aside as asked; run the upgrade again (nothing has been lost)")
+    if "refs" in after and _tree(client, repo_id, f"{base}/refs"):
+        raise UpgradeError("an older version wrote refs/ again while it was being moved; run the upgrade again")
+    return new
+
+
+def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list[str]]":
+    """``(state, lines)``: ``"upgraded"``, ``"old"``, ``"empty"`` or ``"strays"``, and what to tell the person first."""
+    head = repolog.read_head(client, repo_id, base)
+    if head is not None:
+        found = fence2.strays(client, repo_id, base, head.state.taken_in)
+        if found:
+            return "strays", [f"This repository is in format 2, and an older version of git-remote-seafile wrote into it ({', '.join(found[:3])})."]
+        return "upgraded", ["This repository is already in format 2: nothing to do."]
+    root = _names(client, repo_id, base)
+    packs, _idx = _packs(client, repo_id, f"{base}/objects/pack")
+    pre2 = [n for n in root if n.startswith("refs.pre2-")]
+    has_refs = "refs" in root and bool(_tree(client, repo_id, f"{base}/refs"))
+    if not packs and not pre2 and not has_refs:
+        return "empty", ["There is nothing here yet, so there is nothing to upgrade: the first push makes the repository in format 2."]
+    lines = [f"This repository is in the old format ({len(packs)} packfile(s)).",
+             "After the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.",
+             "Update every machine that uses it first. The old files stay for a month, then a gc removes them."]
+    return "old", lines
+
+
+def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None],
+            sleep: Callable[[float], None] = time.sleep, allow_low_disk: bool = False) -> str:
+    """Do it.  Returns a sentence for the person; raises :class:`UpgradeError` when it cannot go on."""
+    base = repo_path.rstrip("/")
+    state, lines = describe(client, repo_id, base)
+    if state == "upgraded":
+        return lines[0]
+    if state == "empty":
+        return lines[0]
+    if state == "strays":
+        return _take_in(client, repo_id, base, say=say, sleep=sleep, allow_low_disk=allow_low_disk)
+    root = _names(client, repo_id, base)
+    if "payload" in root:
+        raise UpgradeError("this repository holds large files (a snapshot vault): upgrading vaults is not part of this version of the command yet")
+    conflicts, truncated = find_conflict_copies(client, repo_id, base)
+    conflicts = [c for c in conflicts if not c.endswith(fence2.MARKER_NAME)]
+    if conflicts:
+        raise UpgradeError("Seafile made conflict copies in this repository, which an upgrade cannot tell from branches:\n  " + "\n  ".join(conflicts[:10])
+                           + "\nRemove them (RUNBOOK.md, \"Conflict Artifacts\") and run the upgrade again.")
+    packs, idx = _packs(client, repo_id, f"{base}/objects/pack")
+    pre2 = sorted(n for n in root if n.startswith("refs.pre2-"))
+    sources = [_tree(client, repo_id, f"{base}/{folder}") for folder in (["refs"] if "refs" in root else []) + pre2]
+    if not allow_low_disk:
+        short = scratch_shortfall(scratch_needed(sum(packs.values()) + sum(idx.values())))
+        if short:
+            raise UpgradeError(f"not started: {short}")
+    head_text = read_listed_text(client, repo_id, f"{base}/HEAD")
+    tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
+    try:
+        walk = _Walk(client, repo_id, tmp)
+        say("Reading every packfile and checking every branch...")
+        walk.add(f"{base}/objects/pack", packs, idx)
+        say("Locking out older versions...")
+        fence2.put_ticket(client, repo_id, base)
+        _wait_for_old_clients(client, repo_id, base, say, sleep)
+        moved = _rename_refs(client, repo_id, base)
+        for line in fence2.put_back(client, repo_id, base):
+            say(f"Wrote {line}.")
+        late_packs, late_idx = _packs(client, repo_id, f"{base}/objects/pack")
+        if set(late_packs) - set(packs):
+            walk.add(f"{base}/objects/pack", late_packs, late_idx)
+            packs, idx = late_packs, late_idx
+        folders = pre2 + ([moved] if moved else [])
+        sources = [_refs_of(_tree(client, repo_id, f"{base}/{f}")) for f in folders]
+        if not sources or not any(sources):
+            if packs:
+                raise UpgradeError("the repository has packfiles and no branch or tag: this is not an upgrade the helper can judge; run 'git-remote-seafile doctor <url>'")
+        say("Copying the packfiles inside the library (no data is sent)...")
+        _copy_packs(client, repo_id, base, packs, idx)
+        refs, side = _merge_sources(sources, walk)
+        broken = walk.incomplete({**refs, **side})
+        old_files = sorted([f"objects/pack/{n}" for n in (*packs, *idx)] + [f"{f}/" for f in folders])
+        retired: tuple[repolog.Retired, ...] = ()
+        if old_files:
+            name, digest = lists2.write_list(client, repo_id, base, "retired", 0, old_files)
+            retired = (repolog.Retired(name, digest, "removed", 0),)
+        head_ref = head_text.split(":", 1)[1].strip() if head_text and head_text.startswith("ref:") else "refs/heads/main"
+        entry = repolog.State(
+            refs={**refs, **side}, head=head_ref if is_valid_ref_name(head_ref) else "refs/heads/main",
+            object_format=_object_format(refs, packs),
+            packs=tuple(repolog.Pack(n, packs[n], walk.hashes[n]) for n in sorted(packs)),
+            retired=retired, broken=tuple(broken), taken_in=tuple(folders))
+        try:
+            won = repolog.append(client, repo_id, base, None, entry)
+        except repolog.OutcomeUnknown as exc:
+            raise UpgradeError(str(exc)) from exc
+        if won is None:
+            return "Another machine finished the upgrade first: nothing more to do here."
+        text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len(packs)} packfile(s); older versions are locked out."
+        if side:
+            text += f" {len(side)} differing value(s) were kept as {', '.join(sorted(side))}."
+        if broken:
+            text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
+        return text
+    finally:
+        _remove(tmp)
+
+
+def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[str], None], sleep: Callable[[float], None],
+             allow_low_disk: bool) -> str:
+    """Take in what an older version wrote into a repository in format 2: its refs become ``<name>-from-old-client``."""
+    head = repolog.read_head(client, repo_id, base)
+    assert head is not None
+    say("Locking out older versions...")
+    fence2.put_ticket(client, repo_id, base)
+    _wait_for_old_clients(client, repo_id, base, say, sleep)
+    moved = _rename_refs(client, repo_id, base)
+    for line in fence2.put_back(client, repo_id, base):
+        say(f"Wrote {line}.")
+    root = _names(client, repo_id, base)
+    folders = sorted(n for n in root if n.startswith("refs.pre2-") and n not in head.state.taken_in)
+    if moved and moved not in folders:
+        folders.append(moved)
+    sources = [_refs_of(_tree(client, repo_id, f"{base}/{f}")) for f in folders]
+    old_packs, old_idx = _packs(client, repo_id, f"{base}/objects/pack")
+    have2 = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")
+    new_packs = {n: s for n, s in old_packs.items() if have2.get(n) != s}
+    new_idx = {n: s for n, s in old_idx.items() if have2.get(n) != s}
+    tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
+    try:
+        walk = _Walk(client, repo_id, tmp)
+        known = {p.name: p.size for p in head.state.packs}
+        walk.add(f"{base}/{PACK2}", known, {})
+        walk.hashes.update({p.name: p.sha256 for p in head.state.packs})
+        if new_packs:
+            walk.add(f"{base}/objects/pack", new_packs, new_idx)
+            _copy_packs(client, repo_id, base, new_packs, new_idx)
+        added = {name: sha for source in sources for name, sha in source.items()}
+        placed: dict[str, str] = {}
+        taken = set(head.state.refs)
+        for name, sha in sorted(added.items()):
+            if head.state.refs.get(name) == sha:
+                continue
+            target = _side_name(name, taken | set(placed))
+            placed[target] = sha
+        broken = walk.incomplete(placed)
+        packs = tuple(repolog.Pack(n, new_packs[n], walk.hashes[n]) for n in sorted(new_packs))
+
+        def change(state: "repolog.State | None") -> repolog.State:
+            assert state is not None
+            refs = dict(state.refs)
+            chosen: dict[str, str] = {}
+            for target, sha in placed.items():
+                final = target
+                while final in refs or final in chosen:
+                    final = _side_name(target, set(refs) | set(chosen))
+                chosen[final] = sha
+            refs.update(chosen)
+            known_names = {p.name for p in state.packs}
+            return repolog.State(
+                refs=refs, head=state.head, object_format=state.object_format, packs=state.packs + tuple(p for p in packs if p.name not in known_names),
+                indexes=state.indexes, retired=state.retired, floor=state.floor, lost=state.lost,
+                broken=tuple(sorted(set(state.broken) | set(broken))), seen=state.seen, taken_in=tuple(sorted(set(state.taken_in) | set(folders))))
+
+        won = repolog.commit(client, repo_id, base, change)
+        text = f"Taken in: {len(placed)} value(s) an older version wrote, kept as {', '.join(sorted(placed)) or 'nothing new'}."
+        if broken:
+            text += f" Warning: {len(broken)} of them are missing objects and recorded as broken."
+        return text + f" The log is at entry {won.seq}."
+    finally:
+        _remove(tmp)
+
+
+def _remove(path: Path) -> None:
+    import shutil
+
+    shutil.rmtree(path, ignore_errors=True)
+
+
+def main_say(text: str) -> None:
+    sys.stderr.write(text + "\n")
+    sys.stderr.flush()
+
+
+__all__: list[Any] = ["UpgradeError", "describe", "upgrade"]

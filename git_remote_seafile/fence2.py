@@ -57,6 +57,15 @@ def _names(client: SeafileClient, repo_id: str, folder: str) -> "set[str]":
     return {e["name"] for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
 
 
+def put_ticket(client: SeafileClient, repo_id: str, repo_path: str) -> bool:
+    """Write the lock ticket if it is not there; ``True`` if it was written now."""
+    base = repo_path.rstrip("/")
+    if f"{TICKET_NONCE}.json" in _names(client, repo_id, f"{base}/{TICKET_FOLDER}"):
+        return False
+    client.upload_file(repo_id, f"{base}/{TICKET_FOLDER}", f"{TICKET_NONCE}.json", ticket_body(), replace=False)
+    return True
+
+
 def put_back(client: SeafileClient, repo_id: str, repo_path: str) -> list[str]:
     """Write whatever of the three is missing (never over anything); return what was written."""
     base = repo_path.rstrip("/")

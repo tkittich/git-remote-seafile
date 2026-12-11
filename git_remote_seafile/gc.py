@@ -1231,3 +1231,8 @@ def compact_repository(
                 "deletion_failures": failed_deletions,
                 "cleanup_stopped": cleanup_stopped,
             }
+
+
+#: The scratch-repository steps, public for the commands that read every pack (``repair``, ``upgrade``).
+init_scratch = _init_scratch
+fetch_and_verify_pack_pair = _fetch_and_verify_pack_pair
