@@ -104,6 +104,34 @@ class _PayloadFixture(unittest.TestCase):
         self.base = "/pvault/payload"
         self.objects = self.base + "/objects"
 
+    # -- the vault's refs, kept in the repository's log ----------------------------
+    def _log(self, change):
+        from git_remote_seafile import repolog
+        from git_remote_seafile.client import SeafileClient
+
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        return repolog.commit(client, client.get_repo_id("testlib"), self.base[: -len("/payload")], change)
+
+    def remote_ref(self, name: str) -> str:
+        from git_remote_seafile import repolog
+        from git_remote_seafile.client import SeafileClient
+
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        head = repolog.read_head(client, client.get_repo_id("testlib"), self.base[: -len("/payload")])
+        return head.state.refs[name]
+
+    def set_ref(self, name: str, sha: str) -> None:
+        def change(state):
+            state.refs[name] = sha
+            return state
+        self._log(change)
+
+    def drop_ref(self, name: str) -> None:
+        def change(state):
+            state.refs.pop(name)
+            return state
+        self._log(change)
+
     # -- helpers --------------------------------------------------------------
     def run_tool(self, *argv: object) -> tuple[int, str, str]:
         out, err = io.StringIO(), io.StringIO()
@@ -1804,7 +1832,7 @@ class LostRefConsentTests(_PayloadFixture):
     def test_a_keep_job_stops_on_a_deleted_branch_and_nothing_is_touched(self):
         key = self.other_branch()
         self.assertEqual(self.job()[0], 0)
-        del self.stub.files[REPO_ID][self.ref("refs/heads/other")]
+        self.drop_ref("refs/heads/other")
         before = self.server_files()
         for _ in range(2):
             rc, out, err = self.job()
@@ -1818,14 +1846,14 @@ class LostRefConsentTests(_PayloadFixture):
         (self.src / "pinned.bin").write_bytes(os.urandom(5000))
         key = self.object_key((self.src / "pinned.bin").read_bytes())
         self.assertEqual(self.snapshot()[0], 0)
-        files = self.stub.files[REPO_ID]
-        files[self.ref("refs/tags/pin")] = files[self.ref("refs/heads/snapshot")]
+        self.stub.files[REPO_ID]
+        self.set_ref("refs/tags/pin", self.remote_ref("refs/heads/snapshot"))
         (self.src / "pinned.bin").unlink()
         self.assertEqual(self.snapshot()[0], 0)
         self.age_objects()
         job = ("--payload-delete", "--payload-grace-days", "1", "--payload-keep", "1", "--payload-accept-loss")
         self.assertEqual(self.gc(*job)[0], 0)
-        files[self.ref("refs/tags/pin")] = files[self.ref("refs/heads/snapshot")]
+        self.set_ref("refs/tags/pin", self.remote_ref("refs/heads/snapshot"))
         rc, out, err = self.gc(*job)
         self.assertEqual(rc, 1, out + err)
         self.assertIn("refs/tags/pin", err)
@@ -1834,7 +1862,7 @@ class LostRefConsentTests(_PayloadFixture):
     def test_the_named_loss_is_accepted_once_and_the_value_cannot_stay(self):
         key = self.other_branch()
         self.assertEqual(self.job()[0], 0)
-        del self.stub.files[REPO_ID][self.ref("refs/heads/other")]
+        self.drop_ref("refs/heads/other")
         option = self.options(self.job()[2])
         self.assertEqual(len(option), 2)
         rc, out, err = self.job(*option)
@@ -1846,12 +1874,12 @@ class LostRefConsentTests(_PayloadFixture):
 
     def test_each_lost_ref_needs_its_own_value_even_at_one_snapshot(self):
         self.other_branch()
-        files = self.stub.files[REPO_ID]
-        files[self.ref("refs/tags/pin")] = files[self.ref("refs/heads/other")]
+        self.stub.files[REPO_ID]
+        self.set_ref("refs/tags/pin", self.remote_ref("refs/heads/other"))
         self.assertEqual(self.job()[0], 0)
-        del files[self.ref("refs/tags/pin")]
+        self.drop_ref("refs/tags/pin")
         first = self.options(self.job()[2])
-        del files[self.ref("refs/heads/other")]                # lost too before the value was used
+        self.drop_ref("refs/heads/other")                # lost too before the value was used
         rc, out, err = self.job(*first)
         self.assertEqual(rc, 1, out + err)
         second = self.options(err)                             # only the one not yet named
@@ -1863,7 +1891,7 @@ class LostRefConsentTests(_PayloadFixture):
     def test_a_report_names_the_option_and_json_carries_the_lost_ref(self):
         self.other_branch()
         self.assertEqual(self.job()[0], 0)
-        del self.stub.files[REPO_ID][self.ref("refs/heads/other")]
+        self.drop_ref("refs/heads/other")
         rc, out, err = self.gc()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("--payload-accept-rewrite refs/heads/other=", out)
@@ -1874,11 +1902,11 @@ class LostRefConsentTests(_PayloadFixture):
 
     def test_the_printed_option_pastes_back_for_an_unusual_name(self):
         self.other_branch()
-        files = self.stub.files[REPO_ID]
+        self.stub.files[REPO_ID]
         name = "refs/tags/pin-\u00e9&(x)'"
-        files[self.ref(name)] = files[self.ref("refs/heads/other")]
+        self.set_ref(name, self.remote_ref("refs/heads/other"))
         self.assertEqual(self.job()[0], 0)
-        del files[self.ref(name)]
+        self.drop_ref(name)
         rc, out, err = self.job()
         self.assertEqual(rc, 1, out + err)
         option = self.options(err)
