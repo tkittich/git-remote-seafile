@@ -251,8 +251,8 @@ def _require_same_restore(remote: str, into: Path, sha: str, wanted: "str | None
         raise refuse(f"its {payload_upload.PAYLOAD_MANIFEST} is missing or has been changed")
 
 
-def _end_continued_restore(into: Path, sha: str) -> bool:
-    """Say what is not as the snapshot has it; True when the first run left something out."""
+def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
+    """Say what is not as the snapshot has it; True when something was left out."""
     left_out = in_restored(into, "config", "--local", "--get", _LEFT_OUT_MARK)
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
@@ -269,10 +269,10 @@ def _end_continued_restore(into: Path, sha: str) -> bool:
     clear_restore_pending(into)
     if left_out:
         print(f"\nWarning: the first run could not restore everything: {left_out}.", flush=True)
-    whole = not (left_out or changed or diff is None)
+    whole = not (left_out or changed or diff is None or skipped)
     print(f"restore of {sha[:12]} into {into} is complete" if whole else
-          f"the large files of {sha[:12]} are restored into {into}; see the warnings above for the rest")
-    return bool(left_out)
+          f"restore of {sha[:12]} into {into} is not complete: see the warnings above")
+    return bool(left_out or skipped)
 
 
 def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", branch_explicit: bool,
@@ -299,14 +299,14 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
             raise common.SnapshotError(
                 f"git fsck failed in {into} (rc={proc.returncode})\n{(proc.stdout + proc.stderr).strip()}")
         print("git fsck: object store intact")
-    restore_payload(remote, into, allow_low_disk=allow_low_disk)
-    return _end_continued_restore(into, sha)
+    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk)
+    return _end_continued_restore(into, sha, skipped)
 
 
 def restore_payload(
     remote: str, into: Path, *, allow_low_disk: bool = False, sample: int | None = None,
     rev: "str | None" = None, only: Any = None,
-) -> None:
+) -> int:
     """Download and verify the payload a restored snapshot's manifest names.
 
     A security problem in the manifest refuses it whole.  A name this volume cannot
@@ -314,7 +314,9 @@ def restore_payload(
     overwrite something already there, or fails to download or verify, is reported --
     the rest is restored -- and the run then fails.  A file already in place that verifies is kept, so
     a rerun into the same directory picks up where it stopped.  With *sample* only
-    that many files, chosen at random, are fetched (the restore drill).  With *only* (a
+    that many files, chosen at random, are fetched (the restore drill).
+
+    Returns how many files were left out for their names.  With *only* (a
     ``restore_only.Selection``) the manifest is read from *rev* of the clone -- a partial restore
     does not write it -- validated whole, and then cut to the selection.
     """
@@ -322,11 +324,11 @@ def restore_payload(
         from . import restore_only
         manifest = restore_only.read_manifest(into, rev or "HEAD")
         if manifest is None:
-            return
+            return 0
     else:
         manifest_path = into / payload_upload.PAYLOAD_MANIFEST
         if not manifest_path.is_file():
-            return
+            return 0
         try:
             manifest = json.loads(manifest_path.read_bytes())
         except (ValueError, RecursionError) as exc:
@@ -349,7 +351,7 @@ def restore_payload(
     scratch = extended_path(into / ".git" / f"grs-restore-{os.getpid()}")     # one per run
     scratch.mkdir(parents=True, exist_ok=True)
     try:
-        _restore_payload_files(client, rid, base, files, into, scratch)
+        return _restore_payload_files(client, rid, base, files, into, scratch)
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 
@@ -391,7 +393,7 @@ def _spelled_differently(listings: "dict[Path, set[str]]", dest: Path, rel: str)
 
 def _restore_payload_files(
     client: Any, rid: str, base: str, files: list[dict[str, Any]], into: Path, scratch: Path
-) -> None:
+) -> int:
     from . import remote_ops, restore_names
     problems: list[str] = []
     unholdable: list[str] = []
@@ -466,6 +468,7 @@ def _restore_payload_files(
             f"({done} were, and verified):\n  {shown}{more}"
         )
     print(f"payload verified: {done} file(s), SHA-256 matches the manifest")
+    return len(unholdable)
 
 
 def portable_name_warning(paths: list[str]) -> str | None:
