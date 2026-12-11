@@ -38,7 +38,6 @@ class CommandWordTests(unittest.TestCase):
             (["status"], "status"), (["maintain"], "maintain"), (["snapshot", "--no-push"], "snapshot"),
             (["--no-push"], "snapshot"), ([], "snapshot"),
             (["payload", "gc", "--remote", "r"], "gc"), (["payload", "verify", "--remote", "r"], "verify"),
-            (["payload", "view", "--remote", "r"], "view"),
         ):
             with self.subTest(argv=argv):
                 args, err = _parse(*argv)
@@ -50,15 +49,19 @@ class CommandWordTests(unittest.TestCase):
         self.assertEqual(_parse("drill", "--remote", "r")[0].restore_drill, "10")
         self.assertEqual(_parse("payload", "verify", "all", "--remote", "r")[0].payload_verify, "all")
         self.assertEqual(_parse("payload", "verify", "--remote", "r")[0].payload_verify, "20")
-        self.assertEqual(_parse("payload", "view", "snapshot~2", "--remote", "r")[0].payload_view, "snapshot~2")
         self.assertIsNone(_parse("status")[0].restore_drill)
         self.assertFalse(_parse("status")[0].restore)
 
-    def test_payload_needs_gc_verify_or_view(self):
+    def test_payload_view_says_what_to_use_instead(self):
+        with self.assertRaises(snap.subcommands.UsageError) as caught:
+            snap.subcommands.split_command(["payload", "view", "--remote", "r"])
+        self.assertIn("payload view was removed in 0.12", str(caught.exception))
+
+    def test_payload_needs_gc_or_verify(self):
         for argv in (["payload"], ["payload", "delete"]):
             rc, out, err = _main(*argv)
             self.assertEqual(rc, snap.EXIT_USAGE)
-            self.assertIn("payload needs one of: gc, verify, view", err)
+            self.assertIn("payload needs one of: gc, verify", err)
 
     def test_the_options_typed_are_recorded(self):
         args, _ = _parse("restore", "--remote", "r", "--into", "d", "--payload-grace-days", "7")
@@ -85,8 +88,6 @@ class OldModeFlagTests(unittest.TestCase):
         self.assertEqual((args.mode, args.restore_drill), ("drill", "4"))
         args, _ = _parse("--payload-verify=all", "--remote", "r")
         self.assertEqual((args.mode, args.payload_verify), ("verify", "all"))
-        args, _ = _parse("--payload-view", "--remote", "r")
-        self.assertEqual((args.mode, args.payload_view), ("view", "snapshot"))
         args, _ = _parse("--remote", "r", "--payload-verify", "5")
         self.assertEqual(args.payload_verify, "5")
 
@@ -120,7 +121,7 @@ class HelpTests(unittest.TestCase):
     def test_the_plain_help_lists_the_commands(self):
         rc, out, err = _main("--help")
         flat = " ".join(out.split())
-        for word in ("restore", "drill", "status", "maintain", "payload gc", "payload verify", "payload view"):
+        for word in ("restore", "drill", "status", "maintain", "payload gc", "payload verify"):
             self.assertIn(word, flat)
         self.assertIn("a bare run is 'snapshot'", flat)
 

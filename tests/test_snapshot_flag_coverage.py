@@ -66,8 +66,6 @@ ACCEPTED = {
            "--payload-grace-days", "--payload-keep", "--vault"},
     "verify": {"--allow-low-disk", "--allow-shared-remote", "--allow-synced", "--exclude", "--exit-warnings", "--json",
                "--payload-jobs", "--payload-rehash", "--payload-report-days", "--payload-skip-changing", "--vault"},
-    "view": {"--allow-shared-remote", "--allow-synced", "--exit-warnings", "--json", "--payload-view-name",
-             "--payload-view-replace", "--vault"},
 }
 MODE_LINES = {
     "restore": ["restore", "--remote", "r", "--into", "d"],
@@ -76,7 +74,6 @@ MODE_LINES = {
     "maintain": ["maintain"],
     "gc": ["payload", "gc", "--remote", "r"],
     "verify": ["payload", "verify", "all", "--remote", "r"],
-    "view": ["payload", "view", "x", "--remote", "r"],
 }
 
 

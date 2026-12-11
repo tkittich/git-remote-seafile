@@ -20,6 +20,7 @@ from . import profile
 from . import payload_guards
 from . import payload_manifest
 from . import payload_upload
+from . import vault_store
 
 
 # -- Payload retention ---------------------------------------------------------
@@ -782,3 +783,21 @@ def payload_gc(
           f"{remote_ops.human_bytes(freed)}; quota is released at once, disk after the library's history "
           f"expires and the server's GC runs")
     return 0
+
+
+def payload_command(args: argparse.Namespace) -> int | None:
+    """Run a payload sub-command (verify, retention); ``None`` for a snapshot run."""
+    vault = vault_store.expand_path(args.vault) if args.vault else None
+    if args.payload_verify is not None:
+        return payload_verify(
+            args.remote, vault, count=args.payload_verify, allow_low_disk=args.allow_low_disk
+        )
+    if args.payload_gc:
+        return payload_gc(
+            args.remote, vault, delete=args.payload_delete,
+            grace_days=args.payload_grace_days, keep=args.payload_keep, keep_days=args.payload_keep_days,
+            accept_loss=args.payload_accept_loss, accepted=args.payload_accept_rewrite,
+            allow_low_disk=args.allow_low_disk,
+            allow_non_owner=args.payload_allow_non_owner,
+        )
+    return None

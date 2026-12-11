@@ -29,8 +29,8 @@ PAYLOAD_EPILOG = (
     "seafile:// remote. Files of 64 MiB or more, and 4 MiB or more that do not\n"
     "compress, go to Seafile by hash instead of through git; a tree with no such\n"
     "file is snapshotted exactly as without it. --no-payload turns it off, and a\n"
-    "complete real run remembers the setting. restore, payload verify,\n"
-    "payload gc and payload view act on a remote's payload; see PAYLOAD.md.\n"
+    "complete real run remembers the setting. restore, payload verify and\n"
+    "payload gc act on a remote's payload; see PAYLOAD.md.\n"
 )
 
 
@@ -42,7 +42,6 @@ PAYLOAD_DEFAULT_NOTICE = (
 
 def add_payload_groups(parser: Any) -> None:
     """Every payload option, in two help groups: taking a snapshot, and tools."""
-    from . import payload_view_run
     mode_group = parser.add_argument_group(
         "payload mode: large files stored by hash instead of through git",
         "On by default (auto) when there is a seafile:// remote and the run pushes; "
@@ -55,10 +54,9 @@ def add_payload_groups(parser: Any) -> None:
     tools_group = parser.add_argument_group(
         "payload tools: act on a remote's payload (no snapshot is taken)",
         "Each needs --remote. Reports and verification change nothing; "
-        "--payload-delete and payload view write only what they say.",
+        "--payload-delete writes only what it says.",
     )
     payload_gc_run.add_payload_gc_arguments(tools_group)
-    payload_view_run.add_payload_view_arguments(tools_group)
 
 
 def add_payload_arguments(parser: Any) -> None:

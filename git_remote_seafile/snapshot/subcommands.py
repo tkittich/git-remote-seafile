@@ -44,9 +44,6 @@ COMMANDS: tuple[Command, ...] = (
     Command("verify", ("payload", "verify"), "--payload-verify",
             "download N randomly chosen payload objects (default 20, or 'all') of the newest snapshot of "
             "--remote and check each against its SHA-256. Needs --remote"),
-    Command("view", ("payload", "view"), "--payload-view",
-            "build a browsable directory of real file names for a snapshot of --remote (a branch name, or one "
-            "like snapshot~2; default 'snapshot'), by server-side copy; a convenience view, not a restore"),
 )
 BY_MODE = {command.mode: command for command in COMMANDS}
 FIRST_WORDS = {command.words[0] for command in COMMANDS}
@@ -54,7 +51,7 @@ LEGACY = {command.legacy: command for command in COMMANDS if command.legacy}
 
 #: The options that are a command's value rather than a switch: the optional operand of the legacy flag
 #: becomes the command's positional (``--payload-verify all`` -> ``payload verify all``).
-LEGACY_OPERAND = {"--restore-drill", "--payload-verify", "--payload-view"}
+LEGACY_OPERAND = {"--restore-drill", "--payload-verify"}
 
 #: What a command reads beyond its own operands.  A snapshot run reads everything except the options below.
 #: Found by running every option against every mode (``tests/test_snapshot_flag_coverage.py`` does it again,
@@ -81,16 +78,11 @@ ALLOWED: dict[str, frozenset[str]] = {
         "--remote", "--vault", "--allow-low-disk", "--allow-shared-remote", "--allow-synced", "--exclude",
         "--payload-jobs", "--payload-rehash", "--payload-report-days", "--payload-skip-changing",
     },
-    "view": EVERY_COMMAND | {
-        "--remote", "--vault", "--allow-shared-remote", "--allow-synced", "--payload-view-name",
-        "--payload-view-replace",
-    },
 }
 #: What only some other command reads, so a snapshot run does not.
 NOT_SNAPSHOT = frozenset({
     "--into", "--ref", "--verify", "--only", "--full-repack", "--payload-delete", "--payload-keep", "--payload-keep-days", "--payload-no-vault",
-    "--payload-accept-loss", "--payload-accept-rewrite", "--payload-allow-non-owner", "--payload-grace-days", "--payload-view-name",
-    "--payload-view-replace",
+    "--payload-accept-loss", "--payload-accept-rewrite", "--payload-allow-non-owner", "--payload-grace-days",
 })
 
 
@@ -115,8 +107,10 @@ def split_command(argv: list[str]) -> tuple[str, list[str], list[str]]:
     if argv and argv[0] in FIRST_WORDS | {"snapshot"}:
         first = argv[0]
         if first == "payload":
-            if len(argv) < 2 or argv[1] not in ("gc", "verify", "view"):
-                raise UsageError("payload needs one of: gc, verify, view")
+            if argv[1:2] == ["view"]:
+                raise UsageError("payload view was removed in 0.12; `restore --only PATH --into DIR` gets files back")
+            if len(argv) < 2 or argv[1] not in ("gc", "verify"):
+                raise UsageError("payload needs one of: gc, verify")
             return argv[1], argv[2:], []
         return first, argv[1:], []
     found: list[tuple[int, str]] = []

@@ -262,9 +262,6 @@ OPERAND = {
                "how many randomly chosen payload objects to download and check (default 20, or 'all'); "
                "the server cannot report a content hash, so this is the only way to find an object that "
                "was damaged after it was stored"),
-    "view": ("payload_view", "REF", "snapshot",
-             "the snapshot to build the view of: a branch name, or one like snapshot~2 (default: the "
-             "'snapshot' branch), beside the vault as <path>-view/<name>. No data is transferred"),
 }
 
 _DESCRIPTION = (
@@ -367,7 +364,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """A command line as the flat namespace the run code reads.
 
     ``args.mode`` is the command, ``args.restore`` / ``status`` / ``maintain`` / ``payload_gc`` are true for
-    their commands, and ``restore_drill`` / ``payload_verify`` / ``payload_view`` hold the operand of theirs
+    their commands, and ``restore_drill`` / ``payload_verify`` hold the operand of theirs
     (None otherwise).  ``args.given`` names the options typed on the command line, which is what
     ``cli_checks.validate_args`` checks against :data:`subcommands.ALLOWED`.
     """
@@ -392,7 +389,7 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     args.status = mode == "status"
     args.maintain = mode == "maintain"
     args.payload_gc = mode == "gc"
-    for flag_mode, dest in (("drill", "restore_drill"), ("verify", "payload_verify"), ("view", "payload_view")):
+    for flag_mode, dest in (("drill", "restore_drill"), ("verify", "payload_verify")):
         if mode != flag_mode:
             setattr(args, dest, None)
     return args

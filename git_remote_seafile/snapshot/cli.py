@@ -21,7 +21,7 @@ from . import payload_guards
 from . import mtimes
 from . import payload_upload
 from . import payload_cli
-from . import payload_view_run
+from . import payload_gc_run
 from . import remote_ops
 from . import placement
 from . import status
@@ -81,7 +81,7 @@ def run_command(args: argparse.Namespace) -> int:
             # on a typo; gemini-4-hydrogen-E5).
             print(f"Error: {exc}", file=sys.stderr)
             return runreport.EXIT_USAGE
-        payload_rc = payload_view_run.payload_command(args)
+        payload_rc = payload_gc_run.payload_command(args)
         if payload_rc is not None:
             return payload_rc
         if args.restore_drill is not None:

@@ -13,7 +13,6 @@ from . import stage
 from . import mtimes
 from . import payload_gc_run
 from . import payload_cli
-from . import payload_view_run
 from . import remote_ops
 from . import subcommands
 from . import restore_run
@@ -79,7 +78,7 @@ def validate_args(args: argparse.Namespace) -> None:
          if len(args.mode_flags) > 1 else [])
         + options_for_other_commands(args)
         + payload_gc_run.payload_gc_conflicts(args) + payload_cli.payload_conflicts(args)
-        + payload_view_run.payload_view_conflicts(args) + mtimes.mtimes_conflicts(args)
+        + mtimes.mtimes_conflicts(args)
         + local_snapshot_problems(args)
     )
     # Missing operands are a wrong command line too: exit 2, not the 1 of a failed run (fable-E3).

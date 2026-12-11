@@ -22,7 +22,6 @@ DRILL = ["drill", "--remote", "r"]
 RESTORE = ["restore", "--remote", "r", "--into", "d"]
 GC = ["payload", "gc", "--remote", "r"]
 VERIFY = ["payload", "verify", "all", "--remote", "r"]
-VIEW = ["payload", "view", "x", "--remote", "r"]
 
 #: (mode line, mode named in the message, the options refused there with a value that parses)
 REFUSED = (
@@ -38,11 +37,6 @@ REFUSED = (
     (VERIFY, "payload verify", [("--source", "s"), ("--branch", "b"), ("--code-remote", "c"),
                                   ("--default-excludes",), ("--message", "m"), ("--reset-to-remote",),
                                   ("--no-repack",), ("--no-object-compression",), ("--rebuild-index",)]),
-    (VIEW, "payload view", [("--source", "s"), ("--branch", "b"), ("--code-remote", "c"), ("--exclude", "e"),
-                              ("--default-excludes",), ("--message", "m"), ("--reset-to-remote",), ("--no-repack",),
-                              ("--no-object-compression",), ("--rebuild-index",), ("--allow-low-disk",),
-                              ("--payload-jobs", "2"), ("--payload-rehash",), ("--payload-skip-changing",),
-                              ("--payload-report-days", "3")]),
     (["--no-push"], "--no-push", [("--payload-jobs", "2"), ("--payload-auto-ratio", "0.5"),
                                   ("--payload-skip-changing",), ("--payload-rehash",)]),
 )
@@ -88,7 +82,6 @@ class UnusedOptionTests(unittest.TestCase):
             ["status", "--remote", "r", "--exclude", "x", "--payload-min-size", "1M"],
             ["maintain", "--full-repack", "--allow-synced"],
             [*GC, "--vault", "v", "--allow-low-disk", "--payload-keep", "2"],
-            [*VIEW, "--vault", "v", "--payload-view-name", "n", "--payload-view-replace"],
             [*RESTORE, "--ref", "x", "--allow-low-disk"],
             ["--no-push"],
             ["--remote", "r", "--payload-jobs", "2", "--payload-rehash", "--message", "m"],

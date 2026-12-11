@@ -147,7 +147,7 @@ class JsonTests(_ReportFixture):
         args = argparse.Namespace(
             json=True, exit_warnings=True,
             restore=None, maintain=False, payload_verify=None,
-            payload_view=None, payload_gc=False, restore_drill=None,
+            payload_gc=False, restore_drill=None,
         )
         real_stdout, real_stderr = sys.stdout, sys.stderr
 
