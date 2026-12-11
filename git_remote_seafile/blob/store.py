@@ -515,8 +515,9 @@ class Store:
             where = self.blob_path(ref)
             self._prove_by_reading(
                 ref, size, where, what=str(ref),
-                then=f"the file was left as it is, and a later put will count it as present: delete {where} "
-                     "in the library by hand and run again")
+                then=f"the file was left as it is, and a later put will count it as present. Check it with "
+                     f"`sfblob raw verify --deep {ref}`; if that fails too, delete {where} in the library by hand "
+                     "and run again")
         return True
 
     def _upload_temporary(self, path: Path, size: int, ref: refs.Ref, directory: str,
