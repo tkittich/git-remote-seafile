@@ -181,6 +181,17 @@ the list; read it before trusting a stub-green change to server semantics.
 real data**, even to test. Read-only commands (`--payload-verify`, report-only
 `--payload-gc`, `--restore` into a new directory) are fine.
 
+## Edge cases, root classes and designs
+
+- **Every find is written down the same day, unasked.** A bug, race, limitation, review finding or surprise from a test or a real run
+  gets a row in `EDGE_CASES.md` (with the test that pins it, or "none" and why; a LIMIT row too) and a place in its class in
+  `ROOT_CLASSES.md` in the specs tree, adding a class when none fits. A reviewer's finding counts; so does a design finding. Do not wait
+  to be asked: this was missed during the format 2 design reviews (2026-12-11) and the maintainer had to ask.
+- **Every design is checked against `ROOT_CLASSES.md` before a reviewer sees it.** Walk each class A to the last and write, in the
+  design, how it answers that class and what it leaves (the table in `DESIGN_0.12_REDESIGN.md` section 3.10 is the model). A new section
+  or a change to a reviewed section gets the walk again. Most of the findings of the first reviews of format 2 were repeats of a class
+  already on that page.
+
 ## Review rounds
 
 - **A triage that accepts a finding gives it a ROADMAP §1 row the same day**, or writes
