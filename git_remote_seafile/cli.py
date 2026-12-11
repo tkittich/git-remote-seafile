@@ -793,6 +793,18 @@ def _cmd_gc(rest: list[str]) -> int:
     return 0
 
 
+def _repair_format_2(helper: RemoteHelper, dry_run: bool) -> int:
+    from . import repair2
+    from .upgrade2 import UpgradeError
+
+    try:
+        text = repair2.repair(helper.client, helper.repo_id, helper.repo_path, dry_run=dry_run, say=lambda line: print(line))
+    except (UpgradeError, SeafileAPIError) as ex:
+        return _error(str(ex))
+    print(text)
+    return 1 if dry_run and "nothing to repair" not in text else 0
+
+
 def _cmd_repair(rest: list[str]) -> int:
     positional = _positional_args(rest)
     if not positional:
@@ -803,6 +815,8 @@ def _cmd_repair(rest: list[str]) -> int:
         from .config import RemoteConfig, remote_name_for_url
         from .repair import repair_remote
         helper = RemoteHelper("repair", url)
+        if repolog.read_head(helper.client, helper.repo_id, helper.repo_path) is not None:
+            return _repair_format_2(helper, dry_run)
         res = repair_remote(
             helper.client,
             helper.repo_id,

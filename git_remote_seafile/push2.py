@@ -133,8 +133,12 @@ def _have(sha: str) -> bool:
 
 
 def _upload_one(helper: Any, folder: str, pack_path: Path, idx_path: Path, stem: str, start: int) -> repolog.Pack:
+    return upload_pack(helper.client, helper.repo_id, folder, pack_path, idx_path, stem, start)
+
+
+def upload_pack(client: Any, repo_id: str, folder: str, pack_path: Path, idx_path: Path, stem: str, start: int) -> repolog.Pack:
     """Upload a pack and its index under a name nobody has used, and check the server lists both at the right size."""
-    client = helper.client
+    helper = type("Target", (), {"repo_id": repo_id})()
     size, idx_size = pack_path.stat().st_size, idx_path.stat().st_size
     digest = _sha256(pack_path)
     last: "Exception | None" = None
@@ -326,4 +330,4 @@ def _max_pack_bytes(helper: Any) -> "int | None":
         return None
 
 
-__all__ = ["Update", "creates_format_2", "dry_run", "push"]
+__all__ = ["Update", "creates_format_2", "dry_run", "push", "upload_pack"]

@@ -139,6 +139,9 @@ class _Walk:
         return done.returncode == 0
 
 
+Walk = _Walk          # public for the commands that check a repository against its packs (repair)
+
+
 def _side_name(name: str, taken: "set[str]") -> str:
     """``<name>-from-old-client``, numbered when that is taken, and never a name git could not hold beside a ref of the log."""
     base = f"{name}-from-old-client"
