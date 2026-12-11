@@ -216,6 +216,21 @@ class UnreliableServerTests(Base):
         self.assertEqual(self.head().state.refs["refs/heads/main"], B)
         self.assertEqual(self.log_names(), [self.path(0), self.path(1), self.path(2)])
 
+    def test_a_creation_whose_first_write_was_damaged_is_written_on(self):
+        self.stub.faults["corrupt_upload"] = "/log/"
+        won = self.commit("refs/heads/main", A)          # entry 0 is stored damaged; the writer goes on at 1
+        self.assertEqual(won.seq, 1)
+        self.assertEqual(self.head().state.refs, {"refs/heads/main": A})
+
+    def test_a_log_of_nothing_but_damaged_entries_is_empty_only_while_it_is_short(self):
+        for seq in range(repolog.VOID_ONLY_MAX):
+            self.files[self.path(seq)] = b"damaged"
+        head = self.head()
+        self.assertEqual((head.seq, head.top, head.state.refs), (-1, repolog.VOID_ONLY_MAX - 1, {}))
+        self.files[self.path(repolog.VOID_ONLY_MAX)] = b"damaged"
+        with self.assertRaisesRegex(repolog.LogDamaged, "can be read, and"):
+            self.head()
+
     def test_a_damaged_newest_entry_leaves_the_one_before_it_current(self):
         self.commit("refs/heads/main", A)
         self.commit("refs/heads/main", B)

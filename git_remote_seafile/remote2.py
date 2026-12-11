@@ -78,7 +78,7 @@ def remember_seen(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Hea
 def remember_head(helper: Any, head: repolog.Head) -> None:
     """Record a head this machine has just written as seen."""
     git_dir = _clone_dir()
-    if git_dir is not None:
+    if git_dir is not None and head.seq >= 0:
         remember_seen(git_dir, helper.repo_id, helper.repo_path, head)
 
 
@@ -118,7 +118,7 @@ def accept_rollback(helper: Any) -> str:
         return "This clone has not seen this repository's log: there is nothing to accept."
     head = repolog.read_head(helper.client, helper.repo_id, helper.repo_path)
     forget_seen(git_dir, helper.repo_id, helper.repo_path)
-    if head is None:
+    if head is None or head.seq < 0:
         return f"This clone had seen entry {seen[0]}; the repository has no log now, and this clone accepts that."
     remember_seen(git_dir, helper.repo_id, helper.repo_path, head)
     return f"This clone had seen entry {seen[0]}; the repository is at entry {head.seq}, and this clone accepts that."
@@ -141,7 +141,7 @@ def list_refs(helper: Any, head: repolog.Head) -> None:
     out.write("\n")
     out.flush()
     git_dir = _clone_dir()
-    if git_dir is not None:
+    if git_dir is not None and head.seq >= 0:
         remember_seen(git_dir, helper.repo_id, helper.repo_path, head)
 
 

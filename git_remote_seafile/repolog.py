@@ -31,6 +31,8 @@ FORMAT = 2
 SHARD_SIZE = 1000
 #: A head is a few tens of kilobytes; this only bounds what a planted file can make a reader hold.
 MAX_ENTRY_BYTES = 64 * 1024 * 1024
+#: A log of at most this many entries, all of them damaged, is a creation that failed and not a repository that lost its state.
+VOID_ONLY_MAX = 3
 #: How often :func:`commit` starts again after another writer took the number.
 COMMIT_TRIES = 50
 
@@ -119,7 +121,7 @@ class State:
 
 @dataclass(frozen=True)
 class Head:
-    """The newest entry that can be read, and the highest number in use (higher if that one is void)."""
+    """The newest entry that can be read, and the highest number in use (higher if that one is void).  ``seq`` is -1 and the state empty when every entry so far was damaged."""
 
     seq: int
     digest: str
@@ -305,7 +307,11 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
         raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}")
     found = reader.newest_at_or_below(top)
     if found is None:
-        raise LogDamaged(f"no log entry of {repo_path} can be read")
+        if top < VOID_ONLY_MAX:
+            # Every write so far was damaged on its way (a repository whose creation failed): there is no state yet, and the numbers
+            # used stay used.  Found by the random writers of tests/test_log_random.py: this used to make the repository unusable for good.
+            return Head(seq=-1, digest="", state=State(), top=top)
+        raise LogDamaged(f"no log entry of {repo_path} can be read, and {top + 1} are there")
     seq, digest, parent, state = found
     below = reader.newest_at_or_below(seq - 1)
     expected = below[1] if below else ""
@@ -381,7 +387,7 @@ def commit(
     """
     for _attempt in range(tries):
         parent = read_head(client, repo_id, repo_path)
-        wanted = change(None if parent is None else replace(parent.state, refs=dict(parent.state.refs)))
+        wanted = change(None if parent is None or parent.seq < 0 else replace(parent.state, refs=dict(parent.state.refs)))
         won = append(client, repo_id, repo_path, parent, wanted)
         if won is not None:
             return won
