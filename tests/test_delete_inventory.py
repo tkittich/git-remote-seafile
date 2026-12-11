@@ -75,7 +75,6 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("snapshot/payload_gc_run.py", "payload_gc", "rename_entry"): (3, "content", "residual", "an unused object aside under this run's id, a used one back, and one of unknown age to a new id: a rename loses no bytes"),
     ("snapshot/payload_gc_run.py", "payload_gc", "overwrite"): (1, "own", "residual", "this run's file, restamped; a lost write shortens the grace period by the run's length (P27)"),
     ("snapshot/payload_guards.py", "_write_json_marker", "overwrite"): (1, "shared", "residual", "small state files, read back"),
-    ("snapshot/payload_guards.py", "write_commit_seen", "delete_entry"): (1, "copy", "residual", "merged copies of the commit-seen state"),
     ("snapshot/payload_repair.py", "repair_object", "overwrite"): (1, "content", "residual", "a damaged object under 1 GiB, overwritten with bytes proven to hash to its name; a folder under the name is refused"),
     ("snapshot/payload_restore.py", "take_back_aside", "rename_entry"): (1, "content", "safe", "a set-aside object back onto its name: a taken name makes a copy"),
     ("snapshot/payload_upload.py", "_commit_object", "delete_entry"): (1, "own", "safe", "the own temporary"),

@@ -71,7 +71,7 @@ ALLOWED: dict[str, frozenset[str]] = {
     },
     "gc": EVERY_COMMAND | {
         "--remote", "--vault", "--allow-low-disk", "--allow-synced",
-        "--payload-grace-days", "--payload-keep", "--payload-keep-days", "--payload-delete", 
+        "--payload-grace-days", "--payload-keep", "--payload-delete", 
         "--payload-accept-loss", "--payload-accept-rewrite", 
     },
     "verify": EVERY_COMMAND | {
@@ -81,7 +81,7 @@ ALLOWED: dict[str, frozenset[str]] = {
 }
 #: What only some other command reads, so a snapshot run does not.
 NOT_SNAPSHOT = frozenset({
-    "--into", "--ref", "--verify", "--only", "--full-repack", "--payload-delete", "--payload-keep", "--payload-keep-days", 
+    "--into", "--ref", "--verify", "--only", "--full-repack", "--payload-delete", "--payload-keep", 
     "--payload-accept-loss", "--payload-accept-rewrite", "--payload-grace-days",
 })
 

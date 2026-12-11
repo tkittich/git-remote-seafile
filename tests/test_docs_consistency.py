@@ -914,15 +914,6 @@ class TestProseNumbersMatchTheirConstants(unittest.TestCase):
         assert rest == 0, f"{size} is not a whole number of MiB; teach this test the new unit"
         return f"{mib} MiB"
 
-    def test_the_clock_skew_bound_in_payload_md(self):
-        import git_remote_seafile.snapshot as snap
-
-        seconds = int(snap._MAX_CLOCK_SKEW_SECONDS)
-        words = {3600: "an hour", 86400: "a day"}.get(seconds)
-        self.assertIsNotNone(words, f"{seconds} s: teach this test how PAYLOAD.md words it")
-        self.assertIn(f"differ by more than {words}", self._flat("PAYLOAD.md"))
-
-
     def test_the_pack_split_numbers_in_design_md(self):
         from git_remote_seafile.diagnose import RESET_MEANS_LIMIT_BYTES, SPLIT_FLOOR_BYTES
         from git_remote_seafile.helper import MAX_PACK_SPLITS

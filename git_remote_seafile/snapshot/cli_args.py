@@ -348,6 +348,7 @@ REMOVED_OPTIONS = {
     "--allow-shared-remote": "a snapshot holds your ignored files (.env, keys) and is never pushed where the code goes",
     "--payload-allow-non-owner": "run payload gc as the library's owner, who sees every snapshot",
     "--payload-no-vault": "--payload-delete always needs --vault, so that a snapshot not pushed yet is seen",
+    "--payload-keep-days": "keep snapshots by number with --payload-keep N, or keep every one (the default)",
 }
 
 

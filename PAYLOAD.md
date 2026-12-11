@@ -283,10 +283,6 @@ reports; with `--payload-delete` it **sets aside, and in a later run deletes**:
 - assumed: listings and ref reads are current, and no push takes a day between
   checking an object and writing its ref. A `--payload-delete` run of 0.10.9 or
   older on the same vault still deletes at once;
-- **the age rule (`--payload-keep-days`) reads this machine's idea of the server's clock**, so a run with it
-  that deletes stops, with nothing moved or deleted, when the server sent no `Date` header or when the
-  server's clock and this machine's differ by more than an hour
-  (`test_a_delete_with_the_age_rule_is_refused_when_the_server_clock_is_more_than_an_hour_away`);
 - it reads the manifest of **every commit reachable from every branch and tag of the remote**
   (fetched into a scratch repository, with `SEAFILE_STRICT_REFS=1` so the helper's
   listing fails rather than skip a ref it cannot read -- a skipped branch would make
