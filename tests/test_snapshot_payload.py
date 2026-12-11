@@ -2776,7 +2776,7 @@ class PayloadRetentionTests(_PayloadFixture):
 
         self.assertEqual(snap.repair_object(Fake([]), "r", "/d", folder, "f.bin", sha, len(data), None), "fresh")
         again = Fake([{"name": sha, "size": len(data)}])
-        self.assertEqual(snap.repair_object(again, "r", "/d", folder, "f.bin", sha, len(data), None), "stored")
+        self.assertEqual(snap.repair_object(again, "r", "/d", folder, "f.bin", sha, len(data), None), "present")
         self.assertEqual([c for c in again.calls if c != "list"], [])
         a_folder = Fake([{"name": sha, "type": "dir"}])
         self.assertTrue(snap.repair_object(a_folder, "r", "/d", folder, "f.bin", sha, len(data), None).startswith("failed:"))
