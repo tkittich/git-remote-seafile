@@ -81,7 +81,7 @@ class TestStatusCountsWhatTheNextSnapshotChanges(_SnapshotFixture):
                     "deleted": len(recorded - set(now)),
                     "changed": len([p for p in recorded & set(now) if now[p] != before.get(p)]),
                 }
-                rc, out, err = self.run_tool("--source", src, "--vault", vault, "--status", "--json")
+                rc, out, err = self.run_tool("status", "--source", src, "--vault", vault, "--json")
                 self.assertEqual(rc, 0, f"seed {seed}: status failed\n{out}\n{err}")
                 status = json.loads(out)["result"]["status"]
                 got = {key: status[key] for key in expect}

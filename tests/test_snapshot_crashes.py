@@ -45,7 +45,7 @@ class CrashTests(unittest.TestCase):
     def test_restore_into_an_existing_file_is_a_message(self):
         target = self.tmp / "afile"
         target.write_bytes(b"x")
-        rc, _out, err = run_tool("--restore", "--remote", self.tmp / "no-such-remote.git", "--into", target)
+        rc, _out, err = run_tool("restore", "--remote", self.tmp / "no-such-remote.git", "--into", target)
         self.assertNotEqual(rc, 0)
         self.assertIn("not a directory", err)
         self.assertNotIn("Traceback", err)
@@ -54,7 +54,7 @@ class CrashTests(unittest.TestCase):
         def refuse(self):                 # what POSIX raises for ~name; Windows just guesses a folder
             raise RuntimeError("Could not determine home directory.")
         with unittest.mock.patch.object(pathlib.Path, "expanduser", refuse):
-            rc, _out, err = run_tool("--restore", "--remote", self.tmp / "r.git", "--into", "~nosuchuser-grs/x")
+            rc, _out, err = run_tool("restore", "--remote", self.tmp / "r.git", "--into", "~nosuchuser-grs/x")
         self.assertNotEqual(rc, 0)
         self.assertIn("nosuchuser-grs", err)
         self.assertNotIn("Traceback", err)

@@ -194,10 +194,10 @@ is renamed rather than refused, the listing endpoint ignores paging
 parameters. CONTRIBUTING.md ("Testing against a real Seafile server") carries
 the list; read it before trusting a stub-green change to server semantics.
 
-**Never run anything that deletes or rewrites data (`--payload-gc --payload-delete`,
+**Never run anything that deletes or rewrites data (`payload gc --payload-delete`,
 `--payload-keep`, library deletes) against a library that holds
-real data**, even to test. Read-only commands (`--payload-verify`, report-only
-`--payload-gc`, `--restore` into a new directory) are fine.
+real data**, even to test. Read-only commands (`payload verify`, report-only
+`payload gc`, `restore` into a new directory) are fine.
 
 ## Review rounds
 

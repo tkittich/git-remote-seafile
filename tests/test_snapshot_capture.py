@@ -199,7 +199,7 @@ class ResumedRestoreTests(_Fixture):
 
     def test_an_unfinished_restore_is_not_continued_from_something_else(self):
         into = self._failed_restore()
-        rc, out, err = self.run_tool("--restore", "--remote", self.remote + "-other", "--into", into)
+        rc, out, err = self.run_tool("restore", "--remote", self.remote + "-other", "--into", into)
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("it was made from", err)
         manifest = into / snap.payload_upload.PAYLOAD_MANIFEST

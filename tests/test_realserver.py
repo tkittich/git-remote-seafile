@@ -631,16 +631,16 @@ class RealServerTests(unittest.TestCase):
         self.assertEqual(sorted(stored.values()), [3 * 1024 * 1024, 5 * 1024 * 1024])
 
         into = self.tmp / "payload_restored"
-        self.assertEqual(self._snap("--restore", "--remote", remote, "--into", into), 0)
+        self.assertEqual(self._snap("restore", "--remote", remote, "--into", into), 0)
         self.assertEqual(self._tree(into), self._tree(src))
-        self.assertEqual(self._snap("--payload-verify", "all", "--remote", remote), 0)
+        self.assertEqual(self._snap("payload", "verify", "all", "--remote", remote), 0)
 
         # An unchanged payload uploads nothing: a second run adds no object.
         (src / "small.txt").write_bytes(b"changed\n")
         self.assertEqual(self._snap(*args), 0)
         self.assertEqual(self._objects("pvault"), stored)
         again = self.tmp / "payload_restored_again"
-        self.assertEqual(self._snap("--restore", "--remote", remote, "--into", again), 0)
+        self.assertEqual(self._snap("restore", "--remote", remote, "--into", again), 0)
         self.assertEqual((again / "small.txt").read_bytes(), b"changed\n")
 
     def test_payload_gc_removes_only_the_unreferenced_object_after_the_grace_period(self):
@@ -667,8 +667,7 @@ class RealServerTests(unittest.TestCase):
         self.client.mkdir_p(self.rid, f"{objects}/{sha[:2]}")
         self.client.upload_file(self.rid, f"{objects}/{sha[:2]}", sha, orphan, replace=True)
 
-        gc = ("--payload-gc", "--remote", remote, "--payload-delete",
-              "--payload-grace-days", "1", "--vault", str(vault))
+        gc = ("payload", "gc", "--remote", remote, "--payload-delete", "--payload-grace-days", "1", "--vault", str(vault))
         self.assertEqual(self._snap(*gc), 0)
         self.assertIn(sha, self._objects("gcvault"), "the first run may only mark")
 
@@ -684,7 +683,7 @@ class RealServerTests(unittest.TestCase):
         self.assertEqual(self._objects("gcvault"), kept)
 
         into = self.tmp / "gc_restored"
-        self.assertEqual(self._snap("--restore", "--remote", remote, "--into", into), 0)
+        self.assertEqual(self._snap("restore", "--remote", remote, "--into", into), 0)
         self.assertEqual(self._tree(into), self._tree(src))
 
 

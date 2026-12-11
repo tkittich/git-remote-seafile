@@ -278,7 +278,7 @@ reports; with `--payload-delete` it **sets aside, and in a later run deletes**:
   and re-read the refs every 25 objects, and a snapshot that reused an object in
   between ended with success and without the object (reproduced);
 - a push that lands just as an object is renamed aside names an object that is set
-  aside: nothing is lost, `restore` and `--payload-verify` read the aside copy (read
+  aside: nothing is lost, `restore` and `payload verify` read the aside copy (read
   only, checked by hash), and the next `--payload-delete` run renames it back;
 - assumed: listings and ref reads are current, and no push takes a day between
   checking an object and writing its ref. A `--payload-delete` run of 0.10.9 or

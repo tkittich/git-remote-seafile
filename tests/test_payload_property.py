@@ -95,7 +95,7 @@ class PayloadRoundTrip(payload._PayloadFixture):
                 "--payload-min-size", THRESHOLD)
             self.assertEqual(rc, 0, f"{where}: the snapshot failed\n{out[-300:]}\n{err[-300:]}")
             into = self.case / f"restored-{seed}-{step}"
-            rc, out, err = self.run_tool("--restore", "--remote", self.remote, "--into", into)
+            rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", into)
             self.assertEqual(rc, 0, f"{where}: the restore failed\n{out[-300:]}\n{err[-300:]}")
             # a folding disk keeps the index's first spelling of a renamed-by-case file (core.ignorecase): compare folded
             disk = {p.lower(): d for p, d in _disk(self.plain).items()}

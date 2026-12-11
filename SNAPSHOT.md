@@ -267,11 +267,11 @@ silent it refuses instead:
   `seafile://` remote) ends the run with a `Warning:` naming `--remote seafile://<library>/<name>-vault`,
   so `--exit-warnings` returns 3: a backup that stays on the machine it protects must not look
   healthy. `--no-push` on purpose keeps the quiet line.
-- **Flags that would be ignored are errors.** `--ref` without `--restore` is
+- **Flags that would be ignored are errors.** `--ref` without `restore` is
   the sharp one: a run meant to restore an *old* snapshot would otherwise
   quietly take a *new* one. The snapshot-only and restore-only flag sets are
   mutually rejected — including `--source`/positional `SOURCE` under
-  `--restore`.
+  `restore`.
 - **The vault's remote may not be one of the source's own code remotes.**
   A whole-tree backup legitimately contains `.env`, keys and build artefacts;
   pushing it where the code goes is almost never intended. The refusal names
@@ -281,11 +281,10 @@ silent it refuses instead:
 
 ### Commands, and the options each one reads
 
-Since 0.11 the tool has commands, named by the first word: `git seafile-snapshot` (a bare run is `snapshot`),
-`restore`, `drill`, `status`, `maintain` and `payload gc|verify|view`. They replace the mode flags `--restore`,
-`--restore-drill`, `--status`, `--maintain`, `--payload-gc`, `--payload-verify` and `--payload-view`, which still choose
-their command in 0.11 and print a `Notice:` on stderr; from 0.12 they are refused (UPGRADING). A directory named like a
-command is given as `--source restore` or `snapshot ./restore`.
+The tool has commands, named by the first word: `git seafile-snapshot` (a bare run is `snapshot`),
+`restore`, `drill`, `status`, `maintain` and `payload gc|verify`. The mode flags of 0.10 (`--restore` for `restore`, and so on)
+are refused, naming the command to type (UPGRADING). A directory named like a command is given as `--source restore` or
+`snapshot ./restore`.
 
 A snapshot run reads every option except the ones that belong to another command. The other commands read a subset, and
 the rest is refused: `Error: --x does not apply to restore (it is an option of: snapshot)`, exit 2. The table is
@@ -332,9 +331,9 @@ depend on the mode (a snapshot: `files`, `bytes`, `commit`, `pushed`,
 can be compared the counts are `null`, never `0`). The keys
 of a mode are only ever added to.
 
-### `--status`, and how far its answer reaches
+### `status`, and how far its answer reaches
 
-`--status` answers "is my backup current?" without staging, hashing or uploading
+`status` answers "is my backup current?" without staging, hashing or uploading
 anything. The last snapshot's time and size come from the vault; the settings it
 prints are resolved through the same ladder a run uses, so they are what the next
 run would do, not what the vault merely remembers. The change comparison is against
@@ -613,7 +612,7 @@ unreachable that day, so this is the server-independent half).** A tree on T: (F
   new manifest) *because* the file was younger than the margin; after an hour the same edit
   would pass, which is the documented blind spot (`--payload-rehash`, `--rebuild-index`).
 * The restore was byte-exact, `payload verified: 2 file(s), SHA-256 matches the manifest`, the
-  recorded modification times were restored, and `--payload-verify all` passed. 4 of 4 and 5
+  recorded modification times were restored, and `payload verify all` passed. 4 of 4 and 5
   of 5 restored files equal their source by SHA-256.
 * **Not measured:** a payload file over 4 GiB on exFAT (chunked upload to a real server) and
   the real server's own limits; both wait for the server.
@@ -702,7 +701,7 @@ snapshot 2026-10-10T21:45:46+02:00 on laptop-b
 ## 7. Restore
 
 ```bash
-git seafile-snapshot --restore \
+git seafile-snapshot restore \
     --remote seafile://code/myproject-vault \
     --into C:/restore/myproject
 
@@ -713,7 +712,7 @@ git seafile-snapshot --restore \
 ### Restore drill
 
 ```bash
-git seafile-snapshot --restore-drill --remote seafile://code/myproject-vault
+git seafile-snapshot drill --remote seafile://code/myproject-vault
 ```
 
 A backup nobody has restored is a hope. The drill restores the newest snapshot
@@ -731,7 +730,7 @@ The snapshot holds the **whole** tree, tracked files included, so this single
 command reconstitutes the working directory. Clone the *code* repository
 separately only if you want its branches and history — see the caveats.
 
-### Why `--restore` exists instead of a plain `git clone`
+### Why `restore` exists instead of a plain `git clone`
 
 A plain `git clone` of the vault is **lossy on Windows**, and this was found by
 running the round trip rather than by reading the code.
@@ -752,9 +751,9 @@ Two fixes, both needed:
    `* text=auto` cannot re-enable conversion. Confirmed with `git check-attr`,
    which reports `text: unset` and `filter: unset` for every path.
 
-`--restore` is still required, because **`info/attributes` is not transferred by
+`restore` is still required, because **`info/attributes` is not transferred by
 a clone** while the source's `.gitattributes` is. A naive clone re-inherits the
-system autocrlf and re-converts. So `--restore` clones `--no-checkout`, applies
+system autocrlf and re-converts. So `restore` clones `--no-checkout`, applies
 the byte-exact settings to the clone, materialises the branch ref *without
 touching the worktree* when a `--ref` is requested, and checks out exactly once.
 
@@ -1032,7 +1031,7 @@ A hidden directory is not a loophole; `-f` does not care about dot-prefixes.
 | History / diff semantics | a list of snapshots | a list of snapshots | **a real Git DAG**: `git log`, `git diff`, `git show`, `git bisect` |
 | Restore granularity | whole dataset | whole file | whole file, and **the whole tree in one command** |
 | Encryption at rest | filesystem-level | built in | none — encrypt the disk/volume, or use restic / Borg (Seafile encrypted libraries are not supported by this tool) |
-| Retention / expiry | usually built in | built in | explicit and opt-in: `--payload-keep` and `--payload-gc` (payload objects); the git history is kept |
+| Retention / expiry | usually built in | built in | explicit and opt-in: `--payload-keep` and `payload gc` (payload objects); the git history is kept |
 | Integrity check | filesystem-level | content checksums | Git's own object hashing |
 | Needs the tree to be a Git repo | no | no | no |
 
@@ -1052,7 +1051,7 @@ are the right answer to "I want a backup system."
 
 **The vault is not competing with them.** It does one thing they cannot do here:
 it puts the *ignored* files into the Git history that already flows to Seafile
-through this project's helper, so that one `--restore` reconstitutes a working
+through this project's helper, so that one `restore` reconstitutes a working
 tree and `git log`/`git diff` answer "what changed" over the whole tree —
 ignored files included. That is a **complement to a Git remote, not a
 replacement for a backup engine.**
@@ -1091,7 +1090,7 @@ the vault is the smaller, sharper tool.
   attribute-precedence chain.
 - **`add -f`** — the lever that makes the `.gitignore`-rename trick unnecessary.
 - **`fetch`** — reading the remote tip before building.
-- **`git fsck`** — under `--restore --verify`; the byte-level check runs on
+- **`git fsck`** — under `restore --verify`; the byte-level check runs on
   every restore regardless.
 
 **Available and unused — and two are *blocked* by the helper, worth knowing
@@ -1102,7 +1101,7 @@ before designing around them:**
 | `git notes` (per-snapshot metadata) | **Blocked, deliberately.** The helper writes only `refs/heads/` and `refs/tags/` (`REF_NAMESPACES` in `refs.py`), so notes under `refs/notes/` could not be pushed to a `seafile://` remote. The allowlist is shared with the ref advert *and* with compaction's reachability mirroring, so widening it is not a one-line change — see [section 14](#14-hooks-resticborg-bridges-and-what-the-helper-should-not-grow). |
 | Custom ref namespaces (`refs/snapshots/<host>`) | **Blocked** by the same allowlist. A per-machine chain is one `--branch snapshot-<host>` run away — an ordinary branch name, no custom namespace needed. |
 | Tags (`refs/tags/*`) | **Allowed, unused.** The natural way to mark a milestone snapshot. |
-| Shallow / partial clone | **Blocked by the helper.** `--restore` fetches the whole history, and `--depth` or `--filter=blob:none` would speed up restoring a large vault — but the helper does not implement Git's `depth`/`filter` options, so Git silently falls back to a full clone (USER_GUIDE §8.2). Making this useful needs helper support first. |
+| Shallow / partial clone | **Blocked by the helper.** `restore` fetches the whole history, and `--depth` or `--filter=blob:none` would speed up restoring a large vault — but the helper does not implement Git's `depth`/`filter` options, so Git silently falls back to a full clone (USER_GUIDE §8.2). Making this useful needs helper support first. |
 | `git count-objects` | **Unused.** The tool reports the tree's size but not the remote's growth. |
 | `git bundle` | **Unused.** A portable single-file snapshot, if one is ever needed offline. |
 | Commit signing, `git replace`, grafts | **Unused.** No need. |
@@ -1178,7 +1177,7 @@ Borg, and changes nothing for the helper or the vault.
 
 **The short list, in order:**
 
-1. **Shallow/partial restore** — `--restore` fetches the whole history; for a
+1. **Shallow/partial restore** — `restore` fetches the whole history; for a
    vault with years of snapshots, `--depth` or `--filter=blob:none` would help.
    This needs the *helper* to implement Git's `depth`/`filter` options first:
    today it answers `unsupported`, and Git silently does a full clone, so the
@@ -1217,8 +1216,8 @@ implementation is held to -- requirements, decisions, failure model and an
 adversarial review -- is [PAYLOAD.md](PAYLOAD.md); this section keeps the
 measurements and the reasoning for the layout. Files at or above the
 given size are hashed, stored on the server under their SHA-256, and listed in a
-manifest the vault commit carries; `--restore` downloads and verifies every one.
-The selection rule (`auto`), a retention helper (`--payload-gc`), a remembered
+manifest the vault commit carries; `restore` downloads and verifies every one.
+The selection rule (`auto`), a retention helper (`payload gc`), a remembered
 setting, a force-rehash switch and named, browsable *views* of a snapshot are
 implemented too. **Not implemented:** a payload location in a different library
 from the vault.
@@ -1390,7 +1389,7 @@ nothing changed is a directory walk and one listing per fan-out directory.
 
 **Not built.** A payload library separate from the vault's, for quota or
 client-sync reasons. (Views, the retention helper and the remembered flag
-shipped: `--payload-view`, `--payload-gc`, `--payload-keep`.)
+shipped: `--payload-view`, `payload gc`, `--payload-keep`.)
 
 ## 16. Maintenance
 

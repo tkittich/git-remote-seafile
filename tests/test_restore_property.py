@@ -73,7 +73,7 @@ class RestoreMatchesTheSnapshot(base._IncrementalFixture):
         into = self.tmp / f"restored-{step}"
         out, err = io.StringIO(), io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = snap.main(["--restore", "--remote", str(remote), "--into", str(into)])
+            rc = snap.main(["restore", "--remote", str(remote), "--into", str(into)])
         self.assertEqual(rc, 0, f"{where}: the restore failed: {(err.getvalue() or out.getvalue()).strip()[-300:]}")
         restored = self._disk(into)
         disk = self._disk(self.src)

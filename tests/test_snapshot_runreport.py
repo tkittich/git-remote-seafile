@@ -68,7 +68,7 @@ class ExitCodeTests(_ReportFixture):
         into.mkdir()
         (into / "x").write_bytes(b"x")
         rc, out, err = self.run_tool(
-            "--restore", "--remote", self.remote, "--into", into, "--exit-warnings"
+            "restore", "--remote", self.remote, "--into", into, "--exit-warnings"
         )
         self.assertEqual(rc, 1, out + err)
         self.assertIn("is not empty", err)
@@ -108,7 +108,7 @@ class JsonTests(_ReportFixture):
         into = self.case / "occupied"
         into.mkdir()
         (into / "x").write_bytes(b"x")
-        rc, out, err = self.run_tool("--restore", "--remote", self.remote, "--into", into, "--json")
+        rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", into, "--json")
         self.assertEqual(rc, 1)
         doc = self.document(out)
         self.assertEqual((doc["status"], doc["exit_code"], doc["mode"]), ("failed", 1, "restore"))
@@ -116,7 +116,7 @@ class JsonTests(_ReportFixture):
 
     def test_payload_verify_reports_what_it_checked(self):
         self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote, "--json")
+        rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote, "--json")
         self.assertEqual(rc, 0, out + err)
         doc = self.document(out)
         self.assertEqual(doc["mode"], "payload-verify")
@@ -327,7 +327,7 @@ class ResumeAndProgressTests(_ReportFixture):
     def test_a_payload_verify_prints_how_much_is_left(self):
         self.assertEqual(self.snapshot()[0], 0)
         with unittest.mock.patch.object(snap.payload_upload, "_PULSE_SECONDS", 0.0):
-            rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote)
+            rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
         self.assertRegex(out, r"progress: [\d.]+ \w+ of [\d.]+ \w+ checked \(\d+%\)")
 
@@ -337,7 +337,7 @@ class RestoreDrillTests(_ReportFixture):
         scratch = self.case / "tmp"
         scratch.mkdir(exist_ok=True)
         with unittest.mock.patch.object(tempfile, "tempdir", str(scratch)):
-            return self.run_tool("--restore-drill", *extra, "--remote", self.remote)
+            return self.run_tool("drill", *extra, "--remote", self.remote)
 
     def leftovers(self) -> list[pathlib.Path]:
         return list((self.case / "tmp").glob("grs-drill-*"))
@@ -379,7 +379,7 @@ class RestoreDrillTests(_ReportFixture):
 
     def test_the_drill_refuses_what_does_not_apply_to_it(self):
         rc, out, err = self.run_tool(
-            "--restore-drill", "--remote", self.remote, "--into", self.case / "x", "--dry-run"
+            "drill", "--remote", self.remote, "--into", self.case / "x", "--dry-run"
         )
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("--into does not apply to drill", err)
@@ -388,8 +388,7 @@ class RestoreDrillTests(_ReportFixture):
     def test_the_drill_refuses_the_flags_of_a_snapshot_run(self):
         """gemini-4-hydrogen-2-E3: each of these was accepted and ignored."""
         rc, out, err = self.run_tool(
-            "--restore-drill", "--remote", self.remote, "--no-repack", "--payload-min-size", "64M",
-            "--record-mtimes")
+            "drill", "--remote", self.remote, "--no-repack", "--payload-min-size", "64M", "--record-mtimes")
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
         for flag in ("--no-repack", "--payload-min-size", "--record-mtimes"):
             self.assertIn(f"{flag} does not apply to drill", err)
@@ -397,24 +396,23 @@ class RestoreDrillTests(_ReportFixture):
     def test_the_drill_refuses_the_rest_of_the_snapshot_flags_too(self):
         """fable-S4-14: deleting any of these rows left the test above green."""
         rc, out, err = self.run_tool(
-            "--restore-drill", "--remote", self.remote, "--payload-rehash",
-            "--no-object-compression", "--no-record-mtimes")
+            "drill", "--remote", self.remote, "--payload-rehash", "--no-object-compression", "--no-record-mtimes")
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
         for flag in ("--payload-rehash", "--no-object-compression", "--no-record-mtimes"):
             self.assertIn(f"{flag} does not apply to drill", err)
 
     def test_status_refuses_the_flags_of_a_snapshot_run(self):
         rc, out, err = self.run_tool(
-            "--status", "--no-repack", "--payload-jobs", "8", "--payload-rehash")
+            "status", "--no-repack", "--payload-jobs", "8", "--payload-rehash")
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
         for flag in ("--no-repack", "--payload-jobs", "--payload-rehash"):
             self.assertIn(f"{flag} does not apply to status", err)
 
     def test_the_drill_needs_a_remote_and_a_sane_count(self):
-        rc, out, err = self.run_tool("--restore-drill")
+        rc, out, err = self.run_tool("drill")
         self.assertEqual(rc, snap.EXIT_USAGE)      # a missing operand is a wrong command line (fable-E3)
         self.assertIn("drill requires --remote", err)
-        rc, out, err = self.run_tool("--restore-drill", "0", "--remote", self.remote)
+        rc, out, err = self.run_tool("drill", "0", "--remote", self.remote)
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("takes a positive number", err)
 

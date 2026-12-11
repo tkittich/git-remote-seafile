@@ -120,13 +120,13 @@ class _PayloadFixture(unittest.TestCase):
 
     def restore(self, name: str, *extra: object) -> tuple[int, str, str, pathlib.Path]:
         into = self.case / name
-        rc, out, err = self.run_tool("--restore", "--remote", self.remote, "--into", into, *extra)
+        rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", into, *extra)
         return rc, out, err, into
 
     def gc(self, *extra: object) -> tuple[int, str, str]:
         if "--payload-delete" in extra and "--vault" not in extra:
             extra = (*extra, "--vault", self.empty_vault())         # the history is then the remote's alone
-        return self.run_tool("--payload-gc", "--remote", self.remote, *extra)
+        return self.run_tool("payload", "gc", "--remote", self.remote, *extra)
 
     def empty_vault(self) -> pathlib.Path:
         path = self.case / "empty-vault"
@@ -1442,7 +1442,7 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
 
     def test_delete_needs_a_vault(self):
         self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.run_tool("--payload-gc", "--remote", self.remote, "--payload-delete")
+        rc, out, err = self.run_tool("payload", "gc", "--remote", self.remote, "--payload-delete")
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
         self.assertIn("--payload-delete needs --vault", err)
 
@@ -1493,7 +1493,7 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         rc, out, err = self.gc()
         self.assertIn("last payload verify: never", out)
-        rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote)
+        rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
         rc, out, err = self.gc()
         self.assertIn("last payload verify: 0 day(s) ago", out)
@@ -1650,8 +1650,7 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
              "--payload-jobs only applies when payload mode is on"),
             (("--vault", self.vault, "--no-payload", "--payload-min-size", "1000"),
              "contradict each other"),
-            (("--restore", "--remote", self.remote, "--into", self.case / "x",
-              "--no-payload"), "does not apply"),
+            (("restore", "--remote", self.remote, "--into", self.case / "x", "--no-payload"), "does not apply"),
             (("--vault", self.vault, "--payload-delete"), "--payload-delete does not apply to snapshot"),
             (("--vault", self.vault, "--payload-grace-days", "3"), "--payload-grace-days does not apply to snapshot"),
             (("--vault", self.vault, "--payload-auto-ratio", "0"), "above 0 and at most 1"),
@@ -1660,19 +1659,17 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
              "only applies to the auto rule"),
             (("--vault", self.vault, "--no-payload", "--payload-auto-ratio", "0.5"),
              "only applies to the auto rule"),
-            (("--restore", "--remote", self.remote, "--into", self.case / "x",
-              "--payload-auto-ratio", "0.5"), "does not apply to restore"),
-            (("--payload-verify", "--remote", self.remote, "--payload-auto-ratio", "0.5"),
+            (("restore", "--remote", self.remote, "--into", self.case / "x", "--payload-auto-ratio", "0.5"), "does not apply to restore"),
+            (("payload", "verify", "--remote", self.remote, "--payload-auto-ratio", "0.5"),
              "does not apply to payload verify"),
-            (("--payload-gc",), "requires --remote"),
-            (("--payload-gc", "--remote", self.remote, "--payload-grace-days", "0"), "at least"),
-            (("--restore", "--remote", self.remote, "--into", self.case / "x",
-              "--payload-min-size", "1000"), "does not apply"),
+            (("payload", "gc",), "requires --remote"),
+            (("payload", "gc", "--remote", self.remote, "--payload-grace-days", "0"), "at least"),
+            (("restore", "--remote", self.remote, "--into", self.case / "x", "--payload-min-size", "1000"), "does not apply"),
         )
         for argv, needle in cases:
             with self.subTest(argv=argv):
-                rc, out, err = self.run_tool(self.src, *argv) if "--restore" not in argv \
-                    else self.run_tool(*argv)
+                rc, out, err = self.run_tool(*argv) if argv[0] in ("restore", "payload") \
+                    else self.run_tool(self.src, *argv)
                 self.assertEqual(rc, snap.EXIT_USAGE, out + err)
                 self.assertIn(needle, err)
 
@@ -1746,11 +1743,11 @@ class PayloadHistoryReadTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         short = shutil._ntuple_diskusage(10 ** 12, 10 ** 12, 1024)
         with unittest.mock.patch.object(snap.shutil, "disk_usage", return_value=short):
-            rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote)
+            rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
             self.assertEqual(rc, 1, out + err)
             self.assertIn("refusing to fetch the history", err)
             rc, out, err = self.run_tool(
-                "--payload-verify", "all", "--remote", self.remote, "--allow-low-disk")
+                "payload", "verify", "all", "--remote", self.remote, "--allow-low-disk")
         self.assertEqual(rc, 0, out + err)
 
     def test_verify_does_not_read_every_older_manifest_for_a_list_it_never_prints(self):
@@ -1761,7 +1758,7 @@ class PayloadHistoryReadTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         with unittest.mock.patch.object(snap.payload_history, "paths_only_in_older_snapshots",
                                         side_effect=AssertionError("read the older manifests")):
-            rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote)
+            rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
 
     # -- the state the delete decision rests on (REVIEW.af9e9e1 T2.1, T2.2, T8.1) -------
@@ -2273,7 +2270,7 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         key = self.object_key(self.big1)
         self.stub.files[REPO_ID][f"{key}.gc-{'a' * 16}"] = self.stub.files[REPO_ID].pop(key)
-        rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote)
+        rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
         rc, out, err = self.gc("--payload-grace-days", "1")
         self.assertIn("set-aside object(s) are in use again", out)
@@ -2881,11 +2878,11 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         baseline for the git-stored files; the report must say so instead of
         counting every one of them as new."""
         self.assertEqual(self.snapshot("--no-record-mtimes")[0], 0)
-        rc, out, err = self.run_tool(self.src, "--vault", self.vault, "--status")
+        rc, out, err = self.run_tool("status", self.src, "--vault", self.vault)
         self.assertEqual(rc, 0, out + err)
         self.assertIn("0 new", out)
         self.assertIn("could not be compared", out)
-        rc, out, err = self.run_tool(self.src, "--vault", self.vault, "--status", "--json")
+        rc, out, err = self.run_tool("status", self.src, "--vault", self.vault, "--json")
         status = json.loads(out)["result"]["status"]
         self.assertGreater(status["uncompared"], 0)
         self.assertEqual(status["new"], 0)
@@ -2956,7 +2953,7 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         a payload file stamped 1970-01-01 showed as changed right after a clean snapshot."""
         os.utime(self.src / "big1.bin", ns=(0, 0))
         self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.run_tool(self.src, "--vault", self.vault, "--status", "--json")
+        rc, out, err = self.run_tool("status", self.src, "--vault", self.vault, "--json")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(json.loads(out)["result"]["status"]["changed"], 0, out)
 
@@ -3086,25 +3083,25 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
 
     def test_payload_verify_downloads_and_checks_the_objects(self):
         self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote)
+        rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
         self.assertIn("verified 2 object(s)", out)
         # Damage one object without changing its size, and a missing one.
         self.stub.files[REPO_ID][self.object_key(self.big1)] = bytes(len(self.big1))
-        rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote)
+        rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
         self.assertNotEqual(rc, 0)
         self.assertIn("1 of 2 sampled object(s) are damaged", out + err)
         self.assertIn(_sha(self.big1), out + err)
         del self.stub.files[REPO_ID][self.object_key(self.big2)]
-        rc, out, err = self.run_tool("--payload-verify", "all", "--remote", self.remote)
+        rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
         self.assertIn("2 of 2", out + err)
 
     def test_payload_verify_samples_and_validates_its_argument(self):
         self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.run_tool("--remote", self.remote, "--payload-verify", "1")
+        rc, out, err = self.run_tool("payload", "verify", "1", "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
         self.assertIn("verifying 1 of 2", out)
-        rc, out, err = self.run_tool("--remote", self.remote, "--payload-verify", "lots")
+        rc, out, err = self.run_tool("payload", "verify", "lots", "--remote", self.remote)
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
         self.assertIn("count or 'all'", err)
 
@@ -3118,8 +3115,7 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
             self.run_tool(self.src, "--vault", self.case / "v2", "--remote", other)[0], 0
         )
         rc, out, err = self.run_tool(
-            "--payload-gc", "--remote", other, "--payload-grace-days", "1", "--payload-delete",
-            "--vault", self.empty_vault(),
+            "payload", "gc", "--remote", other, "--payload-grace-days", "1", "--payload-delete", "--vault", self.empty_vault(),
         )
         self.assertNotEqual(rc, 0)
         self.assertIn("found no payload manifest", out + err)
@@ -3692,7 +3688,7 @@ class PayloadSkipChangingTests(_PayloadFixture):
 
     def test_skip_changing_does_not_combine_with_the_other_modes(self):
         rc, out, err = self.run_tool(
-            "--restore", "--remote", self.remote, "--into", self.case / "x", "--payload-skip-changing"
+            "restore", "--remote", self.remote, "--into", self.case / "x", "--payload-skip-changing"
         )
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
         self.assertIn("--payload-skip-changing does not apply to restore", err)

@@ -173,7 +173,7 @@ class _SnapshotFixture(unittest.TestCase):
 
     def restore_to(self, into: pathlib.Path, *extra: object):
         return self.run_tool(
-            "--restore", "--remote", self.remote, "--into", into, *extra
+            "restore", "--remote", self.remote, "--into", into, *extra
         )
 
     def tree(self) -> set[str]:
@@ -733,8 +733,7 @@ class SnapshotGuardTests(_SnapshotFixture):
         # And the flag is refused where it cannot apply (a run-failure exit,
         # like every other argument conflict).
         rc, out, err = self.run_tool(
-            "--restore", "--remote", self.remote,
-            "--into", str(self.tmp / "nope"), "--rebuild-index",
+            "restore", "--remote", self.remote, "--into", str(self.tmp / "nope"), "--rebuild-index",
         )
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
         self.assertIn("--rebuild-index does not apply to restore", out + err)
@@ -1032,11 +1031,11 @@ class ByteExactnessTests(_SnapshotFixture):
         self.assertEqual((self.restored / "lf.txt").read_bytes(), b"original\n")
 
     def test_restore_requires_a_remote_and_a_destination(self):
-        rc, _, err = self.run_tool("--restore", "--into", self.restored)
+        rc, _, err = self.run_tool("restore", "--into", self.restored)
         self.assertEqual(rc, snap.EXIT_USAGE)      # a wrong command line, not a failed run (fable-E3)
         self.assertIn("restore requires --remote", err)
 
-        rc, _, err = self.run_tool("--restore", "--remote", self.remote)
+        rc, _, err = self.run_tool("restore", "--remote", self.remote)
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("restore requires --into", err)
 
@@ -1644,9 +1643,9 @@ class CodeRemoteRefusalTests(_SnapshotFixture):
         # went away.  Neither pushes, so refusing them was a dead end.
         self.snapshot("--remote", self.remote)
         _git(self.code, "remote", "add", "origin", str(self.remote))
-        for mode in ("--maintain", "--status"):
+        for mode in ("maintain", "status"):
             with self.subTest(mode=mode):
-                rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, mode)
+                rc, out, err = self.run_tool(mode, "--source", self.code, "--vault", self.vault)
                 self.assertEqual(rc, 0, out + err)
         rc, _, err = self.snapshot()                          # a snapshot run that pushes still refuses
         self.assertEqual(rc, 1)
@@ -1708,8 +1707,8 @@ class CredentialWarningTests(_SnapshotFixture):
         self.assertIn(".env", self.tree())
 
     def test_refuse_secrets_is_refused_in_every_mode_but_a_snapshot_run(self):
-        for mode in (["--status"], ["--maintain"], ["--restore", "--remote", "r", "--into", "d"],
-                     ["--restore-drill", "--remote", "r"], ["--payload-gc", "--remote", "r"]):
+        for mode in (["status"], ["maintain"], ["restore", "--remote", "r", "--into", "d"],
+                     ["drill", "--remote", "r"], ["payload", "gc", "--remote", "r"]):
             rc, out, err = self.run_tool(*mode, "--refuse-secrets")
             self.assertEqual(rc, snap.EXIT_USAGE, out + err)
             self.assertIn("--refuse-secrets does not apply to", err)
@@ -1898,7 +1897,9 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
     """A person's first run is asked about reproducible directories; nothing else is."""
 
     def offer(self, *flags, answer="", interactive=True, remembered=None):
-        args = snap.parse_args(["--source", str(self.code), "--vault", str(self.vault), *flags])
+        words = [f for f in flags if f == "status"]           # a command word comes first
+        rest = [f for f in flags if f != "status"]
+        args = snap.parse_args([*words, "--source", str(self.code), "--vault", str(self.vault), *rest])
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             snap.offer_default_excludes(
@@ -1924,7 +1925,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         for flags, kw in (
             (("--default-excludes",), {}), (("--no-default-excludes",), {}),
             (("--exclude", "dist"), {}), ((), {"interactive": False}),
-            (("--json",), {}), (("--exit-warnings",), {}), (("--status",), {}),
+            (("--json",), {}), (("--exit-warnings",), {}), (("status",), {}),
             ((), {"remembered": {"exclude": ["dist"]}}),
         ):
             with self.subTest(flags=flags, kw=kw):
@@ -2197,7 +2198,7 @@ class StaleLockTests(_SnapshotFixture):
         before = pathlib.Path.cwd()
         os.chdir(elsewhere)
         try:
-            rc, out, err = self.run_tool("--maintain", "--vault", self.vault)
+            rc, out, err = self.run_tool("maintain", "--vault", self.vault)
         finally:
             os.chdir(before)
         self.assertEqual(rc, 0, out + err)
@@ -2286,7 +2287,7 @@ class RestoreVerificationTests(_SnapshotFixture):
         """gemini-4-hydrogen-S4-7: only a commit id is cut to 12 characters, never a branch name."""
         name = "a-branch-with-a-long-name"
         self.snapshot("--remote", str(self.remote), "--branch", name)
-        rc, out, err = self.run_tool("--restore", "--remote", self.remote, "--into", self.restored, "--branch", name)
+        rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", self.restored, "--branch", name)
         self.assertEqual(rc, 0, out + err)
         self.assertIn(f"verified byte-exact against {name}", out)
 
@@ -2926,7 +2927,7 @@ class SymlinkVerificationTests(unittest.TestCase):
         out, err = io.StringIO(), io.StringIO()
         into = self.tmp / "restored"
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            rc = snap.main(["--restore", "--remote", str(repo), "--into", str(into)])
+            rc = snap.main(["restore", "--remote", str(repo), "--into", str(into)])
         self.assertEqual(rc, 0, err.getvalue() + out.getvalue())
         self.assertIn("written as text files", out.getvalue())
         self.assertIn("lnk", out.getvalue())
@@ -3435,8 +3436,7 @@ class ArgumentValidationTests(unittest.TestCase):
 
     def test_restore_rejects_snapshot_only_flags(self):
         rc, _, err = self.run_tool(
-            "--restore", "--remote", "seafile://code/x", "--into", "C:/tmp/x",
-            "--dry-run",
+            "restore", "--remote", "seafile://code/x", "--into", "C:/tmp/x", "--dry-run",
         )
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("--dry-run does not apply to restore", err)
@@ -3446,16 +3446,14 @@ class ArgumentValidationTests(unittest.TestCase):
         # would be silently ignored, which is the failure class this guard
         # exists for.
         rc, _, err = self.run_tool(
-            "--restore", "--remote", "seafile://code/x", "--into", "C:/tmp/x",
-            "C:/somewhere",
+            "restore", "--remote", "seafile://code/x", "--into", "C:/tmp/x", "C:/somewhere",
         )
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("SOURCE (positional) does not apply to restore", err)
 
     def test_source_flag_with_restore_is_refused(self):
         rc, _, err = self.run_tool(
-            "--restore", "--remote", "seafile://code/x", "--into", "C:/tmp/x",
-            "--source", "C:/somewhere",
+            "restore", "--remote", "seafile://code/x", "--into", "C:/tmp/x", "--source", "C:/somewhere",
         )
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("--source does not apply to restore", err)
@@ -3464,8 +3462,7 @@ class ArgumentValidationTests(unittest.TestCase):
         # A restore writes no new objects, so the flag would be silently
         # ignored there.
         rc, _, err = self.run_tool(
-            "--restore", "--remote", "seafile://code/x", "--into", "C:/tmp/x",
-            "--no-object-compression",
+            "restore", "--remote", "seafile://code/x", "--into", "C:/tmp/x", "--no-object-compression",
         )
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("--no-object-compression does not apply to restore", err)
@@ -3473,16 +3470,9 @@ class ArgumentValidationTests(unittest.TestCase):
     def test_maintain_rejects_snapshot_only_flags(self):
         # Housekeeping works on the object store alone; a snapshot flag here
         # would be silently ignored.
-        rc, _, err = self.run_tool("--maintain", "--message", "m")
+        rc, _, err = self.run_tool("maintain", "--message", "m")
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("--message does not apply to maintain", err)
-
-    def test_maintain_and_restore_are_mutually_exclusive(self):
-        rc, _, err = self.run_tool(
-            "--maintain", "--restore", "--remote", "seafile://code/x",
-        )
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--maintain and --restore are different modes", err)
 
     def test_full_repack_requires_maintain(self):
         # Outside housekeeping there is no repack to select one for.
@@ -3493,7 +3483,7 @@ class ArgumentValidationTests(unittest.TestCase):
     def test_no_repack_does_not_apply_to_maintain(self):
         # Housekeeping performs the repack itself; skipping it is a snapshot
         # concern and would be silently ignored here.
-        rc, _, err = self.run_tool("--maintain", "--no-repack")
+        rc, _, err = self.run_tool("maintain", "--no-repack")
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("--no-repack does not apply to maintain", err)
 
@@ -6267,8 +6257,7 @@ class ModificationTimeTests(_SnapshotFixture):
         rc, out, err = self.snapshot("--record-mtimes", "--no-record-mtimes")
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("contradict", err)
-        rc, out, err = self.run_tool("--restore", "--remote", self.remote, "--into",
-                                     self.restored, "--record-mtimes")
+        rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", self.restored, "--record-mtimes")
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("--record-mtimes does not apply to restore", err)
 
@@ -6430,7 +6419,7 @@ class StatusTests(_SnapshotFixture):
 
     def status(self, *extra: object) -> tuple[int, str, str]:
         return self.run_tool(
-            "--source", self.code, "--vault", self.vault, "--status", *extra
+            "status", "--source", self.code, "--vault", self.vault, *extra
         )
 
     def test_a_source_with_no_vault_reports_that_and_the_settings(self):
@@ -6462,7 +6451,7 @@ class StatusTests(_SnapshotFixture):
         rc, out, err = self.status()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("1 new", out)
-        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--maintain")
+        rc, out, err = self.run_tool("maintain", "--source", self.code, "--vault", self.vault)
         self.assertEqual(rc, 0, out + err)
         after = self._fingerprint()
         changed = sorted(p for p in set(before) | set(after) if before.get(p) != after.get(p))
@@ -6725,10 +6714,7 @@ class StatusTests(_SnapshotFixture):
         self.assertNotIn("sub_new/.git", out)
         self.assertIn("1 new", out)
 
-    def test_status_refuses_to_combine_with_the_other_modes(self):
-        rc, out, err = self.status("--restore")
-        self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        self.assertIn("--restore and --status are different modes", err)
+    def test_status_refuses_the_options_of_a_snapshot_run(self):
         rc, out, err = self.status("--record-mtimes")
         self.assertEqual(rc, snap.EXIT_USAGE, out + err)
         self.assertIn("--record-mtimes does not apply to status", err)

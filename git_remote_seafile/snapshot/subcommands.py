@@ -6,52 +6,50 @@ hand-kept list at a time, the options it never read (ROADMAP AA73/AA74).  Now a 
 :data:`ALLOWED` is the one place that says what the mode reads; an option outside it is refused with one
 message (``cli_checks.validate_args``) and does not appear in the command's ``--help``.
 
-The old spellings (``--restore`` ...) are translated to the commands for 0.11 and announced with a
-``Notice:`` on stderr (UPGRADING); from 0.12 they are refused.
+The old spellings (``--restore`` ...) were translated to the commands for 0.11; from 0.12 they are refused,
+naming the command to type.
 """
 
 from __future__ import annotations
 
-import sys
 from typing import NamedTuple
 
 
 class Command(NamedTuple):
     mode: str
     words: tuple[str, ...]
-    legacy: str | None  # the pre-0.11 flag that selected this mode
     summary: str
 
 
 COMMANDS: tuple[Command, ...] = (
-    Command("snapshot", ("snapshot",), None,
+    Command("snapshot", ("snapshot",),
             "take a snapshot of a working tree and push it (the default: a bare run is this)"),
-    Command("restore", ("restore",), "--restore",
+    Command("restore", ("restore",),
             "restore a snapshot byte-exactly from --remote into --into (unlike a plain git clone)"),
-    Command("drill", ("drill",), "--restore-drill",
+    Command("drill", ("drill",),
             "prove the newest snapshot of --remote restores: clone it to a temporary directory, check every "
             "file byte-for-byte and run git fsck, download N randomly chosen payload files (default 10) and "
             "check their SHA-256, then delete the directory"),
-    Command("status", ("status",), "--status",
+    Command("status", ("status",),
             "report the last snapshot's time and size, what changed in the source since it, the settings the "
             "next run would use and the vault lock; stages, hashes and uploads nothing"),
-    Command("maintain", ("maintain",), "--maintain",
+    Command("maintain", ("maintain",),
             "local vault housekeeping: report on the object store, or with --full-repack consolidate it into "
             "one packfile and prune unreachable objects; never touches the source tree or any remote"),
-    Command("gc", ("payload", "gc"), "--payload-gc",
+    Command("gc", ("payload", "gc"),
             "payload retention: report the stored objects no snapshot references; with --payload-delete mark "
             "them, and delete those that stayed unreferenced for --payload-grace-days. Needs --remote"),
-    Command("verify", ("payload", "verify"), "--payload-verify",
+    Command("verify", ("payload", "verify"),
             "download N randomly chosen payload objects (default 20, or 'all') of the newest snapshot of "
             "--remote and check each against its SHA-256. Needs --remote"),
 )
 BY_MODE = {command.mode: command for command in COMMANDS}
 FIRST_WORDS = {command.words[0] for command in COMMANDS}
-LEGACY = {command.legacy: command for command in COMMANDS if command.legacy}
-
-#: The options that are a command's value rather than a switch: the optional operand of the legacy flag
-#: becomes the command's positional (``--payload-verify all`` -> ``payload verify all``).
-LEGACY_OPERAND = {"--restore-drill", "--payload-verify"}
+#: The mode flags of 0.10, and the command to type instead.
+OLD_FLAGS = {
+    "--restore": "restore", "--restore-drill": "drill", "--status": "status", "--maintain": "maintain",
+    "--payload-gc": "payload gc", "--payload-verify": "payload verify",
+}
 
 #: What a command reads beyond its own operands.  A snapshot run reads everything except the options below.
 #: Found by running every option against every mode (``tests/test_snapshot_flag_coverage.py`` does it again,
@@ -96,13 +94,12 @@ def name(mode: str) -> str:
     return " ".join(BY_MODE[mode].words)
 
 
-def split_command(argv: list[str]) -> tuple[str, list[str], list[str]]:
-    """``(mode, the rest of the command line, the pre-0.11 mode flags that were typed)``.
+def split_command(argv: list[str]) -> tuple[str, list[str]]:
+    """``(mode, the rest of the command line)``.
 
     A command word comes first: ``restore --remote r --into d``, ``payload verify all --remote r``.  With
-    none, the run is a snapshot -- unless a pre-0.11 mode flag is present, which still chooses its mode
-    for 0.11 (and is reported by the caller).  A directory called ``restore`` is snapshotted as
-    ``snapshot ./restore`` or ``--source restore``.
+    none, the run is a snapshot.  A directory called ``restore`` is snapshotted as ``snapshot ./restore``
+    or ``--source restore``.
     """
     if argv and argv[0] in FIRST_WORDS | {"snapshot"}:
         first = argv[0]
@@ -111,44 +108,16 @@ def split_command(argv: list[str]) -> tuple[str, list[str], list[str]]:
                 raise UsageError("payload view was removed in 0.12; `restore --only PATH --into DIR` gets files back")
             if len(argv) < 2 or argv[1] not in ("gc", "verify"):
                 raise UsageError("payload needs one of: gc, verify")
-            return argv[1], argv[2:], []
-        return first, argv[1:], []
-    found: list[tuple[int, str]] = []
-    for index, token in enumerate(argv):
+            return argv[1], argv[2:]
+        return first, argv[1:]
+    for token in argv:
         if token == "--":
             break
         flag = token.split("=", 1)[0]
-        if flag in LEGACY:
-            found.append((index, flag))
-    if not found:
-        return "snapshot", list(argv), []
-    flags = sorted({flag for _, flag in found})
-    flag = flags[0]
-    rest = list(argv)
-    operand: str | None = None
-    for index, _ in reversed(found):
-        token = rest.pop(index)
-        if "=" in token:
-            operand = token.split("=", 1)[1]
-        elif len(flags) == 1 and flag in LEGACY_OPERAND and index < len(rest) and not rest[index].startswith("-"):
-            operand = rest.pop(index)
-    if operand is not None:
-        rest.append(operand)
-    return LEGACY[flag].mode, rest, flags
+        if flag in OLD_FLAGS:
+            raise UsageError(f"{flag} was removed in 0.12: it is the command `git seafile-snapshot {OLD_FLAGS[flag]}`")
+    return "snapshot", list(argv)
 
 
 class UsageError(Exception):
-    """A command line that names no command or two of them: exit 2, like any other wrong command line."""
-
-
-def legacy_notice(flag: str) -> str:
-    command = LEGACY[flag]
-    return (
-        f"Notice: {flag} is now the command '{name(command.mode)}' ('git seafile-snapshot {name(command.mode)} "
-        f"...'). The flag still works in 0.11 and is refused from 0.12."
-    )
-
-
-def say_legacy(flags: list[str]) -> None:
-    for flag in flags[:1]:
-        print(legacy_notice(flag), file=sys.stderr, flush=True)
+    """A command line that names no command: exit 2, like any other wrong command line."""

@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import contextlib
 import io
-import json
 import pathlib
 import sys
 import unittest
@@ -69,44 +68,13 @@ class CommandWordTests(unittest.TestCase):
 
 
 class OldModeFlagTests(unittest.TestCase):
-    def test_an_old_mode_flag_still_chooses_its_command_and_says_so(self):
-        for argv, mode, flag in (
-            (["--restore", "--remote", "r", "--into", "d"], "restore", "--restore"),
-            (["--restore-drill", "--remote", "r"], "drill", "--restore-drill"),
-            (["--status"], "status", "--status"),
-            (["--maintain", "--full-repack"], "maintain", "--maintain"),
-            (["--payload-gc", "--remote", "r"], "gc", "--payload-gc"),
-        ):
-            with self.subTest(flag=flag):
-                args, err = _parse(*argv)
-                self.assertEqual(args.mode, mode)
-                self.assertIn(f"Notice: {flag} is now the command", err)
-                self.assertIn("refused from 0.12", err)
-
-    def test_the_operand_of_an_old_flag_moves_to_the_command(self):
-        args, _ = _parse("--restore-drill", "4", "--remote", "r")
-        self.assertEqual((args.mode, args.restore_drill), ("drill", "4"))
-        args, _ = _parse("--payload-verify=all", "--remote", "r")
-        self.assertEqual((args.mode, args.payload_verify), ("verify", "all"))
-        args, _ = _parse("--remote", "r", "--payload-verify", "5")
-        self.assertEqual(args.payload_verify, "5")
-
-    def test_two_old_mode_flags_are_different_modes(self):
-        rc, out, err = _main("--restore", "--maintain")
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--maintain and --restore are different modes", err)
-
-    def test_the_notice_is_not_a_warning(self):
-        rc, out, err = _main("--status", "--exit-warnings", "--json", "--vault", "does-not-exist")
-        self.assertNotIn("Warning: --status", err)
-        self.assertNotEqual(rc, 3, err)
-        document = json.loads(out.strip().splitlines()[-1])
-        self.assertNotIn("--status is now the command", " ".join(document.get("warnings", [])))
-
-    def test_the_notice_leaves_stdout_alone(self):
-        rc, out, err = _main("--status", "--vault", "does-not-exist")
-        self.assertNotIn("is now the command", out)
-        self.assertIn("is now the command", err)
+    def test_an_old_mode_flag_is_refused_and_names_the_command(self):
+        for flag, command in snap.subcommands.OLD_FLAGS.items():
+            for argv in ([flag], ["--remote", "r", f"{flag}=all"]):
+                with self.subTest(argv=argv):
+                    rc, out, err = _main(*argv)
+                    self.assertEqual(rc, snap.EXIT_USAGE, out + err)
+                    self.assertIn(f"{flag} was removed in 0.12: it is the command `git seafile-snapshot {command}`", err)
 
 
 class HelpTests(unittest.TestCase):

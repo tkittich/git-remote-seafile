@@ -408,7 +408,7 @@ Its invariants are stated in §3.4; the full design — the vault, byte-exactnes
 
 The vault's object store is maintained on the same tiered principle as §4.5, but locally Git performs the mechanics natively:
 
-- **Report only (`--maintain`)**: loose vs packed bytes, free space, whether a repack would fit. No changes.
+- **Report only (`maintain`)**: loose vs packed bytes, free space, whether a repack would fit. No changes.
 - **Automatic incremental**: after each snapshot commit (before push), best-effort — it may fail without failing the snapshot — `git repack -d` + `git prune` packs only the loose tier once accumulated loose data passes ~256 MiB (an object-count trigger is git's own `gc --auto`, which the tool's `git fetch` launches); existing packs are untouched but serve as delta bases. Unreachable objects stay loose, so prune can still delete them: dead space is never sealed into a pack. Frequency self-regulates (a small-delta repo repacks rarely), and the free-space check scales with the loose size, not the store.
 - **Manual full (`--full-repack`)**: `git repack -ad` + prune → one consolidated pack. Only after large deletions or ref rewrites (to reclaim space) or when local pack count has grown high.
 

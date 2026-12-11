@@ -357,10 +357,9 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     """
     raw = list(sys.argv[1:] if argv is None else argv)
     try:
-        mode, rest, legacy = subcommands.split_command(raw)
+        mode, rest = subcommands.split_command(raw)
     except subcommands.UsageError as exc:
         build_parser("snapshot").error(str(exc))
-    subcommands.say_legacy(legacy)
     for token in rest:
         if token == "--":
             break
@@ -375,7 +374,6 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     table = option_table()
     args.given = frozenset(dest for dest in typed if dest in table)
     args.mode = mode
-    args.mode_flags = legacy
     if mode in OPERAND:
         args.source_positional = None  # the command's operand stands in its place
     args.restore = mode == "restore"

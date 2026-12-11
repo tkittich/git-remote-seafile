@@ -74,9 +74,7 @@ def validate_args(args: argparse.Namespace) -> None:
     meant to restore an *old* snapshot quietly takes a *new* one instead.
     """
     problems: list[str] = (
-        ([f"{' and '.join(args.mode_flags)} are different modes: run one command at a time"]
-         if len(args.mode_flags) > 1 else [])
-        + options_for_other_commands(args)
+        options_for_other_commands(args)
         + payload_gc_run.payload_gc_conflicts(args) + payload_cli.payload_conflicts(args)
         + mtimes.mtimes_conflicts(args)
         + local_snapshot_problems(args)
