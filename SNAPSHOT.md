@@ -275,7 +275,7 @@ silent it refuses instead:
 - **The vault's remote may not be one of the source's own code remotes.**
   A whole-tree backup legitimately contains `.env`, keys and build artefacts;
   pushing it where the code goes is almost never intended. The refusal names
-  the colliding remote; `--allow-shared-remote` overrides it deliberately.
+  the colliding remote.
 - **A failing vault-config write is an error**, not a silent divergence between
   what the run believes it remembered and what the vault holds.
 
@@ -306,9 +306,7 @@ Each of them ends the run before it starts with `Error: the arguments do not mak
 to <command>` and exit 2 (`tests/test_snapshot_unused_options.py`). Drop the option; the run it was passed to never read
 it. The old mode flags and the commands are tested in `tests/test_snapshot_commands.py`.
 
-`--no-embedded-repos` records a nested repository as a gitlink, its commit id and not its files, so a restore gives an
-empty directory. Since 0.11 it is refused unless `--allow-gitlinks` is given too; `--allow-gitlinks` alone is refused as
-well, as is either in a command other than a snapshot run.
+A nested repository is always captured as its files; there is no option to record only its commit id.
 
 ### Exit codes and `--json`
 
@@ -805,8 +803,7 @@ Since 0.9.1 the tool replaces each such entry by the files under it (tracked,
 untracked and ignored, subject to `--exclude` and payload mode), at any depth,
 and prints which paths it did this for. The nested `.git` itself (history,
 branches, stashes) is **not** captured: back it up separately if you need it.
-Submodules take the same road. `--no-embedded-repos` restores the old
-behaviour (the commit id only, with a warning), and a vault that already holds
+Submodules take the same road, and a vault that already holds
 a gitlink converts on its next run. The plumbing is measured below.
 
 **The source's `.git` is not captured.** The vault records the *working tree*,
@@ -986,7 +983,7 @@ the snapshot along. It does **not**, by itself, keep the ignored files off the
 code remote's *server*: point the vault's `--remote` at the same library the
 code lives in and the snapshot is published there on purpose. The tool
 *enforces* the deliberate part — `--remote` colliding with one of the source's
-own remotes is refused, and `--allow-shared-remote` overrides it.
+own remotes is refused.
 
 **A branch also entangles the source's object database.** You would have to
 avoid the source's index (a temporary index via `GIT_INDEX_FILE`) — but the
@@ -1275,7 +1272,7 @@ hash-named store does not:
 
 The price is that the server's own file view is unreadable -- `ab/ab3f...` --
 and that only the tool (or a script that reads the manifest) can rebuild a
-tree. The answer to "I want to look" is a **view** (`--payload-view`): one directory of
+tree. The answer to "I want to look" was once a **view** (removed in 0.12; `restore --only` gets files back): one directory of
 real names built on demand by server-side copy and rename of objects (about two
 calls per file, no data transferred -- the copy was measured at 20-30 ms for
 1,500 entries), deleted when no longer wanted. A view is a convenience, never
@@ -1389,7 +1386,7 @@ nothing changed is a directory walk and one listing per fan-out directory.
 
 **Not built.** A payload library separate from the vault's, for quota or
 client-sync reasons. (Views, the retention helper and the remembered flag
-shipped: `--payload-view`, `payload gc`, `--payload-keep`.)
+shipped: `payload gc`, `--payload-keep`.)
 
 ## 16. Maintenance
 

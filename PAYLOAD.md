@@ -313,18 +313,9 @@ Deleting frees quota at once; disk is freed only after the library's history
 expires and the server's GC runs (measured). Recommended library setting: a short
 history (days), as a safety net for a mistaken delete.
 
-### D10. Views — **decided** (`payload view`)
+### D10. Views — **removed in 0.12**
 
-`payload view[=REF] --remote URL [--payload-view-name NAME] [--payload-view-replace]`
-builds `<vault path>-view/<NAME>` (default NAME: the snapshot id) in the same
-library: for each manifest entry the object is copied server-side into the right
-directory, keeping its hash name, and renamed to the file's name (two calls per
-file, no data moved, and measured to add no blocks -- but the library's quota and size count each copy at its full size, so a view of a large snapshot needs that much quota; the run warns when the account's quota is short and says so in its closing line). It refuses when any object is
-missing, refuses an existing view unless `--payload-view-replace`, and reports
-files the server cannot name (a component over 255 bytes, or two names that
-collapse to one) instead of failing. A view is a convenience: no mode, no mtime,
-the server's name rules apply, and deleting it loses nothing. `restore` is the
-faithful path. It lives beside the vault, never inside the helper's directory.
+A browsable copy of a snapshot made on the server (`payload view`). `restore --only PATH --into DIR` gets files back.
 
 ### D11. Flags — **decided**
 
@@ -372,7 +363,7 @@ Nothing here changes what a snapshot contains; each item is a refusal or a note
 | Two machines on different thresholds move files between git and payload on alternate runs | a vault with no remembered setting that finds the remote's manifest on another rule refuses, naming the flag; the default never silently picks. Established vaults: a run whose rule differs from the last snapshot's warns, naming both | `test_a_fresh_vault_is_refused_when_the_remote_used_another_rule`, `test_a_run_on_another_payload_rule_than_the_last_snapshot_warns` |
 | `--payload-delete` from a machine that lacks snapshots which were never pushed | needs `--vault` | `test_delete_needs_a_vault` |
 | The remote's history was rewritten (force push, deleted branch or tag) and a delete would then free objects those snapshots need | each `--payload-delete` run stores the ref tips it saw (`payload/gc-seen.json`); a later run that finds one no longer contained refuses to mark or delete until `--payload-accept-loss`. A report only prints it. A `gc-seen.json` the folder lists but that cannot be read (a 404 or an empty body) stops the run; only an unlisted one is a first run | `test_a_rewritten_history_stops_a_delete_until_it_is_accepted`, `test_a_listed_fence_baseline_the_file_host_will_not_serve_is_not_a_first_run` |
-| On Seafile Professional, a folder permission hides a branch or tag from the account running the delete (an *invisible* folder is left out of its listing, measured on 13.0.29) | a delete run by an account that does not own the library refuses, a report still runs; `--payload-allow-non-owner` says no rule applies | `test_a_delete_by_a_non_owner_on_pro_is_refused_and_a_report_still_runs` |
+| On Seafile Professional, a folder permission hides a branch or tag from the account running the delete (an *invisible* folder is left out of its listing, measured on 13.0.29) | a delete run by an account that does not own the library refuses, a report still runs | `test_a_delete_by_a_non_owner_on_pro_is_refused_and_a_report_still_runs` |
 | `--payload-keep N` makes older snapshots unrestorable | the report says how many; a delete needs `--payload-accept-loss` | `test_keep_that_expires_snapshots_needs_the_acknowledgement` |
 | The payload library is synced by the desktop client | warning before the upload | `test_a_synced_payload_library_is_warned_about` |
 | An upload larger than the account's remaining quota | warning before the upload (a warning, not a refusal: the quota that counts is the library owner's) | `test_an_upload_that_cannot_fit_the_quota_is_warned_about_first` |
@@ -545,7 +536,7 @@ restored on Windows; `SeafileClient.copy_entries` was removed until views need i
 with `O_EXCL`, so it cannot overwrite a user's file; a watcher on the share (a build
 daemon, an indexer, a sync client) can react to its creation and removal, which
 nothing here can prevent; view paths are validated with the same class of checks as
-restore paths (D8) and `--payload-view-name` is validated; the default conversion of
+restore paths (D8); the default conversion of
 an existing vault is announced and not refused, because a remembered or default
 setting must never turn a run that worked into an error. Since 0.9.3 the notice is
 repeated as the last line of the run, on stdout and stderr, so a scheduler's log ends

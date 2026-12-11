@@ -324,5 +324,5 @@ to run at any time, including while another client holds the lock.
       verification (which is not possible anyway).
 - [ ] Set `NO_PROXY` to include an internal Seafile host when a proxy is configured.
 - [ ] Prefer a token scoped to the account you actually need; a Seafile token is not per-library.
-- [ ] Run `check-auth` after changing credentials, to confirm the helper resolves the server and
+- [ ] Run `git-remote-seafile doctor` after changing credentials, to confirm the helper resolves the server and
       token you intended rather than a different tier's.

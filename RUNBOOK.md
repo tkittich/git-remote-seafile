@@ -130,12 +130,11 @@ size and tries again, up to six times, and after a 413 it keeps four fifths of t
 `remote.<name>.seafilegcmaxpackmib` in that repository (per remote, so a second remote keeps its own
 cap). Nothing to do.
 
-To choose the number yourself, or to apply it to every repository, measure the limit and set it
-globally:
+To choose the number yourself for every repository, set it globally to about four fifths of the
+proxy's limit in MiB:
 
 ```bash
-git-remote-seafile doctor seafile://code/myproject --upload-limit
-git config --global seafile.gcmaxpackmib <the number it prints>
+git config --global seafile.gcmaxpackmib 76
 ```
 
 If the push still fails after six tries, the limit is below 4 MiB or the failure is not a size
@@ -376,7 +375,7 @@ If a repository is unreadable and the procedures above did not identify the caus
 following before opening an issue — it is the difference between a diagnosis and a guess:
 
 - the output of `git-remote-seafile version`,
-- the output of `git-remote-seafile doctor <url>` (login, how the URL was interpreted, safety checks, a write probe) for the affected URL — or, if you prefer the individual checks, `check-auth`, `check-safety` and `test`,
+- the output of `git-remote-seafile doctor <url>` (login, how the URL was interpreted, safety checks, a write probe) for the affected URL — 
 - the full `stderr` from the failing command, including any `Warning:` lines,
 - a listing of the repository's `refs/heads/`, `objects/pack/` and `.git-lock.d/` from the Seafile
   Web UI,

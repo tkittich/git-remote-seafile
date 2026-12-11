@@ -31,7 +31,7 @@ Every message opens with a level word, and the level is the instruction:
 | `Hint:` | advice that changes nothing | safe to drop |
 
 Report commands print a greppable verdict and exit `1` when it is negative:
-`doctor`'s `[FAIL]` and `check-safety`'s `[BLOCKED ...]`. `lock-status` is the exception:
+`doctor`'s `[FAIL]`. `lock-status` is the exception:
 it prints `LOCKED` (or `UNLOCKED`; a lease whose ticket has expired reports `STALE`
 under `LOCKED`) and exits `0`, because a held lock is a fact and not a failure; it exits
 `1` only when the queue could not be read. Match on the word, not the exit code. These
@@ -49,7 +49,7 @@ dying with no output. The fields:
 |:---|:---|
 | `schema` | `1` |
 | `tool`, `version` | `git-seafile-snapshot` and the version a support question should quote |
-| `mode` | `snapshot`, `status`, `restore`, `restore-drill`, `maintain`, `payload-verify`, `payload-view`, `payload-gc` |
+| `mode` | `snapshot`, `status`, `restore`, `restore-drill`, `maintain`, `payload-verify`, `payload-gc` |
 | `status` | `ok`, `warnings`, or `failed` |
 | `exit_code` | the process's exit status |
 | `seconds` | wall time |
