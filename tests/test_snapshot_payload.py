@@ -2449,6 +2449,8 @@ class PayloadRetentionTests(_PayloadFixture):
         rc, out, err = self.gc("--payload-delete", "--payload-grace-days", "1")
         self.assertNotEqual(rc, 0)
         self.assertIn("numbered copies", out + err)
+        self.assertIn("refs/heads/snapshot (1)", out + err, "the copy is named")
+        self.assertIn("a branch name of its own", out + err)
 
     def test_gc_refuses_a_history_it_cannot_read(self):
         self.assertEqual(self.snapshot()[0], 0)

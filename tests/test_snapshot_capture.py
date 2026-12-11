@@ -324,6 +324,10 @@ class RestoreTests(_Fixture):
         with refuse:
             rc, out, err, into = self.restore("fresh")
         self.assertIn("1 large file(s) not restored", out)
+        with refuse:
+            rc, out, err = self.run_tool("--restore-drill", "all", "--remote", self.remote)
+        self.assertIn("every downloaded payload file matches", out)
+        self.assertNotIn("every sampled payload file", out)
         self.assertNotIn("verified byte-exact against", out)
 
     def test_a_continued_restore_remembers_what_the_first_run_left_out(self):

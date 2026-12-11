@@ -673,7 +673,7 @@ def restore_drill(
     verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial
                else "the snapshot restores byte-exact")
     print(f"restore drill passed in {_fmt_elapsed(seconds)}: {verdict}, "
-          "git fsck is clean and every sampled payload file matches its SHA-256", flush=True)
+          f"git fsck is clean and every {'downloaded' if partial else 'sampled'} payload file matches its SHA-256", flush=True)
     RUN_FACTS.update(drill_seconds=round(seconds, 1), sample=sample)
 
 

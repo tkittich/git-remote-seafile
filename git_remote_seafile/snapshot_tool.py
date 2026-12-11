@@ -7328,9 +7328,9 @@ def payload_gc(
     if conflicts:
         raise SnapshotError(
             f"{len(conflicts)} ref(s) are Seafile conflict copies or numbered copies the history reader cannot "
-            f"see (first: {conflicts[0]}); a snapshot reachable only from one would look "
-            "unreferenced. Resolve them (keep one ref, delete the copies; git-remote-seafile doctor on the "
-            "vault's URL lists every one) and run again"
+            f"see ({', '.join(conflicts[:5])}); a snapshot reachable only from one would look "
+            "unreferenced. In the web interface, give each one that holds snapshots you want a branch name of "
+            "its own (such as snapshot-copy), delete the others, and run again"
         )
     partial_view = _require_whole_history(client, rid, delete, check=not (allow_non_owner or from_vault))
     if not from_vault:
@@ -10780,7 +10780,7 @@ def restore_drill(
     verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial
                else "the snapshot restores byte-exact")
     print(f"restore drill passed in {_fmt_elapsed(seconds)}: {verdict}, "
-          "git fsck is clean and every sampled payload file matches its SHA-256", flush=True)
+          f"git fsck is clean and every {'downloaded' if partial else 'sampled'} payload file matches its SHA-256", flush=True)
     RUN_FACTS.update(drill_seconds=round(seconds, 1), sample=sample)
 
 

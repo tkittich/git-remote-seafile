@@ -4,7 +4,7 @@ What may change for you from one release to the next, newest first. There is no 
 
 **There is no v0.11 release, and which versions are supported (2026-12-08).** An earlier note here announced what v0.11 would break. v0.11 will not be released, so none of that applies: an option that a mode accepts and never reads is still only warned about (the warning still names 0.11), and `--no-embedded-repos` works as before. Only the newest 0.10 release is supported, and there are no backports.
 
-**Upgrading to v0.10.23** Nothing about what is stored changes and no setting is renamed. Behaviours that may surface: `--payload-gc --payload-delete` now stops when a branch has a numbered copy beside it (`snapshot (1)`); keep one and delete the other. A restore that has to leave out a large file because of its name now says it is not complete.
+**Upgrading to v0.10.23** Nothing about what is stored changes and no setting is renamed. Behaviours that may surface: `--payload-gc`, the report without `--payload-delete` included, now stops when a branch has a numbered copy beside it (`snapshot (1)`). The message names the copies: in the web interface, give one that holds snapshots you want a branch name of its own, delete the others, and run again. A restore that has to leave out a large file because of its name now says so at the end.
 
 **Upgrading to v0.10.22** Nothing about what is stored changes and no setting is renamed. Behaviours that may surface: running a restore again after it failed downloading large files now continues it, where it refused a folder that is not empty; and a snapshot run can end with a `Warning:` and exit 1 because a large file of an earlier snapshot in the same push is missing on the server.
 
