@@ -1119,7 +1119,7 @@ class MultiMachineTests(_SnapshotFixture):
             _git(self.remote, "rev-parse", f"{BRANCH}^").stdout.strip(), a_tip
         )
 
-    def test_diverged_vaults_are_refused_without_changing_anything(self):
+    def test_unrelated_vaults_are_refused_without_changing_anything(self):
         self.snapshot("--remote", str(self.remote))
 
         code_b, vault_b = self._second_machine()
@@ -1127,9 +1127,7 @@ class MultiMachineTests(_SnapshotFixture):
         # with the same identity inside the same wall-clock second (the
         # default message's timestamp has one-second granularity), are the
         # same commit object -- and then the vaults are legitimately not
-        # divergent, so the refusal this test exists for cannot happen.  The
-        # sibling reset-to-remote test below writes its marker for the same
-        # reason.
+        # divergent, so the refusal this test exists for cannot happen.
         (code_b / "b-only.txt").write_bytes(b"from b\n")
         # B snapshots while offline, so it never sees the remote's commit
         self.run_tool("--source", code_b, "--vault", vault_b)
@@ -1139,29 +1137,39 @@ class MultiMachineTests(_SnapshotFixture):
             "--source", code_b, "--vault", vault_b, "--remote", str(self.remote)
         )
         self.assertEqual(rc, 1)
-        self.assertIn("diverged", err)
+        self.assertIn("share no snapshot at all", err)
         # refusing is the whole point: nothing moved on either side
         self.assertEqual(_git(vault_b, "rev-parse", BRANCH).stdout.strip(), b_before)
         self.assertEqual(
             _git(self.remote, "rev-list", "--count", BRANCH).stdout.strip(), "1"
         )
 
-    def test_reset_to_remote_adopts_the_remote_chain(self):
+    def test_snapshots_on_both_sides_keep_this_machines_on_a_branch_of_their_own(self):
         self.snapshot("--remote", str(self.remote))
-        code_b, vault_b = self._second_machine()
-        self.run_tool("--source", code_b, "--vault", vault_b)
-        (code_b / "b-only.txt").write_bytes(b"from b\n")
+        vault_b = self.tmp / "vault-b"
+        proc = _git(self.tmp, "clone", "-q", "-b", BRANCH, str(self.remote), str(vault_b))
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        (self.code / "b-offline.txt").write_bytes(b"b\n")
+        rc, out, err = self.run_tool("--source", self.code, "--vault", vault_b)
+        self.assertEqual(rc, 0, out + err)
+        offline = _git(vault_b, "rev-parse", BRANCH).stdout.strip()
+        (self.code / "a2.txt").write_bytes(b"a2\n")
+        self.snapshot("--remote", str(self.remote))
+        a_tip = _git(self.remote, "rev-parse", BRANCH).stdout.strip()
 
-        rc, _, err = self.run_tool(
-            "--source", code_b,
-            "--vault", vault_b,
-            "--remote", str(self.remote),
-            "--reset-to-remote",
-        )
-        self.assertEqual(rc, 0, err)
-        self.assertEqual(
-            _git(self.remote, "rev-list", "--count", BRANCH).stdout.strip(), "2"
-        )
+        rc, out, err = self.run_tool("--source", self.code, "--vault", vault_b, "--remote", str(self.remote),
+                                     "--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("would be kept in the vault as branch", out)
+        self.assertEqual(_git(vault_b, "rev-parse", BRANCH).stdout.strip(), offline)
+
+        (self.code / "b-again.txt").write_bytes(b"again\n")
+        rc, out, err = self.run_tool("--source", self.code, "--vault", vault_b, "--remote", str(self.remote))
+        self.assertEqual(rc, 0, out + err)
+        kept = f"{BRANCH}-kept-{offline[:12]}"
+        self.assertIn(f"are kept in the vault as branch '{kept}'", out)
+        self.assertEqual(_git(vault_b, "rev-parse", kept).stdout.strip(), offline)
+        self.assertEqual(_git(self.remote, "rev-parse", f"{BRANCH}^").stdout.strip(), a_tip)
 
 
 class ForeignChainTests(_SnapshotFixture):
@@ -1877,8 +1885,8 @@ class WarningAndTipTests(_SnapshotFixture):
             self.assertIn(flag, everyday)
         # a flag named in no section is still listed, in the last one
         advanced = text[order[-1]:text.index("payload mode")]
-        self.assertIn("--reset-to-remote", advanced)
-        self.assertNotIn("--reset-to-remote", everyday)
+        self.assertIn("--rebuild-index", advanced)
+        self.assertNotIn("--rebuild-index", everyday)
 
 
 class _Tty(io.StringIO):

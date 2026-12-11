@@ -305,8 +305,8 @@ def push_snapshot(
         raise common.SnapshotError(
             f"push to {remote} failed, and the rollback failed too "
             f"({rollback_failure}).  The vault branch may point at a commit "
-            f"the remote does not have; re-run with --reset-to-remote to "
-            f"adopt the remote chain."
+            f"the remote does not have; run again, and it is kept on a branch "
+            f"of its own."
         ) from rollback_failure
     raise common.SnapshotError(
         f"push to {remote} failed.\n"

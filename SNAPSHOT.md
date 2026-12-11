@@ -300,8 +300,7 @@ to 0.10.4 warned about them); since 0.11 they are refused too.
 | `drill [N]` | `--remote`, `--branch`, `--ref`, `--allow-synced`, `--allow-low-disk` | `--payload-jobs`, `--no-payload`, `--payload-auto-ratio`, `--payload-skip-changing`, `--payload-report-days` |
 | `status` | `--source`, `--vault`, `--branch`, `--remote`, `--code-remote`, `--exclude`, `--default-excludes`, `--payload-min-size`, `--no-payload`, `--payload-auto-ratio`, `--allow-synced` | `--message`, `--allow-low-disk`, `--payload-report-days` |
 | `maintain` | `--source`, `--vault`, `--allow-synced`, `--no-object-compression`, `--full-repack` | `--remote`, `--branch`, `--allow-low-disk`, `--payload-jobs` |
-| `payload gc`, `payload verify [N\|all]` | `--remote`, `--vault`, `--allow-low-disk`, and the options of the command itself | `--source`, `--branch`, `--code-remote`, `--default-excludes`, `--message`, `--reset-to-remote`, `--no-repack`, `--no-object-compression`, `--rebuild-index` |
-| `payload view [REF]` | `--remote`, `--vault`, `--payload-view-name`, `--payload-view-replace` | `--source`, `--branch`, `--code-remote`, `--exclude`, `--default-excludes`, `--message`, `--reset-to-remote`, `--no-repack`, `--no-object-compression`, `--rebuild-index`, `--allow-low-disk`, `--payload-jobs`, `--payload-rehash`, `--payload-skip-changing`, `--payload-report-days` |
+| `payload gc`, `payload verify [N\|all]` | `--remote`, `--vault`, `--allow-low-disk`, and the options of the command itself | `--source`, `--branch`, `--code-remote`, `--default-excludes`, `--message`, `--no-repack`, `--no-object-compression`, `--rebuild-index` |
 | `snapshot --no-push` | everything else | `--payload-jobs`, `--payload-auto-ratio`, `--payload-skip-changing`, `--payload-rehash` |
 
 Each of them ends the run before it starts with `Error: the arguments do not make sense together: --x does not apply
@@ -669,7 +668,7 @@ reconciliation:
 | Local absent, or equal | Build on the remote tip. |
 | Local is an **ancestor** (behind) | Fast-forward, then build on the remote tip. |
 | Remote tip is an **ancestor** (ahead, snapshots taken offline) | Keep the local chain; the push fast-forwards. |
-| **Diverged** | Stop, change nothing, explain. `--reset-to-remote` adopts the remote chain instead. |
+| **Diverged** (both have new snapshots) | Keep this machine's on a branch of their own, `<branch>-kept-<id>`, and build on the remote tip. If the two share no snapshot at all, stop and change nothing. |
 
 Two machines can also land between one run's fetch and its push. The loser sees
 a non-fast-forward rejection; because a snapshot is just a tree, it is
@@ -817,8 +816,8 @@ snapshot. Code history needs `git push` to the code remote; the vault is not a
 substitute for it.
 
 **A machine that snapshotted offline while another pushed cannot merge.** The
-run stops and explains; `--reset-to-remote` drops the local-only snapshots and
-continues from the remote chain. See
+next run keeps this machine's own snapshots on a branch of their own in the
+vault and continues from the remote's. See
 [section 6](#6-several-machines-one-vault).
 
 **Large files cost one full copy per snapshot until the remote is compacted.**

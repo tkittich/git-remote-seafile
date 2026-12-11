@@ -463,7 +463,7 @@ data, or surprise. Disposition is one of **fixed**, **handled**, **specified**
 | A13 | OneDrive "files on demand" placeholder | hashing triggers a download of the whole file | **handled**: a placeholder of any size is refused by name (the attribute check precedes the size floor; `test_a_placeholder_is_refused_below_the_payload_floor_too`), and reparse points are not walked |
 | A14 | The threshold changes between runs | files move between git and payload | **handled**: staging skips payload paths; old snapshots unaffected; flag is required (R10) |
 | A15 | A payload file becomes a symlink or shrinks below the threshold | falls to git | **handled** |
-| A16 | `--reset-to-remote` drops local-only snapshots | their objects become orphans; the previous-manifest cache disappears | **handled**: harmless; a rehash |
+| A16 | local-only snapshots when both sides moved | their objects may never have been uploaded | **handled**: kept on a branch of the vault; `payload gc --vault` counts what they name as in use, and reports any it does not find |
 | A17 | Thousands of objects in one fan-out directory | listing cost | **handled**: 256 directories; list only those touched |
 | A18 | Manifest of 100,000 files committed each run | repository growth | **measured**: delta keeps growth proportional to what changed (D4) |
 | A19 | Disk full or Ctrl-C during restore | partial tree | **specified**: restore needs an empty destination (the tool refuses a non-empty one); rerun into a new directory. The temporary download directory under `.git` is removed on every exit |

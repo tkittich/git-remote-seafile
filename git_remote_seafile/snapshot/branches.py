@@ -29,8 +29,7 @@ def is_ancestor(git_dir: Path, work_tree: Path, older: str, newer: str) -> bool:
 
     ``merge-base --is-ancestor`` answers 0 (yes) or 1 (no); anything else is git
     failing -- an unknown commit, a damaged object -- and is *not* "no".  Reading
-    it as "no" told users their history had diverged and pointed them at
-    ``--reset-to-remote``, the one flag that drops snapshots.
+    it as "no" told users their history had diverged when it had not.
     """
     proc = gitrun.git(
         git_dir,
@@ -132,18 +131,21 @@ def fetch_remote_tip(
     return out.stdout.strip() or None
 
 
-DIVERGENCE_HELP = (
-    "the local vault and the remote have diverged: each holds snapshots the "
-    "other does not.\n"
-    "That happens when this machine snapshot while offline and another machine "
-    "pushed to the same remote in the meantime.\n"
-    "Nothing has been changed.  To resolve, either:\n"
-    "  * keep the remote chain and re-snapshot this tree on top of it --\n"
-    "    re-run with --reset-to-remote (the local-only snapshots are dropped,\n"
-    "    but the current tree is captured again by the new snapshot); or\n"
-    "  * keep this machine's chain -- push it to a different --remote, or to a\n"
-    "    different --branch."
+UNRELATED_HELP = (
+    "the local vault and the remote have diverged and share no snapshot at all, so they may be of "
+    "different trees.\n"
+    "Nothing has been changed.  Either:\n"
+    "  * add this tree to the remote's snapshots: move the vault folder aside and run again (a new vault\n"
+    "    continues them, and the old folder keeps what it has); or\n"
+    "  * keep the two apart: use a different --branch or --remote."
 )
+
+
+def _share_history(git_dir: Path, work_tree: Path, one: str, other: str) -> bool:
+    proc = gitrun.git(git_dir, work_tree, ["merge-base", one, other], cwd=work_tree, check=False)
+    if proc.returncode not in (0, 1):
+        raise common.SnapshotError(f"could not compare the vault with the remote: {proc.stderr.strip()}")
+    return proc.returncode == 0
 
 
 def reconcile_with_remote(
@@ -152,7 +154,6 @@ def reconcile_with_remote(
     branch: str,
     tip: str | None,
     *,
-    reset_to_remote: bool,
     move: bool,
 ) -> str | None:
     """Decide which commit the next snapshot should extend, after a fetch.
@@ -189,13 +190,18 @@ def reconcile_with_remote(
         # the push fast-forwards.
         return local
 
-    if not reset_to_remote:
-        raise common.SnapshotError(DIVERGENCE_HELP)
+    if not _share_history(git_dir, work_tree, local, tip):
+        raise common.SnapshotError(UNRELATED_HELP)
+    # Both sides have snapshots of their own: this machine's get a branch of their own, and nothing is dropped.
+    kept = f"{branch}-kept-{local[:12]}"
+    counted = gitrun.git(git_dir, work_tree, ["rev-list", "--count", f"{tip}..{local}"], cwd=work_tree, check=False)
+    how_many = counted.stdout.strip() or "some"
+    print(f"Notice: this machine and the remote both have new snapshots. The {how_many} that only this machine has "
+          f"{'are kept' if move else 'would be kept'} in the vault as branch '{kept}', and this run continues from "
+          "the remote's newest.", flush=True)
     if move:
-        counted = gitrun.git(git_dir, work_tree, ["rev-list", "--count", f"{tip}..{local}"], cwd=work_tree, check=False)
-        print(f"Notice: --reset-to-remote leaves {counted.stdout.strip() or 'some'} local snapshot(s) that the remote "
-              f"does not have. Their newest is {local}; the vault's reflog keeps it for 30 days.", flush=True)
-        set_branch(git_dir, work_tree, branch, tip, None)
+        set_branch(git_dir, work_tree, kept, local, None)
+        set_branch(git_dir, work_tree, branch, tip, local)
     return tip
 
 

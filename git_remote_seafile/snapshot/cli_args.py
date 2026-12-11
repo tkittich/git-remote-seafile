@@ -150,13 +150,6 @@ def add_options(out: Declared) -> None:
         "time and disk a real run would, and it uploads nothing",
     )
     out.add_argument(
-        "--reset-to-remote",
-        action="store_true",
-        help="if the local vault and the remote have diverged, discard the "
-        "local-only snapshots and continue from the remote chain instead of "
-        "refusing",
-    )
-    out.add_argument(
         "--allow-synced",
         action="store_true",
         help="proceed even when the source or vault (or a restore destination) "
@@ -348,6 +341,8 @@ REMOVED_OPTIONS = {
     "--allow-shared-remote": "a snapshot holds your ignored files (.env, keys) and is never pushed where the code goes",
     "--payload-allow-non-owner": "run payload gc as the library's owner, who sees every snapshot",
     "--payload-no-vault": "--payload-delete always needs --vault, so that a snapshot not pushed yet is seen",
+    "--reset-to-remote": "when this machine and the remote both have new snapshots, a run keeps yours on a branch of "
+                         "their own and continues from the remote",
     "--payload-keep-days": "keep snapshots by number with --payload-keep N, or keep every one (the default)",
 }
 

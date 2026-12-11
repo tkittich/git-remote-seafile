@@ -60,9 +60,10 @@ Several machines
 When ``--remote`` is given the remote tip is fetched **before** the snapshot is
 built, and the new commit is based on that tip, so several machines can append
 to one shared vault.  A machine that is behind fast-forwards first; one that is
-ahead (snapshots taken offline) simply pushes.  If the two have genuinely
-diverged the run stops with an explanation and no changes -- pass
-``--reset-to-remote`` to adopt the remote chain deliberately.  A push that loses
+ahead (snapshots taken offline) simply pushes.  If both have new snapshots, this
+machine's are kept on a branch of their own and the run continues from the
+remote's; if the two share no snapshot at all the run stops with no changes.
+A push that loses
 a race with another machine is re-parented on the new tip and retried once.
 
 Because it is ordinary Git history, "roll back to last Tuesday" is ``git show``,

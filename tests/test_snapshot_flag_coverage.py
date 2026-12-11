@@ -1,6 +1,6 @@
 """Every option of the snapshot tool belongs to the commands that read it, and each command's table matches what it does.
 
-The review rounds kept finding a flag that one mode silently ignored (``--status --reset-to-remote``,
+The review rounds kept finding a flag that one mode silently ignored (``--status --no-repack``,
 ``drill --no-repack``): each fix added the flag to a hand-kept list, and the next new flag was forgotten the
 same way.  Since 0.11 one table (``subcommands.ALLOWED``) says what each command reads and
 ``cli_checks.options_for_other_commands`` refuses the rest, so the shape is closed by construction; this file

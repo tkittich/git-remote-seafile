@@ -293,7 +293,6 @@ def run_command(args: argparse.Namespace) -> int:
                     source,
                     branch,
                     remote_tip,
-                    reset_to_remote=args.reset_to_remote,
                     move=not args.dry_run,
                 )
             else:
