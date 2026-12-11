@@ -25,6 +25,7 @@ import hashlib
 import os
 import sys
 import tempfile
+from contextlib import nullcontext
 from pathlib import Path
 from typing import Any, Callable
 
@@ -270,14 +271,20 @@ def repair_remote(
     The lock is held throughout, as for a gc: the repair uploads, and the
     download-enumerate-upload sequence must not interleave with a concurrent
     compaction reshaping the very pack set the coverage answer came from.
+
+    A *dry_run* writes nothing and takes no lock (writing the lock is a write: an
+    account that may only read could not even ask).  Its answer is a snapshot; a
+    push or gc running meanwhile can make it fail or name a ref that is fine.
     """
     clean_repo = repo_path.rstrip("/")
     pack_dir = f"{clean_repo}/objects/pack"
     cfg = config if config is not None else RemoteConfig.load()
 
-    with RemoteLock(client, repo_id, clean_repo, config=cfg) as lock:
+    held = nullcontext(None) if dry_run else RemoteLock(client, repo_id, clean_repo, config=cfg)
+    with held as lock:
         def maybe_renew() -> None:
-            lock.maybe_renew(20.0)
+            if lock is not None:
+                lock.maybe_renew(20.0)
 
         # Listed under the lock, like the rest of the sequence: a pack list taken
         # before it can be reshaped by a compaction that finishes while we wait.

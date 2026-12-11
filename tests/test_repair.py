@@ -113,6 +113,18 @@ def _repair(client, clone: Path, **kwargs):
 
 
 class TestRepair(unittest.TestCase):
+    def test_a_dry_run_takes_no_lock_and_writes_nothing(self):
+        """An account that may only read can still ask: writing the lock is a write."""
+        with tempfile.TemporaryDirectory() as td:
+            clone, sha = _history(Path(td))
+            client = _StubClient({"main": sha})
+            refused = MagicMock(side_effect=AssertionError("a dry run took the lock"))
+            with patch("git_remote_seafile.repair.RemoteLock", refused):
+                res = repair_remote(client, "repo1", _REPO, dry_run=True, config=_CFG, verbose=False,
+                                    local_repo=clone)
+            self.assertEqual(res["status"], "broken")
+            self.assertEqual(client.uploaded, [])
+
     def test_a_disk_too_small_for_the_packs_is_a_refusal_before_any_download(self):
         """Triage T15: repair downloads every pack under the lock."""
         with tempfile.TemporaryDirectory() as td:
@@ -377,7 +389,7 @@ class TestRepair(unittest.TestCase):
             client.list_dir = spy
             with patch("git_remote_seafile.repair.RemoteLock", Lock):
                 repair_remote(client, "repo1", _REPO, config=_CFG, verbose=False,
-                              local_repo=clone, dry_run=True)
+                              local_repo=clone)
             self.assertEqual(events[0], "lock", events)
             self.assertIn("list packs", events)
 
