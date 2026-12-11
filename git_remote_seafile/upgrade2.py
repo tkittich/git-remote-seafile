@@ -3,7 +3,8 @@
 Entry 0 of the log is written last and is the only commit point; everything before it can be run again, from any machine.  Nothing is deleted: the old
 packs and the renamed ref folder are named in a retired list in entry 0, and ``gc`` removes them a month later.
 
-Not done by this version, and refused with a message instead: a repository that holds large files (``payload/``, a snapshot vault).
+A snapshot vault's large files (``payload/``) stay where they are: they are named by hash, never by the log, and ``payload gc`` goes on judging them from the vault's refs.
+(Moving them under the log, with indexes, is the further step of DESIGN_0.12_REDESIGN.md 3.4: not part of this command.)
 """
 
 from __future__ import annotations
@@ -260,7 +261,7 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
     has_refs = "refs" in root and bool(_tree(client, repo_id, f"{base}/refs"))
     if not packs and not pre2 and not has_refs:
         return "empty", ["There is nothing here yet, so there is nothing to upgrade: the first push makes the repository in format 2."]
-    lines = [f"This repository is in the old format ({len(packs)} packfile(s)).",
+    lines = [f"This repository is in the old format ({len(packs)} packfile(s)){' and holds large files, which stay where they are' if 'payload' in root else ''}.",
              "After the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.",
              "Update every machine that uses it first. The old files stay for a month, then a gc removes them."]
     return "old", lines
@@ -278,8 +279,6 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     if state == "strays":
         return _take_in(client, repo_id, base, say=say, sleep=sleep, allow_low_disk=allow_low_disk)
     root = _names(client, repo_id, base)
-    if "payload" in root:
-        raise UpgradeError("this repository holds large files (a snapshot vault): upgrading vaults is not part of this version of the command yet")
     conflicts, truncated = find_conflict_copies(client, repo_id, base)
     conflicts = [c for c in conflicts if not c.endswith(fence2.MARKER_NAME)]
     if conflicts:

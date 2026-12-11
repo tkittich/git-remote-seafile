@@ -124,11 +124,12 @@ class UpgradeTests(UpgradeCase):
         self.assertIn("conflict copies", done.stderr)
         self.assertEqual(self.files, before)
 
-    def test_a_repository_with_large_files_is_refused_for_now(self):
-        self.files[f"{REPO}/payload/objects/ab/{'ab' * 32}"] = b"x"
-        done = self.upgrade(check=False)
-        self.assertNotEqual(done.returncode, 0)
-        self.assertIn("snapshot vault", done.stderr)
+    def test_a_vaults_large_files_are_left_exactly_where_they_are(self):
+        name = f"{REPO}/payload/objects/ab/{'ab' * 32}"
+        self.files[name] = b"x"
+        done = self.upgrade()
+        self.assertIn("large files, which stay where they are", done.stdout)
+        self.assertEqual(self.files[name], b"x")
 
     def test_a_ref_that_was_already_missing_its_objects_is_recorded_as_broken_and_the_upgrade_goes_on(self):
         packs = sorted(p for p in self.files if p.startswith(f"{REPO}/objects/pack/") and p.endswith(".pack"))
