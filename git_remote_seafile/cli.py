@@ -11,7 +11,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import quote
 from .helper import RemoteHelper
-from . import repolog
+from . import fence2, repolog
 from .client import SeafileAPIError, SeafileAuthError, SeafileClient, SeafilePermanentError
 from .lock import RemoteLock, RepositoryLockedError
 from .safety import (
@@ -378,6 +378,25 @@ def _readable_refs(helper: Any) -> str:
     return f"can read: {branches} branch(es), {tags} tag(s)" + (f"; default branch {head}" if head else "")
 
 
+def _doctor_format_2(helper: RemoteHelper) -> "bool | None":
+    """Print the checks of a repository in format 2.  ``None`` when it is not in format 2, else whether one of them failed."""
+    from . import doctor2
+
+    found = doctor2.check(helper.client, helper.repo_id, helper.repo_path)
+    if found is None:
+        return None
+    failed = False
+    for level, text in found:
+        if level == "ok":
+            print(f"[ ok ] {text}")
+        elif level == "warn":
+            print(f"Warning: {text}")
+        else:
+            print(f"[FAIL] {text}")
+            failed = True
+    return failed
+
+
 def _doctor(url: str | None, *, create_library: bool = False, set_history: int | None = None) -> int:
     """Run every first-use check in order and say what to do next.
 
@@ -442,9 +461,16 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     ok("safety checks passed")
 
     try:
-        ok(_readable_refs(helper))
+        format_2 = _doctor_format_2(helper)
     except Exception as ex:
         return fail(f"cannot read the repository: {ex}")
+    if format_2 is None:
+        try:
+            ok(_readable_refs(helper))
+        except Exception as ex:
+            return fail(f"cannot read the repository: {ex}")
+    elif format_2:
+        return 1
 
     import uuid
 
@@ -466,6 +492,7 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
         copies, capped = find_conflict_copies(helper.client, helper.repo_id, helper.repo_path)
     except Exception as ex:
         return fail(f"cannot list {helper.repo_path} to look for conflict copies: {ex}")
+    copies = [c for c in copies if not c.endswith(fence2.MARKER_NAME)]          # the fence's own marker is a conflict-copy name on purpose
     if copies:
         blocking = [c for c in copies if "/refs/" in c]
         shown = chr(10).join(f"       {c}" for c in copies[:20])

@@ -1,0 +1,49 @@
+"""``doctor`` for a repository in format 2: read-only checks of the log and of what it names (DESIGN_0.12_REDESIGN.md 3.8)."""
+
+from __future__ import annotations
+
+from . import fence2, lists2, remote2, repolog
+from .client import SeafileClient
+
+
+def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[str, str]] | None":
+    """``[(level, text)]`` with level ``ok``, ``warn`` or ``FAIL``; ``None`` when the repository has no log (it is not in format 2)."""
+    base = repo_path.rstrip("/")
+    try:
+        head = repolog.read_head(client, repo_id, base)
+    except repolog.LogError as exc:
+        return [("FAIL", f"the log cannot be read: {exc}")]
+    if head is None:
+        return None
+    out: list[tuple[str, str]] = []
+    state = head.state
+    if head.seq < 0:
+        return [("warn", "the log has no readable entry yet (the first write was damaged); the next push goes on")]
+    out.append(("ok", f"the log is at entry {head.seq}: {len(state.refs)} branch(es) and tag(s), {len(state.packs)} packfile(s)"))
+    sizes = {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict)}
+    bad = [p.name for p in state.packs if sizes.get(p.name) != p.size]
+    if bad:
+        out.append(("FAIL", f"{len(bad)} packfile(s) the log names are missing or the wrong size, for example {bad[0]}: run 'git-remote-seafile repair <url>'"))
+    else:
+        out.append(("ok", "every packfile the log names is there at its size"))
+    unreadable = []
+    listed: list[repolog.Listed | repolog.Retired] = [*state.retired, *state.indexes]
+    for item in listed:
+        try:
+            lists2.read_list(client, repo_id, base, item.name, item.sha256)
+        except Exception as exc:
+            unreadable.append(f"{item.name} ({type(exc).__name__})")
+    if unreadable:
+        out.append(("FAIL", f"{len(unreadable)} list file(s) cannot be read and hash-checked: {', '.join(unreadable[:3])}; gc forgets and sweeps nothing until they are"))
+    elif state.retired:
+        out.append(("ok", f"{len(state.retired)} retired list(s), all readable"))
+    if state.broken:
+        out.append(("warn", f"{len(state.broken)} ref(s) are recorded as missing objects: {', '.join(state.broken[:5])}"))
+    if state.lost:
+        out.append(("warn", f"{len(state.lost)} large file(s) are recorded as lost"))
+    strays = fence2.strays(client, repo_id, base, state.taken_in)
+    if strays:
+        out.append(("FAIL", f"an older version wrote into this repository ({', '.join(strays[:3])}): run 'git-remote-seafile upgrade <url>' to take it in"))
+    else:
+        out.append(("ok", "nothing an older version wrote is waiting to be taken in"))
+    return out
