@@ -122,12 +122,12 @@ Credentials come from the usual places (desktop client, `~/.git-seafile.json`,
 `SEAFILE_SERVER` + `SEAFILE_TOKEN`). Each run writes under one unique top-level
 folder of that library and removes it afterwards; nothing else is read or
 written. It covers the API semantics the stub copies, the SHA-1 and SHA-256
-push / clone / fetch / delete / tail-merge round trip, `gc --tail` and a full `gc`
+push / clone / fetch / delete / merge round trip, `gc` and `gc --full`
 each followed by a clone that must pass `git fsck`, the snapshot tool's payload
 store (snapshot, restore, verify, gc through the grace period), `doctor`'s two
-server checks, concurrent pushers through the lock, and the observation that
-simultaneous same-path uploads leave `(SFConflict ...)` copies -- the reason the
-lock exists. Run it before a release,
+server checks, concurrent pushers through the log, and the observation that
+simultaneous same-path uploads leave `(SFConflict ...)` copies -- the reason a
+change counts only when it reads back as the writer's own bytes. Run it before a release,
 and whenever the stub's `do_DELETE`/`do_POST` semantics are changed.
 
 With a second account on the same server (`SEAFILE_TEST_SECOND_TOKEN` and
@@ -289,7 +289,7 @@ build green is one that gets raised for the wrong reason or lowered for a worse
 one; what the job is for is that a *drop* is visible in a review.
 
 At v0.8.7 the suite covered **91%** of the package — 2944 statements, 264 missed
-— with `cli.py` at 88%, `client.py` 92%, `helper.py` 96% and `lock.py` 84%. Read
+— with `cli.py` at 88%, `client.py` 92%, `helper.py` 96% and `lock.py` 84% (`lock.py` is gone since 0.12). Read
 that as a dated observation rather than a target: it is here so a later drop is
 visible, and it moves whenever the suite does.
 

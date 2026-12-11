@@ -244,7 +244,7 @@ Measured on real pushes, not estimated (`SNAPSHOT.md` §8):
 | A 1-byte edit to an 8 MB file | +8202 KB, until `git-remote-seafile gc` |
 | A 32 MB file snapshotted three times | remote grows 33 → 65 → 97 MB |
 
-The last row is the one to watch: a large file that changes daily adds its own size to the Seafile library every day. Run `git-remote-seafile gc <url> --tail` ([User Guide §10](USER_GUIDE.md#10-remote-packfile-compaction-git-remote-seafile-gc)), or a full `gc`, on the *vault's* remote periodically — or keep large build artefacts out with `--default-excludes` ([section 2.1](#21-what-is-not-excluded-by-default)).
+The last row is the one to watch: a large file that changes daily adds its own size to the Seafile library every day. Run `git-remote-seafile gc <url>` ([User Guide §10](USER_GUIDE.md#10-remote-packfile-compaction-git-remote-seafile-gc)), or a full `gc`, on the *vault's* remote periodically — or keep large build artefacts out with `--default-excludes` ([section 2.1](#21-what-is-not-excluded-by-default)).
 
 ## 8. Keeping the vault small
 
@@ -336,7 +336,7 @@ What to know:
   that uploaded objects prints how many and how large the store is.
 - **How it meets git.** The vault is still an ordinary repository; payload files are simply never staged.
   - *Inside git* a payload snapshot is the small files plus two ordinary blobs, `.seafile-payload/manifest.json` (one line of JSON, sorted keys) and `README.txt`. `git log`, `git show`, `git fsck`, `git gc`, `git repack` and `git clone` work as on any vault; a manifest change shows in `git diff` as one long line, so read it with `git show snapshot:.seafile-payload/manifest.json | python -m json.tool`.
-  - *Outside git* the large files are plain files in `<vault path>/payload/objects/` on the server. Git never sees them, so `git gc` and the helper's `gc`, `gc --tail` and `doctor` neither read nor delete them (the helper ignores a foreign `payload/` directory); only `payload gc` removes an object, and only one no snapshot references.
+  - *Outside git* the large files are plain files in `<vault path>/payload/objects/` on the server. Git never sees them, so `git gc` and the helper's `gc` and `doctor` neither read nor delete them (the helper ignores a foreign `payload/` directory); only `payload gc` removes an object, and only one no snapshot references.
   - *A checkout is not a restore.* `git clone`, `git checkout` or `git switch` gives you the manifest, not the files; `restore` is what produces them, and verifies each by SHA-256.
   - *History rewrites need care.* The manifests are what keep objects alive: `git push --force`, `git filter-repo` or deleting a snapshot branch or tag make older manifests unreachable, and a later `payload gc --payload-delete` will then treat their objects as unused.
 - **A snapshot costs nothing to keep.** Objects are not overwritten (the one exception

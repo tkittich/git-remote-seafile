@@ -31,10 +31,7 @@ Every message opens with a level word, and the level is the instruction:
 | `Hint:` | advice that changes nothing | safe to drop |
 
 Report commands print a greppable verdict and exit `1` when it is negative:
-`doctor`'s `[FAIL]`. `lock-status` is the exception:
-it prints `LOCKED` (or `UNLOCKED`; a lease whose ticket has expired reports `STALE`
-under `LOCKED`) and exits `0`, because a held lock is a fact and not a failure; it exits
-`1` only when the queue could not be read. Match on the word, not the exit code. These
+`doctor`'s `[FAIL]`. Match on the word as well as the exit code. These
 strings are part of the tested contract; matching on them is stable.
 
 ## The snapshot run document: `--json`
@@ -120,11 +117,10 @@ vault's remembered settings.
 
 | Run freely — read-only | Run on a schedule — mutating, additive | Ask the human first |
 |:---|:---|:---|
-| `status`, `payload verify`, `drill`, `lock-status` | a snapshot (push included); `--dry-run` (initialises a missing vault on disk); `git-remote-seafile doctor` (writes and removes one probe file on the server); `git-remote-seafile gc`; `set-head`; `restore --into` a **new, empty** directory | `payload gc --payload-delete` and any `--payload-keep` change; `unlock --force`; any `--allow-*` or `--payload-accept-loss` bypass; `doctor --create-library`; restoring anywhere a human's files might already be |
+| `status`, `payload verify`, `drill` | a snapshot (push included); `--dry-run` (initialises a missing vault on disk); `git-remote-seafile doctor` (writes and removes one probe file on the server); `git-remote-seafile gc`; `set-head`; `restore --into` a **new, empty** directory | `payload gc --payload-delete` and any `--payload-keep` change; `unlock --force`; any `--allow-*` or `--payload-accept-loss` bypass; `doctor --create-library`; restoring anywhere a human's files might already be |
 
 The right column is not politeness, it is the shape of the commands: payload
-retention deletes server-side objects, `--force` breaks a lock another machine
-may hold, and the `--allow-*` flags exist precisely to switch off a guard.
+retention deletes server-side objects, `--force` overrides a refusal of the snapshot tool, and the `--allow-*` flags exist precisely to switch off a guard.
 Two guards make the middle column safe to automate: `restore` refuses a
 non-empty destination ("restore destination is not empty"), so an agent cannot
 overwrite an existing tree by accident, and `payload gc` without

@@ -5,7 +5,7 @@ Seafile **account token** that is a bearer credential for every library that acc
 document describes how credentials are handled, what the helper does and does not defend against,
 and how to report a problem.
 
-The protocol-level threat model — what the lock guarantees, what a malicious server can do, and what
+The protocol-level threat model — what the log guarantees, what a malicious server can do, and what
 the wire protocol assumes — is in [DESIGN.md](DESIGN.md) §6. This file covers deployment and
 reporting.
 
@@ -270,7 +270,9 @@ check worth running for a program you are about to hand a token to.
 | A file in the working directory shadowing an import | Launchers run Python in isolated mode (`-I`), so the current directory is not on the import path |
 | A malicious or corrupted packfile installed locally | Strict packfile-name validation, `verify-pack`, and size verification against the remote listing |
 | A server answering success for an upload that failed | Compaction re-lists the remote and requires every new packfile at its expected size before deleting anything |
-| A stale lock holder writing inside a live holder's push | Ownership fencing before every destructive step, detecting both takeover and preemption |
+| Two clients writing at once, or a stale client | Every change is a write-once log entry that counts only when it reads back as the writer's own bytes; every delete follows an entry that no longer names the file |
+| An older version writing into an upgraded repository | The fence `upgrade` leaves (a marker, a placeholder pack, a never-expiring ticket) makes older versions fail without changing anything |
+| A repository folder put back to an earlier state | Each clone remembers the newest log entry it has seen and refuses an older one until `doctor <url> --accept-rollback` |
 | Silent data omission in a snapshot | The snapshot tool's excludes are opt-in and named, never silent |
 | A substituted or mislabelled release download | Every release ships a `SHA256SUMS` file and a build-provenance attestation signed by the release workflow (above) |
 
@@ -278,10 +280,10 @@ check worth running for a program you are about to hand a token to.
 
 - **A malicious server operator.** They hold your content and can serve whatever they like.
   Validation detects a *corrupted* packfile, not a deliberately crafted history.
-- **A compromised account or a second client using the same credentials.** The lock is advisory and
+- **A compromised account or a second client using the same credentials.** The log is not an access control and
   per-account; two machines on one account are not distinguishable from each other.
-- **An attacker with write access to the library.** They can delete refs and packfiles, or plant a
-  lock queue that changes who wins an acquisition.
+- **An attacker with write access to the library.** They can delete files, or write log entries that
+  look valid (the log is hash-checked, not signed).
 - **Client-side encryption.** Content is sent to the server as-is. If you need encryption at rest
   from the client's perspective, put [`git-remote-gcrypt`](https://spwhitton.name/tech/code/git-remote-gcrypt/)
   in front of this helper.
@@ -291,25 +293,13 @@ check worth running for a program you are about to hand a token to.
 - **A hostile `~/.git-seafile.json` or `accounts.db`.** If an attacker can write those, they can
   already act as you.
 
-### What the lock queue discloses
+### What the log discloses
 
-The lock is a set of JSON tickets in `.git-lock.d/` **inside the library**, readable by anyone with
-access to it. Each ticket contains:
-
-- a hash derived from the account token (not the token itself),
-- a machine identifier,
-- the holding process's PID,
-- a nonce (which is also the filename),
-- timestamps and a lease expiry.
-
-This is not a secret store and should not be treated as one. It discloses which machines push to a
-repository and roughly when. It does **not** disclose the token, and the hash is not usable as a
-credential.
+The log is a set of small files in `log/` **inside the library**, readable by anyone with access to it. An entry lists the refs (branch and tag names with their object ids), the packs (name, size, SHA-256) and a random nonce. It carries no user, machine or time; the file's own time on the server says when it was written. It does **not** contain the token or anything derived from it.
 
 ### Read-only operations
 
-`lock-status` is strictly read-only: it never reaps, rewrites, or mutates tickets. Diagnosis is safe
-to run at any time, including while another client holds the lock.
+`doctor` and `repair --dry-run` never write to the repository; `doctor <url>` writes one small probe file and removes it, and says so.
 
 ---
 

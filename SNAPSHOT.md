@@ -98,7 +98,7 @@ snapshot never enters its history.
 | Interrupted run | Leaves at worst a stale vault index; the source is untouched. The next run overwrites it. |
 | Concurrent snapshots | A vault-local `seafile-snapshot.lock` (created `O_EXCL`); records `hostname pid`, `fsync`ed; reclaimed when the holder is dead *on the same host*, or the file is unparseable and older than a grace window. A stale lock is reclaimed by an atomic rename and a second read, so two runs started together cannot both take it. |
 | Torn branch update | `git update-ref` with an **expected old value** — a racing run loses loudly rather than clobbering. |
-| Push | A single ref update, guarded by the helper's distributed lease lock. |
+| Push | One write-once log entry in the repository's log; it counts only if it reads back as the writer's own bytes. |
 | Failed push | The local branch is **rolled back** to what the remote actually has — on every failure path, including a failure inside the retry. |
 | Idempotence | An unchanged tree produces **no commit at all**. |
 
@@ -363,8 +363,7 @@ it — `yes`, `NO -- N snapshot(s) were taken after the last push` (a `--no-push
 or a push that failed), or `not recorded` for a vault that has not pushed since it began
 keeping the record. It is what this vault did, not a look at the server (another
 machine may have pushed since). A vault with no remote prints no `pushed` line. The
-library's quota is not reported, the remote lock is `git-remote-seafile lock-status`'s
-to answer, and a vault whose tip carries neither record (an older tool, or
+library's quota is not reported, and a vault whose tip carries neither record (an older tool, or
 `--no-record-mtimes` with no payload) says so instead of comparing. A payload
 snapshot taken with `--no-record-mtimes` has a manifest but no baseline for its
 git-stored files; they are counted as `uncompared`, not as new. The inventory
@@ -436,7 +435,7 @@ gigabyte or more of compressible 4--64 MiB files also measures its link once
 (four 16 MiB uploads, deleted again; PAYLOAD.md D1); and a push whose loose tier
 has passed 256 MiB takes an incremental `repack -d` + prune pair.
 
-> **Watch the remote's packfile count.** The helper counts only *small* packs (below half of seafile.gcmaxpackmib, default 1 GiB) and warns once their number reaches the threshold (seafile.gcthreshold, default 20). A push never merges them itself: run `git-remote-seafile gc <url> --tail`, for example from the same schedule as the snapshot. A remote that is never compacted grows in bytes without bound — see the
+> **Watch the remote's packfile count.** The helper counts only *small* packs (below half of seafile.gcmaxpackmib, default 1 GiB) and warns once their number reaches the threshold (seafile.gcthreshold, default 20). A push never merges them itself: run `git-remote-seafile gc <url>`, for example from the same schedule as the snapshot. A remote that is never compacted grows in bytes without bound — see the
 > large-files section below for how fast that can be.
 
 ### Git's own costs, and the plumbing the staging step uses
@@ -827,7 +826,7 @@ Measured with a 32 MB incompressible file, 1 KB changed per snapshot:
 | after `gc` | **33 MB** |
 
 The three near-identical revisions *do* delta-compress to essentially one copy —
-but only once something consolidates them: run `git-remote-seafile gc <url> --tail`
+but only once something consolidates them: run `git-remote-seafile gc <url>`
 from time to time (a push never does it by itself). Until someone does,
 the same file grows the remote by 32 MB **per day** until someone runs `git-remote-seafile gc`. This is
 the most important operational caveat for large files, and it is a compaction
@@ -1060,7 +1059,7 @@ The jobs to give to restic/Borg rather than build here:
 | Deduplication across *different* files, compression | restic / Borg | Git dedups *identical* blobs exactly (see the measurement above) but not *similar* content: a one-byte difference is a whole new blob until `gc` re-deltas. |
 | Encryption at rest | restic / Borg, or an encrypted volume (Seafile encrypted libraries are **not supported**: the helper refuses them) | `git-crypt` works on the vault but encrypts per-repo, not per-file-set. |
 | **Retention and expiry** | restic / Borg | The clearest gap: the vault keeps everything and cannot prune without rewriting history. |
-| Efficient large, volatile binaries | restic / Borg via rclone, or keep them out of the vault | See the large-files section — the cost is real; `gc --tail` bounds the growth, and a full `gc` re-deltas the whole history on demand. |
+| Efficient large, volatile binaries | restic / Borg via rclone, or keep them out of the vault | See the large-files section — the cost is real; `gc` bounds the growth, and a full `gc` re-deltas the whole history on demand. |
 
 The honest summary: **if you want a backup system, use restic pointed at a
 Seafile-backed rclone target. If you want your ignored files to travel with the
@@ -1182,7 +1181,7 @@ Borg, and changes nothing for the helper or the vault.
 
 *Done since this list was written: nested-repository capture (0.9.1) and payload
 mode (0.9.0, [section 15.1](#151-payload-mode-large-files-by-hash---payload-min-size-on-by-default)).
-Merging packs is `git-remote-seafile gc <url> --tail`; a push only suggests it.*
+Merging packs is `git-remote-seafile gc <url>`; a push only suggests it.*
 
 **Open questions, deliberately unresolved:**
 
@@ -1237,7 +1236,7 @@ never enter git. Each is stream-hashed (SHA-256, no local copy) and uploaded to
 
 inside the vault's own remote directory -- one URL names both, and the helper
 ignores what it does not know (measured on the real server: push, clone,
-`doctor`, `gc --tail` and a full `gc` all behaved and left the directory
+`doctor`, `gc` and `gc --full` all behaved and left the directory
 alone). The vault commit carries `.seafile-payload/manifest.json`: path, mode,
 size, SHA-256 and mtime of every payload file, plus a snapshot id derived from
 them. Git keeps what git is good at -- the file list, the checksums, the history

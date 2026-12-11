@@ -120,7 +120,7 @@ normalisation, `"` → `%22`, 255 bytes) can affect a payload file.
 ### D3. Location — **decided**
 
 Inside the vault's own remote directory, so one URL names both. Measured: the
-helper's push, clone, `doctor`, `gc --tail` and full `gc` ignore a foreign
+helper's push, clone, `doctor`, `gc` and `gc --full` ignore a foreign
 `payload/` directory. *Open:* an option to put objects in a *different library*
 (quota, or a library nobody syncs); not needed yet.
 
