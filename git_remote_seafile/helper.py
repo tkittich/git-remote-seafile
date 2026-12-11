@@ -1184,8 +1184,8 @@ class RemoteHelper:
         """Upload what the pending updates need, in smaller packs if the server refuses the size.
 
         A reverse proxy with a small body limit used to turn every large push into
-        a failure after the lock was taken, cured only by finding
-        ``doctor --upload-limit`` and setting ``seafile.gcmaxpackmib`` by hand.  A
+        a failure after the lock was taken, cured only by measuring the limit
+        and setting ``seafile.gcmaxpackmib`` by hand.  A
         refused upload now halves the pack cap and rebuilds, a few times at most;
         a status of 413 (not a bare reset, which may be the network) also keeps
         the cap that worked in this repository's git config for the next push.
@@ -1215,7 +1215,7 @@ class RemoteHelper:
     def _remember_pack_cap(self, cap: int, persist: bool) -> None:
         # The cap that worked is an upper bound on packs that were smaller, and a body carries
         # multipart overhead: a real nginx at 48 MiB took 32 MiB packs, and refuses near 45.
-        # Keep the fifth to spare that doctor --upload-limit leaves.
+        # So a fifth is kept to spare.
         mib = max(1, int(cap * PACK_HEADROOM) // MIB)
         kept = f"set seafile.gcmaxpackmib to {mib} to start there next time"
         # Per remote (ROADMAP Z31): a refusal is one server's proxy, and the repository-wide key
@@ -1227,8 +1227,7 @@ class RemoteHelper:
             if code == 0:
                 kept = f"{key} is now {mib} in this repository, so later pushes to this remote start there"
         sys.stderr.write(
-            f"Notice: this push went through in packs of at most {format_bytes(cap)}; {kept}. "
-            "'git-remote-seafile doctor <url> --upload-limit' measures the server's exact limit.\n"
+            f"Notice: this push went through in packs of at most {format_bytes(cap)}; {kept}.\n"
         )
         sys.stderr.flush()
 

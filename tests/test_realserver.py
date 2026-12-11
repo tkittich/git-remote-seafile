@@ -519,30 +519,9 @@ class RealServerTests(unittest.TestCase):
         self.assertTrue(copies, "no conflict copies were produced")
         self.assertEqual(sorted(conflict_copies_of(entries, "v1.0.0")), sorted(copies))
 
-    def test_doctor_measures_an_upload_and_finds_the_conflict_copies_it_left_alone(self):
-        """The doctor's two server checks against the real thing (ROADMAP S14, S15).
-
-        A 16 MiB ceiling keeps the run short; the container workflow measures a
-        proxy limit separately.  The conflict walk is pointed at the directory
-        the same-path race test leaves, so a real server's copies are what it finds.
-        """
-        from types import SimpleNamespace
-        from unittest.mock import patch
-
-        from git_remote_seafile import cli, diagnose
-
-        helper = SimpleNamespace(
-            client=self.client, repo_id=self.rid, repo_path=f"/{self.base}/doctor-probe",
-            library_name=_LIBRARY,
-        )
-        configured = SimpleNamespace(gc_max_pack_mib=1024)
-        with patch("git_remote_seafile.config.RemoteConfig.load", return_value=configured):
-            code = cli._doctor_upload_limit(helper, 16)
-        self.assertEqual(code, 0, "a plain container should take a 16 MiB body")
-        self.assertEqual(
-            [e["name"] for e in self.client.list_dir(self.rid, f"/{self.base}/doctor-probe")], [],
-            "the probe left files behind",
-        )
+    def test_the_conflict_walk_finds_the_copies_a_real_server_made(self):
+        """The doctor's conflict walk against the real thing (ROADMAP S14)."""
+        from git_remote_seafile import diagnose
 
         race = f"/{self.base}/doctor-race"
         self.client.mkdir_p(self.rid, race)

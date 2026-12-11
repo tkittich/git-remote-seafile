@@ -23,14 +23,7 @@ from .safety import (
 )
 from .diagnose import (
     CONFLICT_WALK_MAX_DIRS,
-    MIB,
-    PROBE_CEILING_BYTES,
-    PROBE_FLOOR_BYTES,
-    chunk_warning,
     find_conflict_copies,
-    measure_upload_limit,
-    recommended_pack_mib,
-    upload_attempt,
 )
 from .library_setup import (
     RECOMMENDED_HISTORY_DAYS,
@@ -38,7 +31,6 @@ from .library_setup import (
     history_finding,
     looks_like_library_id,
 )
-from .units import format_bytes
 from .url import mask_url
 
 
@@ -49,18 +41,12 @@ from .url import mask_url
 # nowhere -- `--min-packs` and `--force` appeared only in the strings that
 # happened to print when the command was called wrongly.
 _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
-    ("doctor", "git-remote-seafile doctor [<seafile://url>] [--create-library] [--set-history DAYS] [--upload-limit [--max-mib N]]",
+    ("doctor", "git-remote-seafile doctor [<seafile://url>] [--create-library] [--set-history DAYS]",
      "Check login, library, safety, write access and conflict copies in one go",
      (("--create-library",
        f"Create the library when it does not exist (with {RECOMMENDED_HISTORY_DAYS} days of "
        "history); on a terminal doctor asks instead"),
-      ("--set-history DAYS", "Change how many days of history the library keeps (1 to 3650)"),
-      ("--upload-limit",
-       "Also measure the largest single upload the server accepts and print the "
-       "seafile.gcmaxpackmib that fits (uploads up to 1023 MiB of zeros into a "
-       "scratch folder, deleted afterwards)"),
-      ("--max-mib N", "With --upload-limit: the largest body to try (default 1023, the most "
-                      "one request can be before the client sends chunks)"))),
+      ("--set-history DAYS", "Change how many days of history the library keeps (1 to 3650)"))),
     ("config", "git-remote-seafile config",
      "Show every behavioural setting, its value and where the value comes from", ()),
     ("test", "git-remote-seafile test <seafile://url>",
@@ -370,8 +356,7 @@ def _doctor_lfs() -> None:
         )
 
 
-def _doctor(url: str | None, *, upload_limit: bool = False, max_mib: int | None = None,
-            create_library: bool = False, set_history: int | None = None) -> int:
+def _doctor(url: str | None, *, create_library: bool = False, set_history: int | None = None) -> int:
     """Run every first-use check in order and say what to do next.
 
     Stops at the first failing step: each step needs the one before it.  With no
@@ -477,60 +462,7 @@ def _doctor(url: str | None, *, upload_limit: bool = False, max_mib: int | None 
     else:
         ok(f"no Seafile conflict copies under {helper.repo_path}")
 
-    if upload_limit:
-        code = _doctor_upload_limit(helper, max_mib)
-        if code:
-            return code
     print(f"Next: git remote add origin {url} && git push -u origin <branch>")
-    return 0
-
-
-def _doctor_upload_limit(helper: Any, max_mib: int | None) -> int:
-    """Measure the largest single upload and say what ``seafile.gcmaxpackmib`` fits."""
-    import uuid
-    from .config import RemoteConfig, remote_name_for_url
-
-    ceiling = (max_mib * MIB) if max_mib else PROBE_CEILING_BYTES
-    scratch = f"{helper.repo_path.rstrip('/')}/.git-seafile-doctor-{uuid.uuid4().hex[:8]}"
-    print(f"measuring the largest single upload (up to {format_bytes(ceiling)} of zeros into "
-          f"{scratch}, deleted afterwards) ...", flush=True)
-    try:
-        result = measure_upload_limit(
-            upload_attempt(helper.client, helper.repo_id, scratch), ceiling=ceiling
-        )
-    finally:
-        # delete_entry answers False for a refusal and raises only on a transport
-        # failure, so both are a folder left behind.
-        try:
-            removed, why = helper.client.delete_entry(helper.repo_id, scratch), ""
-        except Exception as ex:
-            removed, why = False, f": {ex}"
-        if not removed:
-            print(f"Warning: could not remove {scratch}{why}")
-    for size, outcome in result.trials:
-        print(f"       {format_bytes(size):>10}  " + ("accepted" if outcome is None else f"refused: {outcome}"))
-    configured = RemoteConfig.load(remote_name_for_url(getattr(helper, "raw_url", ""))).gc_max_pack_mib
-    if result.accepted == 0:
-        print(f"[FAIL] even {format_bytes(PROBE_FLOOR_BYTES)} was refused ({result.reason}); that is "
-              "not a size limit, so there is no cap to recommend. Fix what the line above says first")
-        return 1
-    if result.unlimited_below_ceiling:
-        print(f"[ ok ] a single upload of {format_bytes(result.accepted)} was accepted (the most "
-              f"tried); seafile.gcmaxpackmib is {configured}")
-        return 0
-    fits = recommended_pack_mib(result.accepted)
-    print(f"[{'FAIL' if configured > fits else ' ok '}] the server accepts a single upload of "
-          f"about {format_bytes(result.accepted)} and refuses {format_bytes(result.rejected or 0)}")
-    if chunk_warning(result.accepted):
-        print("Warning: a file of 1 GiB or more is sent in 128 MiB chunks, and this server refuses "
-              "a body that size; such a file cannot be pushed until the limit is raised")
-    if configured > fits:
-        print(f"       seafile.gcmaxpackmib is {configured}, so a push of more than "
-              f"{format_bytes(result.accepted)} fails after the lock is taken")
-        print(f"Hint: git config seafile.gcmaxpackmib {fits}   (or raise the server's limit: "
-              "client_max_body_size in nginx)")
-        return 1
-    print(f"       seafile.gcmaxpackmib is {configured}, which fits")
     return 0
 
 
@@ -580,25 +512,11 @@ def _cmd_check_auth(rest: list[str]) -> int:
 
 
 def _cmd_doctor(rest: list[str]) -> int:
-    positional = _positional_args(rest, value_options=("--max-mib", "--set-history"))
-    max_mib: int | None = None
-    for index, arg in enumerate(rest):
-        raw = (rest[index + 1] if index + 1 < len(rest) else "") if arg == "--max-mib"             else arg.split("=", 1)[1] if arg.startswith("--max-mib=") else None
-        if raw is None:
-            continue
-        try:
-            max_mib = int(raw)
-        except ValueError:
-            max_mib = 0
-        if not 1 <= max_mib <= PROBE_CEILING_BYTES // MIB:
-            sys.stderr.write(
-                f"Error: --max-mib needs a whole number from 1 to {PROBE_CEILING_BYTES // MIB} "
-                f"(a body of 1 GiB or more is sent in chunks), got '{raw}'\n"
-            )
-            return 2
-    if max_mib is not None and "--upload-limit" not in rest:
-        sys.stderr.write("Error: --max-mib only applies with --upload-limit\n")
+    if any(a.split("=", 1)[0] in ("--upload-limit", "--max-mib") for a in rest):
+        sys.stderr.write("Error: --upload-limit was removed in 0.12: a push whose upload the server refuses splits "
+                         "its packs by itself and remembers the size\n")
         return 2
+    positional = _positional_args(rest, value_options=("--set-history",))
     set_history: int | None = None
     for index, arg in enumerate(rest):
         raw = (rest[index + 1] if index + 1 < len(rest) else "") if arg == "--set-history"             else arg.split("=", 1)[1] if arg.startswith("--set-history=") else None
@@ -617,8 +535,7 @@ def _cmd_doctor(rest: list[str]) -> int:
     if url is None and (set_history is not None or "--create-library" in rest):
         sys.stderr.write("Error: --create-library and --set-history need a <seafile://url> to act on\n")
         return 2
-    return _doctor(url, upload_limit="--upload-limit" in rest, max_mib=max_mib,
-                   create_library="--create-library" in rest, set_history=set_history)
+    return _doctor(url, create_library="--create-library" in rest, set_history=set_history)
 
 
 def _cmd_check_safety(rest: list[str]) -> int:

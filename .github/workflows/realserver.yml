@@ -66,12 +66,10 @@ jobs:
           done
       - name: Run the real-server suite against it
         run: python tools/realserver_ci.py
-      # S15: the probe that finds the largest accepted upload, against a proxy
-      # limit this project can finally set.  First dispatch (2026-10-28): the
-      # image's nginx keeps its directives in /etc/nginx/sites-enabled/
-      # seafile.nginx.conf (10m at the top, 0 on the transfer locations), and the
-      # probe found the 48 MiB it was set to (45 accepted, 48 refused).
-      - name: Lower the proxy's body limit and let doctor find it
+      # S15: a proxy limit this project can set, for the push below.  First dispatch
+      # (2026-10-28): the image's nginx keeps its directives in
+      # /etc/nginx/sites-enabled/seafile.nginx.conf (10m at the top, 0 on the transfer locations).
+      - name: Lower the proxy's body limit
         run: |
           docker compose -f .github/seafile-ci.yml exec -T seafile sh -c '
             files=$(grep -rl client_max_body_size /shared/nginx /etc/nginx 2>/dev/null)
@@ -80,7 +78,6 @@ jobs:
             sed -i "s/client_max_body_size [^;]*;/client_max_body_size 48m;/" $files
             grep -n client_max_body_size $files
             nginx -t && nginx -s reload'
-          python tools/realserver_ci.py --upload-limit-check 48
       # 0.9.19's pack split, against the real nginx instead of the stub's imitation of
       # it: a git push of twice the limit must be refused, rebuilt in smaller packs,
       # and arrive whole (the limit is still the 48 MiB set just above).
