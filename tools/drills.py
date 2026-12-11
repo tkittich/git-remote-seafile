@@ -31,7 +31,7 @@ import gates  # noqa: E402
 SUITE = "suite"
 BLOB_SUITE = "suite-blob"                                 # the suite's blob classes alone
 BLOB_CLASSES = ("tests.test_realserver.BlobStoreRealServerTests",)
-PROBES = ("probe_auto", "probe_b1", "probe_leftover", "probe_migrate", "probe_trash", "probe_payload_bridge", "probe_zip_read", "probe_batch_put", "probe_race")
+PROBES = ("probe_auto", "probe_b1", "probe_leftover", "probe_migrate", "probe_trash", "probe_zip_read", "probe_batch_put", "probe_race")
 EDITIONS = {"ce": ("grs-realserver", "127.0.0.1"), "pro": ("grs-realserver-pro", "127.0.0.2")}
 STEP_SECONDS = 4500
 #: the race probe's rounds (about 11 minutes each): one by default, three with ``--full``; every round must tombstone something while puts run

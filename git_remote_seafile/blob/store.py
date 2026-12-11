@@ -158,7 +158,7 @@ def place_new(temp: Path, target: Path) -> bool:
 
 
 class Store:
-    #: Where the objects are, under the root.  ``payload_view.PayloadView`` reads a vault's ``payload/objects`` instead.
+    #: Where the objects are, under the root.
     OBJECTS = "blobs"
 
     def __init__(

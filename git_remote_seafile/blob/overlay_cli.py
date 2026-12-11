@@ -33,7 +33,7 @@ from .cli_change import (cmd_delete, cmd_undo)  # noqa: F401
 from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, EXIT_USAGE, Machine, Printer, STORE_SETTINGS, _AGE, _DURATION, _SUBSET, _ask, _ask_on_a_terminal, _candidates, _folds_case, _housekeep_daily, _housekeep_when_due, _me, _modifier_of, _more_to_do, _name_of, _pure, _quota_full, _quote, _rescue, _rescue_any, _save, _setting_now, _sha256, _show_wait, _size, _store_made_by_011, _view_at, _what, _who_wrote, account_of, default_label, parse_duration)  # noqa: F401
 from .cli_put import (_Plan, _already_there, _check_child, _excluded, _hides, _is_place, _plan_put, _put_in_flight, anchor_len, cmd_put, replaced_versions)  # noqa: F401
 from .cli_read import (_Target, _destination, _fetch, _ls_history, _prefetch_small, _resolve, _restore_rel, _under, cmd_get, cmd_ls)  # noqa: F401
-from .cli_setup import (_migrate_payload, _open_vault, cmd_config, cmd_free, cmd_init, cmd_migrate, cmd_root)  # noqa: F401
+from .cli_setup import (cmd_config, cmd_free, cmd_init, cmd_migrate, cmd_root)  # noqa: F401
 from .cli_status import (_address_011, _paths, _repair, _staging, _store_status, _subset_of, _verify, cmd_status)  # noqa: F401
 
 
@@ -53,9 +53,6 @@ def _parser() -> argparse.ArgumentParser:
         a = sub.add_parser(verb, parents=[common], help=words)
         a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (``put --record``) that names files")
         a.add_argument("--forget-pins", action="store_true", help="afterwards remove 0.11's pins whose files all have a name now (a pinned store is never freed)")
-        a.add_argument("--from-payload-vault", metavar="URL", default=None, help="name a git vault's payload files (a snapshot's manifest): copies the objects inside the library, the vault is unchanged")
-        a.add_argument("--snapshot", metavar="REV", default=None, help="with --from-payload-vault: the vault's revision (default: the newest branch)")
-        a.add_argument("--name", metavar="NAME", default=None, help="with --from-payload-vault: the folder under payload/ (default: the vault's folder name)")
         a.add_argument("--yes", action="store_true")
     a = sub.add_parser("root", parents=[common], help="make a folder a root: one name on every machine")
     a.add_argument("name")

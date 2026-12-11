@@ -30,7 +30,6 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("blob/overlay_gc.py", "rename_one", "rename_entry_result"): (1, "content", "safe", "an unused object aside as a tombstone: a rename loses no bytes"),
     ("blob/overlay_hk.py", "_prune", "delete_file_checked"): (1, "shared", "residual", "run files of old runs that left no tombstone"),
     ("blob/overlay_hk.py", "_remove_closed", "delete_file_checked"): (1, "shared", "residual", "files of dead runs whose every tombstone this run adopted and listed in its done file"),
-    ("blob/overlay_payload.py", "copy_objects", "copy_entries"): (1, "content", "safe", "vault objects into the store: a taken name makes a copy"),
     ("blob/overlay_put.py", "delete_copies", "delete_file_checked"): (1, "own", "safe", "the own record's copies"),
     ("blob/overlay_put.py", "write_record", "delete_file_checked"): (1, "own", "safe", "the own record, cut short"),
     ("blob/pins.py", "remove", "delete_entry"): (1, "shared", "safe", "unpin: the pin files listed, each under a random name no later pin reuses"),

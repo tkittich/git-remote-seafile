@@ -159,7 +159,6 @@ class Machine:
     label: str = field(default_factory=default_label)
     open_store: "Callable[[str], Store] | None" = None            # address -> Store; ``None``: the 0.11 opener (a real server)
     objects_dir: "Path | None" = None                              # the 0.11 object cache (``None``: its default, which ``$SFBLOB_CACHE`` moves); NOT the record cache ``cache_dir``
-    open_vault: "Callable[[str], Store] | None" = None            # address -> a vault's payload, read-only (``migrate --from-payload-vault``); ``None``: the 0.11 opener
     now: "Callable[[], float] | None" = None
     wsl_mounts: "dict[str, str] | None" = None
     git_config: "Callable[[str], str | None] | None" = None   # a key of this machine's git config (``machine_here`` sets it: a test never reads the real one)

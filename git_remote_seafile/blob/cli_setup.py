@@ -4,21 +4,19 @@ from __future__ import annotations
 
 import argparse
 import os
-import re
 import time
 from pathlib import Path
 from typing import Any
 
 
 from ..client import SeafileAPIError
-from ..snapshot.common import SnapshotError
-from . import names, opening, overlay_hk as hk_mod, overlay_ops, refs, settings as settings_mod
+from . import names, overlay_hk as hk_mod, overlay_ops, settings as settings_mod
 from . import record as record_mod
 from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import Store, StoreError
-from .cli_common import (Machine, Printer, STORE_SETTINGS, _ask, _quote, _save, _setting_now, _show_wait, _size, _store_made_by_011, parse_duration)
+from .store import StoreError
+from .cli_common import (Machine, Printer, STORE_SETTINGS, _quote, _save, _setting_now, _show_wait, _size, _store_made_by_011, parse_duration)
 
 
 def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
@@ -100,12 +98,6 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, store = sess.name, sess.store
     sess.require_write()                                                # before a dry run too: it must not predict a success the real run refuses
     store.check_root(create=False)
-    if args.from_payload_vault:
-        if args.record:
-            raise Refusal("usage", "--record names files of a 0.11 store and does not go with --from-payload-vault", "sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT")
-        return _migrate_payload(m, p, args, sess)
-    if args.snapshot or args.name:
-        raise Refusal("usage", "--snapshot and --name go with --from-payload-vault", "sfblob migrate --from-payload-vault seafile://LIBRARY/VAULT --snapshot REV")
     st = sess.writer.read_store()
     for given in args.record:                                           # a flag typed on the command line is checked strictly: a typo must not write sha256- names with exit 0
         try:
@@ -158,58 +150,6 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     p.line("next: sfblob ls migrated")
     p.result({"store": name, "folders": written, "already": len(plan.layers) - len(todo), "files": plan.files, "holes": len(plan.holes), "failed": failed})
     return 1 if failed else 0
-
-
-def _open_vault(m: Machine, url: str) -> Store:
-    if m.open_vault is not None:
-        return m.open_vault(url)
-    return opening.open_store(url, str(m.objects_dir) if m.objects_dir else None, payload_vault=True)
-
-
-def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Session) -> int:
-    """``migrate --from-payload-vault URL``: copy the snapshot's payload objects inside the library (server-side) and name them under ``payload/NAME/``; the vault is never changed (PLAN_0.12 D1)."""
-    from . import overlay_migrate, overlay_payload, payload_view
-    name, store = sess.name, sess.store
-    st = sess.writer.read_store()
-    url = args.from_payload_vault
-    folder = args.name or (re.sub(r"[^A-Za-z0-9._-]", "-", url.rstrip("/").rsplit("/", 1)[-1]) or "vault")
-    try:
-        vault = _open_vault(m, url)
-        vault.check_root(create=False)
-        manifest, other = opening.manifest_of_vault(url, args.snapshot)
-        entries = payload_view.records_from_manifest(manifest)
-        plan = overlay_payload.make_plan(store, vault, st, entries, folder, payload_view.times_from_manifest(manifest))
-    except (StoreError, SeafileAPIError, opening.UsageError, record_mod.RecordError, OSError, SnapshotError, refs.RefError) as exc:
-        raise Refusal("payload-vault", str(exc), "name a vault in the store's own library: seafile://LIBRARY/VAULT; the snapshot must have a payload manifest") from None
-    if other:
-        p.note(f"Note: {other} other file(s) of this snapshot are kept in git, not in the payload, and are not named here")
-    for path, h in plan.gone[:5]:
-        p.note(f"Note: {path} ({h[:12]}) is in the snapshot's manifest but the vault no longer holds its object (a payload gc pruned it): not named")
-    for path, h in plan.wrong_size[:5]:
-        p.note(f"Note: {path} ({h[:12]}) is not the size the manifest says: not named")
-    if plan.gone or plan.wrong_size:
-        p.note(f"Note: {_n(len(plan.gone), 'file')} gone from the vault, {_n(len(plan.wrong_size), 'file')} of the wrong size")
-    quota = f"{_n(plan.copy_count, 'object')} to copy, {_size(plan.copy_bytes)}: Seafile counts a server-side copy against the account's quota in full, though the disk shares the blocks"
-    if args.dry_run:
-        p.line(f"store {name}: would name {_n(len(plan.layer.files), 'file')} under {plan.layer.folder}/" + (" (already there)" if plan.layer.already else ""))
-        p.line(f"  {quota}")
-        p.result({"store": name, "dry_run": True, "files": len(plan.layer.files), "copy": plan.copy_count, "copy_bytes": plan.copy_bytes, "gone": len(plan.gone)})
-        return 0
-    if not plan.layer.files:
-        raise Refusal("nothing", f"nothing to name: {_n(len(plan.gone), 'file')} gone from the vault, {_n(len(plan.wrong_size), 'file')} of the wrong size, and the snapshot holds no other payload file", "check the snapshot with --snapshot REV")
-    if plan.copy_count:
-        _ask(m, f"store {name}: {quota}. Copy?", bool(args.yes))
-        failed = overlay_payload.copy_objects(store, vault, plan)
-        if failed:                                                       # nothing is named from a copy that did not finish, and an earlier snapshot's names are not replaced by a partial one
-            p.line(f"store {name}: {_n(len(failed), 'object')} of {plan.copy_count} did not arrive at the right size: nothing was named; run the command again (the {plan.copy_count - len(failed)} that arrived are kept)")
-            p.result({"store": name, "folder": plan.layer.folder, "files": 0, "copied": plan.copy_count - len(failed), "failed": len(failed), "gone": len(plan.gone), "wrong_size": len(plan.wrong_size)})
-            return 1
-    written = overlay_migrate.write_plan(sess.writer, overlay_migrate.Plan(layers=[plan.layer]))
-    ok = all(r.outcome == "stored" for _l, r in written)
-    p.line(f"store {name}: named {_n(len(plan.layer.files), 'file')} under {plan.layer.folder}/" + (" (already there)" if plan.layer.already else "") + f"; copied {_n(plan.copy_count, 'object')}; the vault is unchanged")
-    p.line(f"next: sfblob ls {plan.layer.folder}")
-    p.result({"store": name, "folder": plan.layer.folder, "files": len(plan.layer.files), "copied": plan.copy_count, "failed": 0, "gone": len(plan.gone), "wrong_size": len(plan.wrong_size)})
-    return 0 if ok else 1
 
 
 # ---- free ----------------------------------------------------------------------------------------------------------------------------------------------
