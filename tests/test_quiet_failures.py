@@ -105,7 +105,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("snapshot/payload_gc_run.py", "_clock_usable"): (1, REPORTED),
     ("snapshot/payload_gc_run.py", "_grace_now"): (1, SAFER),
     ("client.py", "rename_entry_result"): (2, "the rename is applied; only the name it landed under is unknown, which the caller handles"),
-    ("gc.py", "_upload_new_packs"): (1, "removing what this call wrote; the failure that led here is raised"),
+    ("gc.py", "remove_stored_wrong"): (1, REPORTED),
     ("blob/batch_put.py", "upload"): (1, CLEANUP),
     ("blob/batch_put.py", "drop_copies"): (1, CLEANUP),
     ("blob/cli.py", "quota_warning"): (1, ADVICE),
@@ -118,7 +118,6 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("blob/recover.py", "_revert_one"): (2, REPORTED),
     ("blob/sfblob.py", "_overlay_store_refusal"): (1, "the command that follows reaches the same store and reports; see EDGE_CASES_0.12 for the window"),
     ("blob/store.py", "_drop"): (1, CLEANUP),
-    ("blob/store.py", "_drop_object"): (1, REPORTED),
     ("blob/tree.py", "close"): (1, "closing a connection that is finished with"),
 }
 

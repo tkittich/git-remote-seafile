@@ -46,33 +46,77 @@ class ReadBackProofTests(StoreCase):
             return True
         return patch.object(client, "download_file_to", fake)
 
-    def test_a_dropped_connection_during_the_read_back_is_a_transport_failure_that_deletes_nothing(self):
+    def _object_files(self) -> "list[str]":
+        return [name for name in self.files() if f"/{SHA}" in name]
+
+    def test_a_dropped_connection_during_the_read_back_is_a_transport_failure_that_stores_nothing(self):
         # Round 9 (DeepSeek P4, Gemini P4): it was exit 1, "a fact about the store, do not retry"; it is exit 3, "run it again"
         from git_remote_seafile.client import SeafileConnectionError
         self.store.verify_by_download = True
         with patch.object(self.store.client, "download_file_to", side_effect=SeafileConnectionError("reset by peer")):
             with self.assertRaises(store.StoreTransportError):
                 self.store.put(self.source)
-        self.assertIn(f"{ROOT}/blobs/{SHA[:2]}/{SHA}", self.files())          # the object was left as it is
+        self.assertEqual(self._object_files(), [], "an unproved upload never gets the name")
 
-    def test_a_body_that_ended_early_proves_nothing_and_deletes_nothing(self):
-        # Round 9 (Opus P5): a short read-back counted as a proven mismatch and put deleted the object at its hash name,
-        # which may be another writer's verified object.  A short read is a failed read.
+    def test_a_body_that_ended_early_proves_nothing_and_stores_nothing(self):
+        # Round 9 (Opus P5): a short read-back is a failed read, not a proven mismatch.
         self.store.verify_by_download = True
         with self._short_download(self.store.client):
             with self.assertRaises(store.StoreError) as caught:
                 self.store.put(self.source)
         self.assertNotIsInstance(caught.exception, store.ReadBackMismatch)
         self.assertIn("came back", str(caught.exception))
-        self.assertIn(f"{ROOT}/blobs/{SHA[:2]}/{SHA}", self.files())          # still there
+        self.assertEqual(self._object_files(), [])
 
-    def test_a_failed_read_back_raises_and_removes_the_object(self):
+    def test_a_failed_read_back_raises_and_nothing_gets_the_name(self):
         self.store.verify_by_download = True
         with self._lying_download(self.store.client):
-            with self.assertRaises(store.StoreError) as caught:
+            with self.assertRaises(store.ReadBackMismatch) as caught:
                 self.store.put(self.source)
         self.assertIn("did not read back", str(caught.exception))
-        self.assertNotIn(f"{ROOT}/blobs/{SHA[:2]}/{SHA}", self.files())          # the next put must not skip it
+        self.assertEqual(self._object_files(), [])          # the next put must not skip it
+
+    def test_a_failed_read_back_leaves_the_object_another_writer_published_meanwhile(self):
+        # Review of the 0.12 port, 2026-12-11: put read the *named* object back and deleted it on a mismatch,
+        # which could take a copy another writer had just put there.
+        self.store.verify_by_download = True
+        key = f"{ROOT}/blobs/{SHA[:2]}/{SHA}"
+
+        def lying(repo_id, path, destination, **kwargs):
+            self.stub.files[repo_id][key] = DATA
+            kwargs["hasher"].update(bytes(reversed(DATA)))
+            return True
+
+        with patch.object(self.store.client, "download_file_to", lying):
+            with self.assertRaises(store.ReadBackMismatch):
+                self.store.put(self.source)
+        self.assertEqual(self.files()[key], DATA)
+
+    def test_a_repair_that_does_not_read_back_is_reported_and_deletes_nothing(self):
+        self.store.put(self.source)
+        key = f"{ROOT}/blobs/{SHA[:2]}/{SHA}"
+        self.stub.files[self.rid][key] = DATA[:100]
+        self.store.verify_by_download = True
+        with self._lying_download(self.store.client):
+            with self.assertRaises(store.ReadBackMismatch) as caught:
+                self.store.put(self.source)
+        self.assertIn("by hand", str(caught.exception))
+        self.assertIn(key, self.files())
+
+    def test_a_repair_with_no_room_for_its_private_copy_is_an_error_with_a_reason(self):
+        from git_remote_seafile.snapshot import common
+        self.store.put(self.source)
+        self.stub.files[self.rid][f"{ROOT}/blobs/{SHA[:2]}/{SHA}"] = DATA[:100]
+        with patch("git_remote_seafile.snapshot.payload_repair.repair_object",
+                   side_effect=common.SnapshotError("not enough free space")):
+            with self.assertRaises(store.StoreError) as caught:
+                self.store.put(self.source)
+        self.assertIn("was not repaired: not enough free space", str(caught.exception))
+
+    def test_a_proved_upload_over_http_is_stored_under_its_name(self):
+        self.store.verify_by_download = True
+        self.assertTrue(self.store.put(self.source).uploaded)
+        self.assertEqual(self._object_files(), [f"{ROOT}/blobs/{SHA[:2]}/{SHA}"])
 
     def test_without_the_flag_the_same_download_is_never_looked_at(self):
         self.store.verify_by_download = False
@@ -656,8 +700,8 @@ class RoundSevenTests(StoreCase):
         with patch.object(self.store.client, "download_file_to", side_effect=SeafileAPIError("timed out")):
             with self.assertRaises(store.StoreError) as caught:
                 self.store.put(self.source)
-        self.assertIn("verify --deep", str(caught.exception))
-        self.assertIn(f"{ROOT}/blobs/{SHA[:2]}/{SHA}", self.files())          # possibly another writer's verified object
+        self.assertIn("nothing was stored, run again", str(caught.exception))
+        self.assertEqual([n for n in self.files() if f"/{SHA}" in n], [])          # an unproved upload never gets the name
 
     def _marker(self, **extra):
         import json

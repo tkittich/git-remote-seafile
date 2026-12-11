@@ -28,7 +28,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("diagnose.py", "attempt", "overwrite"): (1, "own", "safe", "a probe file in the own scratch folder"),
     ("gc.py", "_delete_superseded", "delete_entry"): (2, "content", "residual", "superseded packs: safe against old reads (-k); a late delete after the same bytes were uploaded again is not"),
     ("gc.py", "_send_new_packs", "overwrite"): (2, "content", "residual", "final pack and idx names not seen held, by an unproved listing"),
-    ("gc.py", "_upload_new_packs", "delete_entry"): (1, "content", "residual", "final names this gc sent, after a corrupt upload"),
+    ("gc.py", "remove_stored_wrong", "delete_entry"): (1, "content", "residual", "a pack or idx name this run sent, which a listing made now shows at another size (a push also needs its lease)"),
     ("helper.py", "_delete_remote_ref", "delete_entry"): (1, "shared", "UNSAFE", "a ref: a late delete removes a newer value (a value that moved before the request is refused)"),
     ("helper.py", "_drop_empty_folders", "delete_entry"): (1, "folder", "UNSAFE", "folders seen empty by an unproved listing, recursively"),
     ("helper.py", "_prune_empty_ref_parents", "delete_entry"): (1, "folder", "UNSAFE", "a ref's parent folder, recursively: a repeat removes a branch pushed since"),

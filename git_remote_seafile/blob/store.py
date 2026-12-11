@@ -467,6 +467,8 @@ class Store:
             if not vouched:
                 self._drop(directory, temp)
                 raise StoreError(f"{path} changed while it was being uploaded; nothing was stored, run again")
+            if self.verify_by_download:
+                self._prove_temporary(directory, temp, ref, size)
             if not payload_upload._commit_object(self.client, self.repo_id, directory, temp, ref.hex, size):
                 self._drop(directory, temp)
                 # A file of another size under the name stays: another writer may be repairing it right
@@ -478,24 +480,28 @@ class Store:
             raise _failure(f"upload of {path} failed: {exc}", exc) from None
         if self._listed_size(ref, fresh=True) != size:
             raise StoreError(f"the server lists {ref} at another size than {size} after the upload; run again")
-        if self.verify_by_download:
-            try:
-                self._prove_by_reading(ref, size)
-            except ReadBackMismatch:
-                # Wrong bytes under the hash name at the right size: the next ``put`` would see it present and skip it.
-                # Only a *proven* mismatch deletes: a read that merely failed proves nothing, and the object under the name
-                # may be another writer's, already verified.
-                self._drop_object(directory, ref)
-                raise
         return Put(ref, size, uploaded=True)
+
+    def _prove_temporary(self, directory: str, temp: str, ref: refs.Ref, size: int) -> None:
+        """Over http, read the upload back **before** it gets the hash name: bytes that did not arrive whole are never
+        under a name that promises them, so nothing under that name ever has to be deleted (D8)."""
+        try:
+            self._prove_by_reading(
+                ref, size, f"{directory}/{temp}", what=f"the upload of {ref}", then="nothing was stored, run again")
+        except BaseException:
+            self._drop(directory, temp)
+            raise
 
     def _repair(self, path: Path, directory: str, ref: refs.Ref, size: int) -> bool:
         """The name holds something of another size: overwrite it in one operation with bytes proven to hash to it,
         never delete and rename (the rule of the released line, from 0.10.18).  False when nothing is there any more,
         so the object is published the ordinary way."""
-        from ..snapshot import payload_repair
-        outcome = payload_repair.repair_object(
-            self.client, self.repo_id, directory, path.parent, path.name, ref.hex, size, None)
+        from ..snapshot import common, payload_repair
+        try:
+            outcome = payload_repair.repair_object(
+                self.client, self.repo_id, directory, path.parent, path.name, ref.hex, size, None)
+        except common.SnapshotError as exc:
+            raise StoreError(f"the damaged object {ref} was not repaired: {exc}") from None
         if outcome == "changed":
             raise StoreError(f"{path} changed while it was being read; nothing was replaced, run again")
         if outcome.startswith("failed:"):
@@ -503,6 +509,14 @@ class Store:
         if outcome != "stored":
             return False
         self._presence.pop(directory, None)
+        if self.verify_by_download:
+            # An overwrite goes straight onto the name, so this proof comes after.  Wrong bytes there are reported, not
+            # deleted: another writer may be overwriting them with good ones.
+            where = self.blob_path(ref)
+            self._prove_by_reading(
+                ref, size, where, what=str(ref),
+                then=f"the file was left as it is, and a later put will count it as present: delete {where} "
+                     "in the library by hand and run again")
         return True
 
     def _upload_temporary(self, path: Path, size: int, ref: refs.Ref, directory: str,
@@ -564,15 +578,6 @@ class Store:
         self._presence[folder] = (time.monotonic(), sizes)
         return sizes.get(ref.hex)
 
-    def _drop_object(self, directory: str, ref: refs.Ref) -> None:
-        """Remove the file under the hash name (a directory there is never deleted); best effort."""
-        try:
-            for entry in self._list(directory, fresh=True):                     # a delete is never decided from a cached listing
-                if entry.get("name") == ref.hex and entry.get("type") != "dir":
-                    self.client.delete_entry(self.repo_id, f"{directory}/{ref.hex}")
-        except Exception:
-            pass
-
     def _drop(self, directory: str, temp: str) -> None:
         try:
             if any(e.get("name") == temp for e in self._list(directory)):
@@ -580,26 +585,24 @@ class Store:
         except Exception:
             pass          # a leftover temporary is harmless: payload's collector and the grace period remove it
 
-    def _prove_by_reading(self, ref: refs.Ref, size: int) -> None:
-        """Over http the bytes are proved only by reading them back (D8)."""
+    def _prove_by_reading(self, ref: refs.Ref, size: int, where: str, *, what: str, then: str) -> None:
+        """Over http the bytes are proved only by reading them back (D8).  *where* is read; *what* names it in a
+        message and *then* says what happened to it."""
         # Hashed as it arrives and written nowhere (os.devnull): proving a 50 GiB object needs no 50 GiB of scratch
         # space and no second pass over it.
         seen = _CountingHash()
         try:
-            found = self.client.download_file_to(self.repo_id, self.blob_path(ref), os.devnull, max_bytes=size, hasher=seen)
+            found = self.client.download_file_to(self.repo_id, where, os.devnull, max_bytes=size, hasher=seen)
         except SeafileAPIError as exc:
-            raise _failure(f"could not read {ref} back to prove it ({exc}); the object was left as it is: "
-                           f"run `sfblob raw verify --deep {ref}`", exc) from None
+            raise _failure(f"could not read {what} back to prove it ({exc}); {then}", exc) from None
         if not found:
-            raise StoreError(f"{ref} was not there to read back; run again")
+            raise StoreError(f"{what} was not there to read back; {then}")
         if seen.size < size:
             # A body that ended early is a read that failed, not proof that the stored bytes are wrong (a connection that
-            # closed cleanly, a proxy that cut the response): the object under the name may be another writer's, already
-            # verified, so nothing is deleted.  ``put`` and ``verify --deep`` can be run again.
-            raise StoreError(f"only {seen.size} of {size} bytes of {ref} came back to prove it; the object was left as it is: "
-                             f"run `sfblob raw verify --deep {ref}`")
+            # closed cleanly, a proxy that cut the response).
+            raise StoreError(f"only {seen.size} of {size} bytes of {what} came back to prove it; {then}")
         if seen.size != size or seen.hexdigest() != ref.hex:
-            raise ReadBackMismatch(f"{ref} did not read back as the bytes that were sent; run again")
+            raise ReadBackMismatch(f"{what} did not read back as the bytes that were sent; {then}")
 
     def prove(self, ref: refs.Ref, size: int) -> None:
         """Download the object and hash it as it arrives, writing nothing (``status --verify --deep``: it must judge the server's bytes, and a large one needs no scratch space)."""

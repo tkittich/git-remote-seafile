@@ -1292,22 +1292,47 @@ class TestAMergedPackNamedLikeAHeldOneIsNotUploadedOver(unittest.TestCase):
 
 class TestAMergedPackStoredLongIsRemovedAgain(unittest.TestCase):
     """The server can store an upload one byte too long under its final name (review R6 N2): left there, every fetch and
-    the next gc would die on it, so what this call wrote is removed and the held names are not touched."""
+    the next gc would die on it, so what this call wrote **and a listing shows broken** is removed."""
 
-    def test_a_corrupted_upload_removes_what_this_call_wrote_and_nothing_held(self):
+    def _upload(self, client):
+        import contextlib
+        import io
         import tempfile
 
         from git_remote_seafile.client import UploadCorruptedError
-        client = MagicMock()
         client.upload_file.side_effect = [True, UploadCorruptedError("stored one byte too long")]
         with tempfile.TemporaryDirectory() as td:
             pack = Path(td) / "pack-a.pack"
             pack.write_bytes(b"P")
             (Path(td) / "pack-a.idx").write_bytes(b"I")
-            with self.assertRaises(UploadCorruptedError):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err), self.assertRaises(UploadCorruptedError):
                 gc_module._upload_new_packs(client, "r", "/p", [pack], None, held=frozenset({"pack-old.pack"}))
-        removed = sorted(c.args[1] for c in client.delete_entry.call_args_list)
-        self.assertEqual(removed, ["/p/pack-a.idx", "/p/pack-a.pack"])
+        return sorted(c.args[1] for c in client.delete_entry.call_args_list), err.getvalue()
+
+    def test_only_the_file_the_listing_shows_broken_is_removed(self):
+        client = MagicMock()
+        client.list_dir.return_value = [
+            {"name": "pack-a.idx", "type": "file", "size": 1},     # whole: it stays
+            {"name": "pack-a.pack", "type": "file", "size": 2},    # one byte too long
+            {"name": "pack-old.pack", "type": "file", "size": 9},  # not this call's
+        ]
+        removed, _ = self._upload(client)
+        self.assertEqual(removed, ["/p/pack-a.pack"])
+
+    def test_a_listing_that_cannot_be_read_deletes_nothing_and_says_so(self):
+        client = MagicMock()
+        client.list_dir.side_effect = RuntimeError("502")
+        removed, said = self._upload(client)
+        self.assertEqual(removed, [])
+        self.assertIn("nothing was removed", said)
+
+    def test_a_broken_file_that_will_not_go_is_named(self):
+        client = MagicMock()
+        client.list_dir.return_value = [{"name": "pack-a.pack", "type": "file", "size": 2}]
+        client.delete_entry.return_value = False
+        _, said = self._upload(client)
+        self.assertIn("could not remove /p/pack-a.pack", said)
 
 
 class TestGcSubprocessTimeout(unittest.TestCase):

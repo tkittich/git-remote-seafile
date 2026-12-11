@@ -20,8 +20,7 @@ T = "tests.test_blob_round6b."
 B = "git_remote_seafile/blob/"
 M = [
     (B + "cli.py", 'plain_http = str(client.server_url or "").lower().startswith("http://")', 'plain_http = bool(server) and str(server).lower().startswith("http://")', T + "ReadBackProofTests.test_a_short_url_over_http_turns_the_proof_on"),
-    (B + "store.py", "self._drop_object(directory, ref)\n                raise", "raise", T + "ReadBackProofTests.test_a_failed_read_back_raises_and_removes_the_object"),
-    (B + "store.py", "if self.verify_by_download:\n            try:", "if False:\n            try:", T + "ReadBackProofTests.test_a_failed_read_back_raises_and_removes_the_object"),
+    (B + "store.py", "self._prove_temporary(directory, temp, ref, size)", "pass", T + "ReadBackProofTests.test_a_failed_read_back_raises_and_nothing_gets_the_name"),
     (B + "tree.py", "    if clashing and _folds_case(dest, dry_run):", "    if False:", T + "TreeGuardTests.test_paths_that_differ_only_in_case_are_refused_on_a_volume_that_folds_case"),
     (B + "tree.py", "or bool(getattr(st, \"st_file_attributes\", 0) & 0x400)", "or False", T + "TreeGuardTests.test_a_junction_counts_as_a_link"),
     (B + "store.py", "os.O_WRONLY | os.O_CREAT | os.O_EXCL", "os.O_WRONLY | os.O_CREAT", T + "TreeGuardTests.test_without_hard_links_a_name_taken_in_the_window_is_not_replaced", "posix"),

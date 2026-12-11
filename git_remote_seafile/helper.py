@@ -1366,12 +1366,22 @@ class RemoteHelper:
                 except TransferAborted:
                     raise
                 except Exception as ex:
-                    status = size_refusal(ex, up_size)
-                    stored_wrong = isinstance(ex, UploadCorruptedError)
-                    if status is None and not stored_wrong:
+                    if isinstance(ex, UploadCorruptedError):
+                        # A copy the server stored with other bytes under its final name would break every fetch (R6 N2).
+                        # Only a name that was not there before the push, while the lease is still held.
+                        if held_before is not None:
+                            from .gc import remove_stored_wrong
+
+                            remove_stored_wrong(
+                                self.client, self.repo_id, pack_dir,
+                                {n: s for n, s in ((idx_name, idx_size), (pack_name, up_size)) if n not in held_before},
+                                lambda name: self._lease_allows_cleanup(lock, name),
+                            )
                         raise
-                    # Nothing of this attempt may stay: the retry's packs have other names (and a copy the server
-                    # stored with other bytes under its final name would break every fetch: R6 N2).
+                    status = size_refusal(ex, up_size)
+                    if status is None:
+                        raise
+                    # Nothing of this attempt may stay: the retry's packs have other names.
                     # Only while this push still holds the lease: a name another push adopted
                     # since the listing is not ours (fable-A1).
                     for name in [*landed, idx_name, pack_name]:
@@ -1389,8 +1399,6 @@ class RemoteHelper:
                                 f"Warning: could not remove {pack_dir}/{name}, left by the refused "
                                 "attempt. 'git-remote-seafile gc <url>' tidies it up.\n"
                             )
-                    if status is None:
-                        raise          # stored wrong, not refused for its size: no split to try
                     raise _UploadRefused(up_size, status, ex) from ex
                 if not have_pack:
                     sent_bytes += up_size

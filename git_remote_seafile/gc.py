@@ -10,7 +10,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from .client import SeafileAPIError, SeafileClient, UploadCorruptedError
 from .config import RemoteConfig
@@ -306,22 +306,51 @@ def _upload_new_packs(
     follows still compares what is listed to the local file.
     """
     uploaded: set[str] = set()      # every name that now holds the new content, sent or held
-    sent: list[str] = []            # the names this call wrote (not the held ones)
+    sent: dict[str, int] = {}       # the names this call wrote (not the held ones) -> the bytes sent
     try:
         return _send_new_packs(client, repo_id, pack_dir, new_packs, on_upload_progress, held, uploaded, sent)
     except UploadCorruptedError:
         # The server stored one of them with other bytes under its final name: left there, every fetch and the next
-        # gc would die in index-pack on it (R6 N2).  Only what this call wrote is removed; held names are untouched.
-        for name in sent:
-            try:
-                client.delete_entry(repo_id, f"{pack_dir}/{name}")
-            except Exception:
-                pass
+        # gc would die in index-pack on it (R6 N2).
+        remove_stored_wrong(client, repo_id, pack_dir, sent)
         raise
 
 
+def remove_stored_wrong(client: SeafileClient, repo_id: str, pack_dir: str, sent: dict[str, int],
+                        allowed: Callable[[str], bool] = lambda name: True) -> None:
+    """Delete the names in *sent* (name -> bytes sent) that a listing made now shows holding another size.
+
+    Only that listing proves a file is broken: a name at the size that was sent is a whole file and stays, and a
+    listing that cannot be read proves nothing, so nothing is deleted.  *allowed* is asked before each delete
+    (a push asks whether it still holds the lock).  What could not be removed is named.
+    """
+    try:
+        entries = client.list_dir(repo_id, pack_dir)
+    except Exception as exc:
+        sys.stderr.write(
+            f"Warning: the server stored an upload wrongly, and {pack_dir} could not be listed to find it ({exc}); "
+            "nothing was removed. If a later clone fails, run `git-remote-seafile repair <url>`.\n"
+        )
+        sys.stderr.flush()
+        return
+    for entry in entries:
+        name = str(entry.get("name", ""))
+        if name not in sent or entry.get("type") == "dir" or entry.get("size") == sent[name] or not allowed(name):
+            continue
+        try:
+            gone = client.delete_entry(repo_id, f"{pack_dir}/{name}")
+        except Exception:
+            gone = False
+        if not gone:
+            sys.stderr.write(
+                f"Warning: could not remove {pack_dir}/{name}, which the server stored wrongly. "
+                "Run `git-remote-seafile repair <url>`.\n"
+            )
+            sys.stderr.flush()
+
+
 def _send_new_packs(client: SeafileClient, repo_id: str, pack_dir: str, new_packs: list[Path],
-                    on_upload_progress: Any, held: Any, uploaded: set[str], sent: list[str]) -> set[str]:
+                    on_upload_progress: Any, held: Any, uploaded: set[str], sent: dict[str, int]) -> set[str]:
     for np in new_packs:
         n_idx = np.with_suffix(".idx")
         # Kept by the caller's cleanup either way: a held name is also a candidate to delete.
@@ -334,13 +363,13 @@ def _send_new_packs(client: SeafileClient, repo_id: str, pack_dir: str, new_pack
         # names, so an interrupted publish leaves an inert orphan `.idx`
         # rather than a pack whose index never landed.
         if n_idx.is_file() and n_idx.name not in held:
-            sent.append(n_idx.name)
+            sent[n_idx.name] = n_idx.stat().st_size
             client.upload_file(
                 repo_id, pack_dir, n_idx.name, n_idx, replace=True, progress_callback=on_upload_progress
             )
         if np.name in held:
             continue
-        sent.append(np.name)
+        sent[np.name] = np.stat().st_size
         client.upload_file(
             repo_id, pack_dir, np.name, np, replace=True, progress_callback=on_upload_progress
         )
