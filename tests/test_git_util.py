@@ -1092,9 +1092,6 @@ class TestRemoveTree(unittest.TestCase):
             self.assertTrue(keep.exists())
 
 
-if __name__ == "__main__":
-    unittest.main()
-
 
 class TestPushPackSkipsDeltaSearchForBigBlobs(unittest.TestCase):
     """Push-time ``pack-objects`` must not delta-search raw-data blobs.
@@ -1296,3 +1293,15 @@ class AdvertisedRecordTests(unittest.TestCase):
             self.assertIsNone(advertised_record_path("origin"))
             self.assertEqual(read_advertised_refs("origin", "u"), [])
         self.assertEqual(list(self.git_dir.iterdir()), [])
+
+
+class TestExecuteBitsObeyTheUmask(unittest.TestCase):
+    def test_execute_goes_only_where_read_already_is(self):
+        from git_remote_seafile.git_util import with_execute_bits
+
+        for before, after in ((0o644, 0o755), (0o600, 0o700), (0o640, 0o750), (0o400, 0o500), (0o200, 0o300)):
+            self.assertEqual(oct(with_execute_bits(before)), oct(after))
+
+
+if __name__ == "__main__":
+    unittest.main()

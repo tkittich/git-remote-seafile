@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import errno
 import re
+from .. import git_util
 from . import payload_gc_run
 
 import json
@@ -444,7 +445,7 @@ def _restore_payload_files(
             continue
         try:
             if item.get("mode") == "100755" and os.name != "nt":
-                dest.chmod(dest.stat().st_mode | 0o111)
+                dest.chmod(git_util.with_execute_bits(dest.stat().st_mode))
             os.utime(dest, ns=(item["mtime_ns"], item["mtime_ns"]))
         except (OSError, OverflowError, ValueError):
             pass  # content verified; timestamps and mode are best effort

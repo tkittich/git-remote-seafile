@@ -4,13 +4,13 @@ from __future__ import annotations
 
 import argparse
 import os
-import stat
 from dataclasses import dataclass
 from pathlib import Path, PurePath
 from typing import Any
 
 
 from ..client import SeafileAPIError, SeafileConnectionError
+from ..git_util import with_execute_bits
 from . import names, overlay_ops, refs
 from . import overlay as ov
 from .names import NamesError
@@ -290,7 +290,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 except (OverflowError, ValueError):                                          # a record may carry any integer
                     p.note(f"Note: {stored}: its stored time is not one this system can set; the file is restored with the time of now")
                 if executable and flavor == "posix":
-                    tpath.chmod(tpath.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+                    tpath.chmod(with_execute_bits(tpath.stat().st_mode))
             except (SeafileConnectionError, StoreTransportError) as exc:
                 problems.append(f"{stored}: the connection failed: {exc}")
                 failed += 1

@@ -74,6 +74,12 @@ _UNSET = _TimeoutUnset()
 _GIT_TIMEOUT: int | None = None
 
 
+def with_execute_bits(mode: int) -> int:
+    """*mode* made executable for whoever may read it, and for the owner: the umask that made the file
+    still holds.  Adding all three bits gave others the right to run a file they could not read."""
+    return mode | 0o100 | ((mode & 0o444) >> 2)
+
+
 def _env_git_timeout() -> int | None:
     """``SEAFILE_GIT_TIMEOUT`` as an integer, or ``None`` when it is unset.
 
