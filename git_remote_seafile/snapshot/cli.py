@@ -205,7 +205,7 @@ def run_command(args: argparse.Namespace) -> int:
             # same settings a real run would apply.
             vault_store.ensure_identity(vault, source, vault_config=vault_config)
             vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
-            vault_store.ensure_case_rule(vault, git_dir, source, vault_config)
+            vault_store.ensure_case_rule(vault, git_dir, source, vault_config, exclude)
             if args.no_object_compression:
                 profile.apply_large_payload_profile(vault, git_dir)
             else:
@@ -216,7 +216,7 @@ def run_command(args: argparse.Namespace) -> int:
             # beats a commit-tree traceback), read-only: a dry run writes nothing
             vault_store.ensure_identity(vault, source, vault_config=vault_config,
                             write_identity=False)
-            vault_store.note_case_rule_unapplied(vault, source, vault_config)
+            vault_store.note_case_rule_unapplied(vault, source, vault_config, exclude)
             if not args.no_object_compression:
                 profile.choose_profile(vault, git_dir, source, exclude, vault_config, write=False,
                                skip=payload_skip or None)
@@ -348,6 +348,8 @@ def run_command(args: argparse.Namespace) -> int:
                 ))
             if excluded:
                 print(stage.excluded_summary(excluded, exclude))
+                if note := embedded.deeper_exclude_note(excluded, exclude):
+                    print(note)
 
             stage.suggest_excludes(git_dir, source, excluded)
 

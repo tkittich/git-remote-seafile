@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import fnmatch
 import os
 import stat
 import subprocess
@@ -9,6 +10,7 @@ from typing import Any
 
 from . import common
 from . import gitrun
+from . import prewrite
 from . import stage
 
 
@@ -303,6 +305,11 @@ def handle_embedded_repositories(
             git_dir, work_tree, excludes, skip_paths, extra_dirs, unreadable
         )
     paths = stage.index_paths(git_dir, work_tree)
+    if capture and embedded_roots(paths, work_tree):
+        # A repository renamed by case is staged under its new name only now, after the run's own
+        # clean-up of old spellings: without this its files were recorded twice.
+        drop_twin_spellings(git_dir, work_tree)
+        paths = stage.index_paths(git_dir, work_tree)
     # Outermost repositories only: a repository inside another is part of that
     # one's files, and its own gitlink would make "a file and a directory".
     outer: list[str] = []
@@ -468,6 +475,39 @@ def old_spellings(work_tree: Path, paths: "list[str]") -> list[str]:
     return old
 
 
+def deeper_exclude_note(excluded: "list[str]", excludes: "list[str] | tuple[str, ...]") -> str:
+    """What a pattern typed with a leading ``/`` left out below the top folder, or ``""``.
+
+    ``/private`` reads as "the top folder's private" and means every ``private`` at any depth.  The
+    meaning stays (narrowing it would start uploading what is left out today, r57); it is said.
+    """
+    lines: list[str] = []
+    for pattern in excludes:
+        name = pattern.replace("\\", "/").rstrip("/")
+        if isinstance(pattern, prewrite.AnchoredExclude) or not name.startswith("/"):
+            continue
+        name = name.lstrip("/").lower()
+        if not name or "/" in name:
+            continue      # two parts or more already match from the top only
+        deeper: set[str] = set()
+        for path in excluded:
+            parts = path.split("/")
+            if fnmatch.fnmatchcase(parts[0].lower(), name):
+                continue
+            for n in range(1, len(parts)):
+                if fnmatch.fnmatchcase(parts[n].lower(), name):
+                    deeper.add("/".join(parts[: n + 1]))
+                    break
+        if deeper:
+            shown = ", ".join(sorted(deeper)[:5]) + (f" and {len(deeper) - 5} more" if len(deeper) > 5 else "")
+            lines.append(
+                f"Note: --exclude {pattern!r} also left out {shown}: the leading '/' does not limit "
+                "it to the top folder. To exclude one folder only, give its path with two parts or "
+                "more, for example 'parent/name'."
+            )
+    return chr(10).join(lines)
+
+
 def case_twins(work_tree: Path, kept: list[str]) -> list[str]:
     """Index entries that are the old spelling of a file kept under a new one (the filtered route).
 
@@ -479,15 +519,19 @@ def case_twins(work_tree: Path, kept: list[str]) -> list[str]:
 
 
 def drop_twin_spellings(git_dir: Path, work_tree: Path) -> None:
-    """After a plain ``git add -A`` on a volume that folds case: drop an index entry that is the old spelling of a file.
+    """After staging: drop an index entry that is the old spelling of a file.
 
     ``case_twins`` does this for the filtered route; the unfiltered route (every run on macOS and Linux with no
     exclude) never read the index, so ``Über.txt`` renamed to ``über.txt`` stayed in every snapshot beside the new
     name on APFS (review c305b0a fable-S1-10, reproduced on macOS CI).  Only index entries sharing a folded name are
     looked at, so a tree without twins costs one ``ls-files``.
     """
-    if gitrun.git(git_dir, work_tree, ["config", "--bool", "core.ignorecase"], cwd=work_tree,
-           check=False).stdout.strip() != "true":
+    # Also in a vault made case-sensitive for one folder of a folding source: a file renamed by case
+    # elsewhere still answers to its old name.  Two real files are never one `samestat`, so both stay.
+    # One call for both: a run's git calls are budgeted (GitCallBudgetTests).
+    rules = gitrun.git(git_dir, work_tree, ["config", "--bool", "--get-regexp", r"^(core\.ignorecase|snapshot\.casepairs)$"],
+                       cwd=work_tree, check=False).stdout
+    if not any(line.endswith(" true") for line in rules.splitlines()):
         return
     entries = [p for p in gitrun.git(git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree).stdout.split("\0") if p]
     old = old_spellings(work_tree, entries)
