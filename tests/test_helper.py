@@ -2921,6 +2921,9 @@ class _FakeRemote:
     def list_dir(self, repo_id, path):
         return []
 
+    def list_dir_checked(self, repo_id, path, *, fresh=False):
+        return None          # no log folder: a repository in format 1
+
     def refuse_folder(self, repo_id, path):
         return None          # this remote holds no folders
 

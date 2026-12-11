@@ -40,12 +40,14 @@ from .url import mask_url
 # nowhere -- `--min-packs` and `--force` appeared only in the strings that
 # happened to print when the command was called wrongly.
 _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
-    ("doctor", "git-remote-seafile doctor [<seafile://url>] [--create-library] [--set-history DAYS]",
+    ("doctor", "git-remote-seafile doctor [<seafile://url>] [--create-library] [--set-history DAYS] [--accept-rollback]",
      "Check your login and settings; with a URL, also reading, safety, writing and conflict copies",
      (("--create-library",
        f"Create the library when it does not exist (with {RECOMMENDED_HISTORY_DAYS} days of "
        "history); on a terminal doctor asks instead"),
-      ("--set-history DAYS", "Change how many days of history the library keeps (1 to 3650)"))),
+      ("--set-history DAYS", "Change how many days of history the library keeps (1 to 3650)"),
+      ("--accept-rollback", "In a clone that refuses a repository whose log went back to an earlier state: accept it "
+                            "(after a library restore you meant to make)"))),
     ("login", "git-remote-seafile login [<server>] [--user NAME] [--store credential|file]",
      "Sign in with your username and password and save the API token (no desktop client needed)",
      (("--user NAME", "The account to sign in as (asked for when omitted)"),
@@ -536,6 +538,17 @@ def _error(message: str) -> int:
     return 1
 
 
+def _accept_rollback(url: "str | None") -> int:
+    from . import remote2
+
+    assert url is not None
+    try:
+        print(remote2.accept_rollback(RemoteHelper("doctor", url)))
+    except Exception as ex:
+        return _error(f"Could not accept the log: {ex}")
+    return 0
+
+
 def _cmd_doctor(rest: list[str]) -> int:
     positional = _positional_args(rest, value_options=("--set-history",))
     set_history: int | None = None
@@ -553,9 +566,11 @@ def _cmd_doctor(rest: list[str]) -> int:
             )
             return 2
     url = positional[0] if positional else None
-    if url is None and (set_history is not None or "--create-library" in rest):
-        sys.stderr.write("Error: --create-library and --set-history need a <seafile://url> to act on\n")
+    if url is None and (set_history is not None or "--create-library" in rest or "--accept-rollback" in rest):
+        sys.stderr.write("Error: --create-library, --set-history and --accept-rollback need a <seafile://url> to act on\n")
         return 2
+    if "--accept-rollback" in rest:
+        return _accept_rollback(url)
     return _doctor(url, create_library="--create-library" in rest, set_history=set_history)
 
 

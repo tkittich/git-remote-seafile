@@ -330,7 +330,7 @@ def check_not_rolled_back(
     now = "has no log" if head is None else f"is at entry {head.seq}"
     raise LogRolledBack(
         f"the repository {now}, and this clone has seen entry {seq}: it has been put back to an earlier state. "
-        "If that was meant (a library restore), run `git-remote-seafile accept-rollback`"
+        "If that was meant (a library restore), run `git-remote-seafile doctor <url> --accept-rollback` in this clone"
     )
 
 

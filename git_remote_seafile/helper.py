@@ -10,7 +10,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable, NamedTuple
 
-from . import remote2
+from . import push2, remote2
 from . import repolog
 from .client import (
     PUSH_ASSEMBLY_WAIT_SECONDS,
@@ -1004,6 +1004,11 @@ class RemoteHelper:
         builds packs from the *local* repository -- git never hands it objects
         that would then have to be consumed.
         """
+        if self._push_in_format_2():
+            push2.dry_run(self, push_specs, _proto_error)
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+            return
         for spec in push_specs:
             parsed = self._split_spec(spec)
             if parsed is None:
@@ -1969,6 +1974,11 @@ class RemoteHelper:
             # Loaded once and reused, so these values resolve through one documented dataclass.
             session_config = RemoteConfig.load(self.remote_name)
             self._warn_without_history()
+            if self._push_in_format_2():
+                push2.push(self, push_specs, reported, _proto_error)
+                sys.stdout.write("\n")
+                sys.stdout.flush()
+                return
             with RemoteLock(self.client, self.repo_id, self.repo_path, config=session_config) as lock:
                 pending = self._stage_updates(lock, push_specs, reported)
 
@@ -2095,6 +2105,14 @@ class RemoteHelper:
         folder = self._full_path("objects/pack")
         entries = self.client.list_dir(self.repo_id, folder)
         return folder, {e["name"]: e for e in entries if isinstance(e, dict) and "name" in e}, {}
+
+    def _push_in_format_2(self) -> bool:
+        """Whether this push goes to the repository's log: it has one, or it holds nothing and new repositories are made in format 2."""
+        if not self._log_read:
+            self._log, self._log_read = remote2.read_log(self), True
+        if self._log is not None:
+            return True
+        return push2.creates_format_2() and not self._advertised and not self._repository_has_objects()
 
     def cmd_fetch(self, fetch_specs: list[str]) -> None:
         """Download remote packfiles to local .git/objects/pack/.

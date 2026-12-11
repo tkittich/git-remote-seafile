@@ -21,6 +21,7 @@ from e2e_harness import (  # noqa: E402
     init_repo,
     make_helper_env,
     run_git,
+    run_helper,
 )
 
 from git_remote_seafile import repolog  # noqa: E402
@@ -179,6 +180,27 @@ class RefusalTests(Format2Case):
         done = run_git(["fetch", "origin"], dst, self.env, check=False)
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("put back to an earlier state", done.stderr)
+
+    def test_accepting_the_rollback_lets_the_clone_go_on_and_says_what_it_accepted(self):
+        self.first_repository()
+        dst = self.clone("acc")
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.make_pack(["--all"])
+        self.publish()
+        run_git(["fetch", "origin"], dst, self.env)
+        del self.files[repolog.entry_path(REPO, 1)]
+        self.assertNotEqual(run_git(["fetch", "origin"], dst, self.env, check=False).returncode, 0)
+        done = run_helper(["doctor", self.url(), "--accept-rollback"], dst, self.env)
+        self.assertIn("had seen entry 1", done.stdout)
+        self.assertIn("accepts that", done.stdout)
+        run_git(["fetch", "origin"], dst, self.env)
+
+    def test_accepting_in_a_clone_that_has_seen_nothing_says_there_is_nothing_to_accept(self):
+        self.first_repository()
+        dst = self.clone("none")
+        (dst / ".git" / "seafile-log-seen.json").unlink()
+        done = run_helper(["doctor", self.url(), "--accept-rollback"], dst, self.env)
+        self.assertIn("nothing to accept", done.stdout)
 
     def test_a_clone_made_by_another_machine_does_not_stop_this_one(self):
         self.first_repository()

@@ -1,0 +1,306 @@
+"""A push to a repository in format 2: the pack goes up under a name used once, and one log entry moves the refs.
+
+No lock, no ref files, nothing deleted.  What the push decided from (the head it read) is checked again against
+whatever head it ends up writing on: a ref that has moved meanwhile is refused with "fetch first" and the others go
+through, and a pack that left objects out because the remote had them is built again when the remote may no longer
+have them (DESIGN_0.12_REDESIGN.md 3.1, 3.3, 3.6.7).
+
+A push whose reply cannot be read back is reported as an error that says it may have been made: never as ok.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tempfile
+from dataclasses import dataclass, replace
+from pathlib import Path
+from typing import Any, Callable
+
+from . import remote2, repolog
+from .client import SeafileAPIError, UploadCorruptedError
+from .git_util import (
+    HEX_SHA_RE, GitError, create_packfile, get_git_dir, get_objects_to_push, is_ancestor, remove_tree, rev_parse, run_git,
+)
+from .refs import is_valid_ref_name
+from .units import format_bytes
+
+#: How often the pack is built again because the remote may no longer have what it left out.
+REBUILDS = 3
+#: How often one pack file goes up again, under a new name, after the server stored it wrongly.
+UPLOAD_TRIES = 3
+NEW_REPOSITORIES_VARIABLE = "GRS_NEW_REPOSITORIES_IN_FORMAT_2"
+
+_FORMAT_OF_WIDTH = {40: "sha1", 64: "sha256"}
+
+
+def creates_format_2() -> bool:
+    """Whether a push to a repository that holds nothing makes it in format 2.  Off until ``upgrade`` and the snapshot tool are ready."""
+    return os.environ.get(NEW_REPOSITORIES_VARIABLE) == "1"
+
+
+@dataclass(frozen=True)
+class Update:
+    dst: str
+    local: "str | None"          # the new value; None deletes the ref
+    expected: "str | None"       # the value the decision was made on; None: the ref did not exist
+    force: bool = False
+    leased: bool = False
+
+
+class _Rebuild(Exception):
+    """The remote may no longer have an object the pack left out."""
+
+
+class _NothingToWrite(Exception):
+    """Every ref this push meant to change has moved since it decided."""
+
+
+def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tuple[list[Update], dict[str, str]]":
+    """``(updates, {ref: reason it is refused})`` for the specs, judged against *state* and writing nothing."""
+    refs = {} if state is None else state.refs
+    updates: list[Update] = []
+    refused: dict[str, str] = {}
+    for spec in specs:
+        parsed = helper._split_spec(spec)
+        if parsed is None:
+            continue
+        force, src, dst = parsed
+        leased = dst in helper.cas_expect
+        remote = refs.get(dst)
+        if leased and (remote or "") != helper.cas_expect[dst]:
+            refused[dst] = "stale info"
+            continue
+        if not src:
+            if remote is None:
+                refused[dst] = "remote ref does not exist"
+            elif not leased and helper._advertised.get(dst, remote) != remote:
+                refused[dst] = f"the branch moved since it was listed (now {remote[:12]})"
+            else:
+                updates.append(Update(dst, None, remote, force, leased))
+            continue
+        local = rev_parse(src)
+        if not local:
+            refused[dst] = "local ref does not exist"
+            continue
+        wanted = None if state is None else state.object_format
+        if wanted is not None and refs and _FORMAT_OF_WIDTH.get(len(local)) != wanted:
+            refused[dst] = (f"the remote repository holds {wanted} objects and this repository is "
+                            f"{_FORMAT_OF_WIDTH.get(len(local), '?')}; push to a remote of the same object format")
+            continue
+        if remote and not force and not leased:
+            if not HEX_SHA_RE.fullmatch(remote):
+                refused[dst] = "fetch first"
+                continue
+            try:
+                if not is_ancestor(remote, local):
+                    refused[dst] = "non-fast-forward"
+                    continue
+            except GitError:
+                refused[dst] = "fetch first"      # the remote's value is a commit this clone does not have
+                continue
+        updates.append(Update(dst, local, remote, force, leased))
+    return updates, refused
+
+
+def dry_run(helper: Any, specs: list[str], proto_error: Callable[[str, object], None]) -> None:
+    """The ``ok`` and ``error`` lines a push would give, with nothing written."""
+    head = remote2.read_log(helper)
+    updates, refused = _decide(helper, None if head is None else head.state, specs)
+    for dst, why in refused.items():
+        proto_error(dst, why)
+    for upd in updates:
+        sys.stdout.write(f"ok {upd.dst}\n")
+
+
+def _tips_still_reachable(tips: "set[str]", state: repolog.State) -> bool:
+    """Whether every commit the pack left out is still reached by a ref of *state*, judged with this clone's objects."""
+    values = {v for v in state.refs.values() if v}
+    local = {v for v in values if _have(v)}
+    for tip in tips:
+        if tip in values:
+            continue
+        try:
+            if not any(is_ancestor(tip, v) for v in local):
+                return False
+        except GitError:
+            return False
+    return True
+
+
+def _have(sha: str) -> bool:
+    return run_git(["cat-file", "-e", sha])[2] == 0
+
+
+def _upload_one(helper: Any, folder: str, pack_path: Path, idx_path: Path, stem: str, start: int) -> repolog.Pack:
+    """Upload a pack and its index under a name nobody has used, and check the server lists both at the right size."""
+    client = helper.client
+    size, idx_size = pack_path.stat().st_size, idx_path.stat().st_size
+    digest = _sha256(pack_path)
+    last: "Exception | None" = None
+    for _try in range(UPLOAD_TRIES):
+        name = f"pack-{stem}-{start}-{os.urandom(4).hex()}"
+        sys.stderr.write(f"Uploading packfile {name[:13]} ({format_bytes(size)})...\n")
+        sys.stderr.flush()
+        try:
+            # Index first: every reader keys on the pack's name, so a push that stops between the two leaves an inert index.
+            client.upload_file(helper.repo_id, folder, f"{name}.idx", idx_path, replace=False)
+            client.upload_file(helper.repo_id, folder, f"{name}.pack", pack_path, replace=False)
+            sizes = {e["name"]: e.get("size") for e in client.list_dir(helper.repo_id, folder, fresh=True) if isinstance(e, dict)}
+        except UploadCorruptedError as exc:
+            last = exc                 # stored with other bytes: the name stays an orphan nobody reads
+            continue
+        if sizes.get(f"{name}.pack") == size and sizes.get(f"{name}.idx") == idx_size:
+            return repolog.Pack(f"{name}.pack", size, digest)
+        last = SeafileAPIError(f"the server does not list {name}.pack at {size} bytes and {name}.idx at {idx_size} after the upload")
+    raise SeafileAPIError(f"the pack could not be stored correctly after {UPLOAD_TRIES} tries: {last}")
+
+
+def _sha256(path: Path) -> str:
+    import hashlib
+
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _build_and_upload(helper: Any, state: "repolog.State | None", start: int, updates: list[Update],
+                      max_pack_bytes: "int | None") -> "tuple[list[repolog.Pack], set[str]]":
+    """Pack what the updates need and the remote lacks, upload it, and return the packs and the tips the pack left out."""
+    targets = [u.local for u in updates if u.local]
+    exclude = {v for v in ({} if state is None else state.refs).values() if v}
+    objects = get_objects_to_push(targets, sorted(exclude)) if targets else []
+    if not objects:
+        return [], exclude
+    try:
+        git_dir: "Path | None" = get_git_dir()
+    except GitError:
+        git_dir = None
+    staging = Path(tempfile.mkdtemp(prefix="grs-push-", dir=str(git_dir) if git_dir else None))
+    try:
+        create_packfile(objects, staged_dir=staging, max_pack_bytes=max_pack_bytes)
+        packs: list[repolog.Pack] = []
+        folder = helper._full_path(remote2.PACK_FOLDER)
+        for pack_path in sorted(staging.glob("pack-*.pack")):
+            idx_path = pack_path.with_suffix(".idx")
+            stem = pack_path.name[len("pack-"):-len(".pack")]
+            packs.append(_upload_one(helper, folder, pack_path, idx_path, stem, start))
+        return packs, exclude
+    finally:
+        remove_tree(staging)
+
+
+class _Entry:
+    """What one push writes into the log, built on whatever state the log has when this push's turn comes."""
+
+    def __init__(self, updates: list[Update], packs: list[repolog.Pack], exclude: "set[str]") -> None:
+        self.updates, self.packs, self.exclude = updates, packs, exclude
+        self.stale: dict[str, str] = {}
+
+    def __call__(self, parent: "repolog.State | None") -> repolog.State:
+        base = parent if parent is not None else repolog.State(object_format=_object_format(self.updates))
+        refs = dict(base.refs)
+        self.stale = {}
+        applied: list[Update] = []
+        for upd in self.updates:
+            now = refs.get(upd.dst)
+            if not (upd.force and not upd.leased) and now != upd.expected:
+                self.stale[upd.dst] = "fetch first" if upd.local else _moved(now)
+            elif upd.local is None and now is None:
+                self.stale[upd.dst] = "remote ref does not exist"
+            else:
+                applied.append(upd)
+        if not applied:
+            raise _NothingToWrite()
+        if self.packs and not _tips_still_reachable(self.exclude, base):
+            raise _Rebuild()
+        for upd in applied:
+            if upd.local is None:
+                refs.pop(upd.dst, None)
+            else:
+                refs[upd.dst] = upd.local
+        used = self.packs if any(u.local for u in applied) else []
+        return replace(base, refs=refs, packs=base.packs + tuple(used), head=_head(base, refs, applied))
+
+
+def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callable[[str, object], None]) -> None:
+    """Make the push in format 2.  Writes ``ok`` and ``error`` lines (not the closing blank line) and notes in *reported* what it answered."""
+    config_cap = _max_pack_bytes(helper)
+    for _attempt in range(REBUILDS):
+        head = remote2.read_log(helper)
+        helper._log, helper._log_read = head, True
+        state = None if head is None else head.state
+        updates, refused = _decide(helper, state, specs)
+        for dst, why in refused.items():
+            if dst not in reported:          # a rebuilt push judges the same specs again
+                proto_error(dst, why)
+                reported.add(dst)
+        if not updates:
+            return
+        start = 0 if head is None else head.top + 1
+        packs, exclude = _build_and_upload(helper, state, start, updates, config_cap)
+        entry = _Entry(updates, packs, exclude)
+
+        try:
+            won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, entry)
+        except _Rebuild:
+            sys.stderr.write("Note: the repository changed while the pack was uploading, so the pack is built again.\n")
+            sys.stderr.flush()
+            continue
+        except _NothingToWrite:
+            for dst, why in entry.stale.items():
+                proto_error(dst, why)
+                reported.add(dst)
+            return
+        except repolog.OutcomeUnknown as exc:
+            for upd in updates:
+                proto_error(upd.dst, exc)
+                reported.add(upd.dst)
+            return
+        for dst, why in entry.stale.items():
+            proto_error(dst, why)
+            reported.add(dst)
+        for upd in updates:
+            if upd.dst not in entry.stale:
+                sys.stdout.write(f"ok {upd.dst}\n")
+                reported.add(upd.dst)
+        helper._log = won
+        helper._advertised = dict(won.state.refs)
+        remote2.remember_head(helper, won)
+        return
+    for upd in updates:
+        proto_error(upd.dst, f"the repository kept changing under this push ({REBUILDS} packs were built); push again")
+        reported.add(upd.dst)
+
+
+def _moved(now: "str | None") -> str:
+    return "remote ref does not exist" if now is None else f"the branch moved since it was listed (now {now[:12]})"
+
+
+def _object_format(updates: list[Update]) -> str:
+    local = next((u.local for u in updates if u.local), None)
+    return _FORMAT_OF_WIDTH.get(len(local), "sha1") if local else "sha1"
+
+
+def _head(base: repolog.State, refs: dict[str, str], applied: list[Update]) -> str:
+    """HEAD stays; in a repository that had no branch it becomes the first branch pushed."""
+    if base.refs or (base.head in refs):
+        return base.head
+    first = next((u.dst for u in applied if u.local and u.dst.startswith("refs/heads/") and is_valid_ref_name(u.dst)), None)
+    return first or base.head
+
+
+def _max_pack_bytes(helper: Any) -> "int | None":
+    from .config import RemoteConfig
+
+    try:
+        return RemoteConfig.load(helper.remote_name).max_pack_bytes
+    except Exception as exc:          # a damaged git config must not stop a push: the pack just has no size cap
+        sys.stderr.write(f"Note: the pack size setting could not be read ({exc}); packs are not split.\n")
+        sys.stderr.flush()
+        return None
+
+
+__all__ = ["Update", "creates_format_2", "dry_run", "push"]

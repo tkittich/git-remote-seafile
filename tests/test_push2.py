@@ -1,0 +1,257 @@
+"""Real git pushing to a repository in format 2 (the log) through the real helper."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
+
+from git_remote_seafile import push2, repolog  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+REPO = "/fmt2"
+
+
+class PushCase(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-push2-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
+        cls.env[push2.NEW_REPOSITORIES_VARIABLE] = "1"
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        self.rid = self.client.get_repo_id("testlib")
+        self.files = self.stub.files.setdefault(self.rid, {})
+        tag = self.id().rsplit(".", 1)[-1]
+        self.tag = tag
+        self.src = init_repo(self.work / f"src-{tag}", self.env)
+        commit_file(self.src, "README.txt", "one\n", "first", self.env)
+        run_git(["remote", "add", "origin", f"seafile://testlib{REPO}"], self.src, self.env)
+
+    def head(self) -> repolog.Head:
+        found = repolog.read_head(self.client, self.rid, REPO)
+        assert found is not None
+        return found
+
+    def push(self, *args, check=True):
+        return run_git(["push", *args], self.src, self.env, check=check)
+
+    def clone(self, name: str) -> pathlib.Path:
+        dst = self.work / f"{name}-{self.tag}"
+        run_git(["clone", f"seafile://testlib{REPO}", str(dst)], self.work, self.env)
+        return dst
+
+    def sha(self, rev: str, repo=None) -> str:
+        return run_git(["rev-parse", rev], repo or self.src, self.env).stdout.strip()
+
+    def once(self, when, what) -> None:
+        """Run *what* at the first request whose path satisfies *when*, then stop looking."""
+        def hook(path):
+            return when(path)
+
+        def fire():
+            self.stub.get_hooks[:] = [h for h in self.stub.get_hooks if h[0] is not hook]
+            what()
+
+        self.stub.get_hooks.append((hook, fire))
+
+    def during_pack_upload(self, what) -> None:
+        self.once(lambda path: "upload-link" in path and "objects/pack2" in path, what)
+
+
+class CreateAndUpdateTests(PushCase):
+    def test_the_first_push_makes_the_repository_in_format_2_and_it_clones_back(self):
+        self.push("-u", "origin", "main")
+        self.assertEqual(self.head().state.refs, {"refs/heads/main": self.sha("main")})
+        self.assertEqual(self.head().seq, 0)
+        self.assertFalse([p for p in self.files if "/refs/" in p or p.endswith("/HEAD")], "no ref files in format 2")
+        dst = self.clone("c")
+        self.assertEqual((dst / "README.txt").read_text(encoding="utf-8").replace("\r\n", "\n"), "one\n")
+
+    def test_without_the_variable_an_empty_repository_is_still_made_in_format_1(self):
+        env = {k: v for k, v in self.env.items() if k != push2.NEW_REPOSITORIES_VARIABLE}
+        run_git(["push", "origin", "main"], self.src, env)
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO))
+        self.assertIn(f"{REPO}/refs/heads/main", self.files)
+
+    def test_a_later_push_adds_an_entry_and_one_pack_and_replaces_nothing(self):
+        self.push("origin", "main")
+        first = dict(self.files)
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        done = self.push("origin", "main")
+        self.assertEqual(self.head().seq, 1)
+        self.assertEqual(len(self.head().state.packs), 2)
+        for path, data in first.items():
+            self.assertEqual(self.files[path], data, f"{path} was rewritten")
+        self.assertEqual(done.stderr.count("Uploading packfile"), 1)
+
+    def test_a_clone_sees_what_a_second_clone_pushed(self):
+        self.push("origin", "main")
+        other = self.clone("o")
+        commit_file(other, "from-other.txt", "x\n", "other", self.env)
+        run_git(["push", "origin", "main"], other, self.env)
+        run_git(["pull", "--ff-only", "origin", "main"], self.src, self.env)
+        self.assertTrue((self.src / "from-other.txt").is_file())
+
+    def test_a_branch_named_otherwise_than_main_becomes_the_default(self):
+        run_git(["checkout", "-q", "-b", "trunk"], self.src, self.env)
+        self.push("origin", "trunk")
+        self.assertEqual(self.head().state.head, "refs/heads/trunk")
+        dst = self.clone("t")
+        self.assertEqual(run_git(["branch", "--show-current"], dst, self.env).stdout.strip(), "trunk")
+
+    def test_a_tag_on_a_commit_the_remote_has_needs_no_pack(self):
+        self.push("origin", "main")
+        run_git(["tag", "v1"], self.src, self.env)
+        done = self.push("origin", "v1")
+        self.assertEqual(done.stderr.count("Uploading packfile"), 0)
+        self.assertEqual(len(self.head().state.packs), 1)
+        self.assertIn("refs/tags/v1", self.head().state.refs)
+
+    def test_a_branch_is_deleted_by_an_entry_that_leaves_every_file_alone(self):
+        self.push("origin", "main")
+        run_git(["branch", "side"], self.src, self.env)
+        self.push("origin", "side")
+        before = dict(self.files)
+        self.push("origin", ":side")
+        self.assertNotIn("refs/heads/side", self.head().state.refs)
+        for path, data in before.items():
+            self.assertEqual(self.files[path], data)
+
+    def test_a_dry_run_says_what_would_happen_and_writes_nothing(self):
+        self.push("origin", "main")
+        before = dict(self.files)
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        done = self.push("--dry-run", "origin", "main")
+        self.assertEqual(self.files, before)
+        self.assertIn("main -> main", done.stderr)
+
+
+class RefusalAndRaceTests(PushCase):
+    def test_a_push_that_is_not_a_fast_forward_is_refused(self):
+        self.push("origin", "main")
+        other = self.clone("o")
+        commit_file(other, "a.txt", "x\n", "other", self.env)
+        run_git(["push", "origin", "main"], other, self.env)
+        commit_file(self.src, "b.txt", "y\n", "mine", self.env)
+        done = self.push("origin", "main", check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("rejected", done.stderr)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main", other))
+
+    def test_a_forced_push_over_it_is_allowed(self):
+        self.push("origin", "main")
+        other = self.clone("o")
+        commit_file(other, "a.txt", "x\n", "other", self.env)
+        run_git(["push", "origin", "main"], other, self.env)
+        commit_file(self.src, "b.txt", "y\n", "mine", self.env)
+        self.push("--force", "origin", "main")
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
+    def test_a_branch_moved_by_another_push_while_this_one_uploads_is_refused_with_fetch_first(self):
+        self.push("origin", "main")
+        other = self.clone("o")
+        commit_file(other, "a.txt", "x\n", "other", self.env)
+        commit_file(self.src, "b.txt", "y\n", "mine", self.env)
+        self.during_pack_upload(lambda: run_git(["push", "origin", "main"], other, self.env))
+        done = self.push("origin", "main", check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("fetch first", done.stderr)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main", other))
+
+    def test_a_push_of_one_branch_goes_through_beside_another_pusher_of_a_second(self):
+        self.push("origin", "main")
+        other = self.clone("o")
+        run_git(["checkout", "-q", "-b", "theirs"], other, self.env)
+        commit_file(other, "t.txt", "x\n", "theirs", self.env)
+        run_git(["checkout", "-q", "-b", "mine"], self.src, self.env)
+        commit_file(self.src, "m.txt", "y\n", "mine", self.env)
+        self.during_pack_upload(lambda: run_git(["push", "origin", "theirs"], other, self.env))
+        self.push("origin", "mine")
+        refs = self.head().state.refs
+        self.assertEqual((refs["refs/heads/mine"], refs["refs/heads/theirs"]), (self.sha("mine"), self.sha("theirs", other)))
+
+    def test_a_pack_that_left_out_what_the_remote_no_longer_has_is_built_again(self):
+        self.push("origin", "main")
+        run_git(["checkout", "-q", "-b", "keep-x"], self.src, self.env)
+        commit_file(self.src, "b.txt", "two\n", "only on keep-x", self.env)
+        self.push("origin", "keep-x")
+        run_git(["checkout", "-q", "main"], self.src, self.env)
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)          # the same file: the pack leaves its blob out, the remote has it under keep-x
+
+        def delete_the_branch_the_pack_relied_on():
+            def change(state):
+                refs = {k: v for k, v in state.refs.items() if k != "refs/heads/keep-x"}
+                return repolog.State(refs=refs, head=state.head, object_format=state.object_format, packs=state.packs)
+            repolog.commit(self.client, self.rid, REPO, change)
+
+        self.during_pack_upload(delete_the_branch_the_pack_relied_on)
+        done = self.push("origin", "main", check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertIn("built again", done.stderr)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+        dst = self.clone("full")
+        self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout.strip(), self.sha("main"))
+        run_git(["fsck", "--connectivity-only"], dst, self.env)
+
+
+class SettingsTests(unittest.TestCase):
+    def test_a_pack_size_setting_that_cannot_be_read_is_said_and_the_push_goes_on_unsplit(self):
+        import contextlib
+        import io
+        from unittest.mock import patch
+
+        from git_remote_seafile.config import RemoteConfig
+
+        helper = type("H", (), {"remote_name": "origin"})()
+        out = io.StringIO()
+        with patch.object(RemoteConfig, "load", side_effect=ValueError("bad value")), contextlib.redirect_stderr(out):
+            self.assertIsNone(push2._max_pack_bytes(helper))
+        self.assertIn("pack size setting could not be read", out.getvalue())
+
+
+class UnreliableServerTests(PushCase):
+    def test_a_lost_reply_after_the_entry_landed_is_still_a_successful_push(self):
+        self.push("origin", "main")
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.stub.faults["upload_lost_answer"] = "/log/"
+        self.push("origin", "main")
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
+    def test_an_entry_that_never_landed_is_an_error_that_says_it_may_have(self):
+        self.push("origin", "main")
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.stub.faults["drop_upload"] = "/log/"
+        done = self.push("origin", "main", check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("may or may not have been made", done.stderr)
+        self.assertNotEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
+    def test_a_log_that_went_backwards_is_not_pushed_to(self):
+        self.push("origin", "main")
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.push("origin", "main")
+        del self.files[repolog.entry_path(REPO, 1)]
+        commit_file(self.src, "c.txt", "three\n", "third", self.env)
+        done = self.push("origin", "main", check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("put back to an earlier state", done.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()
