@@ -14,14 +14,14 @@ from typing import Any
 from ..client import SeafileAPIError, SeafileConnectionError
 from . import hashcache
 from . import progress
-from . import freshness, names, overlay_ops
+from . import freshness, names, opening, overlay_ops
 from . import overlay as ov
 from .names import NamesError
 from .overlay_put import FileSpec, sha256_file
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
 from .store import Store, StoreError, StoreTransportError
-from .tree import is_link_or_junction
+from .names import is_link_or_junction
 from .cli_common import (EXIT_TRANSPORT, Machine, Printer, _housekeep_daily, _me, _modifier_of, _name_of, _quota_full, _quote, _sha256, _size, _store_made_by_011)
 
 
@@ -292,8 +292,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         raise Refusal("nothing", "there is nothing to put", "name a file or a folder with files in it")
     writer = sess.writer
     if acc.mine:
-        from . import cli as blob_cli
-        warning = blob_cli.quota_warning(store.client, plan.bytes)       # the quota that counts is the owner's: 0.11's own check, reused
+        warning = opening.quota_warning(store.client, plan.bytes)       # the quota that counts is the owner's
         if warning:
             p.note(warning)
     # each source is hashed once, from the cache where it cannot have changed (BACKLOG 11n): the "already there" check and the put share the answers

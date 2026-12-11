@@ -61,10 +61,10 @@ git-seafile-snapshot = "git_remote_seafile.snapshot.cli:main"
 # Short forms of the same program: `sfsnap ...`, and `git sfsnap ...` where git finds it on PATH.
 sfsnap = "git_remote_seafile.snapshot.cli:main"
 git-sfsnap = "git_remote_seafile.snapshot.cli:main"
-# The blob store: `seafile-blob put big.tar`, `sfblob get sha256:...`, `git seafile-blob ...`.
-seafile-blob = "git_remote_seafile.blob.cli:main"
-sfblob = "git_remote_seafile.blob.cli:main"
-git-seafile-blob = "git_remote_seafile.blob.cli:main"
+# The file store: `sfblob put FOLDER`, `sfblob get PATH`, `git seafile-blob ...`.
+seafile-blob = "git_remote_seafile.blob.overlay_cli:main"
+sfblob = "git_remote_seafile.blob.overlay_cli:main"
+git-seafile-blob = "git_remote_seafile.blob.overlay_cli:main"
 
 [tool.setuptools.packages.find]
 include = ["git_remote_seafile*"]

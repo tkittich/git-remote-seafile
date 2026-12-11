@@ -20,6 +20,7 @@ from typing import TextIO
 
 import requests
 
+from .. import __version__
 from ..client import SeafileAPIError, SeafileConnectionError
 from . import format_v1 as fmt
 from . import names
@@ -39,6 +40,7 @@ from .cli_status import (_address_011, _paths, _repair, _staging, _store_status,
 # ---- main ---------------------------------------------------------------------------------------------------------------------------------------------
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="sfblob", description="Store files and get them back.")
+    ap.add_argument("--version", action="version", version=f"sfblob {__version__}")
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--store", metavar="NAME", default=None)
     common.add_argument("--json", action="store_true")

@@ -14,11 +14,12 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import freshness, overlay_cli, overlay_hk, overlay_ops, overlay_put, sfblob  # noqa: E402
+from git_remote_seafile.blob import freshness, overlay_cli, overlay_hk, overlay_ops, overlay_put  # noqa: E402
 
 #: verb -> command lines tried (in a store with files, a deleted file, an undone one, a quarantined object, an unreadable record and an old 0.11 pin)
 LINES: "dict[str, list[tuple[str, ...]]]" = {
     "init": [("init", "seafile://lib/other"), ("init", ADDRESS)],
+    "upgrade": [("upgrade",), ("upgrade", "--forget-pins")],
     "migrate": [("migrate",)],
     "free": [("free",)],
     "root": [("root", "pics", "docs"), ("root", "pics", "--remove")],
@@ -151,25 +152,6 @@ class TheFacade(unittest.TestCase):
         for p in (pathlib.Path(__file__).resolve().parent.parent / "tools").glob("*.py"):
             used |= set(re.findall(r"\boverlay_cli\.([A-Za-z_]\w*)", p.read_text(encoding="utf-8")))
         self.assertEqual(sorted(n for n in used - {"py"} if not hasattr(overlay_cli, n)), [])
-
-
-class OptionsBeforeTheCommand(unittest.TestCase):
-    def run_main(self, *argv):
-        out, err = io.StringIO(), io.StringIO()
-        with mock.patch.object(sys, "stdout", out), mock.patch.object(sys, "stderr", err), mock.patch.object(sfblob.cli, "main", return_value=7) as old, \
-                mock.patch.object(sfblob.overlay_cli, "main", return_value=8) as new:
-            code = sfblob.main(list(argv))
-        return code, err.getvalue(), old.call_count, new.call_count
-
-    def test_a_new_command_is_not_run_and_the_line_to_type_is_shown(self):
-        code, err, old, new = self.run_main("--json", "status")
-        self.assertEqual((code, old, new), (2, 0, 0))
-        self.assertIn("sfblob status --json", err)
-        self.assertIn("options go after the command", err)
-
-    def test_a_command_only_0_11_has_keeps_its_order(self):
-        code, _err, old, new = self.run_main("--json", "path", "sha256:ab")
-        self.assertEqual((code, old, new), (7, 1, 0))
 
 
 if __name__ == "__main__":

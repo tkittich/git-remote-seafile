@@ -10,7 +10,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import overlay_cli, overlay_session, sfblob  # noqa: E402
+from git_remote_seafile.blob import overlay_cli, overlay_session  # noqa: E402
 from git_remote_seafile.blob import cli_common, cli_put  # noqa: E402
 
 
@@ -26,14 +26,6 @@ class TheInit(_Cli):
         out = self.ok("init", ADDRESS, "--dry-run")
         self.assertIn("would be set up here", out)
         self.assertEqual(overlay_session.load_config(self.machine)["stores"], {})
-
-
-class TheDispatcher(_Cli):
-    def test_gc_is_found_behind_the_flags_zero_eleven_allows_before_it(self):
-        for args in (["gc"], ["--store", "seafile://l/f", "gc"], ["-q", "--json", "gc"], ["--jobs", "2", "gc", "--apply"]):
-            self.assertEqual(sfblob._first_word(args), "gc", args)
-        self.assertEqual(sfblob._first_word(["--store", "gc", "put", "x"]), "put", "a value is not a command")
-        self.assertIsNone(sfblob._first_word(["--json"]))
 
 
 class TheStatusAndRepair(_Cli):

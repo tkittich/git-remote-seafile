@@ -60,8 +60,15 @@ def write(store: "Store", name: str, wanted: "list[refs.Ref]") -> str:
     return filename
 
 
-def remove(store: "Store", name: str) -> bool:
+def files_of(store: "Store", name: str) -> "dict[str, list[refs.Ref]]":
+    """Each file of one pin with the references it names, for a caller that must remove exactly what it has read."""
+    inside = store._list(pin_folder(store, name), fresh=True)
+    return {str(e.get("name")): _read_pin_files(store, name, [e]) for e in inside if e.get("type") != "dir"}
+
+
+def remove(store: "Store", name: str, only: "set[str] | None" = None) -> bool:
     """Remove a pin: each file in its folder **by its exact name**.  ``False`` when there was none (a pin another run removed is not an error).
+    With *only*, just those files: one written since the caller read the pin stays.
 
     **The folder is left, empty.**  Deleting it, however recently it was listed as empty, takes a pin file that a concurrent ``pin`` wrote and read back in between
     .  An empty folder is no pin."""
@@ -73,7 +80,7 @@ def remove(store: "Store", name: str) -> bool:
     if present[0].get("type") != "dir":
         raise StoreError(f"{PINS}/{name} is not a pin folder; it is left alone")
     try:
-        files = [e for e in store._list(folder) if e.get("type") != "dir"]
+        files = [e for e in store._list(folder) if e.get("type") != "dir" and (only is None or e.get("name") in only)]
         if not files:
             return False
         for entry in files:

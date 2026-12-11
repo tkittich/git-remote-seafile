@@ -12,7 +12,7 @@ from typing import Any
 
 from ..client import SeafileAPIError
 from ..snapshot.common import SnapshotError
-from . import names, overlay_hk as hk_mod, overlay_ops, refs, settings as settings_mod
+from . import names, opening, overlay_hk as hk_mod, overlay_ops, refs, settings as settings_mod
 from . import record as record_mod
 from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
@@ -83,12 +83,13 @@ def _forget_pins(p: Printer, sess: Session) -> None:
         return
     present = gcreport.scan(store).objects
     named = {v[0] for v in overlay_ops.proved_read(sess.writer).view_entries().values()}
-    for pin, wanted in sorted(held.items()):
-        unnamed = [r for r in wanted if r.hex in present and r.hex not in named]
+    for pin in sorted(held):
+        files = pins.files_of(store, pin)
+        unnamed = [r for wanted in files.values() for r in wanted if r.hex in present and r.hex not in named]
         if unnamed:
             p.note(f"Note: the pin {pin} is kept, because it holds {_n(len(unnamed), 'object')} with no name yet; run `sfblob upgrade` again")
             continue
-        pins.remove(store, pin)
+        pins.remove(store, pin, only=set(files))          # one a 0.11 machine added meanwhile stays
         p.line(f"forgot the 0.11 pin {pin}: every file it kept has a name")
 
 
@@ -162,17 +163,11 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 def _open_vault(m: Machine, url: str) -> Store:
     if m.open_vault is not None:
         return m.open_vault(url)
-    from . import cli as blob_cli
-    blob_cli._PAYLOAD_VAULT = True
-    try:
-        return blob_cli.open_store(url, str(m.objects_dir) if m.objects_dir else None)
-    finally:
-        blob_cli._PAYLOAD_VAULT = False
+    return opening.open_store(url, str(m.objects_dir) if m.objects_dir else None, payload_vault=True)
 
 
 def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Session) -> int:
     """``migrate --from-payload-vault URL``: copy the snapshot's payload objects inside the library (server-side) and name them under ``payload/NAME/``; the vault is never changed (PLAN_0.12 D1)."""
-    from . import cli as blob_cli
     from . import overlay_migrate, overlay_payload, payload_view
     name, store = sess.name, sess.store
     st = sess.writer.read_store()
@@ -181,10 +176,10 @@ def _migrate_payload(m: Machine, p: Printer, args: argparse.Namespace, sess: Ses
     try:
         vault = _open_vault(m, url)
         vault.check_root(create=False)
-        manifest, other = blob_cli._manifest_of_vault(url, args.snapshot)
+        manifest, other = opening.manifest_of_vault(url, args.snapshot)
         entries = payload_view.records_from_manifest(manifest)
         plan = overlay_payload.make_plan(store, vault, st, entries, folder, payload_view.times_from_manifest(manifest))
-    except (StoreError, SeafileAPIError, blob_cli.UsageError, record_mod.RecordError, OSError, SnapshotError, refs.RefError) as exc:
+    except (StoreError, SeafileAPIError, opening.UsageError, record_mod.RecordError, OSError, SnapshotError, refs.RefError) as exc:
         raise Refusal("payload-vault", str(exc), "name a vault in the store's own library: seafile://LIBRARY/VAULT; the snapshot must have a payload manifest") from None
     if other:
         p.note(f"Note: {other} other file(s) of this snapshot are kept in git, not in the payload, and are not named here")

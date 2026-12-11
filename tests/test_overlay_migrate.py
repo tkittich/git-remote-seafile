@@ -298,5 +298,20 @@ class TheWayFrom011(_Old):
         empty = mock.Mock(view_entries=lambda: {})
         with mock.patch("git_remote_seafile.blob.overlay_ops.proved_read", return_value=empty):
             code, out, err = self.sf("upgrade", "--forget-pins")
-        self.assertIn("the pin keep is kept", out + err)
+        self.assertIn("the pin keep is kept, because it holds 1 object with no name yet", out + err)
         self.assertEqual(len(self.pin_files()), 1)
+
+    def test_a_pin_file_written_while_it_runs_stays(self):
+        x = self.old_put("x.txt", b"pinned bytes")
+        pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])
+        real = pins.files_of
+
+        def read_then_another_pins(store, name):
+            found = real(store, name)
+            folder = pins.pin_folder(store, name)
+            self.stub.files[self.rid][f"{folder}/added-meanwhile.refs"] = f"sha256:{x}\n".encode()
+            return found
+
+        with mock.patch.object(pins, "files_of", read_then_another_pins):
+            self.ok("upgrade", "--forget-pins")
+        self.assertEqual([k.rsplit("/", 1)[1] for k in self.pin_files()], ["added-meanwhile.refs"])

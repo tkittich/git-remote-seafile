@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import cli as blob_cli  # noqa: E402
+from git_remote_seafile.blob import opening  # noqa: E402
 from git_remote_seafile.blob import payload_view  # noqa: E402
 
 VAULT = "/vault"
@@ -24,9 +24,9 @@ class _Vault(_Cli):
         super().setUp()
         self.machine.open_vault = lambda url: payload_view.PayloadView(self.client, self.rid, VAULT, self.cache)
         self.manifest: "dict[str, object]" = {"files": []}
-        real = blob_cli._manifest_of_vault
-        blob_cli._manifest_of_vault = lambda url, rev: (self.manifest, 2)          # type: ignore[assignment]
-        self.addCleanup(setattr, blob_cli, "_manifest_of_vault", real)
+        real = opening.manifest_of_vault
+        opening.manifest_of_vault = lambda url, rev: (self.manifest, 2)          # type: ignore[assignment]
+        self.addCleanup(setattr, opening, "manifest_of_vault", real)
         self.stub.files.setdefault(self.rid, {})[f"{VAULT}/payload/.keep"] = b""
         self.stub.files[self.rid][f"{VAULT}/payload/objects/.keep"] = b""
 

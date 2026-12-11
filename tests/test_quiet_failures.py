@@ -108,8 +108,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("gc.py", "remove_stored_wrong"): (1, REPORTED),
     ("blob/batch_put.py", "upload"): (1, CLEANUP),
     ("blob/batch_put.py", "drop_copies"): (1, CLEANUP),
-    ("blob/cli.py", "quota_warning"): (1, ADVICE),
-    ("blob/cli.py", "store_url"): (1, "no store is then a usage error that says where to name one"),
+    ("blob/opening.py", "quota_warning"): (1, ADVICE),
     ("blob/cli_common.py", "_quota_full"): (1, ADVICE),
     ("blob/cli_status.py", "_store_status"): (1, ADVICE),
     ("blob/hashcache.py", "hash_all"): (1, FALLBACK),
@@ -117,7 +116,6 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("blob/overlay_put.py", "write_record"): (1, CLEANUP),
     ("blob/recover.py", "_revert_one"): (2, REPORTED),
     ("blob/store.py", "_drop"): (1, CLEANUP),
-    ("blob/tree.py", "close"): (1, "closing a connection that is finished with"),
 }
 
 

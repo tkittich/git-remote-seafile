@@ -8,11 +8,9 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from test_blob_cli import CliCase  # noqa: E402
 from test_blob_store import DATA, ROOT, SHA, StoreCase  # noqa: E402
 
 from git_remote_seafile.blob import gcreport, pins, recover, refs  # noqa: E402
-from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REF = refs.full(f"sha256:{SHA}")
 FOLDER = f"{ROOT}/blobs/{SHA[:2]}"
@@ -158,35 +156,6 @@ class RecoverTests(StoreCase):
         recover.recover(self.store)
         again = recover.recover(self.store)
         self.assertEqual((again.renamed_back, again.duplicates_deleted, again.differs, again.failed), ([], [], [], []))
-
-
-class RecoverCommandTests(CliCase):
-    def _object(self) -> "tuple[str, str, str]":
-        """Put and pin the source, then return (repository id, the object's folder, its hash)."""
-        self.run_cli("put", str(self.source), "--pin", "keep")
-        self.stub.faults["listing_ids"] = 1
-        rid = next(iter(self.stub.files))
-        key = next(k for k in self.stub.files[rid] if "/blobs/" in k and len(k.rsplit("/", 1)[1]) == 64)
-        folder, _, sha = key.rpartition("/")
-        return rid, folder, sha
-
-    def test_gc_recover_renames_back_a_pinned_tombstone_and_says_so(self):
-        rid, folder, sha = self._object()
-        status, _ = SeafileClient(server_url=self.stub.base_url, token="t").rename_entry_result(rid, f"{folder}/{sha}", f"{sha}.gc-a1b2c3")
-        self.assertIn(status, (200, 201, 301))
-        code, text, err = self.run_cli("gc", "--recover")
-        self.assertEqual(code, 0, err)
-        self.assertIn("renamed back : 1", text)
-        self.assertIn(f"{folder}/{sha}", self.stub.files[rid])
-        self.assertNotIn(f"{folder}/{sha}.gc-a1b2c3", self.stub.files[rid])
-
-    def test_gc_recover_json_names_what_it_did(self):
-        import json
-        rid, folder, sha = self._object()
-        SeafileClient(server_url=self.stub.base_url, token="t").rename_entry_result(rid, f"{folder}/{sha}", f"{sha}.gc-a1b2c3")
-        code, text, _ = self.run_cli("gc", "--recover", "--json")
-        self.assertEqual(code, 0)
-        self.assertEqual(json.loads(text)["renamed_back"], [f"sha256:{sha}"])
 
 
 if __name__ == "__main__":

@@ -129,13 +129,13 @@ def open_address(m: Machine, address: str) -> Store:
         store.overlay_writer = True
         _dry(store, m)
         return store
-    from . import cli
+    from . import opening
     try:
-        store = cli.open_store(address, str(m.objects_dir) if m.objects_dir else None)
+        store = opening.open_store(address, str(m.objects_dir) if m.objects_dir else None)
         store.overlay_writer = True
         _dry(store, m)
         return store
-    except cli.UsageError as exc:
+    except opening.UsageError as exc:
         raise Refusal("bad-address", str(exc), "sfblob init seafile://LIBRARY/FOLDER") from None
 
 

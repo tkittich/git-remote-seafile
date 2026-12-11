@@ -21,7 +21,7 @@ class EntryPointTests(unittest.TestCase):
     def test_the_blob_names_run_the_same_function(self):
         scripts = self.scripts()
         for name in ("seafile-blob", "sfblob", "git-seafile-blob"):
-            self.assertEqual(scripts[name], "git_remote_seafile.blob.cli:main")
+            self.assertEqual(scripts[name], "git_remote_seafile.blob.overlay_cli:main")
 
     def test_no_command_is_named_like_seafile_itself(self):
         # 0.11.0 shipped an umbrella command called ``seafile`` and was withdrawn for it; ``sfgit`` followed and was dropped

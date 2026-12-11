@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import stat
 import re
 import tempfile
 import unicodedata
@@ -336,7 +337,6 @@ def check_leaf(component: str, flavor: Flavor) -> None:
 def make_dirs_under(root: str, directory: "str | os.PathLike[str]") -> None:
     """Create *directory* below *root* **one level at a time**, refusing a link or a junction at any level (a symlinked folder would send the write elsewhere: round 24, N5), and never
     creating anything above *root* but *root* itself."""
-    from .tree import is_link_or_junction
     base = Path(root)
     base.mkdir(parents=True, exist_ok=True)
     try:
@@ -399,3 +399,12 @@ def ensure_contained(dest: str, target: str) -> None:
         inside = False
     if not inside:
         raise NamesError(f"{target} resolves outside the destination {dest}")
+
+
+def is_link_or_junction(path: Path) -> bool:
+    """A symbolic link, or a Windows junction (a reparse-point folder, which ``is_symlink`` does not report)."""
+    try:
+        st = os.lstat(path)
+    except OSError:
+        return False
+    return stat.S_ISLNK(st.st_mode) or bool(getattr(st, "st_file_attributes", 0) & 0x400)

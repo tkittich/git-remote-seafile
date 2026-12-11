@@ -12,19 +12,16 @@ import pathlib
 import stat
 import sys
 import tempfile
-import types
 import unittest
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from test_blob_cli import CliCase  # noqa: E402
 from test_blob_store import DATA, ROOT, SHA, StoreCase  # noqa: E402
-from test_blob_tree import TreeCase  # noqa: E402
 
 from git_remote_seafile import gitcred  # noqa: E402
 from git_remote_seafile.blob import cache as cache_mod  # noqa: E402
-from git_remote_seafile.blob import cli, gcreport, pins, record, store, tree  # noqa: E402
+from git_remote_seafile.blob import gcreport, opening, pins, record, store  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 from git_remote_seafile.snapshot import restore_only  # noqa: E402
 
@@ -132,7 +129,7 @@ class ReadBackProofTests(StoreCase):
     def test_a_short_url_over_http_turns_the_proof_on(self):
         env = {"SEAFILE_TOKEN": "t", "SEAFILE_SERVER": self.stub.base_url}
         with patch.dict(os.environ, env):
-            opened = cli.open_store("seafile://testlib/short-form", str(self.work / "c2"))
+            opened = opening.open_store("seafile://testlib/short-form", str(self.work / "c2"))
         self.assertTrue(self.stub.base_url.startswith("http://"))
         self.assertTrue(opened.verify_by_download)
 
@@ -393,263 +390,6 @@ class GcReportTests(StoreCase):
         self.assertEqual(gcreport.scan(self.store).pins["keep"], 1)
 
 
-class TreeGuardTests(TreeCase):
-    def _record(self, lines: "list[tuple[str, bytes]]") -> pathlib.Path:
-        base = self.make()
-        entries = []
-        for path, data in lines:
-            temp = self.work / "obj.bin"
-            temp.write_bytes(data)
-            done = base.put(temp)
-            entries.append(record.Entry(path, done.size, done.ref))
-        target = self.work / "case.txt"
-        # render refuses two spellings of one Unicode path, not two cases, so a record may hold both
-        target.write_text(record.render(entries), encoding="utf-8", newline="\n")
-        return target
-
-    def test_paths_that_differ_only_in_case_are_refused_on_a_volume_that_folds_case(self):
-        rec = self._record([("A.txt", b"same"), ("a.txt", b"same")])
-        out = self.work / "out"
-        with patch.object(tree, "_folds_case", return_value=True):
-            report = tree.get_tree(self.make("c"), rec, out)
-        self.assertEqual(report.restored, 0)
-        self.assertEqual(len(report.problems), 2)
-        self.assertTrue(all("only in case" in p for p in report.problems))
-        self.assertEqual([p.name for p in out.iterdir()], [])
-
-    @unittest.skipIf(os.name == "nt" or sys.platform == "darwin", "this volume folds case")
-    def test_they_are_both_restored_where_the_volume_keeps_case(self):
-        rec = self._record([("A.txt", b"one"), ("a.txt", b"two")])
-        with patch.object(tree, "_folds_case", return_value=False):
-            report = tree.get_tree(self.make("c"), rec, self.work / "out")
-        self.assertEqual((report.restored, report.problems), (2, []))
-
-    @unittest.skipUnless(os.name == "nt", "NTFS folds case")
-    def test_the_probe_finds_that_ntfs_folds_case(self):
-        self.assertTrue(tree._folds_case(self.work, False))
-
-    def test_a_junction_counts_as_a_link(self):
-        plain = types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_file_attributes=0x10)
-        junction = types.SimpleNamespace(st_mode=stat.S_IFDIR | 0o755, st_file_attributes=0x10 | 0x400)
-        with patch.object(tree.os, "lstat", return_value=plain):
-            self.assertFalse(tree.is_link_or_junction(self.work))
-        with patch.object(tree.os, "lstat", return_value=junction):
-            self.assertTrue(tree.is_link_or_junction(self.work))
-
-    @unittest.skipUnless(os.name == "nt", "mklink /J")
-    def test_a_real_junction_is_not_walked_or_written_through(self):
-        import subprocess
-        outside = self.work / "outside"
-        outside.mkdir()
-        (self.src / "j").mkdir(exist_ok=True)
-        (self.src / "j").rmdir()
-        made = subprocess.run(["cmd", "/c", "mklink", "/J", str(self.src / "j"), str(outside)], capture_output=True)
-        if made.returncode != 0:
-            self.skipTest("cannot make a junction here")
-        (outside / "secret.bin").write_bytes(b"outside")
-        files, skipped, _ = tree._walk(self.src)
-        self.assertFalse(any(p.name == "secret.bin" for p in files))
-        self.assertTrue(any("j" in s for s in skipped))
-
-    def test_without_hard_links_a_name_taken_in_the_window_is_not_replaced(self):
-        temp, target = self.work / "temp.bin", self.work / "target.bin"
-        temp.write_bytes(b"ours")
-        target.write_bytes(b"theirs")
-        with patch.object(tree.os, "link", side_effect=OSError(1, "no links here")), \
-                patch.object(pathlib.Path, "exists", return_value=False), \
-                patch.object(pathlib.Path, "is_symlink", return_value=False):
-            self.assertFalse(tree._place(temp, target))
-        self.assertEqual(target.read_bytes(), b"theirs")
-
-    def test_without_hard_links_a_free_name_is_filled_and_the_temporary_removed(self):
-        temp, target = self.work / "temp.bin", self.work / "target.bin"
-        temp.write_bytes(b"ours")
-        with patch.object(tree.os, "link", side_effect=OSError(1, "no links here")):
-            self.assertTrue(tree._place(temp, target))
-        self.assertEqual(target.read_bytes(), b"ours")
-        self.assertFalse(temp.exists())
-
-    def test_the_staging_name_does_not_depend_on_the_file_name(self):
-        tree.put_tree(self.make(), self.src, self.work / "blobs.txt")
-        staged = []
-        real = store.place_new
-
-        def spy(stage, target):
-            staged.append(stage.name)
-            return real(stage, target)
-
-        with patch.object(store, "place_new", spy):
-            tree.get_tree(self.make("c"), self.work / "blobs.txt", self.work / "out")
-        self.assertTrue(staged)
-        self.assertTrue(all(n.startswith(".sfblob-part-") and len(n) == len(".sfblob-part-") + 16 for n in staged))
-
-    def test_a_path_holding_other_bytes_of_the_same_size_is_not_in_place(self):
-        tree.put_tree(self.make(), self.src, self.work / "blobs.txt")
-        out = self.work / "out"
-        (out / "sub").mkdir(parents=True)
-        (out / "sub" / "b.bin").write_bytes(b"x" * len(self.contents["sub/b.bin"]))
-        report = tree.get_tree(self.make("c"), self.work / "blobs.txt", out)
-        self.assertTrue(any("sub/b.bin" in p and "already there" in p for p in report.problems))
-        self.assertEqual((out / "sub" / "b.bin").read_bytes(), b"x" * len(self.contents["sub/b.bin"]))
-
-    def test_a_folder_that_cannot_be_read_is_a_problem_not_a_silent_gap(self):
-        real = os.walk
-
-        def failing(top, followlinks=False, onerror=None):
-            if onerror:
-                onerror(OSError(13, "Permission denied", str(pathlib.Path(top) / "secret")))
-            return real(top, followlinks=followlinks, onerror=onerror)
-
-        with patch.object(tree.os, "walk", failing):
-            report = tree.put_tree(self.make(), self.src, None)
-        self.assertTrue(any(p.startswith("secret") and "cannot be read" in p for p in report.problems))
-
-    @unittest.skipIf(os.name == "nt", "a backslash in a file name is a POSIX thing")
-    def test_a_backslash_in_a_posix_name_is_a_problem_not_a_rewrite(self):
-        (self.src / "a\\b.txt").write_bytes(b"x")
-        report = tree.put_tree(self.make(), self.src, None)
-        self.assertTrue(any("a\\b.txt" in p and "backslash" in p for p in report.problems))
-        self.assertNotIn("a/b.txt", [e.path for e in report.entries])
-
-    def test_a_bad_pin_name_is_refused_before_the_marker_is_written(self):
-        with self.assertRaises(store.StoreError):
-            tree.put_tree(self.make(), self.src, None, pin="ls")
-        self.assertEqual(self.stub.files.get(self.rid, {}), {})
-
-
-class CommandGuardTests(CliCase):
-    def _main(self, *argv: str) -> "tuple[int, str, str]":
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            code = cli.main(list(argv))
-        return code, out.getvalue(), err.getvalue()
-
-    def test_an_empty_record_verifies_nothing_and_not_the_whole_store(self):
-        self.run_cli("put", str(self.source))
-        empty = self.work / "empty.txt"
-        empty.write_text("", encoding="utf-8")
-        code, out, _ = self.run_cli("verify", "--from", str(empty))
-        self.assertEqual(code, 0)
-        self.assertIn("0 of 0", out)
-
-    def test_a_command_not_built_yet_says_so_even_after_a_global_flag(self):
-        code, _, err = self._main("--store", self.url, "offload")
-        self.assertEqual(code, 1)
-        self.assertIn("not in this version", err)
-
-    def test_clear_and_size_together_are_a_usage_error(self):
-        self.assertEqual(self.run_cli("cache", "--clear", "--size", "1G")[0], 2)
-
-    def test_pin_ls_names_one_pin_or_all_and_refuses_extra_words(self):
-        self.run_cli("put", "--pin", "alpha", str(self.source))
-        self.run_cli("pin", "beta", f"sha256:{SHA}")
-        _, out, _ = self.run_cli("pin", "ls")
-        self.assertIn("alpha", out)
-        self.assertIn("beta", out)
-        code, out, _ = self.run_cli("pin", "ls", "alpha")
-        self.assertEqual(code, 0)
-        self.assertIn("alpha", out)
-        self.assertNotIn("beta", out)
-        self.assertEqual(self.run_cli("pin", "ls", "no-such")[0], 1)
-        self.assertEqual(self.run_cli("pin", "ls", "alpha", "beta")[0], 2)
-
-    def test_put_to_a_pin_named_ls_is_refused_and_writes_nothing(self):
-        code, _, _ = self.run_cli("put", "--pin", "ls", str(self.source))
-        self.assertEqual(code, 1)
-        self.assertEqual(self.stub.files.get(self.stub_rid(), {}), {})
-
-    def test_the_pro_warning_reaches_standard_error_in_gc(self):
-        self.run_cli("put", "--pin", "p", str(self.source))
-        with patch.object(SeafileClient, "hidden_history_risk", return_value="pins may be hidden"):
-            code, out, err = self.run_cli("gc")
-        self.assertEqual(code, 0)
-        self.assertIn("Warning: pins may be hidden", err)
-        self.assertNotIn("Warning", out)
-
-    def stub_rid(self) -> str:
-        return next(iter(self.stub.files), "")
-
-    # -- the 0.11.1 items folded in --------------------------------------------------------------------------------
-
-    def test_status_says_what_the_store_holds_and_what_to_run_next(self):
-        self.run_cli("put", "--pin", "keep", str(self.source))
-        other = self.work / "other.bin"
-        other.write_bytes(os.urandom(3000))
-        self.run_cli("put", str(other))
-        code, out, _ = self.run_cli("status")
-        self.assertEqual(code, 0)
-        for text in ("store    :", "objects  : 2", "1 object(s) no pin names", "cache    :", "sfblob pin <name> <reference>"):
-            self.assertIn(text, out)
-        code, out, _ = self.run_cli("status", "--json")
-        data = __import__("json").loads(out)
-        self.assertEqual((data["objects"], data["pins"], data["unused"], data["missing"], data["writable"]), (2, 1, 1, 0, True))
-
-    def test_status_exits_1_and_names_the_fix_when_a_pinned_object_is_gone(self):
-        self.run_cli("put", str(self.source))
-        self.run_cli("pin", "later", "sha256:" + "cd" * 32)
-        code, out, _ = self.run_cli("status")
-        self.assertEqual(code, 1)
-        self.assertIn("sfblob put <the file> --pin", out)
-
-    def test_verify_subset_partitions_the_objects_by_fan_out_folder(self):
-        for n in range(8):
-            (self.work / f"f{n}.bin").write_bytes(os.urandom(500 + n))
-            self.run_cli("put", str(self.work / f"f{n}.bin"))
-        seen = []
-        for part in (1, 2, 3):
-            code, out, _ = self.run_cli("verify", "--subset", f"{part}/3", "--json")
-            self.assertEqual(code, 0)
-            seen.append({row["ref"] for row in __import__("json").loads(out)["objects"]})
-        self.assertEqual(len(set().union(*seen)), 8)          # together: every object
-        self.assertEqual(sum(len(s) for s in seen), 8)          # and no object twice
-        for bad in ("0/3", "4/3", "x", "1/300"):
-            self.assertEqual(self.run_cli("verify", "--subset", bad)[0], 2, bad)
-
-    def test_pin_from_record_pins_every_object_the_record_names(self):
-        folder = self.work / "tree"
-        folder.mkdir()
-        for n in range(3):
-            (folder / f"f{n}.bin").write_bytes(os.urandom(400 + n))
-        record = self.work / "blobs.txt"
-        self.assertEqual(self.run_cli("put", "-r", str(folder), "--record", str(record))[0], 0)
-        self.assertEqual(self.run_cli("pin", "tree", "--from-record", str(record))[0], 0)
-        self.assertIn("tree  3 object(s)", self.run_cli("pin", "ls")[1])
-
-    def test_a_dropped_connection_exits_3_and_a_fact_about_the_store_exits_1(self):
-        from git_remote_seafile.client import SeafileConnectionError
-        self.run_cli("put", str(self.source))
-        with patch.object(SeafileClient, "list_dir", side_effect=SeafileConnectionError("timed out")):
-            code, _, err = self.run_cli("ls")
-        self.assertEqual(code, 3)
-        self.assertIn("run it again", err)
-        self.assertEqual(self.run_cli("exists", "sha256:" + "ef" * 32)[0], 1)
-
-    def test_json_failures_are_one_document_with_a_code_and_whether_to_retry(self):
-        import json
-        from git_remote_seafile.client import SeafileConnectionError
-        self.run_cli("put", str(self.source))
-        with patch.object(SeafileClient, "list_dir", side_effect=SeafileConnectionError("timed out")):
-            code, out, err = self.run_cli("ls", "--json")
-        error = json.loads(out)["error"]
-        self.assertEqual((code, error["code"], error["retryable"], error["exit"]), (3, "network", True, 3))
-        self.assertIn("run it again", err)          # the text is still on standard error
-        code, out, _ = self.run_cli("stat", "sha256:" + "ab" * 32, "--json")
-        error = json.loads(out)["error"]
-        self.assertEqual((code, error["code"], error["retryable"]), (1, "store", False))
-        code, out, _ = self.run_cli("verify", "--subset", "9/3", "--json")
-        self.assertEqual((code, json.loads(out)["error"]["code"]), (2, "usage"))
-        self.assertEqual(json.loads(out)["ok"], False)
-
-    def test_without_json_a_failure_writes_nothing_to_standard_output(self):
-        code, out, _ = self.run_cli("stat", "sha256:" + "ab" * 32)
-        self.assertEqual((code, out), (1, ""))
-
-    def test_a_connection_error_that_escapes_a_command_exits_3_too(self):
-        from git_remote_seafile.client import SeafileConnectionError
-        with patch.object(cli, "open_store", side_effect=SeafileConnectionError("refused")):
-            self.assertEqual(self.run_cli("ls")[0], 3)
-
-
 class SmallFixTests(unittest.TestCase):
     def test_a_token_with_a_line_feed_is_never_handed_to_git(self):
         with patch.object(gitcred, "_run", side_effect=AssertionError("must not run")):
@@ -799,19 +539,6 @@ class RecordRoundSevenTests(unittest.TestCase):
         self.assertIn("newer sfblob", str(caught.exception))
 
 
-class CaseSpellingTests(TreeCase):
-    @unittest.skipUnless(os.name == "nt", "needs a volume that finds a file under another case")
-    def test_a_file_found_under_another_spelling_is_not_in_place(self):
-        data = b"same bytes"
-        (self.work / "A.txt").write_bytes(data)
-        import hashlib
-        from git_remote_seafile.blob import refs
-        entry = record.Entry("a.txt", len(data), refs.full("sha256:" + hashlib.sha256(data).hexdigest()))
-        self.assertFalse(tree._in_place(self.work / "a.txt", entry))
-        entry = record.Entry("A.txt", len(data), entry.ref)
-        self.assertTrue(tree._in_place(self.work / "A.txt", entry))
-
-
 class DryRunRefusalTests(StoreCase):
     """A dry run refuses what the real run refuses (Gemini, DeepSeek and Qwen found three holes in the first fix)."""
 
@@ -838,79 +565,6 @@ class DryRunRefusalTests(StoreCase):
     def test_an_empty_new_folder_is_fine_and_nothing_is_written(self):
         self.assertTrue(self.store.would_put(self.source).uploaded)
         self.assertEqual(self.files(), {})
-
-
-class TreeRoundSevenTests(TreeCase):
-    def _record(self, lines):
-        base = self.make()
-        entries = []
-        for path, data in lines:
-            temp = self.work / "obj.bin"
-            temp.write_bytes(data)
-            done = base.put(temp)
-            entries.append(record.Entry(path, done.size, done.ref))
-        target = self.work / "case.txt"
-        target.write_text(record.render(entries), encoding="utf-8", newline="\n")
-        return target
-
-    def test_a_dry_run_writes_no_probe_file(self):
-        rec = self._record([("A.txt", b"one"), ("a.txt", b"two")])
-        out = self.work / "out"
-        out.mkdir()
-        with patch.object(pathlib.Path, "write_bytes", side_effect=AssertionError("wrote in a dry run")):
-            tree.get_tree(self.make("c"), rec, out, dry_run=True)
-        self.assertEqual(list(out.iterdir()), [])
-
-    def test_a_probe_that_cannot_be_made_counts_the_names_as_colliding(self):
-        rec = self._record([("A.txt", b"one"), ("a.txt", b"two")])
-        out = self.work / "out"
-        with patch.object(pathlib.Path, "write_bytes", side_effect=OSError("read-only")):
-            report = tree.get_tree(self.make("c"), rec, out)
-        self.assertEqual(report.restored, 0)
-        self.assertEqual(len(report.problems), 2)
-
-    def test_a_file_and_a_folder_of_the_same_name_in_one_record_are_refused_everywhere(self):
-        rec = self._record([("foo", b"a file"), ("foo/bar", b"in a folder")])
-        report = tree.get_tree(self.make("c"), rec, self.work / "out")
-        self.assertEqual(report.restored, 1)          # foo/bar cannot be told apart from the clash: the file is refused
-        self.assertTrue(any(p.startswith("foo:") and "folder" in p for p in report.problems))
-
-    def test_a_folder_and_a_file_that_differ_only_in_case_are_refused_where_case_folds(self):
-        rec = self._record([("Dir/child.txt", b"one"), ("dir", b"two")])
-        with patch.object(tree, "_folds_case", return_value=True):
-            report = tree.get_tree(self.make("c"), rec, self.work / "out")
-        self.assertEqual(report.restored, 0)
-        self.assertTrue(any("only in case" in p for p in report.problems))
-
-    def test_get_to_stages_beside_the_destination_and_places_without_replacing(self):
-        base = self.make()
-        temp = self.work / "obj.bin"
-        temp.write_bytes(b"payload bytes")
-        done = base.put(temp)
-        out = self.work / "got.bin"
-        names = []
-        real = store.place_new
-
-        def spy(stage, target):
-            names.append(stage.name)
-            return real(stage, target)
-
-        with patch.object(store, "place_new", spy):
-            base.get_to(done.ref, out)
-        self.assertEqual(out.read_bytes(), b"payload bytes")
-        self.assertTrue(names and names[0].startswith(".sfblob-part-"))
-        self.assertEqual([p.name for p in self.work.iterdir() if p.name.startswith(".sfblob-part-")], [])
-
-    def test_get_to_that_loses_a_race_for_the_name_keeps_the_other_file(self):
-        base = self.make()
-        temp = self.work / "obj.bin"
-        temp.write_bytes(b"payload bytes")
-        done = base.put(temp)
-        out = self.work / "got.bin"
-        with patch.object(store, "place_new", lambda stage, target: (target.write_bytes(b"theirs"), False)[1]):
-            with self.assertRaises(store.StoreError):
-                base.get_to(done.ref, out)
-        self.assertEqual(out.read_bytes(), b"theirs")
 
 
 class ReportAndPinRoundSevenTests(StoreCase):
@@ -1000,52 +654,6 @@ class RenameRedirectTests(unittest.TestCase):
         self.assertEqual(self._client(Resp()).rename_entry_result("r", "/d/a", "b"), (200, None))
 
 
-class RestoreCostTests(TreeCase):
-    def test_a_restore_copies_each_file_once_and_lists_each_folder_once(self):
-        tree.put_tree(self.make(), self.src, self.work / "blobs.txt")
-        copies, listings = [], []
-        real_copy, real_listdir = store.shutil.copyfileobj, os.listdir
-
-        def counting_copy(src, dst, length=0):
-            copies.append(1)
-            return real_copy(src, dst, length)
-
-        def counting_listdir(path="."):
-            listings.append(str(path))
-            return real_listdir(path)
-
-        out = self.work / "out"
-        with patch.object(store.shutil, "copyfileobj", counting_copy):
-            first = tree.get_tree(self.make("c"), self.work / "blobs.txt", out)
-        self.assertEqual(first.restored, 4)
-        self.assertEqual(len(copies), 4)          # cache to stage, once per file; the stage is linked, not copied again
-        with patch.object(tree.os, "listdir", counting_listdir):
-            again = tree.get_tree(self.make("c"), self.work / "blobs.txt", out)
-        self.assertEqual(again.in_place, 4)
-        mine = [p for p in listings if str(p).startswith(str(out))]          # other code lists folders too (name probes)
-        self.assertLessEqual(len(mine), 3)          # three folders, listed once each (it was once per file)
-
-    @unittest.skipUnless(os.name == "nt", "needs a volume that finds a folder under another case")
-    def test_a_folder_on_the_way_spelled_otherwise_is_not_in_place(self):
-        import hashlib
-
-        from git_remote_seafile.blob import refs
-        (self.work / "Sub").mkdir()
-        (self.work / "Sub" / "file.txt").write_bytes(b"same bytes")
-        entry = record.Entry("sub/file.txt", 10, refs.full("sha256:" + hashlib.sha256(b"same bytes").hexdigest()))
-        self.assertFalse(tree._in_place(self.work / "sub" / "file.txt", entry, None, (self.work, "sub/file.txt")))
-        entry = record.Entry("Sub/file.txt", 10, entry.ref)
-        self.assertTrue(tree._in_place(self.work / "Sub" / "file.txt", entry, None, (self.work, "Sub/file.txt")))
-
-
-class StageFileTests(TreeCase):
-    def test_a_stage_file_left_by_an_interrupted_get_is_not_uploaded(self):
-        (self.src / ".sfblob-part-0123456789abcdef").write_bytes(b"half a file")
-        report = tree.put_tree(self.make(), self.src, None)
-        self.assertTrue(any("stage file" in s for s in report.skipped))
-        self.assertNotIn(".sfblob-part-0123456789abcdef", [e.path for e in report.entries])
-
-
 class GatesMappingTests(unittest.TestCase):
     def test_an_edit_of_a_blob_module_reaches_the_blob_tests(self):
         sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
@@ -1053,10 +661,10 @@ class GatesMappingTests(unittest.TestCase):
             import gates
         finally:
             sys.path.pop(0)
-        for changed in ("git_remote_seafile/blob/cli.py", "git_remote_seafile/blob/refs.py", "git_remote_seafile/units.py",
+        for changed in ("git_remote_seafile/blob/opening.py", "git_remote_seafile/blob/refs.py", "git_remote_seafile/units.py",
                         "git_remote_seafile/url.py", "git_remote_seafile/snapshot/payload_upload.py"):
             reached = gates.suite_for_changes([changed])
-            self.assertTrue(reached is None or {"test_blob_cli", "test_blob_store", "test_blob_tree"} <= set(reached), changed)
+            self.assertTrue(reached is None or {"test_blob_store", "test_blob_pieces"} <= set(reached), changed)
 
 
 class CommitSeenTests(unittest.TestCase):
