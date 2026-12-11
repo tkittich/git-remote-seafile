@@ -51,6 +51,9 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 
 ## 2. Refs and pushes
 
+> **0.12:** this section describes the released 0.10 line (repository format 1: ref files, a lock, the old compaction). 0.12 writes only format 2, where there are no ref files and no lock, so these rows are closed there by construction (section 11 says which) and the tests they name live on the 0.10 line, not on this branch (`tests/edge_cases_not_ported.txt`).
+
+
 | ID | Case | What happens | Class | Tests and evidence |
 |---|---|---|---|---|
 | R1 | Two pushes of one branch at once | The lock queues them; the second is refused `fetch first` if the branch moved | GUARD | `test_e2e_lost_update`; drill `mu_drill.py` (0 violations, only `fetch first`) |
@@ -86,6 +89,9 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 
 ## 3. The lock
 
+> **0.12:** this section describes the released 0.10 line (repository format 1: ref files, a lock, the old compaction). 0.12 writes only format 2, where there are no ref files and no lock, so these rows are closed there by construction (section 11 says which) and the tests they name live on the 0.10 line, not on this branch (`tests/edge_cases_not_ported.txt`).
+
+
 | ID | Case | What happens | Class | Tests and evidence |
 |---|---|---|---|---|
 | L1 | Two clients ask at the same moment | A short settlement window; a peer that started later does not take the lock | GUARD | `test_lock::TestLockSettlementWindow::test_a_peer_that_started_later_does_not_take_the_lock` |
@@ -101,6 +107,9 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | L11 | A writer whose server replies carry no `Date` header | It stamps its ticket with its own clock; a reader with the server's time can judge a live ticket of a slow clock expired | LIMIT | none (needs a proxy that strips `Date` for one machine only) |
 
 ## 4. Packs, gc and prune
+
+> **0.12:** this section describes the released 0.10 line (repository format 1: ref files, a lock, the old compaction). 0.12 writes only format 2, where there are no ref files and no lock, so these rows are closed there by construction (section 11 says which) and the tests they name live on the 0.10 line, not on this branch (`tests/edge_cases_not_ported.txt`).
+
 
 | ID | Case | What happens | Class | Tests and evidence |
 |---|---|---|---|---|

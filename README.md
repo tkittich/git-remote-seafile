@@ -67,15 +67,15 @@ Something not working? `git-remote-seafile doctor <url>` checks, in order, the l
 ---
 
 ## Built-in CLI Subcommands
-`git-remote-seafile` provides CLI subcommands for verification, diagnostics, and lock management:
+`git-remote-seafile` provides CLI subcommands for verification, diagnostics, and repository care:
 
 | Command | Description |
 | :--- | :--- |
 | `git-remote-seafile login [server] [--user NAME]` | Sign in with your username and password (and a two-factor code if the server asks) and save the API token in git's credential store, or in `~/.git-seafile.json` when git has none (`--store file` or `--store credential` chooses). For machines without the Seafile desktop client; the password is never stored. |
 | `git-remote-seafile doctor [url] [--create-library] [--set-history DAYS]` | Check everything. With no URL: your login, and any settings not at their default. With a URL: also how it is read, the safety guards, reading its branches and tags, a write/delete probe, the library's history setting, whether this repository's Git LFS settings still name its remote's library, and a search for conflict copies. `--create-library` makes a missing library (30 days of history), `--set-history` changes the days kept. |
-| `git-remote-seafile lock-status <url>` | Inspect remote repository lock status and lease holder details. |
-| `git-remote-seafile unlock <url> [--force]` | Release a held lock or forcibly break an abandoned lock. |
-| `git-remote-seafile gc <url> [--min-packs N]` | Consolidate and delta-compress remote packfiles. Fail-closed: refuses to compact if any pack fails to download or verify, or if refs sit outside heads/tags. `--tail` merges only the small packs. A push never does either by itself; it prints a tip when there are many small packs. |
+| `git-remote-seafile gc <url> [--full]` | Tidy a repository in the 0.12 format: delete what a retired list says is old enough, sweep uploads nobody named, merge small packfiles. `--full` also moves what no branch or tag reaches into a pack that is kept a month, then deleted. Every delete follows an entry that no longer names the file; nothing is deleted on one look. |
+| `git-remote-seafile upgrade <url> [--yes]` | Move a repository made by an earlier version to the 0.12 format, in place. Update every machine that uses it first: older versions stop working with an upgraded repository (they say so and change nothing). Run again if it stops; it cannot be undone. |
+| `git-remote-seafile repair <url> [--dry-run]` | Restore what a packfile the log names lost, from the clone you run it in. Adds only; a damaged pack's name is kept for ever and nothing is deleted. |
 | `git-remote-seafile lfs-setup [url] [--all-remotes]` | Point Git LFS in the current repository at Seafile: writes the four `lfs.*` settings, taking the library from the repository's own `seafile://` remote. Safe to re-run; it will not send other remotes' large files to Seafile unless told to. |
 | `git-remote-seafile lfs-transfer <url>` | Git LFS Custom Transfer Agent—invoked by Git LFS itself once you point it here (`git config lfs.customtransfer.seafile.*`, see [USER_GUIDE.md](USER_GUIDE.md)). No manual invocation needed. |
 | `git-remote-seafile set-head <url> <branch>` | Set default branch (`HEAD`) pointer after verifying branch exists. |
@@ -100,10 +100,9 @@ Instead of syncing the local `.git/` folder, `git-remote-seafile` communicates d
 - **Concurrent Ref Discovery**: Discovers remote branches and tags concurrently using a worker pool while strictly preserving deterministic alphabetical sort order.
 - **Smart Pack Filtering**: Bypasses redundant remote pack downloads during fetch when requested commits already exist locally.
 - **Fast-forward Protection**: Rejects non-fast-forward pushes unless force-pushed, preventing accidental clobbering.
-- **Honest Dry Runs**: `git push --dry-run` answers exactly as a real push would—same namespace and fast-forward decisions—while taking no lock, building no packfile, and writing no ref.
+- **Honest Dry Runs**: `git push --dry-run` answers exactly as a real push would—same namespace and fast-forward decisions—while building no packfile and writing nothing.
 - **SHA-1 and SHA-256 Repositories**: The helper negotiates the remote's object format during ref listing (`option object-format` / `:object-format`), so SHA-256 repositories clone and push natively instead of producing corrupted packs.
-- **Ticket-Based Distributed Locking**: Prevents push collisions with server-timestamped lock tickets (`.git-lock.d/<nonce>.json`), dead PID fast-reclaim, in-transfer lease renewal, and ownership fencing that detects a lapsed-and-taken-over lock before any destructive step.
-- **Lock Management CLI**: Built-in `lock-status` and `unlock [--force]` subcommands for operator inspection and emergency recovery.
+- **A write-once log instead of a lock**: a repository's state is its newest entry in `log/`; a push wins by being first to the next number, and reads its entry back before saying `ok`, so two pushes at once cannot overwrite each other, a late request cannot undo a newer one, and a failed push leaves nothing to clean up. Older versions are kept out of an upgraded repository by an empty marker, a valid empty pack and a never-expiring ticket (checked against v0.8.0, v0.9.13 and v0.10.23).
 
 > [!NOTE]
 > **Packfiles accumulate until you merge them.** Every push adds one small packfile pair and deletes nothing; when there are 20 small ones the helper says so. Run `git-remote-seafile gc <url> --tail` for the small ones, or `gc <url>` periodically for a full delta-compaction, or a long-lived remote grows without bound.

@@ -703,6 +703,15 @@ class TestLintIsWired(unittest.TestCase):
         )
 
 
+#: Tests that went with the lock, the old compaction and the old push (0.12 deleted them with the code).  CHANGELOG, ROADMAP and the lock chapters of DESIGN
+#: record history and still name them; a name added here is a removal, and only a removal.
+REMOVED_IN_0_12 = {
+    "test_a_lease_lost_while_the_ref_was_written_is_not_reported_ok", "test_cmd_push_non_fast_forward_rejected",
+    "test_cmd_push_tag_creation_and_deletion", "test_gc", "test_a_conflict_copy_of_a_released_holders_ticket_holds_the_lock_for_one_lease",
+    "test_a_shallow_clone_is_refused_and_uploads_nothing", "test_lock", "test_pack_split",
+}
+
+
 class TestSpecTablesNameRealTests(unittest.TestCase):
     """A requirement row that names a test must name one that exists.
 
@@ -720,7 +729,7 @@ class TestSpecTablesNameRealTests(unittest.TestCase):
         for name in _DOC_NAMES:
             text = _read(name)
             for test in sorted(set(re.findall(r"`(test_\w+)`", text))):
-                if test not in defined and test not in modules:
+                if test not in defined and test not in modules and test not in REMOVED_IN_0_12:
                     missing.append(f"{name}: {test}")
         self.assertEqual(missing, [], "documents name tests that do not exist")
 

@@ -16,15 +16,11 @@ import ast
 import pathlib
 import re
 import sys
-import subprocess
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from e2e_harness import REPO_ID, commit_file, init_repo, run_git  # noqa: E402
-from test_e2e import E2ETestCase  # noqa: E402
 
-from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 TESTS = pathlib.Path(__file__).resolve().parent
 PAGE = TESTS.parent / "EDGE_CASES.md"
@@ -90,80 +86,6 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(sorted(i for i in set(ids) if ids.count(i) > 1), [])
 
 
-class EdgeCaseTests(E2ETestCase):
-    def _two_commits(self, name: str):
-        src = init_repo(self.work / f"src-{name}", self.env)
-        commit_file(src, "a.txt", "one\n", "c1", self.env)
-        run_git(["remote", "add", "origin", self.url(name)], src, self.env)
-        run_git(["push", "origin", "main"], src, self.env)
-        c1 = run_git(["rev-parse", "HEAD"], src, self.env).stdout.strip()
-        commit_file(src, "b.txt", "two\n", "c2", self.env)
-        c2 = run_git(["rev-parse", "HEAD"], src, self.env).stdout.strip()
-        return src, c1, c2
-
-    def test_a_late_conditional_update_brings_back_a_branch_deleted_since(self):
-        """R11.  The server's conditional write treats "deleted since the head I read" as "unchanged",
-        so an update that arrives after the branch was deleted creates it again.  The lock cannot
-        prevent this (a machine that slept wakes after its lease was taken over)."""
-        src, c1, c2 = self._two_commits("late")
-        ref = "/late/refs/heads/main"
-        self.assertIn(ref, self.stub.files[REPO_ID])
-
-        def delete_meanwhile():
-            self.stub.files[REPO_ID].pop(ref, None)          # someone deletes the branch just before our write lands
-
-        self.stub.get_hooks.append((lambda path: "/update-link/" in path, delete_meanwhile))
-        proc = run_git(["push", "origin", "main"], src, self.env, check=False)
-        self.stub.get_hooks.clear()
-        self.assertEqual(proc.returncode, 0, proc.stderr)
-        self.assertEqual(self.stub.files[REPO_ID].get(ref, b"").decode().strip(), c2,
-                         "the deleted branch is expected to come back (a known limit)")
-
-    def test_a_late_delete_removes_a_branch_pushed_again_under_that_name(self):
-        """R12.  A delete is unconditional and by path: one that arrives late removes whatever is
-        there now, including a newer push.  (The commits stay in the pusher's clone.)"""
-        src, c1, c2 = self._two_commits("latedel")
-        ref = "/latedel/refs/heads/main"
-        run_git(["push", "origin", "main"], src, self.env)            # the branch now holds c2
-        self.assertEqual(self.stub.files[REPO_ID][ref].decode().strip(), c2)
-        client = SeafileClient(server_url=self.stub.base_url, token="t")
-        self.assertTrue(client.delete_entry(REPO_ID, ref))            # the delete that was sent for the older value
-        self.assertNotIn(ref, self.stub.files[REPO_ID])
-
-    def test_a_delete_of_a_branch_that_moved_since_it_was_listed_is_refused(self):
-        """R23.  Git lists the refs, then the push waits (for the lock, or a slow link) while
-        somebody pushes to the branch.  Deleting it then would take their commits; git's own
-        server refuses that, and so does the helper."""
-        src, c1, c2 = self._two_commits("moved")
-        ref = "/moved/refs/heads/main"
-        self.assertEqual(self.stub.files[REPO_ID][ref].decode().strip(), c1)
-        helper = subprocess.Popen(
-            [sys.executable, "-m", "git_remote_seafile", "origin", self.url("moved")],
-            cwd=str(src), env=dict(self.env, GIT_DIR=str(src / ".git")),
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-        )
-        self.addCleanup(helper.kill)
-        helper.stdin.write(b"list for-push\n")
-        helper.stdin.flush()
-        while helper.stdout.readline().strip():
-            pass                                                     # the advertisement
-        run_git(["push", "origin", "main"], src, self.env)           # somebody else: the branch now holds c2
-        out, err = helper.communicate(b"push :refs/heads/main\n\n\n", timeout=120)
-        self.assertIn(b"error refs/heads/main the ref changed since this push listed it", out, err)
-        self.assertEqual(self.stub.files[REPO_ID][ref].decode().strip(), c2)
-
-    def test_a_remote_restored_to_an_older_state_takes_a_newer_clone_back(self):
-        """R18.  A library restored to an older state takes its branches back with it; a clone that has
-        the newer commits can push them again, and nothing is lost."""
-        src, c1, c2 = self._two_commits("restored")
-        run_git(["push", "origin", "main"], src, self.env)
-        ref = "/restored/refs/heads/main"
-        self.stub.files[REPO_ID][ref] = f"{c1}\n".encode()            # the library is restored: the branch is back at c1
-        fresh = self.work / "fresh"
-        run_git(["clone", self.url("restored"), str(fresh)], self.work, self.env)
-        self.assertEqual(run_git(["rev-parse", "HEAD"], fresh, self.env).stdout.strip(), c1)
-        run_git(["push", "origin", "main"], src, self.env)            # the newer clone pushes again
-        self.assertEqual(self.stub.files[REPO_ID][ref].decode().strip(), c2)
 
 
 if __name__ == "__main__":

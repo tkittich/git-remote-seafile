@@ -191,6 +191,24 @@ class RefusalAndRaceTests(PushCase):
         self.assertIn("fetch first", done.stderr)
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main", other))
 
+    def test_a_branch_cannot_be_made_inside_another_or_around_it(self):
+        self.push("origin", "main")
+        run_git(["branch", "feature/x"], self.src, self.env)
+        self.push("origin", "feature/x")
+        run_git(["branch", "other"], self.src, self.env)
+        run_git(["push", "origin", "other:feature"], self.src, self.env, check=False)
+        before = dict(self.head().state.refs)
+        done = run_git(["push", "origin", "other:feature"], self.src, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("cannot be created", done.stderr)
+        self.assertEqual(self.head().state.refs, before)
+        run_git(["branch", "wide/y/z"], self.src, self.env)
+        self.push("origin", "wide/y/z")
+        done = run_git(["push", "origin", "other:wide/y"], self.src, self.env, check=False)
+        self.assertIn("cannot be created", done.stderr)
+        dst = self.clone("nested")
+        self.assertIn("origin/feature/x", run_git(["branch", "-r"], dst, self.env).stdout)
+
     def test_a_push_of_one_branch_goes_through_beside_another_pusher_of_a_second(self):
         self.push("origin", "main")
         other = self.clone("o")
