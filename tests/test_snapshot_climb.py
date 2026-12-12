@@ -196,7 +196,7 @@ class _FakeServer:
             self.files[f"{directory}/{new_name}"] = self.files.pop(path)
         return True
 
-    def list_dir(self, rid, directory):
+    def list_dir(self, rid, directory, fresh=False):
         with self._lock:
             return [
                 {"name": p.rsplit("/", 1)[1], "size": len(b), "type": "file"}

@@ -2617,16 +2617,8 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertNotIn(self.object_key(self.big1), self.server_files())
 
     def test_an_upload_the_listing_does_not_confirm_is_an_error(self):
-        # D5 step 4: a rename that reports success but loses the object.
-        def lossy_rename(client, rid, path, new_name):
-            self.stub.files[REPO_ID].pop(path, None)
-            return True
-
-        def lossy_result(client, rid, path, new_name):
-            self.stub.files[REPO_ID].pop(path, None)
-            return 200, new_name
-
-        with unittest.mock.patch.object(SeafileClient, "rename_entry", lossy_rename),                 unittest.mock.patch.object(SeafileClient, "rename_entry_result", lossy_result):
+        # D5 step 4: an upload that reports success but that a fresh listing does not show at its size is not stored.
+        with unittest.mock.patch.object(snap.payload_upload, "_stored", lambda *args, **kw: False):
             rc, out, err = self.snapshot("--payload-jobs", "1")
         self.assertNotEqual(rc, 0)
         self.assertIn("does not list the object under its name", out + err)

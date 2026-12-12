@@ -450,7 +450,19 @@ class TakeInPayloadTests(test_gc2.Gc2Case):
         self.assertIn(f"{test_gc2.REPO}/payload/objects/{sha[:2]}/{sha}", self.files, "the old copy is not touched")
 
 
-class TruncatedConflictWalkTests(UpgradeStrayFileTests):
+class TruncatedConflictWalkTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-rvt-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, COPY)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
     def test_a_truncated_conflict_walk_stops_upgrade_before_anything_is_changed(self):
         from unittest import mock
         self.stub.reset()
