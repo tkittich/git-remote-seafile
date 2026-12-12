@@ -10,7 +10,7 @@ from typing import Any
 
 
 from ..client import SeafileAPIError
-from . import names, overlay_hk as hk_mod, overlay_ops, settings as settings_mod
+from . import freshness, names, overlay_hk as hk_mod, overlay_ops, settings as settings_mod
 from . import record as record_mod
 from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
@@ -261,7 +261,14 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         overlay_ops._gate(writer)
         rec = {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": writer.read_store().next_seq(), "name": args.name, "value": value, "machine": m.label}
         writer.write_record("setting", rec)
-        now = writer.read_store().setting(args.name)
+        now = None
+        for _ in range(3):                                          # a read through a proved root may still be from before the write: it is taken again before it is believed
+            seen = overlay_ops.proved_read(writer)
+            now = seen.setting(args.name)
+            if now is not None and now.obj["value"] == value:
+                break
+    except freshness.NotFresh:
+        raise Refusal("setting-unconfirmed", f"{args.name} was written, but the store could not be read back through a proved listing, so it is not known to be set", f"look with: sfblob config {args.name}") from None
     except (StoreError, SeafileAPIError) as exc:
         raise Refusal("setting", str(exc)) from None
     if now is None or now.obj["value"] != value:
