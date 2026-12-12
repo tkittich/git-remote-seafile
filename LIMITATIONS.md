@@ -49,6 +49,8 @@ A numbered copy `<sha> (N)` that the server makes in `blobs/` is never freed: th
 - **A pack stored damaged at exactly the right size**: the log records each pack's hash, `doctor` and `repair` find it; a push proves packs by size only.
 - **Memory-mapped writes on Windows** (numpy memmap, SQLite, LMDB) do not change a file's size or time, so a snapshot keeps the old bytes; `--payload-rehash` finds them.
 
+- **`repair` is smaller than the design.** It mends from a clone you have: a pack or a ref that the repository lost is uploaded again from objects this clone holds, on whole evidence only (never from one failed transfer or one listing). It does **not** search the library's trash, retired packs or a damaged log's other history, and does not look for lost large files; run `git seafile-snapshot payload verify` and restore from a clone. Those recoveries are 0.13.
+
 ## To keep your work safe
 
 1. Update every machine to the same version before you run `upgrade`.
