@@ -43,8 +43,8 @@ from . import payload_manifest
 # name rules (NFC, ``"`` -> ``%22``, 255 bytes) never apply.
 #
 # What makes "the same name always has the same content" true is that an object
-# is written under a temporary name, hashed *as it is sent*, and renamed to its
-# hash only when the bytes that went out are the bytes the name promises.
+# is hashed *as it is sent* and named (by an index) only when the bytes that went out
+# are the bytes the name promises; its name is used once, so a half-sent file is just an upload nothing names.
 #
 # Specification, requirements and the review that shaped this: PAYLOAD.md.
 
@@ -60,8 +60,9 @@ _PAYLOAD_HASH_BLOCK = 8 * 1024 * 1024
 #: same-size edit inside the timestamp granularity would otherwise look untouched.
 _RACY_WINDOW_NS = 2_000_000_000
 _CACHE_NAME = "payload-cache.json"
-#: Objects are uploaded under ``<sha>.part-<token>`` and renamed; retention
-#: collects an interrupted run's temporaries through its two phases (D9).
+#: The suffix of the snapshot tool's own probe files (``placement``).  Objects are no longer uploaded under a temporary name and renamed: in format 2 an
+#: object's name is used once and named by an index only after the upload is verified, so a half-sent file under its name is just an unnamed upload that the
+#: floor sweep removes (second review round, C1).
 _PART_SUFFIX = ".part-"
 #: The ``auto`` selection rule (PAYLOAD.md D1): a file is payload when it is at
 #: least ``_AUTO_UPPER`` bytes, or at least ``_AUTO_LOWER`` bytes *and* a sample
@@ -315,10 +316,10 @@ def _unchanged(source: Path, rel: str, size: int, mtime_ns: int) -> bool:
 
 
 def _commit_object(client: Any, rid: str, directory: str, temp: str, name: str, size: int) -> bool:
-    """Give the verified temporary file its name (used once), and say whether the object is stored.
+    """Give the verified temporary file its name, and say whether the object is stored.  Used by the file store (``sfblob``), whose objects are named by their hash;
+    the snapshot tool's objects are uploaded under names used once and need no rename.
 
-    Stored means the listing, after the rename, shows a **file** with that name at the expected size (RESUME.md D1 step 5: no reply names
-    anything).  The name is new, so a rename onto a taken one does not happen; if the server made a numbered copy anyway, nothing names it.
+    Stored means the listing, after the rename, shows a **file** with that name at the expected size (RESUME.md D1 step 5: no reply names anything).
     """
     from . import payload_repair
     temp_path = f"{directory}/{temp}"
@@ -327,6 +328,13 @@ def _commit_object(client: Any, rid: str, directory: str, temp: str, name: str, 
     if stored and not renamed:
         client.delete_entry(rid, temp_path)
     return stored
+
+
+def _stored(client: Any, rid: str, directory: str, name: str, size: int) -> bool:
+    """Whether a fresh listing shows a **file** with this name at the expected size (RESUME.md D1 step 5: no reply names anything).  The name is used once: nothing
+    else could have put it there."""
+    from . import payload_repair
+    return bool(payload_repair._holds_object(client.list_dir(rid, directory, fresh=True), name, size))
 
 
 def _progress_line(done: int, total: int, elapsed: float, verb: str = "uploaded") -> str:
@@ -368,8 +376,8 @@ def _upload_all(
     database something keeps writing, does not throw away hours of upload, and the
     run then fails naming every such file.
 
-    Each object goes up under a temporary name through a hashing reader and is
-    renamed to its hash only if the bytes sent are the bytes the name promises.
+    Each object goes up under a name used once through a hashing reader and is
+    kept only if the bytes sent are the bytes the name promises.
     A file edited after it was hashed (or rewritten in place without touching its
     mtime, which a memory-mapped writer on Windows can do) therefore never ends up
     under another content's name -- the failure that otherwise survives every
@@ -416,7 +424,6 @@ def _upload_all(
                 )
         directory = payload2.object_folder(repo, sha)
         name = payload2.object_name(sha, run.start)       # used once: an object is never uploaded over another, so a late delete cannot take a newer copy
-        temp = f"{sha}{_PART_SUFFIX}{os.urandom(4).hex()}"
         try:
             worker = getattr(local, "client", None)
             if worker is None:
@@ -432,13 +439,13 @@ def _upload_all(
                     fh.seek(0)
                     reader = _HashingFile(fh, size, meter)
                     try:
-                        ok = worker.upload_file(rid, directory, temp, reader, replace=True)
+                        ok = worker.upload_file(rid, directory, name, reader, replace=False)
                         break
                     except UploadSourceChangedError:
                         # The bytes sent were not the same on every attempt of a chunk: the file changed while it
                         # was being uploaded (RESUME.md D1 step 1-2).  Not a server failure: the queue goes on.
                         try:
-                            worker.delete_entry(rid, f"{directory}/{temp}")
+                            worker.delete_entry(rid, f"{directory}/{name}")          # the own, never-named upload
                         except Exception:
                             pass
                         changed.append(f"{rel}: changed while it was being uploaded; run again")
@@ -448,12 +455,12 @@ def _upload_all(
                         # The server stored a chunk one byte too long: not repairable in place, so the object is
                         # uploaded again under a new temporary name (RESUME.md D1; measured on CE 13.0).
                         try:
-                            worker.delete_entry(rid, f"{directory}/{temp}")
+                            worker.delete_entry(rid, f"{directory}/{name}")
                         except Exception:
                             pass
                         if restart == UPLOAD_RESTARTS:
                             raise
-                        temp = f"{sha}{_PART_SUFFIX}{os.urandom(4).hex()}"
+                        name = payload2.object_name(sha, run.start)          # a new name, used once
             if not ok:
                 failed.append(f"{rel}: the server did not accept the upload")
                 return None
@@ -466,12 +473,12 @@ def _upload_all(
             else:
                 clean = reader.complete and reader.hexdigest() == sha
             if not clean:
-                worker.delete_entry(rid, f"{directory}/{temp}")
+                worker.delete_entry(rid, f"{directory}/{name}")
                 changed.append(f"{rel}: changed while it was being uploaded; run again")
                 changed_paths.append(rel)
                 return None
-            if not _commit_object(worker, rid, directory, temp, name, size):
-                worker.delete_entry(rid, f"{directory}/{temp}")
+            if not _stored(worker, rid, directory, name, size):
+                worker.delete_entry(rid, f"{directory}/{name}")
                 failed.append(f"{rel}: the server does not list the object under its name at its size; the next run uploads it again")
             else:
                 with lock:
@@ -486,10 +493,10 @@ def _upload_all(
         except Exception as exc:  # SeafileAPIError, requests errors: reported once, below
             text = f"{rel}: {type(exc).__name__}: {exc}"
             if climb.throttle_status(text):
-                try:     # the half-sent temporary; best effort, the next run sweeps it anyway
+                try:     # the half-sent upload; best effort, the floor sweep removes it anyway
                     cleaner = getattr(local, "client", None)
                     if cleaner is not None:
-                        cleaner.delete_entry(rid, f"{directory}/{temp}")
+                        cleaner.delete_entry(rid, f"{directory}/{name}")
                 except Exception:
                     pass
                 return ("throttled", text)

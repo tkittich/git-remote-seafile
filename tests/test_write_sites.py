@@ -35,7 +35,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str, str]] = {
     ("git_remote_seafile/upgrade2.py", "_take_in_payload"): (1, READ_BACK, "the target folder is listed and every copied large file must be there at its size, or the upgrade stops"),
     ("git_remote_seafile/cli.py", "_doctor"): (1, READ_BACK, "the probe's bytes are read back and compared, then the probe is removed"),
     ("git_remote_seafile/lfs.py", "handle_upload"): (3, READ_BACK, "_classify lists the object at its size before and after; a repair is judged by the same listing"),
-    ("git_remote_seafile/snapshot/payload_upload.py", "_upload_all"): (1, READ_BACK, "hashed on the way out; _commit_object lists the result at the expected size"),
+    ("git_remote_seafile/snapshot/payload_upload.py", "_upload_all"): (1, READ_BACK, "hashed on the way out; _stored lists the result at the expected size"),
     ("git_remote_seafile/snapshot/payload_upload.py", "one"): (1, READ_BACK, "the same call, seen again as the inner function"),
     ("git_remote_seafile/snapshot/payload_upload.py", "_commit_object"): (1, READ_BACK, "the rename's result is judged by listing the folder: the name must be a file at the expected size"),
     ("git_remote_seafile/snapshot/payload_guards.py", "_write_json_marker"): (1, READ_BACK, "returns False and warns unless it reads back as written; the verify note is only informational"),
