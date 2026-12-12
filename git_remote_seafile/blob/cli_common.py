@@ -15,14 +15,14 @@ from pathlib import Path, PurePath
 from typing import Any, TextIO
 
 
-from ..client import SeafileAPIError
+from ..client import SeafileAPIError, SeafileConnectionError
 from . import names, overlay_ops, recover, settings as settings_mod
 from . import overlay as ov
 from .names import Flavor, NamesError
 from .metacache import MetaCache
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import Store, StoreError
+from .store import Store, StoreError, StoreTransportError
 
 
 EXIT_USAGE, EXIT_TRANSPORT, EXIT_PARTIAL = 2, 3, 4
@@ -117,12 +117,14 @@ def _quota_full(store: Store) -> "str | None":
     return f"{_size(q[0])} of {_size(q[1])} used"
 
 
-def _modifier_of(store: Store, layer: Any) -> "tuple[str, str, int] | None":
+def _modifier_of(store: Store, layer: Any, *, transport_raises: bool = False) -> "tuple[str, str, int] | None":
     """Who the server says wrote this layer's file: ``(account, name, listed time)`` from the entry of the layer in its folder (every directory entry carries ``modifier_*``)."""
     folder, _, leaf = layer.path.rpartition("/")
     try:
         listing = store._listing(f"{store.root}/{folder}", fresh=True)
-    except (StoreError, SeafileAPIError):
+    except (StoreError, SeafileAPIError) as exc:
+        if transport_raises and isinstance(exc, (SeafileConnectionError, StoreTransportError)):
+            raise          # a lost connection is not "nobody": the caller reports it as one
         return None
     for e in (listing.entries if listing is not None else []):
         if e.get("name") == leaf and e.get("modifier_email"):
@@ -145,7 +147,7 @@ def _writer_of(store: Store, st: Any, path: str, h: str, memo: "dict[str, Any]")
         ent = ov.entries_of(layer).get(path)
         if ent is not None and ent[0] == h:
             if layer.path not in memo:
-                memo[layer.path] = _modifier_of(store, layer)
+                memo[layer.path] = _modifier_of(store, layer, transport_raises=True)
             return memo[layer.path]        
     return None
 

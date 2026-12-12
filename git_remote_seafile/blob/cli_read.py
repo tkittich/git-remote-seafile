@@ -280,18 +280,20 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     problems.append(f"{tpath}: is a folder here and a file in the store: -o DIR puts the copy elsewhere")
                     failed += 1
                     continue
-            if not args.output:
-                # What lands in this person's own folders must have been written by this account: on a library several accounts write to, another
-                # account could otherwise plant a startup file (`.bashrc`, a Startup-folder script) that the next `get .` puts in place.  A writer
-                # the server does not name is not known to be this account.
-                writer, mine = _writer_of(store, st, stored, h, writers), _me(store)
-                if writer is None or mine is None or writer[0] != mine:
-                    named = f"{writer[1]} ({writer[0]})" if writer is not None else "an account the server did not name"
-                    problems.append(f"{stored}: not written: {named} stored it, not this account; -o DIR puts it in a folder you choose, to look at first")
-                    failed += 1
-                    results.append({"path": stored, "to": str(tpath), "status": "other writer"})
-                    continue
             try:
+                if not args.output:
+                    # What lands in this person's own folders must have been written by this account: on a library several accounts write to, another
+                    # account could otherwise plant a startup file (`.bashrc`, a Startup-folder script) that the next `get .` puts in place.  A writer
+                    # the server does not name is not known to be this account.
+                    if "me" not in writers:
+                        writers["me"] = _me(store)
+                    writer, mine = _writer_of(store, st, stored, h, writers), writers["me"]
+                    if writer is None or mine is None or writer[0] != mine:
+                        named = f"{writer[1]} ({writer[0]})" if writer is not None else "an account the server did not name"
+                        problems.append(f"{stored}: not written: {named} stored it, not this account; -o DIR puts it in a folder you choose, to look at first")
+                        failed += 1
+                        results.append({"path": stored, "to": str(tpath), "status": "other writer"})
+                        continue
                 times.making(dest_root, tpath.parent)
                 names.make_dirs_under(dest_root, tpath.parent)
                 names.ensure_contained(dest_root, str(tpath.parent))
