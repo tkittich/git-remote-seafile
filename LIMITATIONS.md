@@ -39,6 +39,8 @@ A repository is a log of write-once entries, not ref files and a lock. A change 
 
 A numbered copy `<sha> (N)` that the server makes in `blobs/` is never freed: the server's replies do not say whose copy it is, so no delete can be proved safe. It costs quota only. Windows-hostile names (`CON`, `a:b`) are stored and reported when they cannot be restored on Windows. Only the modification time and the executable bit are kept; permissions, owners, ACLs and extended attributes are not.
 
+- **S1, open (security): a shared `sfblob` store can put a planted file into your folders.** `sfblob get` without `-o DIR` writes everything the store holds under your names into your own folders, whoever stored it, so an account that can write to the library can store a `.bashrc` or a Startup-folder script that your next `sfblob get .` puts in place. 0.12 does not prevent it, because the ways considered so far either break the purpose of a shared store (writing only your own files) or turn into managing a list of trusted accounts (a local trust list). Until it is decided: share a store only with accounts you would let write into your folders, or restore with `sfblob get NAME -o DIR` and look first. On notice for the next review.
+
 ## Rare cases
 
 - **A Python started with UTF-8 mode forced off** (`-E`, `-I` or `-X utf8=0`) under a locale that is not UTF-8 cannot push a branch or tag with non-ASCII characters; the helper says so.

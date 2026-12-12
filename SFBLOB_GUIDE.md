@@ -232,6 +232,6 @@ What the tool does not do, or does only within bounds. Where a number is given i
 
 Common options: `--store NAME`, `--json`, `--dry-run`.
 
-## Whose files `get` puts in your folders
+## Whose files `get` puts in your folders: a known open problem
 
-A library several accounts write to is a shared store. `get` without `-o DIR` writes into **your own** folders (your home folder, your registered roots), so it writes only files that **your account** stored: a file another account stored is listed as "not written", with the name of the account that stored it. A person who could store a file called `.bashrc` or a Startup-folder script could otherwise have it in place the next time you ran `sfblob get .`. To look at such a file, restore it somewhere you choose: `sfblob get NAME -o DIR`. A file whose writer the server does not name is treated the same way.
+On a library several accounts write to, `sfblob get` without `-o DIR` restores **everything the store holds under your names into your own folders**, whoever stored it. So an account that can write to the library can store a file called `.bashrc` or a Startup-folder script, and the next `sfblob get .` by anyone else puts it in place. 0.12 does not prevent this. **Use a store only with accounts you trust to write into your folders, or restore with `sfblob get NAME -o DIR` and look first.** A way to prevent it without breaking what a shared store is for (getting each other's files) is not yet decided: see `LIMITATIONS.md` (S1).

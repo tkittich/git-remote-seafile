@@ -284,6 +284,7 @@ check worth running for a program you are about to hand a token to.
   per-account; two machines on one account are not distinguishable from each other.
 - **An attacker with write access to the library.** They can delete files, or write log entries that
   look valid (the log is hash-checked, not signed).
+- **An account that can write to a shared `sfblob` store, and your folders.** `sfblob get` without `-o DIR` restores what the store holds under your names into your own folders, whoever stored it: another account could store a startup file (`.bashrc`) that your next `get .` puts in place. Open in 0.12 (LIMITATIONS.md S1); share a store only with accounts you would let write into your folders, or restore with `-o DIR` and look first.
 - **Client-side encryption.** Content is sent to the server as-is. If you need encryption at rest
   from the client's perspective, put [`git-remote-gcrypt`](https://spwhitton.name/tech/code/git-remote-gcrypt/)
   in front of this helper.
