@@ -117,6 +117,20 @@ M = [
     (B + "payload_view.py", 'if not any(e.get("name") == "payload"', 'if False and not any(e.get("name") == "payload"', "tests.test_blob_payload_view.PayloadViewTests.test_a_folder_with_no_payload_is_not_a_vault"),
     (B + "cli.py", "    if _PAYLOAD_VAULT and args.command in _NEEDS_A_STORE:", "    if False:", "tests.test_blob_payload_view.PayloadVaultCommandTests.test_the_commands_that_write_are_refused_with_a_usage_error"),
     (B + "cli.py", "    if other:\n        _err(f\"Note: {other} other file(s)", "    if False:\n        _err(f\"Note: {other} other file(s)", "tests.test_blob_payload_view.PayloadRecordTests.test_payload_record_writes_the_record_says_what_it_leaves_out_and_get_from_restores_it"),
+    # 0.12 release reviews (Opus, Gemini): the data-loss findings and the guards a mutation removed unnoticed
+    ('git_remote_seafile/repolog.py', '        if started_from is not None:\n            check_not_rolled_back(', '        if False:\n            check_not_rolled_back(', 'tests.test_release_review_0_12.RestoreUnderPushTests.test_a_push_in_flight_across_a_library_restore_names_a_pack_the_restore_removed'),
+    ('git_remote_seafile/gc2.py', '    lists = _listed_names(client, repo_id, base, head.state)\n    if lists is None:', '    lists = _listed_names(client, repo_id, base, head.state) or {}\n    if False:', 'tests.test_release_review_0_12.SweepAfterTheFloorRoseTests'),
+    ('git_remote_seafile/repolog.py', 'if name not in old and match and int(match.group(1)) < parent.floor:', 'if False:', 'tests.test_release_review_0_12.FloorGateTests'),
+    ('git_remote_seafile/gc2.py', 'if parent.refs != state.refs or parent.broken != state.broken:', 'if False:', 'tests.test_release_review_0_12.FullGcVersusZeroPackPush'),
+    ('git_remote_seafile/push2.py', 'if any(u.local for u in applied) and not _tips_still_reachable(self.exclude, base):', 'if self.packs and not _tips_still_reachable(self.exclude, base):', 'tests.test_release_review_0_12.NoPackPushRace'),
+    ('git_remote_seafile/gc2.py', 'tips = sorted(t for t in set(state.refs.values()) if t in everything)', 'tips = sorted(set(sound.values()))', 'tests.test_release_review_0_12.BrokenRefTests.test_gc_full_moves_a_broken_refs_surviving_objects_into_removed_and_forget_deletes_them'),
+    ('git_remote_seafile/fence2.py', 'and not numbering.is_numbered_copy(MARKER_NAME, name):', 'and True:', 'tests.test_release_review_0_12.FenceCopyTests.test_a_numbered_copy_of_the_marker_refuses_every_later_push'),
+    ('git_remote_seafile/upgrade2.py', '    for source in sources:\n        _refs_of(source)', '    for source in sources:\n        pass', 'tests.test_release_review_0_12.UpgradeStrayFileTests'),
+    ('git_remote_seafile/gc2.py', '    while low > 0 and not any(', '    while False and not any(', 'tests.test_gc2.SweepTests.test_the_floor_rises_when_more_than_a_window_of_entries_were_written_in_90_days'),
+    ('git_remote_seafile/gc2.py', 'if int(match.group(1)) < head.state.floor and _delete(', 'if int(match.group(1)) <= head.state.floor and _delete(', 'tests.test_release_review_0_12.SurvivingMutationTests.test_a_pack_that_started_at_the_floor_is_kept_and_one_below_it_is_swept'),
+    ('git_remote_seafile/repair2.py', 'if not bad and not incomplete and state.broken:', 'if False:', 'tests.test_release_review_0_12.RepairClearsBrokenTests'),
+    ('git_remote_seafile/repolog.py', '    if missing:\n        raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}")', '    if False:\n        raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}")', 'tests.test_release_review_0_12.SurvivingMutationTests.test_a_gap_in_the_newest_shard_is_damage'),
+    ('git_remote_seafile/gc2.py', 'elif abs(found - self.date) > self.TOLERANCE:', 'elif False:', 'tests.test_release_review_0_12.SurvivingMutationTests.test_a_server_clock_far_from_the_listed_times_deletes_nothing'),
 ]
 
 only = sys.argv[1:]

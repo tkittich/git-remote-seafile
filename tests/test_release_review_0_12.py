@@ -315,3 +315,58 @@ class SweepAfterTheFloorRoseTests(Base):
         self.assertEqual(report.swept, 0)
         self.assertIn(f"{REPO}/objects/pack2/{orphan}", self.files)
         self.assertTrue(any("could not be read after the floor" in n for n in report.notes or []), report.notes)
+
+
+class SurvivingMutationTests(Base):
+    """Guards the reviewers' mutations removed without any test noticing (Opus M3, M4, M13, M15)."""
+
+    def test_a_gap_in_the_newest_shard_is_damage(self):          # M3
+        for _ in range(3):
+            repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        top = self.head().top
+        del self.files[repolog.entry_path(REPO, top - 1)]
+        with self.assertRaises(repolog.LogDamaged):
+            repolog.read_head(self.client, self.rid, REPO)
+
+    def test_a_server_clock_far_from_the_listed_times_deletes_nothing(self):          # M4
+        real = self.client.get_server_time()
+        self.client.get_server_time = lambda: real + 10 * DAY          # a node whose clock stepped
+        report = gc2.Report()
+        clock = gc2._Clock(self.client, self.rid, REPO, None)
+        self.assertIsNone(clock.listed(report))
+        self.assertTrue(any("differ by" in n for n in report.notes or []), report.notes)
+
+    def test_a_pack_that_started_at_the_floor_is_kept_and_one_below_it_is_swept(self):          # M15
+        for _ in range(5):
+            repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        now = self.newest_time() + 5 * DAY
+        for n in range(0, 3):
+            self.stub.mtimes[(self.rid, repolog.entry_path(REPO, n))] = now - 100 * DAY
+        at_floor = "pack-" + "cd" * 20 + "-2-deadbeef.pack"
+        below = "pack-" + "ab" * 20 + "-1-deadbeef.pack"
+        for name in (at_floor, below):
+            self.client.upload_file(self.rid, f"{REPO}/objects/pack2", name, b"x", replace=False)
+        gc2.gc(self.client, self.rid, REPO, now=now)
+        self.assertEqual(self.head().state.floor, 2)
+        self.assertIn(f"{REPO}/objects/pack2/{at_floor}", self.files)
+        self.assertNotIn(f"{REPO}/objects/pack2/{below}", self.files)
+
+    def test_merge_stops_when_another_gc_replaced_the_packs_it_read(self):          # M13
+        for i in range(4):
+            commit_file(self.src, f"m{i}.txt", f"{i}\n", f"m{i}", self.env)
+            run_git(["push", "origin", "main"], self.src, self.env)
+        real = gc2.repolog.commit
+        calls = []
+
+        def racing(client, rid, repo, change, **kw):
+            if not calls and "merge" in change.__qualname__:
+                calls.append(1)
+                real(client, rid, repo, lambda s: replace(s, packs=s.packs[1:]))          # another gc already replaced one of them
+            return real(client, rid, repo, change, **kw)
+
+        from unittest.mock import patch
+        report = gc2.Report()
+        with patch.object(gc2.repolog, "commit", racing):
+            gc2.merge_small(self.client, self.rid, REPO, report, threshold=2, freeze_bytes=10 ** 9)
+        self.assertEqual(report.merged, 0)
+        self.assertTrue(any("already replaced" in n for n in report.notes or []), report.notes)
