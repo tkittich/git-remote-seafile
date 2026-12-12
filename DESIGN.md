@@ -435,7 +435,7 @@ Explicitly out of scope, with the reason, so a reader does not infer an intentio
 - **A server-side lock dependency.** Seafile Pro's file-lock API exists, but it is Pro-only, the lock owner is the Seafile *user* rather than the machine — so for the common single-account, several-machines scenario it fences nobody — and it would require a patched server on CE. It may become an optional probed capability; it will not become a requirement.
 - **Client-side encryption.** Use `git-remote-gcrypt` in front of this helper if that is the requirement.
 - **`--depth` and `--filter`.** Not implemented; a shallow or partial clone is silently a full one. The helper never *creates* such a repository, and the fetch-skip guard exists only for a repository that is shallow or partial for another reason (§4.1).
-- **`--atomic`.** Not advertised, so Git fails the multi-ref push clearly rather than leaving it half-applied.
+- **`--atomic`.** Supported from 0.12: the helper accepts `option atomic true`, and when any ref of the push is refused it writes no entry and answers every ref with an error (`push2._fail_all`). Before 0.12 it was refused, because refs were written one at a time.
 - **Signed pushes and `push-option`.** Not implemented.
 - **Peeled tags (`^{}`).** Not advertised; an annotated tag appears as its tag-object SHA. Git copes; `ls-remote --tags` output has not been compared against a native remote.
 - **Bare vaults.** The snapshot tool's vault is a working repository with a `--work-tree`. `git init --bare` re-shapes `--git-dir`, the tests, the documentation and `restore`; it is a deliberate revisit, not an oversight.

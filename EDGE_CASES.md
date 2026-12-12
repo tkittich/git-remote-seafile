@@ -85,7 +85,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | R27 | A client of v0.10.8 or older pushes `feature` where `feature/...` branches exist | The whole folder of branches is replaced by one file and the push reports success | LIMIT | none (an old client cannot be run here); LIMITATIONS says such clients are not supported |
 | R28 | A branch moved away and back while an update was stalled | The update applies: the server's condition is on the content, not on the history | LIMIT | none (measured, review 48) |
 | R29 | An empty folder left under `refs/heads` (a Pro non-owner deleting the last branch, a failed push that lost its lock, or by hand) | Every fetch and `ls-remote` stops with "twice answered empty" until the owner removes it or a branch is pushed there | LIMIT | `test_refs::TestEmptyListingOfAKnownDirectory::test_strict_listing_treats_it_as_a_read_failure` |
-| R30 | A push of several refs | Not atomic: some can land and others fail. `--atomic` is refused | LIMIT | none (there is no multi-ref write) |
+| R30 | A push of several refs | 0.12: one entry writes them all; without `--atomic` a refused ref does not stop the others, with `--atomic` none is written | FIXED (0.12) | `test_push2::RefusalAndRaceTests::test_an_atomic_push_with_one_ref_that_moved_meanwhile_writes_none`, `test_push2::RefusalAndRaceTests::test_an_atomic_push_writes_every_ref_in_one_entry` |
 
 ## 3. The lock
 

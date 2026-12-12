@@ -307,6 +307,8 @@ class RemoteHelper:
         if client is None:
             self.client.layout_root = self.repo_path
         self.dry_run = False
+        #: ``option atomic true`` (``git push --atomic``): a refused ref stops every ref of the push.  The log writes all refs in one entry.
+        self.atomic = False
         #: ``(risk,)`` once :meth:`_risk_of_unseen_refs` has asked; ``None`` before.
         self._history_risk: tuple[str | None] | None = None
         self._refs_cache: dict[str, str] = {}  # refname -> sha1
@@ -1257,6 +1259,9 @@ class RemoteHelper:
                     # command.  So accepting the option is what makes the flag
                     # usable at all; cmd_push() then reports without writing.
                     self.dry_run = val == "true"
+                    sys.stdout.write("ok\n")
+                elif opt == "atomic" and val in ("true", "false"):
+                    self.atomic = val == "true"
                     sys.stdout.write("ok\n")
                 elif opt == "cas" and self._accept_cas(val):
                     sys.stdout.write("ok\n")

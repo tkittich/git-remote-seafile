@@ -263,8 +263,9 @@ class _Entry:
     """What one push writes into the log, built on whatever state the log has when this push's turn comes."""
 
     def __init__(self, updates: list[Update], packs: list[repolog.Pack], exclude: "set[str]", helper: Any = None,
-                 handoff: "repolog.Listed | None" = None, lost: "tuple[str, ...]" = ()) -> None:
+                 handoff: "repolog.Listed | None" = None, lost: "tuple[str, ...]" = (), atomic: bool = False) -> None:
         self.updates, self.packs, self.exclude = updates, packs, exclude
+        self.atomic = atomic
         self.helper, self.handoff, self.ask_lost = helper, handoff, lost
         self.lost: "tuple[str, ...]" = ()
         self.stale: dict[str, str] = {}
@@ -326,7 +327,7 @@ class _Entry:
                 self.stale[upd.dst] = "remote ref does not exist"
             else:
                 applied.append(upd)
-        if not applied:
+        if not applied or (self.atomic and self.stale):
             raise _NothingToWrite()
         if self.packs and not _tips_still_reachable(self.exclude, base):
             raise _Rebuild()
@@ -354,11 +355,15 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
             if dst not in reported:          # a rebuilt push judges the same specs again
                 proto_error(dst, why)
                 reported.add(dst)
+        atomic = bool(getattr(helper, "atomic", False))
+        if atomic and refused:
+            _fail_all(specs, helper, refused, proto_error, reported)
+            return
         if not updates:
             return
         start = 0 if head is None else head.top + 1
         packs, exclude = _build_and_upload(helper, state, start, updates, config_cap)
-        entry = _Entry(updates, packs, exclude, helper, payload2.handoff_from_env(), payload2.lost_from_env())
+        entry = _Entry(updates, packs, exclude, helper, payload2.handoff_from_env(), payload2.lost_from_env(), atomic)
 
         try:
             won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, entry)
@@ -367,6 +372,9 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
             sys.stderr.flush()
             continue
         except _NothingToWrite:
+            if atomic and entry.stale:
+                _fail_all(specs, helper, entry.stale, proto_error, reported)
+                return
             for dst, why in entry.stale.items():
                 proto_error(dst, why)
                 reported.add(dst)
@@ -390,6 +398,17 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
     for upd in updates:
         proto_error(upd.dst, f"the repository kept changing under this push ({REBUILDS} packs were built); push again")
         reported.add(upd.dst)
+
+
+def _fail_all(specs: list[str], helper: Any, why: "dict[str, str]", proto_error: Callable[[str, object], None], reported: set[str]) -> None:
+    """``git push --atomic``: one ref was refused, so none is written; every ref of the push is answered with an error (the log takes all or nothing)."""
+    first_dst, first_why = next(iter(why.items()))
+    for spec in specs:
+        dst = helper._spec_destination(spec)
+        if dst in reported:
+            continue
+        proto_error(dst, why.get(dst) or f"atomic push failed: {first_dst} was refused ({first_why}); no ref was updated")
+        reported.add(dst)
 
 
 def _fence_holds(helper: Any, head: "repolog.Head | None", specs: list[str], reported: set[str],

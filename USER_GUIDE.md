@@ -888,7 +888,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | Limitation | What it means for you | What to do |
 | :--- | :--- | :--- |
 | **Nothing is enforced by the server.** Seafile has no atomic compare-and-swap, so exclusion rests on the log: a change counts only when it reads back as your own bytes. | Helpers of this version never collide. A writer that ignores the log (an old version, a script, the web UI) can still overwrite a file. Old versions are fenced out by `upgrade`. Measured: simultaneous same-path uploads all report success and leave `(SFConflict …)` copies beside the file. | The helper reads every change back and warns about copies; do not edit the repository's folder by hand. |
-| **Pushes are not atomic across refs.** `--atomic` is not supported; refs are written one at a time. | A push of several branches can land some and fail others; each ref is reported separately, exactly as git expects. | Re-run the push; completed refs are no-ops. |
+| **A push of several refs is not all-or-nothing unless you ask.** One push is one log entry, but a ref that is refused (it moved, or would sit inside another) does not stop the others. | A push of several branches can land some and fail others; each ref is reported separately, exactly as git expects. | Use `git push --atomic` to make one refused ref stop all of them (every ref is then answered with an error and nothing is written), or re-run the push; completed refs are no-ops. |
 | **A lost race is reported, not retried.** If another client moved the branch between the check and the write, you get `fetch first`. | Your push did not land; nothing is corrupted. | `git fetch`, integrate, push again. |
 | **Each push is a burst of library commits.** Measured: about 13 history entries per push (ticket create/renew/delete, pack, index, ref). | The library's history view is noisy, and server history grows with every push. | Use a library dedicated to remotes, not your document library. |
 
@@ -918,7 +918,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 
 | Feature | Status |
 | :--- | :--- |
-| `--atomic`, push options (`-o`), signed pushes, `followtags` | Not supported; git refuses them before the push. |
+| Push options (`-o`), signed pushes, `followtags` | Not supported; git refuses them before the push. (`--atomic` is supported.) |
 | `--force-with-lease` | Supported (from the release after 0.9.1; 0.9.1 and earlier rejected it as non-fast-forward). The helper accepts git's `cas` option, so a push may rewrite history over exactly the value you last saw and is refused as `stale info` if the remote moved; the lock and the re-check under it still apply. |
 | Shallow (`--depth`) or partial (`--filter`) clones | The helper installs every remote pack whatever git asked for, so these options do not reduce what is downloaded. |
 | `git lfs` | Supported through the custom transfer agent; `lfs.standalonetransferagent` is not scoped per remote, so a dual-remote setup splits objects (see §8.5 and §11.1). |

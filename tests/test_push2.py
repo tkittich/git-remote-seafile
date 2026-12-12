@@ -171,6 +171,36 @@ class RefusalAndRaceTests(PushCase):
         self.assertIn("rejected", done.stderr)
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main", other))
 
+    def _main_moves_while_this_push_uploads(self, *flags):
+        """Another clone pushes main while this one uploads; this one pushes main and a new branch ``feat``."""
+        self.push("origin", "main")
+        other = self.clone("o")
+        commit_file(other, "a.txt", "x\n", "other", self.env)
+        commit_file(self.src, "b.txt", "y\n", "mine", self.env)
+        run_git(["branch", "feat"], self.src, self.env)
+        self.during_pack_upload(lambda: run_git(["push", "origin", "main"], other, self.env))
+        return self.push(*flags, "origin", "main", "feat", check=False)
+
+    def test_an_atomic_push_writes_every_ref_in_one_entry(self):
+        self.push("origin", "main")
+        run_git(["branch", "feat"], self.src, self.env)
+        commit_file(self.src, "m.txt", "mine\n", "mine", self.env)
+        seq = self.head().seq
+        self.push("--atomic", "origin", "main", "feat")
+        self.assertEqual(self.head().seq, seq + 1)
+        self.assertEqual(sorted(self.head().state.refs), ["refs/heads/feat", "refs/heads/main"])
+
+    def test_an_atomic_push_with_one_ref_that_moved_meanwhile_writes_none(self):
+        done = self._main_moves_while_this_push_uploads("--atomic")
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("atomic push failed", done.stderr)
+        self.assertNotIn("refs/heads/feat", self.head().state.refs, "the other ref was not written")
+
+    def test_without_atomic_the_other_ref_still_lands(self):
+        done = self._main_moves_while_this_push_uploads()
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("refs/heads/feat", self.head().state.refs)
+
     def test_a_forced_push_over_it_is_allowed(self):
         self.push("origin", "main")
         other = self.clone("o")
