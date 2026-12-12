@@ -136,11 +136,15 @@ def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]") -> "set
     # The commits the entry makes newly reachable, and the commits the refs now point at (a ref may be moved or created onto a commit that was
     # reachable already, whose payload a cleanup has taken out of use).
     commits: list[str] = []
+    seen_commits: set[str] = set()          # a set: a list membership test made this quadratic in the number of commits
     for args in (["rev-list", *tips, "--not", *parent_tips], ["rev-list", "--no-walk", *tips]):
         out, err, code = run_git(args)
         if code != 0:
             raise SeafileAPIError(f"git rev-list failed while checking large files: {err.decode('utf-8', 'replace').strip()[:200]}")
-        commits += [c for c in out.decode("ascii", "replace").split() if c not in commits]
+        for c in out.decode("ascii", "replace").split():
+            if c not in seen_commits:
+                seen_commits.add(c)
+                commits.append(c)
     if not commits:
         return set()
     request = "".join(f"{commit}:{MANIFEST_PATH}\n" for commit in commits).encode("ascii")
@@ -209,6 +213,7 @@ class Session:
         #: Hashes this run uploaded again although an index lists a name for them (that name was damaged or gone): the new copy needs an entry
         #: even when the run has no commit to push (EDGE_CASES W13).
         self.replaced: set[str] = set()
+        self._retired_cache: "dict[str, list[str]]" = {}
 
     def names_for(self, sha: str) -> "list[str]":
         """Every name that may hold the object: this run's copy first, then the live ones."""
@@ -225,12 +230,14 @@ class Session:
         found: list[str] = []
         prefix = f"{FOLDER}/{sha[:2]}/{sha}"
         for item in self.head.state.retired:
-            try:
-                for path in lists2.read_list(self.client, self.repo_id, self.repo_path, item.name, item.sha256):
-                    if path.startswith(prefix) and parse_name(path.rsplit("/", 1)[-1]) is not None:
-                        found.append(path.rsplit("/", 1)[-1])
-            except (SeafileAPIError, ValueError):
-                continue
+            if item.name not in self._retired_cache:          # one download per list for the whole run, not one per missing object
+                try:
+                    self._retired_cache[item.name] = lists2.read_list(self.client, self.repo_id, self.repo_path, item.name, item.sha256)
+                except (SeafileAPIError, ValueError):
+                    continue
+            for path in self._retired_cache[item.name]:
+                if path.startswith(prefix) and parse_name(path.rsplit("/", 1)[-1]) is not None:
+                    found.append(path.rsplit("/", 1)[-1])
         return found
 
     def held(self, wanted: "dict[str, int | None]") -> "dict[str, int]":
@@ -242,7 +249,7 @@ class Session:
         for prefix in sorted({sha[:2] for sha in wanted}):
             folder = f"{self.repo_path}/{FOLDER}/{prefix}"
             try:
-                entries = self.client.list_dir(self.repo_id, folder)
+                entries = self.client.list_dir(self.repo_id, folder, fresh=True)
             except SeafileAPIError as exc:
                 raise SeafileAPIError(f"listing {folder}: {exc}") from exc
             sizes = {str(e.get("name")): e.get("size") for e in entries if e.get("type") != "dir"}
