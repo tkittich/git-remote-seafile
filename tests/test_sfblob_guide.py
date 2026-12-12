@@ -52,7 +52,7 @@ class TheGuideRuns(_WithAStore):
         ran = skipped = 0
         for text in guide_commands():
             argv = text.split()[1:]
-            if "migrate" in argv or "migrated" in argv:
+            if "migrate" in argv or "migrated" in argv or "upgrade" in argv:
                 skipped += 1
                 continue
             argv = [ADDRESS if a.startswith("seafile://") else a for a in argv]

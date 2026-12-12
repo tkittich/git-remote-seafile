@@ -471,17 +471,20 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     else:
         ok(f"no Seafile conflict copies under {helper.repo_path}")
 
+    print(_next_step(helper, url))
+    return 0
+
+
+def _next_step(helper: "RemoteHelper", url: str) -> str:
+    """What to type after a good `doctor <url>`: clone when the repository exists, add the remote and push when it is new."""
     try:
-        from . import repolog
         existing = repolog.read_head(helper.client, helper.repo_id, helper.repo_path) is not None
     except Exception as ex:
-        existing = False
-        print(f"Note: the repository's state could not be read to say what to type next ({ex})")
+        return (f"Note: the repository's state could not be read to say what to type next ({ex})\n"
+                f"Next: git remote add origin {url} && git push -u origin <branch>")
     if existing:
-        print(f"Next: git clone {url}   (or, in a clone you have: git remote add origin {url})")
-    else:
-        print(f"Next: git remote add origin {url} && git push -u origin <branch>")
-    return 0
+        return f"Next: git clone {url}   (or, in a clone you have: git remote add origin {url})"
+    return f"Next: git remote add origin {url} && git push -u origin <branch>"
 
 
 # --------------------------------------------------------------------------

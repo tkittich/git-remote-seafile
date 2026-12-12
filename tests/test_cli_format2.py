@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import repolog, upgrade2  # noqa: E402
+from git_remote_seafile import cli, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -112,3 +112,18 @@ class CommandTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DoctorNextStepTests(unittest.TestCase):
+    """After a good `doctor <url>`: clone an existing repository, add the remote to a new one, and say when the state could not be read."""
+
+    def test_the_line_says_what_to_type_and_what_could_not_be_read(self):
+        from unittest.mock import patch
+        helper = type("H", (), {"client": None, "repo_id": "r", "repo_path": "/p"})()
+        with patch("git_remote_seafile.cli.repolog.read_head", return_value=None):
+            self.assertIn("git remote add origin U", cli._next_step(helper, "U"))
+        with patch("git_remote_seafile.cli.repolog.read_head", return_value=object()):
+            self.assertIn("git clone U", cli._next_step(helper, "U"))
+        with patch("git_remote_seafile.cli.repolog.read_head", side_effect=OSError("down")):
+            text = cli._next_step(helper, "U")
+        self.assertIn("could not be read to say what to type next (down)", text)

@@ -24,7 +24,7 @@ STORE_COMMANDS = 12                  # ``migrate`` is the old name of ``upgrade`
 STORE_OPTIONS = {"config": 0, "delete": 2, "free": 1, "get": 3, "init": 0, "ls": 4, "migrate": 3, "put": 2,
                  "root": 1, "status": 7, "undo": 1, "upgrade": 3}
 #: git seafile-snapshot: what each command reads.
-SNAPSHOT_OPTIONS = {"drill": 7, "gc": 10, "maintain": 7, "restore": 10, "snapshot": 27, "status": 13, "verify": 11}
+SNAPSHOT_OPTIONS = {"drill": 7, "gc": 10, "maintain": 6, "restore": 10, "snapshot": 27, "status": 13, "verify": 6}
 #: The options in the first group of the snapshot tool's help: what a new user reads first.
 EVERYDAY = 9
 

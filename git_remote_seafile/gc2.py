@@ -323,7 +323,6 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
     The new pack is read back and compared by SHA-256, and holds as many objects as the union; one entry lists it and puts the old ones in a retired list of
     the *replaced* kind.  The old packs are deleted only by a later ``forget``.
     """
-    import hashlib
     import shutil
     import tempfile
     from pathlib import Path
@@ -414,7 +413,6 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
     is written, a scratch repository holding only the live packs walks every ref to the end; the old packs are retired as *replaced* (a day), the removed pack
     as *removed* (a month).  A ref already recorded as broken stays broken and is left out of the proof.
     """
-    import hashlib
     import shutil
     import tempfile
     from pathlib import Path

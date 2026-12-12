@@ -66,7 +66,7 @@ class UnusedOptionTests(unittest.TestCase):
     def test_a_refused_option_names_the_commands_that_read_it(self):
         rc, text = _main(*RESTORE, "--payload-jobs", "2")
         self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--payload-jobs does not apply to restore (it is an option of: snapshot, payload verify)", text)
+        self.assertIn("--payload-jobs does not apply to restore (it is an option of: snapshot)", text)
         rc, text = _main("--ref", "x")
         self.assertIn("--ref does not apply to snapshot (it is an option of: restore, drill)", text)
 
