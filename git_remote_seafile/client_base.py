@@ -36,6 +36,7 @@ def _denied_hint(resp: requests.Response, verb: str) -> str:
 #: so a copy of it is named and left (the maintainer, after review 4f1cdd4).
 _LAYOUT_DIR_NAMES = frozenset({
     ".git-lock.d", "refs", "heads", "tags", "objects", "pack", "aside", "lfs", "payload",
+    "log", "pack2", "payload2", "lists2",          # repository format 2
 })
 
 _HEX2 = re.compile(r"[0-9a-f]{2}")
@@ -47,7 +48,7 @@ _STORE_LAYOUT = re.compile(r"blobs|pins|blobs/[0-9a-f]{2}|pins/[^/]+|gc|gc/runs|
 #: Where a fan-out folder may sit, relative to the repository's own path: ``lfs/xx`` and
 #: ``lfs/xx/yy`` (the LFS store), ``payload/objects/xx`` and ``objects/xx``.  A branch
 #: namespace such as ``refs/heads/ab/cd`` is not one of them (review dfd2269, gemini C2).
-_FAN_OUT = re.compile(r"(?:lfs/[0-9a-f]{2}(?:/[0-9a-f]{2})?|(?:payload/)?objects/[0-9a-f]{2})")
+_FAN_OUT = re.compile(r"(?:lfs/[0-9a-f]{2}(?:/[0-9a-f]{2})?|(?:payload/)?objects/[0-9a-f]{2}|payload2/[0-9a-f]{2}|log/[0-9]+)")
 
 
 def _is_layout_dir(parent: str, name: str, root: str | None = None, store: bool = False) -> bool:
@@ -72,9 +73,9 @@ def _is_layout_dir(parent: str, name: str, root: str | None = None, store: bool 
             return True          # the blob store's own folders, and only under a store root (STORE.md D2, R9)
         return _FAN_OUT.fullmatch(rel) is not None
     above = parent.rstrip("/").rpartition("/")[2]
-    return _HEX2.fullmatch(name) is not None and (
-        above in ("lfs", "objects") or _HEX2.fullmatch(above) is not None
-    )
+    return (_HEX2.fullmatch(name) is not None and (
+        above in ("lfs", "objects", "payload2") or _HEX2.fullmatch(above) is not None
+    )) or (name.isdigit() and above == "log")
 
 
 def _is_seafile_copy_of(name: str, candidate: str) -> bool:

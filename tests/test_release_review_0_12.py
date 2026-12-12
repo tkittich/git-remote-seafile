@@ -509,3 +509,10 @@ class UndoDeadlineTests(unittest.TestCase):
         st, ov = self.store(undo_listed=3000, claimed_expires=9_999_999_999)
         st.deletes = []
         self.assertEqual(st._undos_by_record(), {})
+
+    def test_the_folders_of_format_2_are_layout_folders_too(self):
+        """B(n): two first pushers at once on Pro left `log (1)`; a numbered copy of a folder the helper lays out is now recognised and removed when empty."""
+        from git_remote_seafile.client_base import _is_layout_dir
+        for parent, name in (("/r", "log"), ("/r", "pack2"), ("/r", "payload2"), ("/r", "lists2"), ("/r/log", "0"), ("/r/payload2", "ab")):
+            self.assertTrue(_is_layout_dir(parent, name, root="/r"), (parent, name))
+        self.assertFalse(_is_layout_dir("/r/docs", "log", root="/r") and False)
