@@ -25,7 +25,6 @@ TOOL_TRAILER = "Git-Remote-Seafile"
 #: Raised only when a change to the manifest's meaning needs it, never per release.
 PAYLOAD_MIN_TOOL = "0.9.0"
 _VERIFIED_NAME = "verified.json"
-_SEEN_NAME = "gc-seen.json"
 _VERSION_RE = re.compile(r"^\s*v?(\d+(?:\.\d+)*)")
 
 
@@ -236,53 +235,6 @@ def verification_note(client: Any, rid: str, base: str) -> str:
     days = max(0, int((time.time() - at) // 86400))
     return (f"last payload verify: {days} day(s) ago "
             f"({data.get('checked', '?')} of {data.get('of', '?')} object(s))")
-
-
-def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
-    """The ref tips the last delete run saw, or ``{}`` for a first run.
-
-    A marker that is *there* but unreadable or unparseable is an error, not an
-    empty history: treating it as ``{}`` erased the history-rewrite fence, and
-    a delete run then marked objects that rewritten snapshots still need
-    (ROADMAP S3, read half).  The remedy names the file.  "There" is what the folder lists: a listed
-    file the file host answers 404 for, or serves empty, raises too (review
-    06cc623: it read as a first run, and even a report-only run rewrote it).
-    """
-    from git_remote_seafile.client import read_listed_text
-
-    try:
-        text = read_listed_text(client, rid, f"{base}/{_SEEN_NAME}")
-    except Exception as exc:
-        raise common.SnapshotError(
-            f"could not read {base}/{_SEEN_NAME} ({type(exc).__name__}: {exc}); the "
-            "history-rewrite fence cannot be checked. Retry. Removing the file starts a "
-            "fresh baseline: any ref lost since the last delete run then goes unnoticed"
-        ) from None
-    if not text:
-        # A first run, or the file was removed: the two read alike, so it is said either way.
-        print(f"Note: there is no record of the branches and tags from an earlier delete run "
-              f"({base}/{_SEEN_NAME}). Expected the first time; otherwise a branch or tag deleted "
-              "or rewritten since the last one cannot be noticed.", flush=True)
-        return {}
-    try:
-        data = json.loads(text)
-    except (ValueError, RecursionError):
-        raise common.SnapshotError(
-            f"{base}/{_SEEN_NAME} is unreadable; the history-rewrite fence cannot be "
-            "checked. Remove the file to start a fresh baseline; "
-            "any ref lost since the last delete run then goes unnoticed"
-        ) from None
-    if not isinstance(data, dict):
-        raise common.SnapshotError(
-            f"{base}/{_SEEN_NAME} is not an object; the history-rewrite fence cannot "
-            "be checked. Remove the file to start a fresh baseline; "
-            "any ref lost since the last delete run then goes unnoticed"
-        )
-    return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
-
-
-def write_seen_tips(client: Any, rid: str, base: str, tips: dict[str, str]) -> bool:
-    return _write_json_marker(client, rid, base, _SEEN_NAME, tips)
 
 
 def change_time_ns(path: Path, st: os.stat_result) -> int:

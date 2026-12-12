@@ -24,36 +24,30 @@ from . import payload_upload
 from . import vault_store
 
 
-# -- Payload retention ---------------------------------------------------------
+# -- Payload retention (0.12) ---------------------------------------------------
 #
-# A snapshot run never deletes an object.  This is the one place that does, and
-# it is built around the one way it could lose data: an object that *looks*
-# unreferenced because the reader did not see every manifest that names it, or
-# because a run that is about to name it has not pushed yet.
+# A snapshot run never deletes an object, and neither does this command: it takes
+# unused objects out of use through the repository's log, in one entry, and `gc`
+# deletes the files a month later (3.4 and 3.6 of DESIGN_0.12_REDESIGN.md).  It is
+# built around the one way it could lose data: an object that *looks* unreferenced
+# because the reader did not see every manifest that names it, or because a run that
+# is about to name it has not pushed yet.
 #
-# So, in order of how much each guard matters:
-#
-# 1. **Two runs, and a rename between them.**  A run with ``--payload-delete``
-#    does not delete what it finds unreferenced; it renames it aside
-#    (``<name>.gc-<run>``).  A later run deletes an aside name only if it was
-#    listed **before** that run read the history, the history does not name the
-#    object, and it has been aside for the grace period.  So a push that names it
-#    either landed before the history was read (it is kept, and renamed back) or
-#    checked the server more than a grace period before it wrote its ref.  No ref
-#    re-read and no client clock is involved: both times are the server's, on the
-#    run files in ``payload/gc-runs/``.
-# 2. **Every manifest.**  It reads the manifest of every commit reachable from
+# 1. **One entry, checked against its parent.**  The new index, the *removed* list
+#    and the *replaced* list are written and read back before the entry that names
+#    them.  If the parent's refs, indexes or lost record differ from what the run
+#    read, a push landed meanwhile: it stops and says to run again.
+# 2. **A month.**  Nothing is deleted by this command.  A retired name is still on
+#    the server, so a restore (and a writer's recovery) can use it.
+# 3. **Every manifest.**  It reads the manifest of every commit reachable from
 #    every ref of the remote -- and of the local vault, whose un-pushed snapshots
 #    may name objects already uploaded.  A manifest it cannot read, or whose
-#    format it does not know, stops it; it never treats "cannot parse" as "names
-#    nothing".
-# 3. **No refs it cannot see.**  A ref the helper cannot list (a Seafile conflict
-#    copy) would hide a snapshot, so their presence stops it.
-# 4. **Only exact object names**, nothing else in the directory.
+#    format it does not know, stops it.
+# 4. **No refs it cannot see.**  A conflict copy or numbered copy of a ref would
+#    hide a snapshot, so their presence stops it.
+# 5. **Only listed names.**  An upload no index lists is a run still working, or a
+#    killed one's; it is left alone (`gc`'s sweep takes it below the floor).
 #
-# Deleting frees quota at once; disk is freed only after the library's history
-# expires and the server's GC runs (SNAPSHOT.md section 15.1).
-
 _OBJECT_NAME = re.compile(r"^[0-9a-f]{64}$")
 
 
