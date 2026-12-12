@@ -547,7 +547,7 @@ class RealServerTests(unittest.TestCase):
         self.assertFalse(result["in_use"])
         self.assertGreater(result["single"], 0)
         self.assertGreater(result["upload"], 0)
-        left = self.client.list_dir(self.rid, f"/{self.base}/probe-vault/payload/objects")
+        left = self.client.list_dir(self.rid, f"/{self.base}/probe-vault/payload2")
         self.assertEqual([e["name"] for e in left], [], "the probe left files behind")
         print(f"\nprobe: one stream {result['single']:.1f} MiB/s, "
               f"{snap._PROBE_STREAMS} at once {result['upload']:.1f} MiB/s -> "
@@ -555,7 +555,7 @@ class RealServerTests(unittest.TestCase):
               "at 48 MiB/s deflate")
 
         # a store that already holds an object is reported as in use, uploading nothing
-        self.client.mkdir_p(self.rid, f"/{self.base}/probe-vault/payload/objects/ab")
+        self.client.mkdir_p(self.rid, f"/{self.base}/probe-vault/payload2/ab")
         again = snap.probe_link(remote)
         self.assertEqual(again, {"in_use": True})
 
@@ -572,7 +572,7 @@ class RealServerTests(unittest.TestCase):
 
     def _objects(self, name):
         """Every payload object the vault ``name`` holds on the server, as ``{sha: size}``."""
-        root = f"/{self.base}/{name}/payload/objects"
+        root = f"/{self.base}/{name}/payload2"
         found = {}
         for sub in self.client.list_dir(self.rid, root):
             for entry in self.client.list_dir(self.rid, f"{root}/{sub['name']}"):
@@ -633,17 +633,14 @@ class RealServerTests(unittest.TestCase):
         self.assertEqual(self._snap("restore", "--remote", remote, "--into", again), 0)
         self.assertEqual((again / "small.txt").read_bytes(), b"changed\n")
 
-    def test_payload_gc_removes_only_the_unreferenced_object_after_the_grace_period(self):
-        """Set aside, wait out the grace period, delete -- the delete path on a real server.
+    def test_payload_gc_takes_the_unreferenced_object_out_of_use_and_gc_deletes_it_a_month_later(self):
+        """The cleanup is one log entry that deletes nothing; `gc` deletes the file a month later (on the server's time).
 
-        The scratch library is the only place this may run (AGENTS.md).  The server writes
-        every time the run compares, so this run's own time is moved forward in the test,
-        which is all a grace period is.
-        """
+        The scratch library is the only place this may run (AGENTS.md).  The month is moved forward in the test: `gc2.forget` takes the time as an
+        argument, which is all waiting is."""
         import hashlib
-        from unittest import mock
 
-        from git_remote_seafile.snapshot import payload_gc_run
+        from git_remote_seafile import gc2, payload2, repolog
 
         src = self._payload_source("gc_src")
         vault, remote = self.tmp / "gc_vault", self._url("gcvault")
@@ -652,46 +649,45 @@ class RealServerTests(unittest.TestCase):
         kept = self._objects("gcvault")
         self.assertEqual(len(kept), 2)
 
+        # An object the repository's index lists and no snapshot names.
+        repo = f"/{self.base}/gcvault"
         orphan = os.urandom(2048)
         sha = hashlib.sha256(orphan).hexdigest()
-        folder = f"/{self.base}/gcvault/payload/objects/{sha[:2]}"
+        name = f"{sha}-0-0badc0de"
+        folder = f"{repo}/payload2/{sha[:2]}"
         self.client.mkdir_p(self.rid, folder)
-        self.client.upload_file(self.rid, folder, sha, orphan, replace=True)
+        self.client.upload_file(self.rid, folder, name, orphan, replace=False)
+        listed = payload2.write_index(self.client, self.rid, repo, 0, [name])
+        repolog.commit(self.client, self.rid, repo, lambda state: repolog.State(**{**state.__dict__, "indexes": state.indexes + (listed,)}))
 
-        gc = ("payload", "gc", "--remote", remote, "--payload-delete", "--payload-grace-days", "1", "--vault", str(vault))
-        start = payload_gc_run._start_run
-
-        def later(days):
-            def started(*args):
-                run, times = start(*args)
-                times[run] += days * 86400
-                return run, times
-            return mock.patch.object(payload_gc_run, "_start_run", started)
+        gc = ("payload", "gc", "--remote", remote, "--payload-delete", "--vault", str(vault))
 
         def names():
             return [e["name"] for e in self.client.list_dir(self.rid, folder)]
 
         self.assertEqual(self._snap(*gc), 0)
-        self.assertIn(sha, names(), "a fresh object is left alone")
-        with later(2):
-            self.assertEqual(self._snap(*gc), 0)
-        self.assertNotIn(sha, names())
-        self.assertEqual(len([n for n in names() if n.startswith(f"{sha}.gc-")]), 1)
-        with later(4):
-            self.assertEqual(self._snap(*gc), 0)
-        self.assertEqual([n for n in names() if n.startswith(sha)], [])
+        self.assertIn(name, names(), "the cleanup deletes nothing: the file stays until `gc` forgets it")
+        report = gc2.Report()
+        gc2.forget(self.client, self.rid, repo, report, now=self.client.get_server_time() + 10 * 86400)
+        self.assertIn(name, names(), "ten days is not a month")
+        gc2.forget(self.client, self.rid, repo, report, now=self.client.get_server_time() + 31 * 86400)
+        self.assertNotIn(name, names())
         self.assertEqual(self._objects("gcvault"), kept)
 
-        # A referenced object that is set aside: a restore reads it there, the next run renames it back.
-        used = sorted(kept)[0].rsplit("/", 1)[-1]
-        used_folder = f"/{self.base}/gcvault/payload/objects/{used[:2]}"
-        self.assertTrue(self.client.rename_entry(self.rid, f"{used_folder}/{used}", f"{used}.gc-{'a' * 16}"))
+        # A referenced object taken out of use by hand: a restore reads the retired copy.
+        used = sorted(kept)[0]
+        used_sha = used.split("-")[0]
+        head = repolog.read_head(self.client, self.rid, repo)
+        listing = payload2.read_listing(self.client, self.rid, repo, head.state.indexes)
+        others = sorted({n for ns in listing.names.values() for n in ns} - {used})
+        from git_remote_seafile import lists2
+        index = payload2.write_index(self.client, self.rid, repo, head.top + 1, others)
+        removed = lists2.write_list(self.client, self.rid, repo, "removed", head.top + 1, [f"payload2/{used_sha[:2]}/{used}"])
+        repolog.commit(self.client, self.rid, repo, lambda state: repolog.State(**{**state.__dict__, "indexes": (index,),
+                       "retired": state.retired + (repolog.Retired(removed[0], removed[1], "removed", head.top + 1),)}))
         into = self.tmp / "gc_restored"
         self.assertEqual(self._snap("restore", "--remote", remote, "--into", into), 0)
         self.assertEqual(self._tree(into), self._tree(src))
-        self.assertEqual(self._snap(*gc), 0)
-        self.assertEqual(self._objects("gcvault"), kept)
-
 
 
 class _RealServerFixture(unittest.TestCase):
