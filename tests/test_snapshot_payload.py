@@ -2061,6 +2061,27 @@ class PayloadRetentionTests(_PayloadFixture):
         self.forget(31)
         self.assertIn(orphan, self.server_files(), "a name an index lists is never deleted")
 
+    def test_a_server_whose_date_header_runs_ahead_of_its_listed_times_deletes_nothing_early(self):
+        """Class E: the month is read from the server's listed time on the entry's file; "now" must be in the same clock domain.  A node whose
+        ``Date`` header is a month ahead of the times it lists (F25, F29) must not make the cleanup's files due."""
+        orphan = self._marked_orphan()
+        self.stub.faults["date_skew"] = 40 * DAY
+        self.addCleanup(self.stub.faults.pop, "date_skew", None)
+        self.forget()
+        self.assertIn(orphan, self.server_files(), "a Date a month ahead of the listed times made a fresh retirement due")
+
+    def test_a_server_whose_clocks_agree_deletes_after_the_month_and_writes_one_witness_entry(self):
+        """The witness (`gc2._Clock`) is an entry that changes nothing: its listed time is "now" in the clock domain of the entries."""
+        self.stub.clock = int(time.time())
+        self.addCleanup(setattr, self.stub, "clock", None)
+        orphan = self._marked_orphan()
+        seq = self.head().seq
+        self.stub.clock += 31 * DAY
+        report = self.forget()
+        self.assertNotIn(orphan, self.server_files())
+        self.assertGreaterEqual(self.head().seq, seq + 2, "a witness entry, then the entry that forgets the list")
+        self.assertEqual(report.notes, None)
+
     def test_a_local_clock_jump_deletes_nothing(self):
         """The age of an entry is the server's time on its file, not this machine's clock."""
         orphan = self._marked_orphan()

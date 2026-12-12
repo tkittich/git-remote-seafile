@@ -30,6 +30,46 @@ _DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/
 _START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
 
 
+class _Clock:
+    """"Now" in the same clock domain as the times the server lists on the log's entries.
+
+    A waiting time is the difference between "now" and the time the server lists on an entry's file.  The ``Date`` header of an answer may come
+    from another node, or a node whose clock stepped (PROTOCOL F25, F29), and then "now" and the listed times disagree by weeks.  So when
+    something looks due by the ``Date`` header, one entry that changes nothing is written, and its listed time is taken as "now"; if the two
+    disagree by more than a day nothing is deleted.  A caller that passes its own *now* (a test) is trusted."""
+
+    TOLERANCE = 1 * DAY
+
+    def __init__(self, client: SeafileClient, repo_id: str, base: str, now: "float | None") -> None:
+        self.client, self.repo_id, self.base = client, repo_id, base
+        self.given = now is not None
+        self.date = client.get_server_time() if now is None else now
+        self._listed: "float | None" = None
+        self._said: "str | None" = None
+
+    def listed(self, report: "Report") -> "float | None":
+        """The listed time of an entry written just now, or ``None`` (and a note) when the server's clocks disagree or the entry could not be written."""
+        if self.given:
+            return self.date
+        if self._listed is None and self._said is None:
+            try:
+                won = repolog.commit(self.client, self.repo_id, self.base, lambda state: state)
+                found = _entry_times(self.client, self.repo_id, self.base, {won.seq}).get(won.seq)
+            except Exception as exc:            # a failed witness proves nothing: delete nothing
+                found, self._said = None, f"the server's time could not be checked ({exc}); nothing was deleted in this run"
+            else:
+                if found is None:
+                    self._said = "the server did not list the entry this run wrote as a witness of its time; nothing was deleted in this run"
+                elif abs(found - self.date) > self.TOLERANCE:
+                    self._said = (f"the server's clock and the times it lists differ by {abs(found - self.date) / DAY:.1f} day(s) "
+                                  "(a node with another clock?); nothing was deleted in this run")
+                    found = None
+            self._listed = found
+            if self._said:
+                report.note(self._said)
+        return self._listed
+
+
 @dataclass
 class Report:
     forgotten: int = 0
@@ -81,10 +121,17 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     if lists is None:
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
         return
-    now = client.get_server_time() if now is None else now
+    clock = _Clock(client, repo_id, base, now)
     times = _entry_times(client, repo_id, base, {r.since for r in head.state.retired})
-    due = [r for r in head.state.retired
-           if r.kind in KEEP_SECONDS and r.since in times and now - times[r.since] >= KEEP_SECONDS[r.kind]]
+
+    def due_at(moment: float) -> "list[repolog.Retired]":
+        return [r for r in head.state.retired
+                if r.kind in KEEP_SECONDS and r.since in times and moment - times[r.since] >= KEEP_SECONDS[r.kind]]
+
+    due = due_at(clock.date)
+    if due and not clock.given:                      # something looks due by the Date header: ask the listed times (_Clock)
+        moment = clock.listed(report)
+        due = due_at(moment) if moment is not None else []
     if not due:
         return
     dropped = {r.name for r in due}
@@ -155,10 +202,13 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     if _listed_names(client, repo_id, base, head.state) is None:
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
         return
-    now = client.get_server_time() if now is None else now
-    _sweep_part_files(client, repo_id, base, report, now)
+    clock = _Clock(client, repo_id, base, now)
+    _sweep_part_files(client, repo_id, base, report, clock)
     times = _entry_times(client, repo_id, base, set(range(max(0, head.seq - 2000), head.seq + 1)))
-    old = [n for n, t in times.items() if now - t >= FLOOR_AGE]
+    old = [n for n, t in times.items() if clock.date - t >= FLOOR_AGE]
+    if old and not clock.given:
+        moment = clock.listed(report)
+        old = [n for n, t in times.items() if moment is not None and moment - t >= FLOOR_AGE]
     if not old:
         return
     floor = max(old)
@@ -184,13 +234,14 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report)
 
 
-def _sweep_part_files(client: SeafileClient, repo_id: str, base: str, report: Report, now: float) -> None:
+def _sweep_part_files(client: SeafileClient, repo_id: str, base: str, report: Report, clock: _Clock) -> None:
     """Delete the temporaries of killed large-file uploads that the server lists as a week old.  Only the exact temporary name in its own fan-out folder."""
     try:
         top = client.list_dir(repo_id, f"{base}/{payload2.FOLDER}", fresh=True)
     except Exception as exc:
         report.note(f"the large-file folder could not be listed ({exc}); no temporary was swept in this run")
         return
+    candidates: "list[tuple[str, float]]" = []
     for folder in top:
         prefix = folder.get("name", "") if isinstance(folder, dict) else ""
         if not re.fullmatch(r"[0-9a-f]{2}", prefix) or folder.get("type") != "dir":
@@ -198,10 +249,17 @@ def _sweep_part_files(client: SeafileClient, repo_id: str, base: str, report: Re
         for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
             name, mtime = (entry.get("name", ""), entry.get("mtime")) if isinstance(entry, dict) else ("", None)
             if (entry.get("type") == "dir" or not isinstance(name, str) or not _PART_NAME.fullmatch(name) or name[:2] != prefix
-                    or not isinstance(mtime, (int, float)) or isinstance(mtime, bool) or mtime <= 0 or now - mtime < PART_AGE):
+                    or not isinstance(mtime, (int, float)) or isinstance(mtime, bool) or mtime <= 0 or clock.date - mtime < PART_AGE):
                 continue
-            if _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}"):
-                report.swept += 1
+            candidates.append((f"{base}/{payload2.FOLDER}/{prefix}/{name}", float(mtime)))
+    if not candidates:
+        return
+    moment = clock.date if clock.given else clock.listed(report)
+    if moment is None:
+        return
+    for path, mtime in candidates:
+        if moment - mtime >= PART_AGE and _delete(client, repo_id, path):
+            report.swept += 1
 
 
 def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report) -> None:
