@@ -506,7 +506,7 @@ REMOVED_OPTIONS = {
     ("gc", "--tail"): "plain gc merges small packfiles by itself",
     ("gc", "--min-packs"): "plain gc merges small packfiles by itself (set seafile.gcthreshold to change when)",
     ("gc", "--grace-days"): "retired files are kept a day or a month by rule, not by option",
-    ("gc", "--allow-low-disk"): "gc of the 0.12 format works in memory and small files; there is no disk check to override",
+    ("gc", "--allow-low-disk"): "gc checks the room it needs and stops with a note when there is not enough: point TMPDIR (TEMP on Windows) at a larger volume",
     ("repair", "--allow-low-disk"): "repair checks the room it needs by itself",
     ("doctor", "--upload-limit"): "a push whose upload the server refuses splits its packs by itself and remembers the size",
     ("doctor", "--max-mib"): "a push whose upload the server refuses splits its packs by itself and remembers the size",

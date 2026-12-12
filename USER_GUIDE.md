@@ -274,7 +274,7 @@ Ensure `~/.local/bin` (or your Python bin path) is in your `$PATH`.
 
 ### Upgrading & Version Compatibility
 
-Upgrade by reinstalling. There is no migration step and no state stored outside your libraries:
+Upgrade by reinstalling (no state is stored outside your libraries); a repository made by an earlier version then needs `git-remote-seafile upgrade <url>` once (UPGRADING.md):
 
 ```bash
 # installed with uv or pipx: repeat the install command with --force
@@ -286,13 +286,13 @@ git pull
 pip install -e .
 ```
 
-What may change for you in each release (newest first) is in **[UPGRADING.md](UPGRADING.md)**; none of it needs a migration. The two facts below are about running a fleet, so they stay here.
+What may change for you in each release (newest first) is in **[UPGRADING.md](UPGRADING.md)**; the repository format changed in 0.12 and needs that one `upgrade` per repository. The two facts below are about running a fleet, so they stay here.
 
 Two compatibility facts are worth knowing before upgrading a fleet:
 
 - **Older lock protocols are gone.** Since 0.12 there is no lock at all (section 12); a leftover `.git-lock.json` or `.git-lock.d/` folder from an old version is harmless clutter. After `upgrade` the one ticket left there is the fence that keeps old versions out. Do not run a v0.1–v0.3 helper against a repository that a newer one wrote.
 
-There is no `protocol: 2` marker file in a repository to make old and new clients refuse each other, so a mixed fleet is a matter of discipline rather than enforcement.
+After `upgrade`, an older version refuses the repository (the fence: a marker file and a ticket it cannot get past) and none of them can damage it; update every machine first, then upgrade once.
 
 ---
 
@@ -557,7 +557,7 @@ A Seafile library keeps a history of every change to its files, and has a settin
 | :--- | :--- | :--- |
 | **A period of history (7 to 30 days)** | A pack, ref or payload object that is deleted or overwritten can be restored from the web UI for that long, then its blocks are reclaimed. | The default choice, and the right one for a vault you cannot recreate. |
 | **Don't keep history** | Nothing can be recovered on the server. Deleted blocks are reclaimed at the next server GC. | Scratch and test libraries, or a remote that is a pure mirror of a repository you still have elsewhere. |
-| **Keep full history** | Every deleted pack, merged-away pack and removed payload object stays on the server's disk forever. | Avoid for remotes: the history view is also noisy, because each push is about 13 entries (ticket create/renew/delete, pack, index, ref). |
+| **Keep full history** | Every deleted pack, merged-away pack and removed payload object stays on the server's disk forever. | Avoid for remotes: the history view is also noisy, because each push is about 5 entries (pack, index, log entry and what the library records around them). |
 
 Why not full history: Git already records the history of what you store, so the library's own history only duplicates it. What it *does* keep is everything the tool later removes. `gc` deletes the packs it merged; `payload gc --payload-delete` deletes unreferenced objects; a snapshot vault that rewrites history leaves old packs behind. With full history none of that space comes back, however many times you compact.
 
@@ -726,7 +726,7 @@ Understanding how `git-remote-seafile` handles complex Git workflows and remote 
 - **Storage Lifecycle & Pruning**: The rolled-back commits remain in existing packfiles as *unreachable (dangling) objects*. Plain `gc` keeps them. `gc --full` moves the packs that no branch or tag reaches aside and deletes them a month later (a month in which a restored branch would still find them). Raw block storage on the Seafile server is reclaimed only when its administrator runs `seaf-gc` after the library's history retention window.
 
 #### 3. Branching & Multi-Branch Management
-- **Branch Independence**: Every branch has its own ref file (`refs/heads/<branch>`). Pushing a new branch only uploads objects unique to that branch (base commits on `main` are not re-uploaded).
+- **Branch Independence**: Every ref is a name in the log's newest entry. Pushing a new branch only uploads objects unique to that branch (base commits on `main` are not re-uploaded).
 - **Global Cross-Delta Compression**: When compaction runs, `gc.py` discovers **all** remote branches and tags. Objects across all branches are packed together, optimizing deduplication and significantly reducing storage for long-lived feature branches.
 
 #### 4. Measured Cost
@@ -868,14 +868,14 @@ The table below covers the common failures. For a repository that is unreadable,
 | `cannot expand ~name` / `has no parent to put a vault beside` (the snapshot tool stops) | A path with `~user` for a user the machine does not know, or a source that is a drive root with no `--vault` | Spell the path out; pass `--vault <directory>` |
 | `push complete (the remote already has this snapshot)` | The push landed and only its answer was lost; the tool found its own commit on the remote and did not push again | Nothing: the snapshot is stored once |
 | `error <ref> the remote lists this ref (or could not list its folder) but its content could not be read` | The ref file is listed (or its folder listing failed twice) but its download failed or came back empty, so the push cannot check what it would replace | Run `git-remote-seafile doctor <url>` and push again once the ref reads. A plain `git push --force` overwrites it anyway, if replacing it is what you want. |
-| `gc --full refused: this account (...) is not the library's owner (...)` (or `--payload-delete`: `... snapshots under a hidden folder would look unreferenced`) | Seafile Professional, and the account is not the library's owner: a folder permission could hide refs or snapshots from it, and retention would delete what only those reach | Run it as the library's owner. A report and plain `gc` are not affected. |
+| `payload gc --payload-delete` refuses: `... snapshots under a hidden folder would look unreferenced` | Seafile Professional, and the account is not the library's owner: a folder permission could hide snapshots from it, and retention would delete what only those reach | Run it as the library's owner. A report, plain `gc` and `gc --full` are not affected. |
 | `... this library is owned by a group (...), so no account is its owner ...` | A Seafile Professional group (department) library: there is no owner account to run it as | `payload gc --payload-delete` refuses to run on it. Keep what needs it in a library an account owns. Plain `gc` works, but an account that is not the owner deletes no folder (it says so and leaves the old copy of the refs for the owner's next `gc`: a folder delete removes what the account cannot see, measured on Pro 13.0.29). |
 | `... the server did not say which edition it runs ...` | `/api2/server-info/` failed or gave no feature list (a proxy rule, an outage), so the tool cannot tell Community Edition from Professional | Retry; if it persists, fix the proxy so that the request gets through. |
 | `Note: ... This report may count live objects as unused` (from `payload gc` without `--payload-delete`) | The account is not the library's owner on Seafile Professional, so a folder permission may hide refs, and objects only those refs reach are printed as unused | Read the number as an upper bound; delete nothing from it, and run `payload gc` as the owner for a count to rely on. |
 | `lfs-transfer`: `the server accepted the upload but lists <oid> ...` | The server or a proxy answered success for an LFS upload it did not store whole | Push again; if it repeats, check the proxy's request-size limit and the library's quota. |
 | `Warning: <path> (1) appeared beside <path> as it was created ... it is left for you to delete in the web UI` | Two clients created the same folder at once (two first pushes to one new path); Seafile then makes a numbered copy. The helper removes such a copy only of its own folders (`.git-lock.d`, `refs`, `pack` ...), not of a folder you named | Nothing uses the copy. Delete it in the web UI when it is empty; the repository is the folder without the number. |
 | `gc: the log could not be read and checked, so nothing is deleted` / `... entry N was not read back as ours` | `gc` could not prove its change was recorded, so it stopped before deleting anything | Nothing was deleted. Re-run once the server answers normally; it is the guard working. |
-| `fatal: bad object <sha>` on clone or checkout | A ref names objects no remote packfile carries — a pack was removed out of band, or an upload was interrupted after the ref landed | From a clone that holds the objects (`git fsck --full` proves it): `git-remote-seafile repair <url> --dry-run` names the broken refs, and re-running without `--dry-run` uploads what they need. It never deletes and never rewrites a ref; the manual alternative is [RUNBOOK.md](RUNBOOK.md) §3.2. `repair` downloads every remote pack first and refuses, naming what it needs, when the temporary directory cannot hold about twice them (`--allow-low-disk` starts anyway). |
+| `fatal: bad object <sha>` on clone or checkout | A ref names objects no remote packfile carries — a pack was removed out of band, or an upload was interrupted after the ref landed | From a clone that holds the objects (`git fsck --full` proves it): `git-remote-seafile repair <url> --dry-run` names the broken refs, and re-running without `--dry-run` uploads what they need. It never deletes and never rewrites a ref; `repair` downloads every remote pack first and refuses, naming what it needs, when the temporary directory cannot hold about twice them (point `TMPDIR`, or `TEMP` on Windows, at a larger volume). |
 | `the server returned a transfer link with an unreadable host` | A download or upload link had a backslash, userinfo or control character in its host | The helper will not send anything to it. Check the server's `SERVICE_URL` / `FILE_SERVER_ROOT` settings. |
 | `N director(ies) could not be read, so what is under them is not in the snapshot` | The snapshot tool met a directory it cannot open (a permission, an ACL) | Make it readable, or `--exclude` it on purpose. |
 

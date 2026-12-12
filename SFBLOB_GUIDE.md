@@ -2,7 +2,7 @@
 
 Keep files on a Seafile library and get them back, with the names you gave them. Put a folder today, put it again after you changed it, restore any of it, delete it, and take the delete back for a while. Nothing is ever changed in place, so a mistake is a command away from being undone.
 
-> This guide is for 0.12. 0.11's commands are gone; `sfblob upgrade` brings a store made by 0.11 up to date ([section 7](#7-coming-from-011-migrate)).
+> This guide is for 0.12. 0.11's commands are gone; `sfblob upgrade` brings a store made by 0.11 up to date ([section 7](#7-coming-from-011-upgrade)).
 
 It is for people who keep **their own files** (photos, datasets, documents, backups) on a Seafile library and want them stored and found by name. A reference of 0.11 (`sha256:...`) still fetches its bytes: `sfblob get sha256:... -o PATH`.
 
@@ -14,7 +14,7 @@ It is for people who keep **their own files** (photos, datasets, documents, back
 - [4. Delete, undo, and getting space back](#4-delete-undo-and-getting-space-back)
 - [5. Is it all right? `status`](#5-is-it-all-right-status)
 - [6. A library you share](#6-a-library-you-share)
-- [7. Coming from 0.11: `migrate`](#7-coming-from-011-migrate), with [Files that have not changed](#files-that-have-not-changed) and [Many small files](#many-small-files)
+- [7. Coming from 0.11: `upgrade`](#7-coming-from-011-upgrade), with [Files that have not changed](#files-that-have-not-changed) and [Many small files](#many-small-files)
 - [8. Scripts](#8-scripts)
 - [9. What to know before you rely on it](#9-what-to-know-before-you-rely-on-it), including [Known limits](#known-limits)
 - [10. Commands](#10-commands)
@@ -31,7 +31,7 @@ Log in once (the same login as the other tools: `git-remote-seafile login`, or t
 sfblob init seafile://<library>/<folder>
 ```
 
-`init` checks the login and the folder, names the store after its library (`--store NAME` picks another when you have several), and says what to type next. `sfblob init` with no address lists the libraries your login can see. If the folder holds a 0.11 store, `init` says so and names the command that makes it readable here ([section 7](#7-coming-from-011-migrate)).
+`init` checks the login and the folder, names the store after its library (`--store NAME` picks another when you have several), and says what to type next. `sfblob init` with no address lists the libraries your login can see. If the folder holds a 0.11 store, `init` says so and names the command that makes it readable here ([section 7](#7-coming-from-011-upgrade)).
 
 ## 2. Put, get, list
 
@@ -107,18 +107,18 @@ sfblob status --repair        # removes records that cannot be read (--yes to sk
 
 Seafile's own sharing decides who may do what: an account with read-only permission can `get` and `ls`, and is refused every write with the owner's name and what to do. Everyone who uses the store sees one namespace; the newest write wins and the history keeps both. A `put` that replaces the newest version another account wrote says whose it was. To keep yours apart, `init` a folder of your own in the library (`seafile://lib/alice`). On Seafile Professional a non-owner is refused writes (a folder permission could hide objects from it); shared writing is a Community Edition case today.
 
-## 7. Coming from 0.11: `migrate`
+## 7. Coming from 0.11: `upgrade`
 
-A 0.11 store holds objects and **pins** (lists of hashes), and no names. `sfblob migrate` makes it readable here:
+A 0.11 store holds objects and **pins** (lists of hashes), and no names. `sfblob upgrade` makes it readable here:
 
 ```
-sfblob migrate --dry-run            # what would be named
-sfblob migrate                      # writes the names
-sfblob migrate --record blobs.txt   # names files from a 0.11 record file (repeat the option)
+sfblob upgrade --dry-run            # what would be named
+sfblob upgrade                      # writes the names
+sfblob upgrade --record blobs.txt   # names files from a 0.11 record file (repeat the option)
 sfblob ls migrated
 ```
 
-For each pin there is a folder `migrated/<pin>/`, and the objects no pin holds go to `migrated/_unpinned/`, so nothing you stored becomes garbage because of the migration. Names come from a record file you point to, else from this machine's put log, else they are `sha256-<12 hex>`. 0.11 kept neither times nor the executable bit: every migrated file has the time of the migration and is not executable. Pins that name an object the store does not hold (0.11 allowed it) are listed. **It frees nothing and changes no object or pin. It does close the store to 0.11 writers:** when everything is named, `migrate` locks the store, and from then on a 0.11 client can read it (`get`, `ls`, `verify`) but `put`, `pin` and `unpin` are refused. Stop 0.11 machines writing to it first. This cannot be skipped: 0.11 files are referred to from outside the store (your record files), so **nothing is ever freed from a store 0.11 may still write to**. **While the store has a pin, `free` frees nothing**: a pin keeps files for 0.11 clients that the new commands cannot weigh. When no 0.11 machine uses the store, run `sfblob upgrade --forget-pins`; the names `migrate` made keep the files. A second run writes nothing unless a pin changed; a file you deleted from `migrated/` comes back if a pin still names it.
+For each pin there is a folder `migrated/<pin>/`, and the objects no pin holds go to `migrated/_unpinned/`, so nothing you stored becomes garbage because of the migration. Names come from a record file you point to, else from this machine's put log, else they are `sha256-<12 hex>`. 0.11 kept neither times nor the executable bit: every migrated file has the time of the migration and is not executable. Pins that name an object the store does not hold (0.11 allowed it) are listed. **It frees nothing and changes no object or pin. It does close the store to 0.11 writers:** when everything is named, `upgrade` locks the store, and from then on a 0.11 client can read it (`get`, `ls`, `verify`) but `put`, `pin` and `unpin` are refused. Stop 0.11 machines writing to it first. This cannot be skipped: 0.11 files are referred to from outside the store (your record files), so **nothing is ever freed from a store 0.11 may still write to**. **While the store has a pin, `free` frees nothing**: a pin keeps files for 0.11 clients that the new commands cannot weigh. When no 0.11 machine uses the store, run `sfblob upgrade --forget-pins`; the names `upgrade` made keep the files. A second run writes nothing unless a pin changed; a file you deleted from `migrated/` comes back if a pin still names it.
 
 ## Files that have not changed
 
@@ -208,7 +208,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 - No `mv`: a rename is a delete and a put of the same bytes, which uploads nothing.
 - Only the modification time and the executable bit are kept: no permissions, owners, ACLs or extended attributes. Symlinks and special files are skipped.
 - Windows-hostile names (`CON`, `a:b`) are stored but cannot be restored on Windows.
-- Empty folders and names that differ only in case have not been tried.
+- Names that differ only in case have not been tried on a real case-folding volume (empty folders are kept and tested).
 
 **Where it was tried**
 - Seafile CE and Professional 13.0.29, and one real server on 13.0.30; other versions are untried.
@@ -228,6 +228,6 @@ What the tool does not do, or does only within bounds. Where a number is given i
 | `free` | free the space of what is deleted and past its wait: the only command that does (`--max-time DURATION`) |
 | `status` | how every store is (`--verify`, `--deep`, `--subset K/N`, `--repair`, `--accept-revert`, `--paths`) |
 | `config [NAME [VALUE]]` | `wait` |
-| `migrate` | name what a 0.11 store holds (`--record FILE`, `--dry-run`) |
+| `upgrade` | name what a 0.11 store holds (`--record FILE`, `--dry-run`) |
 
 Common options: `--store NAME`, `--json`, `--dry-run`.

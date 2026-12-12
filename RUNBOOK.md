@@ -11,7 +11,7 @@ Every command below is read-only unless it says otherwise. Nothing here requires
 
 ---
 
-## 0. Start Here: Three Diagnostics
+## 0. Start Here: Two Diagnostics
 
 Run these before changing anything. They separate a credential problem from a safety-guard problem
 from a repository problem, which is most of the work.
@@ -101,7 +101,6 @@ git-remote-seafile repair seafile://code/myproject
 `gc` writes the log entry first and deletes after, so a failed run leaves the repository whole and usable. Re-run it. Typical causes:
 
 - **Not enough scratch space**: `gc` checked and stopped before downloading. Point `TMPDIR` (or `TEMP`/`TMP` on Windows) at a larger volume.
-- **`gc --full refused: this account is not the library's owner`** (Seafile Professional): a folder permission could hide refs. Run it as the owner.
 - **`the log could not be read and checked`**: the server answered badly; nothing was deleted. Re-run later.
 - **A git command timed out**: section 8.
 
@@ -113,7 +112,7 @@ git-remote-seafile repair seafile://code/myproject
 closed`), then smaller uploads, then `Notice: this push went through in packs of at most ...`.
 
 A reverse proxy in front of Seafile limits the request body (nginx's `client_max_body_size`) and a
-pack is bigger. The push copes: it deletes what that attempt uploaded, rebuilds with a cap half the
+pack is bigger. The push copes: it leaves what that attempt uploaded (a later `gc` sweeps it), rebuilds with a cap half the
 size and tries again, up to six times, and after a 413 it keeps four fifths of the cap that worked as
 `remote.<name>.seafilegcmaxpackmib` in that repository (per remote, so a second remote keeps its own
 cap). Nothing to do.

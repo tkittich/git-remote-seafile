@@ -340,6 +340,11 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
     if len(movable) < threshold:
         return
     folder = f"{base}/{remote2.PACK_FOLDER}"
+    from .scratch import scratch_needed, scratch_shortfall
+    short = scratch_shortfall(scratch_needed(sum(p.size for p in movable), max(p.size for p in movable)))
+    if short:
+        report.note(f"nothing was merged: {short}")
+        return
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-merge-"))
     try:
         walk = Walk(client, repo_id, tmp / "scratch")
@@ -374,7 +379,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
             if not client.download_file_to(repo_id, f"{folder}/{pack.name}", back):
                 report.note(f"{pack.name} could not be read back; not merged")
                 return
-            if hashlib.sha256(back.read_bytes()).hexdigest() != pack.sha256:
+            if push2._sha256(back) != pack.sha256:
                 report.note(f"{pack.name} is not what was uploaded; not merged")
                 return
         names = [f"objects/pack2/{p.name}" for p in movable] + [f"objects/pack2/{p.name[:-5]}.idx" for p in movable]
@@ -426,6 +431,11 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
     if not state.packs:
         return
     folder = f"{base}/{remote2.PACK_FOLDER}"
+    from .scratch import scratch_needed, scratch_shortfall
+    short = scratch_shortfall(scratch_needed(sum(p.size for p in state.packs)))
+    if short:
+        report.note(f"nothing was moved: {short}")
+        return
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-full-"))
     try:
         walk = Walk(client, repo_id, tmp / "scratch")
@@ -476,7 +486,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
                     for p in live_files + removed_files]
         for pack in uploaded:
             back = tmp / f"back-{pack.name}"
-            if not client.download_file_to(repo_id, f"{folder}/{pack.name}", back) or hashlib.sha256(back.read_bytes()).hexdigest() != pack.sha256:
+            if not client.download_file_to(repo_id, f"{folder}/{pack.name}", back) or push2._sha256(back) != pack.sha256:
                 report.note(f"{pack.name} could not be read back as uploaded; nothing was moved")
                 return
         live_new, removed_new = uploaded[:len(live_files)], uploaded[len(live_files):]

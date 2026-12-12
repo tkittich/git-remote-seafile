@@ -10,7 +10,7 @@ Three tools, one login: the Git remote helper itself, `git seafile-snapshot` (wh
 
 `git-remote-seafile` allows you to use your private Seafile server (Community or Professional Edition; both editions of 13.0 are tested: CE 13.0.29 and Pro 13.0.29) as an authentic, secure (HTTPS/TLS), access-controlled Git remote backend using native Git commands (`git clone`, `git push`, `git pull`).
 
-> **Status: soft maintenance mode (v0.10.0 onwards).** Fixes, each with a test that fails without it, and important changes (a feature, a restructure, a redesign) with a written reason and the maintainer's yes. See [CONTRIBUTING](CONTRIBUTING.md#maintenance-mode-soft). **Supported versions:** the current release only. v0.11 broke little ([what and why](UPGRADING.md)); the last 0.10 release gets no backports.
+> **Status: soft maintenance mode (v0.10.0 onwards).** Fixes, each with a test that fails without it, and important changes (a feature, a restructure, a redesign) with a written reason and the maintainer's yes. See [CONTRIBUTING](CONTRIBUTING.md#maintenance-mode-soft). **Supported versions:** the current release only. 0.12 changes the repository format: run `git-remote-seafile upgrade <url>` once per repository ([what and why](UPGRADING.md)); the last 0.10 release gets no backports.
 
 ---
 
@@ -142,14 +142,14 @@ Why not just keep the repository in a synced folder, a bare repo, a bundle or a 
 - [User's Guide (USER_GUIDE.md)](USER_GUIDE.md): Full walkthrough of setup, configuration files, multi-account usage, and dual-remote (GitHub + Seafile) setups.
 - [Known limitations (USER_GUIDE.md §14)](USER_GUIDE.md#known-limitations-and-what-they-mean-for-you): The places the tool, Git or Seafile stops short — advisory locking, request and object size limits (including Git for Windows and 4 GiB files), encrypted libraries, tested-server scope, snapshot caveats — and what each means for you.
 - [Snapshot Guide (SNAPSHOT_GUIDE.md)](SNAPSHOT_GUIDE.md): How to take, restore and verify a snapshot with `git seafile-snapshot`, and what it costs.
-- [sfblob Guide (SFBLOB_GUIDE.md)](SFBLOB_GUIDE.md): the 0.12 commands (`init root put get ls delete undo status config migrate`): files kept by name on a library, deletes you can undo, space freed when you run `sfblob free`, `migrate` from 0.11.
+- [sfblob Guide (SFBLOB_GUIDE.md)](SFBLOB_GUIDE.md): the 0.12 commands (`init root put get ls delete undo status config free upgrade`): files kept by name on a library, deletes you can undo, space freed when you run `sfblob free`, `upgrade` from 0.11.
 - [Automation & AI Agents (AUTOMATION.md)](AUTOMATION.md): The one-page contract for schedulers, scripts and agents — exit codes, message levels, `--json`, `jq` recipes, and which commands an agent may run without asking.
 - [Upgrading (UPGRADING.md)](UPGRADING.md): What may change for you from one release to the next.
 - [Changelog (CHANGELOG.md)](CHANGELOG.md): What changed in each release.
 
 **Run it and fix it**
 
-- [Operations Runbook (RUNBOOK.md)](RUNBOOK.md): Recovery procedures — a stuck lock, stray or conflicting refs, half-uploaded packfiles, and what to capture before opening an issue.
+- [Operations Runbook (RUNBOOK.md)](RUNBOOK.md): Recovery procedures — stray or conflicting files, an interrupted upgrade, half-uploaded packfiles, half-uploaded packfiles, and what to capture before opening an issue.
 - [Security Policy (SECURITY.md)](SECURITY.md): Credential handling and precedence, the threat model, TLS/private-CA and proxy configuration, and how to report a vulnerability.
 
 **Understand it**

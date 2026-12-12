@@ -113,6 +113,10 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
     folder = f"{base}/{remote2.PACK_FOLDER}"
     present = _present(client, repo_id, base)
     bad = [p.name for p in state.packs if present.get(p.name) != p.size]
+    from .scratch import scratch_needed, scratch_shortfall
+    short = scratch_shortfall(scratch_needed(sum(p.size for p in state.packs)))
+    if short and not dry_run:
+        raise UpgradeError(f"not started: {short}")
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-repair-"))
     try:
         walk = Walk(client, repo_id, tmp)
