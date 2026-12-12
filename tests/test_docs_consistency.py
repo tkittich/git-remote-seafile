@@ -939,3 +939,33 @@ class TestProseNumbersMatchTheirConstants(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+
+class TestDocumentedOptionsExist(unittest.TestCase):
+    """A shipped guide that names an option the code no longer has sends a person to an error (2026-12-12: the README still named
+    ``--payload-vault``, cut in 0.12).  Every ``--option`` in backticks must appear in the package source; ``--no-X`` counts when
+    ``--X`` does (a generated negation).  What is named on purpose as absent or as another program's is listed here, with the reason."""
+
+    _GUIDES = ("README.md", "USER_GUIDE.md", "SNAPSHOT_GUIDE.md", "SNAPSHOT.md", "PAYLOAD.md", "RUNBOOK.md", "AUTOMATION.md", "SFBLOB_GUIDE.md",
+               "LIMITATIONS.md")
+    _NOT_OURS = {
+        "--keep-snapshots": "PAYLOAD.md: 'there is no --keep-snapshots yet'",
+        "--insecure": "SECURITY.md: a pip/curl option named as a warning",
+        "--no-deps": "SECURITY.md: pip's option",
+    }
+
+    def test_every_option_a_guide_names_is_in_the_code(self):
+        source = "\n".join(p.read_text(encoding="utf-8", errors="replace") for p in (_ROOT / "git_remote_seafile").rglob("*.py"))
+        missing = []
+        for name in self._GUIDES:
+            path = _ROOT / name
+            if not path.is_file():
+                continue
+            for option in sorted(set(re.findall(r"`(--[a-z][a-z0-9-]+)", path.read_text(encoding="utf-8")))):
+                if option in source or option in self._NOT_OURS:
+                    continue
+                if option.startswith("--no-") and "--" + option[5:] in source:
+                    continue
+                missing.append(f"{name}: {option}")
+        self.assertEqual(missing, [], "guides name options the code does not have (cut or renamed?)")
