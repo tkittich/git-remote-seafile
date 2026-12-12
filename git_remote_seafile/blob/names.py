@@ -29,7 +29,7 @@ MARKER = ".sfblob"
 MARKER_HEAD = "# sfblob root v1"
 FIXED = ("abs",)                                      # first components the tool gives a meaning: not root names
 ROOT_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
-_DEVICE = re.compile(r"^(con|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])\s*(\..*)?$", re.IGNORECASE)      # Win32 strips spaces before the dot: ``CON .txt`` is the console
+_DEVICE = re.compile(r"^(con|conin\$|conout\$|prn|aux|nul|com[0-9\u00b9\u00b2\u00b3]|lpt[0-9\u00b9\u00b2\u00b3])\s*(\..*)?$", re.IGNORECASE)      # Win32 strips spaces before the dot: ``CON .txt`` is the console
 _WIN_BAD = set('<>:"|?*')
 _MOUNT_SOURCE = re.compile(r"^([A-Za-z]):(?:\\134|\\)?$")                       # a whole drive: ``C:``, ``C:\``, ``C:\134`` (``/proc/mounts`` writes a backslash as \134)
 _MOUNT_OPTION = re.compile(r"(?:^|[,;])path=([A-Za-z]):(?:\\134|\\)?(?:[,;]|$)")

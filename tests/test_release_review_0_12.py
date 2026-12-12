@@ -370,3 +370,12 @@ class SurvivingMutationTests(Base):
             gc2.merge_small(self.client, self.rid, REPO, report, threshold=2, freeze_bytes=10 ** 9)
         self.assertEqual(report.merged, 0)
         self.assertTrue(any("already replaced" in n for n in report.notes or []), report.notes)
+
+
+class SfblobNamesTests(unittest.TestCase):
+    def test_the_console_devices_with_a_dollar_sign_are_device_names_too(self):
+        """Second reviewer M5: `CONIN$` and `CONOUT$` open the console on Windows, as the snapshot tool already knows."""
+        from git_remote_seafile.blob import names
+        for name in ("CONIN$", "conout$", "CONIN$.txt"):
+            self.assertIsNotNone(names.check_component(name, "windows"), name)
+        self.assertIsNone(names.check_component("console", "windows"))
