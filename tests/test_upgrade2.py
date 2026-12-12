@@ -257,6 +257,35 @@ class TakeInTests(UpgradeCase):
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
 
 
+class InFlightTests(UpgradeCase):
+    def test_an_old_clients_write_that_lands_while_the_upgrade_copies_is_taken_in_afterwards_and_nothing_is_lost(self):
+        """Concurrency (audit of 2026-12-12): an old client's push lands in the new `refs/` between the upgrade's rename and entry 0."""
+        side = self.sha("side")
+        fired = []
+
+        def fire():
+            fired.append(1)
+            self.files[f"{REPO}/refs/heads/late"] = side.encode() + b"\n"          # an old client's push lands
+
+        def hook(path):
+            return "objects/pack2" in path and "upload-link" not in path and not fired
+
+        self.stub.get_hooks.append((hook, fire))
+        self.upgrade()
+        self.assertTrue(fired, "the old client wrote while the upgrade was copying")
+        self.assertEqual(self.head().seq, 0)
+        self.assertNotIn("refs/heads/late", self.head().state.refs, "an old write is never taken for a ref of the log by itself")
+        commit_file(self.src, "c.txt", "three\n", "third", self.env)
+        refused = run_git(["push", "origin", "main"], self.src, self.env, check=False)
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn("run 'git-remote-seafile upgrade", refused.stderr)
+        again = self.upgrade()
+        self.assertIn("Taken in", again.stdout)
+        self.assertEqual(self.head().state.refs["refs/heads/late-from-old-client"], side)
+        run_git(["push", "origin", "main"], self.src, self.env)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
+
 def repolog_list(client, rid, state):
     from git_remote_seafile import lists2
 

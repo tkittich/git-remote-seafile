@@ -237,6 +237,43 @@ class RefusalAndRaceTests(PushCase):
         self.assertIn("fetch first", done.stderr)
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main", other))
 
+    def test_a_gc_full_that_runs_while_a_push_uploads_loses_nothing(self):
+        """Concurrency (audit of 2026-12-12): two people, one running `gc --full` while the other pushes.  The pack being uploaded is named
+        by no entry yet, so the gc must leave it and the log must stay whole; a clone then has every commit and git finds nothing wrong."""
+        from git_remote_seafile import gc2
+
+        self.push("origin", "main")
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        reports = []
+        self.during_pack_upload(lambda: reports.append(gc2.gc(self.client, self.rid, REPO, full_run=True)))
+        self.push("origin", "main")
+        self.assertEqual(len(reports), 1, "the gc ran while the pack was being uploaded")
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+        dst = self.clone("after-gc-and-push")
+        self.assertEqual(self.sha("HEAD", dst), self.sha("main"))
+        fsck = run_git(["fsck", "--full"], dst, self.env, check=False)
+        self.assertEqual(fsck.returncode, 0, fsck.stderr)
+        # and a second gc over the finished state keeps everything too
+        gc2.gc(self.client, self.rid, REPO, full_run=True)
+        dst2 = self.clone("after-two-gcs")
+        self.assertEqual(self.sha("HEAD", dst2), self.sha("main"))
+
+    def test_two_clones_pushing_different_branches_while_a_gc_runs_keep_both(self):
+        from git_remote_seafile import gc2
+
+        self.push("origin", "main")
+        other = self.clone("o2")
+        commit_file(other, "o.txt", "other\n", "other", self.env)
+        run_git(["checkout", "-q", "-b", "side"], other, self.env)
+        commit_file(self.src, "m.txt", "mine\n", "mine", self.env)
+        self.during_pack_upload(lambda: (run_git(["push", "origin", "side"], other, self.env), gc2.gc(self.client, self.rid, REPO, full_run=True)))
+        self.push("origin", "main")
+        refs = self.head().state.refs
+        self.assertEqual(sorted(refs), ["refs/heads/main", "refs/heads/side"])
+        dst = self.clone("both")
+        run_git(["fetch", "-q", "origin"], dst, self.env)
+        self.assertEqual(run_git(["fsck", "--full"], dst, self.env, check=False).returncode, 0)
+
     def test_a_branch_cannot_be_made_inside_another_or_around_it(self):
         self.push("origin", "main")
         run_git(["branch", "feature/x"], self.src, self.env)
