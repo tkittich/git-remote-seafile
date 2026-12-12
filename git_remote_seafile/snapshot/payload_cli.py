@@ -461,7 +461,7 @@ def publish_payload(
     by_sha: dict[str, dict[str, Any]] = {}
     for item in sorted(manifest["files"], key=lambda e: e["path"]):
         by_sha.setdefault(item["sha256"], item)
-    held = payload_upload._remote_objects(client, rid, base, set(by_sha))
+    held = payload_upload._remote_objects(client, rid, base, {sha: item["size"] for sha, item in by_sha.items()})
     todo = {sha: item for sha, item in by_sha.items() if held.get(sha) != item["size"]}
     todo_bytes = sum(item["size"] for item in todo.values())
     if todo:
@@ -485,7 +485,7 @@ def publish_payload(
             "--exclude them, to snapshot them again.",
             flush=True,
         )
-    after = payload_upload._remote_objects(client, rid, base, set(by_sha))
+    after = payload_upload._remote_objects(client, rid, base, {sha: item["size"] for sha, item in by_sha.items()})
     wrong = [sha for sha, item in by_sha.items() if after.get(sha) != item["size"]]
     if wrong:
         raise common.SnapshotError(

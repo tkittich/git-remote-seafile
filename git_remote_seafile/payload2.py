@@ -15,7 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from . import lists2, repolog
@@ -206,6 +206,9 @@ class Session:
         self.index: "repolog.Listed | None" = None
         #: Hashes of an earlier, unpushed snapshot that no copy and no source can supply any more: recorded in the entry of the push (3.4).
         self.newly_lost: set[str] = set()
+        #: Hashes this run uploaded again although an index lists a name for them (that name was damaged or gone): the new copy needs an entry
+        #: even when the run has no commit to push (EDGE_CASES W13).
+        self.replaced: set[str] = set()
 
     def names_for(self, sha: str) -> "list[str]":
         """Every name that may hold the object: this run's copy first, then the live ones."""
@@ -255,6 +258,31 @@ class Session:
 
     def note_uploaded(self, sha: str, name: str) -> None:
         self.fresh[sha] = name
+        if self.listing.names.get(sha):
+            self.replaced.add(sha)
+
+    def list_replacements(self) -> bool:
+        """Write one entry that lists this run's index when it holds a replacement of a listed name and no push has listed it yet.
+
+        Returns whether an entry was written.  Nothing else is changed by it: no ref moves, no name leaves an index."""
+        if not self.replaced:
+            return False
+        listed = self.make_index()
+        if listed is None:
+            return False
+        head = repolog.read_head(self.client, self.repo_id, self.repo_path)
+        if head is None or head.seq < 0 or any(item.name == listed.name for item in head.state.indexes):
+            return False
+
+        def change(state: "repolog.State | None") -> "repolog.State":
+            if state is None:
+                raise PayloadNotListed("the repository has no log to list a repaired large file in")
+            if any(item.name == listed.name for item in state.indexes):
+                return state
+            return replace(state, indexes=state.indexes + (listed,))
+
+        repolog.commit(self.client, self.repo_id, self.repo_path, change)
+        return True
 
     def make_index(self) -> "repolog.Listed | None":
         """Write the index of this run's uploads once, and give it back for the push (``None`` when nothing was uploaded)."""

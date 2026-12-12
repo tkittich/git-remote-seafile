@@ -345,6 +345,9 @@ def payload_verify(
     shas = sorted(sizes)
     chosen = shas if count == "all" else sorted(random.sample(shas, min(int(count), len(shas))))
     print(f"verifying {len(chosen)} of {len(shas)} object(s) of the newest snapshot ...", flush=True)
+    note = payload_guards.lost_note(client, rid, base)
+    if note:
+        print(note, flush=True)
     bad: list[str] = []
     total_bytes = sum(sizes[sha] for sha in chosen)
     checked = 0
@@ -524,6 +527,9 @@ def payload_gc(
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
               f"the snapshots that need them cannot be restored")
     print(payload_guards.verification_note(client, rid, base))
+    note = payload_guards.lost_note(client, rid, base)
+    if note:
+        print(note)
 
     if not delete:
         if unused:

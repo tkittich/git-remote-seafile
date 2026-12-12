@@ -438,6 +438,8 @@ def run_command(args: argparse.Namespace) -> int:
                 print("--no-push: snapshot kept locally")
             elif commit is None and base == remote_tip:
                 print("the remote already has this snapshot; nothing to push")
+                payload_upload.list_repaired_copies(strict=True)
+                payload_upload.end_of_push()
                 if base and not args.dry_run:
                     remote_ops.remember_pushed_tip(git_dir, source, branch, base, remote or "")
             else:

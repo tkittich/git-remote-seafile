@@ -4,6 +4,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import sys
 import re
 import stat
 import threading
@@ -620,9 +621,28 @@ def verify_payload_before_push(
     return named
 
 
+def list_repaired_copies(*, strict: bool = False) -> None:
+    """A run that uploaded a whole copy of a large file whose listed name was damaged or gone, and has no push to list it, lists it in an
+    entry of its own; otherwise a restore would still try only the damaged name and every later run would upload another copy (W13).
+
+    *strict* lets a failure stop the run (the run has nothing else to report); without it (after a push, possibly in a ``finally``) the
+    failure is a warning, which ``--exit-warnings`` turns into an exit code."""
+    from git_remote_seafile import payload2
+    for run in list(payload2._SESSIONS.values()):
+        try:
+            if run.list_replacements():
+                print("the repaired copy of a damaged large file is listed in the repository", flush=True)
+        except Exception as exc:
+            if strict:
+                raise common.SnapshotError(f"a repaired copy of a large file could not be listed ({type(exc).__name__}: {exc}); run again") from None
+            print(f"Warning: a repaired copy of a large file could not be listed ({type(exc).__name__}: {exc}); "
+                  "take a new snapshot, or run payload verify", file=sys.stderr, flush=True)
+
+
 def end_of_push() -> None:
     """The push is over, landed or not: the handed-over index is spent and the next run reads the repository afresh."""
     from git_remote_seafile import payload2
+    list_repaired_copies()
     os.environ.pop(payload2.HANDOFF_ENV, None)
     os.environ.pop(payload2.LOST_ENV, None)
     payload2.reset()

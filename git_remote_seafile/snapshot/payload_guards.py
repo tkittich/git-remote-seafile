@@ -237,6 +237,20 @@ def verification_note(client: Any, rid: str, base: str) -> str:
             f"({data.get('checked', '?')} of {data.get('of', '?')} object(s))")
 
 
+def lost_note(client: Any, rid: str, base: str) -> str:
+    """One line when the repository records large files as lost (3.4), else ``""``: the person must not learn it only from a failed restore."""
+    from git_remote_seafile import payload2
+    lost = payload2.session(client, rid, payload2_repo(base)).lost
+    if not lost:
+        return ""
+    return (f"Warning: the repository records {len(lost)} large file(s) as lost (no copy was left when a snapshot that names them was pushed; "
+            f"first: {lost[0][:12]}...): the snapshots that need them cannot be restored in full. A new upload of the same bytes clears it")
+
+
+def payload2_repo(base: str) -> str:
+    return base[: -len("/payload")] if base.endswith("/payload") else base
+
+
 def change_time_ns(path: Path, st: os.stat_result) -> int:
     """The inode's change time, which an in-place edit moves even when the
     modification time is put back.

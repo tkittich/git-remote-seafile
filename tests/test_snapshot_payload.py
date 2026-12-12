@@ -2893,6 +2893,41 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertFalse(snap._commit_object(fake, "r", "/d", f"{sha}.part-1", sha, 15))
         self.assertEqual(len(fake.renamed), 1)     # only the first rename, never the move
 
+    def test_the_lost_record_is_said_by_restore_verify_and_gc(self):
+        """3.4: a person must not learn that large files are lost only from a failed restore."""
+        from git_remote_seafile import repolog
+        self.assertEqual(self.snapshot()[0], 0)
+        key = self.object_key(self.big1)
+        del self.stub.files[REPO_ID][key]
+        sha = _sha(self.big1)
+        self._log(lambda state: repolog.State(**{**state.__dict__, "lost": (sha,)}))
+        rc, out, err, into = self.restore("lost")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("records 1 large file(s) as lost", out + err)
+        self.assertIn("big1.bin: recorded as lost by the repository", out + err)
+        rc, out, err = self.gc()
+        self.assertIn("records 1 large file(s) as lost", out)
+        rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
+        self.assertIn("records 1 large file(s) as lost", out + err)
+
+    def test_a_repaired_copy_is_listed_even_when_there_is_nothing_to_push(self):
+        """W13: the run finds a listed object damaged, uploads a whole copy under a new name, has no new commit, and still lists the copy."""
+        self.assertEqual(self.snapshot()[0], 0)
+        victim = self.object_key(self.big1)
+        self.stub.files[REPO_ID][victim] = self.stub.files[REPO_ID][victim][:3]
+        seq = self.head().seq
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("nothing to push", out)
+        self.assertIn("is listed in the repository", out)
+        self.assertEqual(self.head().seq, seq + 1)
+        rc, out, err, into = self.restore("repaired")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
+        rc, out, err = self.snapshot()          # and the next run finds nothing to repair
+        self.assertNotIn("is listed in the repository", out)
+        self.assertEqual(self.head().seq, seq + 1)
+
     def test_a_damaged_object_no_longer_blocks_snapshots_through_the_stub(self):
         """End to end against the duplicate-modelling stub: the R3 carve-out.
 
