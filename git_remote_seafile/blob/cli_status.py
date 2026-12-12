@@ -88,7 +88,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
     if reverted is not None and reverted < now - settings_mod.RESTORE_QUIET:
         reverted = None                                                 # old news: only a restore inside RESTORE_QUIET (a week) is said
     return {"store": name, "address": entry["address"], "staging": _staging(store), "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
-            "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "late_kept": len([x for x in st.late_layers() if x.id not in st.replaced_layers()]) + len([u for u in st.undos if u.mtime > u.obj["expires"]]), "deleted": rows,
+            "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "late_kept": len([x for x in st.late_layers() if x.id not in st.replaced_layers()]) + len(st.late_undos()), "deleted": rows,
             "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
             "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer, "_sess": sess}
 

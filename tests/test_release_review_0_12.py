@@ -475,3 +475,31 @@ class SmallRoundTwoTests(unittest.TestCase):
         with self.assertRaisesRegex(upgrade2.UpgradeError, "without a size"):
             upgrade2._listed_size({"name": "pack-x.pack"})
         self.assertEqual(upgrade2._listed_size({"name": "pack-x.pack", "size": 12}), 12)
+
+
+class UndoDeadlineTests(unittest.TestCase):
+    """The undo's deadline is the delete's listed time plus its wait, less the drift: the `expires` an undo carries is not believed (X12 of the second reviewer)."""
+
+    def store(self, undo_listed: int, claimed_expires: int):
+        from git_remote_seafile.blob import overlay as ov
+        delete = ov.Rec("delete", "d" * 64, {"v": 1, "kind": "delete", "nonce": "0" * 16, "seq": 2, "wait": 86400, "machine": "m", "path": "a.txt"}, 2000, "deletes/x")
+        undo = ov.Rec("undo", "u" * 64, {"v": 1, "kind": "undo", "nonce": "1" * 16, "seq": 3, "cancels": "d" * 64, "paths": "all", "expires": claimed_expires, "machine": "m"},
+                      undo_listed, "deletes/y")
+        st = ov.Store()
+        st.deletes, st.undos = [delete], [undo]
+        return st, ov
+
+    def test_a_late_undo_does_not_count_whatever_it_claims(self):
+        st, ov = self.store(undo_listed=500_000, claimed_expires=9_999_999_999)
+        self.assertEqual(st._undos_by_record(), {})
+        self.assertEqual(len(st.late_undos()), 1)
+
+    def test_a_timely_undo_counts_even_when_its_author_claimed_less(self):
+        st, ov = self.store(undo_listed=3000, claimed_expires=10)
+        self.assertEqual(list(st._undos_by_record()), ["d" * 64])
+        self.assertEqual(st.late_undos(), [])
+
+    def test_an_undo_of_a_delete_nobody_has_cancels_nothing(self):
+        st, ov = self.store(undo_listed=3000, claimed_expires=9_999_999_999)
+        st.deletes = []
+        self.assertEqual(st._undos_by_record(), {})

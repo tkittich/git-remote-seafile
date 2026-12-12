@@ -179,10 +179,19 @@ class Store:
         ``keeping`` is for deciding what may be freed, where **a doubtful record may only keep**: every undo counts, a late one too.  A re-upload or a sync
         of one undo file gives it a new time, and ignoring it brought the delete back and freed what the person had restored."""
         out: dict[str, list[Rec]] = {}
+        deletes = {d.id: d for d in self.deletes}
         for u in self.undos:
-            if keeping or u.mtime <= u.obj["expires"]:
+            # The deadline is the server's: the listed time of the delete plus its wait, less the drift margin.  The ``expires`` the undo's author wrote is not
+            # believed (a skewed or hostile clock could make a late undo count, or a timely one not): second review round, X12 of the second reviewer.
+            target = deletes.get(u.obj["cancels"])
+            if keeping or (target is not None and u.mtime <= target.mtime + target.obj["wait"] - DRIFT):
                 out.setdefault(u.obj["cancels"], []).append(u)
         return out
+
+    def late_undos(self) -> "list[Rec]":
+        """Undo records that do not count: listed after the deadline the server's times give their delete record."""
+        counted = {u.id for us in self._undos_by_record().values() for u in us}
+        return [u for u in self.undos if u.id not in counted]
 
     def _path_deletes(self) -> "dict[str, list[Rec]]":
         out: dict[str, list[Rec]] = {}
