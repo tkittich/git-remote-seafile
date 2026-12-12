@@ -52,6 +52,7 @@ _DOC_NAMES = (
     "SNAPSHOT_GUIDE.md",
     "AUTOMATION.md",
     "UPGRADING.md",
+    "LIMITATIONS.md",
     "DESIGN.md",
     "SECURITY.md",
     "RUNBOOK.md",

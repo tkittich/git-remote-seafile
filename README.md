@@ -34,6 +34,8 @@ git push -u origin main
 git clone seafile://code/myproject
 ```
 
+It is not a git server: read [what it cannot guarantee](LIMITATIONS.md) before relying on it.
+
 `code` is a library on your Seafile server. A push does not create it, but `doctor` can: run it with `--create-library` (or answer `y` when it asks on a terminal) and it makes the library with 30 days of history, which is what you want -- Git is already the history, see [User Guide 8.0.1](USER_GUIDE.md#801-library-history-setting). Or make it in the web UI (**New Library**) and set *Library settings -> History Setting* to a few days. Either way leave it **unsynced** in the desktop client. Nothing else needs configuring; every setting has a default, and `git-remote-seafile doctor` lists any you have changed.
 
 No desktop client? Run `git-remote-seafile login`. For a script or CI set `SEAFILE_SERVER` and `SEAFILE_TOKEN`, or write `~/.git-seafile.json` -- [User Guide 6](USER_GUIDE.md#6-authentication--configuration). Installing from a checkout instead: `pip install -e .`. This repository ships wheels and sdists as [GitHub Release](https://github.com/tkittich/git-remote-seafile/releases) assets; PyPI publication is deferred to the official Seafile repository once this code is merged upstream.
