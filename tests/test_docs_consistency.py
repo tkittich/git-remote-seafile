@@ -937,6 +937,30 @@ class TestProseNumbersMatchTheirConstants(unittest.TestCase):
         self.assertIn(f"at most {times} times", text)
 
 
+class TestNoMessageNamesARemovedCommand(unittest.TestCase):
+    """Class-wide search (2026-12-12): the upgrade's own messages told a person to run `unlock --force` and `lock-status`, which 0.12 removed.
+    A message in the code may name a removed command or option only in the three places that explain a removal."""
+
+    _REMOVED = ("git-remote-seafile unlock", "unlock <url>", "unlock --force", "lock-status", "gc --tail", "gc --prune", "--grace-days",
+                "--allow-non-owner", "--allow-shared-remote", "SKIP_SAFETY_CHECKS", "--payload-no-vault")
+    #: where a removal is explained to the person (cli.py's refusal table, safety.py's notice, the snapshot tool's refusal table)
+    _EXPLAINS = {"cli.py", "safety.py", "snapshot/cli_args.py"}
+
+    def test_no_message_sends_a_person_to_a_removed_command(self):
+        found = []
+        root = _ROOT / "git_remote_seafile"
+        for path in sorted(root.rglob("*.py")):
+            rel = path.relative_to(root).as_posix()
+            if rel in self._EXPLAINS:
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if line.strip().startswith("#"):
+                    continue
+                if any(old in line for old in self._REMOVED):
+                    found.append(f"{rel}:{number}: {line.strip()[:100]}")
+        self.assertEqual(found, [], "a message names a command or option that 0.12 removed: say what to do instead")
+
+
 if __name__ == "__main__":
     unittest.main()
 
