@@ -566,7 +566,7 @@ Why not no history, for data you care about: the server's history is the only un
 Things to know:
 
 - **The setting is per library, and changing it is not retroactive on disk.** Space is reclaimed when the history it protected has expired *and* the server's garbage collection (`seaf-gc`) has run, which is an administrator task. Deleting data frees the library's *quota* at once; the disk follows later.
-- **It does not replace backups.** It is a safety net for days, not a retention policy. Payload retention (`payload gc`, `--payload-grace-days`, `--payload-keep`) is separate and works at the application level.
+- **It does not replace backups.** It is a safety net for days, not a retention policy. Payload retention (`payload gc`, `--payload-keep`) is separate and works at the application level.
 - **A server administrator may restrict the choices**, or set a default for new libraries. Check an existing library before first use; a library created long ago may be on full history.
 - **Encrypted libraries** are refused by the tool whatever their history setting.
 
@@ -695,7 +695,7 @@ git-remote-seafile gc seafile://code/myproject --full
 
 - **Plain `gc`** forgets what is old enough, sweeps uploads that no push ever named, and merges small packs once there are `seafile.gcthreshold` (default 20) of them. Nothing a branch or tag reaches is ever removed.
 - **Every delete takes two steps.** The log first gets an entry that no longer names the file, and that entry is read back as yours. Only then is the file deleted. A delete that is late or sent twice costs nothing, because no entry names the file and no name is used twice. If the log cannot be read and hash-checked, nothing is deleted in that run.
-- **How long things are kept.** A pack that a merge replaced: 1 day. A file `upgrade` set aside: 30 days. Uploads that no entry names: 90 days. A pack that failed its check is never deleted by `gc`; `repair` and you decide.
+- **How long things are kept.** A pack that a merge replaced: 1 day. A file `upgrade` set aside, and a large file `payload gc --payload-delete` took out of use: 30 days. Uploads that no entry names: 90 days. A pack that failed its check is never deleted by `gc`; `repair` and you decide.
 - **`--full`** also moves the objects that no branch or tag reaches (rolled-back work) into a pack that is kept for a month and then deleted; what is still reachable stays where it is. Run it as the library's owner on Seafile Professional: a folder permission can hide refs from another account, and `gc` only knows the refs it can list. It refuses otherwise and says why.
 - **Scratch space.** Merging downloads the small packs into the temporary directory and writes the merged pack beside them: about twice their size must be free there. `gc` checks first and stops before downloading when it is not. Point `TMPDIR` (Linux/macOS) or `TEMP`/`TMP` (Windows) at a volume with room.
 - **Exit codes.** `0` on success and on "nothing to do"; `1` when something failed, so a scheduled job can gate on it.

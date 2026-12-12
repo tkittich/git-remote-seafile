@@ -91,7 +91,7 @@ the measuring machine) is slow next to the link, and gives up git's delta betwee
 snapshots. Whether it pays depends on the machine and the link, so the tool measures
 both once, for a **new vault** (no earlier snapshot, nothing remembered) whose git-held
 4-64 MiB band is a gigabyte or more: it deflates real chunks of that band, uploads four
-16 MiB probe files (one, then three at once) directly under `payload/objects/` (outside
+16 MiB probe files (one, then three at once) directly under `payload2/` (outside
 the 256 fan-out directories every payload tool reads, so none of them sees one) and
 deletes them (one a killed run left is deleted by the next probe or `--payload-delete` run
 once its listed `mtime` is a day older than the server's clock; it is never referenced, so
@@ -111,11 +111,15 @@ swallows the next argument, so write the source first or `--payload-min-size=aut
 
 ### D2. Object identity and layout — **decided**
 
-An object is `<vault path>/payload/objects/<sha256[:2]>/<sha256>`; its content is
-exactly the file's bytes. The name is the identity: same bytes, same name, on
-every machine, forever. A two-hex fan-out bounds any directory to a few thousand
-entries. No other file names appear on the server, so no server name rule (NFC
-normalisation, `"` → `%22`, 255 bytes) can affect a payload file.
+**0.12 layout.** An object is `<vault path>/payload2/<sha256[:2]>/<sha256>-<start>-<random>`; its content is
+exactly the file's bytes. The hash in the name is the identity (same bytes, same hash, on every machine); `<start>` is the
+number of the repository log entry the writer started from and `<random>` makes the name used **once**: a name is never
+uploaded over, so a late delete or a retry can never take a newer copy. Which names exist is written in **index files**
+(`lists2/index-<start>-<random>`) that the repository's log names with their hashes; an upload no index lists is a run
+still working, or a killed one's, and nobody's to clean up before `gc`'s sweep takes it below the floor. Older
+repositories (0.11 and earlier) used `payload/objects/<sha256[:2]>/<sha256>`; `upgrade` copies those into `payload2/` and
+keeps them a month. A two-hex fan-out bounds any directory to a few thousand entries. No server name rule (NFC
+normalisation, `"` -> `%22`, 255 bytes) can affect a payload file. Design: DESIGN_0.12_REDESIGN.md 3.4.
 
 ### D3. Location — **decided**
 
@@ -260,58 +264,40 @@ problem, handled differently:
 
 ### D9. Retention — **decided** (`payload gc`)
 
-Nothing in a snapshot run deletes. `payload gc --remote URL [--vault DIR]`
-reports; with `--payload-delete` it **sets aside, and in a later run deletes**:
+Nothing in a snapshot run deletes, and neither does `payload gc`. `payload gc --remote URL [--vault DIR]` reports;
+with `--payload-delete` it **takes unused objects out of use in one entry of the repository log**, and `git-remote-seafile gc <url>`
+deletes the files a month later (0.12; before it was a rename-aside and a later delete, with `--payload-grace-days`):
 
-- an object no snapshot references, whose listed time is at least `--payload-grace-days`
-  old (default 7, minimum 1), is renamed to `<name>.gc-<run>`. Nothing is deleted
-  by the run that renames it. A writer never counts an aside name as stored: it
-  uploads the object again, or, for a snapshot it is about to push, renames the aside copy back;
-- a later run deletes an aside name only if it listed it **before reading the
-  history**, the history does not reference the object, and the run that set it
-  aside is a grace period old. Both times are the server's, on the run files in
-  `payload/gc-runs/`; no client clock is involved. An aside name whose object is
-  referenced again is renamed back; one whose run file is gone starts waiting afresh;
-- **why that cannot delete what a push names:** a push that lands before the history
-  is read makes the object referenced; one that lands after it looked at the server
-  before the rename, a grace period earlier. Until 0.10.9 the run deleted at once
-  and re-read the refs every 25 objects, and a snapshot that reused an object in
-  between ended with success and without the object (reproduced);
-- a push that lands just as an object is renamed aside names an object that is set
-  aside: nothing is lost, `restore` and `payload verify` read the aside copy (read
-  only, checked by hash), and the next `--payload-delete` run renames it back;
-- assumed: listings and ref reads are current, and no push takes a day between
-  checking an object and writing its ref. A `--payload-delete` run of 0.10.9 or
-  older on the same vault still deletes at once;
+- an object no snapshot references is left out of a new index; the entry also records a *removed* list (the paths) and a
+  *replaced* list (the old index files). The index, the two lists and the entry are written and read back in that order;
+- **the entry is checked against its parent.** If the refs, the indexes or the lost record changed since the run read the
+  head (a push landed), it stops and says to run again; nothing is taken out of use. So a push that names an object either
+  landed before the history was read (the object is in use) or after the entry (the writer sees its name is no longer
+  listed and uploads the bytes again under a new name; nothing revives a retired name);
+- a retired copy stays on the server for a month: `restore`, `payload verify` and a writer's recovery read it (checked by hash),
+  so a restore that started before the entry still finds its object. `gc` deletes it only after the entry that retired it is a month
+  old on the **server's** time, and only names the head's indexes no longer list;
+- the tips the run saw are written into the same entry (`seen`); the next run compares them with the remote's refs
+  (a deleted or rewritten branch or tag needs `--payload-accept-rewrite`, `--payload-keep` expiry needs `--payload-accept-loss`);
 - it reads the manifest of **every commit reachable from every branch and tag of the remote**
-  (fetched into a scratch repository, with `SEAFILE_STRICT_REFS=1` so the helper's
-  listing fails rather than skip a ref it cannot read -- a skipped branch would make
-  its objects look unused: an entry of an unknown type, a name git refuses, a ref
-  nested deeper than the walk goes and a ref file that holds no object id all stop
-  it; a Seafile conflict copy is refused separately, below), plus the local vault's refs when `--vault`
-  is given -- which must be a vault, and whose fetch must succeed -- because an
-  un-pushed local snapshot may name objects already uploaded. The vault is read
-  where it lies (its object store is an alternate of the scratch repository, so
-  the fetch copies nothing); the remote's packs are downloaded, so the run is
-  refused first when the temporary directory's volume cannot hold them;
-- a manifest it cannot read, or of a format it does not know, stops it: "cannot
-  parse" is never "references nothing";
-- Seafile conflict copies under `refs/` stop it (a snapshot reachable only from one
-  is invisible to git);
-- it refuses to act when it found no manifest at all;
-- it deletes only 64-hex names and `<64 hex>.part-<token>` temporaries: the temporaries of
-  interrupted uploads go through the same two phases as unreferenced objects, while strangers
-  (names that are neither) are reported and left alone;
-- it reports any object a manifest names that is **missing** from the server.
+  (fetched into a scratch repository with `SEAFILE_STRICT_REFS=1`: a ref it cannot read stops it), plus the local vault's refs
+  when `--vault` is given (it must be a vault; an un-pushed local snapshot may name objects already uploaded). The vault is
+  read where it lies; the remote's packs are downloaded, so the run is refused first when the temporary volume cannot hold them;
+- a manifest it cannot read, or of a format it does not know, stops it ("cannot parse" is never "references nothing"); it
+  refuses when it found no manifest at all; Seafile conflict copies and numbered copies under `refs/` stop it;
+- **a short or stale listing never drops a referenced name** from an index: a listed name the folder does not show is dropped
+  only when no snapshot references its hash (class D);
+- names no index lists are reported as `unnamed:` and left alone, as are names that are not objects; `probe-*` files of a killed
+  link probe a day old are removed;
+- it reports any object a manifest names that is **missing** from the server, and says when the repository records large
+  files as **lost** (a hash no copy and no source could supply when the push that needed it was made).
 
-`--payload-keep N` is the expiry policy: only the newest N snapshots of each branch
-and tag count as using objects, so older snapshots' exclusive objects become
-unused and go through the same two phases (those snapshots then fail to restore,
-naming the missing object). Without it every snapshot is kept for ever.
+`--payload-keep N` is the expiry policy: only the newest N snapshots of each branch and tag count as using objects, so older
+snapshots' exclusive objects become unused and are taken out of use the same way (those snapshots then fail to restore, naming the
+missing object, once `gc` has deleted it a month later). Without it every snapshot is kept for ever.
 
-Deleting frees quota at once; disk is freed only after the library's history
-expires and the server's GC runs (measured). Recommended library setting: a short
-history (days), as a safety net for a mistaken delete.
+Deleting frees quota when `gc` runs; disk is freed only after the library's history expires and the server's GC runs (measured).
+Recommended library setting: a short history (days), as a safety net for a mistaken delete.
 
 ### D10. Views — **removed in 0.12**
 
@@ -325,7 +311,7 @@ remembered; measured once for a new vault),
 `--payload-jobs N` (exactly N uploads at once; default: found by measuring -- starts at 3,
 climbs while the aggregate rate grows, up to 16, backs off on a 429/502/503/504; either way a
 pushed-back object is queued again, at most twice, and a typed N is never lowered; measured
-on the test server: 1 upload 27 MiB/s, 2 about 40, 4 about 45, 8 about 62, 12 about 65), `payload gc`, `--payload-delete`, `--payload-grace-days N`.
+on the test server: 1 upload 27 MiB/s, 2 about 40, 4 about 45, 8 about 62, 12 about 65), `payload gc`, `--payload-delete`.
 Combinations that would be silently ignored are refused. **A vault with nothing typed and nothing remembered uses `auto`, unless the remote's manifest records another rule: then it is refused and told to name the flag (D13)** (review 9fe723f, fable-D3: the two read as a contradiction). An explicit
 `--payload-min-size` is incompatible with `--no-push`. **A `--no-push` run on a vault whose
 last snapshot used payload mode is refused** (R10 wins over "a default is not a request": a
@@ -444,7 +430,7 @@ data, or surprise. Disposition is one of **fixed**, **handled**, **specified**
 | A3 | File edited after hashing, before upload | bytes under another content's name | **fixed** (the first handling was wrong, see 6.1): D5 hashes the bytes as they are sent |
 | A4 | Same-size edit within the timestamp granularity | cached hash would be trusted | **handled**: D6 racy rule against the filesystem's hash time (a share's own clock, measured by a probe file), plus inode, device and the change time (on NTFS the real one, not `st_ctime`, which is the creation time); `test_a_file_edited_within_the_racy_window_is_rehashed`, `test_a_share_whose_clock_is_behind_does_not_vouch_for_a_fresh_edit`, `test_the_change_time_in_the_key_moves_on_a_real_in_place_edit` |
 | A5 | mtime restored by a copy tool (`cp -p`, `robocopy`) | cache trusted, content differs | **handled**: inode in the cache key catches most; `--payload-rehash` for the rest |
-| A6 | Another machine's un-pushed snapshot references an object; retention deletes it | data loss | **handled within the grace period**: D9 sets aside and deletes later, over every branch and tag of the remote plus the local vault's (which must be one). Another machine's objects that are uploaded but not pushed are invisible to this machine's retention; they are left alone while younger than `--payload-grace-days`, a set-aside one is renamed back once referenced, and a push re-checks and re-uploads what is missing (source unchanged) or refuses. Run retention from one machine. A machine offline for longer than the grace period loses the objects it uploaded but did not push: if the source file changed meanwhile, its push is refused naming the snapshot, and the bytes of that intermediate version are gone |
+| A6 | Another machine's un-pushed snapshot references an object; retention deletes it | data loss | **handled (0.12)**: a snapshot run's uploads are named by no index until a push lists them, so a cleanup cannot see them as unused, and a cleanup deletes nothing: it takes unlisted-by-snapshots objects out of use and `gc` deletes them a month later, after the entry that retired them is a month old on the server's time. A push that finds its object retired recovers it from the retired copy (downloaded, checked, uploaded under a new name); a hash no copy and no source can supply is recorded as lost and the run ends in an error naming it. Run retention with `--vault <the long-lived vault>` so its un-pushed snapshots count as using objects. |
 | A7 | Run interrupted after upload, before push | orphan objects | **handled**: harmless, reused (D5) |
 | A8 | An object is truncated or altered on the server, same size | upload skipped as "present"; backup silently bad until a restore | **handled**: the tool no longer creates this state itself (D5); `payload verify [N\|all]` downloads and hashes a sample of the newest snapshot's objects; schedule it as a drill |
 | A9 | `(SFConflict ...)` copies appear next to an object | listing sees a non-hash name | **handled**: ignored, not collected (delete by hand; it costs quota at full size) |
