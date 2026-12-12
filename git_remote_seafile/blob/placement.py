@@ -23,7 +23,10 @@ from . import overlay as ov
 from .store import Store, StoreError
 
 #: folders an operating system or a desktop runs things from, whatever they are called in a store (compared case-folded)
-STARTUP_FOLDERS = frozenset({"appdata", "library", "start menu", "startup", "launchagents", "launchdaemons"})
+STARTUP_FOLDERS = frozenset({"appdata", "library", "start menu", "startup", "launchagents", "launchdaemons", "windowspowershell", "powershell", "bin"})
+
+
+UNKNOWN_ACCOUNT = "unknown-writer"
 
 
 def top_of(path: str) -> str:
@@ -69,6 +72,8 @@ class Placement:
     def apart(self, path: str) -> "str | None":
         """The account whose folder *path* goes into, or ``None`` when it is restored in place."""
         who = self.writer_of.get(path)
+        if path in self.unknown:                     # the server did not say who wrote it: that is not "this account" (round 3, F6)
+            return UNKNOWN_ACCOUNT
         if who is None or who == self.me:
             return None
         if top_of(path) in self.my_tops and not risky(path):
@@ -95,14 +100,16 @@ def read(store: Store, st: Any, view: "dict[str, Any]", me: str, store_name: str
     for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
         who = writer(layer)
         entries = ov.entries_of(layer)
-        if who == me:
-            found.my_tops.update(top_of(p) for p in entries)
         for path, ent in entries.items():
             if path in view and path not in found.writer_of and path not in found.unknown and ent[0] == view[path][0]:
                 if who is None:
                     found.unknown.add(path)
                 else:
                     found.writer_of[path] = who
+    found.my_tops = {top_of(p) for p, w in found.writer_of.items() if w == me}          # a top folder counts while this account still has a file in it, not for ever
+    for path in found.unknown:
+        found.foreign.add(path)
+        found.other_account[path] = UNKNOWN_ACCOUNT
     for path, who in found.writer_of.items():
         if who != me:
             found.foreign.add(path)

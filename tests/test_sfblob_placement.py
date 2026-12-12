@@ -101,5 +101,22 @@ class ThePlacement(_Cli):
         self.assertNotIn("not put in place", err)
 
 
+class TheRuleFailsClosed(unittest.TestCase):
+    """Round 3, F6: a writer the server did not name is not this account, and a top folder counts only while this account still has a file in it."""
+
+    def test_an_unknown_writer_goes_apart(self):
+        found = placement.Placement("lib", "me@x")
+        found.unknown.add("docs/a.txt")
+        self.assertEqual(found.apart("docs/a.txt"), placement.UNKNOWN_ACCOUNT)
+
+    def test_the_account_that_wrote_it_is_never_apart(self):
+        found = placement.Placement("lib", "me@x", writer_of={"docs/a.txt": "me@x"})
+        self.assertIsNone(found.apart("docs/a.txt"))
+
+    def test_powershell_profiles_and_a_bin_folder_are_risky(self):
+        for path in ("Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1", "Documents/PowerShell/profile.ps1", "bin/git"):
+            self.assertTrue(placement.risky(path), path)
+
+
 if __name__ == "__main__":
     unittest.main()

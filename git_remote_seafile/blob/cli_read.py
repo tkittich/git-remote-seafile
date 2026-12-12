@@ -221,12 +221,11 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     plans = [(typed, _resolve(m, entry, known, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
     place: "placement.Placement | None" = None
     apart_count: "dict[str, int]" = {}
-    if not args.output:                                                                      # -o DIR is the person's own choice of a place; anything else is checked for another account's files
-        me = placement.account(store)
-        if me is None:
-            p.note("Note: the server did not say which account this is, so files another account wrote could not be told apart; they are restored in place as always")
-        else:
-            place = placement.read(store, st, view, me, name)
+    me = placement.account(store)                                                            # who wrote what is worked out for every get: -o DIR chooses the place, never the execute bit
+    if me is None:
+        p.note("Note: the server did not say which account this is, so files another account wrote could not be told apart; they are restored in place as always")
+    else:
+        place = placement.read(store, st, view, me, name)
     for typed, tgt in plans:
         if tgt.route == "name":                                                                 # a path needs no comment; a stored name says what it was taken for
             p.line(f"{typed}: used as a stored name ({tgt.name or 'the whole store'})")
@@ -259,11 +258,11 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 problems.append(f"{stored}: {exc}")
                 failed += 1
                 continue
-            account = place.other_account.get(stored) if place is not None else None
+            account = place.other_account.get(stored) if place is not None and not args.output else None
             if account is not None and place is not None:                                    # another account's file, outside what this account also put to: never in place
                 dest_root = os.path.join(home, place.from_folder(account))
                 try:
-                    target = names.restore_path([c.lstrip("+") if i == 0 else c for i, c in enumerate(stored.split("/"))], dest_root, flavor)
+                    target = names.restore_path([("root-" + c[1:] if c.startswith("+") else c) if i == 0 else c for i, c in enumerate(stored.split("/"))], dest_root, flavor)
                 except NamesError as exc:
                     problems.append(f"{stored}: {exc}")
                     failed += 1
@@ -351,8 +350,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         for account, count in sorted(apart_count.items()):
             p.note(f"Note: {_n(count, 'file')} written by {account} {'was' if count == 1 else 'were'} not put in place: they are under {os.path.join(home, place.from_folder(account))} "
                    f"(another account's file goes into your own folders only below a top folder you have also put to, never under a dot name or a startup folder); move what you want by hand")
-        if place.unknown:
-            p.note(f"Note: the server did not say who wrote {_n(len(place.unknown), 'file')}; they were restored in place as always")
+        if place.unknown and args.output:
+            p.note(f"Note: the server did not say who wrote {_n(len(place.unknown), 'file')}: none of them was made runnable")
     if transport:
         p.note("Hint: check your network connection and run the same command again; what is already there is skipped")
     if not args.dry_run:

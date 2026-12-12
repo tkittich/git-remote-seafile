@@ -430,7 +430,7 @@ class Store:
             return "refuse", "a layer that others were built on is listed after its expires (a store copied by upload or sync loses its timestamps)"
         # ``origin`` is written once, before the first layer: listed at or after any layer's deadline, the store was listed again as a whole.
         born = min((x.mtime for x in self.settings if x.obj["name"] == "origin"), default=None)
-        if born is not None and any(born >= x.obj["expires"] for x in (*self.layers, *self.undos)):
+        if born is not None and any(born >= x.obj["expires"] for x in self.layers):          # an undo's own `expires` is a writer's word and decides nothing (round 3, R3-PROOF 6)
             return "refuse", "the store's first record is listed after a later record's expires (a store copied by upload or sync loses its timestamps)"
         known = {i for x in self.layers for i in x.obj.get("supersedes", ())}          # late layers their own writer replaced: litter, not a sign of a copy
         late = sum(1 for x in lates if x.id not in known)

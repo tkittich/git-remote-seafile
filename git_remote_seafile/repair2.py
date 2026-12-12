@@ -7,6 +7,7 @@ entry.  A failed download proves nothing: it is an error, not damage.
 
 from __future__ import annotations
 
+import hashlib
 import sys
 import tempfile
 from dataclasses import replace
@@ -68,13 +69,15 @@ def _unreadable_indexes(client: SeafileClient, repo_id: str, base: str, state: r
     """The large-file indexes the head names that cannot be read and hash-checked.  A failed *read* of the server is an error, not damage."""
     bad: list[repolog.Listed] = []
     for listed in state.indexes:
-        try:
-            lists2.read_list(client, repo_id, base, listed.name, listed.sha256)
-        except (SeafileAPIError, ValueError):
+        for _look in range(2):                                          # judged on two complete reads, like a pack
             try:
-                lists2.read_list(client, repo_id, base, listed.name, listed.sha256)          # judged on two reads, like a pack
-            except (SeafileAPIError, ValueError):
-                bad.append(listed)
+                data = client.get_file_bytes(repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}/{listed.name}", max_bytes=lists2.MAX_LIST_BYTES)
+            except SeafileAPIError as exc:
+                raise CannotTell(f"{listed.name} could not be read ({exc}); nothing was changed: run repair again") from exc
+            if data is not None and hashlib.sha256(data).hexdigest() == listed.sha256:
+                break
+        else:
+            bad.append(listed)
     return bad
 
 
@@ -169,7 +172,8 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
 
             def clear(parent: "repolog.State | None", seq: int) -> repolog.State:
                 assert parent is not None
-                return replace(parent, broken=tuple(n for n in parent.broken if n not in names))
+                judged = {n for n in names if parent.refs.get(n) == state.refs.get(n)}          # a ref someone has pushed to since was not looked at: it stays recorded
+                return replace(parent, broken=tuple(n for n in parent.broken if n not in judged))
 
             try:
                 won = repolog.commit(client, repo_id, base, clear, started_from=repolog.start_of(head))

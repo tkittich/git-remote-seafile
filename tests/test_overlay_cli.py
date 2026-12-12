@@ -32,6 +32,16 @@ class _Cli(_WithAStore):
         self.cwd = str(self.home)
         self.machine = overlay_cli.Machine(home=str(self.home), config_dir=self.cfg, cwd=lambda: self.cwd, env={}, label="m1", open_store=lambda address: self.store,
                                            now=self.now)
+        real_listing = self.store._listing
+
+        def as_the_servers(path, **k):                                 # a real server says who wrote every file; the stub does not, so these tests are written by the stub's own account
+            listing = real_listing(path, **k)
+            if listing is not None and "/layers/" in path:
+                for e in listing.entries:
+                    e.setdefault("modifier_email", "e2e@example.com")
+            return listing
+
+        self.store._listing = as_the_servers                           # type: ignore[method-assign]
 
     def sf(self, *argv: str, machine: "overlay_cli.Machine | None" = None) -> "tuple[int, str, str]":
         out, err = io.StringIO(), io.StringIO()

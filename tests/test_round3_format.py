@@ -118,5 +118,25 @@ class AListNameIsTheShapeWritersMake(unittest.TestCase):
             repolog._check("", bad)
 
 
+class AnUndoesOwnExpiresDecidesNothing(unittest.TestCase):
+    """Round 3, R3-PROOF 6: a skewed or hostile undo with ``expires`` 0 must not make ``free`` refuse for good (the deadline is the server's: the delete's listed time plus its wait)."""
+
+    def test_an_undo_that_says_it_expired_at_zero_does_not_wedge_the_verdict(self):
+        from git_remote_seafile.blob import format_v1 as fmt
+        from git_remote_seafile.blob import overlay as ov
+        tree = {"": {"mtime_ns": 0, "entries": [["x", "f", 1, 0, 0, "a" * 64]]}}
+        layer = {"v": 1, "kind": "layer", "seq": 1, "parents": [], "expires": 10**6, "machine": "m", "complete": [], "links": {"skipped": [], "followed": []}, "tree": tree}
+        lp, ld, lid = fmt.encode("layer", layer)
+        origin = {"v": 1, "kind": "setting", "nonce": "1" * 16, "seq": 0, "name": "origin", "value": "abcd", "machine": "m"}
+        op, od, _ = fmt.encode("setting", origin)
+        delete = {"v": 1, "kind": "delete", "nonce": "2" * 16, "seq": 2, "wait": 5, "machine": "m", "path": "x", "layer": None}
+        dp, dd, did = fmt.encode("delete", delete)
+        undo = {"v": 1, "kind": "undo", "nonce": "3" * 16, "seq": 3, "expires": 0, "machine": "m", "cancels": did, "paths": "all"}
+        up, ud, _ = fmt.encode("undo", undo)
+        store = ov.load([(op, 10, od), (lp, 20, ld), (dp, 30, dd), (up, 31, ud)])
+        self.assertEqual(store.verdict(None)[0], "free")
+        self.assertTrue(lid)
+
+
 if __name__ == "__main__":
     unittest.main()
