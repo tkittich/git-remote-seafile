@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import uuid
 
+from . import numbering
 from .client import SeafileClient
 
 
@@ -40,7 +41,7 @@ def write_once_problem(client: SeafileClient, repo_id: str, folder: str) -> "str
         try:
             for entry in client.list_dir(repo_id, folder, fresh=True):
                 leaf = entry.get("name", "") if isinstance(entry, dict) else ""
-                if isinstance(leaf, str) and token in leaf:               # a numbered copy puts the number before or after the name
+                if isinstance(leaf, str) and entry.get("type") != "dir" and numbering.copy_pattern(name).match(leaf):          # the probe, or a number Seafile gave it: nothing else
                     client.delete_entry(repo_id, f"{folder}/{leaf}" if folder != "/" else f"/{leaf}")
         except Exception:                                    # a probe file left behind is harmless (a uniquely named, hidden file)
             pass
