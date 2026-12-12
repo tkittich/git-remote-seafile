@@ -339,7 +339,7 @@ def restore_payload(
     client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
     rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     of = f" of {in_manifest}" if len(files) < in_manifest else ""
-    print(f"restoring {len(files)}{of} payload file(s) from {base}/objects ...", flush=True)
+    print(f"restoring {len(files)}{of} payload file(s) from {payload_upload.repo_of(base)}/payload2 ...", flush=True)
     scratch = extended_path(into / ".git" / f"grs-restore-{os.getpid()}")     # one per run
     scratch.mkdir(parents=True, exist_ok=True)
     try:
@@ -430,7 +430,16 @@ def _restore_payload_files(
                             "this filesystem treats as the same as another file's)")
             continue
         print(f"downloading [{index}/{len(files)}] {rel} ({remote_ops.human_bytes(item['size'])})", flush=True)
-        why = _download_verified(client, rid, candidate_paths(client, rid, base, sha), dest, item, scratch)
+        tried = candidate_paths(client, rid, base, sha)
+        why = _download_verified(client, rid, tried, dest, item, scratch)
+        if why is not None:
+            # The names were read once, at the start; a cleanup or a repair since then may have moved the object to a name this run does not
+            # know (3.4: one re-read).  Read the head again and try the names that are new, if there are any.
+            from git_remote_seafile import payload2
+            payload2.reset()
+            again = [path for path in candidate_paths(client, rid, base, sha) if path not in tried]
+            if again:
+                why = _download_verified(client, rid, again, dest, item, scratch)
         if why is not None:
             problems.append(f"{rel}: recorded as lost by the repository; no copy exists ({why})" if sha in lost else f"{rel}: {why}")
             continue

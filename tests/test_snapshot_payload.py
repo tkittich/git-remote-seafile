@@ -2921,6 +2921,34 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
 
+    def test_a_restore_reads_the_head_again_once_when_the_names_it_started_with_fail(self):
+        """W11: a cleanup or repair that moved an object to a new name while a restore ran must not fail the restore."""
+        from git_remote_seafile import payload2, repolog
+        self.assertEqual(self.snapshot()[0], 0)
+        key = self.object_key(self.big1)
+        old_name = key.rsplit("/", 1)[-1]
+        sha = _sha(self.big1)
+        real = snap.payload_restore._download_verified
+        done = {}
+
+        def move_then_download(client, rid, paths, dest, item, scratch):
+            if not done and item["sha256"] == sha:
+                done["x"] = True                              # the object moves after this run read the names
+                new_name = f"{sha}-5-0badc0de"
+                self.stub.files[REPO_ID][f"{self.objects}/{sha[:2]}/{new_name}"] = self.stub.files[REPO_ID].pop(key)
+                client2 = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+                repo = self.base[: -len("/payload")]
+                rid2 = client2.get_repo_id("testlib")
+                others = [n for ns in payload2.read_listing(client2, rid2, repo, self.head().state.indexes).names.values() for n in ns if n != old_name]
+                listed = payload2.write_index(client2, rid2, repo, 5, sorted(others + [new_name]))
+                self._log(lambda state: repolog.State(**{**state.__dict__, "indexes": (listed,)}))
+            return real(client, rid, paths, dest, item, scratch)
+
+        with unittest.mock.patch.object(snap.payload_restore, "_download_verified", move_then_download):
+            rc, out, err, into = self.restore("reread")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
+
     def test_the_lost_record_is_said_by_restore_verify_and_gc(self):
         """3.4: a person must not learn that large files are lost only from a failed restore."""
         from git_remote_seafile import repolog
