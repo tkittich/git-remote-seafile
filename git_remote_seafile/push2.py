@@ -17,12 +17,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
-from . import fence2, remote2, repolog
+from . import fence2, payload2, remote2, repolog
 from .client import SeafileAPIError, UploadCorruptedError
 from .config import remote_cap_key
 from .diagnose import MIB, PACK_HEADROOM, size_refusal, split_cap_bytes
 from .git_util import (
-    HEX_SHA_RE, GitError, create_packfile, get_git_dir, get_objects_to_push, is_ancestor, remove_tree, rev_parse, run_git,
+    HEX_SHA_RE, GitError, create_packfile, filter_existing_objects, get_git_dir, get_objects_to_push, is_ancestor, remove_tree, rev_parse,
+    run_git,
 )
 from .refs import is_valid_ref_name
 from .units import format_bytes
@@ -261,9 +262,30 @@ def _build_and_upload_once(helper: Any, state: "repolog.State | None", start: in
 class _Entry:
     """What one push writes into the log, built on whatever state the log has when this push's turn comes."""
 
-    def __init__(self, updates: list[Update], packs: list[repolog.Pack], exclude: "set[str]") -> None:
+    def __init__(self, updates: list[Update], packs: list[repolog.Pack], exclude: "set[str]", helper: Any = None,
+                 handoff: "repolog.Listed | None" = None) -> None:
         self.updates, self.packs, self.exclude = updates, packs, exclude
+        self.helper, self.handoff = helper, handoff
         self.stale: dict[str, str] = {}
+        self._checked: "tuple[object, set[str]] | None" = None
+
+    def _payload_rule(self, base: repolog.State, applied: "list[Update]") -> "tuple[repolog.Listed, ...]":
+        """The indexes the new entry names, after checking that they list the large files of every commit it makes newly reachable (3.4)."""
+        indexes = base.indexes
+        if self.handoff is not None and self.handoff not in indexes:
+            indexes = indexes + (self.handoff,)
+        tips = sorted({u.local for u in applied if u.local})
+        if not tips or self.helper is None:
+            return indexes
+        parents = filter_existing_objects(sorted({v for v in base.refs.values() if v}))
+        need = payload2.needed_by(run_git, tips, parents)
+        if need:
+            key = (indexes, tuple(tips))
+            if self._checked is None or self._checked[0] != key:
+                listing = payload2.read_listing(self.helper.client, self.helper.repo_id, self.helper.repo_path, indexes)
+                payload2.check_rule(need, listing.hashes(), base.lost)
+                self._checked = (key, need)
+        return indexes
 
     def __call__(self, parent: "repolog.State | None") -> repolog.State:
         base = parent if parent is not None else repolog.State(object_format=_object_format(self.updates))
@@ -290,7 +312,8 @@ class _Entry:
             else:
                 refs[upd.dst] = upd.local
         used = self.packs if any(u.local for u in applied) else []
-        return replace(base, refs=refs, packs=base.packs + tuple(used), head=_head(base, refs, applied))
+        indexes = self._payload_rule(base, applied)
+        return replace(base, refs=refs, packs=base.packs + tuple(used), indexes=indexes, head=_head(base, refs, applied))
 
 
 def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callable[[str, object], None]) -> None:
@@ -311,7 +334,7 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
             return
         start = 0 if head is None else head.top + 1
         packs, exclude = _build_and_upload(helper, state, start, updates, config_cap)
-        entry = _Entry(updates, packs, exclude)
+        entry = _Entry(updates, packs, exclude, helper, payload2.handoff_from_env())
 
         try:
             won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, entry)
@@ -324,7 +347,7 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
                 proto_error(dst, why)
                 reported.add(dst)
             return
-        except repolog.OutcomeUnknown as exc:
+        except (repolog.OutcomeUnknown, payload2.PayloadNotListed) as exc:
             for upd in updates:
                 proto_error(upd.dst, exc)
                 reported.add(upd.dst)
