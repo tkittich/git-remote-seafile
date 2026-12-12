@@ -60,6 +60,23 @@ class UpgradeCase(unittest.TestCase):
     def sha(self, rev, repo=None):
         return run_git(["rev-parse", rev], repo or self.src, self.env).stdout.strip()
 
+    def _vault_with(self, present: "list[bytes]", named: "list[bytes]", aside: "list[bytes]" = ()):
+        """Old-layout large files on the server, and a commit whose manifest names *named* (a hash with no copy is a lost one)."""
+        import hashlib
+        import json
+
+        for data in present:
+            sha = hashlib.sha256(data).hexdigest()
+            self.files[f"{REPO}/payload/objects/{sha[:2]}/{sha}"] = data
+        for data in aside:
+            sha = hashlib.sha256(data).hexdigest()
+            self.files[f"{REPO}/payload/objects/{sha[:2]}/{sha}.gc-0123456789abcdef"] = data
+        files = [{"path": f"f{n}.bin", "sha256": hashlib.sha256(d).hexdigest(), "size": len(d), "mode": "100644", "mtime_ns": 1}
+                 for n, d in enumerate(named)]
+        (self.src / ".seafile-payload").mkdir(exist_ok=True)
+        commit_file(self.src, ".seafile-payload/manifest.json", json.dumps({"format": 2, "files": files}), "snap", self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main", "refs/heads/side", "refs/tags/v1"])
+
 
 class UpgradeTests(UpgradeCase):
     def test_every_branch_tag_and_pack_moves_and_nothing_is_deleted(self):
@@ -125,23 +142,6 @@ class UpgradeTests(UpgradeCase):
         self.assertIn("conflict copies", done.stderr)
         self.assertEqual(self.files, before)
 
-    def _vault_with(self, present: "list[bytes]", named: "list[bytes]", aside: "list[bytes]" = ()):
-        """Old-layout large files on the server, and a commit whose manifest names *named* (a hash with no copy is a lost one)."""
-        import hashlib
-        import json
-
-        for data in present:
-            sha = hashlib.sha256(data).hexdigest()
-            self.files[f"{REPO}/payload/objects/{sha[:2]}/{sha}"] = data
-        for data in aside:
-            sha = hashlib.sha256(data).hexdigest()
-            self.files[f"{REPO}/payload/objects/{sha[:2]}/{sha}.gc-0123456789abcdef"] = data
-        files = [{"path": f"f{n}.bin", "sha256": hashlib.sha256(d).hexdigest(), "size": len(d), "mode": "100644", "mtime_ns": 1}
-                 for n, d in enumerate(named)]
-        (self.src / ".seafile-payload").mkdir(exist_ok=True)
-        commit_file(self.src, ".seafile-payload/manifest.json", json.dumps({"format": 2, "files": files}), "snap", self.env)
-        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main", "refs/heads/side", "refs/tags/v1"])
-
     def test_a_vaults_large_files_are_copied_inside_the_library_listed_and_the_old_ones_retired(self):
         import hashlib
 
@@ -204,6 +204,33 @@ class RerunTests(UpgradeCase):
             self.assertTrue([n for n in self.stub.files[self.rid] if "/refs.pre2-" in n], "the refs were moved")
             self.assertIn("Upgraded", upgrade2.upgrade(self.client, self.rid, REPO, say=say))
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
+    def test_a_failed_copy_of_large_files_is_finished_by_running_it_again_and_copies_only_what_is_missing(self):
+        import hashlib
+        datas = [f"large file {n}".encode() for n in range(3)]
+        self._vault_with(datas, datas)
+        say = lambda text: None  # noqa: E731
+        real = self.client.copy_entries
+        calls: "list[list[str]]" = []
+
+        def copy_then_fail(rid, source, names, target, *a, **kw):
+            calls.append(list(names))
+            if len(calls) == 2:
+                return False                      # the server refuses the second folder's batch
+            return real(rid, source, names, target, *a, **kw)
+
+        with patch.object(self.client, "copy_entries", copy_then_fail):
+            with self.assertRaises(upgrade2.UpgradeError):
+                upgrade2.upgrade(self.client, self.rid, REPO, say=say)
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO), "entry 0 is not written")
+        copied_first = {n for n in self.files if n.startswith(f"{REPO}/payload2/")}
+        calls.clear()
+        self.assertIn("Upgraded", upgrade2.upgrade(self.client, self.rid, REPO, say=say))
+        every = {hashlib.sha256(d).hexdigest() for d in datas}
+        self.assertEqual({n.rsplit("/", 1)[1] for n in self.files if n.startswith(f"{REPO}/payload2/") and "/" in n[len(REPO) + 10:]}, every)
+        self.assertTrue(copied_first <= {n for n in self.files if n.startswith(f"{REPO}/payload2/")}, "nothing copied before was removed")
+        self.assertEqual(self.head().state.lost, ())
+        self.assertEqual(len(self.head().state.indexes), 1)
 
     def test_two_upgrades_leave_one_log_and_the_second_says_so(self):
         say = lambda text: None  # noqa: E731
