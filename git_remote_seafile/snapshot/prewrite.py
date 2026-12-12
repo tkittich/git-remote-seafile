@@ -529,6 +529,18 @@ class AnchoredExclude(str):
     it left out until now, a ``.env`` among them (review r57)."""
 
 
+class TypedAnchoredExclude(AnchoredExclude):
+    """A pattern a person typed with a leading ``/`` and one name (``/private``): the top folder only, as git reads it (0.12, P17).
+    ``typed`` is the spelling the vault remembers, so that the next run reads the same words in the same way."""
+
+    typed: str
+
+    def __new__(cls, pattern: str, typed: str) -> "TypedAnchoredExclude":
+        obj = super().__new__(cls, pattern)
+        obj.typed = typed
+        return obj
+
+
 def lstat_says(path: Path) -> str:
     """``"there"``, ``"gone"`` or ``"unreadable"``: only the file system saying so makes a file gone."""
     from . import payload_restore

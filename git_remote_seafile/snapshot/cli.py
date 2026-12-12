@@ -513,6 +513,7 @@ def run_command(args: argparse.Namespace) -> int:
                 vault_config=vault_config,
                 derived=getattr(args, "derived_excludes", None),
                 default_excludes=bool(getattr(args, "default_excludes_on", False)),
+                exclude_anchor=bool(getattr(args, "exclude_anchor_on", False)),
             )
         elif not args.dry_run:
             run_settings.remember_source_only(vault, source, vault_config)

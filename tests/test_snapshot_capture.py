@@ -26,15 +26,41 @@ class _Fixture(payload._PayloadFixture):
 
 
 class PortedExcludeAnchorTests(_Fixture):
-    def test_a_slash_pattern_that_reaches_deeper_is_said(self):
+    def test_a_slash_pattern_means_the_top_folder_only_in_a_new_vault(self):
+        """P17 (decided 2026-12-10): `/private` is the top folder, as git reads it; the vault remembers that it reads it so."""
         self.write("private/a.txt")
         self.write("notes/Private/b.txt")
         self.write("keep.txt")
         rc, out, err = self.snapshot("--exclude", "/private")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("also left out notes/Private", out)
-        self.assertIn("does not limit it to the top folder", out)
-        self.assertEqual([f for f in self.vault_files() if f.endswith(("a.txt", "b.txt", "keep.txt"))], ["keep.txt"])
+        self.assertEqual(sorted(f for f in self.vault_files() if f.endswith(("a.txt", "b.txt", "keep.txt"))), ["keep.txt", "notes/Private/b.txt"])
+        self.assertNotIn("does not limit it to the top folder", out)
+        self.assertEqual(payload._git(self.vault, "config", "--get", "snapshot.excludeanchor").strip(), "true")
+        self.assertEqual(payload._git(self.vault, "config", "--get-all", "snapshot.exclude").strip(), "/private", "remembered as typed")
+        self.write("more.txt")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("private/a.txt", self.vault_files(), "the remembered pattern reads the same way on the next run")
+        self.assertIn("notes/Private/b.txt", self.vault_files())
+
+    def test_a_vault_that_remembers_a_slash_pattern_keeps_its_old_meaning_until_the_person_says_otherwise(self):
+        self.write("private/a.txt")
+        self.write("notes/Private/b.txt")
+        self.write("keep.txt")
+        self.assertEqual(self.snapshot("--exclude", "/private")[0], 0)
+        payload._git(self.vault, "config", "--unset-all", "snapshot.excludeanchor")           # a vault of 0.10: it never knew the flag
+        self.write("again.txt")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("has always meant every folder of that name at any depth", out)
+        self.assertIn("snapshot.excludeanchor true", out)
+        self.assertNotIn("notes/Private/b.txt", self.vault_files(), "nothing that was kept off the server starts to be uploaded")
+        payload._git(self.vault, "config", "snapshot.excludeanchor", "true")                  # the one confirmation
+        self.write("third.txt")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("notes/Private/b.txt", self.vault_files())
+        self.assertNotIn("private/a.txt", self.vault_files())
 
     def test_a_pattern_that_stays_at_the_top_says_nothing_more(self):
         self.assertEqual(snap.deeper_exclude_note(["private/a.txt"], ["/private"]), "")

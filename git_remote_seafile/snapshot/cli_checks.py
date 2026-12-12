@@ -31,6 +31,35 @@ def literal_exclude(path: str) -> str:
     return prewrite.AnchoredExclude("".join(f"[{ch}]" if ch in "*?[" else ch for ch in path))
 
 
+def _top_only(pattern: str) -> bool:
+    """A pattern typed as ``/name``: a leading slash, one name, no wildcard (a wildcard keeps matching at any depth)."""
+    text = str(pattern).strip().replace("\\", "/")
+    return len(text) > 1 and text.startswith("/") and not text.startswith("//") and "/" not in text[1:].rstrip("/") and not any(ch in text for ch in "*?[")
+
+
+def anchor_leading_slash(exclude: "list[str]", vault: Path, remembered: Any) -> "tuple[list[str], bool, str]":
+    """``(patterns, whether the vault reads a leading slash as the top folder, a note)``.
+
+    ``--exclude /private`` always meant "every ``private`` at any depth" here, though git reads it as the top folder only; narrowing
+    it starts **uploading** what was kept off the server (a ``.env`` among it).  So a vault decides once (``snapshot.excludeanchor``):
+    a vault that remembers such a pattern keeps the old meaning, says so, and says the one command that changes it; any other vault
+    (a new one, or one with no such pattern yet) reads the slash as git does, and remembers that."""
+    flagged = bool(remembered.get("exclude_anchor")) or vault_store._config(vault, "snapshot.excludeanchor") == "true"
+    old = [str(p) for p in (remembered.get("exclude") or []) if _top_only(str(p))]
+    if not flagged and old:
+        return exclude, False, (
+            f"Note: this vault remembers {', '.join(repr(p) for p in old[:3])}, which has always meant every folder of that name at any depth. "
+            "Git reads a leading '/' as the top folder only. To read it that way here (folders left out below the top will then be uploaded, "
+            f"so run with --dry-run first), run: git -C {vault} config snapshot.excludeanchor true")
+    out: list[str] = []
+    for pattern in exclude:
+        if _top_only(str(pattern)) and not isinstance(pattern, prewrite.AnchoredExclude):
+            out.append(prewrite.TypedAnchoredExclude(str(pattern).strip().replace("\\", "/").lstrip("/").rstrip("/"), str(pattern)))
+        else:
+            out.append(pattern)
+    return out, True, ""
+
+
 def options_for_other_commands(args: argparse.Namespace) -> list[str]:
     """Options typed on the command line that this command does not read.
 
@@ -220,6 +249,9 @@ def resolve_snapshot_settings(
     # An absolute path of a folder in the source means that folder (it matched nothing, and the
     # "excluded" file was committed with exit 0: review c305b0a, fable-S1-3).
     exclude = [exclude_relative_to(pattern, source) for pattern in exclude]
+    exclude, args.exclude_anchor_on, anchor_note = anchor_leading_slash(exclude, vault, remembered)
+    if anchor_note:
+        print(anchor_note, flush=True)
     # Typed on this command line, else what the vault remembered (a default is not a
     # request, but a choice the vault already holds is repeated).  What it expands to
     # is worked out again on every run and is not itself remembered, so a directory

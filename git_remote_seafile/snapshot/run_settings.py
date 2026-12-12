@@ -121,6 +121,7 @@ class _Remembered(TypedDict, total=False):
     branch: str
     exclude: list[str]
     default_excludes: bool
+    exclude_anchor: bool
 
 
 def remembered_settings(vault: Path, source: Path) -> _Remembered:
@@ -174,6 +175,8 @@ def remembered_settings(vault: Path, source: Path) -> _Remembered:
     excludes = [v for v in config.get("snapshot.exclude", []) if v]
     if excludes:
         remembered["exclude"] = excludes
+    if first("snapshot.excludeanchor") == "true":
+        remembered["exclude_anchor"] = True
     if first("snapshot.defaultexcludes") == "true":
         remembered["default_excludes"] = True
     return remembered
@@ -218,6 +221,7 @@ def remember_settings(
     vault_config: dict[str, list[str]] | None = None,
     derived: "list[str] | None" = None,
     default_excludes: bool = False,
+    exclude_anchor: bool = False,
 ) -> None:
     """Persist the resolved choices into the vault's own config.
 
@@ -257,9 +261,11 @@ def remember_settings(
         # order (SNAP-12).
         # Only what a person typed: what --default-excludes expanded to is worked out
         # again on every run, and the choice itself is the next key.
-        ("snapshot.exclude", [e for e in dict.fromkeys(exclude) if e not in set(derived or ())], False),
+        ("snapshot.exclude", [getattr(e, "typed", e) for e in dict.fromkeys(exclude) if e not in set(derived or ())], False),
         ("snapshot.defaultexcludes", ["true"] if default_excludes else [], False),
     ]
+    if exclude_anchor:             # never cleared by a run: only a person removes it
+        settings.append(("snapshot.excludeanchor", ["true"], False))
     suppressed = {key for key, value in (("snapshot.remote", remote),
                                          ("snapshot.coderemote", code_remote))
                   if value is _UNSET}
