@@ -406,6 +406,8 @@ def _server_tested(helper: Any, specs: list[str], reported: set[str], proto_erro
     """The first push into a new repository tests the server once (``servertest``); ``False`` after saying why the push cannot go on."""
     from . import servertest
 
+    if not any((helper._split_spec(spec) or (False, "", ""))[1] for spec in specs):          # a delete into a place with no log writes nothing, so it tests nothing
+        return True
     try:
         helper.client.mkdir_p(helper.repo_id, helper.repo_path)
         problem = servertest.write_once_problem(helper.client, helper.repo_id, helper.repo_path)

@@ -13,6 +13,22 @@ from git_remote_seafile.cli import _COMMANDS, main, print_command_help
 from git_remote_seafile.client import SeafileAuthError
 
 
+
+_SERVER_TEST = None
+
+
+def setUpModule():
+    """The doctor's write-once probe is tested in test_servertest; these tests drive `doctor` with a mock client that stores nothing."""
+    global _SERVER_TEST
+    import unittest.mock
+    _SERVER_TEST = unittest.mock.patch("git_remote_seafile.servertest.write_once_problem", return_value=None)
+    _SERVER_TEST.start()
+
+
+def tearDownModule():
+    _SERVER_TEST.stop()
+
+
 class TestDoctor(unittest.TestCase):
     def _run(self, url=None, landed=b"git-seafile doctor", listing=(), **overrides):
         client = MagicMock()

@@ -57,6 +57,24 @@ class CommandTests(unittest.TestCase):
                 self.assertNotEqual(done.returncode, 0)
                 self.assertIn("no lock in the 0.12 format", done.stderr)
 
+    def test_gc_by_an_account_that_is_not_the_owner_says_it_deletes_no_folder(self):
+        """W15: said before anything is deleted, so the person knows why an old copy of the refs is still there."""
+        import contextlib
+        import io
+        import os
+        from unittest.mock import patch
+
+        from git_remote_seafile import cli
+
+        self.new_format()
+        out = io.StringIO()
+        with patch.dict(os.environ, self.env), \
+                patch.object(SeafileClient, "hidden_history_risk", return_value="this account is not the library's owner"), \
+                contextlib.redirect_stdout(out):
+            code = cli._cmd_gc([URL])
+        self.assertEqual(code, 0, out.getvalue())
+        self.assertIn("Note: this account is not the library's owner; this run deletes no folder.", out.getvalue())
+
     def test_the_removed_gc_options_say_what_to_do(self):
         self.new_format()
         for option, words in (("--prune", "gc --full"), ("--tail", "merges small packfiles by itself"), ("--min-packs=3", "seafile.gcthreshold")):

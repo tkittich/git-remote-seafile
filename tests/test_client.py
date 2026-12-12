@@ -2717,6 +2717,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
 
         reviewed = {
             ("git_remote_seafile/cli.py", "_doctor"): "probe read-back; absence is the failure",
+            ("git_remote_seafile/servertest.py", "write_once_problem"): "the probe's own read-back: absence is the verdict, said by name",
             ("git_remote_seafile/cli.py", "_cmd_set_head"): "the old value is only printed; the read-back fails on None",
             ("git_remote_seafile/helper.py", "_remote_hash_width"): "only refs it listed",
             ("git_remote_seafile/helper.py", "cmd_list"): "HEAD unreadable omits @ref only",
@@ -2761,7 +2762,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
                          "here with the reason absence is safe")
         # A second raw read inside a function that is already listed is a new question, not the
         # reviewed one (review 9fe723f, fable-G2.1): the reasons above were written for these counts.
-        reviewed_calls = {("git_remote_seafile/helper.py", "_publish_ref"): 3,   # the CAS read, again after the head, the read-back
+        reviewed_calls = {("git_remote_seafile/servertest.py", "write_once_problem"): 2, ("git_remote_seafile/helper.py", "_publish_ref"): 3,   # the CAS read, again after the head, the read-back
                           ("git_remote_seafile/cli.py", "_cmd_set_head"): 2}   # the old value, the read-back
         more = {key: n for key, n in found.items() if n != reviewed_calls.get(key, 1)}
         self.assertEqual(more, {}, "a listed function gained (or lost) a raw read: classify it "
