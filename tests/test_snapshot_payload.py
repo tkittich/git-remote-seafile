@@ -2411,6 +2411,8 @@ class PayloadRetentionTests(_PayloadFixture):
         (self.src / "reuse.bin").write_bytes(os.urandom(2600))
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
+        self.assertIn("bringing back 1 payload object(s) that a cleanup took out of use", out)     # W2: the retired copy is the only source
+        self.assertEqual(self.head().state.lost, (), "nothing is recorded as lost while a retired copy holds the bytes")
         self.forget(31)
         sha = _sha(reuse)
         self.assertTrue([k for k in self.server_files() if f"/{sha}-" in k], "the bytes the earlier snapshot needs are still held")
