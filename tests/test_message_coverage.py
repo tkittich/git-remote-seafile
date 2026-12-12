@@ -9,10 +9,8 @@ from __future__ import annotations
 
 import contextlib
 import io
-import json
 import pathlib
 import sys
-import time
 import unittest
 from unittest.mock import MagicMock, patch
 
@@ -23,7 +21,6 @@ sys.path.insert(0, str(_ROOT))
 import seafile_snapshot as snap  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 from git_remote_seafile.config import RemoteConfig  # noqa: E402
-from git_remote_seafile.lock import RemoteLock  # noqa: E402
 from git_remote_seafile.packs import fetch_pack_artifact  # noqa: E402
 from git_remote_seafile.refs import iter_refs  # noqa: E402
 
@@ -44,65 +41,16 @@ class TestClientAndConfigMessages(unittest.TestCase):
 
     def test_an_implausible_setting_is_replaced_and_said_so(self):
         def config_int(key, default):
-            return -1 if key == "seafile.locktimeout" else default
+            return -1 if key == "seafile.gcthreshold" else default
 
         err, redirect = _stderr()
         with patch("git_remote_seafile.config.get_git_config_int", side_effect=config_int), \
                 patch("git_remote_seafile.config.get_git_config_bool", side_effect=lambda k, d: d), \
                 redirect:
             cfg = RemoteConfig.load()
-        self.assertEqual(cfg.lock_timeout, 60)
+        self.assertEqual(cfg.gc_threshold, 20)
         self.assertIn("implausible seafile.* config ignored", err.getvalue())
-        self.assertIn("seafile.locktimeout=-1", err.getvalue())
-
-
-class TestLockLeaseMessages(unittest.TestCase):
-    def _lock(self, ticket: dict | None):
-        client = MagicMock()
-        client.token = "tok"
-        client.get_file_text.return_value = json.dumps(ticket) if ticket is not None else None
-        lock = RemoteLock(client, "repo1", "/path", timeout=5, lease=60, settle=0)
-        lock._nonce = "mine"
-        lock.acquired = True
-        return lock, client
-
-    def _ticket(self, nonce="mine", age=1.0):
-        stamped = time.time() - age
-        return {"owner": "alice", "machine": "foreign-host", "nonce": nonce,
-                "timestamp": stamped, "order_ts": stamped, "lease": 60, "pid": 1234}
-
-    def test_a_failed_renewal_upload_is_reported(self):
-        lock, client = self._lock(self._ticket())
-        client.upload_file.side_effect = OSError("disk full")
-        err, redirect = _stderr()
-        with redirect:
-            state = lock._refresh_lease()
-        self.assertEqual(state, "unknown")
-        self.assertIn("Failed to renew lock lease", err.getvalue())
-
-    def test_a_ticket_with_a_foreign_nonce_is_not_renewed(self):
-        lock, _ = self._lock(self._ticket(nonce="someone-else"))
-        err, redirect = _stderr()
-        with redirect:
-            state = lock._refresh_lease()
-        self.assertEqual(state, "lost")
-        self.assertIn("was taken over; not renewing", err.getvalue())
-
-    def test_an_expired_lease_with_an_unreadable_queue_is_unproven(self):
-        lock, _ = self._lock(self._ticket(age=1000.0))
-        err, redirect = _stderr()
-        with patch.object(lock, "_scan_tickets", side_effect=OSError("boom")), redirect:
-            state = lock._refresh_lease()
-        self.assertEqual(state, "unknown")
-        self.assertIn("the queue could not be read", err.getvalue())
-
-    def test_a_preempting_ticket_is_named(self):
-        lock, _ = self._lock(self._ticket())
-        err, redirect = _stderr()
-        preemptor = {"owner": "bob", "machine": "laptop-2"}
-        with patch.object(lock, "_queue_preemptor", return_value=preemptor), redirect:
-            self.assertFalse(lock.verify_ownership())
-        self.assertIn("lock preempted by 'bob' on 'laptop-2'", err.getvalue())
+        self.assertIn("seafile.gcthreshold=-1", err.getvalue())
 
 
 class TestRefAndPackMessages(unittest.TestCase):

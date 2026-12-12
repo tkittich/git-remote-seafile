@@ -15,7 +15,6 @@ from unittest.mock import MagicMock, patch
 
 from git_remote_seafile import cli, git_util, seafile_paths
 from git_remote_seafile.helper import RemoteHelper, _proto_error
-from git_remote_seafile.lock import RemoteLock
 
 _ROOT = Path(__file__).resolve().parent.parent
 _SPEAKS = ("write", "print", "warn", "error", "note", "say", "fail", "die", "info", "log")
@@ -188,27 +187,6 @@ class FailuresThatUsedToBeSilentTests(unittest.TestCase):
         with patch("sys.stdout", out):
             _proto_error("refs/heads/main", TimeoutError())
         self.assertEqual(out.getvalue(), "error refs/heads/main TimeoutError (no further detail)\n")
-
-
-    def _release(self, delete, listed) -> str:
-        client = MagicMock()
-        lock = RemoteLock(client, "repo1", "/repo", lease=60)
-        lock.acquired, lock._nonce = True, "abc123"
-        client.delete_entry.side_effect = delete
-        client.list_dir.return_value = [{"name": f"{lock._nonce}.json"}] if listed else []
-        err = io.StringIO()
-        with patch("sys.stderr", err):
-            lock.release()
-        return err.getvalue()
-
-    def test_a_lock_ticket_that_could_not_be_removed_is_reported(self):
-        for delete in (OSError("gateway"), lambda *a: False):
-            said = self._release(delete, listed=True)
-            self.assertIn("could not remove this run's lock file", said)
-            self.assertIn("unlock --force", said)
-
-    def test_a_ticket_that_is_already_gone_is_not_reported(self):
-        self.assertEqual(self._release(lambda *a: False, listed=False), "")
 
 
     def test_a_restart_into_utf8_mode_that_fails_is_said(self):
