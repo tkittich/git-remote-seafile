@@ -281,15 +281,6 @@ def read_seen_tips(client: Any, rid: str, base: str) -> dict[str, str]:
     return {k: v for k, v in data.items() if isinstance(k, str) and isinstance(v, str)}
 
 
-def say_undated(unused: "set[str]", changed: "dict[str, float]") -> None:
-    """An unused object the listing gave no time for is never old enough; say that it stays."""
-    undated = len(unused - set(changed))
-    if undated:
-        print(f"Warning: the server gave no modification time for {undated} unused object(s), so "
-              "their age is unknown and they are never set aside or deleted. A proxy that rewrites "
-              "directory listings can do this.", flush=True)
-
-
 def write_seen_tips(client: Any, rid: str, base: str, tips: dict[str, str]) -> bool:
     return _write_json_marker(client, rid, base, _SEEN_NAME, tips)
 

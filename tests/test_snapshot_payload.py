@@ -211,10 +211,6 @@ class _PayloadFixture(unittest.TestCase):
                    now=None if days is None else time.time() + days * DAY)
         return report
 
-    def age_runs(self, days: float) -> None:
-        """Make every retention run file look *days* old: what is set aside has waited that long."""
-        self._age(f"{self.base}/gc-runs/", days)
-
     def age_objects(self, days: float = 30) -> None:
         self._age(f"{self.objects}/", days)
 
@@ -224,7 +220,15 @@ class _PayloadFixture(unittest.TestCase):
                 self.stub.mtimes[(REPO_ID, key)] = int(time.time() - days * DAY)
 
     def aside(self, key: str) -> "list[str]":
-        return [k for k in self.server_files() if k.startswith(key + ".gc-")]
+        """``[key]`` when a cleanup has taken the object out of use (a retired *removed* list names it), else ``[]``."""
+        from git_remote_seafile import lists2
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
+        leaf = key.rsplit("/", 1)[-1]
+        for item in self.head().state.retired:
+            if item.kind == "removed" and any(n.rsplit("/", 1)[-1] == leaf for n in lists2.read_list(client, rid, repo, item.name, item.sha256)):
+                return [key]
+        return []
 
     def orphan(self, content: bytes = b"orphaned object") -> str:
         """An object the repository's index lists and no snapshot names: what a cleanup takes out of use."""
@@ -1818,16 +1822,6 @@ class PayloadHistoryReadTests(_PayloadFixture):
 
     # -- the state the delete decision rests on (REVIEW.af9e9e1 T2.1, T2.2, T8.1) -------
 
-    def test_a_fence_baseline_that_is_not_an_object_stops_the_delete(self):
-        """The wrong-shape half of S3; the unparseable half is tested in PayloadRetentionTests."""
-        orphan = self._marked_orphan()
-        self.stub.files[REPO_ID][f"{self.base}/gc-seen.json"] = b"[]"
-        self.age_runs(2)
-        rc, out, err = self.gc("--payload-delete")
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("is not an object", out + err)
-        self.assertTrue(self.aside(orphan), "nothing may be deleted without the fence")
-
 
 class LostRefConsentTests(_PayloadFixture):
     """A consent to lose a snapshot ref names what is lost (design round 52).  Until 0.10.10 the flag a
@@ -2210,27 +2204,23 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(out.count("hashing ["), 0, out)
         self.assertEqual(out.count("written by another machine"), 0)
 
-    def test_a_report_run_seeds_the_fence_baseline(self):
-        """The first delete run had nothing to compare against (ROADMAP S2).
-
-        A force push before anyone had ever deleted was invisible; a report
-        run that read the remote's history now records the tips it saw.
-        """
+    def test_a_report_records_nothing_and_a_delete_run_records_the_tips_in_the_head(self):
+        """The tips a cleanup saw are what the next one compares against (ROADMAP S2); they live in the log's head,
+        written by the cleanup's own entry, so no machine and no side file holds the fence."""
         self.assertEqual(self.snapshot()[0], 0)
-        seen_key = f"{self.base}/gc-seen.json"
-        self.assertNotIn(seen_key, self.server_files())
-        rc, out, err = self.gc()   # report only: no --payload-delete, no --vault
+        self.assertEqual(self.head().state.seen, {})
+        rc, out, err = self.gc()   # report only
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("fence baseline", out)
-        seeded = json.loads(self.stub.files[REPO_ID][seen_key])
-        self.assertIn("refs/heads/snapshot", seeded)
-        # The weekly vault-only report must not rewrite the baseline.
-        before = self.stub.files[REPO_ID][seen_key]
+        self.assertEqual(self.head().state.seen, {}, "a report writes no entry")
+        self.orphan()
+        self.assertEqual(self.gc("--payload-delete")[0], 0)
+        seen = self.head().state.seen
+        self.assertEqual(seen.get("refs/heads/snapshot"), self.remote_ref("refs/heads/snapshot"))
+        # The weekly vault-only report after a push must not rewrite the record.
         _git(self.vault, "config", "snapshot.payloadgcreport", str(time.time() - 8 * 86400))
         (self.src / "small.txt").write_bytes(b"force a snapshot\n")
         self.assertEqual(self.snapshot()[0], 0)
-        self.assertEqual(self.stub.files[REPO_ID][seen_key], before,
-                         "the vault-only report rewrote the fence baseline")
+        self.assertEqual(self.head().state.seen, seen, "the vault-only report rewrote the record")
 
     def test_a_report_that_may_not_see_the_whole_history_seeds_no_baseline(self):
         """gemini-4-hydrogen-E6 (review 134c8af): a Pro non-owner's report goes on, and a baseline
@@ -2238,7 +2228,6 @@ class PayloadRetentionTests(_PayloadFixture):
         import unittest.mock
 
         self.assertEqual(self.snapshot()[0], 0)
-        seen_key = f"{self.base}/gc-seen.json"
         with unittest.mock.patch(
             "git_remote_seafile.client.SeafileClient.hidden_history_risk",
             return_value="a folder permission hides part of this library from this account",
@@ -2246,57 +2235,16 @@ class PayloadRetentionTests(_PayloadFixture):
             rc, out, err = self.gc()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("may count live objects as unused", out)
-        self.assertNotIn("fence baseline", out)
-        self.assertNotIn(seen_key, self.server_files())
-
-    def test_an_unreadable_fence_baseline_stops_the_delete(self):
-        """`gc-seen.json` that is there but unparseable is an error (S3).
-
-        Reading it as "{}" erased the fence, and the run then wrote a fresh
-        baseline from the rewritten tips, hiding the rewrite permanently.
-        """
-        self.assertEqual(self.snapshot()[0], 0)
-        orphan = self.orphan()
-        rc, out, err = self.gc("--payload-delete")
-        self.assertEqual(rc, 0, out + err)   # the delete run sets aside and writes the baseline
-        self.stub.files[REPO_ID][f"{self.base}/gc-seen.json"] = b"not json"
-        self.age_runs(2)
-        rc, out, err = self.gc("--payload-delete")
-        self.assertNotEqual(rc, 0, out + err)
-        self.assertIn("gc-seen.json is unreadable", out + err)
-        self.assertIn("Remove the file", out + err)
-        self.assertTrue(self.aside(orphan), "nothing may be deleted without the fence")
-
-    def test_a_listed_fence_baseline_the_file_host_will_not_serve_is_not_a_first_run(self):
-        """Review 06cc623 (opus G2.2, deepseek G2.3, gemini G2.1a): a `gc-seen.json` the
-        folder lists but whose download answered 404 or an empty body read as a first
-        run.  The fence was empty, and even a report run rewrote the baseline from the
-        current tips, so a later delete went ahead over a rewritten history."""
-        self.assertEqual(self.snapshot()[0], 0)
-        for fault in ("raw_404_on", "raw_empty_on"):
-            with self.subTest(fault=fault):
-                self.assertEqual(self.gc()[0], 0)          # seeds the baseline
-                seen_key = f"{self.base}/gc-seen.json"
-                before = self.stub.files[REPO_ID][seen_key]
-                self.stub.faults[fault] = "/gc-seen.json"
-                try:
-                    for args in ((), ("--payload-delete")):
-                        rc, out, err = self.gc(*args)
-                        self.assertNotEqual(rc, 0, out + err)
-                        self.assertIn("gc-seen.json", out + err)
-                        self.assertIn("listed but its content could not be read", out + err)
-                        self.assertEqual(self.stub.files[REPO_ID][seen_key], before,
-                                         "the baseline was rewritten")
-                finally:
-                    self.stub.faults.pop(fault, None)
+        self.assertEqual(self.head().state.seen, {})
 
     def test_a_snapshot_that_lands_while_gc_is_deciding_loses_nothing(self):
         """The 0.10.9 loss: gc read the refs, another machine pushed a snapshot reusing the object
-        and checked it was there, and gc then deleted it.  Both runs ended with success."""
+        and checked it was there, and gc then deleted it.  In 0.12 the cleanup's one entry is checked against
+        the head it read: a push that landed in between stops it, and nothing is taken out of use."""
         self.assertEqual(self.snapshot()[0], 0)
         reuse = os.urandom(2500)
         key = self.orphan(reuse)
-        real, done = snap._hashes_in_history, {}
+        real, done = snap.payload_gc_run._hashes_in_history, {}
 
         def read_then_another_machine_snapshots(*args, **kwargs):
             history = real(*args, **kwargs)                  # gc has decided from the old refs
@@ -2309,28 +2257,38 @@ class PayloadRetentionTests(_PayloadFixture):
         with unittest.mock.patch.object(snap.payload_gc_run, "_hashes_in_history", read_then_another_machine_snapshots):
             rc, out, err = self.gc("--payload-delete")
         self.assertEqual(done["writer"][0], 0, done["writer"])
-        self.assertEqual(rc, 0, out + err)
-        self.assertEqual(len(self.aside(key)), 1, "set aside, never deleted in the same run")
-        rc, out, err, into = self.restore("while-aside")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("the repository changed while the cleanup was working out what is unused", out + err)
+        self.assertEqual(self.aside(key), [], "nothing was taken out of use")
+        rc, out, err, into = self.restore("while-gc-decided")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual((into / "reuse.bin").read_bytes(), reuse)
-        self.age_runs(2)
-        rc, out, err = self.gc("--payload-delete")
+        rc, out, err = self.gc("--payload-delete")           # run again: the object is in use now
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("renamed back 1", out)
+        self.forget(31)
         self.assertIn(key, self.server_files())
-        self.assertEqual(self.aside(key), [])
 
-    def test_an_object_in_use_and_set_aside_is_verified_where_it_is(self):
+    def test_a_restore_takes_an_object_a_cleanup_took_out_of_use_from_its_retired_copy(self):
+        """W8: a month's notice means the bytes are still there; a snapshot that needs them is restorable."""
+        from git_remote_seafile import lists2, payload2, repolog
         self.assertEqual(self.snapshot()[0], 0)
         key = self.object_key(self.big1)
-        self.stub.files[REPO_ID][f"{key}.gc-{'a' * 16}"] = self.stub.files[REPO_ID].pop(key)
-        rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
+        name = key.rsplit("/", 1)[-1]
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
+        head = repolog.read_head(client, rid, repo)
+        listing = payload2.read_listing(client, rid, repo, head.state.indexes)
+        keep = sorted({n for names in listing.names.values() for n in names} - {name})
+        index = payload2.write_index(client, rid, repo, head.top + 1, keep)
+        removed = lists2.write_list(client, rid, repo, "removed", head.top + 1, [f"payload2/{name[:2]}/{name}"])
+
+        def change(state):
+            return repolog.State(**{**state.__dict__, "indexes": (index,),
+                                    "retired": state.retired + (repolog.Retired(removed[0], removed[1], "removed", head.top + 1),)})
+        self._log(change)
+        rc, out, err, into = self.restore("from-retired")
         self.assertEqual(rc, 0, out + err)
-        rc, out, err = self.gc()
-        self.assertIn("set-aside object(s) are in use again", out)
-        self.assertNotIn("NOT on the server", out)
-        self.assertNotIn(key, self.server_files(), "a report changes nothing")
+        self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
 
     def test_an_object_deleted_between_the_check_and_the_push_is_put_back(self):
         """A retention run on another machine removes an object after this run
@@ -2352,22 +2310,28 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn("went missing during the push", out)
         self.assertIn(victim, self.server_files())
 
-    def test_an_object_referenced_again_before_the_second_phase_is_kept(self):
-        # Set aside, then named by a new snapshot: it is uploaded again and the aside copy goes later.
+    def test_an_object_taken_out_of_use_is_uploaded_again_when_a_snapshot_needs_it(self):
+        """No revive in the first build: a writer never moves a retired name back; it uploads under a new name
+        and the retired copy goes a month later."""
         self.assertEqual(self.snapshot()[0], 0)
         reuse = os.urandom(2500)
         key = self.orphan(reuse)
         self.assertEqual(self.gc("--payload-delete")[0], 0)
-        self.age_runs(2)
         (self.src / "reuse.bin").write_bytes(reuse)
-        self.assertEqual(self.snapshot()[0], 0)
-        self.assertIn(key, self.server_files(), "a writer does not count a set-aside copy")
-        rc, out, err = self.gc("--payload-delete")
+        rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         self.assertIn(key, self.server_files())
+        sha = _sha(reuse)
+        self.assertEqual(len([k for k in self.server_files() if f"/{sha}-" in k]), 2, "uploaded again under a new name")
+        self.forget(31)
+        self.assertNotIn(key, self.server_files(), "the retired copy goes after its month")
+        self.assertEqual(len([k for k in self.server_files() if f"/{sha}-" in k]), 1)
+        rc, out, err, into = self.restore("again")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "reuse.bin").read_bytes(), reuse)
 
-    def test_a_push_takes_back_an_object_set_aside_since_its_snapshot_was_made(self):
-        """Round 51 F1: the snapshot was not pushed when retention looked, and its file changed since."""
+    def test_a_push_after_a_cleanup_took_an_unpushed_snapshots_object_out_of_use_loses_nothing(self):
+        """Round 51 F1: the snapshot was not pushed when the cleanup looked, and its file changed since."""
         self.assertEqual(self.snapshot()[0], 0)
         reuse = os.urandom(2500)
         key = self.orphan(reuse)
@@ -2379,58 +2343,23 @@ class PayloadRetentionTests(_PayloadFixture):
         (self.src / "reuse.bin").write_bytes(os.urandom(2600))
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
-        self.assertIn(key, self.server_files())
-        self.assertEqual(self.aside(key), [])
+        self.forget(31)
+        sha = _sha(reuse)
+        self.assertTrue([k for k in self.server_files() if f"/{sha}-" in k], "the bytes the earlier snapshot needs are still held")
 
-    def test_a_missing_record_of_earlier_tips_is_said(self):
+    def test_a_cleanup_whose_entry_may_not_have_landed_deletes_nothing(self):
+        """The one entry is the only thing a cleanup writes; when its outcome is unknown nothing is deleted
+        until a later `gc` reads which way it went (class B)."""
+        from git_remote_seafile import repolog
         self.assertEqual(self.snapshot()[0], 0)
-        rc, out, err = self.gc("--payload-delete")
-        self.assertEqual(rc, 0, out + err)
-        self.assertIn("there is no record of the branches and tags", out)
-        rc, out, err = self.gc("--payload-delete")
-        self.assertEqual(rc, 0, out + err)
-        self.assertNotIn("there is no record", out, "the run before saved it")
-
-    def test_unused_objects_without_a_time_are_said_to_stay(self):
-        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            snap.payload_guards.say_undated({"a" * 64, "b" * 64}, {"a" * 64: 1.0})
-        self.assertIn("gave no modification time for 1 unused object", out.getvalue())
-        with unittest.mock.patch("sys.stdout", new_callable=io.StringIO) as out:
-            snap.payload_guards.say_undated({"a" * 64}, {"a" * 64: 1.0})
-        self.assertEqual(out.getvalue(), "")
-
-    def test_a_delete_run_whose_ref_record_does_not_save_moves_and_deletes_nothing(self):
-        self._marked_orphan()
-        self.age_runs(2)
+        self.orphan()
         before = sorted(self.server_files())
-        with unittest.mock.patch.object(snap.payload_guards, "write_seen_tips", return_value=False):
+        with unittest.mock.patch.object(repolog, "commit", side_effect=repolog.OutcomeUnknown("the reply was lost")):
             rc, out, err = self.gc("--payload-delete")
         self.assertNotEqual(rc, 0)
-        self.assertIn("could not be saved and read back", out + err)
-        self.assertEqual(sorted(self.server_files()), before)
-
-    def test_a_name_another_run_took_first_does_not_stop_the_run(self):
-        orphan = self._marked_orphan()
-        self.age_runs(2)
-        real = snap._start_run
-
-        def another_run_deletes_it(*args):
-            started = real(*args)
-            for key in self.aside(orphan):
-                del self.stub.files[REPO_ID][key]
-            return started
-
-        with unittest.mock.patch.object(snap.payload_gc_run, "_start_run", another_run_deletes_it):
-            rc, out, err = self.gc("--payload-delete")
-        self.assertEqual(rc, 0, out + err)
-        # The run goes on.  The server answers 200 to a delete of a name that is gone (tests/server_contract.py), so
-        # the count of deleted objects cannot say that another run took it first; the stub now answers the same.
-        self.assertIn("object(s)", out)
-
-    def test_a_run_is_timed_from_its_last_rename(self):
-        orphan = self._marked_orphan()
-        run = self.aside(orphan)[0].rsplit(".gc-", 1)[1]
-        self.assertEqual(self.stub.files[REPO_ID][f"{self.base}/gc-runs/{run}"], b"2\n")
+        self.assertIn("nothing is deleted until a later `gc` reads which", out + err)
+        self.assertEqual([k for k in sorted(self.server_files()) if not k.startswith("/pvault/lists2/")],
+                         [k for k in before if not k.startswith("/pvault/lists2/")])
 
     def test_gc_protects_the_objects_of_an_unpushed_local_snapshot(self):
         self.assertEqual(self.snapshot()[0], 0)
@@ -2440,15 +2369,12 @@ class PayloadRetentionTests(_PayloadFixture):
             self.assertNotEqual(self.snapshot()[0], 0)
         key = self.object_key(s2)
         self.assertIn(key, self.server_files())
-        self.age_objects()
-        for _ in range(2):
-            self.gc("--payload-delete", "--vault", self.vault)
-            self.age_runs(2)
+        self.gc("--payload-delete", "--vault", self.vault)
+        self.forget(31)
         self.assertIn(key, self.server_files(), "the local vault's snapshot must protect its object")
         # Without --vault the same object is unreferenced, which is the point.
         self.gc("--payload-delete")
-        self.age_runs(2)
-        self.gc("--payload-delete")
+        self.forget(31)
         self.assertNotIn(key, self.server_files())
 
     def test_gc_will_not_run_with_a_vault_that_is_not_one(self):
@@ -2463,13 +2389,12 @@ class PayloadRetentionTests(_PayloadFixture):
         part = f"{self.objects}/ab/{'c' * 64}.bak"   # looks like an object, is not one
         self.stub.files[REPO_ID][stranger] = b"x"
         self.stub.files[REPO_ID][part] = b"y"
-        for _ in range(2):
-            self.gc("--payload-delete")
-            self.age_runs(2)
+        self.gc("--payload-delete")
+        self.forget(31)
         self.assertIn(stranger, self.server_files())
         self.assertIn(part, self.server_files())
         rc, out, err = self.gc()
-        self.assertIn("other  : 2 entry(ies) that are not objects", out)
+        self.assertIn("unnamed: 2 upload(s)", out)
         self.assertIn("unused : 0 object(s)", out)
 
     def test_gc_refuses_when_a_ref_is_a_conflict_copy(self):
@@ -2627,9 +2552,8 @@ class PayloadRetentionTests(_PayloadFixture):
         _git(self.vault, "tag", "keep", "snapshot")
         _git(self.vault, "update-ref", "refs/heads/snapshot", s1_commit)  # the branch moves back
         key = self.object_key(s2)
-        for _ in range(2):
-            self.gc("--payload-delete", "--vault", self.vault)
-            self.age_runs(2)
+        self.gc("--payload-delete", "--vault", self.vault)
+        self.forget(31)
         self.assertIn(key, self.server_files(), "an object named only from a tag was collected")
 
     def test_gc_refuses_a_manifest_that_is_not_json(self):
@@ -2655,19 +2579,17 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn("unreadable", out + err)
         self.assertIn(orphan, self.server_files())
 
-    def test_gc_collects_the_temporaries_of_interrupted_uploads_after_the_grace_period(self):
+    def test_a_temporary_of_an_interrupted_upload_is_left_alone_and_said(self):
+        """A temporary beside its object is no object name: a cleanup never touches it and says it is there.
+        Clearing such clutter is EDGE_CASES W10 (open)."""
         self.assertEqual(self.snapshot()[0], 0)
-        part = f"{self.objects}/cc/{'c' * 64}.part-1234"   # a temporary lives beside its object
+        part = f"{self.objects}/cc/{'c' * 64}.part-1234"
         self.stub.files[REPO_ID][part] = b"half an object"
-        self.age_objects()
-        self.gc("--payload-delete")
-        self.assertTrue(self.aside(part), "set aside first, not deleted")
-        self.age_runs(2)
         rc, out, err = self.gc("--payload-delete")
         self.assertEqual(rc, 0, out + err)
-        self.assertNotIn(part, self.server_files())
-        self.assertEqual(self.aside(part), [])
-        self.assertEqual(self.object_count(), 2)
+        self.assertIn("unnamed: 1 upload(s)", out)
+        self.forget(31)
+        self.assertIn(part, self.server_files())
 
     def test_restore_sets_the_recorded_mode_and_mtime(self):
         target = self.src / "big1.bin"
@@ -3063,11 +2985,9 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertIn("unused : 0 object(s)", out)
         args = ("--payload-delete", "--payload-keep", "1",
                 "--payload-accept-loss")
-        self.age_objects()
-        self.assertEqual(self.gc(*args)[0], 0)
-        self.age_runs(2)
         rc, out, err = self.gc(*args)
         self.assertEqual(rc, 0, out + err)
+        self.forget(31)
         files = self.server_files()
         self.assertNotIn(self.object_key(versions[0]), files)
         self.assertNotIn(self.object_key(versions[1]), files)
@@ -3117,11 +3037,9 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         args = ("--payload-delete", "--payload-keep", "1",
                 "--payload-accept-loss")
-        self.age_objects()
-        self.assertEqual(self.gc(*args)[0], 0)
-        self.age_runs(2)
         rc, out, err = self.gc(*args)
         self.assertEqual(rc, 0, out + err)
+        self.forget(31)
         files = self.server_files()
         self.assertIn(self.object_key(versions[0]), files, "a tagged snapshot's object was deleted")
         self.assertNotIn(self.object_key(versions[1]), files)
