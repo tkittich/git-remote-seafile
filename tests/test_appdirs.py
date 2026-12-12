@@ -18,9 +18,10 @@ PKG = pathlib.Path(git_remote_seafile.__file__).parent
 
 class TheTable(unittest.TestCase):
     def test_windows_puts_config_in_roaming_and_cache_in_local(self):
-        env = {"APPDATA": "C:/Users/u/AppData/Roaming", "LOCALAPPDATA": "C:/Users/u/AppData/Local"}
-        self.assertEqual(appdirs.config_dir(env, "win32", HOME), Path("C:/Users/u/AppData/Roaming/git-remote-seafile"))
-        self.assertEqual(appdirs.cache_dir(env, "win32", HOME), Path("C:/Users/u/AppData/Local/git-remote-seafile"))
+        if sys.platform == "win32":          # "C:/..." is an absolute path only where Path is a Windows path (found by the Debian run, 2026-12-12)
+            env = {"APPDATA": "C:/Users/u/AppData/Roaming", "LOCALAPPDATA": "C:/Users/u/AppData/Local"}
+            self.assertEqual(appdirs.config_dir(env, "win32", HOME), Path("C:/Users/u/AppData/Roaming/git-remote-seafile"))
+            self.assertEqual(appdirs.cache_dir(env, "win32", HOME), Path("C:/Users/u/AppData/Local/git-remote-seafile"))
         self.assertEqual(appdirs.config_dir({}, "win32", HOME), HOME / "AppData" / "Roaming" / "git-remote-seafile")
 
     def test_windows_does_not_read_xdg(self):
@@ -49,8 +50,9 @@ class TheOverrides(unittest.TestCase):
 class TheLegacyConfig(unittest.TestCase):
     def test_the_old_folders_are_where_0_12_kept_them(self):
         self.assertEqual(appdirs.legacy_config_dirs({}, "linux", HOME), [HOME / ".config" / "sfblob"])
-        win = appdirs.legacy_config_dirs({"APPDATA": "C:/R", "XDG_CONFIG_HOME": "C:/X"}, "win32", HOME)
-        self.assertEqual(win, [Path("C:/X/sfblob"), Path("C:/R/sfblob")])
+        if sys.platform == "win32":          # as above: "C:/X" is absolute only on Windows
+            win = appdirs.legacy_config_dirs({"APPDATA": "C:/R", "XDG_CONFIG_HOME": "C:/X"}, "win32", HOME)
+            self.assertEqual(win, [Path("C:/X/sfblob"), Path("C:/R/sfblob")])
 
     def test_the_files_are_copied_once_the_old_ones_stay_and_a_second_call_says_nothing(self):
         with tempfile.TemporaryDirectory() as d:
