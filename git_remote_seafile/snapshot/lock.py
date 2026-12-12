@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import os
 import socket
+import sys
 import time
 from pathlib import Path
 
@@ -68,12 +69,26 @@ def process_start_token(pid: int) -> str | None:
                 return str(created.value) if ok else None
             finally:
                 kernel32.CloseHandle(handle)
+        if sys.platform == "darwin":
+            started = _run_text(["ps", "-o", "lstart=", "-p", str(pid)])          # macOS has no /proc: the start time ps prints tells a recycled pid
+            return started or None
         stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
         # the command name is in parentheses and may hold spaces: split after it
         fields = stat_line.rpartition(")")[2].split()
         return fields[19]  # field 22 of proc(5): start time in clock ticks since boot
     except (OSError, ValueError, IndexError, AttributeError):
         return None
+
+
+def _run_text(command: "list[str]") -> str:
+    """The trimmed output of a short read-only command, or "" when it cannot be run or fails."""
+    import subprocess
+
+    try:
+        done = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return done.stdout.strip() if done.returncode == 0 else ""
 
 
 def pid_is_alive(pid: int) -> bool:
@@ -168,6 +183,14 @@ def machine_token() -> str | None:
                 continue
         return ""
 
+    if sys.platform == "darwin":
+        # macOS: the platform UUID and the boot time stand for the machine id and the boot id; there is no pid namespace
+        uuid = ""
+        for line in _run_text(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"]).splitlines():
+            if "IOPlatformUUID" in line:
+                uuid = line.split("=", 1)[-1].strip().strip('"')
+        parts = [short(uuid), short(_run_text(["sysctl", "-n", "kern.boottime"])), short("")]
+        return ".".join(parts) if any(p != "-" for p in parts) else None
     try:
         namespace = os.readlink("/proc/self/ns/pid")
     except OSError:

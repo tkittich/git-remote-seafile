@@ -546,3 +546,21 @@ class UndoDeadlineTests(unittest.TestCase):
         saved = json.loads(path.read_text(encoding="utf-8"))
         self.assertNotIn("credential_store", saved)
         self.assertEqual(saved["token"], "tok")
+
+    def test_macos_has_a_process_start_token_and_a_machine_token(self):
+        """X9 of the second reviewer: without /proc, `ps` and `ioreg` stand in (the macOS commands are faked here: no macOS machine is at hand)."""
+        from unittest import mock
+        from git_remote_seafile.snapshot import lock
+
+        def fake(command):
+            if command[0] == "ps":
+                return "Sat Dec 12 10:00:00 2026"
+            if command[0] == "ioreg":
+                return '    | "IOPlatformUUID" = "AAAA-BBBB"'
+            return "{ sec = 1765000000, usec = 0 }"
+
+        with mock.patch.object(lock, "_run_text", fake), mock.patch.object(lock.sys, "platform", "darwin"), mock.patch.object(lock.os, "name", "posix"):
+            self.assertEqual(lock.process_start_token(4242), "Sat Dec 12 10:00:00 2026")
+            token = lock.machine_token()
+        self.assertIsNotNone(token)
+        self.assertEqual(len(token.split(".")), 3)
