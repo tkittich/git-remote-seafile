@@ -28,6 +28,11 @@ from .packs import is_valid_pack_name
 from .refs import is_valid_ref_name
 
 FORMAT = 2
+#: What this version can read and write.  An entry says the oldest reader (``read``) and writer (``write``) it allows; a later version that adds a
+#: field raises ``write`` (older versions then still read the repository but refuse to write it, which would drop the field) and raises ``read``
+#: only when an older reader would misread the repository.  A version that raises neither may add no field.
+READ_SUPPORTED = 1
+WRITE_SUPPORTED = 1
 #: Entries to a folder.  Part of the format: a reader finds an entry from its number.
 SHARD_SIZE = 1000
 #: A head is a few tens of kilobytes; this only bounds what a planted file can make a reader hold.
@@ -122,6 +127,8 @@ class State:
     seen: dict[str, str] = field(default_factory=dict)
     #: Old-layout files and folders already taken in by ``upgrade`` (3.5).
     taken_in: tuple[str, ...] = ()
+    #: The write version this entry demands of a writer (see ``WRITE_SUPPORTED``); a decoded entry says it, a new one never raises it.
+    write: int = 1
 
 
 @dataclass(frozen=True)
@@ -149,7 +156,7 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     """One line of JSON with sorted keys, then the SHA-256 of that line.  The second line is the entry's id."""
     body = json.dumps(
         {
-            "format": FORMAT, "seq": seq, "parent": parent, "nonce": nonce,
+            "format": FORMAT, "read": READ_SUPPORTED, "write": WRITE_SUPPORTED, "seq": seq, "parent": parent, "nonce": nonce,
             "refs": state.refs, "head": state.head, "object_format": state.object_format,
             "packs": [{"name": p.name, "size": p.size, "sha256": p.sha256} for p in state.packs],
             "indexes": [{"name": i.name, "sha256": i.sha256} for i in state.indexes],
@@ -162,7 +169,7 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     return body + b"\n" + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n"
 
 
-_FIELDS = {"format", "seq", "parent", "nonce", "refs", "head", "object_format", "packs",
+_FIELDS = {"format", "read", "write", "seq", "parent", "nonce", "refs", "head", "object_format", "packs",
            "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in"}
 
 
@@ -181,8 +188,14 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             raise NewerFormat(f"log entry {seq} is in format {found!r}: upgrade git-remote-seafile to use this repository")
         if body["seq"] != seq:
             raise LogDamaged(f"log entry {seq} says it is entry {body['seq']!r}")
+        read, write = body.get("read", 1), body.get("write", 1)
+        if not isinstance(read, int) or not isinstance(write, int) or isinstance(read, bool) or isinstance(write, bool) or read < 1 or write < read:
+            raise LogDamaged(f"log entry {seq} has a read or write version this tool cannot understand ({read!r}, {write!r})")
+        if read > READ_SUPPORTED:
+            raise NewerFormat(f"log entry {seq} needs a newer git-remote-seafile to be read (it asks for version {read}): upgrade it to use this repository")
         extra = set(body) - _FIELDS
-        if extra:
+        if extra and write <= WRITE_SUPPORTED:
+            # A field this version does not know, in an entry that says an older writer may write it: not something any writer produces.
             raise NewerFormat(f"log entry {seq} has fields this version does not know ({', '.join(sorted(extra))}): "
                               "upgrade git-remote-seafile to use this repository")
         state = State(
@@ -191,7 +204,7 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             indexes=tuple(Listed(i["name"], i["sha256"]) for i in body["indexes"]),
             retired=tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"]) for r in body["retired"]),
             floor=body["floor"], lost=tuple(body["lost"]), broken=tuple(body["broken"]),
-            seen=dict(body["seen"]), taken_in=tuple(body["taken_in"]),
+            seen=dict(body["seen"]), taken_in=tuple(body["taken_in"]), write=write,
         )
         parent = body["parent"]
         _check(parent, state)
@@ -432,6 +445,9 @@ def commit(
     numbered = sum(1 for p in inspect.signature(change).parameters.values() if p.default is p.empty) >= 2
     for _attempt in range(tries):
         parent = read_head(client, repo_id, repo_path)
+        if parent is not None and parent.state.write > WRITE_SUPPORTED:
+            raise NewerFormat(f"this repository asks writers for version {parent.state.write} and this git-remote-seafile writes version {WRITE_SUPPORTED}: "
+                              "upgrade it to write (reading and cloning still work)")
         if started_from is not None:
             check_not_rolled_back(client, repo_id, repo_path, parent, started_from)
         seen = None if parent is None or parent.seq < 0 else replace(parent.state, refs=dict(parent.state.refs))

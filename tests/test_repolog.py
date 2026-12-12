@@ -342,6 +342,46 @@ class DamagedLogTests(Base):
         self.assertEqual(self.log_names(), [])
 
 
+class VersionTests(Base):
+    """An entry says the oldest reader and writer it allows, so a later 0.12.x can add a field without locking 0.12.0 out of reading (review: Opus)."""
+
+    def put_entry(self, seq: int, parent: str, **changes):
+        body = json.loads(repolog.encode(seq, parent, repolog.State(refs={"refs/heads/main": A}), "00" * 16).split(b"\n")[0])
+        for key, value in changes.items():
+            if value is None:
+                body.pop(key, None)
+            else:
+                body[key] = value
+        raw = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("ascii")
+        self.files[self.path(seq)] = raw + b"\n" + hashlib.sha256(raw).hexdigest().encode("ascii") + b"\n"
+
+    def test_a_new_entry_says_what_it_needs(self):
+        self.commit("refs/heads/main", A)
+        body = json.loads(self.files[self.path(0)].split(b"\n")[0])
+        self.assertEqual((body["read"], body["write"]), (repolog.READ_SUPPORTED, repolog.WRITE_SUPPORTED))
+
+    def test_an_entry_that_needs_a_newer_reader_is_refused_with_a_way_out(self):
+        self.put_entry(0, "", read=2, write=2, newfield=1)
+        with self.assertRaisesRegex(repolog.NewerFormat, "needs a newer git-remote-seafile to be read"):
+            self.head()
+
+    def test_an_entry_a_newer_writer_added_a_field_to_is_read_but_not_written(self):
+        self.put_entry(0, "", read=1, write=2, newfield=1)
+        self.assertEqual(self.head().state.refs, {"refs/heads/main": A})
+        with self.assertRaisesRegex(repolog.NewerFormat, "asks writers for version 2"):
+            self.commit("refs/heads/other", B)
+        self.assertEqual(self.log_names(), [self.path(0)], "nothing was written")
+
+    def test_a_field_nobody_declared_is_still_refused(self):
+        self.put_entry(0, "", newfield=1)
+        with self.assertRaisesRegex(repolog.NewerFormat, "fields this version does not know"):
+            self.head()
+
+    def test_an_entry_from_before_the_versions_counts_as_one(self):
+        self.put_entry(0, "", read=None, write=None)
+        self.assertEqual(self.head().state.write, 1)
+
+
 class RollbackTests(Base):
     def test_a_head_that_moved_on_is_fine(self):
         first = self.commit("refs/heads/main", A)

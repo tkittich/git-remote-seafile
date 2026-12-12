@@ -231,3 +231,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 | `upgrade` | name what a 0.11 store holds (`--record FILE`, `--dry-run`) |
 
 Common options: `--store NAME`, `--json`, `--dry-run`.
+
+## Whose files `get` puts in your folders
+
+A library several accounts write to is a shared store. `get` without `-o DIR` writes into **your own** folders (your home folder, your registered roots), so it writes only files that **your account** stored: a file another account stored is listed as "not written", with the name of the account that stored it. A person who could store a file called `.bashrc` or a Startup-folder script could otherwise have it in place the next time you ran `sfblob get .`. To look at such a file, restore it somewhere you choose: `sfblob get NAME -o DIR`. A file whose writer the server does not name is treated the same way.
