@@ -96,7 +96,7 @@ class TheView(unittest.TestCase):
     def test_a_partial_undo_of_a_layer_delete_is_ignored(self):
         lay = layer_obj(1, [("a", 1)])
         lid = fmt.encode("layer", lay)[2]
-        d = {"v": 1, "kind": "delete", "nonce": "1" * 16, "seq": 2, "wait": 10, "machine": "m", "path": None, "layer": lid}
+        d = {"v": 1, "kind": "delete", "nonce": "1" * 16, "seq": 2, "wait": 100_000, "machine": "m", "path": None, "layer": lid}
         did = fmt.encode("delete", d)[2]
         undo = {"v": 1, "kind": "undo", "nonce": "3" * 16, "seq": 3, "cancels": did, "paths": ["a"], "expires": 99, "machine": "m"}
         st = ov.load(listing(("layer", lay, 10), ("delete", d, 20), ("undo", undo, 30)))

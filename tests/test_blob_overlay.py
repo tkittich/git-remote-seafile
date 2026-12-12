@@ -126,13 +126,14 @@ class TheRules(unittest.TestCase):
 
     def test_a_live_undo_cancels_for_its_paths_only_and_a_late_one_not_at_all(self):
         lay = layer_obj(1, [("a", 1), ("b", 2)])
-        d_a, d_b = delete_obj(2, "a", 1000), delete_obj(3, "b", 1000)
+        d_a, d_b = delete_obj(2, "a", 100_000), delete_obj(3, "b", 100_000)
         did = fmt.encode("delete", d_a)[2]
         undo = {"v": 1, "kind": "undo", "nonce": "00000000000000aa", "seq": 4, "cancels": did, "paths": ["a"], "expires": 50, "machine": "m"}
         st = ov.load(listing(("layer", lay, 10), ("delete", d_a, 20), ("delete", d_b, 21), ("undo", undo, 40)))
-        self.assertEqual(st.view(), {"a": h(1)})
-        late = ov.load(listing(("layer", lay, 10), ("delete", d_a, 20), ("undo", dict(undo, expires=39), 40)))
-        self.assertEqual(late.view(), {"b": h(2)})                   # an undo listed after its expires cancels nothing
+        self.assertEqual(st.view(), {"a": h(1)})                   # the undo's own `expires` (50) is not what counts
+        deadline = 20 + 100_000 - ov.DRIFT
+        late = ov.load(listing(("layer", lay, 10), ("delete", d_a, 20), ("undo", undo, deadline + 1)))
+        self.assertEqual(late.view(), {"b": h(2)})                   # an undo listed after its delete's deadline cancels nothing
 
     def test_pending_objects_are_kept_until_expires_plus_drift(self):
         pend = {"v": 1, "kind": "pending", "nonce": "00000000000000aa", "seq": 1, "ttl": 100, "machine": "m", "for": "put", "objects": [h(9)]}

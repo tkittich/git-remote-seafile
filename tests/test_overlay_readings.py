@@ -12,6 +12,7 @@ from __future__ import annotations
 import dataclasses
 import random
 import unittest
+import unittest.mock
 
 from git_remote_seafile.blob import format_v1 as fmt
 from git_remote_seafile.blob import overlay as ov
@@ -19,8 +20,13 @@ from git_remote_seafile.blob import overlay as ov
 
 def readings_candidates(st: ov.Store, now: int, *, drift: int = ov.DRIFT, undo_window: bool = True):
     """(keep, candidates) by the readings.  ``undo_window=False`` is the draft's wording (D44, the gate paragraph)."""
-    # A doubtful record may only keep: what is freed is judged as if every undo counted, a late one too.
-    st = dataclasses.replace(st, undos=[dataclasses.replace(u, obj={**u.obj, "expires": 10**12}) for u in st.undos])
+    # A doubtful record may only keep: what is freed is judged as if every undo counted, a late one too (the deadline is the server's now, not the undo's own ``expires``).
+    original = ov.Store._undos_by_record
+    with unittest.mock.patch.object(ov.Store, "_undos_by_record", lambda self, *, keeping=False: original(self, keeping=True)):
+        return _readings_candidates(st, now, drift=drift, undo_window=undo_window)
+
+
+def _readings_candidates(st: ov.Store, now: int, *, drift: int, undo_window: bool):
     layers = st.valid_layers()
     by_id = {x.id: x for x in layers}
     kept: set[str] = set()

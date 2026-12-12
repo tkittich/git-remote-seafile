@@ -112,7 +112,7 @@ class TheDates(_WithAStore):
 
     def test_a_record_a_list_form_undo_cancelled_is_not_printed(self):
         self.writer.put([self.spec])
-        self.delete("docs/a.txt")
+        self.delete("docs/a.txt", wait=100_000)
         st = self.writer.read_store()
         d = st.deletes[0]
         seq = st.next_seq()

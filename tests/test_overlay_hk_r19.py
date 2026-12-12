@@ -107,7 +107,7 @@ class TheDates(_WithAStore):
     def test_a_folder_delete_fully_cancelled_by_a_list_form_undo_prints_no_row(self):
         """Gemini: the undo covers the only file under ``docs``; the record hides nothing and used to leave a ghost row with ``objects: 0``."""
         self.writer.put([self.spec])
-        self.delete("docs", wait=100)
+        self.delete("docs", wait=100_000)
         st = self.writer.read_store()
         d = st.deletes[0]
         self.writer.write_record("undo", {"v": 1, "kind": "undo", "nonce": "3" * 16, "seq": st.next_seq(), "cancels": d.id, "paths": ["docs/a.txt"], "expires": 10 ** 9, "machine": "m1"})
