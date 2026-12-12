@@ -206,7 +206,7 @@ def reconcile_with_remote(
         set_branch(git_dir, work_tree, branch, tip, local)
         # Said again at the end, where a long run's reader looks, and in the --json document.
         payload_cli.END_OF_RUN_NOTES.append(
-            f"Notice: {how_many} snapshot(s) are only in this vault, on branch '{kept}': they are not on the remote."
+            f"Notice: {how_many} snapshot(s) are only in this vault, on branch '{kept}': they are not on the remote (to keep them safe from another machine's `payload gc`: git -C <vault> push origin {kept})."
         )
         runreport.RUN_FACTS["kept_branch"] = kept
     return tip

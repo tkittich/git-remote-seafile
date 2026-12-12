@@ -6,8 +6,10 @@ Part of ``SeafileClient`` (``client.py``): this is a mixin of it, moved out with
 from __future__ import annotations
 
 from __future__ import annotations
+import hashlib
 import json
 import os
+import threading
 from pathlib import Path
 import sys
 from typing import Any
@@ -24,6 +26,10 @@ def _client():
     from . import client
 
     return client
+
+#: ``(server, user, token hash)`` already approved by this process: a worker thread makes a client of its own, and each one used to run two git processes for the same answer
+_APPROVED: "set[tuple[str, str, str]]" = set()
+_APPROVED_LOCK = threading.Lock()
 
 class _CredentialsMixin(ClientHost):
     """Where the token and the server come from: environment, config file, git credential store, the desktop client's accounts."""
@@ -222,6 +228,11 @@ class _CredentialsMixin(ClientHost):
         if self._git_credential_username is None or self._git_credential_confirmed or not self.token:
             return
         self._git_credential_confirmed = True
+        key = (self.server_url, self._git_credential_username, hashlib.sha256(self.token.encode("utf-8")).hexdigest())
+        with _APPROVED_LOCK:
+            if key in _APPROVED:                                    # one approve (two git processes) for the process, not for every client a worker thread makes
+                return
+            _APPROVED.add(key)
         try:
             gitcred.approve(self.server_url, self._git_credential_username, self.token)
         except gitcred.CredentialRequestError:
