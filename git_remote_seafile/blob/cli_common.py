@@ -141,7 +141,7 @@ def _who_wrote(store: Store, st: Any, path: str, h: str) -> "tuple[str, str, int
     return None
 
 
-def _writer_of(store: Store, st: Any, path: str, h: str, memo: "dict[str, Any]") -> "tuple[str, str, int] | None":
+def writer_of(store: Store, st: Any, path: str, h: str, memo: "dict[str, Any]") -> "tuple[str, str, int] | None":
     """Like ``_who_wrote``, with one listing per layer for a whole ``get`` (*memo* is the caller's)."""
     for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
         ent = ov.entries_of(layer).get(path)
@@ -150,6 +150,25 @@ def _writer_of(store: Store, st: Any, path: str, h: str, memo: "dict[str, Any]")
                 memo[layer.path] = _modifier_of(store, layer, transport_raises=True)
             return memo[layer.path]        
     return None
+
+
+def account_or_none(store: Store) -> "str | None":
+    """The token's account, or ``None`` when the server does not say (``get`` then trusts nobody's file but its own: nothing is known to be this account's)."""
+    return _me(store)
+
+
+def trusted_writers(entry: "dict[str, Any]") -> "set[str]":
+    """The accounts this machine writes files of into its own folders (``get``), besides the account of the token: local, never the store's (a record in the store could be written by the one it is meant to stop)."""
+    found = entry.get("trusted_writers")
+    return {x for x in found if isinstance(x, str)} if isinstance(found, list) else set()
+
+
+def remember_trust(m: Machine, name: str, accounts: "set[str]") -> None:
+    config = load_config(m)
+    entry = config["stores"].get(name)
+    if isinstance(entry, dict):
+        entry["trusted_writers"] = sorted(trusted_writers(entry) | accounts)
+        _save(m, config)
 
 
 def _ask_on_a_terminal(question: str) -> bool:

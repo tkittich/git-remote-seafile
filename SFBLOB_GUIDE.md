@@ -234,4 +234,10 @@ Common options: `--store NAME`, `--json`, `--dry-run`.
 
 ## Whose files `get` puts in your folders
 
-A library several accounts write to is a shared store. `get` without `-o DIR` writes into **your own** folders (your home folder, your registered roots), so it writes only files that **your account** stored: a file another account stored is listed as "not written", with the name of the account that stored it. A person who could store a file called `.bashrc` or a Startup-folder script could otherwise have it in place the next time you ran `sfblob get .`. To look at such a file, restore it somewhere you choose: `sfblob get NAME -o DIR`. A file whose writer the server does not name is treated the same way.
+A library several accounts write to is a shared store, and getting each other's files is what it is for. But `get` without `-o DIR` writes into **your own** folders (your home folder, your registered roots), and anyone who can store a file could store a `.bashrc` or a Startup-folder script that the next `sfblob get .` puts in place. So `get` writes there the files **your account** stored and those of accounts **you have trusted on this machine**. For a file of anyone else it says "not written", names the account that stored it, and:
+
+- on a terminal it asks once: "Write what they stored into your folders, now and from now on?" (yes only for someone you trust);
+- in a script or cron job it does not write them, and says the way: `sfblob get NAME --trust ACCOUNT` writes what that account stored and remembers it for this store on this machine, so the next `get` needs no option;
+- `sfblob get NAME -o DIR` restores them into a folder you choose, to look at first, whoever stored them.
+
+The list of trusted accounts is kept on this machine only (`trusted_writers` of the store in the machine's sfblob config file; delete a name from it to stop trusting that account), never in the store: a record in the store could be written by the very account it is meant to stop. A file whose writer the server does not name is treated as an untrusted account's.
