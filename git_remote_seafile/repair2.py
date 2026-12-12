@@ -24,20 +24,45 @@ def _present(client: SeafileClient, repo_id: str, base: str) -> "dict[str, int]"
     return {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict)}
 
 
-def _reads_whole(walk: Walk, folder: str, pack: repolog.Pack) -> bool:
-    """Whether the pack downloads complete at its size, reads as a pack and hashes to the log's record.  Judged on two downloads: one proves nothing.
+class CannotTell(UpgradeError):
+    """The evidence is not enough to call a pack absent or damaged (a transfer failed, a listing disagrees with itself): repair changes nothing and says to run it again."""
 
-    A failure to *fetch* (the network, the server) is not damage and raises; only a pack that arrived whole and is wrong counts.
-    """
+
+def _judge_pack(client: SeafileClient, repo_id: str, base: str, pack: repolog.Pack, tmp: Path) -> str:
+    """``"ok"``, ``"absent"`` or ``"damaged"`` for one pack the log names; raises :class:`CannotTell` unless the evidence is whole (design 3.8).
+
+    *absent*: two fresh listings lack the name and a download answers "missing".  *damaged*: two complete downloads, at the listed size, whose bytes
+    are not what the log recorded.  A transfer that fails, or a listed name that cannot be downloaded, proves nothing about the pack."""
+    import hashlib
+
+    from .packs import fetch_pack_artifact
+
+    path = f"{base}/{remote2.PACK_FOLDER}/{pack.name}"
+    here = tmp / f"judge-{pack.name}"
     for _attempt in range(2):
+        listed = pack.name in _present(client, repo_id, base)
         try:
-            walk.hashes.pop(pack.name, None)
-            walk.add(folder, {pack.name: pack.size}, {})
-        except (RuntimeError, UpgradeError):          # git refused the bytes (index-pack): the transfer itself did not fail
-            continue
-        if walk.hashes[pack.name] == pack.sha256:
-            return True
-    return False
+            reason = fetch_pack_artifact(client, repo_id, path, here, expected_size=pack.size)
+        except SeafileAPIError as exc:
+            raise CannotTell(f"{pack.name} could not be fetched to be judged ({exc}); nothing was changed: run repair again") from exc
+        if reason == "missing":
+            if listed:
+                raise CannotTell(f"{pack.name} is listed but could not be downloaded; nothing was changed: run repair again")
+            continue                                            # not listed and not downloadable: the second look decides
+        if reason is not None and reason != "truncated":
+            raise CannotTell(f"{pack.name} could not be downloaded whole ({reason}); nothing was changed: run repair again")
+        if reason is None:
+            digest = hashlib.sha256()
+            with open(here, "rb") as fh:
+                for chunk in iter(lambda: fh.read(1 << 20), b""):
+                    digest.update(chunk)
+            here.unlink(missing_ok=True)
+            if digest.hexdigest() == pack.sha256:
+                return "ok"
+        else:
+            here.unlink(missing_ok=True)
+    # two looks agree that it is not right: absent if it was never there, damaged if it came whole and wrong
+    return "absent" if pack.name not in _present(client, repo_id, base) else "damaged"
 
 
 def _unreadable_indexes(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "list[repolog.Listed]":
@@ -134,7 +159,7 @@ def _scratch_objects(walk: Walk) -> "set[str]":
     return set(done.stdout.split())
 
 
-def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool = False,
+def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool = False, max_pack_bytes: "int | None" = None,
            say: Callable[[str], None] = lambda text: None) -> str:
     """Repair what can be repaired from this clone; return what to tell the person.  Raises :class:`UpgradeError` when it cannot judge."""
     base = repo_path.rstrip("/")
@@ -153,20 +178,16 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             index_note = (f"{len(broken_indexes)} unreadable large-file index file(s) were taken out of use (kept, never deleted) and every object "
                           f"the large-file folders hold is listed again, at entry {head.seq}. Run 'git seafile-snapshot payload verify' to check the objects. ")
     folder = f"{base}/{remote2.PACK_FOLDER}"
-    present = _present(client, repo_id, base)
-    bad = [p.name for p in state.packs if present.get(p.name) != p.size]
+    bad: list[str] = []
     from .scratch import scratch_needed, scratch_shortfall
     short = scratch_shortfall(scratch_needed(sum(p.size for p in state.packs)))
     if short and not dry_run:
         raise UpgradeError(f"not started: {short}")
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-repair-"))
     try:
-        walk = Walk(client, repo_id, tmp)
         for pack in state.packs:
-            if pack.name in bad:
-                continue
-            if not _reads_whole(walk, folder, pack):
-                bad.append(pack.name)              # complete, at its size, twice, and not what the log recorded or not a pack git can read
+            if _judge_pack(client, repo_id, base, pack, tmp) != "ok":
+                bad.append(pack.name)              # absent, or whole twice and not what the log recorded: never judged from a listing or one failed transfer
         good_refs = {n: s for n, s in state.refs.items()}
         usable = Walk(client, repo_id, tmp / "u")
         (tmp / "u").mkdir()
@@ -215,7 +236,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         if needed - have:
             staging = Path(tempfile.mkdtemp(prefix="grs-repair-", dir=str(git_dir)))
             try:
-                create_packfile(sorted(needed - have), staged_dir=staging)
+                create_packfile(sorted(needed - have), staged_dir=staging, max_pack_bytes=max_pack_bytes)
                 for pack_path in sorted(staging.glob("pack-*.pack")):
                     stem = pack_path.name[len("pack-"):-len(".pack")]
                     new_packs.append(push2.upload_pack(client, repo_id, folder, pack_path, pack_path.with_suffix(".idx"), stem, head.top + 1))
@@ -232,9 +253,13 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             assert parent is not None
             if repolog.packs_below_floor(new_packs, parent.floor):
                 raise UpgradeError("the floor rose above a new pack while this ran (3.6.6); run repair again")
+            if not set(damaged) <= {p.name for p in parent.packs}:
+                raise UpgradeError("another repair or gc already took a damaged packfile out of use while this ran; run repair again")
             kept = tuple(p for p in parent.packs if p.name not in damaged)
             retired = parent.retired + ((repolog.Retired(list_name, digest, "damaged", seq),) if damaged else ())
-            broken = (set(parent.broken) - set(repaired)) | set(still)
+            # only what this run judged on the values it read: a ref someone has pushed to since is neither cleared nor marked
+            unchanged = {n for n, v in state.refs.items() if parent.refs.get(n) == v}
+            broken = (set(parent.broken) - (set(repaired) & unchanged)) | (set(still) & unchanged)
             return repolog.State(refs=parent.refs, head=parent.head, object_format=parent.object_format, packs=kept + tuple(new_packs),
                                  indexes=parent.indexes, retired=retired, floor=parent.floor, lost=parent.lost, broken=tuple(sorted(broken)),
                                  seen=parent.seen, taken_in=parent.taken_in)

@@ -630,8 +630,14 @@ def _repair_format_2(helper: RemoteHelper, dry_run: bool) -> int:
     from . import repair2
     from .upgrade2 import UpgradeError
 
+    from .config import RemoteConfig, remote_name_for_url
+
     try:
-        text = repair2.repair(helper.client, helper.repo_id, helper.repo_path, dry_run=dry_run, say=lambda line: print(line))
+        risk = None if dry_run else helper.client.hidden_history_risk(helper.repo_id, noun="folders")
+        if risk:
+            return _error(f"repair writes the log from what this clone holds, and {risk}; run it as the library's owner")
+        config = RemoteConfig.load(remote_name_for_url(helper.raw_url))
+        text = repair2.repair(helper.client, helper.repo_id, helper.repo_path, dry_run=dry_run, max_pack_bytes=config.max_pack_bytes, say=lambda line: print(line))
     except (UpgradeError, SeafileAPIError) as ex:
         return _error(str(ex))
     print(text)

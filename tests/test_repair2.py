@@ -189,6 +189,33 @@ class Repair2Tests(unittest.TestCase):
         done = run_helper(["repair", "seafile://testlib/nothing-here"], self.src, self.env, check=False)
         self.assertNotEqual(done.returncode, 0)
 
+    def test_one_failed_download_of_a_good_pack_changes_nothing(self):
+        from git_remote_seafile import repair2
+        head = self.head()
+        before = dict(self.files)
+        self.stub.faults["download_502"] = 1 if "download_502" in self.stub.faults or True else 0
+        real = SeafileClient.download_file_to
+
+        def flaky(self_, *a, **k):
+            if not getattr(flaky, "done", False):
+                flaky.done = True                                                  # type: ignore[attr-defined]
+                raise repair2.SeafileAPIError("HTTP 502")
+            return real(self_, *a, **k)
+
+        SeafileClient.download_file_to = flaky                                     # type: ignore[method-assign]
+        try:
+            with self.assertRaises(repair2.CannotTell):
+                repair2.repair(self.client, self.rid, REPO)
+        finally:
+            SeafileClient.download_file_to = real                                  # type: ignore[method-assign]
+        self.assertEqual(self.head().seq, head.seq, "no entry was written")
+        self.assertEqual(self.files, before)
+
+    def test_a_pack_that_is_really_gone_is_absent_and_replaced_as_before(self):
+        self.lose_the_newest_pack()
+        done = self.repair()
+        self.assertIn("Repaired", done.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
