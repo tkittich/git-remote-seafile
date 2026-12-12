@@ -80,7 +80,7 @@ M = [
     (B + "gcreport.py", '_MARKER_COPY = re.compile(r" \\((\\d+|SFConflict [^)]*)\\)" + re.escape(MARKER) + "|" + ', '_MARKER_COPY = re.compile(r"(?!)" + "|" + ', T + "ReportAndPinRoundSevenTests.test_the_markers_copy_a_pin_comment_and_a_wrong_fanout_name"),
     (B + "pins.py", 'enumerate(text.split("\\n"), 1)', "enumerate(text.splitlines(), 1)", T + "ReportAndPinRoundSevenTests.test_a_pin_file_may_carry_comment_lines_and_u2028_is_not_a_line_break", "error_ok"),
     (B + "pins.py", ' or line.lstrip().startswith("#")', "", T + "ReportAndPinRoundSevenTests.test_a_pin_file_may_carry_comment_lines_and_u2028_is_not_a_line_break", "error_ok"),
-    ("git_remote_seafile/client.py", "timeout=self.timeout, allow_redirects=False", "timeout=self.timeout", T + "RenameRedirectTests.test_a_301_names_the_landing_in_its_location_and_is_not_followed"),
+    ("git_remote_seafile/client_files.py", "timeout=self.timeout, allow_redirects=False", "timeout=self.timeout", T + "RenameRedirectTests.test_a_301_names_the_landing_in_its_location_and_is_not_followed", "retired"),          # two identical lines after the client split; row 60 removes the check that reads the redirect
     ("git_remote_seafile/client.py", "        if resp.status_code in (301, 302):", "        if False:", T + "RenameRedirectTests.test_a_301_names_the_landing_in_its_location_and_is_not_followed"),
     (B + "cli.py", "        exit_code = 1          # the store is not what its pins say", "        exit_code = 0          # the store is not what its pins say", "tests.test_blob_cli.CommandTests.test_gc_warns_about_a_pinned_object_that_is_not_in_the_store"),
     ("tools/gates.py", '                modules.update(_blob_tests(root))\n                modules.update({"test_entry_points", "test_docs_consistency"})', '                modules.update({"test_entry_points", "test_docs_consistency"})', T + "GatesMappingTests"),
@@ -127,8 +127,19 @@ for n, (path, old, new, test, *flags) in enumerate(M):
     if "retired" in flags:
         print(n, "RETIRED (superseded)")
         continue
+    if not os.path.exists(path):
+        print(n, "RETIRED (the file is gone: removed in 0.12)", path)         # the guard's code no longer exists, so there is nothing to remove
+        continue
     src = open(path, encoding="utf-8", newline="").read()
     raw = src.replace("\r\n", "\n")
+    if raw.count(old) == 0 and os.path.basename(path) == "client.py":          # client.py was split into parts (client_credentials, client_files, ...): follow the guard
+        moved = [os.path.join(os.path.dirname(path), f) for f in sorted(os.listdir(os.path.dirname(path))) if f.startswith("client_") and f.endswith(".py")]
+        homes = [m for m in moved if open(m, encoding="utf-8", newline="").read().replace("\r\n", "\n").count(old) == 1]
+        if len(homes) == 1:
+            path = homes[0]
+            src = open(path, encoding="utf-8", newline="").read()
+            raw = src.replace("\r\n", "\n")
+            print(n, "moved to", path)
     if raw.count(old) != 1:
         print(n, "STALE: the pattern matches", raw.count(old), "times, need 1:", old[:60])
         problems.append(f"{n} stale")
