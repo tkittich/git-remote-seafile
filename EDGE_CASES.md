@@ -567,6 +567,23 @@ Cases specific to 0.12:
 | A restore that skipped a large file for its name ended "complete" or "verified byte-exact" | False success | 0.10, 0.12 | FIXED 2026-12-11 (0.12; 0.10 on fix/v01023, EDGE_CASES P45) | I | `snapshot/payload_restore.py` | review of the day's changes |
 | `tools/guard_mutations.py`: three rows match nothing (rows 10, 21, 25) and one mutation survives (row 71, a restore listing each folder once) | Those guards are not mutation-checked | 0.12 | OPEN (test gap, older than 2026-12-11) | I | run of 2026-12-11 | review of the day's changes |
 
+Found by the independent review of the payload move (2026-12-12; class letters from `ROOT_CLASSES.md`):
+
+| ID | Case | Cause and fix | Status |
+|---|---|---|---|
+| W1 | `payload gc` listed a folder from a cache or read a 404 as empty, then dropped a referenced name from the index (D, A) | A name a listing does not show was dropped whatever its hash. Now the listing is fresh and a name is dropped only when its hash is unreferenced; a referenced "gone" name stays listed and is warned about | FIXED: payload gc tests (to port) |
+| W2 | A hash was recorded as lost while a retired copy still held the bytes (D, I, K) | One listing decided. Now the retired lists are searched, the copy is downloaded, checked and uploaded as a new object before anything is called lost | FIXED: test of the recovery (to port) |
+| W3 | A ref moved or created onto a commit that was reachable already skipped the rule (A, O) | The rule looked only at newly reachable commits. Now the commits the refs point at are checked too | FIXED: test_payload2 test_a_ref_moved_onto_a_commit_that_was_reachable_already_is_still_checked |
+| W4 | The rule's check was cached by index and tips only (O) | After a lost race the needed hashes can grow. The key now holds them and the lost record | FIXED |
+| W5 | `payload gc` fetched only `refs/heads` and `refs/tags` | The log can hold no other refs (a push refuses them), so nothing is missed today; stated so a change of that rule is not forgotten | NOT A BUG (checked in `push2._decide`) |
+| W6 | A handed-over index was named before it was read (N) | A head naming a list that is not there breaks every later read and no command repairs it. Now the helper reads it, checks its names against the floor, and names it only then | FIXED: test_payload2 test_a_handed_over_index_that_is_not_there_is_refused_and_never_named |
+| W7 | `GRS_PAYLOAD_LOST` was trusted (Q) | A hash that any index lists is never recorded as lost | FIXED: test_payload2 test_a_hash_an_index_lists_cannot_be_recorded_as_lost |
+| W8 | Restore never tried retired names, or the old layout once a head exists (M, I) | Restore now tries live names, retired names, then the old layout's place | FIXED |
+| W9 | `--payload-grace-days` still parsed; report mode said the index drops names though nothing is written; the old seen-record was read and overwritten | The option is removed (refused with a message); wording fixed; the record is the head's `seen` | FIXED |
+| W10 | `lists2/removed-*` and `replaced-*` files were never deleted; `payload2/<sha>.part*` temporaries of killed uploads are never swept; a wrong-size name stays in an index (M) | Forget now deletes the list file after the names in it. The temporaries and the wrong-size name are not handled yet | OPEN (clutter) |
+| W11 | A restore reads the head once at its start (M) | A name retired meanwhile is still on the server for a month, so a restore started earlier finds it; a missing file does not make the reader read the head again (3.4 asks for one re-read) | OPEN |
+| W12 | Writer-side floor rule (3.6.6) is checked only for the handed-over index's names, not for a run longer than 90 days | A run of more than 90 days is unrealistic; the check on the handed-over names is in | LIMIT |
+
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 
 Five independent readers went through every fix of the line, release by release, and listed the ones this page had no row for (about 130, grouped below by cause). Each row names the commit, the cause (not the symptom), its class in `ROOT_CLASSES.md`, and whether the fix closed the **cause** or only the **reported case**; where a reader could not confirm something it says *unverified*. Tests are named in plain words (module and function stem), not in the page's usual module-class-test form, because most of them live on the 0.10 branch and are not on this one yet (`tests/edge_cases_not_ported.txt` lists the ones the page already names). Rows whose fix covered only the case are the places a sibling form can still be open: each is a candidate for a class-wide search, kept in the last table.
