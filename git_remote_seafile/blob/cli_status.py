@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+import gzip
+import json
+import zlib
+
 import argparse
 from typing import Any
 
@@ -205,8 +209,19 @@ def _still_unreadable(writer: OverlayWriter, found: "dict[str, Any]") -> str:
     except fmt.TooNew:
         return "a later version wrote it"
     except fmt.FormatError:
-        return ""
+        return "" if _is_garbage(data) else "it is a well-formed record this version does not understand (a later version may have written it)"
     return "it reads now"
+
+
+def _is_garbage(data: bytes) -> bool:
+    """Whether *data* is not one complete record of any version: it does not open as a whole gzip member or JSON, or holds no object with a ``kind``.  A record that parses and names a
+    kind was written on purpose by something, so it is never deleted by a version that cannot judge it (round 3, F3: the log reader's rule is the same: a checksum that holds is intended)."""
+    try:
+        raw = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
+        body = json.loads(raw)
+    except (OSError, EOFError, ValueError, zlib.error):
+        return True
+    return not (isinstance(body, dict) and isinstance(body.get("kind"), str))
 
 
 def _paths(m: Machine, p: Printer) -> int:

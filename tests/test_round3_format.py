@@ -157,5 +157,19 @@ class AnEmptyLogWithAnOldLayoutBesideItIsNotAnEmptyRepository(_Log):
         self.assertEqual(repolog.read_head(self.client, self.rid, REPO).state.refs, {"refs/heads/main": "a" * 40})
 
 
+class RepairDeletesOnlyWhatIsNotARecord(unittest.TestCase):
+    """Round 3, F3: ``sfblob status --repair`` never deletes a record that parses and names a kind, even one this version cannot decode."""
+
+    def test_garbage_is_garbage_and_a_record_of_a_later_version_is_not(self):
+        import gzip
+        from git_remote_seafile.blob import cli_status
+        later = json.dumps({"v": 1, "kind": "layer", "tree": {"": {"entries": [["x", "a-new-kind-of-entry"]]}}}).encode()
+        self.assertFalse(cli_status._is_garbage(gzip.compress(later, mtime=0)))
+        self.assertFalse(cli_status._is_garbage(later))
+        self.assertTrue(cli_status._is_garbage(b"\x1f\x8b\x08 truncated"))
+        self.assertTrue(cli_status._is_garbage(b"not json at all"))
+        self.assertTrue(cli_status._is_garbage(b"[1, 2]"))
+
+
 if __name__ == "__main__":
     unittest.main()

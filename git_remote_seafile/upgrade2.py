@@ -443,6 +443,9 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
     head = repolog.writer_head(client, repo_id, base)
     if head is None:
         raise UpgradeError("this repository has no log yet: run `git-remote-seafile upgrade <url>` first")
+    before = _names(client, repo_id, base)
+    for folder in (["refs"] if "refs" in before else []) + [n for n in before if n.startswith("refs.pre2-") and n not in head.state.taken_in]:
+        _refs_of(_tree(client, repo_id, f"{base}/{folder}"))          # a stray file under refs/ stops the take-in here, before the lock and the rename (round 3: the check `upgrade` has made since F7)
     say("Locking out older versions...")
     fence2.put_ticket(client, repo_id, base)
     _wait_for_old_clients(client, repo_id, base, say, sleep)
@@ -530,8 +533,8 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "
     found: "dict[str, dict[str, int]]" = {}
     try:
         top = client.list_dir(repo_id, old_root, fresh=True)
-    except SeafileAPIError:
-        top = []
+    except SeafileAPIError as exc:          # a listing that fails is not an empty folder: it would record every large file the history needs as lost
+        raise UpgradeError(f"{old_root} could not be listed ({exc}); nothing was recorded as lost: run the command again") from exc
     for entry in top:
         prefix = entry.get("name", "") if isinstance(entry, dict) else ""
         if re.fullmatch(r"[0-9a-f]{2}", prefix) and entry.get("type") == "dir":
