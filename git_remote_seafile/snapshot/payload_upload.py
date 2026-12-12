@@ -582,6 +582,7 @@ def verify_payload_before_push(
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     held = _remote_objects(client, rid, base, needed)
     missing = {sha for sha, size in needed.items() if held.get(sha) != size}
+    current_hashes = {item["sha256"] for item in (manifest or {}).get("files") or []}
     if not missing:
         _hand_over_index(client, rid, base)
         return named
@@ -597,6 +598,10 @@ def verify_payload_before_push(
         _upload_all(client, rid, server_url, base, source, redo, jobs)
         after = _remote_objects(client, rid, base, {sha: item["size"] for sha, item in redo.items()})
         missing -= {sha for sha, item in redo.items() if after.get(sha) == item["size"]}
+    # An earlier snapshot, not pushed yet, whose large file is on no server and no disk any more: the push goes on (a tip must be complete,
+    # an old gap must not stop every later backup), the entry records the hash as lost, and the run ends in an error naming it (3.4).
+    older = {sha for sha in missing if sha not in current_hashes}
+    missing -= older
     if missing:
         sample = ", ".join(sorted(owners[sha] for sha in missing)[:5])
         raise common.SnapshotError(
@@ -604,6 +609,8 @@ def verify_payload_before_push(
             f"missing from the server and the source no longer has them (e.g. {sample}); a "
             "restore of those snapshots would fail. Not pushing"
         )
+    if older:
+        _session(client, rid, base).newly_lost |= older
     _hand_over_index(client, rid, base)
     return named
 
@@ -612,6 +619,7 @@ def end_of_push() -> None:
     """The push is over, landed or not: the handed-over index is spent and the next run reads the repository afresh."""
     from git_remote_seafile import payload2
     os.environ.pop(payload2.HANDOFF_ENV, None)
+    os.environ.pop(payload2.LOST_ENV, None)
     payload2.reset()
 
 
@@ -622,6 +630,8 @@ def _hand_over_index(client: Any, rid: str, base: str) -> None:
     listed = _api(run.make_index, "writing the large-file index")
     if listed is not None:
         os.environ[payload2.HANDOFF_ENV] = f"{listed.name}:{listed.sha256}"
+    if run.newly_lost:
+        os.environ[payload2.LOST_ENV] = ",".join(sorted(run.newly_lost))
 
 
 def verify_payload_after_push(

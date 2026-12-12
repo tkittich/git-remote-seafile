@@ -102,7 +102,7 @@ class _PayloadFixture(unittest.TestCase):
         _git(self.src, "commit", "-qm", "init")
         self.remote = "seafile://testlib/pvault"
         self.base = "/pvault/payload"
-        self.objects = self.base + "/objects"
+        self.objects = "/pvault/payload2"          # one folder per fan-out prefix; a name carries the hash, the start number and a random part
 
     # -- the vault's refs, kept in the repository's log ----------------------------
     def _log(self, change):
@@ -167,7 +167,8 @@ class _PayloadFixture(unittest.TestCase):
 
     def object_key(self, data: bytes) -> str:
         sha = _sha(data)
-        return f"{self.objects}/{sha[:2]}/{sha}"
+        found = [k for k in self.server_files() if k.startswith(f"{self.objects}/{sha[:2]}/{sha}-")]
+        return found[0] if found else f"{self.objects}/{sha[:2]}/{sha}-0-00000000"
 
     def object_count(self) -> int:
         return sum(1 for k in self.server_files() if k.startswith(self.objects + "/"))
@@ -201,7 +202,7 @@ class _PayloadFixture(unittest.TestCase):
         self._age(f"{self.base}/gc-runs/", days)
 
     def age_objects(self, days: float = 30) -> None:
-        self._age(f"{self.base}/objects/", days)
+        self._age(f"{self.objects}/", days)
 
     def _age(self, prefix: str, days: float) -> None:
         for key in self.stub.files[REPO_ID]:
@@ -212,10 +213,22 @@ class _PayloadFixture(unittest.TestCase):
         return [k for k in self.server_files() if k.startswith(key + ".gc-")]
 
     def orphan(self, content: bytes = b"orphaned object") -> str:
+        """An object the repository's index lists and no snapshot names: what a cleanup takes out of use."""
+        from git_remote_seafile import payload2, repolog
+        from git_remote_seafile.client import SeafileClient
+
         sha = _sha(content)
-        key = f"{self.objects}/{sha[:2]}/{sha}"
+        name = f"{sha}-0-0badc0de"
+        key = f"{self.objects}/{sha[:2]}/{name}"
         self.stub.files.setdefault(REPO_ID, {})[key] = content
-        self.stub.mtimes[(REPO_ID, key)] = int(time.time() - 30 * DAY)      # old enough to be set aside
+        self.stub.mtimes[(REPO_ID, key)] = int(time.time() - 30 * DAY)
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
+        listed = payload2.write_index(client, rid, repo, 0, [name])
+
+        def change(state):
+            return repolog.State(**{**state.__dict__, "indexes": state.indexes + (listed,)})
+        self._log(change)
         return key
 
     # -- change detection (R4, R6, D6) --------------------------------------------
@@ -602,7 +615,9 @@ class PayloadBasicsTests(_PayloadFixture):
             return real(*a, **kw)
 
         def push_only_after_repair(*a, **kw):
-            seen_at_push["present"] = gone["key"] in self.server_files()
+            # A copy is never put back under a name that was deleted (a late delete could take it): a new name, the same object.
+            stem = gone["key"].rsplit("/", 1)[-1].split("-")[0]
+            seen_at_push["present"] = any(k.rsplit("/", 1)[-1].startswith(stem + "-") for k in self.server_files())
             return real_push(*a, **kw)
 
         with unittest.mock.patch.object(snap.profile, "auto_incremental_repack", delete_an_object_first), \
@@ -612,7 +627,7 @@ class PayloadBasicsTests(_PayloadFixture):
         self.assertTrue(seen_at_push.get("present"),
                         "the object was still missing when the ref was pushed")
         self.assertIn("re-uploading", out)
-        self.assertIn(gone["key"], self.server_files())
+        self.assertNotIn(gone["key"], self.server_files())
 
     def test_the_look_after_the_push_covers_the_older_snapshots_it_carried(self):
         """P42: only the newest snapshot's objects were looked for, so one lost

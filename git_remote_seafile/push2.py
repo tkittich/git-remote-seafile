@@ -263,17 +263,26 @@ class _Entry:
     """What one push writes into the log, built on whatever state the log has when this push's turn comes."""
 
     def __init__(self, updates: list[Update], packs: list[repolog.Pack], exclude: "set[str]", helper: Any = None,
-                 handoff: "repolog.Listed | None" = None) -> None:
+                 handoff: "repolog.Listed | None" = None, lost: "tuple[str, ...]" = ()) -> None:
         self.updates, self.packs, self.exclude = updates, packs, exclude
-        self.helper, self.handoff = helper, handoff
+        self.helper, self.handoff, self.ask_lost = helper, handoff, lost
+        self.lost: "tuple[str, ...]" = ()
         self.stale: dict[str, str] = {}
         self._checked: "tuple[object, set[str]] | None" = None
 
     def _payload_rule(self, base: repolog.State, applied: "list[Update]") -> "tuple[repolog.Listed, ...]":
-        """The indexes the new entry names, after checking that they list the large files of every commit it makes newly reachable (3.4)."""
+        """The indexes the new entry names, after checking that they list the large files of every commit it makes newly reachable (3.4).
+
+        Sets ``self.lost``: what the parent recorded as lost and the run asked to record, minus what the handed-over index lists again."""
         indexes = base.indexes
         if self.handoff is not None and self.handoff not in indexes:
             indexes = indexes + (self.handoff,)
+        lost = set(base.lost) | set(self.ask_lost)
+        if self.handoff is not None and lost and self.helper is not None:
+            again = {n[:64] for n in payload2.lists2.read_list(self.helper.client, self.helper.repo_id, self.helper.repo_path,
+                                                               self.handoff.name, self.handoff.sha256)}
+            lost -= again
+        self.lost = tuple(sorted(lost))
         tips = sorted({u.local for u in applied if u.local})
         if not tips or self.helper is None:
             return indexes
@@ -283,7 +292,7 @@ class _Entry:
             key = (indexes, tuple(tips))
             if self._checked is None or self._checked[0] != key:
                 listing = payload2.read_listing(self.helper.client, self.helper.repo_id, self.helper.repo_path, indexes)
-                payload2.check_rule(need, listing.hashes(), base.lost)
+                payload2.check_rule(need, listing.hashes(), self.lost)
                 self._checked = (key, need)
         return indexes
 
@@ -313,7 +322,7 @@ class _Entry:
                 refs[upd.dst] = upd.local
         used = self.packs if any(u.local for u in applied) else []
         indexes = self._payload_rule(base, applied)
-        return replace(base, refs=refs, packs=base.packs + tuple(used), indexes=indexes, head=_head(base, refs, applied))
+        return replace(base, refs=refs, packs=base.packs + tuple(used), indexes=indexes, lost=self.lost, head=_head(base, refs, applied))
 
 
 def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callable[[str, object], None]) -> None:
@@ -334,7 +343,7 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
             return
         start = 0 if head is None else head.top + 1
         packs, exclude = _build_and_upload(helper, state, start, updates, config_cap)
-        entry = _Entry(updates, packs, exclude, helper, payload2.handoff_from_env())
+        entry = _Entry(updates, packs, exclude, helper, payload2.handoff_from_env(), payload2.lost_from_env())
 
         try:
             won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, entry)

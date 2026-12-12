@@ -24,6 +24,8 @@ from .client import SeafileAPIError, SeafileClient
 FOLDER = "payload2"
 #: What a push hands to the helper: ``<index file name>:<its SHA-256>`` (the objects and the index are uploaded and read back before the push).
 HANDOFF_ENV = "GRS_PAYLOAD_INDEX"
+#: What a push may record as lost: large files an earlier snapshot names whose bytes are on no server and no disk any more (3.4).  Comma-separated SHA-256.
+LOST_ENV = "GRS_PAYLOAD_LOST"
 #: The path of the manifest in a snapshot commit (the snapshot tool's ``PAYLOAD_MANIFEST``).  Kept here so the helper does not import the tool.
 MANIFEST_PATH = ".seafile-payload/manifest.json"
 _NAME = re.compile(r"^([0-9a-f]{64})-(\d+)-([0-9a-f]{8})$")
@@ -58,6 +60,17 @@ def handoff_from_env(environ: "dict[str, str] | None" = None) -> "repolog.Listed
     if not name or "/" in name or not _HASH.match(digest):
         raise SeafileAPIError(f"{HANDOFF_ENV} is not '<index file>:<sha256>': {value[:60]!r}")
     return repolog.Listed(name, digest)
+
+
+def lost_from_env(environ: "dict[str, str] | None" = None) -> "tuple[str, ...]":
+    """The hashes a snapshot run asks the entry to record as lost (never guessed: a value that is not a list of SHA-256 is an error)."""
+    value = (os.environ if environ is None else environ).get(LOST_ENV, "").strip()
+    if not value:
+        return ()
+    parts = [part.strip() for part in value.split(",") if part.strip()]
+    if not all(_HASH.match(part) for part in parts):
+        raise SeafileAPIError(f"{LOST_ENV} is not a comma-separated list of SHA-256: {value[:60]!r}")
+    return tuple(sorted(set(parts)))
 
 
 @dataclass
@@ -187,6 +200,8 @@ class Session:
         self.lost: tuple[str, ...] = () if head is None else head.state.lost
         self.fresh: dict[str, str] = {}
         self.index: "repolog.Listed | None" = None
+        #: Hashes of an earlier, unpushed snapshot that no copy and no source can supply any more: recorded in the entry of the push (3.4).
+        self.newly_lost: set[str] = set()
 
     def names_for(self, sha: str) -> "list[str]":
         """Every name that may hold the object: this run's copy first, then the live ones."""
@@ -199,8 +214,6 @@ class Session:
         Lists only the fan-out folders the hashes fall in (at most 256).  When several names exist, one at the expected size wins.
         """
         out: dict[str, int] = {}
-        if self.head is None:
-            return out
         for prefix in sorted({sha[:2] for sha in wanted}):
             folder = f"{self.repo_path}/{FOLDER}/{prefix}"
             try:

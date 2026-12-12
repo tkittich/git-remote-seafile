@@ -94,6 +94,28 @@ class OneRuleTests(PushCase):
         self.snapshot(gone)
         self.assertEqual(self.push_with(None).returncode, 0)
 
+    def test_a_run_may_ask_for_hashes_to_be_recorded_as_lost_and_the_push_then_goes_through(self):
+        gone = sha_of("gone")
+        self.snapshot(gone)
+        env = dict(self.env, **{payload2.LOST_ENV: gone})
+        self.assertEqual(run_git(["push", "origin", "main"], self.src, env, check=False).returncode, 0)
+        self.assertEqual(self.head().state.lost, (gone,))
+
+    def test_a_lost_hash_is_cleared_when_an_index_lists_it_again(self):
+        gone = sha_of("gone")
+        self.snapshot(gone)
+        env = dict(self.env, **{payload2.LOST_ENV: gone})
+        self.assertEqual(run_git(["push", "origin", "main"], self.src, env, check=False).returncode, 0)
+        self.snapshot(gone, message="found again")
+        self.assertEqual(self.push_with(self.index_of(gone)).returncode, 0)
+        self.assertEqual(self.head().state.lost, ())
+
+    def test_a_malformed_lost_list_is_refused(self):
+        env = dict(self.env, **{payload2.LOST_ENV: "not-a-hash"})
+        proc = run_git(["push", "origin", "main"], self.src, env, check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn(payload2.LOST_ENV, proc.stderr)
+
     def test_an_index_that_cannot_be_read_back_is_an_error_not_an_empty_listing(self):
         self.snapshot(sha_of("a"))
         listed = self.index_of(sha_of("a"))
