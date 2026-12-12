@@ -237,6 +237,18 @@ class SweepTests(Gc2Case):
         self.assertEqual(report.swept, 1)
         self.assertNotIn(f"{REPO}/objects/pack2/{orphan}", self.files)
 
+    def test_an_orphan_below_a_floor_raised_earlier_is_swept_even_when_no_entry_is_old_today(self):
+        """Second review round X3: `sweep` returned as soon as no entry was 90 days old, so a floor already raised never swept what started below it."""
+        from dataclasses import replace
+        for _ in range(4):
+            repolog.commit(self.client, self.rid, REPO, lambda state: state)
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, floor=3))
+        orphan = "pack-" + "ab" * 20 + "-1-deadbeef.pack"
+        self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 5 * DAY)
+        self.assertEqual(report.swept, 1)
+        self.assertNotIn(f"{REPO}/objects/pack2/{orphan}", self.files)
+
     def test_nothing_is_swept_while_every_entry_is_young(self):
         orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"
         self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)

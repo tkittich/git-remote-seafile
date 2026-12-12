@@ -280,9 +280,9 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         if _old_enough(client, repo_id, base, report, clocks, n, times[n], FLOOR_AGE, f"entry {n}"):
             old = [n]
             break
-    if not old:
-        return
-    floor = max(old)
+    if not old and head.state.floor <= 0:
+        return                      # nothing is old enough yet, and no floor was ever raised: nothing below one to sweep
+    floor = max(old) if old else head.state.floor          # no entry is old enough today, but a floor raised earlier (by both clocks) still stands: orphans below it go
     if floor > head.state.floor:
         try:
             head = repolog.commit(client, repo_id, base, lambda state: replace(state, floor=max(floor, state.floor)), started_from=repolog.start_of(head))
