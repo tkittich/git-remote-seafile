@@ -28,7 +28,8 @@ HANDOFF_ENV = "GRS_PAYLOAD_INDEX"
 LOST_ENV = "GRS_PAYLOAD_LOST"
 #: The path of the manifest in a snapshot commit (the snapshot tool's ``PAYLOAD_MANIFEST``).  Kept here so the helper does not import the tool.
 MANIFEST_PATH = ".seafile-payload/manifest.json"
-_NAME = re.compile(r"^([0-9a-f]{64})-(\d+)-([0-9a-f]{8})$")
+#: A name made by 0.12 (``<sha>-<start>-<rand>``), or one an upgrade took in with its old name (``<sha>``, or ``<sha>.gc-<run>`` for a copy a 0.10 cleanup had set aside): start 0.
+_NAME = re.compile(r"^([0-9a-f]{64})(?:-(\d+)-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?$")
 _HASH = re.compile(r"^[0-9a-f]{64}$")
 
 
@@ -44,7 +45,7 @@ def object_name(sha: str, start: int) -> str:
 def parse_name(name: str) -> "tuple[str, int] | None":
     """``(sha256, start)`` of an object name, or ``None`` when it is not one."""
     match = _NAME.match(name)
-    return (match.group(1), int(match.group(2))) if match else None
+    return (match.group(1), int(match.group(2) or 0)) if match else None
 
 
 def object_path(repo_path: str, name: str) -> str:

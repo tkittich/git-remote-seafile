@@ -13,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import fence2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import fence2, lists2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -125,12 +125,55 @@ class UpgradeTests(UpgradeCase):
         self.assertIn("conflict copies", done.stderr)
         self.assertEqual(self.files, before)
 
-    def test_a_vaults_large_files_are_left_exactly_where_they_are(self):
-        name = f"{REPO}/payload/objects/ab/{'ab' * 32}"
-        self.files[name] = b"x"
+    def _vault_with(self, present: "list[bytes]", named: "list[bytes]", aside: "list[bytes]" = ()):
+        """Old-layout large files on the server, and a commit whose manifest names *named* (a hash with no copy is a lost one)."""
+        import hashlib
+        import json
+
+        for data in present:
+            sha = hashlib.sha256(data).hexdigest()
+            self.files[f"{REPO}/payload/objects/{sha[:2]}/{sha}"] = data
+        for data in aside:
+            sha = hashlib.sha256(data).hexdigest()
+            self.files[f"{REPO}/payload/objects/{sha[:2]}/{sha}.gc-0123456789abcdef"] = data
+        files = [{"path": f"f{n}.bin", "sha256": hashlib.sha256(d).hexdigest(), "size": len(d), "mode": "100644", "mtime_ns": 1}
+                 for n, d in enumerate(named)]
+        (self.src / ".seafile-payload").mkdir(exist_ok=True)
+        commit_file(self.src, ".seafile-payload/manifest.json", json.dumps({"format": 2, "files": files}), "snap", self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main", "refs/heads/side", "refs/tags/v1"])
+
+    def test_a_vaults_large_files_are_copied_inside_the_library_listed_and_the_old_ones_retired(self):
+        import hashlib
+
+        self._vault_with([b"aaaa", b"bbbb"], [b"aaaa", b"bbbb"])
         done = self.upgrade()
-        self.assertIn("large files, which stay where they are", done.stdout)
-        self.assertEqual(self.files[name], b"x")
+        self.assertIn("2 large file(s) were copied inside the library", done.stdout)
+        state = self.head().state
+        self.assertEqual(len(state.indexes), 1)
+        self.assertEqual(state.lost, ())
+        sha = hashlib.sha256(b"aaaa").hexdigest()
+        self.assertEqual(self.files[f"{REPO}/payload2/{sha[:2]}/{sha}"], b"aaaa")
+        self.assertEqual(self.files[f"{REPO}/payload/objects/{sha[:2]}/{sha}"], b"aaaa")        # upgrade deletes nothing
+        retired = lists2.read_list(self.client, self.rid, REPO, state.retired[0].name, state.retired[0].sha256)
+        self.assertIn(f"payload/objects/{sha[:2]}/{sha}", retired)
+
+    def test_a_large_file_a_manifest_names_that_the_old_layout_lacks_is_recorded_as_lost_and_the_upgrade_goes_on(self):
+        import hashlib
+
+        self._vault_with([b"aaaa"], [b"aaaa", b"gone"])
+        done = self.upgrade()
+        self.assertIn("recorded as lost", done.stdout)
+        self.assertEqual(self.head().state.lost, (hashlib.sha256(b"gone").hexdigest(),))
+
+    def test_a_copy_a_cleanup_had_set_aside_is_taken_in_too_and_counts_as_present(self):
+        self._vault_with([], [b"aside"], aside=[b"aside"])
+        done = self.upgrade()
+        self.assertNotIn("recorded as lost", done.stdout)
+        self.assertEqual(self.head().state.lost, ())
+
+    def test_a_vault_with_no_large_files_has_no_index(self):
+        self.upgrade()
+        self.assertEqual(self.head().state.indexes, ())
 
     def test_a_ref_that_was_already_missing_its_objects_is_recorded_as_broken_and_the_upgrade_goes_on(self):
         packs = sorted(p for p in self.files if p.startswith(f"{REPO}/objects/pack/") and p.endswith(".pack"))

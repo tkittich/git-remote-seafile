@@ -11,14 +11,16 @@ from __future__ import annotations
 
 import json
 import os
+import re
+import subprocess
 import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import fence2, lists2, repolog
-from .client import SeafileClient, read_listed_text
+from . import fence2, lists2, payload2, repolog
+from .client import SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, run_git_checked
@@ -221,6 +223,62 @@ def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str
         raise UpgradeError(f"{len(missing)} copied file(s) are not in {PACK2} at their size (for example {missing[0]}); run the upgrade again")
 
 
+_OLD_OBJECT = re.compile(r"^[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?$")
+
+
+def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", tips: "list[str]",
+                     say: Callable[[str], None]) -> "tuple[repolog.Listed | None, tuple[str, ...], list[str]]":
+    """Copy a vault's large files (``payload/objects``, set-aside ``.gc-`` copies too) into ``payload2`` inside the library, and list them.
+
+    Returns ``(index, hashes the manifests name that the old layout does not hold, the old files)``.  Objects keep their old names, which
+    nothing new ever takes (3.4).  Reruns skip what is already there at its size; a copy that did not land stops the upgrade.
+    """
+    old_root = f"{base}/payload/objects"
+    found: dict[str, dict[str, int]] = {}
+    for entry in client.list_dir(repo_id, old_root, fresh=True):
+        prefix = entry.get("name", "") if isinstance(entry, dict) else ""
+        if not re.fullmatch(r"[0-9a-f]{2}", prefix) or entry.get("type") != "dir":
+            continue
+        names = {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, f"{old_root}/{prefix}", fresh=True)
+                 if isinstance(e, dict) and e.get("type") != "dir" and _OLD_OBJECT.match(str(e.get("name", "")))}
+        if names:
+            found[prefix] = names
+    if not found:
+        return None, (), []
+    total = sum(len(v) for v in found.values())
+    say(f"Copying {total} large file(s) inside the library (no data is sent)...")
+    for prefix, names in sorted(found.items()):
+        target = f"{base}/payload2/{prefix}"
+        client.mkdir_p(repo_id, target)
+        have = _names_with_sizes(client, repo_id, target)
+        todo = sorted(n for n, size in names.items() if have.get(n) != size)
+        for i in range(0, len(todo), 50):
+            if not client.copy_entries(repo_id, f"{old_root}/{prefix}", todo[i:i + 50], target):
+                raise UpgradeError("the server refused to copy the large files; nothing has been lost, run the upgrade again")
+        have = _names_with_sizes(client, repo_id, target)
+        missing = [n for n, size in names.items() if have.get(n) != size]
+        if missing:
+            raise UpgradeError(f"{len(missing)} copied large file(s) are not in payload2/{prefix} at their size (for example {missing[0]}); run the upgrade again")
+    listed_names = sorted(n for names in found.values() for n in names)
+    index = payload2.write_index(client, repo_id, base, 0, listed_names)
+    present = {n[:64] for n in listed_names}
+    lost: tuple[str, ...] = ()
+    if walk.bare is not None and tips:
+        bare = walk.bare
+
+        def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
+            done = subprocess.run(["git", "-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
+            return done.stdout, done.stderr, done.returncode
+
+        try:
+            needed = payload2.needed_by(run, tips, [])
+        except SeafileAPIError as exc:
+            raise UpgradeError(f"a payload manifest in the history could not be read ({exc}); run 'git-remote-seafile doctor <url>'") from exc
+        lost = tuple(sorted(needed - present))
+    old_files = sorted(f"payload/objects/{prefix}/{n}" for prefix, names in found.items() for n in names)
+    return index, lost, old_files
+
+
 def _names_with_sizes(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, int]":
     return {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
 
@@ -264,7 +322,7 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
     has_refs = "refs" in root and bool(_tree(client, repo_id, f"{base}/refs"))
     if not packs and not pre2 and not has_refs:
         return "empty", ["There is nothing here yet, so there is nothing to upgrade: the first push makes the repository in format 2."]
-    lines = [f"This repository is in the old format ({len(packs)} packfile(s)){' and holds large files, which stay where they are' if 'payload' in root else ''}.",
+    lines = [f"This repository is in the old format ({len(packs)} packfile(s)){' and holds large files, which are copied inside the library too' if 'payload' in root else ''}.",
              "After the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.",
              "Update every machine that uses it first. The old files stay for a month, then a gc removes them."]
     return "old", lines
@@ -319,7 +377,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         _copy_packs(client, repo_id, base, packs, idx)
         refs, side = _merge_sources(sources, walk)
         broken = walk.incomplete({**refs, **side})
-        old_files = sorted([f"objects/pack/{n}" for n in (*packs, *idx)] + [f"{f}/" for f in folders])
+        payload_index, payload_lost, payload_old = _take_in_payload(client, repo_id, base, walk, sorted(set({**refs, **side}.values())), say)
+        old_files = sorted([f"objects/pack/{n}" for n in (*packs, *idx)] + [f"{f}/" for f in folders] + payload_old)
         retired: tuple[repolog.Retired, ...] = ()
         if old_files:
             name, digest = lists2.write_list(client, repo_id, base, "retired", 0, old_files)
@@ -329,6 +388,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             refs={**refs, **side}, head=head_ref if is_valid_ref_name(head_ref) else "refs/heads/main",
             object_format=_object_format(refs, packs),
             packs=tuple(repolog.Pack(n, packs[n], walk.hashes[n]) for n in sorted(packs)),
+            indexes=(payload_index,) if payload_index else (), lost=payload_lost,
             retired=retired, broken=tuple(broken), taken_in=tuple(folders))
         try:
             won = repolog.append(client, repo_id, base, None, entry)
@@ -339,6 +399,10 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len(packs)} packfile(s); older versions are locked out."
         if side:
             text += f" {len(side)} differing value(s) were kept as {', '.join(sorted(side))}."
+        if payload_index:
+            text += f" {len(payload_old)} large file(s) were copied inside the library."
+        if payload_lost:
+            text += f" Warning: {len(payload_lost)} large file(s) that old snapshots name were already gone and are recorded as lost."
         if broken:
             text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
         return text
