@@ -136,7 +136,7 @@ def dry_run(helper: Any, specs: list[str], proto_error: Callable[[str, object], 
 
 def _tips_still_reachable(tips: "set[str]", state: repolog.State) -> bool:
     """Whether every commit the pack left out is still reached by a ref of *state*, judged with this clone's objects."""
-    values = {v for v in state.refs.values() if v}
+    values = _sound_values(state)
     local = {v for v in values if _have(v)}
     for tip in tips:
         if tip in values:
@@ -147,6 +147,13 @@ def _tips_still_reachable(tips: "set[str]", state: repolog.State) -> bool:
         except GitError:
             return False
     return True
+
+
+def _sound_values(state: "repolog.State | None") -> "set[str]":
+    """What the refs point at, leaving out the refs recorded as broken: a push may not lean on objects the repository may lack (design 3.6.7)."""
+    if state is None:
+        return set()
+    return {v for n, v in state.refs.items() if v and n not in state.broken}
 
 
 def _have(sha: str) -> bool:
@@ -237,7 +244,7 @@ def _build_and_upload_once(helper: Any, state: "repolog.State | None", start: in
                            max_pack_bytes: "int | None") -> "tuple[list[repolog.Pack], set[str]]":
     """One try of :func:`_build_and_upload` with a given cap."""
     targets = [u.local for u in updates if u.local]
-    exclude = {v for v in ({} if state is None else state.refs).values() if v}
+    exclude = _sound_values(state)
     objects = get_objects_to_push(targets, sorted(exclude)) if targets else []
     if not objects:
         return [], exclude
@@ -268,6 +275,7 @@ class _Entry:
         self.atomic = atomic
         self.helper, self.handoff, self.ask_lost = helper, handoff, lost
         self.lost: "tuple[str, ...]" = ()
+        self.new_lost: "tuple[str, ...]" = ()
         self.stale: dict[str, str] = {}
         self._checked: "tuple[object, set[str]] | None" = None
 
@@ -299,6 +307,7 @@ class _Entry:
             listed = payload2.read_listing(helper.client, helper.repo_id, helper.repo_path, base.indexes).hashes() | handed
             lost -= listed
         self.lost = tuple(sorted(lost))
+        self.new_lost = tuple(sorted(lost - set(base.lost)))
         tips = sorted({u.local for u in applied if u.local})
         if not tips or helper is None:
             return indexes
@@ -311,6 +320,25 @@ class _Entry:
                 payload2.check_rule(need, listing.hashes(), self.lost)
                 self._checked = (key, need)
         return indexes
+
+    def _packs_hold(self, base: repolog.State) -> bool:
+        """Whether this push's packs may still be named: each starts at or above the parent's floor (3.6.6), and each is listed there at its
+        size now (a library restore while this push ran may have taken it out, design 3.6.8)."""
+        for pack in self.packs:
+            try:
+                if int(pack.name.rsplit("-", 2)[1]) < base.floor:
+                    return False
+            except (IndexError, ValueError):
+                return False
+        helper = self.helper
+        if helper is None:
+            return True
+        folder = helper._full_path(remote2.PACK_FOLDER)
+        try:
+            present = {e["name"]: e.get("size") for e in helper.client.list_dir(helper.repo_id, folder, fresh=True) if isinstance(e, dict)}
+        except SeafileAPIError:
+            return True           # cannot tell: the push goes on as before; the read-back of a clone would say
+        return all(present.get(p.name) == p.size and f"{p.name[:-5]}.idx" in present for p in self.packs)
 
     def __call__(self, parent: "repolog.State | None") -> repolog.State:
         base = parent if parent is not None else repolog.State(object_format=_object_format(self.updates))
@@ -329,7 +357,11 @@ class _Entry:
                 applied.append(upd)
         if not applied or (self.atomic and self.stale):
             raise _NothingToWrite()
-        if self.packs and not _tips_still_reachable(self.exclude, base):
+        # Also when this push sends no pack: its commit may have been left out because a ref that held it has gone since (a
+        # `gc --full` then moves its objects out of use, and the ref written here would name what the repository no longer has).
+        if any(u.local for u in applied) and not _tips_still_reachable(self.exclude, base):
+            raise _Rebuild()
+        if self.packs and not self._packs_hold(base):
             raise _Rebuild()
         for upd in applied:
             if upd.local is None:
@@ -338,7 +370,9 @@ class _Entry:
                 refs[upd.dst] = upd.local
         used = self.packs if any(u.local for u in applied) else []
         indexes = self._payload_rule(base, applied)
-        return replace(base, refs=refs, packs=base.packs + tuple(used), indexes=indexes, lost=self.lost, head=_head(base, refs, applied))
+        # A ref this push set or deleted is no longer the broken one: the pack leaves out only what sound refs reach (3.6.7).
+        broken = tuple(n for n in base.broken if n not in {u.dst for u in applied})
+        return replace(base, refs=refs, packs=base.packs + tuple(used), indexes=indexes, lost=self.lost, broken=broken, head=_head(base, refs, applied))
 
 
 def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callable[[str, object], None]) -> None:
@@ -368,7 +402,8 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
         entry = _Entry(updates, packs, exclude, helper, payload2.handoff_from_env(), payload2.lost_from_env(), atomic)
 
         try:
-            won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, entry)
+            won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, entry,
+                                 started_from=None if head is None or head.seq < 0 else (head.seq, head.digest))
         except _Rebuild:
             sys.stderr.write("Note: the repository changed while the pack was uploading, so the pack is built again.\n")
             sys.stderr.flush()
@@ -393,6 +428,10 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
             if upd.dst not in entry.stale:
                 sys.stdout.write(f"ok {upd.dst}\n")
                 reported.add(upd.dst)
+        if entry.new_lost:
+            sys.stderr.write(f"Warning: this push recorded {len(entry.new_lost)} large file(s) as lost ({entry.new_lost[0][:12]}...): they are in no index, "
+                             f"so a restore of the commits that need them will say so. {payload2.LOST_ENV} asked for it; unset it unless that was meant.\n")
+            sys.stderr.flush()
         helper._log = won
         helper._advertised = dict(won.state.refs)
         remote2.remember_head(helper, won)

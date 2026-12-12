@@ -383,7 +383,7 @@ def replace_state(state: State, **changes: Any) -> State:
 
 def commit(
     client: SeafileClient, repo_id: str, repo_path: str,
-    change: "Callable[..., State]", *, tries: int = COMMIT_TRIES,
+    change: "Callable[..., State]", *, tries: int = COMMIT_TRIES, started_from: "tuple[int, str] | None" = None,
 ) -> Head:
     """Apply *change* to the newest state and write the result, again on a newer state if another writer got there first.
 
@@ -392,10 +392,15 @@ def commit(
     number of the entry it would be (for what an entry records about itself: a retired list's age).
     It raises to refuse, for instance when a ref it meant
     to move has moved: a loser must judge the new state, never resend what it built on the old one.
+
+    *started_from* is the ``(number, id)`` of the head the writer built its work on (a pack it uploaded): every attempt first checks the log
+    still holds that entry, so a library restore in between is refused, never written over (design 3.6.8).
     """
     numbered = sum(1 for p in inspect.signature(change).parameters.values() if p.default is p.empty) >= 2
     for _attempt in range(tries):
         parent = read_head(client, repo_id, repo_path)
+        if started_from is not None:
+            check_not_rolled_back(client, repo_id, repo_path, parent, started_from)
         seen = None if parent is None or parent.seq < 0 else replace(parent.state, refs=dict(parent.state.refs))
         wanted = change(seen, 0 if parent is None else parent.top + 1) if numbered else change(seen)
         won = append(client, repo_id, repo_path, parent, wanted)

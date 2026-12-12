@@ -419,11 +419,12 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
             return
         assert walk.bare is not None
         sound = {n: s for n, s in state.refs.items() if n not in state.broken}
-        tips = sorted(set(sound.values()))
         everything = set(run_git_checked(["-C", str(walk.bare), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], walk.env,
                                          capture_output=True, text=True).stdout.split())
-        reach = run_git_checked(["-C", str(walk.bare), "rev-list", "--objects", "--stdin"], walk.env, input="\n".join(tips) + "\n",
-                                capture_output=True, text=True)
+        # A broken ref keeps whatever of it exists (design 3.6.7): `repair` may need it. So every tip counts, and what is missing is allowed.
+        tips = sorted(t for t in set(state.refs.values()) if t in everything)
+        reach = run_git_checked(["-C", str(walk.bare), "rev-list", "--objects", "--missing=allow-any", "--stdin"], walk.env,
+                                input="\n".join(tips) + "\n", capture_output=True, text=True)
         live = {line.split()[0] for line in reach.stdout.splitlines() if line.strip()}
         unreachable = everything - live
         if not unreachable:

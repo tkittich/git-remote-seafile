@@ -19,7 +19,7 @@ import time
 from pathlib import Path
 from typing import Any, Callable
 
-from . import fence2, lists2, payload2, repolog
+from . import fence2, numbering, lists2, payload2, repolog
 from .client import SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
@@ -49,7 +49,7 @@ def _tree(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
         rel = stack.pop()
         for name, kind in sorted(_names(client, repo_id, f"{folder}/{rel}".rstrip("/")).items()):
             path = f"{rel}/{name}".lstrip("/")
-            if name == fence2.MARKER_NAME:
+            if name == fence2.MARKER_NAME or numbering.is_numbered_copy(fence2.MARKER_NAME, name):
                 continue
             if kind == "dir":
                 stack.append(path)
@@ -185,8 +185,8 @@ def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: C
         now = client.get_server_time()
         wait = 0.0
         for name in sorted(_names(client, repo_id, folder)):
-            if name == f"{fence2.TICKET_NONCE}.json":
-                continue
+            if name == f"{fence2.TICKET_NONCE}.json" or numbering.is_numbered_copy(f"{fence2.TICKET_NONCE}.json", name):
+                continue          # the fence's own ticket, or a copy two first pushers left of it
             text = client.get_file_text(repo_id, f"{folder}/{name}")
             try:
                 ticket = json.loads(text or "")
@@ -353,6 +353,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     packs, idx = _packs(client, repo_id, f"{base}/objects/pack")
     pre2 = sorted(n for n in root if n.startswith("refs.pre2-"))
     sources = [_tree(client, repo_id, f"{base}/{folder}") for folder in (["refs"] if "refs" in root else []) + pre2]
+    for source in sources:
+        _refs_of(source)          # a stray file under refs/ stops the upgrade here, before the lock and the rename that cannot be undone (F7 of the 0.12 review)
     if not allow_low_disk:
         short = scratch_shortfall(scratch_needed(sum(packs.values()) + sum(idx.values())))
         if short:

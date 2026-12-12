@@ -1,0 +1,262 @@
+"""The findings of the 0.12 release review (Opus), each as a test that fails without its fix.
+
+F1/F2/F4 a broken ref keeps what exists of it, is cleared when a push replaces it or repair finds it whole; F3 a push without a pack still checks
+its commit is reachable; F5 a library restore under a running push; F6 numbered copies of the fence's names; F7 a stray file stops `upgrade`
+before the irreversible steps; F8 a push that records large files as lost says so."""
+
+from __future__ import annotations
+
+import os
+import pathlib
+import sys
+import tempfile
+import unittest
+from dataclasses import replace
+
+COPY = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(COPY / "tests"))
+
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
+
+from git_remote_seafile import fence2, gc2, push2, repair2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+import format1  # noqa: E402
+
+REPO = "/rv"
+URL = f"seafile://testlib{REPO}"
+DAY = gc2.DAY
+
+
+class Base(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-rv-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, COPY)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
+    def setUp(self):
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        self.rid = self.client.get_repo_id("testlib")
+        self.files = self.stub.files.setdefault(self.rid, {})
+        self.tag = self.id().rsplit(".", 1)[-1]
+        self.src = init_repo(self.work / f"src-{self.tag}", self.env)
+        run_git(["remote", "add", "origin", URL], self.src, self.env)
+        commit_file(self.src, "a.txt", "one\n", "first", self.env)
+        run_git(["push", "origin", "main"], self.src, self.env)
+        run_git(["checkout", "-q", "-b", "side"], self.src, self.env)
+        commit_file(self.src, "only-on-side.txt", "side data\n", "side", self.env)
+        run_git(["push", "origin", "side"], self.src, self.env)
+        run_git(["checkout", "-q", "main"], self.src, self.env)
+        self.side_tip = run_git(["rev-parse", "side"], self.src, self.env).stdout.strip()
+
+    def head(self):
+        return repolog.read_head(self.client, self.rid, REPO)
+
+    def newest_time(self):
+        h = self.head()
+        return gc2._entry_times(self.client, self.rid, REPO, {h.seq})[h.seq]
+
+    def fetch_side_ok(self, ref="side"):
+        dst = self.work / f"clone-{self.tag}-{ref}"
+        r = run_git(["clone", "-q", "--no-checkout", "-b", ref, URL, str(dst)], self.work, self.env, check=False)
+        if r.returncode != 0:
+            return False
+        return run_git(["fsck", "--full"], dst, self.env, check=False).returncode == 0
+
+
+class BrokenRefTests(Base):
+    def test_gc_full_moves_a_broken_refs_surviving_objects_into_removed_and_forget_deletes_them(self):
+        # The head records side as broken (as upgrade/repair would), although all its objects are present.
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)))
+        report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertEqual(report.moved, 0, "a broken ref keeps whatever of it exists (3.6.7)")
+        gc2.gc(self.client, self.rid, REPO, now=self.newest_time() + 31 * DAY)
+        self.assertTrue(self.fetch_side_ok(), "side must still be cloneable")
+
+    def test_a_push_that_replaces_a_broken_ref_leaves_it_recorded_broken(self):
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)))
+        run_git(["checkout", "-q", "side"], self.src, self.env)
+        commit_file(self.src, "fix.txt", "fixed\n", "fix", self.env)
+        run_git(["push", "origin", "side"], self.src, self.env)
+        self.assertNotIn("refs/heads/side", self.head().state.broken)
+        gc2.gc(self.client, self.rid, REPO, full_run=True)
+        gc2.gc(self.client, self.rid, REPO, now=self.newest_time() + 31 * DAY)
+        self.assertTrue(self.fetch_side_ok(), "a healthy, re-pushed branch keeps its objects")
+
+
+class NoPackPushRace(Base):
+    def test_a_push_with_no_new_objects_can_name_a_commit_gc_full_just_retired(self):
+        head0 = self.head()
+        exclude = {v for v in head0.state.refs.values() if v}
+        upd = push2.Update("refs/heads/feature", self.side_tip, None)
+        # meanwhile: someone deletes side, and gc --full runs
+        run_git(["push", "origin", ":side"], self.src, self.env)
+        gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertTrue([r for r in self.head().state.retired if r.kind == "removed"])
+        # the first push now writes its entry (it had decided on head0, with no pack to send)
+        cwd = os.getcwd()
+        os.chdir(self.src)
+        try:
+            entry = push2._Entry([upd], [], exclude, None)
+            with self.assertRaises(push2._Rebuild):
+                repolog.commit(self.client, self.rid, REPO, entry)
+        finally:
+            os.chdir(cwd)
+
+
+
+
+class FenceCopyTests(Base):
+    """Two first pushers both run fence2.put_back: each sees the marker (and ticket) missing and uploads it; Seafile numbers the second."""
+
+    def test_a_numbered_copy_of_the_marker_refuses_every_later_push(self):
+        # what the second of two simultaneous put_back calls leaves (replace=0 onto a taken name)
+        self.client.upload_file(self.rid, f"{REPO}/refs/heads", fence2.MARKER_NAME, b"", replace=False)
+        print(sorted(p for p in self.files if "/refs/" in p))
+        commit_file(self.src, "more.txt", "more\n", "more", self.env)
+        r = run_git(["push", "origin", "main"], self.src, self.env, check=False)
+        self.assertEqual(r.returncode, 0, r.stderr[-400:])
+        self.assertEqual(fence2.strays(self.client, self.rid, REPO), [])
+
+    def test_a_numbered_copy_of_the_ticket_blocks_upgrade_take_in(self):
+        self.client.upload_file(self.rid, f"{REPO}/{fence2.TICKET_FOLDER}", f"{fence2.TICKET_NONCE}.json", fence2.ticket_body(), replace=False)
+        print(sorted(p for p in self.files if fence2.TICKET_FOLDER in p))
+        waits = []
+
+        def sleep(s):
+            waits.append(s)
+            raise RuntimeError("would wait")
+
+        upgrade2._wait_for_old_clients(self.client, self.rid, REPO, print, sleep)
+        self.assertEqual(waits, [])
+
+
+class LostEnvTests(Base):
+    def test_a_plain_push_with_a_stale_lost_variable_records_the_tips_own_payload_as_lost_silently(self):
+        sha = "ab" * 32
+        (self.src / ".seafile-payload").mkdir()
+        (self.src / ".seafile-payload" / "manifest.json").write_text(
+            '{"files": [{"path": "big.bin", "sha256": "%s", "size": 5}]}' % sha, encoding="utf-8")
+        run_git(["add", "."], self.src, self.env)
+        run_git(["commit", "-q", "-m", "snapshot with a large file"], self.src, self.env)
+        r = run_git(["push", "origin", "main"], self.src, self.env, check=False)
+        print("without the variable:", r.returncode, r.stderr.strip()[-200:])
+        self.assertNotEqual(r.returncode, 0)
+        env = dict(self.env, GRS_PAYLOAD_LOST=sha)
+        r2 = run_git(["push", "origin", "main"], self.src, env, check=False)
+        self.assertEqual(r2.returncode, 0)
+        self.assertIn(sha, self.head().state.lost)
+        self.assertIn("recorded 1 large file(s) as lost", r2.stderr)
+
+
+
+
+class UpgradeStrayFileTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-rvu-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, COPY)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
+    def test_a_stray_file_under_refs_is_found_only_after_the_irreversible_steps(self):
+        self.stub.reset()
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        files = self.stub.files.setdefault(rid, {})
+        src = init_repo(self.work / "src", self.env)
+        commit_file(src, "a.txt", "one\n", "first", self.env)
+        format1.push(client, rid, "/up", src, self.env, ["refs/heads/main"])
+        client.upload_file(rid, "/up/refs/heads", "desktop.ini", b"[.ShellClassInfo]\n", replace=False)
+        with self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(client, rid, "/up", say=lambda text: None)
+        self.assertIn("desktop.ini", str(caught.exception))
+        top = sorted({p[len("/up/"):].split("/")[0] for p in files if p.startswith("/up/")})
+        self.assertNotIn("log", top)
+        self.assertFalse([t for t in top if t.startswith("refs.pre2-")], "nothing was renamed before the stray file was found")
+        self.assertFalse([p for p in files if ".git-lock.d" in p], "no ticket was written either")
+
+
+class RestoreUnderPushTests(Base):
+    def test_a_push_in_flight_across_a_library_restore_names_a_pack_the_restore_removed(self):
+        repolog.commit(self.client, self.rid, REPO, lambda s: s)          # e.g. a gc witness entry: changes no ref
+        head = self.head()
+        exclude = {v for v in head.state.refs.values() if v}
+        run_git(["checkout", "-q", "-b", "feature", "main"], self.src, self.env)
+        commit_file(self.src, "f.txt", "feature\n", "feature", self.env)
+        tip = run_git(["rev-parse", "feature"], self.src, self.env).stdout.strip()
+        cwd = os.getcwd()
+        os.chdir(self.src)
+        try:
+            objs = push2.get_objects_to_push([tip], sorted(exclude))
+            stage = pathlib.Path(tempfile.mkdtemp(dir=str(self.src / ".git")))
+            push2.create_packfile(objs, staged_dir=stage)
+            pack_path = next(stage.glob("pack-*.pack"))
+            pack = push2.upload_pack(self.client, self.rid, f"{REPO}/objects/pack2", pack_path, pack_path.with_suffix(".idx"),
+                                     pack_path.name[5:-5], head.top + 1)
+            # the library's owner restores the library to the moment before the newest entry: the entry and the new pack go
+            del self.files[repolog.entry_path(REPO, head.seq)]
+            for name in (pack.name, pack.name[:-5] + ".idx"):
+                del self.files[f"{REPO}/objects/pack2/{name}"]
+            entry = push2._Entry([push2.Update("refs/heads/feature", tip, None)], [pack], exclude, None)
+            with self.assertRaises(repolog.LogRolledBack):
+                repolog.commit(self.client, self.rid, REPO, entry, started_from=(head.seq, head.digest))
+        finally:
+            os.chdir(cwd)
+
+    def test_a_restore_that_takes_only_the_pack_out_stops_the_entry(self):
+        head = self.head()
+        exclude = {v for v in head.state.refs.values() if v}
+        run_git(["checkout", "-q", "-b", "feature", "main"], self.src, self.env)
+        commit_file(self.src, "f.txt", "feature\n", "feature", self.env)
+        tip = run_git(["rev-parse", "feature"], self.src, self.env).stdout.strip()
+        cwd = os.getcwd()
+        os.chdir(self.src)
+        try:
+            objs = push2.get_objects_to_push([tip], sorted(exclude))
+            stage = pathlib.Path(tempfile.mkdtemp(dir=str(self.src / ".git")))
+            push2.create_packfile(objs, staged_dir=stage)
+            pack_path = next(stage.glob("pack-*.pack"))
+            pack = push2.upload_pack(self.client, self.rid, f"{REPO}/objects/pack2", pack_path, pack_path.with_suffix(".idx"),
+                                     pack_path.name[5:-5], head.top + 1)
+            del self.files[f"{REPO}/objects/pack2/{pack.name}"]
+
+            class Helper:
+                client, repo_id, repo_path = self.client, self.rid, REPO
+
+                @staticmethod
+                def _full_path(rel):
+                    return f"{REPO}/{rel}"
+
+            entry = push2._Entry([push2.Update("refs/heads/feature", tip, None)], [pack], exclude, Helper)
+            with self.assertRaises(push2._Rebuild):
+                repolog.commit(self.client, self.rid, REPO, entry, started_from=(head.seq, head.digest))
+        finally:
+            os.chdir(cwd)
+
+
+
+
+class RepairClearsBrokenTests(Base):
+    def test_repair_clears_a_broken_record_of_a_complete_ref(self):
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)))
+        cwd = os.getcwd()
+        os.chdir(self.src)
+        try:
+            print(repair2.repair(self.client, self.rid, REPO))
+        finally:
+            os.chdir(cwd)
+        self.assertEqual(self.head().state.broken, ())

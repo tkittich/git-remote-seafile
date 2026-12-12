@@ -120,6 +120,21 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         (tmp / "u").mkdir()
         usable.add(folder, {p.name: p.size for p in state.packs if p.name not in bad}, {})
         incomplete = usable.incomplete(good_refs)
+        if not bad and not incomplete and state.broken:
+            names = sorted(state.broken)
+            if dry_run:
+                return index_note + f"Every branch and tag can be read to the end, but {len(names)} ref(s) are still recorded as broken ({', '.join(names[:3])}); repair would clear that record."
+
+            def clear(parent: "repolog.State | None", seq: int) -> repolog.State:
+                assert parent is not None
+                return replace(parent, broken=tuple(n for n in parent.broken if n not in names))
+
+            try:
+                won = repolog.commit(client, repo_id, base, clear)
+            except repolog.OutcomeUnknown as exc:
+                raise UpgradeError(str(exc)) from exc
+            return index_note + (f"Every packfile is there and every branch and tag can be read to the end; the record of {len(names)} broken ref(s) "
+                                 f"({', '.join(names[:3])}) is cleared, log at entry {won.seq}.")
         if not bad and not incomplete:
             return index_note + ("Every packfile the log names is there and every branch and tag can be read to the end: nothing more to repair." if index_note
                                  else "Every packfile the log names is there and every branch and tag can be read to the end: nothing to repair.")

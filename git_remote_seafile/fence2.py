@@ -23,6 +23,7 @@ import struct
 import time
 from typing import Any
 
+from . import numbering
 from .client import SeafileClient
 
 MARKER_NAME = "UPGRADED do not delete (SFConflict upgrade 2026-12-11-00-00-00)"
@@ -94,7 +95,7 @@ def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple
         if name != "heads":
             found.append(f"refs/{name}")
     for name in sorted(_names(client, repo_id, f"{base}/refs/heads")):
-        if name != MARKER_NAME:
+        if name != MARKER_NAME and not numbering.is_numbered_copy(MARKER_NAME, name):          # two first pushers at once leave a copy (F6 of the 0.12 review)
             found.append(f"refs/heads/{name}")
     for name in sorted(_names(client, repo_id, base)):
         if name.startswith("refs.pre2-") and name not in taken_in:
