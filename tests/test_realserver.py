@@ -1454,6 +1454,58 @@ class LargeListingTests(_RealServerFixture):
 
 
 @unittest.skipUnless(_LIBRARY, "set SEAFILE_TEST_LIBRARY to a scratch library to run these")
+class UpgradeRealServerTests(_RealServerFixture):
+    """``upgrade`` against a real server (PLAN 4: the folder rename, a server-side copy of many packs, an empty marker file).
+
+    The stub models these requests from measurements; this is the first run of the upgrade's own steps on CE and Pro."""
+
+    PACKS = 55
+
+    def _run(self, args, cwd):
+        done = subprocess.run(["git", *args], cwd=str(cwd), env=self.env, capture_output=True, text=True, timeout=600)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        return done.stdout.strip()
+
+    def test_a_repository_of_many_packs_is_upgraded_and_clones_back_whole(self):
+        import format1
+        from git_remote_seafile import doctor2, fence2, repolog, upgrade2
+
+        repo = f"/{self.base}/upgraded"
+        src = self.tmp / "upg_src"
+        src.mkdir()
+        self._run(["init", "-q", "-b", "main", "."], src)
+        self._run(["config", "user.email", "t@t"], src)
+        self._run(["config", "user.name", "T"], src)
+        for n in range(self.PACKS):                         # one pack a push, as the old helper made them
+            (src / f"f{n}.txt").write_text(f"{n}\n" * 50)
+            self._run(["add", "--", f"f{n}.txt"], src)
+            self._run(["commit", "-q", "-m", f"c{n}"], src)
+            format1.push(self.client, self.rid, repo, src, self.env, ["refs/heads/main"])
+        tip = self._run(["rev-parse", "main"], src)
+        said: list[str] = []
+        started = time.monotonic()
+        result = upgrade2.upgrade(self.client, self.rid, repo, say=said.append)
+        took = time.monotonic() - started
+        print(f"\nMEASURED (upgrade, {self._edition_label()}): {self.PACKS} packs upgraded in {took:.1f} s; {len(said)} steps said")
+        self.assertIn("Upgraded", result)
+        head = repolog.read_head(self.client, self.rid, repo)
+        self.assertEqual((head.seq, head.state.refs), (0, {"refs/heads/main": tip}))
+        names = {e["name"] for e in self.client.list_dir(self.rid, repo, fresh=True)}
+        self.assertTrue([n for n in names if n.startswith("refs.pre2-")], "the folder rename left the old refs under their new name")
+        marker = self.client.list_dir(self.rid, f"{repo}/refs/heads", fresh=True)
+        self.assertEqual([e["name"] for e in marker], [fence2.MARKER_NAME], "the empty marker is the only thing under refs/")
+        packs2 = [e for e in self.client.list_dir(self.rid, f"{repo}/objects/pack2", fresh=True) if e["name"].endswith(".pack")]
+        self.assertGreaterEqual(len(packs2), self.PACKS, "every pack was copied inside the library")
+        self.assertEqual(doctor2.check(self.client, self.rid, repo) and [t for lvl, t in doctor2.check(self.client, self.rid, repo) if lvl == "FAIL"], [])
+        dst = self.tmp / "upg_clone"
+        self._run(["clone", "-q", f"seafile://{_LIBRARY}{repo}", str(dst)], self.tmp)
+        self.assertEqual(self._run(["rev-parse", "HEAD"], dst), tip)
+        self.assertEqual(self._run(["fsck", "--full"], dst), "")
+        again = upgrade2.upgrade(self.client, self.rid, repo, say=lambda text: None)
+        self.assertIn("already in format 2", again)
+
+
+@unittest.skipUnless(_LIBRARY, "set SEAFILE_TEST_LIBRARY to a scratch library to run these")
 class BlobStoreRealServerTests(_RealServerFixture):
     """The file store against a real server (CE and Pro): what the stub cannot say.
 
