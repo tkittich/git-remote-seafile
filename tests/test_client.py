@@ -1942,7 +1942,7 @@ class TestSeafileClientOperations(unittest.TestCase):
             client2.get_repo_id("lib")
 
     def _mkdir_with_siblings(self, siblings, copy_listing, before=None, copy_status=200,
-                             leaf=".git-lock.d", layout_root=None):
+                             leaf=".git-lock.d", layout_root=None, risk=None):
         """``mkdir_p("/r/<leaf>")`` where the parent then lists *siblings*.
 
         *before* is what the parent listed ahead of the mkdir (by default *siblings*
@@ -1973,6 +1973,7 @@ class TestSeafileClientOperations(unittest.TestCase):
 
         client.session.get.side_effect = get
         client.session.post.return_value = MagicMock(status_code=201, text="success")
+        client.hidden_history_risk = lambda *args, **kw: risk          # type: ignore[method-assign]
         deleted = []
 
         def delete(url, timeout=None):
@@ -2039,6 +2040,15 @@ class TestSeafileClientOperations(unittest.TestCase):
                 self.assertIn(f"/r/{leaf} (1)", err.getvalue())
                 self.assertIn("left", err.getvalue())
                 self.assertIn(("repo1", f"/r/{leaf}"), client._known_dirs)
+
+    def test_a_copy_is_left_when_the_account_may_not_see_the_whole_library(self):
+        """Second reviewer H9 / W15: on Pro an empty listing of a folder may hide what a non-owner cannot see, and a folder delete removes it."""
+        siblings = [{"type": "dir", "name": ".git-lock.d"}, {"type": "dir", "name": ".git-lock (1).d"}]
+        err = io.StringIO()
+        with patch("sys.stderr", err):
+            _client, deleted = self._mkdir_with_siblings(siblings, copy_listing=[], risk="a folder permission can hide folders")
+        self.assertEqual(deleted, [])
+        self.assertIn("not the library's owner", err.getvalue())
 
     def test_every_layout_folder_has_its_copy_removed(self):
         from git_remote_seafile.client import _LAYOUT_DIR_NAMES
