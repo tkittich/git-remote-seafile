@@ -397,6 +397,28 @@ class TheLibrarysOwnSharing(_Cli):
             cli_read._me = real_me
             self.store._listing = real                                                 # type: ignore[method-assign]
 
+    def test_undo_does_not_claim_what_it_could_not_prove(self):
+        """Second reviewer H8: when no proved read can be had, `undo` says it could not confirm, and exits non-zero."""
+        from unittest.mock import patch
+        from git_remote_seafile.blob import freshness, overlay_ops
+        self.ok("init", ADDRESS)
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        self.ok("delete", "a.txt", "--yes")
+        real = overlay_ops.proved_read
+        calls = []
+
+        def flaky(writer, tries=3, witnesses=()):
+            calls.append(1)
+            if witnesses:
+                raise freshness.NotFresh("test")
+            return real(writer, witnesses=witnesses)
+
+        with patch.object(overlay_ops, "proved_read", flaky):
+            code, out, err = self.sf("undo", "a.txt")
+        self.assertNotEqual(code, 0)
+        self.assertIn("could not be confirmed", out + err)
+
     def test_no_name_in_the_store_ever_carries_a_person(self):
         self.ok("init", ADDRESS)
         self.write("docs/a.txt")

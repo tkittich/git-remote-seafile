@@ -331,7 +331,7 @@ class TestDoctorChecksTheLogin(unittest.TestCase):
             err = io.StringIO()
             with patch.object(sys, "argv", ["git-remote-seafile", command]), patch("sys.stderr", err):
                 self.assertEqual(main(), 2, command)
-            self.assertIn(f"{command} is part of doctor since 0.12", err.getvalue())
+            self.assertIn(f"{command} was removed in 0.12", err.getvalue())
 
 
 class TestDesktopUrlOfALibraryTop(unittest.TestCase):

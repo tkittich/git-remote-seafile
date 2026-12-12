@@ -523,8 +523,8 @@ REMOVED_COMMANDS = {
     "config": "git-remote-seafile doctor",
     "test": "git-remote-seafile doctor <seafile://url>",
     "check-safety": "git-remote-seafile doctor <seafile://url>",
-    "lock-status": "there is no lock in the 0.12 format: pushes are ordered by the log; 'git-remote-seafile doctor <seafile://url>' shows the state",
-    "unlock": "there is no lock in the 0.12 format; 'git-remote-seafile doctor <seafile://url>' shows the state",
+    "lock-status": "git-remote-seafile doctor <seafile://url>   (there is no lock in the 0.12 format: pushes are ordered by the log, and doctor shows the state)",
+    "unlock": "git-remote-seafile doctor <seafile://url>   (there is no lock in the 0.12 format, so there is nothing to unlock)",
 }
 
 
@@ -550,7 +550,7 @@ def _cmd_upgrade(rest: list[str]) -> int:
     from . import upgrade2
 
     positional = _positional_args(rest)
-    if not positional:
+    if len(positional) != 1:          # one URL: a second word is a mistake, not something to ignore
         return _usage("upgrade")
     try:
         helper = RemoteHelper("upgrade", positional[0])
@@ -728,7 +728,7 @@ def _in_format_2(url: str, what: str) -> "tuple[RemoteHelper | None, int]":
 
 def _cmd_gc(rest: list[str]) -> int:
     positional = _positional_args(rest)
-    if not positional:
+    if len(positional) != 1:          # one URL: a second word is a mistake, not something to ignore
         return _usage("gc")
     helper, code = _in_format_2(positional[0], "gc")
     return code if helper is None else _gc_format_2(helper, "--full" in rest)
@@ -736,7 +736,7 @@ def _cmd_gc(rest: list[str]) -> int:
 
 def _cmd_repair(rest: list[str]) -> int:
     positional = _positional_args(rest)
-    if not positional:
+    if len(positional) != 1:          # one URL: a second word is a mistake, not something to ignore
         return _usage("repair")
     helper, code = _in_format_2(positional[0], "repair")
     return code if helper is None else _repair_format_2(helper, "--dry-run" in rest)
@@ -744,7 +744,7 @@ def _cmd_repair(rest: list[str]) -> int:
 
 def _cmd_set_head(rest: list[str]) -> int:
     positional = _positional_args(rest)
-    if len(positional) < 2:
+    if len(positional) != 2:
         return _usage("set-head")
     url, branch = positional[0], positional[1]
     helper, code = _in_format_2(url, "set-head")
@@ -763,7 +763,7 @@ def _cmd_set_head(rest: list[str]) -> int:
     try:
         repolog.commit(helper.client, helper.repo_id, helper.repo_path, change)
     except ValueError as ex:
-        return _error(f"Error: {ex}")
+        return _error(str(ex))
     except Exception as ex:
         return _error(f"Failed to set HEAD: {ex}")
     print(f"Updated remote HEAD on {mask_url(url)} to {target} (was {old[-1] if old else 'unset'})")
@@ -772,7 +772,7 @@ def _cmd_set_head(rest: list[str]) -> int:
 
 def _cmd_desktop_url(rest: list[str]) -> int:
     positional = _positional_args(rest)
-    if not positional:
+    if len(positional) != 1:          # one URL: a second word is a mistake, not something to ignore
         return _usage("desktop-url")
     target_path = Path(positional[0]).resolve()
     try:
@@ -1068,7 +1068,7 @@ def _main() -> int:
         # `git fetch gc` ran a full compaction.
         return _run_helper(args)
     if command in REMOVED_COMMANDS:
-        sys.stderr.write(f"Error: {command} is part of doctor since 0.12; type: {REMOVED_COMMANDS[command]}\n")
+        sys.stderr.write(f"Error: {command} was removed in 0.12; type: {REMOVED_COMMANDS[command]}\n")
         return 2
     if command in _HANDLERS:
         # `snapshot` has a full help of its own; every other command is rendered

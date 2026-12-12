@@ -331,7 +331,10 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
         try:
             fresh = proved_read(writer, witnesses=[w.id for _res, w, _rec, _wanted in written])    # what is back is judged by a proved read, not by one that can be as stale as the read the undo started from
         except freshness.NotFresh:
-            fresh = writer.read_store()
+            for res, _w, _rec, _wanted in written:          # the undo is written; that it took effect is not claimed from a read that may be stale
+                res.back = []
+                res.note = f"the undo of {res.target} is written, but it could not be confirmed (the server's answers could not be proved current): run `sfblob ls` in a minute to see it"
+            return results
         view = fresh.view_entries()
         for res, _w, rec, wanted in written:
             if rec.obj["path"] is None:                       # a layer delete: what is back is what the view shows of that layer's files now (another delete may still hide them)

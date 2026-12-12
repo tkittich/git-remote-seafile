@@ -149,8 +149,15 @@ class _DirectoryMixin(ClientHost):
                 sys.stderr.flush()
                 continue
             try:
+                if self.hidden_history_risk(repo_id, noun="folders"):  # type: ignore[attr-defined]
+                    # An account that is not the owner of a Professional library sees an empty list for a folder that holds what it cannot see,
+                    # and a folder delete removes that too (W15): the copy is left, and `doctor` can say it.
+                    sys.stderr.write(f"Warning: {copy_path} is a numbered copy of a folder made as two clients created it at once; nothing uses it. "
+                                     "This account is not the library's owner, so it is left for the owner to delete\n")
+                    sys.stderr.flush()
+                    continue
                 removed = (
-                    self.list_dir(repo_id, copy_path) == []
+                    self.list_dir(repo_id, copy_path, fresh=True) == []
                     and self.delete_entry(repo_id, copy_path)
                 )
             except (SeafileAPIError, requests.RequestException):
