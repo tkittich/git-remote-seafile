@@ -379,3 +379,79 @@ class SfblobNamesTests(unittest.TestCase):
         for name in ("CONIN$", "conout$", "CONIN$.txt"):
             self.assertIsNotNone(names.check_component(name, "windows"), name)
         self.assertIsNone(names.check_component("console", "windows"))
+
+
+import test_gc2  # noqa: E402
+
+
+class TakeInTests(test_gc2.Gc2Case):
+    """Second review round A6: two take-ins at once make one side ref, recorded broken by value, and `gc --full` is not blocked for good."""
+
+    def test_two_take_ins_at_once_make_one_side_ref_and_record_it_broken(self):
+        from unittest import mock
+        ghost = "1234567890abcdef1234567890abcdef12345678"           # an old client's ref to a commit nobody stored
+        self.client.upload_file(self.rid, f"{test_gc2.REPO}/refs/heads", "x", (ghost + "\n").encode(), replace=True)
+        real = repolog.commit
+        nested = {"done": False}
+
+        def racing(*args, **kw):
+            if not nested["done"]:
+                nested["done"] = True
+                upgrade2._take_in(self.client, self.rid, test_gc2.REPO, say=lambda t: None, sleep=lambda s: None, allow_low_disk=True)
+            return real(*args, **kw)
+
+        with mock.patch.object(repolog, "commit", racing):
+            text = upgrade2._take_in(self.client, self.rid, test_gc2.REPO, say=lambda t: None, sleep=lambda s: None, allow_low_disk=True)
+        self.assertIn("Already taken in", text)
+        state = repolog.read_head(self.client, self.rid, test_gc2.REPO).state
+        sides = sorted(n for n in state.refs if "from-old-client" in n)
+        self.assertEqual(sides, ["refs/heads/x-from-old-client"])
+        self.assertEqual(state.broken, ("refs/heads/x-from-old-client",), "recorded by value, under the final name")
+        report = gc2.Report()
+        gc2.full(self.client, self.rid, test_gc2.REPO, report)
+        self.assertFalse([n for n in report.notes or [] if "would not hold" in n], report.notes)
+
+
+class TakeInPayloadTests(test_gc2.Gc2Case):
+    def test_the_large_files_an_older_snapshot_client_wrote_are_copied_under_new_names_and_no_longer_lost(self):
+        """Second review round A6: the take-in used to take the side ref in with no large files at all."""
+        from git_remote_seafile import payload2
+        sha = "ab" * 32
+        (self.src / ".seafile-payload").mkdir()
+        (self.src / ".seafile-payload" / "manifest.json").write_text('{"files": [{"path": "big.bin", "sha256": "%s", "size": 5}]}' % sha, encoding="utf-8")
+        run_git(["add", "."], self.src, self.env)
+        run_git(["commit", "-q", "-m", "a snapshot with a large file"], self.src, self.env)
+        tip = run_git(["rev-parse", "HEAD"], self.src, self.env).stdout.strip()
+        env = dict(self.env, GRS_PAYLOAD_LOST=sha)                    # the push records the file as lost: the bytes are not in any index yet
+        run_git(["push", "origin", "main"], self.src, env)
+        self.assertIn(sha, self.head().state.lost)
+        # an older client then wrote a ref and its large file the old way
+        self.client.upload_file(self.rid, f"{test_gc2.REPO}/refs/heads", "snap", (tip + "\n").encode(), replace=True)
+        self.client.mkdir_p(self.rid, f"{test_gc2.REPO}/payload/objects/{sha[:2]}")
+        self.client.upload_file(self.rid, f"{test_gc2.REPO}/payload/objects/{sha[:2]}", sha, b"12345", replace=False)
+        text = upgrade2._take_in(self.client, self.rid, test_gc2.REPO, say=lambda t: None, sleep=lambda s: None, allow_low_disk=True)
+        self.assertNotIn("recorded as lost", text)
+        state = self.head().state
+        names = payload2.read_listing(self.client, self.rid, test_gc2.REPO, state.indexes).names
+        self.assertEqual(list(names), [sha])
+        self.assertNotEqual(names[sha][0], sha, "a fresh name, not the old one")
+        self.assertEqual(self.files[f"{test_gc2.REPO}/payload2/{sha[:2]}/{names[sha][0]}"], b"12345")
+        self.assertNotIn(sha, state.lost, "found now: no longer recorded as lost")
+        self.assertIn(f"{test_gc2.REPO}/payload/objects/{sha[:2]}/{sha}", self.files, "the old copy is not touched")
+
+
+class TruncatedConflictWalkTests(UpgradeStrayFileTests):
+    def test_a_truncated_conflict_walk_stops_upgrade_before_anything_is_changed(self):
+        from unittest import mock
+        self.stub.reset()
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        files = self.stub.files.setdefault(rid, {})
+        src = init_repo(self.work / "src2", self.env)
+        commit_file(src, "a.txt", "one\n", "first", self.env)
+        format1.push(client, rid, "/up", src, self.env, ["refs/heads/main"])
+        before = dict(files)
+        with mock.patch.object(upgrade2, "find_conflict_copies", return_value=([], True)):
+            with self.assertRaisesRegex(upgrade2.UpgradeError, "stopped before the end"):
+                upgrade2.upgrade(client, rid, "/up", say=lambda text: None)
+        self.assertEqual(files, before)

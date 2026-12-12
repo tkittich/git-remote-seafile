@@ -346,6 +346,9 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         raise UpgradeError(f"not started: {problem}")
     root = _names(client, repo_id, base)
     conflicts, truncated = find_conflict_copies(client, repo_id, base)
+    if truncated:
+        raise UpgradeError("not started: the walk for Seafile conflict copies stopped before the end of the repository, so it cannot be told whether branches are hidden among them; "
+                           "run 'git-remote-seafile doctor <url>' and remove the copies it finds")
     conflicts = [c for c in conflicts if not c.endswith(fence2.MARKER_NAME)]
     if conflicts:
         raise UpgradeError("Seafile made conflict copies in this repository, which an upgrade cannot tell from branches:\n  " + "\n  ".join(conflicts[:10])
@@ -447,39 +450,105 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             walk.add(f"{base}/objects/pack", new_packs, new_idx)
             _copy_packs(client, repo_id, base, new_packs, new_idx)
         added = {name: sha for source in sources for name, sha in source.items()}
-        placed: dict[str, str] = {}
-        taken = set(head.state.refs)
-        for name, sha in sorted(added.items()):
-            if head.state.refs.get(name) == sha:
-                continue
-            target = _side_name(name, taken | set(placed))
-            placed[target] = sha
-        broken = walk.incomplete(placed)
+        # Side names are made from the ORIGINAL ref name, inside `change`, against the log as it is then: a second take-in at the same moment must
+        # not add a second side ref, or one with a doubled suffix (second review round, A6).
+        originals = [(name, sha) for name, sha in sorted(added.items()) if head.state.refs.get(name) != sha]
+        broken_values = {sha for _name, sha in originals if walk.incomplete({"value": sha})}          # judged by value: the final names are known only in `change`
         packs = tuple(repolog.Pack(n, new_packs[n], walk.hashes[n]) for n in sorted(new_packs))
+        index, lost, adopted_names = _take_in_old_payload(client, repo_id, base, walk, head, sorted({sha for _n, sha in originals} - broken_values), say)          # a broken value has no readable manifests
+        side_of = {original: re.compile(re.escape(original) + r"-from-old-client(?:-\d+)?") for original, _sha in originals}
+        placed: dict[str, str] = {}
 
         def change(state: "repolog.State | None") -> repolog.State:
             assert state is not None
+            fresh_folders = set(folders) - set(state.taken_in)
+            if not fresh_folders:
+                raise _AlreadyTakenIn()
             refs = dict(state.refs)
             chosen: dict[str, str] = {}
-            for target, sha in placed.items():
-                final = target
-                while final in refs or final in chosen:
-                    final = _side_name(target, set(refs) | set(chosen))
+            for original, sha in originals:
+                if refs.get(original) == sha or any(v == sha and side_of[original].fullmatch(r) for r, v in refs.items()):
+                    continue          # the value is the ref now, or a side ref already holds it (another take-in got there first)
+                final = _side_name(original, set(refs) | set(chosen))
                 chosen[final] = sha
             refs.update(chosen)
+            placed.clear()
+            placed.update(chosen)
             known_names = {p.name for p in state.packs}
             return repolog.State(
                 refs=refs, head=state.head, object_format=state.object_format, packs=state.packs + tuple(p for p in packs if p.name not in known_names),
-                indexes=state.indexes, retired=state.retired, floor=state.floor, lost=state.lost,
-                broken=tuple(sorted(set(state.broken) | set(broken))), seen=state.seen, taken_in=tuple(sorted(set(state.taken_in) | set(folders))))
+                indexes=state.indexes + ((index,) if index is not None and index not in state.indexes else ()), retired=state.retired, floor=state.floor,
+                lost=tuple(sorted((set(state.lost) - {n[:64] for n in adopted_names}) | set(lost))),          # bytes found now are no longer lost
+                broken=tuple(sorted(set(state.broken) | {final for final, sha in chosen.items() if sha in broken_values})),
+                seen=state.seen, taken_in=tuple(sorted(set(state.taken_in) | set(folders))))
 
-        won = repolog.commit(client, repo_id, base, change)
+        try:
+            won = repolog.commit(client, repo_id, base, change)
+        except _AlreadyTakenIn:
+            return "Already taken in: another machine did it first, nothing more to do here."
+        except repolog.OutcomeUnknown as exc:
+            raise UpgradeError(str(exc)) from exc
+        broken_now = [n for n in placed if n in won.state.broken]
         text = f"Taken in: {len(placed)} value(s) an older version wrote, kept as {', '.join(sorted(placed)) or 'nothing new'}."
-        if broken:
-            text += f" Warning: {len(broken)} of them are missing objects and recorded as broken."
+        if broken_now:
+            text += f" Warning: {len(broken_now)} of them are missing objects and recorded as broken."
+        if lost:
+            text += f" Warning: {len(lost)} large file(s) they need were not found and are recorded as lost."
         return text + f" The log is at entry {won.seq}."
     finally:
         _remove(tmp)
+
+
+class _AlreadyTakenIn(Exception):
+    """Every folder this take-in meant to take in is already named by the log."""
+
+
+def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", head: repolog.Head, tips: "list[str]",
+                         say: Callable[[str], None]) -> "tuple[repolog.Listed | None, tuple[str, ...], list[str]]":
+    """The large files an older snapshot client wrote into ``payload/objects`` after the upgrade, for the values being taken in: copied inside the library under new
+    names (``payload2.copy_under_new_names``: the old name would start below a floor that a sweep may have raised) and listed in an index; what they need and
+    nobody holds is recorded as lost in the same entry.  ``(index or None, lost hashes, the new names)``."""
+    old_root = f"{base}/payload/objects"
+    found: "dict[str, dict[str, int]]" = {}
+    try:
+        top = client.list_dir(repo_id, old_root, fresh=True)
+    except SeafileAPIError:
+        top = []
+    for entry in top:
+        prefix = entry.get("name", "") if isinstance(entry, dict) else ""
+        if re.fullmatch(r"[0-9a-f]{2}", prefix) and entry.get("type") == "dir":
+            names = {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, f"{old_root}/{prefix}", fresh=True)
+                     if isinstance(e, dict) and e.get("type") != "dir" and _OLD_OBJECT.match(str(e.get("name", "")))}
+            if names:
+                found[prefix] = names
+    if not tips or walk.bare is None:
+        return None, (), []
+    bare = walk.bare
+
+    def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
+        done = subprocess.run(["git", "-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
+        return done.stdout, done.stderr, done.returncode
+
+    parents = sorted({v for n, v in head.state.refs.items() if n not in head.state.broken})
+    try:
+        needed = payload2.needed_by(run, tips, parents)
+    except SeafileAPIError as exc:
+        raise UpgradeError(f"a payload manifest in the history could not be read ({exc}); run 'git-remote-seafile doctor <url>'") from exc
+    held = payload2.read_listing(client, repo_id, base, head.state.indexes).hashes() if head.state.indexes else set()
+    wanted = {sha for sha in needed if sha not in held}
+    if not wanted:
+        return None, (), []
+    pick = {prefix: {n: size for n, size in names.items() if n[:64] in wanted} for prefix, names in found.items()}
+    pick = {prefix: names for prefix, names in pick.items() if names}
+    adopted: list[str] = []
+    if pick:
+        say(f"Copying {sum(len(v) for v in pick.values())} large file(s) the older version wrote inside the library (no data is sent)...")
+        adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, old_root, pick, head.top + 1)
+        if skipped:
+            sys.stderr.write(f"Note: {skipped} large file(s) could not be copied and are recorded as lost; run 'git seafile-snapshot payload verify' after the next snapshot\n")
+            sys.stderr.flush()
+    index = payload2.write_index(client, repo_id, base, head.top + 1, sorted(adopted)) if adopted else None
+    return index, tuple(sorted(wanted - {n[:64] for n in adopted})), adopted
 
 
 def _remove(path: Path) -> None:
