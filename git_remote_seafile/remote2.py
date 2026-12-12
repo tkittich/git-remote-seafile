@@ -101,6 +101,11 @@ def read_log(helper: Any) -> "repolog.Head | None":
     """
     client, repo_id, repo_path = helper.client, helper.repo_id, helper.repo_path
     head = repolog.read_head(client, repo_id, repo_path)
+    if head is not None and head.seq < 0:
+        material = repolog.void_with_material(client, repo_id, repo_path)
+        if material:
+            raise repolog.LogDamaged(f"the log of {repo_path} has no entry that can be read, and {material} is there: this is not an empty repository. "
+                                     "Run `git-remote-seafile upgrade <url>` again (it finishes what a stopped upgrade began)")
     git_dir = _clone_dir()
     seen = None if git_dir is None else load_seen(git_dir, repo_id, repo_path)
     if seen is not None:
@@ -129,7 +134,8 @@ def accept_rollback(helper: Any) -> str:
 
         def restart(state: "repolog.State | None", seq: int) -> "repolog.State":
             assert state is not None
-            return replace(state, retired=tuple(replace(r, since=seq) for r in state.retired))
+            # a list that was being deleted goes back to waiting its month: the restored library may name files it lists
+            return replace(state, retired=tuple(replace(r, since=seq, kind="removed" if r.kind == "deleting" else r.kind) for r in state.retired))
 
         try:
             won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, restart, started_from=repolog.start_of(head))

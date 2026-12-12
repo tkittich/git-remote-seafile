@@ -203,12 +203,14 @@ class RefusalTests(Format2Case):
         client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
         rid = client.get_repo_id("testlib")
         old = repolog.Retired("removed-0-deadbeef", "0" * 64, "removed", 0)
-        repolog.commit(client, rid, REPO, lambda state: replace(state, retired=state.retired + (old,)))
+        going = repolog.Retired("replaced-1-cafebabe", "1" * 64, "deleting", 0)          # a delete that was in flight when the library was restored
+        repolog.commit(client, rid, REPO, lambda state: replace(state, retired=state.retired + (old, going)))
         run_git(["fetch", "origin"], dst, self.env)
         done = run_helper(["doctor", self.url(), "--accept-rollback"], dst, self.env)
         head = repolog.read_head(client, rid, REPO)
         self.assertIn("starts again", done.stdout)
-        self.assertEqual([r.since for r in head.state.retired], [head.seq])
+        self.assertEqual([r.since for r in head.state.retired], [head.seq, head.seq])
+        self.assertEqual([r.kind for r in head.state.retired], ["removed", "removed"], "a list that was being deleted waits its month again")
 
     def test_accepting_in_a_clone_that_has_seen_nothing_says_there_is_nothing_to_accept(self):
         self.first_repository()

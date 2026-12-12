@@ -138,5 +138,24 @@ class AnUndoesOwnExpiresDecidesNothing(unittest.TestCase):
         self.assertTrue(lid)
 
 
+class AnEmptyLogWithAnOldLayoutBesideItIsNotAnEmptyRepository(_Log):
+    """Round 3, F4: an upgrade whose first entry was stored damaged left a log with nothing readable and the old layout moved aside; a reader must not show that as empty."""
+
+    def test_void_only_with_a_moved_aside_refs_folder_is_named_not_empty(self):
+        self.put(0, b"not an entry\n")
+        head = repolog.read_head(self.client, self.rid, REPO)
+        self.assertEqual(head.seq, -1)
+        self.assertIsNone(repolog.void_with_material(self.client, self.rid, REPO))
+        self.client.mkdir_p(self.rid, f"{REPO}/refs.pre2-abcd0123/heads")
+        self.client.upload_file(self.rid, f"{REPO}/refs.pre2-abcd0123/heads", "main", b"a" * 40, replace=False)
+        self.assertEqual(repolog.void_with_material(self.client, self.rid, REPO), "refs.pre2-abcd0123")
+
+    def test_the_first_entry_of_an_upgrade_is_written_again_when_entry_zero_is_a_damaged_file(self):
+        self.put(0, b"not an entry\n")
+        won = repolog.commit(self.client, self.rid, REPO, lambda parent: repolog.State(refs={"refs/heads/main": "a" * 40}))
+        self.assertEqual(won.seq, 1)
+        self.assertEqual(repolog.read_head(self.client, self.rid, REPO).state.refs, {"refs/heads/main": "a" * 40})
+
+
 if __name__ == "__main__":
     unittest.main()

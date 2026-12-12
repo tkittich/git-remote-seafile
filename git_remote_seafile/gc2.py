@@ -200,7 +200,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             if _delete(client, repo_id, f"{base}/{name}"):
                 report.deleted += 1
     # A fresh listing of each folder touched decides what is gone.
-    listings: "dict[str, set[str]]" = {}
+    listings: "dict[str, set[str] | None]" = {}          # None: the folder could not be listed, so every name in it counts as still there
 
     def present(name: str) -> bool:
         folder, _, leaf = name.rstrip("/").rpartition("/")
@@ -210,8 +210,9 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                 listings[key] = {str(e.get("name")) for e in client.list_dir(repo_id, key, fresh=True) if isinstance(e, dict)}
             except Exception as exc:
                 report.note(f"{key} could not be listed ({type(exc).__name__}: {exc}); what it held is counted as still there, so the list stays")
-                listings[key] = {leaf}
-        return leaf in listings[key]
+                listings[key] = None
+        found = listings[key]
+        return found is None or leaf in found
 
     finished: list[repolog.Retired] = []
     for item in work:

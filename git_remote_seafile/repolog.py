@@ -364,6 +364,19 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
     return Head(seq=seq, digest=digest, state=state, top=top)
 
 
+def void_with_material(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
+    """For a head with no readable entry (``seq`` -1): what the repository holds that an empty one would not (an old layout moved aside by ``upgrade``, or a named pack), else ``None``.
+    A log that never got a good entry is empty only if nothing else is there; otherwise a reader must say so and never show an empty repository (round 3, F4)."""
+    base = repo_path.rstrip("/")
+    found = client.list_dir_checked(repo_id, base or "/", fresh=True) or []
+    aside = sorted(str(e.get("name")) for e in found if str(e.get("name")).startswith("refs.pre2-"))
+    if aside:
+        return aside[0]
+    packs = client.list_dir_checked(repo_id, f"{base}/objects/pack2", fresh=True) or []
+    named = sorted(str(e.get("name")) for e in packs if e.get("type") != "dir")
+    return f"objects/pack2/{named[0]}" if named else None
+
+
 def writer_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | None":
     """``read_head`` for code that is about to **change or delete** something: refuses a repository whose entries ask writers for a version above ``WRITE_SUPPORTED``.  Every deleter
     and writer goes through this (or ``commit``), so a later version's files are never judged "unnamed" by a version that cannot read where it names them (F1, round 3)."""
@@ -509,6 +522,6 @@ def commit(
 
 
 __all__: list[Any] = [
-    "FORMAT", "SHARD_SIZE", "Head", "writer_head", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
+    "FORMAT", "SHARD_SIZE", "Head", "writer_head", "void_with_material", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
     "FloorPassed", "Listed", "entry_at", "start_of", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
 ]

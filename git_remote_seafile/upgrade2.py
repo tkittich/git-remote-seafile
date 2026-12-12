@@ -33,6 +33,10 @@ _PLACEHOLDER = fence2.PLACEHOLDER_STEM
 PACK2 = "objects/pack2"
 
 
+class _AlreadyUpgraded(Exception):
+    """Another machine wrote entry 0 first."""
+
+
 class UpgradeError(RuntimeError):
     """The upgrade cannot go on; what it says is true of the repository as found, and nothing it did can hurt."""
 
@@ -408,12 +412,17 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             packs=tuple(repolog.Pack(n, packs[n], walk.hashes[n]) for n in sorted(packs)),
             indexes=(payload_index,) if payload_index else (), lost=payload_lost,
             retired=retired, broken=tuple(broken), taken_in=tuple(folders))
+        def first_entry(parent: "repolog.State | None") -> repolog.State:
+            if parent is not None:
+                raise _AlreadyUpgraded()                # another machine wrote a good entry first
+            return entry
+
         try:
-            won = repolog.append(client, repo_id, base, None, entry)
+            repolog.commit(client, repo_id, base, first_entry)          # the commit loop: an entry stored damaged is written again on the next number, never taken for a lost race
+        except _AlreadyUpgraded:
+            return "Another machine finished the upgrade first: nothing more to do here."
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
-        if won is None:
-            return "Another machine finished the upgrade first: nothing more to do here."
         text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len(packs)} packfile(s); older versions are locked out."
         if side:
             text += f" {len(side)} differing value(s) were kept as {', '.join(sorted(side))}."
