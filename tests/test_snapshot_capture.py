@@ -20,6 +20,10 @@ class _Fixture(payload._PayloadFixture):
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_bytes(data)
 
+    def source_git(self, *args: str) -> None:
+        subprocess.run(["git", "-C", str(self.src), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args],
+                       check=True, capture_output=True)
+
 
 class PortedExcludeAnchorTests(_Fixture):
     def test_a_slash_pattern_that_reaches_deeper_is_said(self):
@@ -212,6 +216,170 @@ class ResumedRestoreTests(_Fixture):
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("has been changed", err)
         self.assertFalse((into / "big.bin").exists())
+
+
+class ExcludeAnchorTests(_Fixture):
+    """Ported from the 0.10 line (2026-12-12)."""
+
+    def test_only_a_directory_the_tool_found_is_anchored(self):
+        found = snap.literal_exclude("build")
+        self.assertTrue(snap.exclude_matches("build/out.o", found))
+        self.assertFalse(snap.exclude_matches("tools/build/make.py", found))
+        # A typed one keeps its meaning: narrowing it would start uploading what it left out (r57).
+        for typed in ("/.env", "./.env", ".env"):
+            self.assertTrue(snap.exclude_matches("app/.env", typed), typed)
+
+    def test_default_excludes_keeps_a_committed_folder_of_the_same_name_deeper(self):
+        self.write(".gitignore", b"/build/\n")
+        self.write("pyproject.toml", b"[project]\n")
+        self.write("build/out.o")
+        self.write("tools/build/make.py")
+        self.source_git("init", "-q")
+        self.source_git("add", ".")
+        self.source_git("commit", "-qm", "x")
+        rc, out, err = self.snapshot("--default-excludes")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("tools/build/make.py", self.vault_files())
+        self.assertNotIn("build/out.o", self.vault_files())
+
+
+class MachineGitConfigTests(_Fixture):
+    """Ported from the 0.10 line (2026-12-12)."""
+
+    def global_config(self, text: str) -> None:
+        path = self.case / "global.gitconfig"
+        path.write_text("[user]\n\tname = t\n\temail = t@example.invalid\n" + text, encoding="utf-8", newline="\n")
+        self.env = {**self.env, "GIT_CONFIG_GLOBAL": str(path)}      # this test's own, not the class's
+
+    def captured(self, rel: str) -> str:
+        return payload._git(self.vault, "show", f"snapshot:{rel}")
+
+    def test_a_global_hook_and_ignore_stat_do_not_reach_the_vault(self):
+        hooks = self.case / "hooks"
+        hooks.mkdir()
+        (hooks / "pre-push").write_text("#!/bin/sh\nexit 1\n", encoding="utf-8", newline="\n")
+        os.chmod(hooks / "pre-push", 0o755)
+        self.global_config(f"[core]\n\thooksPath = {hooks.as_posix()}\n\tignoreStat = true\n")
+        self.write("a.txt", b"one\n")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.write("a.txt", b"two, longer\n")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.captured("a.txt").strip(), "two, longer")
+
+    def test_assume_unchanged_marks_in_the_vault_are_cleared(self):
+        self.write("a.txt", b"one\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        subprocess.run(["git", f"--git-dir={self.vault / '.git'}", f"--work-tree={self.src}",
+                        "update-index", "--assume-unchanged", "a.txt"], check=True, capture_output=True, cwd=self.src)
+        self.write("a.txt", b"two, longer\n")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.captured("a.txt").strip(), "two, longer")
+
+    def test_the_run_leaves_the_environment_as_it_found_it(self):
+        with unittest.mock.patch.dict(os.environ, {"GIT_GRAFT_FILE": "x"}):
+            before = dict(os.environ)
+            with snap.pinned_git_environment():
+                self.assertNotIn("GIT_GRAFT_FILE", os.environ)
+                hooks = subprocess.run(["git", "config", "core.hooksPath"], capture_output=True, text=True,
+                                       cwd=self.case).stdout.strip()
+                self.assertEqual(os.listdir(hooks), [], hooks)      # a folder of the run's own, empty
+                self.assertEqual(os.environ["GIT_NO_REPLACE_OBJECTS"], "1")
+            self.assertEqual(dict(os.environ), before)
+
+
+class CaptureTests(_Fixture):
+    """Ported from the 0.10 line (2026-12-12)."""
+
+    def test_a_file_that_cannot_be_stat_ed_is_not_taken_for_deleted(self):
+        self.write("docs/contract.txt")
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.src / "docs" / "contract.txt").unlink()      # git now lists it as deleted
+        real = os.lstat
+
+        def denied(path, *args, **kwargs):
+            if str(path).endswith("contract.txt"):
+                raise PermissionError(13, "denied")
+            return real(path, *args, **kwargs)
+
+        with unittest.mock.patch.object(os, "lstat", denied):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("could not be read", err)
+        self.assertIn("docs/contract.txt", self.vault_files())
+        rc, out, err = self.snapshot()                     # really gone: an ordinary deletion
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("docs/contract.txt", self.vault_files())
+
+    def test_a_payload_file_deleted_while_the_tree_is_read_is_left_out(self):
+        self.write("keep.bin", os.urandom(3000))
+        self.write("movie.part", os.urandom(4000))
+        real = snap.payload_upload.find_payload_files
+
+        def walk_then_delete(*args, **kwargs):
+            found = real(*args, **kwargs)
+            (self.src / "movie.part").unlink()
+            return found
+
+        with unittest.mock.patch.object(snap.payload_upload, "find_payload_files", walk_then_delete):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("movie.part was deleted while the run read the tree", out)
+
+    def test_an_unreadable_payload_file_is_not_taken_for_deleted(self):
+        self.write("big.bin", os.urandom(3000))
+        real = os.lstat
+
+        def denied(path, *args, **kwargs):
+            if str(path).endswith("big.bin"):
+                raise PermissionError(13, "denied")
+            return real(path, *args, **kwargs)
+
+        with unittest.mock.patch.object(snap.payload_upload, "_sha256_file", side_effect=snap.SnapshotError("cannot read big.bin")), \
+                unittest.mock.patch.object(os, "lstat", denied):
+            self.assertEqual(snap.lstat_says(self.src / "big.bin"), "unreadable")
+            with self.assertRaises(snap.SnapshotError):
+                snap.build_manifest({"big.bin": (3000, 1, "100644", 1)}, self.src, {}, 1, quiet=True)
+
+    def test_a_link_to_a_folder_outside_the_source_is_said(self):
+        outside = self.case / "photos"
+        outside.mkdir()
+        self.write("inside/a.txt")
+        try:
+            os.symlink(outside, self.src / "Photos", target_is_directory=True)
+            os.symlink(self.src / "inside", self.src / "again", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks need a privilege here")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("point at a folder outside the source", out)
+        self.assertIn("Photos", out)
+        self.assertNotIn("  again", out)
+
+
+class RestoreTests(_Fixture):
+    """Ported from the 0.10 line (2026-12-12)."""
+
+    def push(self, *spec: str) -> None:
+        proc = subprocess.run(["git", "-C", str(self.vault), "push", "-q", self.remote, *spec],
+                              env={**os.environ, **self.env}, capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+
+    def test_a_deleted_default_branch_does_not_stop_a_restore(self):
+        self.write("notes.txt", b"hello\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        payload._git(self.vault, "tag", "pin")
+        self.push("refs/tags/pin", "snapshot:refs/heads/laptop", "snapshot:refs/heads/desktop")
+        self.push(":refs/heads/snapshot")
+        for name, args in (("tag", ("--ref", "pin")), ("branch", ("--branch", "laptop"))):
+            rc, out, err, into = self.restore(name, *args)
+            self.assertEqual(rc, 0, out + err)
+            self.assertEqual((into / "notes.txt").read_bytes(), b"hello\n")
+        self.push(":refs/heads/laptop", ":refs/heads/desktop")
+        rc, out, err, into = self.restore("only-the-tag", "--ref", "pin")
+        self.assertEqual(rc, 0, out + err)
 
 
 if __name__ == "__main__":

@@ -1630,6 +1630,30 @@ class ExcludeBeforeStagingTests(_SnapshotFixture):
 class CodeRemoteRefusalTests(_SnapshotFixture):
     """A whole-tree backup must never land where the source repository pushes."""
 
+    def test_a_restored_folder_is_told_how_to_go_on_and_not_to_lift_the_guard(self):
+        # Review r54 F5: the refusal spoke of "the source repository's remote" and offered --allow-shared-remote.
+        rc, _, err = self.snapshot("--remote", self.remote)
+        self.assertEqual(rc, 0, err)
+        into = self.tmp / "restored"
+        rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", into)
+        self.assertEqual(rc, 0, out + err)
+        # The restored folder has no identity of its own, and a CI runner has no global one.
+        config = self.tmp / "gitconfig"
+        config.write_text("[user]\n\tname = t\n\temail = t@t.invalid\n", encoding="utf-8", newline="\n")
+        patcher = unittest.mock.patch.dict(os.environ, GIT_CONFIG_GLOBAL=str(config))
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        again = ("--source", into, "--vault", self.tmp / "vault-after", "--remote", self.remote)
+        rc, _, err = self.run_tool(*again)
+        self.assertEqual(rc, 1)
+        self.assertIn("is a restored snapshot", err)
+        self.assertNotIn("--allow-shared-remote", err)
+        (into / ".git").rename(self.tmp / "restored-git")          # what the message says to do
+        (into / "after.txt").write_text("edited after the restore\n", encoding="utf-8")
+        rc, out, err = self.run_tool(*again)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(_git(self.remote, "rev-list", "--count", "snapshot").stdout.strip(), "2")
+
     def test_pushing_the_vault_to_a_code_remote_is_refused(self):
         # A separate *local* repository keeps the snapshot out of the code
         # repository's object database -- but not off the code remote's server.

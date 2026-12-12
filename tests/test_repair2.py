@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import pathlib
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -93,6 +94,19 @@ class Repair2Tests(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("missing or damaged", done.stdout)
         self.assertEqual(self.files, before)
+
+    def test_a_shallow_clone_is_refused_and_uploads_nothing(self):
+        """fable-B1 / gemini-4-hydrogen-2-B2: from a depth-1 clone the pack held the tip without its parents, verified, and the run said
+        "repaired" with the ref still broken."""
+        self.lose_the_newest_pack()
+        shallow = self.work / f"shallow-{self.tag}"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", self.src.as_uri(), str(shallow)], check=True, capture_output=True)
+        run_git(["remote", "add", "seafile", URL], shallow, self.env)
+        before = dict(self.files)
+        done = self.repair(cwd=shallow, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("shallow", done.stderr)
+        self.assertEqual(self.files, before, "nothing was uploaded")
 
     def test_a_pack_with_other_bytes_of_the_right_length_is_damaged_too(self):
         pack = self.head().state.packs[-1].name
