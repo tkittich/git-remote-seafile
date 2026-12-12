@@ -178,6 +178,8 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
 
         def change(parent: "repolog.State | None", seq: int) -> repolog.State:
             assert parent is not None
+            if repolog.packs_below_floor(new_packs, parent.floor):
+                raise UpgradeError("the floor rose above a new pack while this ran (3.6.6); run repair again")
             kept = tuple(p for p in parent.packs if p.name not in damaged)
             retired = parent.retired + ((repolog.Retired(list_name, digest, "damaged", seq),) if damaged else ())
             broken = (set(parent.broken) - set(repaired)) | set(still)

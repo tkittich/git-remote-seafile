@@ -93,7 +93,8 @@ class ForgetTests(Gc2Case):
         report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY, folders=False)
         self.assertTrue([p for p in self.files if "/refs.pre2-" in p], "the renamed ref folder was left")
         self.assertTrue(self.old_files(), "and so was everything the same list names: nothing is half done")
-        self.assertTrue(any("only the library's owner" in note for note in report.notes or []), report.notes)
+        self.assertTrue(any("only the library's owner" in text for text in report.waiting or []), report.waiting)
+        self.assertFalse(report.notes, "waiting for the owner is not a problem: the exit code stays 0")
         gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 32 * DAY)             # the owner's gc
         self.assertEqual(self.old_files(), [])
         self.assertFalse([p for p in self.files if "/refs.pre2-" in p])
@@ -181,6 +182,27 @@ class SweepTests(Gc2Case):
             self.assertIn(f"{REPO}/objects/pack2/{pack}", self.files)
         self.assertGreaterEqual(self.head().state.floor, 0)
         self.clone_ok()
+
+    def test_the_floor_rises_when_more_than_a_window_of_entries_were_written_in_90_days(self):
+        # Review F9: the sweep read only the newest entries, so a busy repository never saw an old one and its floor stayed where it was.
+        for _ in range(5):
+            repolog.commit(self.client, self.rid, REPO, lambda state: state)
+        top = self.head().seq
+        now = self.entry_time() + 5 * DAY
+        for n in range(0, 3):
+            self.stub.mtimes[(self.rid, repolog.entry_path(REPO, n))] = now - 100 * DAY
+        orphan = "pack-" + "ab" * 20 + "-1-deadbeef.pack"
+        self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
+        old_window = gc2.SWEEP_WINDOW
+        gc2.SWEEP_WINDOW = 2
+        try:
+            self.assertGreater(top, 4)
+            report = gc2.gc(self.client, self.rid, REPO, now=now)
+        finally:
+            gc2.SWEEP_WINDOW = old_window
+        self.assertEqual(self.head().state.floor, 2)
+        self.assertEqual(report.swept, 1)
+        self.assertNotIn(f"{REPO}/objects/pack2/{orphan}", self.files)
 
     def test_nothing_is_swept_while_every_entry_is_young(self):
         orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"

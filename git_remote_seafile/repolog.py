@@ -20,7 +20,7 @@ import json
 import os
 import re
 from dataclasses import dataclass, field, replace
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from .client import SeafileAPIError, SeafileClient
 from .git_util import HEX_SHA_RE
@@ -191,7 +191,7 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
         )
         parent = body["parent"]
         _check(parent, state)
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+    except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise LogDamaged(f"log entry {seq} cannot be understood ({type(exc).__name__}: {exc})") from exc
     return digest, parent, state
 
@@ -336,7 +336,9 @@ def check_not_rolled_back(
             pass
     now = "has no log" if head is None else f"is at entry {head.seq}"
     raise LogRolledBack(
-        f"the repository {now}, and this clone has seen entry {seq}: it has been put back to an earlier state. "
+        f"the repository {now}, and this clone has seen entry {seq}: "
+        + ("it has been put back to an earlier state. " if head is None or head.seq < seq else "that entry is not the one in the repository now: the log was replaced, not only put back. ")
+        +
         "If that was meant (a library restore), run `git-remote-seafile doctor <url> --accept-rollback` in this clone"
     )
 
@@ -381,6 +383,18 @@ def replace_state(state: State, **changes: Any) -> State:
     return replace(state, **changes)
 
 
+def packs_below_floor(packs: "Iterable[Pack]", floor: int) -> "list[str]":
+    """The names of packs that started below *floor* (design 3.6.6): such a name may already be swept, so no entry may name it.  A name that does not parse counts."""
+    bad = []
+    for pack in packs:
+        try:
+            if int(pack.name.rsplit("-", 2)[1]) < floor:
+                bad.append(pack.name)
+        except (IndexError, ValueError):
+            bad.append(pack.name)
+    return bad
+
+
 def commit(
     client: SeafileClient, repo_id: str, repo_path: str,
     change: "Callable[..., State]", *, tries: int = COMMIT_TRIES, started_from: "tuple[int, str] | None" = None,
@@ -411,5 +425,5 @@ def commit(
 
 __all__: list[Any] = [
     "FORMAT", "SHARD_SIZE", "Head", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
-    "Listed", "Pack", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
+    "Listed", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
 ]

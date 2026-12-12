@@ -3,8 +3,8 @@
 Entry 0 of the log is written last and is the only commit point; everything before it can be run again, from any machine.  Nothing is deleted: the old
 packs and the renamed ref folder are named in a retired list in entry 0, and ``gc`` removes them a month later.
 
-A snapshot vault's large files (``payload/``) stay where they are: they are named by hash, never by the log, and ``payload gc`` goes on judging them from the vault's refs.
-(Moving them under the log, with indexes, is the further step of DESIGN_0.12_REDESIGN.md 3.4: not part of this command.)
+A snapshot vault's large files (``payload/objects``) are copied inside the library into ``payload2`` and listed in an index the first entry names (3.4); the old copies are named
+in the retired list too, and ``gc`` removes them a month later.
 """
 
 from __future__ import annotations

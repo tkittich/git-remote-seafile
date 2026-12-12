@@ -30,6 +30,9 @@ _DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/
 _START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
 
 
+SWEEP_WINDOW = 2000          # entries read at a time when looking for the newest one over 90 days old
+
+
 class _Clock:
     """"Now" in the same clock domain as the times the server lists on the log's entries.
 
@@ -79,6 +82,12 @@ class Report:
     moved: int = 0
     kept: str = ""
     notes: "list[str] | None" = None
+    waiting: "list[str] | None" = None          # said, but nothing for the person to fix: the exit code stays 0
+
+    def wait(self, text: str) -> None:
+        if self.waiting is None:
+            self.waiting = []
+        self.waiting.append(text)
 
     def note(self, text: str) -> None:
         if self.notes is None:
@@ -135,7 +144,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     if not folders:         # a list that names a folder waits for the owner (W15); its other names go with it, so nothing is half done and forgotten
         waiting = [r for r in due if any(n.endswith("/") for n in lists[r.name])]
         if waiting:
-            report.note(f"{len(waiting)} retired list(s) name a folder, and a folder delete removes what the account cannot see, so only the library's owner "
+            report.wait(f"{len(waiting)} retired list(s) name a folder, and a folder delete removes what the account cannot see, so only the library's owner "
                         "does it (W15): they were left for the owner's next `gc`")
         due = [r for r in due if r not in waiting]
     if not due:
@@ -180,7 +189,9 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             if _delete(client, repo_id, f"{base}/{name}"):
                 report.deleted += 1
             else:
-                report.note(f"{name} could not be deleted; a later run tries again")
+                again = name.startswith(("objects/pack2/", "payload2/", "lists2/"))
+                report.note(f"{name} could not be deleted; " + ("the sweep removes it once the floor has passed it" if again
+                                                                else "nothing retries it (the log no longer lists it): delete it in the library's web interface if it matters"))
         # The list itself: no entry names it any more and everything it named has been dealt with.
         _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{item.name}")
     say(f"Forgot {report.forgotten} retired list(s), deleted {report.deleted} file(s).")
@@ -210,7 +221,13 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         return
     clock = _Clock(client, repo_id, base, now)
     _sweep_part_files(client, repo_id, base, report, clock)
-    times = _entry_times(client, repo_id, base, set(range(max(0, head.seq - 2000), head.seq + 1)))
+    low = max(0, head.seq - SWEEP_WINDOW)
+    times = _entry_times(client, repo_id, base, set(range(low, head.seq + 1)))
+    while low > 0 and not any(clock.date - t >= FLOOR_AGE for t in times.values()):
+        # More than a window of entries in 90 days: look further back until an old one is found, or the floor would never rise (review F9).
+        earlier = max(0, low - SWEEP_WINDOW)
+        times.update(_entry_times(client, repo_id, base, set(range(earlier, low))))
+        low = earlier
     old = [n for n, t in times.items() if clock.date - t >= FLOOR_AGE]
     if old and not clock.given:
         moment = clock.listed(report)
@@ -365,6 +382,8 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
             assert state is not None
             if not old <= {p.name for p in state.packs}:
                 raise RuntimeError("another gc has already replaced some of these packs")          # 3.6.1: what is replaced must still be named by the parent
+            if repolog.packs_below_floor(new, state.floor):
+                raise RuntimeError("the floor rose above the new pack while this ran (3.6.6); run gc again")
             kept = tuple(p for p in state.packs if p.name not in old)
             return replace(state, packs=kept + tuple(new), retired=state.retired + (repolog.Retired(list_name, digest, "replaced", seq),))
 
@@ -470,6 +489,8 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
                 raise RuntimeError("another gc has already replaced some of these packs")
             if {p.name for p in parent.packs} - old:
                 raise RuntimeError("a push added packs while this ran; run gc --full again")
+            if repolog.packs_below_floor(live_new + removed_new, parent.floor):
+                raise RuntimeError("the floor rose above a new pack while this ran (3.6.6); run gc --full again")
             return replace(parent, packs=tuple(live_new), retired=parent.retired + (repolog.Retired(replaced_list[0], replaced_list[1], "replaced", seq),
                                                                                    repolog.Retired(removed_list[0], removed_list[1], "removed", seq)))
 
@@ -502,6 +523,8 @@ def summary(report: Report) -> str:
     parts = [f"forgot {report.forgotten} retired list(s)", f"deleted {report.deleted} old file(s)", f"swept {report.swept} unnamed upload(s)",
              f"merged {report.merged} small packfile(s)", f"moved {report.moved} unreachable object(s) aside"]
     text = "gc: " + ", ".join(parts) + "."
+    if report.waiting:
+        text += " Waiting: " + "; ".join(report.waiting) + "."
     if report.notes:
         text += " Notes: " + "; ".join(report.notes) + "."
     return text

@@ -471,7 +471,15 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     else:
         ok(f"no Seafile conflict copies under {helper.repo_path}")
 
-    print(f"Next: git remote add origin {url} && git push -u origin <branch>")
+    try:
+        from . import repolog
+        existing = repolog.read_head(helper.client, helper.repo_id, helper.repo_path) is not None
+    except Exception:
+        existing = False
+    if existing:
+        print(f"Next: git clone {url}   (or, in a clone you have: git remote add origin {url})")
+    else:
+        print(f"Next: git remote add origin {url} && git push -u origin <branch>")
     return 0
 
 
@@ -703,6 +711,13 @@ def _in_format_2(url: str, what: str) -> "tuple[RemoteHelper | None, int]":
     except Exception as ex:
         return None, _error(f"Could not look at {mask_url(url)}: {ex}")
     if head is None:
+        try:
+            from . import upgrade2
+            state, lines = upgrade2.describe(helper.client, helper.repo_id, helper.repo_path)
+        except Exception as ex:
+            return None, _error(f"Could not look at {mask_url(url)}: {ex}")
+        if state == "empty":
+            return None, _error(f"there is nothing at {mask_url(url)} yet: the first push makes the repository, and then {what} has something to work on")
         return None, _error(_OLD_FORMAT.format(url=mask_url(url)))
     return helper, 0
 

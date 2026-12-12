@@ -33,7 +33,10 @@ def read_list(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
     data = client.get_file_bytes(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{name}")
     if data is None or hashlib.sha256(data).hexdigest() != sha256:
         raise SeafileAPIError(f"the list file {name} is missing or is not the one the log records")
-    body = json.loads(data)
+    try:
+        body = json.loads(data)
+    except (ValueError, RecursionError):
+        raise SeafileAPIError(f"the list file {name} is not valid JSON") from None
     if not isinstance(body, dict) or body.get("format") != 2 or not isinstance(body.get("names"), list):
         raise SeafileAPIError(f"the list file {name} is not in a format this version reads")
     return [str(n) for n in body["names"]]

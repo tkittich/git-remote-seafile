@@ -324,12 +324,8 @@ class _Entry:
     def _packs_hold(self, base: repolog.State) -> bool:
         """Whether this push's packs may still be named: each starts at or above the parent's floor (3.6.6), and each is listed there at its
         size now (a library restore while this push ran may have taken it out, design 3.6.8)."""
-        for pack in self.packs:
-            try:
-                if int(pack.name.rsplit("-", 2)[1]) < base.floor:
-                    return False
-            except (IndexError, ValueError):
-                return False
+        if repolog.packs_below_floor(self.packs, base.floor):
+            return False
         helper = self.helper
         if helper is None:
             return True

@@ -282,7 +282,7 @@ packed, uploaded. For a tree that is mostly large, immutable, already-compressed
 data -- rasters, archives, arrays, video -- that is pure overhead: a second local
 copy, a long staging pass, and a pack cap. **Payload mode** keeps such files out of
 git. Each is hashed (SHA-256) and stored on the server under that hash, inside the
-vault's own remote directory (`<path>/payload/objects/`); the snapshot records a
+vault's own remote directory (`<path>/payload2/`, in a vault made or upgraded by 0.12; `<path>/payload/objects/` in an older one); the snapshot records a
 manifest (path, mode, size, hash, mtime) instead. Measured on a real server: a 131 GiB
 tree (633 payload files, 124.6 GB) snapshotted in 38 minutes and restored
 byte-exact.
@@ -335,7 +335,7 @@ What to know:
   that uploaded objects prints how many and how large the store is.
 - **How it meets git.** The vault is still an ordinary repository; payload files are simply never staged.
   - *Inside git* a payload snapshot is the small files plus two ordinary blobs, `.seafile-payload/manifest.json` (one line of JSON, sorted keys) and `README.txt`. `git log`, `git show`, `git fsck`, `git gc`, `git repack` and `git clone` work as on any vault; a manifest change shows in `git diff` as one long line, so read it with `git show snapshot:.seafile-payload/manifest.json | python -m json.tool`.
-  - *Outside git* the large files are plain files in `<vault path>/payload/objects/` on the server. Git never sees them, so `git gc` and the helper's `gc` and `doctor` neither read nor delete them (the helper ignores a foreign `payload/` directory); only `payload gc` removes an object, and only one no snapshot references.
+  - *Outside git* the large files are plain files in `<vault path>/payload2/` on the server, each under a name used once and listed by an index the log names. Git never sees them, so `git gc` does not touch them; the helper's `gc` deletes only what `payload gc --payload-delete` took out of use a month before, and nothing else.
   - *A checkout is not a restore.* `git clone`, `git checkout` or `git switch` gives you the manifest, not the files; `restore` is what produces them, and verifies each by SHA-256.
   - *History rewrites need care.* The manifests are what keep objects alive: `git push --force`, `git filter-repo` or deleting a snapshot branch or tag make older manifests unreachable, and a later `payload gc --payload-delete` will then treat their objects as unused.
 - **A snapshot costs nothing to keep.** Objects are not overwritten (the one exception

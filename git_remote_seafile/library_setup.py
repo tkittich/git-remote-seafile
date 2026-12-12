@@ -34,7 +34,7 @@ def history_finding(days: int | None) -> tuple[str, str]:
         return "skip", ""
     if days < 0:
         return "warn", (
-            "the library keeps its full history, so every pack that gc or the tail merge "
+            "the library keeps its full history, so every pack that gc "
             "removes stays on the server's disk; "
             f"run doctor with --set-history {RECOMMENDED_HISTORY_DAYS} (or Library settings -> "
             "History Setting in the web UI)"
