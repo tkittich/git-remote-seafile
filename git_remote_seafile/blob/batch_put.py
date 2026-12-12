@@ -13,7 +13,6 @@ reports as it always did.  So any failure of any request only ends the batching.
 from __future__ import annotations
 
 import hashlib
-import re
 from typing import Any
 
 from ..client import SeafileAPIError, _server_writes
