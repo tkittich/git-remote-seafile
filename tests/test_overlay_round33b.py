@@ -44,8 +44,8 @@ class TheCollectorDeletesNothing(leftovers._Left):
         self.seed(self.key(sha), b"alpha")
         self.seed(self.key(sha) + " (1)", b"alpha")
         self.collect({sha})
-        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
-        self.assertIn(self.key(sha), self.stub.files[self.rid])
+        self.assertEqual(self.stub.files[self.rid][self.key(sha)], b"alpha")                    # the original, proved by listing or by hash, is the one thing that stays
+        self.assertEqual([p for p in self.stub.files[self.rid] if ".dup-" in p], [])
 
 
 class DeleteLooksAtEveryLayer(unittest.TestCase):

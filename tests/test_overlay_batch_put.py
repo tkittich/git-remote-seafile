@@ -120,6 +120,7 @@ class TheBatchedPut(_Cli):
 
         with unittest.mock.patch.object(self.store.client, "move_entries", other_put_first):
             self.ok("put", "tree")
+        self.ok("free")                                                    # a copy the server numbered is left by the put and decided by `free` (ISSUES_0.12 A10)
         self.stored_exactly()
 
 
