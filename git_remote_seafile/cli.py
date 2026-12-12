@@ -695,6 +695,11 @@ def _gc_format_2(helper: RemoteHelper, full_run: bool = False) -> int:
         risk = helper.client.hidden_history_risk(helper.repo_id, noun="folders")          # None for the owner, and on Community Edition
         if risk:
             print(f"Note: {risk}; this run deletes no folder.")
+        level, text = history_finding(helper.client.get_history_limit(helper.repo_id))          # design 3.9: said before anything is deleted
+        if level == "warn":
+            print(f"Warning: {text}")
+        elif level == "ok":
+            print(f"Note: {text}: what gc deletes can be put back from the library's trash until then")
         report = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=lambda text: print(text), threshold=config.gc_threshold,
                         freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes, full_run=full_run, folders=not risk)
     except Exception as ex:

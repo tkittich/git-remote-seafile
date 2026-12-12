@@ -127,3 +127,23 @@ class DoctorNextStepTests(unittest.TestCase):
         with patch("git_remote_seafile.cli.repolog.read_head", side_effect=OSError("down")):
             text = cli._next_step(helper, "U")
         self.assertIn("could not be read to say what to type next (down)", text)
+
+
+class GcSaysTheHistoryLimitTests(unittest.TestCase):
+    """Design 3.9: before gc deletes, it says how long the library can put a deleted file back."""
+
+    def run_gc(self, days):
+        import contextlib
+        import io
+        from unittest.mock import patch
+        from git_remote_seafile import gc2
+        client = type("C", (), {"get_history_limit": lambda self, rid: days, "hidden_history_risk": lambda self, rid, noun="": None})()
+        helper = type("H", (), {"client": client, "repo_id": "r", "repo_path": "/p", "raw_url": "seafile://l/p"})()
+        out = io.StringIO()
+        with patch.object(gc2, "gc", return_value=gc2.Report()), contextlib.redirect_stdout(out):
+            cli._gc_format_2(helper)
+        return out.getvalue()
+
+    def test_the_limit_is_said_and_a_missing_history_is_warned_about(self):
+        self.assertIn("the library keeps 30 days of history: what gc deletes can be put back from the library's trash until then", self.run_gc(30))
+        self.assertIn("Warning: the library keeps no history", self.run_gc(0))
