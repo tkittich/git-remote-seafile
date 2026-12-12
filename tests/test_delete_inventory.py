@@ -35,7 +35,6 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("blob/overlay_put.py", "write_record", "delete_file_checked"): (1, "own", "safe", "the own record, cut short"),
     ("blob/pins.py", "remove", "delete_entry"): (1, "shared", "safe", "unpin: the pin files listed, each under a random name no later pin reuses"),
     ("blob/recover.py", "_delete_duplicate", "delete_file_checked"): (1, "copy", "residual", "a tombstone with the object's own file id, by a listing: the object removed since leaves no second copy"),
-    ("blob/recover.py", "_rename_back", "delete_file_checked"): (1, "copy", "residual", "a numbered copy with the file id now under the object's name"),
     ("blob/recover.py", "_rename_back", "rename_entry_result"): (1, "content", "safe", "a tombstone back onto its name: a taken name makes a copy"),
     ("blob/recover.py", "_revert_one", "delete_file_checked"): (1, "shared", "residual", "a tombstone this run brought back from the trash, read whole and found wrong"),
     ("blob/recover.py", "_revert_one", "revert"): (1, "shared", "residual", "a tombstone restored from the library's trash under its old name"),

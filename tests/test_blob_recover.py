@@ -59,8 +59,8 @@ class RecoverTests(StoreCase):
         self.assertEqual(rec.failed, [tomb])
         self.assertTrue(any(v == DATA for k, v in self.stub.files[self.rid].items() if k.startswith(FOLDER)), "the only good copy of the object was deleted")
 
-    def test_a_rename_that_lands_as_a_numbered_copy_beside_the_same_object_is_cleaned_up(self):
-        """The case the clean-up is for: ``<sha>`` is listed with the tombstone's id, so the numbered copy is a duplicate."""
+    def test_a_rename_that_lands_as_a_numbered_copy_beside_the_same_object_is_left_for_free(self):
+        """``<sha>`` is listed with the tombstone's id, so the numbered copy is a duplicate: it is not deleted by the name the server gave it, ``free`` sets it aside and decides it (A10)."""
         tomb = f"{SHA}.gc-a1b2c3"
         good = self.stub.files[self.rid][f"{FOLDER}/{SHA}"]
         self.stub.files[self.rid][f"{FOLDER}/{tomb}"] = good
@@ -69,7 +69,7 @@ class RecoverTests(StoreCase):
         rec = recover.Recovery()
         recover._rename_back(self.store, FOLDER, tomb, SHA, entry, rec)           # the object is back under its name already: the rename lands as ``<sha> (1)``
         left = sorted(k.rsplit("/", 1)[1] for k in self.stub.files[self.rid] if k.startswith(FOLDER))
-        self.assertEqual((left, rec.renamed_back, rec.failed), ([SHA], [SHA], []), "the duplicate numbered copy is removed")
+        self.assertEqual((left, rec.renamed_back, rec.failed), ([SHA, f"{SHA} (1)"], [SHA], []), "the numbered copy is still there")
 
     def test_a_pinned_tombstone_whose_object_is_absent_is_renamed_back(self):
         pins.write(self.store, "keep", [REF])
