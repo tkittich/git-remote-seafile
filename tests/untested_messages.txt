@@ -10,5 +10,4 @@ git_remote_seafile/helper.py: names no path, so this repository lives at '
 git_remote_seafile/packs.py: Warning: downloaded
 git_remote_seafile/refs.py: Warning: ignoring the empty folder
 git_remote_seafile/scratch.py: Warning: downloaded
-git_remote_seafile/snapshot/placement.py: Hint: --payload-auto-ratio
 git_remote_seafile/snapshot/profile.py: Note: incremental repack failed (
