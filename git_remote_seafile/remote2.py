@@ -121,7 +121,23 @@ def accept_rollback(helper: Any) -> str:
     if head is None or head.seq < 0:
         return f"This clone had seen entry {seen[0]}; the repository has no log now, and this clone accepts that."
     remember_seen(git_dir, helper.repo_id, helper.repo_path, head)
-    return f"This clone had seen entry {seen[0]}; the repository is at entry {head.seq}, and this clone accepts that."
+    text = f"This clone had seen entry {seen[0]}; the repository is at entry {head.seq}, and this clone accepts that."
+    if head.state.retired:
+        # Design 3.6.8: the first entry after a restore records every retired list as added now, so the month starts again (a restore keeps file times, and a
+        # restored list could otherwise look old enough at once).
+        from dataclasses import replace
+
+        def restart(state: "repolog.State | None", seq: int) -> "repolog.State":
+            assert state is not None
+            return replace(state, retired=tuple(replace(r, since=seq) for r in state.retired))
+
+        try:
+            won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, restart, started_from=repolog.start_of(head))
+            text += f" The month of {len(head.state.retired)} retired list(s) starts again at entry {won.seq}."
+        except (repolog.LogError, OSError) as exc:
+            text += (f" Warning: the month of the retired lists could not be restarted ({exc}); an account that can write should run this command too, "
+                     "or a gc may delete old files that the restored library still needs")
+    return text
 
 
 def list_refs(helper: Any, head: repolog.Head) -> None:

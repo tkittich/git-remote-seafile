@@ -24,7 +24,7 @@ REVIEWED = {
     "repair": (FORMAT_2, "only adds: damaged names move to a retired list, nothing is deleted (test_repair2)"),
     "set-head": (FORMAT_2, "writes one log entry, read back by the log itself (test_cli_format2)"),
     "upgrade": (OWN, "is the one command that moves a repository to format 2: it takes the ticket, waits for older versions and writes entry 0 last (test_upgrade2)"),
-    "doctor": (OWN, "reads; its one write is a probe file it removes, and --accept-rollback records a decision in the clone, not the server (test_doctor2)"),
+    "doctor": (OWN, "reads; its writes are a probe file it removes, and --accept-rollback, which records a decision in the clone and writes one log entry that restarts the month of the retired lists (test_helper_log)"),
     "lfs-transfer": (OWN, "uploads Git LFS objects by name used once; every upload is listed back at its size (test_lfs)"),
     "lfs-setup": (READ_ONLY, "writes git config in the clone and refuses to overwrite a path set by hand (test_lfs_setup)"),
     "login": (READ_ONLY, "writes the token to git's credential store or a file; no repository"),

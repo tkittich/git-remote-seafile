@@ -195,6 +195,21 @@ class RefusalTests(Format2Case):
         self.assertIn("accepts that", done.stdout)
         run_git(["fetch", "origin"], dst, self.env)
 
+    def test_accepting_a_rollback_starts_the_month_of_every_retired_list_again(self):
+        """Design 3.6.8 (second review round A5): a restore keeps file times, so a restored list could look old at once."""
+        from dataclasses import replace
+        self.first_repository()
+        dst = self.clone("month")
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        old = repolog.Retired("removed-0-deadbeef", "0" * 64, "removed", 0)
+        repolog.commit(client, rid, REPO, lambda state: replace(state, retired=state.retired + (old,)))
+        run_git(["fetch", "origin"], dst, self.env)
+        done = run_helper(["doctor", self.url(), "--accept-rollback"], dst, self.env)
+        head = repolog.read_head(client, rid, REPO)
+        self.assertIn("starts again", done.stdout)
+        self.assertEqual([r.since for r in head.state.retired], [head.seq])
+
     def test_accepting_in_a_clone_that_has_seen_nothing_says_there_is_nothing_to_accept(self):
         self.first_repository()
         dst = self.clone("none")
