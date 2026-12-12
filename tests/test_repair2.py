@@ -61,6 +61,69 @@ class Repair2Tests(unittest.TestCase):
         del self.files[f"{REPO}/objects/pack2/{pack}"]
         return pack
 
+    def damaged_index_over(self, *objects):
+        """An index naming *objects* (``name -> bytes``, files of ``payload2``), then lost: the list file is gone."""
+        from dataclasses import replace
+        from git_remote_seafile import payload2
+        for name, data in objects:
+            self.client.mkdir_p(self.rid, f"{REPO}/payload2/{name[:2]}")
+            self.client.upload_file(self.rid, f"{REPO}/payload2/{name[:2]}", name, data, replace=False)
+        head = self.head()
+        listed = payload2.write_index(self.client, self.rid, REPO, head.top + 1, [n for n, _ in objects])
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (listed,)))
+        del self.files[f"{REPO}/lists2/{listed.name}"]
+        return listed
+
+    def test_an_index_is_rebuilt_over_copies_under_new_names_and_the_old_objects_are_untouched(self):
+        """Second review round A3: a repair never names a file that exists but that no entry names (its delete may be on its way)."""
+        from git_remote_seafile import payload2
+        a, b = "ab" * 32, "cd" * 32
+        old = [(f"{a}-1-deadbeef", b"aaaa"), (f"{b}-1-cafebabe", b"bbbbbb")]
+        self.damaged_index_over(*old)
+        done = self.repair()
+        self.assertIn("large-file index", done.stdout)
+        state = self.head().state
+        listing = payload2.read_listing(self.client, self.rid, REPO, state.indexes)
+        self.assertEqual(sorted(listing.names), [a, b])
+        for sha, size in ((a, 4), (b, 6)):
+            (name,) = listing.names[sha]
+            self.assertNotIn(name, [n for n, _ in old], "a fresh name, never the one that was there")
+            self.assertEqual(len(self.files[f"{REPO}/payload2/{sha[:2]}/{name}"]), size)
+            self.assertGreaterEqual(payload2.parse_name(name)[1], 1)
+        for name, data in old:
+            self.assertEqual(self.files[f"{REPO}/payload2/{name[:2]}/{name}"], data, "the old object was not touched")
+        self.assertFalse([p for p in self.files if "payload2-adopt-" in p], "the run's staging folder holds nothing")
+        self.assertTrue([r for r in state.retired if r.kind == "damaged"])
+
+    def test_an_object_that_cannot_be_copied_is_left_out_and_said(self):
+        import contextlib
+        import io
+        from git_remote_seafile import payload2
+        a = "ab" * 32
+        self.damaged_index_over((f"{a}-1-deadbeef", b"aaaa"))
+        real = SeafileClient.copy_entries
+        SeafileClient.copy_entries = lambda *args, **kw: False                      # type: ignore[method-assign]
+        err = io.StringIO()
+        try:
+            with contextlib.redirect_stderr(err):
+                from git_remote_seafile import repair2
+                repair2.repair(self.client, self.rid, REPO)
+        finally:
+            SeafileClient.copy_entries = real                                         # type: ignore[method-assign]
+        self.assertIn("could not be copied to a new name and are not in the rebuilt index", err.getvalue())
+        self.assertEqual(payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names, {})
+
+    def test_a_name_a_retired_list_still_names_is_not_copied(self):
+        from git_remote_seafile import payload2
+        a = "ab" * 32
+        name = f"{a}-1-deadbeef"
+        self.damaged_index_over((name, b"aaaa"))
+        from dataclasses import replace
+        listed = lists2.write_list(self.client, self.rid, REPO, "removed", self.head().top + 1, [f"payload2/{a[:2]}/{name}"])
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + (repolog.Retired(listed[0], listed[1], "removed", 99),)))
+        self.repair()
+        self.assertEqual(payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names, {})
+
     def test_a_healthy_repository_has_nothing_to_repair_and_nothing_changes(self):
         before = dict(self.files)
         done = self.repair()

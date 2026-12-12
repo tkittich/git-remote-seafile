@@ -7,6 +7,8 @@ entry.  A failed download proves nothing: it is an error, not damage.
 
 from __future__ import annotations
 
+import os
+import sys
 import tempfile
 from dataclasses import replace
 from pathlib import Path
@@ -53,24 +55,64 @@ def _unreadable_indexes(client: SeafileClient, repo_id: str, base: str, state: r
 
 
 def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, bad: "list[repolog.Listed]") -> repolog.Head:
-    """Replace unreadable indexes by one that lists every well-formed object name the large-file folders hold.
+    """Replace unreadable indexes by one that lists every well-formed object the large-file folders hold, **under new names** (design 3.8).
 
-    An object's name carries its hash, so the folders say what is stored; sizes are not checked here (``payload verify`` does).  Adds only: the
-    damaged list files move to a retired list of kind *damaged*, which is never forgotten, and no object is touched."""
-    names: list[str] = []
-    retired_now: "set[str]" = set()          # what a retired list names is on its way to a delete: it is not adopted (the second reviewer's C3, in part)
+    An object that exists but that no entry names may have its delete on its way (a `forget` that already read its list, a sweep): naming it
+    would be acting by name after a judgment (class A).  So each candidate is copied inside the library (a server-side copy of metadata) into a
+    folder of this run, renamed there to ``<sha>-<this entry's number>-<random>``, and moved into its fan-out folder; only the copies that a fresh
+    listing shows at the original's size are named.  A delete that lands on the old name later does not matter.  Sizes are what is checked
+    (``payload verify`` reads the bytes).  Adds only: the damaged list files move to a retired list of kind *damaged*, and no object is touched.
+    What a retired list still names is not copied (it is on its way out)."""
+    retired_now: "set[str]" = set()
     for item in head.state.retired:
         try:
             retired_now |= {n.rsplit("/", 1)[-1] for n in lists2.read_list(client, repo_id, base, item.name, item.sha256)}
         except (SeafileAPIError, ValueError) as exc:
             raise UpgradeError(f"the retired list {item.name} cannot be read ({exc}), so the index is not rebuilt now: nothing it names may be adopted unread; run repair again") from exc
+    candidates: "dict[str, dict[str, int]]" = {}          # fan-out folder -> {name: size}
     for n in range(256):
-        for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{n:02x}", fresh=True):
+        prefix = f"{n:02x}"
+        for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
             name = entry.get("name", "") if isinstance(entry, dict) else ""
-            if isinstance(name, str) and entry.get("type") != "dir" and payload2.parse_name(name) is not None and name not in retired_now:
-                names.append(name)
+            parsed = payload2.parse_name(name) if isinstance(name, str) else None
+            if parsed is not None and entry.get("type") != "dir" and name not in retired_now and isinstance(entry.get("size"), int):
+                candidates.setdefault(prefix, {})[name] = entry["size"]
     start = head.top + 1
-    new_index = payload2.write_index(client, repo_id, base, start, sorted(names))
+    stage = f"{base}/payload2-adopt-{start}-{os.urandom(4).hex()}"
+    adopted: list[str] = []
+    skipped = 0
+    if candidates:
+        client.mkdir_p(repo_id, stage)
+    for prefix, found in sorted(candidates.items()):
+        source = f"{base}/{payload2.FOLDER}/{prefix}"
+        fresh: "dict[str, tuple[str, int]]" = {}          # the new name -> (old name, size)
+        if not client.copy_entries(repo_id, source, sorted(found), stage):
+            skipped += len(found)
+            continue
+        for old, size in sorted(found.items()):
+            parsed = payload2.parse_name(old)
+            assert parsed is not None
+            new = f"{parsed[0]}-{start}-{os.urandom(4).hex()}"
+            status, landing = client.rename_entry_result(repo_id, f"{stage}/{old}", new)
+            if status in (200, 201) and landing == new:
+                fresh[new] = (old, size)
+            else:
+                skipped += 1
+        if fresh and not client.move_entries(repo_id, stage, sorted(fresh), source):
+            skipped += len(fresh)
+            continue
+        there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, source, fresh=True) if isinstance(e, dict)}
+        for new, (_old, size) in fresh.items():
+            if there.get(new) == size:
+                adopted.append(new)
+            else:
+                skipped += 1
+    if candidates and not client.list_dir(repo_id, stage, fresh=True):
+        client.delete_entry(repo_id, stage)          # the folder this run made, empty
+    if skipped:
+        sys.stderr.write(f"Note: {skipped} large-file object(s) could not be copied to a new name and are not in the rebuilt index; run repair again\n")
+        sys.stderr.flush()
+    new_index = payload2.write_index(client, repo_id, base, start, sorted(adopted))
     gone = {item.name for item in bad}
     damaged = lists2.write_list(client, repo_id, base, "damaged", start, [f"{lists2.FOLDER}/{name}" for name in sorted(gone)])
 

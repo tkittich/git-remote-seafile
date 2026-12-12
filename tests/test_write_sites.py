@@ -30,6 +30,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str, str]] = {
     ("git_remote_seafile/servertest.py", "write_once_problem"): (2, READ_BACK, "the first probe is read back as written, and the second upload's effect is judged by reading the name again: the verdict is exactly that read"),
     ("git_remote_seafile/fence2.py", "put_ticket"): (1, LATER, "written only when missing; every later write lists the root again and puts back what is missing"),
     ("git_remote_seafile/fence2.py", "put_back"): (3, LATER, "the marker, the placeholder pack and its index are put back by every write; a miss only lets an older version see the repository empty, and the next write tries again"),
+    ("git_remote_seafile/repair2.py", "_rebuild_indexes"): (2, READ_BACK, "each copy is listed again at the original's size before it is named; one that is not there is left out and said"),
     ("git_remote_seafile/upgrade2.py", "_copy_packs"): (1, READ_BACK, "the target folder is listed and every copied file must be there at its size, or the upgrade stops"),
     ("git_remote_seafile/upgrade2.py", "_take_in_payload"): (1, READ_BACK, "the target folder is listed and every copied large file must be there at its size, or the upgrade stops"),
     ("git_remote_seafile/cli.py", "_doctor"): (1, READ_BACK, "the probe's bytes are read back and compared, then the probe is removed"),
