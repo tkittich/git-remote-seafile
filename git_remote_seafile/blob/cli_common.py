@@ -187,7 +187,7 @@ class Machine:
 
 # ---- the machine's list of stores ---------------------------------------------------------------------------------------------------------------------
 def _save(m: Machine, data: "dict[str, Any]") -> None:
-    m.config_dir.mkdir(parents=True, exist_ok=True)
+    m.config_dir.mkdir(parents=True, exist_ok=True, mode=0o700)          # file names and addresses: not for other accounts on this machine
     tmp = m.config_dir / (CONFIG_FILE + ".tmp")
     tmp.write_text(json.dumps(data, sort_keys=True, indent=1), encoding="utf-8", newline="\n")
     os.replace(tmp, m.config_dir / CONFIG_FILE)
