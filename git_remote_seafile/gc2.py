@@ -117,7 +117,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     3. fresh listings of the folders touched must show every name gone; then one entry drops the list, and the list file is deleted.
     A delete that failed leaves the list in place for the next run, so nothing is leaked unseen."""
     base = repo_path.rstrip("/")
-    head = repolog.read_head(client, repo_id, base)
+    head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0 or not head.state.retired:
         return
     lists = _listed_names(client, repo_id, base, head.state)
@@ -256,7 +256,7 @@ def _delete(client: SeafileClient, repo_id: str, path: str) -> bool:
 def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, now: "float | None" = None) -> None:
     """Raise the floor to the newest entry that is itself over 90 days old, then delete the packs in ``objects/pack2`` that no entry names and that started below it."""
     base = repo_path.rstrip("/")
-    head = repolog.read_head(client, repo_id, base)
+    head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0:
         return
     if _listed_names(client, repo_id, base, head.state) is None:
@@ -348,7 +348,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
     from .upgrade2 import UpgradeError, Walk
 
     base = repo_path.rstrip("/")
-    head = repolog.read_head(client, repo_id, base)
+    head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0:
         return
     movable = [p for p in head.state.packs if p.size < freeze_bytes]
@@ -438,7 +438,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
     from .upgrade2 import UpgradeError, Walk
 
     base = repo_path.rstrip("/")
-    head = repolog.read_head(client, repo_id, base)
+    head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0:
         return
     state = head.state

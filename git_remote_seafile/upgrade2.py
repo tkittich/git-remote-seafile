@@ -431,8 +431,9 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
 def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[str], None], sleep: Callable[[float], None],
              allow_low_disk: bool) -> str:
     """Take in what an older version wrote into a repository in format 2: its refs become ``<name>-from-old-client``."""
-    head = repolog.read_head(client, repo_id, base)
-    assert head is not None
+    head = repolog.writer_head(client, repo_id, base)
+    if head is None:
+        raise UpgradeError("this repository has no log yet: run `git-remote-seafile upgrade <url>` first")
     say("Locking out older versions...")
     fence2.put_ticket(client, repo_id, base)
     _wait_for_old_clients(client, repo_id, base, say, sleep)

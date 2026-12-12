@@ -463,7 +463,7 @@ def payload_gc(
     from dataclasses import replace
 
     from git_remote_seafile import lists2, payload2, repolog
-    head = payload_upload._api(lambda: repolog.read_head(client, rid, repo_path), "reading the repository's log")
+    head = payload_upload._api(lambda: repolog.writer_head(client, rid, repo_path), "reading the repository's log")
     if head is None or head.seq < 0:
         raise common.SnapshotError(
             "this vault's repository is not in the 0.12 format, so its large files are not cleaned up through the log: run "

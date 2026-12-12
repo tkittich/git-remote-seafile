@@ -1,0 +1,122 @@
+"""Round 3 of the 0.12 review (ISSUES_0.12, reviews/0.12/round3-*): what a 0.12 binary does with a repository a later version wrote.  The format freezes at release, so these are
+pinned now: a later version's new value is a newer format and not damage (F2), a 0.12 writer or deleter refuses before it acts (F1), a log may one day start above 0 (F5), a list
+name is only ever the shape writers make.  Run with ``unittest``, not pytest."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from e2e_harness import SeafileStub  # noqa: E402
+
+from git_remote_seafile import gc2, repolog  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+REPO = "/repo"
+
+
+def _entry(seq: int, state: "repolog.State", parent: str = "", **change: object) -> bytes:
+    """The bytes of an entry as a later version might write them: *change* replaces or adds fields of the body, and the checksum is made again."""
+    body = json.loads(repolog.encode(seq, parent, state, "n" * 32).split(b"\n")[0])
+    body.update(change)
+    line = json.dumps(body, sort_keys=True, separators=(",", ":")).encode("ascii")
+    return line + b"\n" + hashlib.sha256(line).hexdigest().encode("ascii") + b"\n"
+
+
+class _Log(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.stub = SeafileStub().start()
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls.stub.stop()
+
+    def setUp(self) -> None:
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        self.rid = self.client.get_repo_id("testlib")
+
+    def put(self, seq: int, data: bytes) -> None:
+        folder, _, name = repolog.entry_path(REPO, seq).rpartition("/")
+        self.client.mkdir_p(self.rid, folder)
+        self.client.upload_file(self.rid, folder, name, data, replace=False)
+
+
+class ANewerWriterIsNotDamage(_Log):
+    def test_a_new_value_in_an_entry_that_asks_for_a_newer_writer_is_a_newer_format(self):
+        state = repolog.State(refs={"refs/heads/main": "a" * 40})
+        self.put(0, _entry(0, state, write=2, retired=[{"name": "x-1-abcd0123", "sha256": "f" * 64, "kind": "a-kind-0-12-does-not-know", "since": 1}]))
+        head = repolog.read_head(self.client, self.rid, REPO)
+        self.assertEqual(head.state.refs, {"refs/heads/main": "a" * 40}, "a reader still reads what a fetch needs")
+        self.assertEqual(head.state.write, 2)
+
+    def test_a_value_a_reader_needs_that_it_does_not_know_is_a_newer_format_and_not_damage(self):
+        self.put(0, _entry(0, repolog.State(), write=2, object_format="sha512"))
+        with self.assertRaises(repolog.NewerFormat):
+            repolog.read_head(self.client, self.rid, REPO)
+
+    def test_the_same_value_in_an_entry_of_this_version_is_damage(self):
+        self.put(0, _entry(0, repolog.State(), retired=[{"name": "x-1-abcd0123", "sha256": "f" * 64, "kind": "nonsense", "since": 1}]))
+        with self.assertRaises(repolog.LogDamaged):
+            repolog.read_head(self.client, self.rid, REPO)
+
+
+class EveryWriterRefusesANewerRepository(_Log):
+    def setUp(self) -> None:
+        super().setUp()
+        self.put(0, _entry(0, repolog.State(), write=2))
+
+    def test_the_writer_head_refuses_and_the_plain_head_reads(self):
+        self.assertEqual(repolog.read_head(self.client, self.rid, REPO).state.write, 2)
+        with self.assertRaises(repolog.NewerFormat):
+            repolog.writer_head(self.client, self.rid, REPO)
+
+    def test_gc_sweep_and_forget_delete_nothing_in_it(self):
+        self.client.mkdir_p(self.rid, f"{REPO}/payload2/ab")
+        self.client.upload_file(self.rid, f"{REPO}/payload2/ab", "ab" + "0" * 62 + "-9-abcd0123", b"x", replace=False)
+        report = gc2.Report()
+        for step in (gc2.sweep, gc2.forget):
+            with self.assertRaises(repolog.NewerFormat):
+                step(self.client, self.rid, REPO, report)
+        self.assertIn(f"{REPO}/payload2/ab/" + "ab" + "0" * 62 + "-9-abcd0123", {f"{REPO}/payload2/ab/{e['name']}" for e in self.client.list_dir(self.rid, f"{REPO}/payload2/ab")})
+
+
+class TheLogMayStartAboveZeroOneDay(_Log):
+    def test_a_log_whose_first_folders_are_gone_reads_when_the_head_names_its_base(self):
+        base = repolog.SHARD_SIZE
+        state = repolog.State(refs={"refs/heads/main": "a" * 40})
+        first = _entry(base, state, parent="", write=2, log_base=base)
+        self.put(base, first)
+        head = repolog.read_head(self.client, self.rid, REPO)
+        self.assertEqual((head.seq, head.state.log_base), (base, base))
+
+    def test_a_missing_first_folder_without_a_base_is_still_damage(self):
+        self.put(repolog.SHARD_SIZE, _entry(repolog.SHARD_SIZE, repolog.State()))
+        with self.assertRaises(repolog.LogDamaged):
+            repolog.read_head(self.client, self.rid, REPO)
+
+    def test_a_clone_that_remembers_an_entry_that_is_gone_is_told_to_accept_the_rollback(self):
+        base = repolog.SHARD_SIZE
+        self.put(base, _entry(base, repolog.State(), parent="", write=2, log_base=base))
+        head = repolog.read_head(self.client, self.rid, REPO)
+        with self.assertRaises(repolog.LogRolledBack):
+            repolog.check_not_rolled_back(self.client, self.rid, REPO, head, (3, "a" * 64))
+
+
+class AListNameIsTheShapeWritersMake(unittest.TestCase):
+    def test_a_server_numbered_copy_is_not_a_list_name(self):
+        good = repolog.State(indexes=(repolog.Listed("index-3-0123abcd", "e" * 64),))
+        repolog.encode(0, "", good, "n" * 32)
+        bad = repolog.State(indexes=(repolog.Listed("index-3-0123abcd (1)", "e" * 64),))
+        with self.assertRaises(ValueError):
+            repolog._check("", bad)
+
+
+if __name__ == "__main__":
+    unittest.main()

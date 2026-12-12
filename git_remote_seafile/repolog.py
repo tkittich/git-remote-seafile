@@ -46,6 +46,8 @@ COMMIT_TRIES = 50
 _ENTRY_NAME = re.compile(r"[0-9]{10}")
 #: A file or folder name a writer made, as one path component: nothing that moves up, down or out of its folder.
 _COMPONENT = re.compile(r"[A-Za-z0-9][A-Za-z0-9._ ()-]{0,199}")
+#: The name of a list file as every writer makes it, ``<kind>-<start>-<8 hex>``: a server-numbered copy (``index-3-0123abcd (1)``) is never one
+_LIST_NAME = re.compile(r"[a-z]+-[0-9]+-[0-9a-f]{8}")
 _SHARD_NAME = re.compile(r"0|[1-9][0-9]*")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 
@@ -128,6 +130,9 @@ class State:
     seen: dict[str, str] = field(default_factory=dict)
     #: Old-layout files and folders already taken in by ``upgrade`` (3.5).
     taken_in: tuple[str, ...] = ()
+    #: The lowest log number a reader needs: a later version that prunes old log folders sets it (a multiple of ``SHARD_SIZE``); folders below it may be gone.  0.12 never sets it and
+    #: reads it, so a 0.12 binary can still read such a repository (the freeze of format 2 is the only cheap moment to allow this).
+    log_base: int = 0
     #: The write version this entry demands of a writer (see ``WRITE_SUPPORTED``); a decoded entry says it, a new one never raises it.
     write: int = 1
     #: The writer's own wall clock, whole seconds, when the entry was made (0: an entry without one).  A decoded entry says it; ``encode`` always writes the clock now.
@@ -167,6 +172,7 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
             "retired": [{"name": r.name, "sha256": r.sha256, "kind": r.kind, "since": r.since} for r in state.retired],
             "floor": state.floor, "lost": list(state.lost), "broken": list(state.broken),
             "seen": state.seen, "taken_in": list(state.taken_in),
+            **({"log_base": state.log_base} if state.log_base else {}),
         },
         sort_keys=True, separators=(",", ":"), ensure_ascii=True,
     ).encode("ascii")
@@ -174,7 +180,7 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
 
 
 _FIELDS = {"format", "read", "write", "at", "seq", "parent", "nonce", "refs", "head", "object_format", "packs",
-           "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in"}
+           "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in", "log_base"}
 
 
 def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
@@ -211,17 +217,22 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             indexes=tuple(Listed(i["name"], i["sha256"]) for i in body["indexes"]),
             retired=tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"]) for r in body["retired"]),
             floor=body["floor"], lost=tuple(body["lost"]), broken=tuple(body["broken"]),
-            seen=dict(body["seen"]), taken_in=tuple(body["taken_in"]), write=write, at=at,
+            seen=dict(body["seen"]), taken_in=tuple(body["taken_in"]), log_base=body.get("log_base", 0), write=write, at=at,
         )
         parent = body["parent"]
-        _check(parent, state)
+        try:
+            _check(parent, state, newer=write > WRITE_SUPPORTED)
+        except ValueError as exc:
+            if write > WRITE_SUPPORTED:      # a value the writer that made this entry knows and this version does not: a newer repository, not a damaged one
+                raise NewerFormat(f"log entry {seq} holds a value this version does not know ({exc}) and asks writers for version {write}: upgrade git-remote-seafile to use this repository") from exc
+            raise
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise LogDamaged(f"log entry {seq} cannot be understood ({type(exc).__name__}: {exc})") from exc
     return digest, parent, state
 
 
-def _check(parent: str, state: State) -> None:
-    """Raise ``ValueError`` for a value no writer of this format produces."""
+def _check(parent: str, state: State, *, newer: bool = False) -> None:
+    """Raise ``ValueError`` for a value no writer of this format produces.  For an entry a later writer made (*newer*) only what a reader needs is judged; the rest is carried."""
     if parent != "" and not _HEX64.fullmatch(parent):
         raise ValueError("bad parent id")
     if state.object_format not in ("sha1", "sha256"):
@@ -236,9 +247,13 @@ def _check(parent: str, state: State) -> None:
             raise ValueError(f"bad pack {pack.name!r}")
         if not isinstance(pack.size, int) or isinstance(pack.size, bool) or pack.size < 0:
             raise ValueError(f"bad size of pack {pack.name!r}")
+    if not _is_count(state.log_base) or state.log_base % SHARD_SIZE:
+        raise ValueError("bad log base")
+    if newer:
+        return                              # retired kinds, list names, floor, lost, broken, seen and taken-in are for writers, and a writer of this version refuses before it acts (writer_head)
     files: tuple[Listed | Retired, ...] = (*state.indexes, *state.retired)
     for listed in files:
-        if not _COMPONENT.fullmatch(listed.name) or not _HEX64.fullmatch(listed.sha256):
+        if not _LIST_NAME.fullmatch(listed.name) or not _HEX64.fullmatch(listed.sha256):
             raise ValueError(f"bad list file {listed.name!r}")
     for retired in state.retired:
         if retired.kind not in RETIRED_KINDS or not _is_count(retired.since):
@@ -323,8 +338,8 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
     if not shards:
         return None
     newest = shards[-1]
-    if shards != list(range(newest + 1)):
-        gone = min(set(range(newest + 1)) - set(shards))
+    if shards != list(range(shards[0], newest + 1)):
+        gone = min(set(range(shards[0], newest + 1)) - set(shards))
         raise LogDamaged(f"log folder {gone} is missing from {repo_path}")
     top = max(reader.sizes(newest))
     missing = set(range(newest * SHARD_SIZE, top + 1)) - set(reader.sizes(newest))
@@ -338,11 +353,25 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
             return Head(seq=-1, digest="", state=State(), top=top)
         raise LogDamaged(f"no log entry of {repo_path} can be read, and {top + 1} are there")
     seq, digest, parent, state = found
+    if shards[0] > state.log_base // SHARD_SIZE:          # folders below the base may be gone (a later version prunes them); none above it may be
+        raise LogDamaged(f"log folder {state.log_base // SHARD_SIZE if state.log_base else 0} is missing from {repo_path}")
+    if state.log_base and seq - 1 < state.log_base:          # the entry before the base was pruned with its folder: what it followed cannot be checked, and the base says so
+        return Head(seq=seq, digest=digest, state=state, top=top)
     below = reader.newest_at_or_below(seq - 1)
     expected = below[1] if below else ""
     if parent != expected:
         raise LogDamaged(f"log entry {seq} does not follow the entry before it")
     return Head(seq=seq, digest=digest, state=state, top=top)
+
+
+def writer_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | None":
+    """``read_head`` for code that is about to **change or delete** something: refuses a repository whose entries ask writers for a version above ``WRITE_SUPPORTED``.  Every deleter
+    and writer goes through this (or ``commit``), so a later version's files are never judged "unnamed" by a version that cannot read where it names them (F1, round 3)."""
+    head = read_head(client, repo_id, repo_path)
+    if head is not None and head.state.write > WRITE_SUPPORTED:
+        raise NewerFormat(f"this repository asks writers for version {head.state.write} and this git-remote-seafile writes version {WRITE_SUPPORTED}: "
+                          "upgrade git-remote-seafile to change or clean it")
+    return head
 
 
 def check_not_rolled_back(
@@ -356,7 +385,7 @@ def check_not_rolled_back(
         try:
             if _Reader(client, repo_id, repo_path).entry(seq)[0] == digest:
                 return
-        except _Void:
+        except (_Void, LogDamaged):          # an entry that is gone (a later version pruned it) cannot show that the log still holds what this clone saw
             pass
     now = "has no log" if head is None else f"is at entry {head.seq}"
     raise LogRolledBack(
@@ -480,6 +509,6 @@ def commit(
 
 
 __all__: list[Any] = [
-    "FORMAT", "SHARD_SIZE", "Head", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
+    "FORMAT", "SHARD_SIZE", "Head", "writer_head", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
     "FloorPassed", "Listed", "entry_at", "start_of", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
 ]

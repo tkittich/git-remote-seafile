@@ -132,7 +132,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
            say: Callable[[str], None] = lambda text: None) -> str:
     """Repair what can be repaired from this clone; return what to tell the person.  Raises :class:`UpgradeError` when it cannot judge."""
     base = repo_path.rstrip("/")
-    head = repolog.read_head(client, repo_id, base)
+    head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0:
         raise UpgradeError("this repository has no log: it is not in format 2 (run 'git-remote-seafile upgrade <url>' first)")
     state = head.state
