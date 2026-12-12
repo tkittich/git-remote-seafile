@@ -1,6 +1,6 @@
 # Upgrading
 
-What may change for you from one release to the next, newest first. There is no migration step and no state stored outside your libraries: reinstall (see [User Guide section 5](USER_GUIDE.md#upgrading--version-compatibility)) and run `git-remote-seafile doctor`. Every entry says the same two things, what is stored and what is renamed, and then the behaviours that may surface on a workflow that already works. The full list of changes is in [CHANGELOG.md](CHANGELOG.md); running a mixed fleet of versions is covered in the [User Guide](USER_GUIDE.md#upgrading--version-compatibility).
+What may change for you from one release to the next, newest first. Apart from the one `upgrade` step of 0.12 (below), there is no migration step and no state stored outside your libraries and the small local caches of `sfblob`: reinstall (see [User Guide section 5](USER_GUIDE.md#upgrading--version-compatibility)) and run `git-remote-seafile doctor`. Every entry says the same two things, what is stored and what is renamed, and then the behaviours that may surface on a workflow that already works. The full list of changes is in [CHANGELOG.md](CHANGELOG.md); running a mixed fleet of versions is covered in the [User Guide](USER_GUIDE.md#upgrading--version-compatibility).
 
 **Upgrading to v0.12.0 (draft, not released).** 0.12 removes things; a script that uses one of them stops with a message naming what to do instead.
 

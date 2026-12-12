@@ -116,8 +116,16 @@ def _download_verified(
             # deleted below, so the next attempt starts from byte 0 and never resumes the same bad bytes.
             held = part.stat().st_size if part.exists() else 0
             found = False
-            for source_path in source_paths:          # every copy the index names, then the next: a bad one is not the end
-                if not client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held):
+            for position, source_path in enumerate(source_paths):          # every copy the index names, then the next: a bad one is not the end
+                try:
+                    got = client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held)
+                except Exception:  # noqa: BLE001 - a copy that fails is not the end while another copy is named; the last one's error is handled below
+                    if position == len(source_paths) - 1:
+                        raise
+                    part.unlink(missing_ok=True)
+                    held = 0
+                    continue
+                if not got:
                     part.unlink(missing_ok=True)
                     held = 0
                     continue
@@ -144,6 +152,8 @@ def _download_verified(
             last = f"{type(exc).__name__}: {exc}"
             # A dropped or busy link; a refused token or a missing right answers the same for ever.
             failed_transfer = isinstance(exc, OSError) or re.search(r"HTTP (429|5\d\d)\b", last) is not None
+            if not failed_transfer:
+                break                                              # a refusal answers the same every time: it is not asked four times
     if verified:
         # Placing the file is not the transfer: a name this volume refuses or a read-only folder fails
         # the same way every time, and trying again re-downloads the whole object (fable-S3-6).

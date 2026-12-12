@@ -70,6 +70,10 @@ def _clashing_ref(name: str, refs: "dict[str, str]") -> "str | None":
     for other in refs:
         if other != name and (other.startswith(name + "/") or name.startswith(other + "/")):
             return other
+    folded = name.casefold()
+    for other in refs:
+        if other != name and (other.casefold() == folded or other.casefold().startswith(folded + "/") or folded.startswith(other.casefold() + "/")):
+            return other                                           # a clone on Windows or macOS keeps both as one file: a new ref may not differ from an old one only in case
     return None
 
 
@@ -102,7 +106,8 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
             continue
         clash = _clashing_ref(dst, refs) if remote is None else None
         if clash is not None:
-            refused[dst] = f"{dst} cannot be created: {clash} exists, and a branch or tag cannot be inside another"
+            refused[dst] = (f"{dst} cannot be created: {clash} exists, and two names that differ only in case collide on Windows and macOS" if clash.casefold() == dst.casefold()
+                             else f"{dst} cannot be created: {clash} exists, and a branch or tag cannot be inside another")
             continue
         wanted = None if state is None else state.object_format
         if wanted is not None and _FORMAT_OF_WIDTH.get(len(local)) != wanted:          # the log's own record: it holds even when every ref is gone

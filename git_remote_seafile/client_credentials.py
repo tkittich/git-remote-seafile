@@ -63,7 +63,7 @@ class _CredentialsMixin(ClientHost):
         sys.stderr.write(
             f"Notice: the token in {config_path} is stored as plain text, which is deprecated. "
             "Run 'git-remote-seafile login --store credential' to keep it in git's credential store "
-            "instead; the file token still works in 0.11.\n"
+            "instead; the file token still works in 0.12.\n"
         )
         sys.stderr.flush()
 

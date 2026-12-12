@@ -107,7 +107,7 @@ Instead of syncing the local `.git/` folder, `git-remote-seafile` communicates d
 - **A write-once log instead of a lock**: a repository's state is its newest entry in `log/`; a push wins by being first to the next number, and reads its entry back before saying `ok`, so two pushes at once cannot overwrite each other, a late request cannot undo a newer one, and a failed push leaves nothing to clean up. Older versions are kept out of an upgraded repository by an empty marker, a valid empty pack and a never-expiring ticket (checked against v0.8.0, v0.9.13 and v0.10.23).
 
 > [!NOTE]
-> **Packfiles accumulate until you merge them.** Every push adds one small packfile pair and deletes nothing; when there are 20 small ones the helper says so. Run `git-remote-seafile gc <url>` for the small ones, or `gc <url>` periodically for a full delta-compaction, or a long-lived remote grows without bound.
+> **Packfiles accumulate until you merge them.** Every push adds one small packfile pair and deletes nothing; when there are 20 small ones the helper says so. Run `git-remote-seafile gc <url>` for the small ones, or `gc <url> --full` periodically for a full delta-compaction, or a long-lived remote grows without bound.
 
 ---
 

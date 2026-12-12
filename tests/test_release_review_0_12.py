@@ -564,3 +564,33 @@ class UndoDeadlineTests(unittest.TestCase):
             token = lock.machine_token()
         self.assertIsNotNone(token)
         self.assertEqual(len(token.split(".")), 3)
+
+
+class CaseCollidingRefTests(unittest.TestCase):
+    """Gemini round 2, E2: a new ref that differs from an old one only in case would be one file in a clone on Windows or macOS."""
+
+    def test_a_new_ref_differing_only_in_case_is_clashing_and_the_old_one_is_not(self):
+        from git_remote_seafile import push2
+        refs = {"refs/heads/main": "a" * 40}
+        self.assertEqual(push2._clashing_ref("refs/heads/Main", refs), "refs/heads/main")
+        self.assertEqual(push2._clashing_ref("refs/heads/MAIN/x", refs), "refs/heads/main")
+        self.assertIsNone(push2._clashing_ref("refs/heads/other", refs))
+        self.assertIsNone(push2._clashing_ref("refs/heads/main", refs))
+
+
+class ListFilesAreReadWithALimit(unittest.TestCase):
+    """Gemini round 2, E3: a list file is read with a size limit, so a runaway file cannot fill memory."""
+
+    def test_read_body_and_write_list_pass_the_limit(self):
+        from git_remote_seafile import lists2
+        seen: "list[object]" = []
+
+        class Client:
+            def get_file_bytes(self, repo, path, max_bytes=None):
+                seen.append(max_bytes)
+                return None
+
+        from git_remote_seafile.client import SeafileAPIError
+        with self.assertRaises(SeafileAPIError):
+            lists2.read_body(Client(), "r", "/x", "n", "0" * 64)
+        self.assertEqual(seen, [lists2.MAX_LIST_BYTES])

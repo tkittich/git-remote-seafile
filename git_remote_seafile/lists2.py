@@ -14,6 +14,7 @@ from typing import Any
 from .client import SeafileAPIError, SeafileClient
 
 FOLDER = "lists2"
+MAX_LIST_BYTES = 64 * 1024 * 1024            # about 600,000 names: a bigger file is not one this program wrote
 
 
 def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, start: int, names: list[str],
@@ -24,7 +25,7 @@ def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, s
     name = f"{kind}-{start}-{os.urandom(4).hex()}"
     folder = f"{repo_path.rstrip('/')}/{FOLDER}"
     client.upload_file(repo_id, folder, name, data, replace=False, attempts=1)
-    stored = client.get_file_bytes(repo_id, f"{folder}/{name}")
+    stored = client.get_file_bytes(repo_id, f"{folder}/{name}", max_bytes=MAX_LIST_BYTES)
     if stored != data:
         raise SeafileAPIError(f"the list file {name} could not be read back as written")
     return name, digest
@@ -37,7 +38,7 @@ def read_list(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
 
 def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> "dict[str, Any]":
     """The whole content of a list file, checked against the hash the log records for it."""
-    data = client.get_file_bytes(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{name}")
+    data = client.get_file_bytes(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{name}", max_bytes=MAX_LIST_BYTES)
     if data is None or hashlib.sha256(data).hexdigest() != sha256:
         raise SeafileAPIError(f"the list file {name} is missing or is not the one the log records")
     try:
