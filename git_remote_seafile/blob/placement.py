@@ -37,6 +37,16 @@ def risky(path: str) -> bool:
     return any(c.startswith(".") or c.casefold() in STARTUP_FOLDERS for c in path.split("/"))
 
 
+def account(store: Store) -> "str | None":
+    """The account of the token as the server says it, or ``None`` when it does not say."""
+    from .cli_common import account_of
+    from .overlay_session import Refusal
+    try:
+        return account_of(store)
+    except Refusal:
+        return None
+
+
 def _safe_account(account: str) -> str:
     return re.sub(r"[^A-Za-z0-9._-]+", "-", account).strip("-.") or "account"
 
@@ -75,7 +85,7 @@ def read(store: Store, st: Any, view: "dict[str, Any]", me: str, store_name: str
         folder, _, leaf = layer.path.rpartition("/")
         if folder not in folders:
             try:
-                listing = store._listing(f"{store.root}/{folder}", fresh=True)
+                listing = store.list_folder(f"{store.root}/{folder}", fresh=True)
                 folders[folder] = {str(e["name"]): str(e["modifier_email"]) for e in (listing.entries if listing is not None else []) if e.get("modifier_email")}
             except (StoreError, SeafileAPIError):
                 folders[folder] = None

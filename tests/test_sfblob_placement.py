@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import cli_read, placement  # noqa: E402
+from git_remote_seafile.blob import placement  # noqa: E402
 
 ALICE, BOB = "alice@auth.local", "bob@auth.local"
 
@@ -52,9 +52,9 @@ class ThePlacement(_Cli):
         self.store._listing = with_modifier                                            # type: ignore[method-assign]
         self.addCleanup(setattr, self.store, "_listing", real)
         self.me = BOB
-        real_me = cli_read._me
-        cli_read._me = lambda store: self.me
-        self.addCleanup(setattr, cli_read, "_me", real_me)
+        real_me = placement.account
+        placement.account = lambda store: self.me
+        self.addCleanup(setattr, placement, "account", real_me)
         for rel in ("docs/a.txt", ".bashrc", "other/z.txt", "docs/.hidden", "run.sh", "docs/b.txt"):
             (self.home / rel).unlink()
 

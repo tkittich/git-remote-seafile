@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import overlay_cli  # noqa: E402
-from git_remote_seafile.blob import cli_common, cli_put, cli_read  # noqa: E402
+from git_remote_seafile.blob import cli_common, cli_put, placement  # noqa: E402
 from git_remote_seafile.blob import overlay_session
 
 
@@ -230,12 +230,12 @@ class TheGetNamesTheWriter(_Cli):
             return listing
 
         self.store._listing = with_modifier                                            # type: ignore[method-assign]
-        real_me = cli_read._me
-        cli_read._me = lambda store: "alice-id@auth.local"                              # the stored file is this account's: it is restored in place, so the clash is met
+        real_me = placement.account
+        placement.account = lambda store: "alice-id@auth.local"                              # the stored file is this account's: it is restored in place, so the clash is met
         try:
             code, out, err = self.sf("get", "a.txt")
         finally:
-            cli_read._me = real_me
+            placement.account = real_me
             self.store._listing = real                                                 # type: ignore[method-assign]
         self.assertEqual(code, 4)
         self.assertIn("the stored version was written by Alice", out + err)

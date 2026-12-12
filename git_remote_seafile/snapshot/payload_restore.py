@@ -119,8 +119,8 @@ def _download_verified(
             for position, source_path in enumerate(source_paths):          # every copy the index names, then the next: a bad one is not the end
                 try:
                     got = client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held)
-                except Exception:  # noqa: BLE001 - a copy that fails is not the end while another copy is named; the last one's error is handled below
-                    if position == len(source_paths) - 1:
+                except Exception as exc:  # noqa: BLE001 - a refused copy is not the end while another copy is named; a dropped transfer is retried and resumed by the loop below
+                    if position == len(source_paths) - 1 or isinstance(exc, (OSError, common.SnapshotError)) or re.search(r"HTTP (429|5\d\d)\b", str(exc)):
                         raise
                     part.unlink(missing_ok=True)
                     held = 0

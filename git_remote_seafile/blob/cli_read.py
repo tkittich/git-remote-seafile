@@ -18,7 +18,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .store import Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _me, _pure, _quote, _rescue_any, _sha256, _size, reading_at, _view_at, _what, _who_wrote)
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _rescue_any, _sha256, _size, reading_at, _view_at, _what, _who_wrote)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -222,7 +222,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     place: "placement.Placement | None" = None
     apart_count: "dict[str, int]" = {}
     if not args.output:                                                                      # -o DIR is the person's own choice of a place; anything else is checked for another account's files
-        me = _me(store)
+        me = placement.account(store)
         if me is None:
             p.note("Note: the server did not say which account this is, so files another account wrote could not be told apart; they are restored in place as always")
         else:

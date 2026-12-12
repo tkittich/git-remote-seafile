@@ -233,6 +233,10 @@ class Store:
             raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
         return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 
+    def list_folder(self, path: str, *, fresh: bool = True) -> "Listing | None":
+        """The listing of a folder of the store (``None`` when it is not there): the public name of ``_listing`` for modules outside this one."""
+        return self._listing(path, fresh=fresh)
+
     def _listing(self, path: str, *, fresh: bool = True) -> "Listing | None":
         """The typed listing (entries and the folder's own ``oid``), or ``None`` for a folder that does not exist."""
         try:

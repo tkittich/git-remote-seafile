@@ -21,7 +21,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("blob/batch_put.py", "upload", "delete_entry"): (1, "own", "safe", "the own staging folder"),
     ("blob/batch_put.py", "upload", "upload_parts"): (1, "own", "safe", "into the own staging folder"),
     ("blob/cli_status.py", "_delete_by_name", "delete_file_checked"): (1, "shared", "residual", "a damaged record, read again first, on the operator's yes"),
-    ("blob/overlay_gc.py", "_collect_copies", "rename_entry_result"): (2, "content", "safe", "a copy that hashes right back onto its name, or any copy beside a listed original set aside under a name of its own: a rename loses no bytes"),
+    ("blob/overlay_gc.py", "_sort_copies", "rename_entry_result"): (2, "content", "safe", "a copy that hashes right back onto its name, or any copy beside a listed original set aside under a name of its own: a rename loses no bytes"),
     ("blob/overlay_gc.py", "_decide_dup", "delete_file_checked"): (1, "own", "safe", "a <sha>.dup-<run>-<k> name no one reuses, once <sha> is listed with the same file id or hashes right"),
     ("blob/overlay_gc.py", "_decide_dup", "rename_entry_result"): (1, "content", "safe", "a dup that hashes right onto the name that is gone: a rename loses no bytes"),
     ("blob/overlay_gc.py", "_delete_expired_pending", "delete_file_checked"): (1, "shared", "residual", "another put's pending file, long expired by the server's clock, with none of its objects still due"),

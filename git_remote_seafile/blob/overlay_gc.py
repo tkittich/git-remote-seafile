@@ -499,9 +499,8 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
       right; in every other case it stays and the run says so.  A rename that lands late is found by the next run, which decides it the same way.
 
     ``False`` when a folder was not looked at to the end (time, no fresh root, a failed request): the sweep is then not done."""
-    store, client = hk.store, hk.client
     folders = sorted(xx for xx, names in inventory.items() if any(_COPY.fullmatch(n) or _DUP.fullmatch(n) for n in names))
-    restored = freed = set_aside = 0
+    restored = freed = 0
     freed_bytes = 0
     spare: "list[str]" = []
     kept: "list[str]" = []
@@ -514,56 +513,97 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
         try:
             # a root of its own for every folder: our own rename changes the ids above it
             entries = hk.writer.proved_entries(_witnessed_root(hk, report.run), xx)
-            renamed: "list[str]" = []
-            aside = 0
-            for name in sorted(entries):
-                m = _COPY.fullmatch(name)
-                if m is None or entries[name].get("type") == "dir":
-                    continue
-                if out_of_time():
-                    complete = False
-                    break
-                sha, path = m.group(1), f"{store.blob_dir(m.group(1))}/{name}"
-                if sha in entries or sha in renamed or _tombs(entries, sha) or sha not in report.keep:
-                    if sha in entries and not _tombs(entries, sha) and entries[sha].get("type") != "dir":
-                        counter += 1
-                        client.rename_entry_result(store.repo_id, path, f"{sha}.dup-{report.run}-{counter}")           # the answer is a hint: the listing below says what landed
-                        aside += 1
-                    else:
-                        spare.append(path)
-                    continue
-                if int(entries[name].get("size") or 0) > COPY_READ_LIMIT:          # it would outlast the run: said, with what to do
-                    out.notes.append(f"{path} may be the only copy of an object in use and is too large to check here: if `status --verify` says it is gone, rename it to {sha} in the web interface")
-                    complete = False                                    # not looked at: the note comes again, not a week of silence
-                    continue
-                if not _is_the_object(hk, path, sha):
-                    spare.append(path)
-                    continue
-                client.rename_entry_result(store.repo_id, path, sha)
-                renamed.append(sha)
-            set_aside += aside
+            sorted_ = _sort_copies(hk, report, out, entries, out_of_time, counter)
+            renamed, aside, counter = sorted_.renamed, sorted_.aside, sorted_.counter
+            spare.extend(sorted_.spare)
+            complete = complete and sorted_.complete
             if renamed or aside or any(_DUP.fullmatch(n) for n in entries):         # the listing after what was sent decides, through a witness written after the sends
                 after = hk.writer.proved_entries(_root_showing(hk, _settle_witness(hk, report.run)), xx)
                 restored += sum(1 for sha in renamed if sha in after)
-                for name in sorted(after):
-                    d = _DUP.fullmatch(name)
-                    if d is None or after[name].get("type") == "dir":
-                        continue
-                    if out_of_time():
-                        complete = False
-                        break
-                    verdict = _decide_dup(hk, after, name, d.group(1))
-                    if verdict == "freed":
-                        freed += 1
-                        freed_bytes += int(after[name].get("size") or 0)
-                    elif verdict == "restored":
-                        restored += 1
-                    else:
-                        kept.append(f"{store.blob_dir(d.group(1))}/{name}")
+                done = _decide_dups(hk, after, out_of_time)
+                restored, freed, freed_bytes = restored + done.restored, freed + done.freed, freed_bytes + done.freed_bytes
+                kept.extend(done.kept)
+                complete = complete and done.complete
         except freshness.NotFresh:
             complete = False
         except (SeafileAPIError, StoreError):
             complete = False                                        # a failed request is not a finished sweep
+    _say_copies(out, restored, freed, freed_bytes, kept, spare)
+    return complete
+
+
+@dataclass
+class _Sorted:
+    renamed: "list[str]" = field(default_factory=list)       # objects whose only file was renamed back onto its name
+    aside: int = 0                                           # numbered copies renamed to a ``.dup-`` name of their own
+    spare: "list[str]" = field(default_factory=list)         # copies left as they are
+    counter: int = 0
+    complete: bool = True
+
+
+def _sort_copies(hk: "Housekeeper", report: "Report", out: "Outcome", entries: "dict[str, dict[str, Any]]", out_of_time: "Callable[[], bool]", counter: int) -> _Sorted:
+    """One fan-out folder: each numbered copy is renamed back (the only file of an object in use), set aside under ``<sha>.dup-<run>-<k>`` (``<sha>`` is listed), or left."""
+    store, client = hk.store, hk.client
+    got = _Sorted(counter=counter)
+    for name in sorted(entries):
+        m = _COPY.fullmatch(name)
+        if m is None or entries[name].get("type") == "dir":
+            continue
+        if out_of_time():
+            got.complete = False
+            break
+        sha, path = m.group(1), f"{store.blob_dir(m.group(1))}/{name}"
+        if sha in entries or sha in got.renamed or _tombs(entries, sha) or sha not in report.keep:
+            if sha in entries and not _tombs(entries, sha) and entries[sha].get("type") != "dir":
+                got.counter += 1
+                client.rename_entry_result(store.repo_id, path, f"{sha}.dup-{report.run}-{got.counter}")           # the answer is a hint: the listing after says what landed
+                got.aside += 1
+            else:
+                got.spare.append(path)
+            continue
+        if int(entries[name].get("size") or 0) > COPY_READ_LIMIT:          # it would outlast the run: said, with what to do
+            out.notes.append(f"{path} may be the only copy of an object in use and is too large to check here: if `status --verify` says it is gone, rename it to {sha} in the web interface")
+            got.complete = False                                    # not looked at: the note comes again, not a week of silence
+            continue
+        if not _is_the_object(hk, path, sha):
+            got.spare.append(path)
+            continue
+        client.rename_entry_result(store.repo_id, path, sha)
+        got.renamed.append(sha)
+    return got
+
+
+@dataclass
+class _DupsDone:
+    restored: int = 0
+    freed: int = 0
+    freed_bytes: int = 0
+    kept: "list[str]" = field(default_factory=list)
+    complete: bool = True
+
+
+def _decide_dups(hk: "Housekeeper", after: "dict[str, dict[str, Any]]", out_of_time: "Callable[[], bool]") -> _DupsDone:
+    """Decide every ``<sha>.dup-...`` the proved listing *after* shows, until time runs out."""
+    done = _DupsDone()
+    for name in sorted(after):
+        d = _DUP.fullmatch(name)
+        if d is None or after[name].get("type") == "dir":
+            continue
+        if out_of_time():
+            done.complete = False
+            break
+        verdict = _decide_dup(hk, after, name, d.group(1))
+        if verdict == "freed":
+            done.freed += 1
+            done.freed_bytes += int(after[name].get("size") or 0)
+        elif verdict == "restored":
+            done.restored += 1
+        else:
+            done.kept.append(f"{hk.store.blob_dir(d.group(1))}/{name}")
+    return done
+
+
+def _say_copies(out: "Outcome", restored: int, freed: int, freed_bytes: int, kept: "list[str]", spare: "list[str]") -> None:
     if restored:
         out.notes.append(f"numbered copies in blobs/: gave {restored} object(s) back their name")
     if freed:
@@ -572,7 +612,6 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
         out.notes.append(f"{len(kept)} numbered copy(ies) in blobs/ were set aside as <sha>.dup-... and kept because the object under its own name could not be proved yet (the next run decides again), for example {kept[0]}")
     if spare:
         out.notes.append(f"{len(spare)} numbered copy(ies) in blobs/ that nothing needs are left (to free the space, delete them in the web interface), for example {spare[0]}")
-    return complete
 
 
 def _decide_dup(hk: "Housekeeper", after: "dict[str, dict[str, Any]]", name: str, sha: str) -> str:
