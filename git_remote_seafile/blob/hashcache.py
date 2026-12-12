@@ -44,6 +44,8 @@ def _save(path: Path, entries: "dict[str, dict[str, Any]]", current: "frozenset[
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         tmp.write_text(json.dumps({"machine": payload_manifest._machine_id(), "entries": entries}, separators=(",", ":")), encoding="utf-8")
+        if os.name != "nt":
+            os.chmod(tmp, 0o600)          # it holds full local paths
         os.replace(tmp, path)
     except OSError:
         try:                                                        # a cache that cannot be written only costs a rehash
