@@ -1216,7 +1216,6 @@ class SeafileStub:
             else:
                 file_bytes = self.files.get(repo_id, {}).get(key, b"")
                 entry = {"type": "file", "name": rest, "mtime": self._mtime(repo_id, key, now_ts, stamp=True), "size": len(file_bytes),
-                         "modifier_email": "e2e@example.com", "modifier_name": "e2e",
                          "id": self.file_id(file_bytes) if self.faults.get("listing_ids") else hashlib.sha1(file_bytes).hexdigest()}
                 out.append(entry)
         for d in sorted(self.dirs.get(repo_id, ())):

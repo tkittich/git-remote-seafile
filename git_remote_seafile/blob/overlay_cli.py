@@ -67,7 +67,6 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("-o", "--output", metavar="DIR", default=None)
     a.add_argument("--overwrite", action="store_true")
     a.add_argument("--at", metavar="ID|AGE|DATE", default=None)
-    a.add_argument("--trust", metavar="ACCOUNT", action="append", default=[], help="also write files this account stored into your folders, and remember that for this store on this machine")
     a = sub.add_parser("delete", parents=[common], help="hide paths now and free their bytes after the wait")
     a.add_argument("paths", nargs="*")
     a.add_argument("--at", metavar="ID", default=None)

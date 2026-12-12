@@ -15,14 +15,14 @@ from pathlib import Path, PurePath
 from typing import Any, TextIO
 
 
-from ..client import SeafileAPIError, SeafileConnectionError
+from ..client import SeafileAPIError
 from . import names, overlay_ops, recover, settings as settings_mod
 from . import overlay as ov
 from .names import Flavor, NamesError
 from .metacache import MetaCache
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import Store, StoreError, StoreTransportError
+from .store import Store, StoreError
 
 
 EXIT_USAGE, EXIT_TRANSPORT, EXIT_PARTIAL = 2, 3, 4
@@ -117,14 +117,12 @@ def _quota_full(store: Store) -> "str | None":
     return f"{_size(q[0])} of {_size(q[1])} used"
 
 
-def _modifier_of(store: Store, layer: Any, *, transport_raises: bool = False) -> "tuple[str, str, int] | None":
+def _modifier_of(store: Store, layer: Any) -> "tuple[str, str, int] | None":
     """Who the server says wrote this layer's file: ``(account, name, listed time)`` from the entry of the layer in its folder (every directory entry carries ``modifier_*``)."""
     folder, _, leaf = layer.path.rpartition("/")
     try:
         listing = store._listing(f"{store.root}/{folder}", fresh=True)
-    except (StoreError, SeafileAPIError) as exc:
-        if transport_raises and isinstance(exc, (SeafileConnectionError, StoreTransportError)):
-            raise          # a lost connection is not "nobody": the caller reports it as one
+    except (StoreError, SeafileAPIError):
         return None
     for e in (listing.entries if listing is not None else []):
         if e.get("name") == leaf and e.get("modifier_email"):
@@ -139,36 +137,6 @@ def _who_wrote(store: Store, st: Any, path: str, h: str) -> "tuple[str, str, int
         if ent is not None and ent[0] == h:
             return _modifier_of(store, layer)
     return None
-
-
-def writer_of(store: Store, st: Any, path: str, h: str, memo: "dict[str, Any]") -> "tuple[str, str, int] | None":
-    """Like ``_who_wrote``, with one listing per layer for a whole ``get`` (*memo* is the caller's)."""
-    for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
-        ent = ov.entries_of(layer).get(path)
-        if ent is not None and ent[0] == h:
-            if layer.path not in memo:
-                memo[layer.path] = _modifier_of(store, layer, transport_raises=True)
-            return memo[layer.path]        
-    return None
-
-
-def account_or_none(store: Store) -> "str | None":
-    """The token's account, or ``None`` when the server does not say (``get`` then trusts nobody's file but its own: nothing is known to be this account's)."""
-    return _me(store)
-
-
-def trusted_writers(entry: "dict[str, Any]") -> "set[str]":
-    """The accounts this machine writes files of into its own folders (``get``), besides the account of the token: local, never the store's (a record in the store could be written by the one it is meant to stop)."""
-    found = entry.get("trusted_writers")
-    return {x for x in found if isinstance(x, str)} if isinstance(found, list) else set()
-
-
-def remember_trust(m: Machine, name: str, accounts: "set[str]") -> None:
-    config = load_config(m)
-    entry = config["stores"].get(name)
-    if isinstance(entry, dict):
-        entry["trusted_writers"] = sorted(trusted_writers(entry) | accounts)
-        _save(m, config)
 
 
 def _ask_on_a_terminal(question: str) -> bool:

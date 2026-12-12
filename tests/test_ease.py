@@ -21,7 +21,7 @@ from git_remote_seafile.blob import overlay_cli  # noqa: E402
 HELPER_COMMANDS, HELPER_OPTIONS = 11, 9
 #: sfblob: commands, and each command's own options (--store, --json and --dry-run, which all have, not counted).
 STORE_COMMANDS = 12                  # ``migrate`` is the old name of ``upgrade``
-STORE_OPTIONS = {"config": 0, "delete": 2, "free": 1, "get": 4, "init": 0, "ls": 4, "migrate": 3, "put": 2,
+STORE_OPTIONS = {"config": 0, "delete": 2, "free": 1, "get": 3, "init": 0, "ls": 4, "migrate": 3, "put": 2,
                  "root": 1, "status": 7, "undo": 1, "upgrade": 3}
 #: git seafile-snapshot: what each command reads.
 SNAPSHOT_OPTIONS = {"drill": 7, "gc": 10, "maintain": 6, "restore": 10, "snapshot": 27, "status": 13, "verify": 6}

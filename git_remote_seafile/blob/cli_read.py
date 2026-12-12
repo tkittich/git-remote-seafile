@@ -18,7 +18,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .store import Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _rescue_any, _sha256, _size, reading_at, _view_at, _what, _who_wrote, account_or_none, remember_trust, trusted_writers, writer_of)
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _rescue_any, _sha256, _size, reading_at, _view_at, _what, _who_wrote)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -218,11 +218,6 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     folded: "dict[str, str]" = {}
     fold = _folds_case(m)
     times = _FolderTimes()
-    trusted = trusted_writers(entry) | set(args.trust or [])
-    if args.trust and not args.dry_run:
-        remember_trust(m, name, set(args.trust))
-    declined: "set[str]" = set()
-    writers: "dict[str, Any]" = {}          # layer path -> who the server says wrote it (one listing per layer)
     plans = [(typed, _resolve(m, entry, known, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
     for typed, tgt in plans:
         if tgt.route == "name":                                                                 # a path needs no comment; a stored name says what it was taken for
@@ -285,30 +280,6 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     failed += 1
                     continue
             try:
-                if not args.output:
-                    # What lands in this person's own folders must come from this account or one trusted on this machine: on a library several
-                    # accounts write to, anyone who can store a file could otherwise plant a startup file (`.bashrc`, a Startup-folder script)
-                    # that the next `get .` puts in place.  A writer the server does not name is not known to be anyone.  Trust is a local fact
-                    # (a person decided it here), asked once on a terminal and remembered; it is never read from the store.
-                    if "me" not in writers:
-                        writers["me"] = account_or_none(store)
-                    writer = writer_of(store, st, stored, h, writers)
-                    account = writer[0] if writer is not None else None
-                    if account is None or writers["me"] is None or (account != writers["me"] and account not in trusted):
-                        if account is not None and writers["me"] is not None and m.confirm is not None and account not in declined:
-                            if m.confirm(f"{writer[1]} ({account}) stored {stored} and other files you are restoring. Write what they stored into your folders, now and from now on? Only say yes for someone you trust: it can be a startup file"):  # type: ignore[index]
-                                trusted.add(account)
-                                remember_trust(m, name, {account})
-                                p.note(f"Note: files stored by {account} are written into your folders from now on on this machine")
-                            else:
-                                declined.add(account)
-                    if account is None or writers["me"] is None or (account != writers["me"] and account not in trusted):
-                        named = f"{writer[1]} ({account})" if writer is not None else "an account the server did not name"
-                        hint = f"; sfblob get ... --trust {account} writes what they stored (only for someone you trust: it can be a startup file), -o DIR puts it elsewhere to look at first" if account else "; -o DIR puts it elsewhere to look at first"
-                        problems.append(f"{stored}: not written: {named} stored it, and that account is not trusted on this machine{hint}")
-                        failed += 1
-                        results.append({"path": stored, "to": str(tpath), "status": "other writer"})
-                        continue
                 times.making(dest_root, tpath.parent)
                 names.make_dirs_under(dest_root, tpath.parent)
                 names.ensure_contained(dest_root, str(tpath.parent))
