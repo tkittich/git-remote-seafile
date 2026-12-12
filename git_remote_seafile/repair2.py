@@ -58,10 +58,16 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
     An object's name carries its hash, so the folders say what is stored; sizes are not checked here (``payload verify`` does).  Adds only: the
     damaged list files move to a retired list of kind *damaged*, which is never forgotten, and no object is touched."""
     names: list[str] = []
+    retired_now: "set[str]" = set()          # what a retired list names is on its way to a delete: it is not adopted (the second reviewer's C3, in part)
+    for item in head.state.retired:
+        try:
+            retired_now |= {n.rsplit("/", 1)[-1] for n in lists2.read_list(client, repo_id, base, item.name, item.sha256)}
+        except (SeafileAPIError, ValueError) as exc:
+            raise UpgradeError(f"the retired list {item.name} cannot be read ({exc}), so the index is not rebuilt now: nothing it names may be adopted unread; run repair again") from exc
     for n in range(256):
         for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{n:02x}", fresh=True):
             name = entry.get("name", "") if isinstance(entry, dict) else ""
-            if isinstance(name, str) and entry.get("type") != "dir" and payload2.parse_name(name) is not None:
+            if isinstance(name, str) and entry.get("type") != "dir" and payload2.parse_name(name) is not None and name not in retired_now:
                 names.append(name)
     start = head.top + 1
     new_index = payload2.write_index(client, repo_id, base, start, sorted(names))

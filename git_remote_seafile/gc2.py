@@ -244,7 +244,10 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     named = {p.name for p in head.state.packs}
     named |= {n[:-5] + ".idx" for n in named}
     retired_names: set[str] = set()
-    lists = _listed_names(client, repo_id, base, head.state) or {}
+    lists = _listed_names(client, repo_id, base, head.state)
+    if lists is None:          # the head changed when the floor rose, and a list of the new one could not be read: that proves nothing (review C2 of the second reviewer)
+        report.note("a retired list could not be read after the floor was raised, so nothing was swept in this run")
+        return
     for names in lists.values():
         retired_names |= {n.rsplit("/", 1)[-1] for n in names}
     for entry in client.list_dir(repo_id, f"{base}/objects/pack2", fresh=True):
@@ -489,6 +492,8 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
                 raise RuntimeError("another gc has already replaced some of these packs")
             if {p.name for p in parent.packs} - old:
                 raise RuntimeError("a push added packs while this ran; run gc --full again")
+            if parent.refs != state.refs or parent.broken != state.broken:
+                raise RuntimeError("a branch or tag changed while this ran, and a push without a pack may now rely on what this moves aside; run gc --full again")
             if repolog.packs_below_floor(live_new + removed_new, parent.floor):
                 raise RuntimeError("the floor rose above a new pack while this ran (3.6.6); run gc --full again")
             return replace(parent, packs=tuple(live_new), retired=parent.retired + (repolog.Retired(replaced_list[0], replaced_list[1], "replaced", seq),

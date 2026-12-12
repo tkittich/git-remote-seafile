@@ -52,6 +52,10 @@ class LogDamaged(LogError):
     """An entry is missing, or one does not follow the entry before it."""
 
 
+class FloorPassed(LogError):
+    """An entry would name a file whose upload started below the floor: a sweep may already have deleted it (design 3.6.6)."""
+
+
 class LogRolledBack(LogError):
     """The log no longer holds a state this clone has seen."""
 
@@ -395,6 +399,21 @@ def packs_below_floor(packs: "Iterable[Pack]", floor: int) -> "list[str]":
     return bad
 
 
+_NEW_START = re.compile(r"-(\d+)-[0-9a-f]{8}(?:\.pack|\.idx)?$")
+
+
+def _new_names_below_floor(parent: "State", wanted: "State") -> "list[str]":
+    """Names *wanted* names and *parent* does not, whose embedded start number is below the parent's floor.  Names of the older layout carry no start and are not judged."""
+    old = {p.name for p in parent.packs} | {i.name for i in parent.indexes} | {r.name for r in parent.retired}
+    new = [p.name for p in wanted.packs] + [i.name for i in wanted.indexes] + [r.name for r in wanted.retired]
+    bad = []
+    for name in new:
+        match = _NEW_START.search(name)
+        if name not in old and match and int(match.group(1)) < parent.floor:
+            bad.append(name)
+    return bad
+
+
 def commit(
     client: SeafileClient, repo_id: str, repo_path: str,
     change: "Callable[..., State]", *, tries: int = COMMIT_TRIES, started_from: "tuple[int, str] | None" = None,
@@ -417,6 +436,10 @@ def commit(
             check_not_rolled_back(client, repo_id, repo_path, parent, started_from)
         seen = None if parent is None or parent.seq < 0 else replace(parent.state, refs=dict(parent.state.refs))
         wanted = change(seen, 0 if parent is None else parent.top + 1) if numbered else change(seen)
+        if seen is not None:
+            below = _new_names_below_floor(seen, wanted)
+            if below:
+                raise FloorPassed(f"{below[0]} started before the repository's floor, so a cleanup may already have deleted it; run the command again")
         won = append(client, repo_id, repo_path, parent, wanted)
         if won is not None:
             return won
@@ -425,5 +448,5 @@ def commit(
 
 __all__: list[Any] = [
     "FORMAT", "SHARD_SIZE", "Head", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
-    "Listed", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
+    "FloorPassed", "Listed", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
 ]

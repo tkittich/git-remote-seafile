@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from .. import fence2
+from .. import fence2, numbering
 from ..refs import is_conflict_copy, is_numbered_copy
 from . import common
 from . import gitrun
@@ -321,7 +321,7 @@ def _refs_the_helper_cannot_see(client: Any, rid: str, repo_path: str) -> list[s
         for entry in client.list_dir(rid, directory):
             name = entry.get("name", "")
             full = f"{directory}/{name}"
-            if (is_conflict_copy(name) or is_numbered_copy(name)) and name != fence2.MARKER_NAME:          # the fence's own marker is one on purpose
+            if (is_conflict_copy(name) or is_numbered_copy(name)) and name != fence2.MARKER_NAME and not numbering.is_numbered_copy(fence2.MARKER_NAME, name):          # the fence's own marker is one on purpose
                 found.append(full)
             if entry.get("type") == "dir":
                 stack.append(full)
@@ -387,10 +387,15 @@ def history_fetch_space_problem(
     git says about it.  The packs' listed sizes are what the fetch will write.
     """
     from . import remote_ops
-    need = sum(
-        e.get("size", 0) for e in client.list_dir(rid, f"{repo_path}/objects/pack")
-        if e.get("type") == "file" and isinstance(e.get("size"), int)
-    )
+    from git_remote_seafile import repolog
+    head = repolog.read_head(client, rid, repo_path)
+    if head is not None and head.seq >= 0:
+        need = sum(p.size for p in head.state.packs)          # format 2: the packs the log names (objects/pack holds only a placeholder)
+    else:
+        need = sum(
+            e.get("size", 0) for e in client.list_dir(rid, f"{repo_path}/objects/pack")
+            if e.get("type") == "file" and isinstance(e.get("size"), int)
+        )
     try:
         free = shutil.disk_usage(scratch).free
     except OSError:
@@ -465,6 +470,12 @@ def payload_gc(
             "'git-remote-seafile upgrade <url>' once (after updating every machine that uses it)"
         )
     state = head.state
+    strays = payload_upload._api(lambda: fence2.strays(client, rid, repo_path, state.taken_in), "looking for what an older version wrote")
+    if strays:
+        raise common.SnapshotError(
+            f"an older version of git-remote-seafile wrote into this repository ({', '.join(strays[:3])}); a snapshot reachable only from there would look "
+            "unreferenced: run 'git-remote-seafile upgrade <url>' to take it in, then run again"
+        )
     seen = {} if from_vault else dict(state.seen)
     listing = payload_upload._api(
         lambda: payload2.read_listing(client, rid, repo_path, state.indexes), "reading the large-file indexes")

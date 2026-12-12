@@ -92,6 +92,26 @@ class BrokenRefTests(Base):
         self.assertTrue(self.fetch_side_ok(), "a healthy, re-pushed branch keeps its objects")
 
 
+class FullGcVersusZeroPackPush(Base):
+    def test_gc_full_refuses_when_a_ref_changed_while_it_ran(self):
+        # second reviewer C7: a push that sends no pack creates a ref on an object gc --full is moving aside
+        real = gc2.repolog.commit
+        calls = []
+
+        def racing(client, rid, repo, change, **kw):
+            if not calls and "full" in change.__qualname__:
+                calls.append(1)
+                repolog.commit(client, rid, repo, lambda s: replace(s, refs={**s.refs, "refs/heads/rescued": self.side_tip}))
+            return real(client, rid, repo, change, **kw)
+
+        run_git(["push", "origin", ":side"], self.src, self.env)          # side's objects are now unreachable: gc --full means to move them aside
+        from unittest.mock import patch
+        with patch.object(gc2.repolog, "commit", racing):
+            report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertEqual(report.moved, 0)
+        self.assertTrue(any("changed while this ran" in n for n in report.notes or []), report.notes)
+
+
 class NoPackPushRace(Base):
     def test_a_push_with_no_new_objects_can_name_a_commit_gc_full_just_retired(self):
         head0 = self.head()
@@ -260,3 +280,38 @@ class RepairClearsBrokenTests(Base):
         finally:
             os.chdir(cwd)
         self.assertEqual(self.head().state.broken, ())
+
+
+class FloorGateTests(Base):
+    def test_no_entry_may_name_a_new_file_that_started_below_the_floor(self):
+        """Second reviewer C6: one gate in `commit` for every writer (packs, indexes, retired lists)."""
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, floor=5))
+        stale = repolog.Retired("removed-1-deadbeef", "0" * 64, "removed", 9)
+        with self.assertRaises(repolog.FloorPassed):
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (stale,)))
+        fresh = repolog.Retired("removed-5-deadbeef", "0" * 64, "removed", 9)
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (fresh,)))
+
+
+class SweepAfterTheFloorRoseTests(Base):
+    def test_a_list_that_cannot_be_read_after_the_floor_rose_sweeps_nothing(self):
+        """Second reviewer C2: `_listed_names(...) or {}` used to turn a failed read into 'nothing is retired'."""
+        for _ in range(3):
+            repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        now = self.newest_time() + 100 * DAY
+        orphan = "pack-" + "ab" * 20 + "-0-deadbeef.pack"
+        self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
+        real = gc2._listed_names
+        calls = []
+
+        def flaky(*args, **kw):
+            calls.append(1)
+            return None if len(calls) >= 2 else real(*args, **kw)
+
+        from unittest.mock import patch
+        with patch.object(gc2, "_listed_names", flaky):
+            report = gc2.Report()
+            gc2.sweep(self.client, self.rid, REPO, report, now=now)
+        self.assertEqual(report.swept, 0)
+        self.assertIn(f"{REPO}/objects/pack2/{orphan}", self.files)
+        self.assertTrue(any("could not be read after the floor" in n for n in report.notes or []), report.notes)
