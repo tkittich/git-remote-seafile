@@ -139,6 +139,17 @@ def _who_wrote(store: Store, st: Any, path: str, h: str) -> "tuple[str, str, int
     return None
 
 
+def _writer_of(store: Store, st: Any, path: str, h: str, memo: "dict[str, Any]") -> "tuple[str, str, int] | None":
+    """Like ``_who_wrote``, with one listing per layer for a whole ``get`` (*memo* is the caller's)."""
+    for layer in sorted(st.valid_layers(), key=lambda x: x.key, reverse=True):
+        ent = ov.entries_of(layer).get(path)
+        if ent is not None and ent[0] == h:
+            if layer.path not in memo:
+                memo[layer.path] = _modifier_of(store, layer)
+            return memo[layer.path]        
+    return None
+
+
 def _ask_on_a_terminal(question: str) -> bool:
     return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
 

@@ -18,7 +18,7 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .store import Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _rescue_any, _sha256, _size, reading_at, _view_at, _what, _who_wrote)
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _rescue_any, _sha256, _size, reading_at, _view_at, _what, _who_wrote, _writer_of, _me)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -218,6 +218,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     folded: "dict[str, str]" = {}
     fold = _folds_case(m)
     times = _FolderTimes()
+    writers: "dict[str, Any]" = {}          # layer path -> who the server says wrote it (one listing per layer)
     plans = [(typed, _resolve(m, entry, known, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
     for typed, tgt in plans:
         if tgt.route == "name":                                                                 # a path needs no comment; a stored name says what it was taken for
@@ -278,6 +279,17 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 if tpath.is_dir() and not tpath.is_symlink():
                     problems.append(f"{tpath}: is a folder here and a file in the store: -o DIR puts the copy elsewhere")
                     failed += 1
+                    continue
+            if not args.output:
+                # What lands in this person's own folders must have been written by this account: on a library several accounts write to, another
+                # account could otherwise plant a startup file (`.bashrc`, a Startup-folder script) that the next `get .` puts in place.  A writer
+                # the server does not name is not known to be this account.
+                writer, mine = _writer_of(store, st, stored, h, writers), _me(store)
+                if writer is None or mine is None or writer[0] != mine:
+                    named = f"{writer[1]} ({writer[0]})" if writer is not None else "an account the server did not name"
+                    problems.append(f"{stored}: not written: {named} stored it, not this account; -o DIR puts it in a folder you choose, to look at first")
+                    failed += 1
+                    results.append({"path": stored, "to": str(tpath), "status": "other writer"})
                     continue
             try:
                 times.making(dest_root, tpath.parent)
