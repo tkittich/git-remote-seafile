@@ -2650,17 +2650,34 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn("unreadable", out + err)
         self.assertIn(orphan, self.server_files())
 
-    def test_a_temporary_of_an_interrupted_upload_is_left_alone_and_said(self):
-        """A temporary beside its object is no object name: a cleanup never touches it and says it is there.
-        Clearing such clutter is EDGE_CASES W10 (open)."""
+    def test_a_temporary_of_an_interrupted_upload_is_said_and_gc_sweeps_it_once_a_week_old(self):
+        """W10: a killed upload leaves a partial file as large as the object.  A cleanup says it is there and leaves it; `gc`'s sweep deletes
+        the exact temporary name only when the server lists it a week old."""
+        from git_remote_seafile import gc2
         self.assertEqual(self.snapshot()[0], 0)
-        part = f"{self.objects}/cc/{'c' * 64}.part-1234"
-        self.stub.files[REPO_ID][part] = b"half an object"
+        part = f"{self.objects}/cc/{'c' * 64}.part-1234abcd"
+        young = f"{self.objects}/dd/{'d' * 64}.part-1234abcd"
+        wrong_folder = f"{self.objects}/ee/{'c' * 64}.part-1234abcd"          # not in its own fan-out folder
+        lookalike = f"{self.objects}/cc/{'c' * 64}.part-1234abcd.bak"
+        short = f"{self.objects}/cc/{'c' * 64}.part-1234"
+        for key in (part, young, wrong_folder, lookalike, short):
+            self.stub.files[REPO_ID][key] = b"half an object"
+        now = int(time.time())
+        for key in (part, wrong_folder, lookalike, short):
+            self.stub.mtimes[(REPO_ID, key)] = now - 8 * DAY
         rc, out, err = self.gc("--payload-delete")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("unnamed: 1 upload(s)", out)
-        self.forget(31)
-        self.assertIn(part, self.server_files())
+        self.assertIn("unnamed: 5 upload(s)", out)
+        for key in (part, young, wrong_folder, lookalike, short):
+            self.assertIn(key, self.server_files(), "a cleanup deletes nothing")
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
+        report = gc2.Report()
+        gc2.sweep(client, rid, repo, report, now=time.time())
+        self.assertNotIn(part, self.server_files())
+        for key in (young, wrong_folder, lookalike, short):
+            self.assertIn(key, self.server_files())
+        self.assertEqual(self.object_count(), 2 + 4)
 
     def test_restore_sets_the_recorded_mode_and_mtime(self):
         target = self.src / "big1.bin"

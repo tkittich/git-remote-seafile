@@ -18,6 +18,10 @@ from .client_base import NotAFileError
 DAY = 86400.0
 #: How long a retired list is kept before its files are deleted, by kind (3.6.3).  *Damaged* is never forgotten.
 KEEP_SECONDS = {"replaced": 1 * DAY, "removed": 30 * DAY}
+#: A temporary of a killed large-file upload (``<hash>.part-<8 hex>``, never named by anything) is deleted when the server lists it this old.  An
+#: upload that long is not a live one; if it was, its rename fails loudly and a rerun uploads again, so nothing is lost either way (W10).
+PART_AGE = 7 * DAY
+_PART_NAME = re.compile(r"[0-9a-f]{64}\.part-[0-9a-f]{8}")
 #: Uploads that started below a log number older than this are swept when nothing names them (3.6.6).
 FLOOR_AGE = 90 * DAY
 
@@ -152,6 +156,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
         return
     now = client.get_server_time() if now is None else now
+    _sweep_part_files(client, repo_id, base, report, now)
     times = _entry_times(client, repo_id, base, set(range(max(0, head.seq - 2000), head.seq + 1)))
     old = [n for n, t in times.items() if now - t >= FLOOR_AGE]
     if not old:
@@ -177,6 +182,26 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         if int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}"):
             report.swept += 1
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report)
+
+
+def _sweep_part_files(client: SeafileClient, repo_id: str, base: str, report: Report, now: float) -> None:
+    """Delete the temporaries of killed large-file uploads that the server lists as a week old.  Only the exact temporary name in its own fan-out folder."""
+    try:
+        top = client.list_dir(repo_id, f"{base}/{payload2.FOLDER}", fresh=True)
+    except Exception as exc:
+        report.note(f"the large-file folder could not be listed ({exc}); no temporary was swept in this run")
+        return
+    for folder in top:
+        prefix = folder.get("name", "") if isinstance(folder, dict) else ""
+        if not re.fullmatch(r"[0-9a-f]{2}", prefix) or folder.get("type") != "dir":
+            continue
+        for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
+            name, mtime = (entry.get("name", ""), entry.get("mtime")) if isinstance(entry, dict) else ("", None)
+            if (entry.get("type") == "dir" or not isinstance(name, str) or not _PART_NAME.fullmatch(name) or name[:2] != prefix
+                    or not isinstance(mtime, (int, float)) or isinstance(mtime, bool) or mtime <= 0 or now - mtime < PART_AGE):
+                continue
+            if _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}"):
+                report.swept += 1
 
 
 def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report) -> None:
