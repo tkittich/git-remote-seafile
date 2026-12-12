@@ -330,10 +330,7 @@ class _Entry:
         if helper is None:
             return True
         folder = helper._full_path(remote2.PACK_FOLDER)
-        try:
-            present = {e["name"]: e.get("size") for e in helper.client.list_dir(helper.repo_id, folder, fresh=True) if isinstance(e, dict)}
-        except SeafileAPIError:
-            return True           # cannot tell: the push goes on as before; the read-back of a clone would say
+        present = {e["name"]: e.get("size") for e in helper.client.list_dir(helper.repo_id, folder, fresh=True) if isinstance(e, dict)}          # a failed listing is an error, not "present"
         return all(present.get(p.name) == p.size and f"{p.name[:-5]}.idx" in present for p in self.packs)
 
     def __call__(self, parent: "repolog.State | None") -> repolog.State:

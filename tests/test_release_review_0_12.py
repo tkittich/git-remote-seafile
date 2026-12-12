@@ -455,3 +455,18 @@ class TruncatedConflictWalkTests(UpgradeStrayFileTests):
             with self.assertRaisesRegex(upgrade2.UpgradeError, "stopped before the end"):
                 upgrade2.upgrade(client, rid, "/up", say=lambda text: None)
         self.assertEqual(files, before)
+
+
+class SmallRoundTwoTests(unittest.TestCase):
+    def test_a_server_address_with_a_control_character_or_a_space_is_refused(self):
+        from git_remote_seafile import login
+        for bad in ("seafile.example.com\r\nX-Evil: 1", "seafile .example.com", "https://a.example\tb"):
+            with self.assertRaisesRegex(login.LoginError, "space or a control character"):
+                login.normalise_server(bad)
+        self.assertEqual(login.normalise_server("seafile.example.com"), "https://seafile.example.com")
+
+    def test_a_listing_without_a_size_is_not_a_size_of_zero(self):
+        from git_remote_seafile import upgrade2
+        with self.assertRaisesRegex(upgrade2.UpgradeError, "without a size"):
+            upgrade2._listed_size({"name": "pack-x.pack"})
+        self.assertEqual(upgrade2._listed_size({"name": "pack-x.pack", "size": 12}), 12)

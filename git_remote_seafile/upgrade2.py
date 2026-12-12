@@ -82,9 +82,9 @@ def _packs(client: SeafileClient, repo_id: str, folder: str) -> "tuple[dict[str,
         if name.endswith(".pack"):
             if not is_valid_pack_name(name):
                 raise UpgradeError(f"{folder}/{name} is not a name this tool writes")
-            packs[name] = int(entry.get("size") or 0)
+            packs[name] = _listed_size(entry)
         elif name.endswith(".idx"):
-            idx[name] = int(entry.get("size") or 0)
+            idx[name] = _listed_size(entry)
     return packs, idx
 
 
@@ -239,7 +239,7 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
         prefix = entry.get("name", "") if isinstance(entry, dict) else ""
         if not re.fullmatch(r"[0-9a-f]{2}", prefix) or entry.get("type") != "dir":
             continue
-        names = {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, f"{old_root}/{prefix}", fresh=True)
+        names = {e["name"]: _listed_size(e) for e in client.list_dir(repo_id, f"{old_root}/{prefix}", fresh=True)
                  if isinstance(e, dict) and e.get("type") != "dir" and _OLD_OBJECT.match(str(e.get("name", "")))}
         if names:
             found[prefix] = names
@@ -277,6 +277,14 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
         lost = tuple(sorted(needed - present))
     old_files = sorted(f"payload/objects/{prefix}/{n}" for prefix, names in found.items() for n in names)
     return index, lost, old_files
+
+
+def _listed_size(entry: "dict[str, Any]") -> int:
+    """The size a listing gives for a file.  A listing that gives none says nothing about the file: it is an error, never a size of 0."""
+    size = entry.get("size")
+    if not isinstance(size, int) or isinstance(size, bool) or size < 0:
+        raise UpgradeError(f"the server listed {entry.get('name')!r} without a size, so it cannot be told whether it is whole: run the command again; if it keeps happening the server or a proxy in front of it is dropping fields")
+    return size
 
 
 def _names_with_sizes(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, int]":
@@ -517,7 +525,7 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "
     for entry in top:
         prefix = entry.get("name", "") if isinstance(entry, dict) else ""
         if re.fullmatch(r"[0-9a-f]{2}", prefix) and entry.get("type") == "dir":
-            names = {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, f"{old_root}/{prefix}", fresh=True)
+            names = {e["name"]: _listed_size(e) for e in client.list_dir(repo_id, f"{old_root}/{prefix}", fresh=True)
                      if isinstance(e, dict) and e.get("type") != "dir" and _OLD_OBJECT.match(str(e.get("name", "")))}
             if names:
                 found[prefix] = names

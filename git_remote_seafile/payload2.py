@@ -310,7 +310,7 @@ class Session:
 
     def note_uploaded(self, sha: str, name: str) -> None:
         self.fresh[sha] = name
-        if self.listing.names.get(sha):
+        if self.listing.names.get(sha) or sha in self.lost:          # a listed name made good again, or bytes recorded as lost found again: either needs an entry even with no push
             self.replaced.add(sha)
 
     def list_replacements(self) -> bool:
@@ -331,7 +331,7 @@ class Session:
                 raise PayloadNotListed("the repository has no log to list a repaired large file in")
             if any(item.name == listed.name for item in state.indexes):
                 return state
-            return replace(state, indexes=state.indexes + (listed,))
+            return replace(state, indexes=state.indexes + (listed,), lost=tuple(h for h in state.lost if h not in self.fresh))          # uploaded again: no longer lost
 
         repolog.commit(self.client, self.repo_id, self.repo_path, change)
         return True

@@ -47,6 +47,8 @@ def normalise_server(raw: str) -> str:
     server = raw.strip().rstrip("/")
     if not server:
         raise LoginError("no server was given")
+    if any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in server):
+        raise LoginError("the server address has a space or a control character in it: type the address alone, as the browser shows it")
     if "://" not in server:
         server = "https://" + server
     if not server.lower().startswith(("https://", "http://")):
