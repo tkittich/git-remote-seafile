@@ -2173,7 +2173,7 @@ class PayloadRetentionTests(_PayloadFixture):
 
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            snap.write_seen_tips(Fake(), "r", "/base", {"refs/heads/snapshot": "a" * 40})
+            snap.payload_guards._write_json_marker(Fake(), "r", "/base", "gc-verified.json", {"at": 1})
         self.assertIn("did not read back as what was written", err.getvalue())
 
     def test_a_baseline_that_reads_back_as_missing_is_warned_about(self):
@@ -2193,7 +2193,7 @@ class PayloadRetentionTests(_PayloadFixture):
 
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            snap.write_seen_tips(Fake(), "r", "/base", {"refs/heads/snapshot": "a" * 40})
+            snap.payload_guards._write_json_marker(Fake(), "r", "/base", "gc-verified.json", {"at": 1})
         self.assertIn("did not read back as what was written", err.getvalue())
 
     def test_the_manifest_records_the_ratio_that_produced_it(self):
@@ -2490,6 +2490,8 @@ class PayloadRetentionTests(_PayloadFixture):
         rc, out, err = self.gc("--payload-delete")
         self.assertNotEqual(rc, 0)
         self.assertIn("numbered copies", out + err)
+        self.assertIn("refs/heads/snapshot (1)", out + err, "the copy is named")
+        self.assertIn("git-remote-seafile upgrade <url>", out + err, "and so is a safe remedy")
 
     def test_gc_refuses_a_history_it_cannot_read(self):
         self.assertEqual(self.snapshot()[0], 0)

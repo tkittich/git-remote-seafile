@@ -390,9 +390,7 @@ def _restore_payload_files(
     problems: list[str] = []
     unholdable: list[str] = []
     done = 0
-    lost = set(payload_upload._session(client, rid, base).lost)
-    if lost and any(item["sha256"] in lost for item in files):
-        print(payload_guards.lost_note(client, rid, base), flush=True)
+    lost: "set[str] | None" = None          # read from the repository only when a file fails: a restore that succeeds needs no word about it
     #: (device, file index) -> the manifest path that owns that file on disk: two entries that
     #: a folding volume maps to one file must not both count as restored (review dfd2269,
     #: gemini-4-hydrogen-2-G1.1: identical bytes made the second one "verified" in silence).
@@ -441,6 +439,10 @@ def _restore_payload_files(
             if again:
                 why = _download_verified(client, rid, again, dest, item, scratch)
         if why is not None:
+            if lost is None:
+                lost = set(payload_upload._session(client, rid, base).lost)
+                if lost:
+                    print(payload_guards.lost_note(client, rid, base), flush=True)
             problems.append(f"{rel}: recorded as lost by the repository; no copy exists ({why})" if sha in lost else f"{rel}: {why}")
             continue
         if not dest.is_file():       # a placement that reported success must have left the file (round 4, DeepSeek N4)

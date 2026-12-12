@@ -447,9 +447,10 @@ def payload_gc(
     if conflicts:
         raise common.SnapshotError(
             f"{len(conflicts)} ref(s) are Seafile conflict copies or numbered copies the history reader cannot "
-            f"see (first: {conflicts[0]}); a snapshot reachable only from one would look "
-            "unreferenced. Resolve them (keep one ref, delete the copies; git-remote-seafile doctor on the "
-            "vault's URL lists every one) and run again"
+            f"see ({', '.join(conflicts[:5])}); a snapshot reachable only from one would look "
+            "unreferenced. Something wrote files under refs/ (an older version of this tool, or the web interface): run "
+            "'git-remote-seafile upgrade <url>', which takes in what an older version wrote, or delete the copies in the web "
+            "interface once you know none of them holds a snapshot you want, and run again"
         )
     payload_guards._require_whole_history(client, rid, delete, check=not from_vault)
     if not from_vault:
