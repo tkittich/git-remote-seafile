@@ -82,8 +82,9 @@ def candidate_paths(client: Any, rid: str, base: str, sha: str) -> "list[str]":
     run = payload_upload._session(client, rid, base)
     repo = payload_upload.repo_of(base)
     paths = [payload2.object_path(repo, name) for name in run.names_for(sha)]
-    if run.head is None:
-        paths.append(f"{base}/objects/{sha[:2]}/{sha}")
+    # Then a copy a cleanup took out of use (kept a month), and the old layout's place: a restore takes whatever still holds the bytes.
+    paths += [payload2.object_path(repo, name) for name in run.retired_names_for(sha) if name not in run.names_for(sha)]
+    paths.append(f"{base}/objects/{sha[:2]}/{sha}")
     return paths
 
 

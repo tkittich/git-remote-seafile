@@ -271,27 +271,42 @@ class _Entry:
         self._checked: "tuple[object, set[str]] | None" = None
 
     def _payload_rule(self, base: repolog.State, applied: "list[Update]") -> "tuple[repolog.Listed, ...]":
-        """The indexes the new entry names, after checking that they list the large files of every commit it makes newly reachable (3.4).
+        """The indexes the new entry names, after checking that they list the large files of every commit it makes newly reachable and of every
+        commit a ref now points at (3.4).
 
-        Sets ``self.lost``: what the parent recorded as lost and the run asked to record, minus what the handed-over index lists again."""
+        A handed-over index is read and checked before the entry names it (a head that names a list that is not there breaks every later read),
+        and every name in it must start at or above the parent's floor (3.6.6).  Sets ``self.lost``: what the parent recorded as lost and the
+        run asked to record (never a hash an index lists), minus what the handed-over index lists again."""
+        helper = self.helper
         indexes = base.indexes
+        handed: "set[str]" = set()
         if self.handoff is not None and self.handoff not in indexes:
+            if helper is None:
+                raise payload2.PayloadNotListed("a large-file index was handed over to a push that has no repository to check it against")
+            try:
+                names = payload2.lists2.read_list(helper.client, helper.repo_id, helper.repo_path, self.handoff.name, self.handoff.sha256)
+            except SeafileAPIError as exc:
+                raise payload2.PayloadNotListed(f"the large-file index of this push could not be read back ({exc}); push again") from exc
+            bad = [n for n in names if payload2.parse_name(n) is None or payload2.parse_name(n)[1] < base.floor]      # type: ignore[index]
+            if bad:
+                raise payload2.PayloadNotListed(
+                    f"the large-file index of this push names {bad[0][:24]}..., which is not a name this repository takes (too old, or not an object); push again")
+            handed = {n[:64] for n in names}
             indexes = indexes + (self.handoff,)
         lost = set(base.lost) | set(self.ask_lost)
-        if self.handoff is not None and lost and self.helper is not None:
-            again = {n[:64] for n in payload2.lists2.read_list(self.helper.client, self.helper.repo_id, self.helper.repo_path,
-                                                               self.handoff.name, self.handoff.sha256)}
-            lost -= again
+        if lost and helper is not None:
+            listed = payload2.read_listing(helper.client, helper.repo_id, helper.repo_path, base.indexes).hashes() | handed
+            lost -= listed
         self.lost = tuple(sorted(lost))
         tips = sorted({u.local for u in applied if u.local})
-        if not tips or self.helper is None:
+        if not tips or helper is None:
             return indexes
         parents = filter_existing_objects(sorted({v for v in base.refs.values() if v}))
         need = payload2.needed_by(run_git, tips, parents)
         if need:
-            key = (indexes, tuple(tips))
+            key = (indexes, frozenset(need), self.lost)
             if self._checked is None or self._checked[0] != key:
-                listing = payload2.read_listing(self.helper.client, self.helper.repo_id, self.helper.repo_path, indexes)
+                listing = payload2.read_listing(helper.client, helper.repo_id, helper.repo_path, indexes)
                 payload2.check_rule(need, listing.hashes(), self.lost)
                 self._checked = (key, need)
         return indexes

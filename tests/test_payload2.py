@@ -116,6 +116,39 @@ class OneRuleTests(PushCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn(payload2.LOST_ENV, proc.stderr)
 
+    def test_a_ref_moved_onto_a_commit_that_was_reachable_already_is_still_checked(self):
+        self.snapshot(sha_of("a"), message="s1")
+        self.assertEqual(self.push_with(self.index_of(sha_of("a"))).returncode, 0)
+        first = self.sha("HEAD")
+        self.snapshot(sha_of("a"), sha_of("b"), message="s2")
+        self.assertEqual(self.push_with(self.index_of(sha_of("b"))).returncode, 0)
+        # a cleanup (here: by hand) takes the first index out of use; a new branch at the first snapshot is then a ref onto an unlisted payload
+        head = self.head()
+
+        def drop(parent):
+            return repolog.State(**{**parent.__dict__, "indexes": parent.indexes[1:]})
+        repolog.commit(self.client, self.rid, REPO, drop)
+        self.assertEqual(head.state.indexes[0] in self.head().state.indexes, False)
+        proc = run_git(["push", "origin", f"{first}:refs/heads/older"], self.src, self.env, check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("not in the repository's payload index", proc.stderr)
+
+    def test_a_handed_over_index_that_is_not_there_is_refused_and_never_named(self):
+        self.assertEqual(self.push_args().returncode, 0)
+        env = dict(self.env, **{payload2.HANDOFF_ENV: f"index-9-deadbeef:{'0' * 64}"})
+        proc = run_git(["push", "origin", "main:refs/heads/other"], self.src, env, check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("could not be read back", proc.stderr)
+        self.assertEqual(self.head().state.indexes, ())
+
+    def test_a_hash_an_index_lists_cannot_be_recorded_as_lost(self):
+        self.snapshot(sha_of("a"))
+        self.assertEqual(self.push_with(self.index_of(sha_of("a"))).returncode, 0)
+        self.snapshot(sha_of("a"), message="again")
+        env = dict(self.env, **{payload2.LOST_ENV: sha_of("a")})
+        self.assertEqual(run_git(["push", "origin", "main"], self.src, env, check=False).returncode, 0)
+        self.assertEqual(self.head().state.lost, ())
+
     def test_an_index_that_cannot_be_read_back_is_an_error_not_an_empty_listing(self):
         self.snapshot(sha_of("a"))
         listed = self.index_of(sha_of("a"))
@@ -143,7 +176,10 @@ class OneRuleTests(PushCase):
         a, b = payload2.object_name(sha_of("x"), 7), payload2.object_name(sha_of("x"), 7)
         self.assertNotEqual(a, b)
         self.assertEqual(payload2.parse_name(a), (sha_of("x"), 7))
-        self.assertIsNone(payload2.parse_name(sha_of("x")))
+        self.assertEqual(payload2.parse_name(sha_of("x")), (sha_of("x"), 0))              # an object an upgrade took in keeps its old name
+        self.assertEqual(payload2.parse_name(sha_of("x") + ".gc-0123456789abcdef"), (sha_of("x"), 0))
+        self.assertIsNone(payload2.parse_name(sha_of("x") + ".part-1"))
+        self.assertIsNone(payload2.parse_name("not-an-object"))
 
 
 if __name__ == "__main__":

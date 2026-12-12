@@ -22,7 +22,7 @@ KEEP_SECONDS = {"replaced": 1 * DAY, "removed": 30 * DAY}
 FLOOR_AGE = 90 * DAY
 
 #: What a list may make this tool delete: the old layout's packs and ref folders, and replaced packs of format 2.  Nothing else, whatever a list says.
-_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
+_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
 _START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
 
 
@@ -110,9 +110,9 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                         live_objects = {n for ns in payload2.read_listing(client, repo_id, base, won.state.indexes).names.values() for n in ns}
                     except Exception as exc:       # an index that cannot be read proves nothing about what is still named
                         report.note(f"the large-file indexes could not be read ({exc}); no large file was deleted in this run")
-                        live_objects = set(leaf for ns in lists.values() for n in ns for leaf in [n.rsplit("/", 1)[-1]])
+                        live_objects = set(leaf for ns in lists.values() for n in ns for leaf in [n.rsplit("/", 1)[-1]])     # leave every one of them alone
                 if leaf in live_objects:
-                    report.note(f"{name} is named by an index again: left alone")
+                    report.note(f"{name} is left alone: it is named by an index, or the indexes could not be read")
                     continue
             if name.startswith("lists2/") and leaf in named:
                 report.note(f"{name} is named by the log again: left alone")
@@ -124,6 +124,8 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                 report.deleted += 1
             else:
                 report.note(f"{name} could not be deleted; a later run tries again")
+        # The list itself: no entry names it any more and everything it named has been dealt with.
+        _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{item.name}")
     say(f"Forgot {report.forgotten} retired list(s), deleted {report.deleted} file(s).")
 
 

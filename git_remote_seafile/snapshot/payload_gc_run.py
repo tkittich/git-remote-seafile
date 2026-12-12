@@ -57,12 +57,6 @@ from . import vault_store
 _OBJECT_NAME = re.compile(r"^[0-9a-f]{64}$")
 
 
-#: An object, or the temporary an interrupted upload left beside it.
-_COLLECTABLE_NAME = re.compile(r"^[0-9a-f]{64}(\.part-[0-9a-f]+)?$")
-DEFAULT_GRACE_DAYS = 7.0
-#: A grace period shorter than this is refused: it would let a retention run
-#: delete what a snapshot run, started hours earlier, is about to reference.
-_MIN_GRACE_DAYS = 1.0
 #: ``<ref>=<id>`` as a refusal prints it (``--payload-accept-rewrite``).
 _ACCEPT_VALUE = re.compile(r"^(refs/.+)=([0-9a-f]{12,64})$")
 
@@ -112,8 +106,8 @@ def _consent_problem(lost: list[_LostRef], accepted: list[str], keep: int | None
                         "that is intended, run again with --payload-accept-loss")
     if not problems:
         return None
-    return ("refusing to set aside or delete: " + "; ".join(problems)
-            + ". Objects that only those snapshots need would otherwise be deleted after the grace period"
+    return ("refusing to take anything out of use: " + "; ".join(problems)
+            + ". Objects that only those snapshots need would otherwise be taken out of use"
             + "".join(f"\n  {item.option()}    ({item.why})" for item in unnamed))
 
 
@@ -121,8 +115,8 @@ def add_payload_gc_arguments(parser: Any) -> None:
     parser.add_argument(
         "--payload-delete",
         action="store_true",
-        help="with payload gc: act. A run only sets unreferenced objects aside; a "
-        "later run deletes those still unreferenced after the grace period",
+        help="with payload gc: act. Unreferenced objects are taken out of use through the repository's log; "
+        "`gc` deletes them a month later",
     )
     parser.add_argument(
         "--payload-keep",
@@ -131,7 +125,7 @@ def add_payload_gc_arguments(parser: Any) -> None:
         metavar="N",
         help="with payload gc: count only the newest N snapshots of each branch and tag "
         "as using objects. Objects only older snapshots need become unused and, with "
-        "--payload-delete, are removed after the grace period -- those older snapshots can "
+        "--payload-delete, are taken out of use and deleted a month later -- those older snapshots can "
         "then no longer be restored. Default: keep every snapshot",
     )
     parser.add_argument(
@@ -149,14 +143,7 @@ def add_payload_gc_arguments(parser: Any) -> None:
         "or force-pushed since the last --payload-delete run, as the refusal prints it. Repeatable; "
         "the values must be exactly the losses found",
     )
-    parser.add_argument(
-        "--payload-grace-days",
-        type=float,
-        default=DEFAULT_GRACE_DAYS,
-        metavar="DAYS",
-        help=f"with payload gc: how old an unreferenced object must be to be set aside, and "
-        f"how long it must stay aside before it is deleted (default {DEFAULT_GRACE_DAYS:g}, minimum {_MIN_GRACE_DAYS:g})",
-    )
+
 
 
 def payload_gc_conflicts(args: argparse.Namespace) -> list[str]:
@@ -173,8 +160,6 @@ def payload_gc_conflicts(args: argparse.Namespace) -> list[str]:
     if args.payload_gc:
         if not args.remote:
             problems.append("payload gc requires --remote <url>")
-        if args.payload_grace_days < _MIN_GRACE_DAYS:
-            problems.append(f"--payload-grace-days must be at least {_MIN_GRACE_DAYS:g}")
         if args.payload_keep is not None and args.payload_keep < 1:
             problems.append("--payload-keep must be at least 1")
         if args.payload_delete and not args.vault:
@@ -441,7 +426,7 @@ def _require_room_for_history(client: Any, rid: str, repo_path: str, allow_low_d
 
 
 def payload_gc(
-    remote: str, vault: Path | None, *, delete: bool, grace_days: float, keep: int | None = None,
+    remote: str, vault: Path | None, *, delete: bool, keep: int | None = None,
     accept_loss: bool = False, from_vault: bool = False, allow_low_disk: bool = False,
     accepted: list[str] | None = None,
 ) -> int:
@@ -456,8 +441,6 @@ def payload_gc(
     from . import payload_history
     if from_vault and delete:
         raise common.SnapshotError("internal error: a vault-only history cannot back a deletion")
-    if grace_days < _MIN_GRACE_DAYS:
-        raise common.SnapshotError(f"the grace period must be at least {_MIN_GRACE_DAYS:g} day(s)")
     library, base, server_url = payload_upload.payload_location(remote)
     repo_path = base[: -len("/payload")]
     client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
@@ -474,7 +457,6 @@ def payload_gc(
     payload_guards._require_whole_history(client, rid, delete, check=not from_vault)
     if not from_vault:
         _require_room_for_history(client, rid, repo_path, allow_low_disk)
-    seen = {} if from_vault else payload_guards.read_seen_tips(client, rid, base)
     from dataclasses import replace
 
     from git_remote_seafile import lists2, payload2, repolog
@@ -494,7 +476,7 @@ def payload_gc(
     named = {name for names in listing.names.values() for name in names}
     for prefix in (f"{n:02x}" for n in range(256)):
         entries = payload_upload._api(
-            lambda p=prefix: client.list_dir(rid, f"{repo_path}/{payload2.FOLDER}/{p}"),
+            lambda p=prefix: client.list_dir(rid, f"{repo_path}/{payload2.FOLDER}/{p}", fresh=True),
             f"listing {repo_path}/{payload2.FOLDER}/{prefix}",
         )
         for entry in entries:
@@ -523,7 +505,11 @@ def payload_gc(
           f"{len(referenced)} referenced object(s)")
 
     unused = {name for name in stored if payload2.parse_name(name) and payload2.parse_name(name)[0] not in referenced}   # type: ignore[index]
+    # A name the listing does not show is "gone" only for the report.  It is dropped from the index only when nothing references its hash: a
+    # stale or short listing (or a 404 read as empty) must never take a referenced object out of its index (class D).
     gone = {name for name in named if name not in stored}
+    gone_unused = {name for name in gone if payload2.parse_name(name)[0] not in referenced}      # type: ignore[index]
+    gone_used = gone - gone_unused
     held_hashes = {payload2.parse_name(name)[0] for name in stored if payload2.parse_name(name)}   # type: ignore[index]
     missing = referenced - held_hashes - set(state.lost)
 
@@ -533,8 +519,11 @@ def payload_gc(
     print(f"stored : {len(stored)} object(s), {total(stored)} under {repo_path}/{payload2.FOLDER}")
     print(f"in use : {len(stored) - len(unused)} object(s), {total(set(stored) - unused)}")
     print(f"unused : {len(unused)} object(s), {total(unused)}")
-    if gone:
-        print(f"Warning: {len(gone)} object(s) the index lists are not on the server at all; the index drops them")
+    if gone_unused:
+        print(f"{len(gone_unused)} object(s) the index lists are not on the server and no snapshot needs them; --payload-delete drops them from the index")
+    if gone_used:
+        print(f"Warning: {len(gone_used)} object(s) the index lists are not on the server, and snapshots need them (first: {sorted(gone_used)[0][:20]}...); "
+              "they stay listed, so a restore tries them; run 'git seafile-snapshot payload verify' and take a new snapshot")
     if unnamed:
         print(f"unnamed: {unnamed} upload(s) that no index lists (a killed run's); `gc` sweeps them once they are old enough")
     if missing:
@@ -556,11 +545,11 @@ def payload_gc(
     problem = _consent_problem(history.dropped, accepted or [], keep, history.expired, accept_loss)
     if problem:
         raise common.SnapshotError(problem)
-    if not unused and not gone and dict(state.seen) == history.tips:
+    if not unused and not gone_unused and dict(state.seen) == history.tips:
         print("nothing to take out of use")
         return 0
     start = head.top + 1
-    keep_names = sorted(named - unused - gone)
+    keep_names = sorted(named - unused - gone_unused)
     retire_paths = sorted(f"{payload2.FOLDER}/{n[:2]}/{n}" for n in unused)
     old_indexes = [f"{lists2.FOLDER}/{listed.name}" for listed in state.indexes]
     # Written and read back before the entry that names them (3.6).
@@ -609,8 +598,7 @@ def payload_command(args: argparse.Namespace) -> int | None:
         )
     if args.payload_gc:
         return payload_gc(
-            args.remote, vault, delete=args.payload_delete,
-            grace_days=args.payload_grace_days, keep=args.payload_keep,
+            args.remote, vault, delete=args.payload_delete, keep=args.payload_keep,
             accept_loss=args.payload_accept_loss, accepted=args.payload_accept_rewrite,
             allow_low_disk=args.allow_low_disk,
         )

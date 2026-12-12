@@ -598,6 +598,11 @@ def verify_payload_before_push(
         _upload_all(client, rid, server_url, base, source, redo, jobs)
         after = _remote_objects(client, rid, base, {sha: item["size"] for sha, item in redo.items()})
         missing -= {sha for sha, item in redo.items() if after.get(sha) == item["size"]}
+    # A copy a cleanup took out of use is still on the server for a month: bring it back (downloaded, checked, uploaded under a new name)
+    # before anything is called lost.
+    if missing - set(redo):
+        back = _recover_retired(client, rid, server_url, base, {sha: needed[sha] for sha in missing if sha not in redo}, jobs)
+        missing -= back
     # An earlier snapshot, not pushed yet, whose large file is on no server and no disk any more: the push goes on (a tip must be complete,
     # an old gap must not stop every later backup), the entry records the hash as lost, and the run ends in an error naming it (3.4).
     older = {sha for sha in missing if sha not in current_hashes}
@@ -621,6 +626,35 @@ def end_of_push() -> None:
     os.environ.pop(payload2.HANDOFF_ENV, None)
     os.environ.pop(payload2.LOST_ENV, None)
     payload2.reset()
+
+
+def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str, wanted: dict[str, int], jobs: "int | None") -> set[str]:
+    """Large files only a retired copy still holds: download each (checked against its hash and size) and upload it as a new object.
+
+    Returns the hashes that are stored again.  Nothing here deletes anything; a copy that does not check out is left where it is."""
+    import shutil
+    import tempfile
+
+    from . import payload_restore
+    todo: dict[str, dict[str, Any]] = {}
+    scratch = Path(tempfile.mkdtemp(prefix="grs-recover-"))
+    try:
+        for sha, size in wanted.items():
+            paths = [p for p in payload_restore.candidate_paths(client, rid, base, sha)]
+            if not paths:
+                continue
+            dest = scratch / sha
+            why = payload_restore._download_verified(client, rid, paths, dest, {"size": size, "sha256": sha}, scratch)
+            if why is None:
+                todo[sha] = {"path": sha, "size": size, "mtime_ns": payload_mtime(os.lstat(dest).st_mtime_ns), "sha256": sha}
+        if not todo:
+            return set()
+        print(f"bringing back {len(todo)} payload object(s) that a cleanup took out of use but that are still on the server", flush=True)
+        _upload_all(client, rid, server_url, base, scratch, todo, jobs)
+        after = _remote_objects(client, rid, base, {sha: item["size"] for sha, item in todo.items()})
+        return {sha for sha, item in todo.items() if after.get(sha) == item["size"]}
+    finally:
+        shutil.rmtree(scratch, ignore_errors=True)
 
 
 def _hand_over_index(client: Any, rid: str, base: str) -> None:

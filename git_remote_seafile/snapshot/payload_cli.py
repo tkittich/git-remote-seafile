@@ -688,7 +688,7 @@ def maybe_report_payload_gc(
         pass  # an unreadable stamp means "due"
     print("\npayload store report (report only; nothing is deleted):", flush=True)
     try:
-        payload_gc_run.payload_gc(remote, vault, delete=False, grace_days=1.0, from_vault=True)
+        payload_gc_run.payload_gc(remote, vault, delete=False, from_vault=True)
     except Exception as exc:  # a report must never cost the run that already pushed
         print(f"payload report skipped: {exc}", flush=True)
         return False

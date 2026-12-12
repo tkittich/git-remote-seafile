@@ -133,11 +133,14 @@ def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]") -> "set
     """
     if not tips:
         return set()
-    args = ["rev-list", *tips, "--not", *parent_tips]
-    out, err, code = run_git(args)
-    if code != 0:
-        raise SeafileAPIError(f"git rev-list failed while checking large files: {err.decode('utf-8', 'replace').strip()[:200]}")
-    commits = out.decode("ascii", "replace").split()
+    # The commits the entry makes newly reachable, and the commits the refs now point at (a ref may be moved or created onto a commit that was
+    # reachable already, whose payload a cleanup has taken out of use).
+    commits: list[str] = []
+    for args in (["rev-list", *tips, "--not", *parent_tips], ["rev-list", "--no-walk", *tips]):
+        out, err, code = run_git(args)
+        if code != 0:
+            raise SeafileAPIError(f"git rev-list failed while checking large files: {err.decode('utf-8', 'replace').strip()[:200]}")
+        commits += [c for c in out.decode("ascii", "replace").split() if c not in commits]
     if not commits:
         return set()
     request = "".join(f"{commit}:{MANIFEST_PATH}\n" for commit in commits).encode("ascii")
@@ -208,6 +211,24 @@ class Session:
         """Every name that may hold the object: this run's copy first, then the live ones."""
         names = [self.fresh[sha]] if sha in self.fresh else []
         return names + [n for n in self.listing.names.get(sha, []) if n not in names]
+
+    def retired_names_for(self, sha: str) -> "list[str]":
+        """Names of the object that a cleanup took out of use and that are still on the server (a month for large files).
+
+        Read from the retired lists the head names; one that cannot be read or does not match its hash is skipped (this is a search for a second
+        chance, never a judgment that something is absent)."""
+        if self.head is None:
+            return []
+        found: list[str] = []
+        prefix = f"{FOLDER}/{sha[:2]}/{sha}"
+        for item in self.head.state.retired:
+            try:
+                for path in lists2.read_list(self.client, self.repo_id, self.repo_path, item.name, item.sha256):
+                    if path.startswith(prefix) and parse_name(path.rsplit("/", 1)[-1]) is not None:
+                        found.append(path.rsplit("/", 1)[-1])
+            except (SeafileAPIError, ValueError):
+                continue
+        return found
 
     def held(self, wanted: "dict[str, int | None]") -> "dict[str, int]":
         """``{sha: size}`` of the objects among *wanted* (``sha -> expected size or None``) that a listed name holds, and the size it holds.

@@ -344,6 +344,7 @@ REMOVED_OPTIONS = {
     "--payload-no-vault": "--payload-delete always needs --vault, so that a snapshot not pushed yet is seen",
     "--reset-to-remote": "when this machine and the remote both have new snapshots, a run keeps yours on a branch of "
                          "their own and continues from the remote",
+    "--payload-grace-days": "objects taken out of use are deleted a month later by `gc`, not by an option",
     "--payload-keep-days": "keep snapshots by number with --payload-keep N, or keep every one (the default)",
 }
 

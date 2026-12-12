@@ -38,7 +38,7 @@ COMMANDS: tuple[Command, ...] = (
             "one packfile and prune unreachable objects; never touches the source tree or any remote"),
     Command("gc", ("payload", "gc"),
             "payload retention: report the stored objects no snapshot references; with --payload-delete mark "
-            "them, and delete those that stayed unreferenced for --payload-grace-days. Needs --remote"),
+            "them out of use (`gc` deletes them a month later). Needs --remote"),
     Command("verify", ("payload", "verify"),
             "download N randomly chosen payload objects (default 20, or 'all') of the newest snapshot of "
             "--remote and check each against its SHA-256. Needs --remote"),
@@ -69,7 +69,7 @@ ALLOWED: dict[str, frozenset[str]] = {
     },
     "gc": EVERY_COMMAND | {
         "--remote", "--vault", "--allow-low-disk", "--allow-synced",
-        "--payload-grace-days", "--payload-keep", "--payload-delete", 
+        "--payload-keep", "--payload-delete",
         "--payload-accept-loss", "--payload-accept-rewrite", 
     },
     "verify": EVERY_COMMAND | {
@@ -80,7 +80,7 @@ ALLOWED: dict[str, frozenset[str]] = {
 #: What only some other command reads, so a snapshot run does not.
 NOT_SNAPSHOT = frozenset({
     "--into", "--ref", "--verify", "--only", "--full-repack", "--payload-delete", "--payload-keep", 
-    "--payload-accept-loss", "--payload-accept-rewrite", "--payload-grace-days",
+    "--payload-accept-loss", "--payload-accept-rewrite",
 })
 
 
