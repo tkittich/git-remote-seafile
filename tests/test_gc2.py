@@ -88,6 +88,16 @@ class ForgetTests(Gc2Case):
         again = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 32 * DAY)
         self.assertEqual((again.forgotten, again.deleted), (0, 0))
 
+    def test_a_non_owner_leaves_a_list_that_names_a_folder_for_the_owner_and_says_so(self):
+        """W15 (measured on Pro 13.0.29, Z29): a folder delete by an account that is not the owner can remove what it cannot see."""
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY, folders=False)
+        self.assertTrue([p for p in self.files if "/refs.pre2-" in p], "the renamed ref folder was left")
+        self.assertTrue(self.old_files(), "and so was everything the same list names: nothing is half done")
+        self.assertTrue(any("only the library's owner" in note for note in report.notes or []), report.notes)
+        gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 32 * DAY)             # the owner's gc
+        self.assertEqual(self.old_files(), [])
+        self.assertFalse([p for p in self.files if "/refs.pre2-" in p])
+
     def test_the_entry_that_stops_naming_the_files_is_written_before_any_is_deleted(self):
         seen = []
         real = gc2._delete

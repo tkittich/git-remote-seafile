@@ -680,8 +680,11 @@ def _gc_format_2(helper: RemoteHelper, full_run: bool = False) -> int:
 
     try:
         config = RemoteConfig.load(remote_name_for_url(helper.raw_url))
+        risk = helper.client.hidden_history_risk(helper.repo_id, noun="folders")          # None for the owner, and on Community Edition
+        if risk:
+            print(f"Note: {risk}; this run deletes no folder.")
         report = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=lambda text: print(text), threshold=config.gc_threshold,
-                        freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes, full_run=full_run)
+                        freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes, full_run=full_run, folders=not risk)
     except Exception as ex:
         return _error(f"gc failed: {ex}")
     print(gc2.summary(report))

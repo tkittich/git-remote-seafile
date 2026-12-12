@@ -111,7 +111,7 @@ def _listed_names(client: SeafileClient, repo_id: str, base: str, state: repolog
 
 
 def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, now: "float | None" = None,
-           say: Callable[[str], None] = lambda text: None) -> None:
+           say: Callable[[str], None] = lambda text: None, folders: bool = True) -> None:
     """Drop every retired list that is old enough from the log, then delete the files it listed."""
     base = repo_path.rstrip("/")
     head = repolog.read_head(client, repo_id, base)
@@ -132,6 +132,12 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     if due and not clock.given:                      # something looks due by the Date header: ask the listed times (_Clock)
         moment = clock.listed(report)
         due = due_at(moment) if moment is not None else []
+    if not folders:         # a list that names a folder waits for the owner (W15); its other names go with it, so nothing is half done and forgotten
+        waiting = [r for r in due if any(n.endswith("/") for n in lists[r.name])]
+        if waiting:
+            report.note(f"{len(waiting)} retired list(s) name a folder, and a folder delete removes what the account cannot see, so only the library's owner "
+                        "does it (W15): they were left for the owner's next `gc`")
+        due = [r for r in due if r not in waiting]
     if not due:
         return
     dropped = {r.name for r in due}
@@ -479,10 +485,10 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
 
 def gc(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None] = lambda text: None,
        now: "float | None" = None, threshold: int = 20, freeze_bytes: int = 512 * 1024 * 1024,
-       max_pack_bytes: "int | None" = None, full_run: bool = False) -> Report:
+       max_pack_bytes: "int | None" = None, full_run: bool = False, folders: bool = True) -> Report:
     """One ``gc`` of a repository in format 2: forget, sweep, merge small packs; with *full_run* also move unreachable objects aside."""
     report = Report()
-    forget(client, repo_id, repo_path, report, now=now, say=say)
+    forget(client, repo_id, repo_path, report, now=now, say=say, folders=folders)
     sweep(client, repo_id, repo_path, report, now=now)
     if full_run:
         full(client, repo_id, repo_path, report, max_pack_bytes=max_pack_bytes, say=say)

@@ -31,7 +31,7 @@ A repository is a log of write-once entries, not ref files and a lock. A change 
 | `payload gc --payload-delete` | Takes unused objects out of use at once; a restore still finds them for a month. It needs `--vault <the long-lived vault>`, so that unpushed snapshots count. A deleted branch that a scheduled vault still pushes comes back |
 | Many people pushing at once | A push makes 100 to 250 requests; the second of two pushes to one branch is answered `fetch first`, as with any git server |
 | Shallow and partial clones | `--depth`, `--filter` and the like are ignored, with a note: everything is downloaded |
-| Permissions | On Seafile Professional, do not set per-folder permissions inside a repository: hidden folders are not seen, and a full `gc` and `payload gc --payload-delete` run only as the library's owner |
+| Permissions | On Seafile Professional, do not set per-folder permissions inside a repository: hidden folders are not seen, `payload gc --payload-delete` runs only as the library's owner, and `gc` deletes no folder for an account that is not the owner (it leaves the old copy of the refs for the owner's next `gc`) |
 | Library history | It is the only undo on the server. With it off, any loss is final |
 | Server limits | About 3,000 requests a minute per account; a big job slows down, there is no client-side cap. Deadlines rest on the server's times, so a clock step on the server frees early or late |
 
