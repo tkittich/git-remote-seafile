@@ -171,11 +171,16 @@ class LostEnvTests(Base):
         r = run_git(["push", "origin", "main"], self.src, self.env, check=False)
         print("without the variable:", r.returncode, r.stderr.strip()[-200:])
         self.assertNotEqual(r.returncode, 0)
-        env = dict(self.env, GRS_PAYLOAD_LOST=sha)
+        from git_remote_seafile import payload2
+        env = dict(self.env, GRS_PAYLOAD_LOST=sha)          # the old channel: it does nothing any more
         r2 = run_git(["push", "origin", "main"], self.src, env, check=False)
-        self.assertEqual(r2.returncode, 0)
+        self.assertNotEqual(r2.returncode, 0)
+        head = repolog.read_head(self.client, self.rid, REPO)
+        listed = payload2.write_index(self.client, self.rid, REPO, 0 if head is None else head.top + 1, [], [sha])
+        r3 = run_git(["push", "-o", f"{payload2.PUSH_OPTION}={listed.name}:{listed.sha256}", "origin", "main"], self.src, self.env, check=False)
+        self.assertEqual(r3.returncode, 0, r3.stderr)
         self.assertIn(sha, self.head().state.lost)
-        self.assertIn("recorded 1 large file(s) as lost", r2.stderr)
+        self.assertIn("recorded 1 large file(s) as lost", r3.stderr)
 
 
 
@@ -427,8 +432,9 @@ class TakeInPayloadTests(test_gc2.Gc2Case):
         run_git(["add", "."], self.src, self.env)
         run_git(["commit", "-q", "-m", "a snapshot with a large file"], self.src, self.env)
         tip = run_git(["rev-parse", "HEAD"], self.src, self.env).stdout.strip()
-        env = dict(self.env, GRS_PAYLOAD_LOST=sha)                    # the push records the file as lost: the bytes are not in any index yet
-        run_git(["push", "origin", "main"], self.src, env)
+        from git_remote_seafile import payload2
+        listed = payload2.write_index(self.client, self.rid, test_gc2.REPO, self.head().top + 1, [], [sha])          # the run records the file as lost: the bytes are in no index yet
+        run_git(["push", "-o", f"{payload2.PUSH_OPTION}={listed.name}:{listed.sha256}", "origin", "main"], self.src, self.env)
         self.assertIn(sha, self.head().state.lost)
         # an older client then wrote a ref and its large file the old way
         self.client.upload_file(self.rid, f"{test_gc2.REPO}/refs/heads", "snap", (tip + "\n").encode(), replace=True)

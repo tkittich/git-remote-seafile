@@ -9,15 +9,17 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from typing import Any
 
 from .client import SeafileAPIError, SeafileClient
 
 FOLDER = "lists2"
 
 
-def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, start: int, names: list[str]) -> "tuple[str, str]":
-    """Upload a list of *names*, read it back, and return ``(file name, SHA-256 of its bytes)``."""
-    data = json.dumps({"format": 2, "names": sorted(names)}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, start: int, names: list[str],
+               extra: "dict[str, list[str]] | None" = None) -> "tuple[str, str]":
+    """Upload a list of *names* (and *extra* lists of strings under other keys), read it back, and return ``(file name, SHA-256 of its bytes)``."""
+    data = json.dumps({"format": 2, "names": sorted(names), **(extra or {})}, sort_keys=True, separators=(",", ":")).encode("utf-8")
     digest = hashlib.sha256(data).hexdigest()
     name = f"{kind}-{start}-{os.urandom(4).hex()}"
     folder = f"{repo_path.rstrip('/')}/{FOLDER}"
@@ -30,6 +32,11 @@ def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, s
 
 def read_list(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> list[str]:
     """The names in a list file, checked against the hash the log records for it."""
+    return [str(n) for n in read_body(client, repo_id, repo_path, name, sha256)["names"]]
+
+
+def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> "dict[str, Any]":
+    """The whole content of a list file, checked against the hash the log records for it."""
     data = client.get_file_bytes(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{name}")
     if data is None or hashlib.sha256(data).hexdigest() != sha256:
         raise SeafileAPIError(f"the list file {name} is missing or is not the one the log records")
@@ -39,4 +46,4 @@ def read_list(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
         raise SeafileAPIError(f"the list file {name} is not valid JSON") from None
     if not isinstance(body, dict) or body.get("format") != 2 or not isinstance(body.get("names"), list):
         raise SeafileAPIError(f"the list file {name} is not in a format this version reads")
-    return [str(n) for n in body["names"]]
+    return body

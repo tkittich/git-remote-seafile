@@ -41,11 +41,16 @@ class OneRuleTests(PushCase):
         names = [payload2.object_name(h, start) for h in hashes]
         return payload2.write_index(self.client, self.rid, REPO, start, names)
 
-    def push_with(self, listed: "repolog.Listed | None"):
-        env = dict(self.env)
-        if listed is not None:
-            env[payload2.HANDOFF_ENV] = f"{listed.name}:{listed.sha256}"
-        return run_git(["push", "origin", "main"], self.src, env, check=False)
+    def push_with(self, listed: "repolog.Listed | None", *refspec: str):
+        """`git push -o seafile-payload-index=...`: how a snapshot run hands its index to its own push."""
+        options = [] if listed is None else ["-o", f"{payload2.PUSH_OPTION}={listed.name}:{listed.sha256}"]
+        return run_git(["push", *options, "origin", *(refspec or ("main",))], self.src, self.env, check=False)
+
+    def lost_index(self, *hashes: str, **raw) -> repolog.Listed:
+        """An index that lists nothing and records *hashes* as lost (the way a run says an earlier snapshot's file is gone)."""
+        head = repolog.read_head(self.client, self.rid, REPO)
+        start = 0 if head is None else head.top + 1
+        return payload2.write_index(self.client, self.rid, REPO, start, [], hashes)
 
     def test_a_push_without_large_files_needs_no_index(self):
         self.assertEqual(self.push_args().returncode, 0)
@@ -97,24 +102,32 @@ class OneRuleTests(PushCase):
     def test_a_run_may_ask_for_hashes_to_be_recorded_as_lost_and_the_push_then_goes_through(self):
         gone = sha_of("gone")
         self.snapshot(gone)
-        env = dict(self.env, **{payload2.LOST_ENV: gone})
-        self.assertEqual(run_git(["push", "origin", "main"], self.src, env, check=False).returncode, 0)
+        self.assertEqual(self.push_with(self.lost_index(gone)).returncode, 0)
         self.assertEqual(self.head().state.lost, (gone,))
 
     def test_a_lost_hash_is_cleared_when_an_index_lists_it_again(self):
         gone = sha_of("gone")
         self.snapshot(gone)
-        env = dict(self.env, **{payload2.LOST_ENV: gone})
-        self.assertEqual(run_git(["push", "origin", "main"], self.src, env, check=False).returncode, 0)
+        self.assertEqual(self.push_with(self.lost_index(gone)).returncode, 0)
         self.snapshot(gone, message="found again")
         self.assertEqual(self.push_with(self.index_of(gone)).returncode, 0)
         self.assertEqual(self.head().state.lost, ())
 
     def test_a_malformed_lost_list_is_refused(self):
-        env = dict(self.env, **{payload2.LOST_ENV: "not-a-hash"})
+        name, digest = payload2.lists2.write_list(self.client, self.rid, REPO, "index", 0, [], {"lost": ["not-a-hash"]})
+        proc = self.push_with(repolog.Listed(name, digest))
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("lost list is not a list of SHA-256", proc.stderr)
+
+    def test_the_environment_hands_over_nothing(self):
+        """The old channel (GRS_PAYLOAD_INDEX, GRS_PAYLOAD_LOST) is gone: a stale variable can neither hand over an index nor record a loss."""
+        gone = sha_of("gone")
+        self.snapshot(gone)
+        env = dict(self.env, GRS_PAYLOAD_LOST=gone, GRS_PAYLOAD_INDEX=f"index-9-deadbeef:{'0' * 64}")
         proc = run_git(["push", "origin", "main"], self.src, env, check=False)
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn(payload2.LOST_ENV, proc.stderr)
+        self.assertIn("not in the repository's payload index", proc.stderr)
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO))
 
     def test_a_ref_moved_onto_a_commit_that_was_reachable_already_is_still_checked(self):
         self.snapshot(sha_of("a"), message="s1")
@@ -135,8 +148,7 @@ class OneRuleTests(PushCase):
 
     def test_a_handed_over_index_that_is_not_there_is_refused_and_never_named(self):
         self.assertEqual(self.push_args().returncode, 0)
-        env = dict(self.env, **{payload2.HANDOFF_ENV: f"index-9-deadbeef:{'0' * 64}"})
-        proc = run_git(["push", "origin", "main:refs/heads/other"], self.src, env, check=False)
+        proc = self.push_with(repolog.Listed("index-9-deadbeef", "0" * 64), "main:refs/heads/other")
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("could not be read back", proc.stderr)
         self.assertEqual(self.head().state.indexes, ())
@@ -145,8 +157,7 @@ class OneRuleTests(PushCase):
         self.snapshot(sha_of("a"))
         self.assertEqual(self.push_with(self.index_of(sha_of("a"))).returncode, 0)
         self.snapshot(sha_of("a"), message="again")
-        env = dict(self.env, **{payload2.LOST_ENV: sha_of("a")})
-        self.assertEqual(run_git(["push", "origin", "main"], self.src, env, check=False).returncode, 0)
+        self.assertEqual(self.push_with(self.lost_index(sha_of("a"))).returncode, 0)
         self.assertEqual(self.head().state.lost, ())
 
     def test_an_index_that_cannot_be_read_back_is_an_error_not_an_empty_listing(self):
@@ -167,10 +178,14 @@ class OneRuleTests(PushCase):
         self.assertIn("not valid JSON", proc.stderr)
 
     def test_a_malformed_handoff_is_refused(self):
-        env = dict(self.env, **{payload2.HANDOFF_ENV: "nonsense"})
-        proc = run_git(["push", "origin", "main"], self.src, env, check=False)
+        proc = run_git(["push", "-o", f"{payload2.PUSH_OPTION}=nonsense", "origin", "main"], self.src, self.env, check=False)
         self.assertNotEqual(proc.returncode, 0)
-        self.assertIn(payload2.HANDOFF_ENV, proc.stderr)
+        self.assertIn(payload2.PUSH_OPTION, proc.stderr)
+
+    def test_any_other_push_option_is_refused_by_git_not_ignored(self):
+        proc = run_git(["push", "-o", "ci.skip", "origin", "main"], self.src, self.env, check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO))
 
     def test_object_names_carry_the_hash_and_the_start_and_are_not_reused(self):
         a, b = payload2.object_name(sha_of("x"), 7), payload2.object_name(sha_of("x"), 7)

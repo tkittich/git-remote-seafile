@@ -309,6 +309,8 @@ class RemoteHelper:
         self.dry_run = False
         #: ``option atomic true`` (``git push --atomic``): a refused ref stops every ref of the push.  The log writes all refs in one entry.
         self.atomic = False
+        #: ``option push-option seafile-payload-index=...`` values of this push (see ``payload2.PUSH_OPTION``).
+        self.push_options: list[str] = []
         #: ``(risk,)`` once :meth:`_risk_of_unseen_refs` has asked; ``None`` before.
         self._history_risk: tuple[str | None] | None = None
         self._refs_cache: dict[str, str] = {}  # refname -> sha1
@@ -1259,6 +1261,11 @@ class RemoteHelper:
                     # command.  So accepting the option is what makes the flag
                     # usable at all; cmd_push() then reports without writing.
                     self.dry_run = val == "true"
+                    sys.stdout.write("ok\n")
+                elif opt == "push-option" and val.startswith("seafile-payload-index="):
+                    # `git push -o seafile-payload-index=<index>:<sha256>`: what a snapshot run hands to its own push.  Any other push option is unsupported (git then
+                    # stops: it is never silently ignored).
+                    self.push_options.append(val)
                     sys.stdout.write("ok\n")
                 elif opt == "atomic" and val in ("true", "false"):
                     self.atomic = val == "true"

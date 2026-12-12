@@ -235,7 +235,7 @@ def push_snapshot(
             proc = gitrun.git(
                 git_dir,
                 work_tree,
-                ["push", remote, spec],
+                ["push", *payload_upload.push_options(), remote, spec],
                 cwd=work_tree,
                 check=False,
                 status=f"pushing to {remote}",

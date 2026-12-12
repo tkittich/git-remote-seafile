@@ -639,12 +639,20 @@ def list_repaired_copies(*, strict: bool = False) -> None:
                   "take a new snapshot, or run payload verify", file=sys.stderr, flush=True)
 
 
+#: The one index this run hands to its push, as the value of the ``-o`` option (empty: nothing to hand over).
+_HANDED_OVER: "list[str]" = []
+
+
+def push_options() -> "list[str]":
+    """``["-o", "seafile-payload-index=<index>:<sha256>"]`` for the ``git push`` of this run, or ``[]`` (an option belongs to one push; nothing else carries it)."""
+    return ["-o", _HANDED_OVER[0]] if _HANDED_OVER else []
+
+
 def end_of_push() -> None:
     """The push is over, landed or not: the handed-over index is spent and the next run reads the repository afresh."""
     from git_remote_seafile import payload2
     list_repaired_copies()
-    os.environ.pop(payload2.HANDOFF_ENV, None)
-    os.environ.pop(payload2.LOST_ENV, None)
+    _HANDED_OVER.clear()
     payload2.reset()
 
 
@@ -682,10 +690,9 @@ def _hand_over_index(client: Any, rid: str, base: str) -> None:
     from git_remote_seafile import payload2
     run = _session(client, rid, base)
     listed = _api(run.make_index, "writing the large-file index")
+    _HANDED_OVER.clear()
     if listed is not None:
-        os.environ[payload2.HANDOFF_ENV] = f"{listed.name}:{listed.sha256}"
-    if run.newly_lost:
-        os.environ[payload2.LOST_ENV] = ",".join(sorted(run.newly_lost))
+        _HANDED_OVER.append(f"{payload2.PUSH_OPTION}={listed.name}:{listed.sha256}")          # the index file carries the lost list too
 
 
 def verify_payload_after_push(

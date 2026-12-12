@@ -289,11 +289,14 @@ class _Entry:
         helper = self.helper
         indexes = base.indexes
         handed: "set[str]" = set()
+        handed_lost: "tuple[str, ...]" = ()
         if self.handoff is not None and self.handoff not in indexes:
             if helper is None:
                 raise payload2.PayloadNotListed("a large-file index was handed over to a push that has no repository to check it against")
             try:
-                names = payload2.lists2.read_list(helper.client, helper.repo_id, helper.repo_path, self.handoff.name, self.handoff.sha256)
+                body = payload2.lists2.read_body(helper.client, helper.repo_id, helper.repo_path, self.handoff.name, self.handoff.sha256)
+                names = [str(n) for n in body["names"]]
+                handed_lost = payload2.lost_in(body)
             except SeafileAPIError as exc:
                 raise payload2.PayloadNotListed(f"the large-file index of this push could not be read back ({exc}); push again") from exc
             bad = [n for n in names if payload2.parse_name(n) is None or payload2.parse_name(n)[1] < base.floor]      # type: ignore[index]
@@ -302,7 +305,7 @@ class _Entry:
                     f"the large-file index of this push names {bad[0][:24]}..., which is not a name this repository takes (too old, or not an object); push again")
             handed = {n[:64] for n in names}
             indexes = indexes + (self.handoff,)
-        lost = set(base.lost) | set(self.ask_lost)
+        lost = set(base.lost) | set(self.ask_lost) | set(handed_lost)
         if lost and helper is not None:
             listed = payload2.read_listing(helper.client, helper.repo_id, helper.repo_path, base.indexes).hashes() | handed
             lost -= listed
@@ -392,7 +395,7 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
             return
         start = 0 if head is None else head.top + 1
         packs, exclude = _build_and_upload(helper, state, start, updates, config_cap)
-        entry = _Entry(updates, packs, exclude, helper, payload2.handoff_from_env(), payload2.lost_from_env(), atomic)
+        entry = _Entry(updates, packs, exclude, helper, payload2.handoff_from_options(list(getattr(helper, 'push_options', []))), (), atomic)
 
         try:
             won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, entry,
@@ -423,7 +426,7 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
                 reported.add(upd.dst)
         if entry.new_lost:
             sys.stderr.write(f"Warning: this push recorded {len(entry.new_lost)} large file(s) as lost ({entry.new_lost[0][:12]}...): they are in no index, "
-                             f"so a restore of the commits that need them will say so. {payload2.LOST_ENV} asked for it; unset it unless that was meant.\n")
+                             f"so a restore of the commits that need them will say so. The snapshot run that handed over the index recorded it.\n")
             sys.stderr.flush()
         helper._log = won
         helper._advertised = dict(won.state.refs)

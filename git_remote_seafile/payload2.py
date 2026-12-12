@@ -22,10 +22,10 @@ from . import lists2, repolog
 from .client import SeafileAPIError, SeafileClient
 
 FOLDER = "payload2"
-#: What a push hands to the helper: ``<index file name>:<its SHA-256>`` (the objects and the index are uploaded and read back before the push).
-HANDOFF_ENV = "GRS_PAYLOAD_INDEX"
-#: What a push may record as lost: large files an earlier snapshot names whose bytes are on no server and no disk any more (3.4).  Comma-separated SHA-256.
-LOST_ENV = "GRS_PAYLOAD_LOST"
+#: What a snapshot run hands to the push it makes: ``git push -o seafile-payload-index=<index file name>:<its SHA-256>`` (the objects and the index are uploaded and read back
+#: first).  A push option belongs to that one push: nothing in the environment can outlive it or reach another push.  The index file also carries ``lost``: the large files this
+#: run records as lost (an earlier snapshot names them, their bytes are on no server and no disk any more, 3.4), so what is handed over and what is recorded cannot disagree.
+PUSH_OPTION = "seafile-payload-index"
 #: The path of the manifest in a snapshot commit (the snapshot tool's ``PAYLOAD_MANIFEST``).  Kept here so the helper does not import the tool.
 MANIFEST_PATH = ".seafile-payload/manifest.json"
 #: A name made by 0.12 (``<sha>-<start>-<rand>``), or one an upgrade took in with its old name (``<sha>``, or ``<sha>.gc-<run>`` for a copy a 0.10 cleanup had set aside): start 0.
@@ -52,26 +52,25 @@ def object_path(repo_path: str, name: str) -> str:
     return f"{repo_path.rstrip('/')}/{FOLDER}/{name[:2]}/{name}"
 
 
-def handoff_from_env(environ: "dict[str, str] | None" = None) -> "repolog.Listed | None":
-    """The index a snapshot run handed to this push, or ``None``.  A value that is not ``<name>:<sha256>`` is an error: it is never guessed at."""
-    value = (os.environ if environ is None else environ).get(HANDOFF_ENV, "").strip()
-    if not value:
+def handoff_from_options(options: "list[str]") -> "repolog.Listed | None":
+    """The index a snapshot run handed to this push (its ``-o seafile-payload-index=<name>:<sha256>``), or ``None``.  A malformed or repeated one is an error: it is never guessed at."""
+    values = [o.partition("=")[2] for o in options if o.partition("=")[0] == PUSH_OPTION]
+    if not values:
         return None
-    name, _, digest = value.partition(":")
+    if len(values) > 1:
+        raise SeafileAPIError(f"-o {PUSH_OPTION} was given {len(values)} times; one push hands over one index")
+    name, _, digest = values[0].strip().partition(":")
     if not name or "/" in name or not _HASH.match(digest):
-        raise SeafileAPIError(f"{HANDOFF_ENV} is not '<index file>:<sha256>': {value[:60]!r}")
+        raise SeafileAPIError(f"-o {PUSH_OPTION} is not '<index file>:<sha256>': {values[0][:60]!r}")
     return repolog.Listed(name, digest)
 
 
-def lost_from_env(environ: "dict[str, str] | None" = None) -> "tuple[str, ...]":
-    """The hashes a snapshot run asks the entry to record as lost (never guessed: a value that is not a list of SHA-256 is an error)."""
-    value = (os.environ if environ is None else environ).get(LOST_ENV, "").strip()
-    if not value:
-        return ()
-    parts = [part.strip() for part in value.split(",") if part.strip()]
-    if not all(_HASH.match(part) for part in parts):
-        raise SeafileAPIError(f"{LOST_ENV} is not a comma-separated list of SHA-256: {value[:60]!r}")
-    return tuple(sorted(set(parts)))
+def lost_in(body: "dict[str, object]") -> "tuple[str, ...]":
+    """The hashes an index file records as lost (none when it has no ``lost``).  Anything that is not a list of SHA-256 is an error."""
+    found = body.get("lost", [])
+    if not isinstance(found, list) or not all(isinstance(h, str) and _HASH.match(h) for h in found):
+        raise SeafileAPIError("an index file's lost list is not a list of SHA-256")
+    return tuple(sorted(set(found)))
 
 
 @dataclass
@@ -96,12 +95,12 @@ def read_listing(client: SeafileClient, repo_id: str, repo_path: str, indexes: "
     return Listing(names)
 
 
-def write_index(client: SeafileClient, repo_id: str, repo_path: str, start: int, names: "list[str]") -> repolog.Listed:
-    """Upload an index of *names*, read it back, and return what the log records for it."""
+def write_index(client: SeafileClient, repo_id: str, repo_path: str, start: int, names: "list[str]", lost: "tuple[str, ...] | list[str]" = ()) -> repolog.Listed:
+    """Upload an index of *names* (and the hashes this run records as *lost*), read it back, and return what the log records for it."""
     for name in names:
         if parse_name(name) is None:
             raise ValueError(f"not an object name: {name!r}")
-    file_name, digest = lists2.write_list(client, repo_id, repo_path, "index", start, names)
+    file_name, digest = lists2.write_list(client, repo_id, repo_path, "index", start, names, {"lost": sorted(set(lost))} if lost else None)
     return repolog.Listed(file_name, digest)
 
 
@@ -338,8 +337,8 @@ class Session:
 
     def make_index(self) -> "repolog.Listed | None":
         """Write the index of this run's uploads once, and give it back for the push (``None`` when nothing was uploaded)."""
-        if self.index is None and self.fresh:
-            self.index = write_index(self.client, self.repo_id, self.repo_path, self.start, sorted(self.fresh.values()))
+        if self.index is None and (self.fresh or self.newly_lost):
+            self.index = write_index(self.client, self.repo_id, self.repo_path, self.start, sorted(self.fresh.values()), sorted(self.newly_lost))
         return self.index
 
 
