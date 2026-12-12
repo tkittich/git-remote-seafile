@@ -65,7 +65,7 @@ ALLOWED: dict[str, frozenset[str]] = {
         "--default-excludes", "--allow-synced", "--payload-min-size", "--no-payload", "--payload-auto-ratio",
     },
     "maintain": EVERY_COMMAND | {
-        "SOURCE", "--source", "--vault", "--allow-synced", "--no-object-compression", "--full-repack",
+        "SOURCE", "--source", "--vault", "--allow-synced", "--full-repack",
     },
     "gc": EVERY_COMMAND | {
         "--remote", "--vault", "--allow-low-disk", "--allow-synced",
@@ -73,8 +73,7 @@ ALLOWED: dict[str, frozenset[str]] = {
         "--payload-accept-loss", "--payload-accept-rewrite", 
     },
     "verify": EVERY_COMMAND | {
-        "--remote", "--vault", "--allow-low-disk", "--allow-synced", "--exclude",
-        "--payload-jobs", "--payload-rehash", "--payload-report-days", "--payload-skip-changing",
+        "--remote", "--vault", "--allow-low-disk", "--allow-synced",
     },
 }
 #: What only some other command reads, so a snapshot run does not.
