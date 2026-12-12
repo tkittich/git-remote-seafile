@@ -129,6 +129,18 @@ def _ensure_importable() -> None:
     for entry in (str(_ROOT), str(_TESTS)):
         if entry not in sys.path:
             sys.path.insert(0, entry)
+    _drop_editable_finders()
+
+
+def _drop_editable_finders() -> None:
+    """Take pip's editable-install finders of this package out of ``sys.meta_path``.
+
+    An editable install of *another checkout* (the maintainer's daily tool, pointing at ``main``) puts a finder after the normal one that
+    answers any ``git_remote_seafile.<name>`` the tree under test does not have: a module 0.12 removed (``lock``) then imported from the
+    0.10 checkout, and a test of removed code passed against code that is not in this tree (found 2026-12-12 in a clean Debian run).  The
+    tests must see only this tree."""
+    sys.meta_path[:] = [f for f in sys.meta_path if "git_remote_seafile" not in getattr(f, "__module__", "")]
+    sys.path_importer_cache.clear()
 
 
 def _iter_tests(suite):
