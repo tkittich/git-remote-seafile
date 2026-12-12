@@ -1232,12 +1232,12 @@ used on that data at all.
 vault exactly as before. Files at or above the threshold are *payload*: they
 never enter git. Each is stream-hashed (SHA-256, no local copy) and uploaded to
 
-    <vault path>/payload/objects/<first two hex digits>/<sha256>
+    <vault path>/payload2/<first two hex digits>/<sha256>-<start>-<random>
 
-inside the vault's own remote directory -- one URL names both, and the helper
-ignores what it does not know (measured on the real server: push, clone,
-`doctor`, `gc` and `gc --full` all behaved and left the directory
-alone). The vault commit carries `.seafile-payload/manifest.json`: path, mode,
+inside the vault's own remote directory -- one URL names both (**0.12:** the name carries the hash, the number of the log entry the
+writer started from and a random part, so it is used once and never uploaded over; index files named by the repository log say which
+names exist; PAYLOAD.md D2 and D9, DESIGN_0.12_REDESIGN.md 3.4. Before 0.12 an object was `payload/objects/<xx>/<sha256>`, which
+`upgrade` copies over). The vault commit carries `.seafile-payload/manifest.json`: path, mode,
 size, SHA-256 and mtime of every payload file, plus a snapshot id derived from
 them. Git keeps what git is good at -- the file list, the checksums, the history
 of both -- and Seafile keeps what it is good at: big files and shared blocks.
@@ -1246,8 +1246,8 @@ A run hashes (reusing the previous hash where size and mtime are unchanged and
 not racily close to the last commit), lists only the fan-out directories the
 hashes fall in, uploads the objects that are missing -- largest first, three at
 a time -- verifies them with a listing, and only then commits and pushes the
-vault. **A run never deletes an object, and never replaces one that has the right size;**
-a name found at the wrong size is damage and is replaced (PAYLOAD D5, R3).
+vault. **A run never deletes an object, and never uploads over a name;**
+an object found at the wrong size is damage: a whole copy is uploaded under a new name and listed (0.12; W13 in EDGE_CASES.md).
 
 **Why by hash, and not a mirror of the tree.** The first implementation mirrored
 the tree into `current/` and made each snapshot a server-side copy of it. That
