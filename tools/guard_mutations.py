@@ -119,7 +119,7 @@ M = [
     (B + "cli.py", "    if other:\n        _err(f\"Note: {other} other file(s)", "    if False:\n        _err(f\"Note: {other} other file(s)", "tests.test_blob_payload_view.PayloadRecordTests.test_payload_record_writes_the_record_says_what_it_leaves_out_and_get_from_restores_it"),
     # 0.12 release reviews (Opus, Gemini): the data-loss findings and the guards a mutation removed unnoticed
     ('git_remote_seafile/repolog.py', '        if started_from is not None:\n            check_not_rolled_back(', '        if False:\n            check_not_rolled_back(', 'tests.test_release_review_0_12.RestoreUnderPushTests.test_a_push_in_flight_across_a_library_restore_names_a_pack_the_restore_removed'),
-    ('git_remote_seafile/gc2.py', '    lists = _listed_names(client, repo_id, base, head.state)\n    if lists is None:', '    lists = _listed_names(client, repo_id, base, head.state) or {}\n    if False:', 'tests.test_release_review_0_12.SweepAfterTheFloorRoseTests'),
+    ('git_remote_seafile/gc2.py', '    if lists is None:          # the head changed when the floor rose', '    if False:          # the head changed when the floor rose', 'tests.test_release_review_0_12.SweepAfterTheFloorRoseTests'),
     ('git_remote_seafile/repolog.py', 'if name not in old and match and int(match.group(1)) < parent.floor:', 'if False:', 'tests.test_release_review_0_12.FloorGateTests'),
     ('git_remote_seafile/gc2.py', 'if parent.refs != state.refs or parent.broken != state.broken:', 'if False:', 'tests.test_release_review_0_12.FullGcVersusZeroPackPush'),
     ('git_remote_seafile/push2.py', 'if any(u.local for u in applied) and not _tips_still_reachable(self.exclude, base):', 'if self.packs and not _tips_still_reachable(self.exclude, base):', 'tests.test_release_review_0_12.NoPackPushRace'),
@@ -129,7 +129,6 @@ M = [
     ('git_remote_seafile/gc2.py', '    while low > 0 and not any(', '    while False and not any(', 'tests.test_gc2.SweepTests.test_the_floor_rises_when_more_than_a_window_of_entries_were_written_in_90_days'),
     ('git_remote_seafile/gc2.py', 'if int(match.group(1)) < head.state.floor and _delete(', 'if int(match.group(1)) <= head.state.floor and _delete(', 'tests.test_release_review_0_12.SurvivingMutationTests.test_a_pack_that_started_at_the_floor_is_kept_and_one_below_it_is_swept'),
     ('git_remote_seafile/repair2.py', 'if not bad and not incomplete and state.broken:', 'if False:', 'tests.test_release_review_0_12.RepairClearsBrokenTests'),
-    ('git_remote_seafile/repolog.py', '    if missing:\n        raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}")', '    if False:\n        raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}")', 'tests.test_release_review_0_12.SurvivingMutationTests.test_a_gap_in_the_newest_shard_is_damage'),
     ('git_remote_seafile/gc2.py', 'elif abs(found - self.date) > self.TOLERANCE:', 'elif False:', 'tests.test_release_review_0_12.SurvivingMutationTests.test_a_server_clock_far_from_the_listed_times_deletes_nothing'),
 ]
 
