@@ -646,7 +646,7 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
             dest = scratch / sha
             why = payload_restore._download_verified(client, rid, paths, dest, {"size": size, "sha256": sha}, scratch)
             if why is None:
-                todo[sha] = {"path": sha, "size": size, "mtime_ns": payload_mtime(os.lstat(dest).st_mtime_ns), "sha256": sha}
+                todo[sha] = {"path": sha, "size": size, "mtime_ns": payload_mtime(os.lstat(payload_restore.extended_path(dest)).st_mtime_ns), "sha256": sha}
         if not todo:
             return set()
         print(f"bringing back {len(todo)} payload object(s) that a cleanup took out of use but that are still on the server", flush=True)

@@ -18,6 +18,7 @@ import pathlib
 import sys
 import tempfile
 import threading
+import types
 import time
 import unittest
 import unittest.mock
@@ -230,13 +231,15 @@ class AdaptiveUploadTests(unittest.TestCase):
 
     def _upload(self, server: _FakeServer, jobs):
         out = io.StringIO()
-        with unittest.mock.patch.object(snap.payload_upload, "_open_client", return_value=server):
+        fake_run = types.SimpleNamespace(start=0, note_uploaded=lambda sha, name: None)
+        with unittest.mock.patch.object(snap.payload_upload, "_open_client", return_value=server), \
+                unittest.mock.patch.object(snap.payload_upload, "_session", return_value=fake_run):
             with contextlib.redirect_stdout(out):
                 snap._upload_all(server, "rid", None, "base", self.tmp, self.todo, jobs)
         return out.getvalue()
 
     def _stored(self, server: _FakeServer) -> set[str]:
-        return {p.rsplit("/", 1)[1] for p in server.files if "/objects/" in p
+        return {p.rsplit("/", 1)[1].split("-")[0] for p in server.files if "/payload2/" in p
                 and ".part-" not in p}
 
     def test_every_object_lands_under_its_hash_and_the_run_says_it_is_measuring(self):

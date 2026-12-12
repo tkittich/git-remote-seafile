@@ -1981,6 +1981,62 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertNotIn(orphan, self.server_files())
         self.assertEqual(self.object_count(), 2)
 
+    def test_a_short_listing_never_takes_a_referenced_name_out_of_the_index(self):
+        """W1 (class D): a stale or short listing of the object folders must not make a cleanup drop what snapshots need."""
+        self.assertEqual(self.snapshot()[0], 0)
+        real = SeafileClient.list_dir
+
+        def short(client, rid, path="/", **kw):
+            return [] if "/payload2/" in path else real(client, rid, path, **kw)
+
+        def names():
+            from git_remote_seafile import payload2
+            client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+            head = self.head()
+            listing = payload2.read_listing(client, client.get_repo_id("testlib"), self.base[: -len("/payload")], head.state.indexes)
+            return {n for ns in listing.names.values() for n in ns}
+
+        before = names()
+        self.assertEqual(len(before), 2)
+        with unittest.mock.patch.object(SeafileClient, "list_dir", short):
+            rc, out, err = self.gc("--payload-delete")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(names(), before)
+        self.assertEqual(self.forget(31).deleted >= 0, True)
+        self.assertEqual(self.object_count(), 2)
+
+    def test_forget_deletes_the_list_files_and_leaves_what_an_index_lists(self):
+        orphan = self._marked_orphan()
+        lists = lambda: [k for k in self.server_files() if k.startswith("/pvault/lists2/") and ("removed-" in k or "replaced-" in k)]
+        self.assertTrue(lists())
+        self.forget(31)
+        self.assertNotIn(orphan, self.server_files())
+        self.assertEqual(lists(), [], "a list file goes after the names in it")
+        self.assertEqual(self.head().state.retired, ())
+
+    def test_sweep_deletes_uploads_and_index_files_no_entry_names_below_the_floor(self):
+        """3.6.6: an upload or an index file that started below the floor and that no entry names is a killed run's."""
+        from git_remote_seafile import gc2, payload2
+        self.assertEqual(self.snapshot()[0], 0)
+        self.set_seen({})          # entries after the one the killed run started from: the floor rises to the newest old entry
+        self.set_seen({})
+        sha = _sha(b"killed run")
+        stray = f"{self.objects}/{sha[:2]}/{sha}-0-0badc0de"
+        self.stub.files[REPO_ID][stray] = b"killed run"
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
+        lost_index = payload2.write_index(client, rid, repo, 0, [f"{sha}-0-0badc0de"])
+        self.assertIn(f"/pvault/lists2/{lost_index.name}", self.server_files())
+        before = self.object_count()
+        gc2.sweep(client, rid, repo, gc2.Report(), now=time.time() + 100 * DAY)
+        self.assertNotIn(stray, self.server_files())
+        self.assertNotIn(f"/pvault/lists2/{lost_index.name}", self.server_files())
+        self.assertEqual(self.object_count(), before - 1, "what an index lists stays")
+        young = f"{self.objects}/{sha[:2]}/{sha}-999999-0badc0de"
+        self.stub.files[REPO_ID][young] = b"killed run"
+        gc2.sweep(client, rid, repo, gc2.Report(), now=time.time() + 100 * DAY)
+        self.assertIn(young, self.server_files(), "started above the floor: not swept")
+
     def test_an_upload_no_index_lists_is_left_alone_and_said(self):
         """A run that is still working has uploaded what no index lists yet: a cleanup must not touch it."""
         self.assertEqual(self.snapshot()[0], 0)

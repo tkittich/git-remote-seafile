@@ -63,8 +63,8 @@ class CommandWordTests(unittest.TestCase):
             self.assertIn("payload needs one of: gc, verify", err)
 
     def test_the_options_typed_are_recorded(self):
-        args, _ = _parse("restore", "--remote", "r", "--into", "d", "--payload-grace-days", "7")
-        self.assertEqual(sorted(args.given), ["into", "payload_grace_days", "remote"])
+        args, _ = _parse("restore", "--remote", "r", "--into", "d", "--payload-keep", "7")
+        self.assertEqual(sorted(args.given), ["into", "payload_keep", "remote"])
 
 
 class OldModeFlagTests(unittest.TestCase):
