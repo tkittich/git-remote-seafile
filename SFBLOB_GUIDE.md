@@ -133,7 +133,7 @@ A `put` that takes more than a few seconds says on standard error what it is doi
 A `put` of many small files sends them several to a request through a temporary folder, `staging/`, in the store, then moves them into place; `get` and the other commands fetch many small files as
 zip archives. Anything that cannot be proved this way goes one file at a time, as before. `staging/` is removed when the put ends. If a put is killed it stays: `status` shows it and its size, and
 `sfblob free` removes it once it is about eight days old. Batches are used for eight or more absent files under 1 MiB. A proxy that refuses a large request (HTTP 413) gets smaller
-ones; if batches still do not work, `put` says so and goes one file at a time. A batch that was interrupted can leave a numbered copy (`<hash> (1)`) in `blobs/`; `free` now and then says how many are left (delete them in the web interface to free the space).
+ones; if batches still do not work, `put` says so and goes one file at a time. A batch that was interrupted can leave a numbered copy (`<hash> (1)`) in `blobs/`; `free` sets such a copy aside under a name of its own and deletes it once the object under its own name is proved, and says how many it freed or kept.
 
 | Variable | What it does |
 |---|---|
@@ -232,6 +232,6 @@ What the tool does not do, or does only within bounds. Where a number is given i
 
 Common options: `--store NAME`, `--json`, `--dry-run`.
 
-## Whose files `get` puts in your folders: a known open problem
+## Whose files `get` puts in your folders
 
-On a library several accounts write to, `sfblob get` without `-o DIR` restores **everything the store holds under your names into your own folders**, whoever stored it. So an account that can write to the library can store a file called `.bashrc` or a Startup-folder script, and the next `sfblob get .` by anyone else puts it in place. 0.12 does not prevent this. **Use a store only with accounts you trust to write into your folders, or restore with `sfblob get NAME -o DIR` and look first.** A way to prevent it without breaking what a shared store is for (getting each other's files) is not yet decided: see `LIMITATIONS.md` (S1).
+On a library several accounts write to, `sfblob get` without `-o DIR` restores your own files in place, and another account's files **in place only below a top folder you have also put to** (so `put docs/a` then `get docs` still gives you everyone's `docs`). A file another account wrote under a name that starts with a dot, or in a startup folder, is never put in place, and never made runnable. All the other files of another account go under `~/<store>-from-<account>/`; the `get` says how many, and you move what you want by hand. `-o DIR` puts everything where you say. Nothing is stored on your machine for this: it is worked out from the store each time. See `LIMITATIONS.md` (S1) for what is left open.
