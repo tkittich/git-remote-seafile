@@ -7,7 +7,6 @@ entry.  A failed download proves nothing: it is an error, not damage.
 
 from __future__ import annotations
 
-import os
 import sys
 import tempfile
 from dataclasses import replace
@@ -103,37 +102,7 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
             if parsed is not None and entry.get("type") != "dir" and name not in retired_now and isinstance(entry.get("size"), int):
                 candidates.setdefault(prefix, {})[name] = entry["size"]
     start = head.top + 1
-    stage = f"{base}/payload2-adopt-{start}-{os.urandom(4).hex()}"
-    adopted: list[str] = []
-    skipped = 0
-    if candidates:
-        client.mkdir_p(repo_id, stage)
-    for prefix, found in sorted(candidates.items()):
-        source = f"{base}/{payload2.FOLDER}/{prefix}"
-        fresh: "dict[str, tuple[str, int]]" = {}          # the new name -> (old name, size)
-        if not client.copy_entries(repo_id, source, sorted(found), stage):
-            skipped += len(found)
-            continue
-        for old, size in sorted(found.items()):
-            parsed = payload2.parse_name(old)
-            assert parsed is not None
-            new = f"{parsed[0]}-{start}-{os.urandom(4).hex()}"
-            status, landing = client.rename_entry_result(repo_id, f"{stage}/{old}", new)
-            if status in (200, 201) and landing == new:
-                fresh[new] = (old, size)
-            else:
-                skipped += 1
-        if fresh and not client.move_entries(repo_id, stage, sorted(fresh), source):
-            skipped += len(fresh)
-            continue
-        there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, source, fresh=True) if isinstance(e, dict)}
-        for new, (_old, size) in fresh.items():
-            if there.get(new) == size:
-                adopted.append(new)
-            else:
-                skipped += 1
-    if candidates and not client.list_dir(repo_id, stage, fresh=True):
-        client.delete_entry(repo_id, stage)          # the folder this run made, empty
+    adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/{payload2.FOLDER}", candidates, start)
     if skipped:
         sys.stderr.write(f"Note: {skipped} large-file object(s) could not be copied to a new name and are not in the rebuilt index; run repair again\n")
         sys.stderr.flush()

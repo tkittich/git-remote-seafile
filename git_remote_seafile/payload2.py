@@ -105,6 +105,51 @@ def write_index(client: SeafileClient, repo_id: str, repo_path: str, start: int,
     return repolog.Listed(file_name, digest)
 
 
+def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_root: str, candidates: "dict[str, dict[str, int]]",
+                         start: int) -> "tuple[list[str], int]":
+    """Copy existing large-file objects to names nobody has used, inside the library; ``(the new names, how many were skipped)``.
+
+    A file that exists but that no entry names may have its delete on its way, so it is never named as it is (design 3.8: acting by name after a
+    judgment).  *candidates* is ``{fan-out folder: {name: size}}`` of files under *source_root*.  Each is copied (server side, metadata only) into a folder
+    this run makes, renamed there to ``<sha>-<start>-<random>``, and moved into ``payload2/<fan-out folder>``; only a copy that a fresh listing shows at
+    the original's size is returned.  *start* is the number of the entry that will name the copies, so a sweep that has raised the floor cannot take
+    them first.  The originals are not touched."""
+    stage = f"{base}/payload2-adopt-{start}-{os.urandom(4).hex()}"
+    adopted: list[str] = []
+    skipped = 0
+    if candidates:
+        client.mkdir_p(repo_id, stage)
+    for prefix, found in sorted(candidates.items()):
+        source = f"{source_root}/{prefix}"
+        target = f"{base}/{FOLDER}/{prefix}"
+        client.mkdir_p(repo_id, target)
+        fresh: "dict[str, int]" = {}
+        if not client.copy_entries(repo_id, source, sorted(found), stage):
+            skipped += len(found)
+            continue
+        for old, size in sorted(found.items()):
+            parsed = parse_name(old)
+            assert parsed is not None
+            new = f"{parsed[0]}-{start}-{os.urandom(4).hex()}"
+            status, landing = client.rename_entry_result(repo_id, f"{stage}/{old}", new)
+            if status in (200, 201) and landing == new:
+                fresh[new] = size
+            else:
+                skipped += 1
+        if fresh and not client.move_entries(repo_id, stage, sorted(fresh), target):
+            skipped += len(fresh)
+            continue
+        there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, target, fresh=True) if isinstance(e, dict)}
+        for new, size in fresh.items():
+            if there.get(new) == size:
+                adopted.append(new)
+            else:
+                skipped += 1
+    if candidates and not client.list_dir(repo_id, stage, fresh=True):
+        client.delete_entry(repo_id, stage)          # the folder this run made, empty
+    return adopted, skipped
+
+
 # -- the hashes a commit needs ---------------------------------------------------------------------
 
 
