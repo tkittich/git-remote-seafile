@@ -526,3 +526,23 @@ class UndoDeadlineTests(unittest.TestCase):
         from git_remote_seafile.client_base import _is_layout_dir
         for parent, name in (("/r", "log"), ("/r", "pack2"), ("/r", "payload2"), ("/r", "lists2"), ("/r/log", "0"), ("/r/payload2", "ab")):
             self.assertTrue(_is_layout_dir(parent, name, root="/r"), (parent, name))
+
+    def test_login_keeps_netrc_out_and_a_file_token_drops_the_credential_store_note(self):
+        """Second round X6, X7 of the second reviewer."""
+        import json
+        from git_remote_seafile import login
+        seen = {}
+
+        def post(url, **kw):
+            seen.update(kw)
+            raise login.requests.ConnectionError("stop")
+
+        with self.assertRaises(login.LoginError):
+            login.request_token("https://s.example", "u", "p", post=post)
+        self.assertTrue(callable(seen.get("auth")), "an explicit auth keeps requests from reading ~/.netrc")
+        path = pathlib.Path(tempfile.mkdtemp()) / "cfg.json"
+        path.write_text(json.dumps({"server": "https://s.example", "username": "u", "credential_store": "git"}), encoding="utf-8")
+        login.save_credentials(path, "https://s.example", "tok", "u")
+        saved = json.loads(path.read_text(encoding="utf-8"))
+        self.assertNotIn("credential_store", saved)
+        self.assertEqual(saved["token"], "tok")

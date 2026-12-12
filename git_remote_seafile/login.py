@@ -91,6 +91,7 @@ def request_token(
             headers=headers,
             timeout=TIMEOUT_SECONDS,
             allow_redirects=False,
+            auth=_no_netrc,          # an auth that changes nothing keeps requests from reading ~/.netrc and adding its password to this request (EDGE_CASES Y18)
         )
     except requests.RequestException as ex:
         raise LoginError(f"cannot reach {server}: {type(ex).__name__}") from None
@@ -106,6 +107,10 @@ def request_token(
 
 def _needs_otp(resp: Any) -> bool:
     return resp.status_code == 400 and str(resp.headers.get("X-Seafile-OTP", "")).lower() == "required"
+
+
+def _no_netrc(request: Any) -> Any:
+    return request
 
 
 def obtain_token(
@@ -171,6 +176,7 @@ def save_credentials(
         existing.pop("token", None)
         existing.update({"server": server, "username": username, "credential_store": credential_store})
     else:
+        existing.pop("credential_store", None)          # a file token replaces a git-credential one: leaving both would keep a note that no token is in the file
         existing.update({"server": server, "token": token, "username": username})
     fd, tmp_name = tempfile.mkstemp(prefix=".git-seafile-", suffix=".tmp", dir=str(config_path.parent))
     try:
