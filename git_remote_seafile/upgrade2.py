@@ -491,7 +491,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
                 seen=state.seen, taken_in=tuple(sorted(set(state.taken_in) | set(folders))))
 
         try:
-            won = repolog.commit(client, repo_id, base, change)
+            won = repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
         except _AlreadyTakenIn:
             return "Already taken in: another machine did it first, nothing more to do here."
         except repolog.OutcomeUnknown as exc:

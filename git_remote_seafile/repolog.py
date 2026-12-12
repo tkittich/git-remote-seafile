@@ -407,6 +407,11 @@ def replace_state(state: State, **changes: Any) -> State:
     return replace(state, **changes)
 
 
+def start_of(head: "Head | None") -> "tuple[int, str] | None":
+    """What ``commit(started_from=...)`` wants for the head an operation read first: ``None`` for no log (or only damaged entries yet)."""
+    return None if head is None or head.seq < 0 else (head.seq, head.digest)
+
+
 def entry_at(client: SeafileClient, repo_id: str, repo_path: str, seq: int) -> int:
     """The writer's clock in entry *seq* (0 when it has none).  A missing or unreadable entry is an error: nothing is judged old from an entry that cannot be read."""
     return _Reader(client, repo_id, repo_path).entry(seq)[2].at
@@ -476,5 +481,5 @@ def commit(
 
 __all__: list[Any] = [
     "FORMAT", "SHARD_SIZE", "Head", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
-    "FloorPassed", "Listed", "entry_at", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
+    "FloorPassed", "Listed", "entry_at", "start_of", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
 ]

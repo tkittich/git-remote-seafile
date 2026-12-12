@@ -775,7 +775,8 @@ def _cmd_set_head(rest: list[str]) -> int:
         return repolog.replace_state(state, head=target)
 
     try:
-        repolog.commit(helper.client, helper.repo_id, helper.repo_path, change)
+        repolog.commit(helper.client, helper.repo_id, helper.repo_path, change,
+                       started_from=repolog.start_of(repolog.read_head(helper.client, helper.repo_id, helper.repo_path)))
     except ValueError as ex:
         return _error(str(ex))
     except Exception as ex:

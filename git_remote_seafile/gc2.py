@@ -149,7 +149,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             return replace(parent, retired=tuple(replace(r, kind="deleting") if r.name in making else r for r in parent.retired))
 
         try:
-            state = repolog.commit(client, repo_id, base, start).state
+            state = repolog.commit(client, repo_id, base, start, started_from=repolog.start_of(head)).state
         except repolog.OutcomeUnknown as exc:
             report.note(str(exc))
             return
@@ -232,7 +232,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         return replace(parent, retired=tuple(r for r in parent.retired if r.name not in done))
 
     try:
-        repolog.commit(client, repo_id, base, drop)
+        repolog.commit(client, repo_id, base, drop, started_from=repolog.start_of(head))
     except repolog.OutcomeUnknown as exc:
         report.note(str(exc))
         return
@@ -285,7 +285,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     floor = max(old)
     if floor > head.state.floor:
         try:
-            head = repolog.commit(client, repo_id, base, lambda state: replace(state, floor=max(floor, state.floor)))
+            head = repolog.commit(client, repo_id, base, lambda state: replace(state, floor=max(floor, state.floor)), started_from=repolog.start_of(head))
         except repolog.OutcomeUnknown as exc:
             report.note(str(exc))
             return
@@ -440,7 +440,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
             return replace(state, packs=kept + tuple(new), retired=state.retired + (repolog.Retired(list_name, digest, "replaced", seq),))
 
         try:
-            repolog.commit(client, repo_id, base, change)
+            repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
         except RuntimeError as exc:
             report.note(str(exc))
             return
@@ -553,7 +553,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
                                                                                    repolog.Retired(removed_list[0], removed_list[1], "removed", seq)))
 
         try:
-            repolog.commit(client, repo_id, base, change)
+            repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
         except RuntimeError as exc:
             report.note(str(exc))
             return

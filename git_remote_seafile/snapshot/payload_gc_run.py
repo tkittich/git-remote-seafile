@@ -589,7 +589,7 @@ def payload_gc(
         return replace(parent, indexes=(new_index,) if new_index else (), retired=retired, seen=dict(history.tips))
 
     try:
-        repolog.commit(client, rid, repo_path, change)
+        repolog.commit(client, rid, repo_path, change, started_from=repolog.start_of(head))
     except _Changed:
         raise common.SnapshotError(
             "the repository changed while the cleanup was working out what is unused (a push landed); nothing was taken out of use. Run again"

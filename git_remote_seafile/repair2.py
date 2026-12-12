@@ -116,7 +116,7 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
         return replace(parent, indexes=keep + (new_index,), retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
 
     try:
-        return repolog.commit(client, repo_id, base, change)
+        return repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
     except repolog.OutcomeUnknown as exc:
         raise UpgradeError(str(exc)) from exc
 
@@ -172,7 +172,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
                 return replace(parent, broken=tuple(n for n in parent.broken if n not in names))
 
             try:
-                won = repolog.commit(client, repo_id, base, clear)
+                won = repolog.commit(client, repo_id, base, clear, started_from=repolog.start_of(head))
             except repolog.OutcomeUnknown as exc:
                 raise UpgradeError(str(exc)) from exc
             return index_note + (f"Every packfile is there and every branch and tag can be read to the end; the record of {len(names)} broken ref(s) "
@@ -234,7 +234,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
                                  seen=parent.seen, taken_in=parent.taken_in)
 
         try:
-            won = repolog.commit(client, repo_id, base, change)
+            won = repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
         parts = [index_note.strip()] if index_note else []
