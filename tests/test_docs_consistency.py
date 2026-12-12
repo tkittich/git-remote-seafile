@@ -969,3 +969,21 @@ class TestDocumentedOptionsExist(unittest.TestCase):
                     continue
                 missing.append(f"{name}: {option}")
         self.assertEqual(missing, [], "guides name options the code does not have (cut or renamed?)")
+
+
+class TestNoGuideSendsAPersonToARemovedCommand(unittest.TestCase):
+    """A shipped guide may name a removed option only to say it is gone (UPGRADING, CHANGELOG, EDGE_CASES are not guides)."""
+
+    _GUIDES = ("README.md", "USER_GUIDE.md", "SNAPSHOT_GUIDE.md", "SFBLOB_GUIDE.md", "RUNBOOK.md", "AUTOMATION.md", "LIMITATIONS.md")
+    _REMOVED = ("gc --tail", "<url> --tail", "gc --prune", "--grace-days", "--payload-grace-days", "unlock --force <", "git-remote-seafile lock-status")
+
+    def test_no_guide_tells_a_person_to_run_a_removed_command(self):
+        found = []
+        for name in self._GUIDES:
+            path = _ROOT / name
+            if not path.is_file():
+                continue
+            for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+                if any(old in line for old in self._REMOVED) and "gone" not in line and "removed" not in line and "no longer" not in line:
+                    found.append(f"{name}:{number}: {line.strip()[:100]}")
+        self.assertEqual(found, [], "a guide names a command or option that 0.12 removed (say it is gone, or delete the sentence)")
