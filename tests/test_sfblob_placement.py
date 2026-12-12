@@ -1,0 +1,105 @@
+"""``sfblob get`` and another account's files (ISSUES_0.12 A1, placement.py): in place only below a top folder this account also put to; never under a dot name or a startup folder; never
+runnable; everything else under ``<store>-from-<account>/``.  Run with ``unittest``, not pytest."""
+
+from __future__ import annotations
+
+import os
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
+
+from git_remote_seafile.blob import cli_read, placement  # noqa: E402
+
+ALICE, BOB = "alice@auth.local", "bob@auth.local"
+
+
+class TheRule(unittest.TestCase):
+    def test_a_top_folder_is_its_first_part_and_a_root_is_not_a_folder(self):
+        self.assertEqual(placement.top_of("docs/a.txt"), "docs")
+        self.assertEqual(placement.top_of("+work/src/a.c"), "+work/src")
+        self.assertEqual(placement.top_of("a.txt"), "a.txt")
+
+    def test_dot_names_and_startup_folders_are_risky_at_any_depth(self):
+        for path in (".bashrc", "docs/.ssh/authorized_keys", "AppData/Roaming/x", "docs/Start Menu/Programs/Startup/x.lnk", "Library/LaunchAgents/x.plist"):
+            self.assertTrue(placement.risky(path), path)
+        self.assertFalse(placement.risky("docs/readme.txt"))
+
+
+class ThePlacement(_Cli):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        for rel in ("docs/a.txt", ".bashrc", "other/z.txt", "docs/.hidden", "run.sh"):
+            self.write(rel, rel.encode())
+        self.ok("put", "docs", ".bashrc", "other", "run.sh")
+        self.alice_layers = {layer.path.rpartition("/")[2] for layer in self.writer.read_store().valid_layers()}
+        self.write("docs/b.txt", b"bob's")
+        self.ok("put", "docs/b.txt")
+        real = self.store._listing
+
+        def with_modifier(path, **k):
+            listing = real(path, **k)
+            if listing is not None and "/layers/" in path:
+                for e in listing.entries:
+                    who = ALICE if e["name"] in self.alice_layers else BOB
+                    e["modifier_email"], e["modifier_name"] = who, who
+            return listing
+
+        self.store._listing = with_modifier                                            # type: ignore[method-assign]
+        self.addCleanup(setattr, self.store, "_listing", real)
+        self.me = BOB
+        real_me = cli_read._me
+        cli_read._me = lambda store: self.me
+        self.addCleanup(setattr, cli_read, "_me", real_me)
+        for rel in ("docs/a.txt", ".bashrc", "other/z.txt", "docs/.hidden", "run.sh", "docs/b.txt"):
+            (self.home / rel).unlink()
+
+    def test_get_dot_puts_only_what_is_safe_in_place_and_says_where_the_rest_went(self):
+        code, out, err = self.sf("get", ".")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.home / "docs/b.txt").read_bytes(), b"bob's")                       # his own file: in place
+        self.assertEqual((self.home / "docs/a.txt").read_bytes(), b"docs/a.txt")                  # Alice's, below a folder Bob also put to
+        self.assertFalse((self.home / "docs/.hidden").exists())                                   # a dot name: never in place for another account
+        self.assertFalse((self.home / ".bashrc").exists())
+        self.assertFalse((self.home / "other/z.txt").exists())
+        apart = [p for p in self.home.iterdir() if p.name.endswith("-from-alice-auth.local")]
+        self.assertEqual(len(apart), 1, list(self.home.iterdir()))
+        for rel, data in ((".bashrc", b".bashrc"), ("other/z.txt", b"other/z.txt"), ("docs/.hidden", b"docs/.hidden"), ("run.sh", b"run.sh")):
+            self.assertEqual((apart[0] / rel).read_bytes(), data, rel)
+        self.assertIn(f"written by {ALICE}", err)
+        self.assertIn("not put in place", err)
+
+    def test_the_account_that_wrote_everything_gets_everything_in_place_and_no_note(self):
+        self.me = ALICE
+        code, out, err = self.sf("get", ".")
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.home / ".bashrc").exists())
+        self.assertTrue((self.home / "other/z.txt").exists())
+        self.assertNotIn("not put in place", err)
+
+    @unittest.skipIf(os.name == "nt", "execute bits are a POSIX thing")
+    def test_another_accounts_file_is_never_made_runnable(self):
+        script = self.home / "docs" / "tool.sh"
+        script.write_bytes(b"#!/bin/sh\n")
+        script.chmod(0o755)
+        self.ok("put", "docs/tool.sh")
+        self.alice_layers = {layer.path.rpartition("/")[2] for layer in self.writer.read_store().valid_layers()}      # now Alice's too
+        script.unlink()
+        self.sf("get", "docs/tool.sh")
+        self.assertFalse(os.access(script, os.X_OK))
+
+    def test_a_file_asked_for_with_o_goes_where_the_person_said(self):
+        out_dir = self.elsewhere / "back"
+        out_dir.mkdir()
+        code, _o, err = self.sf("get", ".bashrc", "-o", str(out_dir))
+        self.assertEqual(code, 0, err)
+        self.assertEqual((out_dir / ".bashrc").read_bytes(), b".bashrc")
+        self.assertNotIn("not put in place", err)
+
+
+if __name__ == "__main__":
+    unittest.main()

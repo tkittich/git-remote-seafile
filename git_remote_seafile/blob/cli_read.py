@@ -11,14 +11,14 @@ from typing import Any
 
 from ..client import SeafileAPIError, SeafileConnectionError
 from ..git_util import with_execute_bits
-from . import names, overlay_ops, refs
+from . import names, overlay_ops, placement, refs
 from . import overlay as ov
 from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
 from .store import Store, StoreError, StoreTransportError
 from .names import is_link_or_junction
-from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _pure, _quote, _rescue_any, _sha256, _size, reading_at, _view_at, _what, _who_wrote)
+from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, Machine, Printer, _candidates, _folds_case, _me, _pure, _quote, _rescue_any, _sha256, _size, reading_at, _view_at, _what, _who_wrote)
 
 
 # ---- reading a name -----------------------------------------------------------------------------------------------------------------------------------
@@ -219,6 +219,14 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     fold = _folds_case(m)
     times = _FolderTimes()
     plans = [(typed, _resolve(m, entry, known, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
+    place: "placement.Placement | None" = None
+    apart_count: "dict[str, int]" = {}
+    if not args.output:                                                                      # -o DIR is the person's own choice of a place; anything else is checked for another account's files
+        me = _me(store)
+        if me is None:
+            p.note("Note: the server did not say which account this is, so files another account wrote could not be told apart; they are restored in place as always")
+        else:
+            place = placement.read(store, st, view, me, name)
     for typed, tgt in plans:
         if tgt.route == "name":                                                                 # a path needs no comment; a stored name says what it was taken for
             p.line(f"{typed}: used as a stored name ({tgt.name or 'the whole store'})")
@@ -251,6 +259,16 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 problems.append(f"{stored}: {exc}")
                 failed += 1
                 continue
+            account = place.other_account.get(stored) if place is not None else None
+            if account is not None and place is not None:                                    # another account's file, outside what this account also put to: never in place
+                dest_root = os.path.join(home, place.from_folder(account))
+                try:
+                    target = names.restore_path([c.lstrip("+") if i == 0 else c for i, c in enumerate(stored.split("/"))], dest_root, flavor)
+                except NamesError as exc:
+                    problems.append(f"{stored}: {exc}")
+                    failed += 1
+                    continue
+                apart_count[account] = apart_count.get(account, 0) + 1
             tpath = Path(str(target))
             line = f"restoring {stored} -> {tpath}"
             if args.dry_run:
@@ -289,7 +307,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     os.utime(tpath, ns=(mtime_ns, mtime_ns))
                 except (OverflowError, ValueError):                                          # a record may carry any integer
                     p.note(f"Note: {stored}: its stored time is not one this system can set; the file is restored with the time of now")
-                if executable and flavor == "posix":
+                if executable and flavor == "posix" and not (place is not None and stored in place.foreign):          # another account's file is never made runnable by a get
                     tpath.chmod(with_execute_bits(tpath.stat().st_mode))
             except (SeafileConnectionError, StoreTransportError) as exc:
                 problems.append(f"{stored}: the connection failed: {exc}")
@@ -329,6 +347,12 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.note(f"Note: some folder times were not set: {len(unset)} (first: {unset[0]})")
     for pr in problems:
         p.note(f"Skipped: {pr}")
+    if place is not None and not args.dry_run:
+        for account, count in sorted(apart_count.items()):
+            p.note(f"Note: {_n(count, 'file')} written by {account} {'was' if count == 1 else 'were'} not put in place: they are under {os.path.join(home, place.from_folder(account))} "
+                   f"(another account's file goes into your own folders only below a top folder you have also put to, never under a dot name or a startup folder); move what you want by hand")
+        if place.unknown:
+            p.note(f"Note: the server did not say who wrote {_n(len(place.unknown), 'file')}; they were restored in place as always")
     if transport:
         p.note("Hint: check your network connection and run the same command again; what is already there is skipped")
     if not args.dry_run:
