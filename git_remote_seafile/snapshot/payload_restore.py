@@ -3,7 +3,6 @@ from __future__ import annotations
 import errno
 import re
 from .. import git_util
-from . import payload_gc_run
 
 import json
 import os
@@ -74,33 +73,18 @@ def _retries_a_held_placement() -> bool:
     return os.name == "nt"
 
 
-def _download_aside(client: Any, rid: str, source_path: str, part: Path, size: int) -> bool:
-    """Read a copy a retention run set aside (``<sha>.gc-<run>``).  Read only; the caller checks the bytes."""
-    folder, _, sha = source_path.rpartition("/")
-    for entry in client.list_dir(rid, folder):
-        name = str(entry.get("name", ""))
-        match = payload_gc_run._ASIDE_NAME.match(name)
-        if match and match.group(1) == sha:
-            if client.download_file_to(rid, f"{folder}/{name}", part, max_bytes=size):
-                return True
-    return False
+def candidate_paths(client: Any, rid: str, base: str, sha: str) -> "list[str]":
+    """Where a copy of the object may be: every live name of it in the repository's index, and the old layout's place for a repository with no log.
 
-
-def take_back_aside(client: Any, rid: str, base: str, wanted: dict[str, int]) -> set[str]:
-    """Rename back the objects of *wanted* (``{sha: size}``) a retention run set aside; those now stored.
-
-    For a push that names them and has nothing under their name: a snapshot not yet pushed when the
-    run looked, whose source may since have changed.  Safe beside a retention run, which only ever
-    deletes aside names."""
-    for sha, size in wanted.items():
-        folder = f"{base}/{payload_upload.object_dir(sha)}"
-        for entry in client.list_dir(rid, folder):
-            match = payload_gc_run._ASIDE_NAME.match(str(entry.get("name", "")))
-            if match and match.group(1) == sha and entry.get("size") == size:
-                if client.rename_entry(rid, f"{folder}/{entry['name']}", sha):
-                    break
-    held = payload_upload._remote_objects(client, rid, base, set(wanted))
-    return {sha for sha, size in wanted.items() if held.get(sha) == size}
+    A copy is trusted only after its bytes hash right (the caller checks), so a name that holds something else just fails and the next is tried.
+    """
+    from git_remote_seafile import payload2
+    run = payload_upload._session(client, rid, base)
+    repo = payload_upload.repo_of(base)
+    paths = [payload2.object_path(repo, name) for name in run.names_for(sha)]
+    if run.head is None:
+        paths.append(f"{base}/objects/{sha[:2]}/{sha}")
+    return paths
 
 
 #: Seconds before each attempt after a failed transfer: a dropped link is back within these.
@@ -108,7 +92,7 @@ _DOWNLOAD_WAITS = (0.0, 2.0, 10.0, 30.0)
 
 
 def _download_verified(
-    client: Any, rid: str, source_path: str, dest: Path, item: dict[str, Any], scratch: Path
+    client: Any, rid: str, source_paths: "list[str]", dest: Path, item: dict[str, Any], scratch: Path
 ) -> str | None:
     """Fetch one object to ``dest`` via a temporary file; ``None`` on success, else why not.
 
@@ -130,20 +114,26 @@ def _download_verified(
             # A failed transfer leaves its bytes, and the retry continues them; a partial that hashed wrong was
             # deleted below, so the next attempt starts from byte 0 and never resumes the same bad bytes.
             held = part.stat().st_size if part.exists() else 0
-            if not (client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held)
-                    or _download_aside(client, rid, source_path, part, item["size"])):
+            found = False
+            for source_path in source_paths:          # every copy the index names, then the next: a bad one is not the end
+                if not client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held):
+                    part.unlink(missing_ok=True)
+                    held = 0
+                    continue
+                found = True
+                if part.stat().st_size != item["size"]:
+                    last = f"size {part.stat().st_size}, manifest says {item['size']}"
+                elif payload_upload._sha256_file(part) != item["sha256"]:
+                    last = "SHA-256 does not match the manifest"
+                else:
+                    verified = True
+                    break
                 part.unlink(missing_ok=True)
+                held = 0
+            if verified:
+                break
+            if not found:
                 return "object not found on the server"
-            if part.stat().st_size != item["size"]:
-                last = f"size {part.stat().st_size}, manifest says {item['size']}"
-                part.unlink(missing_ok=True)
-                continue
-            if payload_upload._sha256_file(part) != item["sha256"]:
-                last = "SHA-256 does not match the manifest"
-                part.unlink(missing_ok=True)
-                continue
-            verified = True
-            break
         except common.SnapshotError as exc:
             last = str(exc)
         except Exception as exc:  # transient network or API error: wait, then continue from where it stopped
@@ -436,7 +426,7 @@ def _restore_payload_files(
                             "this filesystem treats as the same as another file's)")
             continue
         print(f"downloading [{index}/{len(files)}] {rel} ({remote_ops.human_bytes(item['size'])})", flush=True)
-        why = _download_verified(client, rid, f"{base}/{payload_upload.object_dir(sha)}/{sha}", dest, item, scratch)
+        why = _download_verified(client, rid, candidate_paths(client, rid, base, sha), dest, item, scratch)
         if why is not None:
             problems.append(f"{rel}: {why}")
             continue

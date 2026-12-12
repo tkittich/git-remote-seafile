@@ -11,7 +11,7 @@ import re
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from . import lists2, repolog
+from . import lists2, payload2, repolog
 from .client import SeafileClient
 from .client_base import NotAFileError
 
@@ -22,7 +22,7 @@ KEEP_SECONDS = {"replaced": 1 * DAY, "removed": 30 * DAY}
 FLOOR_AGE = 90 * DAY
 
 #: What a list may make this tool delete: the old layout's packs and ref folders, and replaced packs of format 2.  Nothing else, whatever a list says.
-_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/)")
+_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2/[0-9a-f]{2}/[0-9a-f]{64}-\d+-[0-9a-f]{8}|lists2/index-\d+-[0-9a-f]{8})")
 _START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
 
 
@@ -96,6 +96,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         return
     # Only now, and only what the entry just read back no longer names.
     named = {p.name for p in won.state.packs} | {i.name for i in won.state.indexes}
+    live_objects: "set[str] | None" = None
     for item in due:
         report.forgotten += 1
         for name in lists[item.name]:
@@ -103,6 +104,19 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                 report.note(f"{name} is in a retired list and is not a name this tool deletes: left alone")
                 continue
             leaf = name.rsplit("/", 1)[-1]
+            if name.startswith("payload2/"):
+                if live_objects is None:
+                    try:
+                        live_objects = {n for ns in payload2.read_listing(client, repo_id, base, won.state.indexes).names.values() for n in ns}
+                    except Exception as exc:       # an index that cannot be read proves nothing about what is still named
+                        report.note(f"the large-file indexes could not be read ({exc}); no large file was deleted in this run")
+                        live_objects = set(leaf for ns in lists.values() for n in ns for leaf in [n.rsplit("/", 1)[-1]])
+                if leaf in live_objects:
+                    report.note(f"{name} is named by an index again: left alone")
+                    continue
+            if name.startswith("lists2/") and leaf in named:
+                report.note(f"{name} is named by the log again: left alone")
+                continue
             if name.startswith("objects/pack2/") and (leaf in named or leaf.removesuffix(".idx") + ".pack" in named):
                 report.note(f"{name} is named by the log again: left alone")
                 continue
@@ -159,6 +173,35 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         if not match or name in named or name in retired_names or entry.get("type") == "dir":
             continue
         if int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}"):
+            report.swept += 1
+    _sweep_large_files(client, repo_id, base, head.state, retired_names, report)
+
+
+def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report) -> None:
+    """Delete large-file uploads and index files that no entry names and that started below the floor (3.6.6)."""
+    try:
+        named = {n for names in payload2.read_listing(client, repo_id, base, state.indexes).names.values() for n in names}
+    except Exception as exc:           # an index that cannot be read proves nothing about what is named
+        report.note(f"the large-file indexes could not be read ({exc}); no large-file upload was swept in this run")
+        return
+    top = client.list_dir(repo_id, f"{base}/{payload2.FOLDER}", fresh=True)
+    for folder in top:
+        prefix = folder.get("name", "") if isinstance(folder, dict) else ""
+        if not re.fullmatch(r"[0-9a-f]{2}", prefix) or folder.get("type") != "dir":
+            continue
+        for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
+            name = entry.get("name", "") if isinstance(entry, dict) else ""
+            parsed = payload2.parse_name(name)
+            if parsed is None or name in named or name in retired_names or entry.get("type") == "dir":
+                continue
+            if parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}"):
+                report.swept += 1
+    live_lists = {i.name for i in state.indexes}
+    for entry in client.list_dir(repo_id, f"{base}/{lists2.FOLDER}", fresh=True):
+        name = entry.get("name", "") if isinstance(entry, dict) else ""
+        match = re.fullmatch(r"index-(\d+)-[0-9a-f]{8}", name)
+        if match and name not in live_lists and name not in retired_names and int(match.group(1)) < state.floor \
+                and _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{name}"):
             report.swept += 1
 
 

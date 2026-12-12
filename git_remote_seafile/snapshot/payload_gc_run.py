@@ -63,9 +63,6 @@ DEFAULT_GRACE_DAYS = 7.0
 #: A grace period shorter than this is refused: it would let a retention run
 #: delete what a snapshot run, started hours earlier, is about to reference.
 _MIN_GRACE_DAYS = 1.0
-#: ``<object or temporary>.gc-<run>``: set aside by a retention run.  Writers never count it as present.
-_ASIDE_NAME = re.compile(r"^([0-9a-f]{64}(?:\.part-[0-9a-f]+)?)\.gc-([0-9a-f]{16})$")
-_RUNS_DIR = "gc-runs"
 #: ``<ref>=<id>`` as a refusal prints it (``--payload-accept-rewrite``).
 _ACCEPT_VALUE = re.compile(r"^(refs/.+)=([0-9a-f]{12,64})$")
 
@@ -118,33 +115,6 @@ def _consent_problem(lost: list[_LostRef], accepted: list[str], keep: int | None
     return ("refusing to set aside or delete: " + "; ".join(problems)
             + ". Objects that only those snapshots need would otherwise be deleted after the grace period"
             + "".join(f"\n  {item.option()}    ({item.why})" for item in unnamed))
-
-
-def _run_times(client: Any, rid: str, base: str) -> dict[str, float]:
-    """``{run id: server mtime}`` of the retention runs that left a run file."""
-    times: dict[str, float] = {}
-    for entry in client.list_dir(rid, f"{base}/{_RUNS_DIR}"):
-        name, stamp = entry.get("name"), entry.get("mtime")
-        if (entry.get("type") != "dir" and isinstance(name, str) and re.fullmatch(r"[0-9a-f]{16}", name)
-                and isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and stamp > 0):
-            times[name] = float(stamp)
-    return times
-
-
-def _listed(client: Any, rid: str, path: str) -> bool:
-    folder, _, name = path.rpartition("/")
-    return any(entry.get("name") == name for entry in client.list_dir(rid, folder))
-
-
-def _start_run(client: Any, rid: str, base: str) -> tuple[str, dict[str, float]]:
-    """Write this run's file; its listed mtime is the only clock a deletion is timed on."""
-    run = os.urandom(8).hex()
-    client.mkdir_p(rid, f"{base}/{_RUNS_DIR}")
-    client.upload_file(rid, f"{base}/{_RUNS_DIR}", run, b"1\n", replace=True)
-    times = _run_times(client, rid, base)
-    if run not in times:
-        raise common.SnapshotError(f"{base}/{_RUNS_DIR}/{run} was written but is not listed; nothing was deleted")
-    return run, times
 
 
 def add_payload_gc_arguments(parser: Any) -> None:
@@ -403,7 +373,7 @@ def payload_verify(
     with tempfile.TemporaryDirectory(prefix="grs-payload-verify-") as td:
         for index, sha in enumerate(chosen, 1):
             why = payload_restore._download_verified(
-                client, rid, f"{base}/{payload_upload.object_dir(sha)}/{sha}", Path(td) / sha,
+                client, rid, payload_restore.candidate_paths(client, rid, base, sha), Path(td) / sha,
                 {"size": sizes[sha], "sha256": sha}, Path(td),
             )
             (Path(td) / sha).unlink(missing_ok=True)
@@ -483,7 +453,7 @@ def payload_gc(
     deleted.  It must not be combined with *delete*.
     """
     from . import remote_ops, runreport
-    from . import placement, payload_history
+    from . import payload_history
     if from_vault and delete:
         raise common.SnapshotError("internal error: a vault-only history cannot back a deletion")
     if grace_days < _MIN_GRACE_DAYS:
@@ -501,36 +471,41 @@ def payload_gc(
             "unreferenced. Resolve them (keep one ref, delete the copies; git-remote-seafile doctor on the "
             "vault's URL lists every one) and run again"
         )
-    partial_view = payload_guards._require_whole_history(client, rid, delete, check=not from_vault)
+    payload_guards._require_whole_history(client, rid, delete, check=not from_vault)
     if not from_vault:
         _require_room_for_history(client, rid, repo_path, allow_low_disk)
     seen = {} if from_vault else payload_guards.read_seen_tips(client, rid, base)
-    # Listed BEFORE the history is read: only an aside name seen here may be deleted below.
+    from dataclasses import replace
+
+    from git_remote_seafile import lists2, payload2, repolog
+    head = payload_upload._api(lambda: repolog.read_head(client, rid, repo_path), "reading the repository's log")
+    if head is None or head.seq < 0:
+        raise common.SnapshotError(
+            "this vault's repository is not in the 0.12 format, so its large files are not cleaned up through the log: run "
+            "'git-remote-seafile upgrade <url>' once (after updating every machine that uses it)"
+        )
+    state = head.state
+    seen = {} if from_vault else dict(state.seen)
+    listing = payload_upload._api(
+        lambda: payload2.read_listing(client, rid, repo_path, state.indexes), "reading the large-file indexes")
+    # What the folders hold now: a listed name whose file is gone or the wrong size is damage, not storage.
     stored: dict[str, int] = {}
-    changed: dict[str, float] = {}
-    aside: dict[str, int] = {}
-    others = 0
+    unnamed = 0
+    named = {name for names in listing.names.values() for name in names}
     for prefix in (f"{n:02x}" for n in range(256)):
         entries = payload_upload._api(
-            lambda p=prefix: client.list_dir(rid, f"{base}/objects/{p}"),
-            f"listing {base}/objects/{prefix}",
+            lambda p=prefix: client.list_dir(rid, f"{repo_path}/{payload2.FOLDER}/{p}"),
+            f"listing {repo_path}/{payload2.FOLDER}/{prefix}",
         )
         for entry in entries:
             name = entry.get("name", "")
             if entry.get("type") == "dir" or not isinstance(name, str):
-                others += 1
                 continue
             size = entry.get("size", 0)
-            size = size if isinstance(size, int) and not isinstance(size, bool) else 0
-            if _ASIDE_NAME.match(name):
-                aside[name] = size
-            elif _COLLECTABLE_NAME.match(name):
-                stored[name] = size
-                stamp = entry.get("mtime")
-                if isinstance(stamp, (int, float)) and not isinstance(stamp, bool) and stamp > 0:
-                    changed[name] = float(stamp)
+            if name in named:
+                stored[name] = size if isinstance(size, int) and not isinstance(size, bool) else 0
             else:
-                others += 1
+                unnamed += 1
     history = _hashes_in_history(None if from_vault else remote, vault, keep, seen)
     sizes_by_hash, commits, manifests = history.hashes, history.commits, history.manifests
     referenced = set(sizes_by_hash)
@@ -547,124 +522,82 @@ def payload_gc(
     print(f"history: {commits} commit(s), {manifests} distinct manifest(s), "
           f"{len(referenced)} referenced object(s)")
 
-    # A temporary is never referenced; the grace period keeps one that a run in
-    # progress is still writing.
-    unused = {name for name in stored if name[:64] not in referenced or len(name) > 64}
-    aside_of = {name: _ASIDE_NAME.match(name).group(1) for name in aside}      # type: ignore[union-attr]
-    wanted_back = {name for name, origin in aside_of.items() if len(origin) == 64 and origin in referenced}
-    missing = referenced - {name for name in stored if len(name) == 64} - {aside_of[n] for n in wanted_back}
-    grace = grace_days * 86400
+    unused = {name for name in stored if payload2.parse_name(name) and payload2.parse_name(name)[0] not in referenced}   # type: ignore[index]
+    gone = {name for name in named if name not in stored}
+    held_hashes = {payload2.parse_name(name)[0] for name in stored if payload2.parse_name(name)}   # type: ignore[index]
+    missing = referenced - held_hashes - set(state.lost)
 
-    def total(names: Any, sizes: dict[str, int]) -> str:
-        return remote_ops.human_bytes(sum(sizes[n] for n in names))
+    def total(names: Any) -> str:
+        return remote_ops.human_bytes(sum(stored[n] for n in names))
 
-    runs = payload_upload._api(lambda: _run_times(client, rid, base), f"listing {base}/{_RUNS_DIR}")
-    estimate = float(client.get_server_time())       # for the report only; a deletion uses a run file's time
-    old_aside = {n for n in aside if n not in wanted_back
-                 and estimate - runs.get(n.rsplit(".gc-", 1)[1], estimate) >= grace}
-    print(f"stored : {len(stored)} object(s), {total(stored, stored)} under {base}/objects")
-    print(f"in use : {len(stored) - len(unused)} object(s), {total(set(stored) - unused, stored)}")
-    print(f"unused : {len(unused)} object(s), {total(unused, stored)}")
-    payload_guards.say_undated(unused, changed)
-    print(f"set aside: {len(aside)} object(s), {total(aside, aside)}; for at least {grace_days:g} day(s) "
-          f"and unused (deletable): {len(old_aside)}, {total(old_aside, aside)}")
-    if wanted_back:
-        print(f"  {len(wanted_back)} set-aside object(s) are in use again; a restore (0.10.10 or later) reads "
-              "them where they are, and the next --payload-delete run renames them back")
-    if others:
-        print(f"other  : {others} entry(ies) that are not objects (left alone)")
+    print(f"stored : {len(stored)} object(s), {total(stored)} under {repo_path}/{payload2.FOLDER}")
+    print(f"in use : {len(stored) - len(unused)} object(s), {total(set(stored) - unused)}")
+    print(f"unused : {len(unused)} object(s), {total(unused)}")
+    if gone:
+        print(f"Warning: {len(gone)} object(s) the index lists are not on the server at all; the index drops them")
+    if unnamed:
+        print(f"unnamed: {unnamed} upload(s) that no index lists (a killed run's); `gc` sweeps them once they are old enough")
     if missing:
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
               f"the snapshots that need them cannot be restored")
     print(payload_guards.verification_note(client, rid, base))
 
     if not delete:
-        # Seed the history-rewrite fence: a report that read the *remote's*
-        # history and found no baseline writes the tips it saw, so the first
-        # delete run has something to compare against (ROADMAP S2).  Only
-        # when none exists — rewriting an existing baseline to current tips
-        # would mask a rewrite that happened since the last delete run — and
-        # never on the vault-only weekly report, whose tips may be stale.
-        if not seen and not from_vault and history.tips and not partial_view:
-            if payload_guards.write_seen_tips(client, rid, base, history.tips):      # a failed save has warned
-                print("fence baseline: recorded the ref tips this report saw (the "
-                      "first --payload-delete run compares against them)")
-        if unused or aside:
-            print("\nnothing changed (report only); --payload-delete sets unused objects aside now "
-                  "and deletes them once they have stayed aside and unused for the grace period")
+        if unused:
+            print("\nnothing changed (report only); --payload-delete takes unused objects out of use now "
+                  "and `gc` deletes them a month later")
         return 0
     if manifests == 0:
         raise common.SnapshotError(
             "found no payload manifest anywhere in the history, so every object would look "
-            "unreferenced; refusing to set aside or delete (wrong remote, or a fetch that "
+            "unreferenced; refusing to take any out of use (wrong remote, or a fetch that "
             "returned nothing?)"
         )
     problem = _consent_problem(history.dropped, accepted or [], keep, history.expired, accept_loss)
     if problem:
         raise common.SnapshotError(problem)
-    # The fence goes up before anything moves: a baseline saved after the deletes, and lost, left the next
-    # run comparing against older tips, so a rewrite made since was not seen and needed no consent.
-    if not payload_guards.write_seen_tips(client, rid, base, history.tips):
+    if not unused and not gone and dict(state.seen) == history.tips:
+        print("nothing to take out of use")
+        return 0
+    start = head.top + 1
+    keep_names = sorted(named - unused - gone)
+    retire_paths = sorted(f"{payload2.FOLDER}/{n[:2]}/{n}" for n in unused)
+    old_indexes = [f"{lists2.FOLDER}/{listed.name}" for listed in state.indexes]
+    # Written and read back before the entry that names them (3.6).
+    new_index = payload_upload._api(
+        lambda: payload2.write_index(client, rid, repo_path, start, keep_names) if keep_names else None, "writing the new index")
+    removed = payload_upload._api(
+        lambda: lists2.write_list(client, rid, repo_path, "removed", start, retire_paths) if retire_paths else None,
+        "writing the list of objects taken out of use")
+    replaced = payload_upload._api(
+        lambda: lists2.write_list(client, rid, repo_path, "replaced", start, old_indexes) if old_indexes else None,
+        "writing the list of replaced indexes")
+
+    def change(parent: "repolog.State | None", seq: int) -> "repolog.State":
+        if parent is None or parent.refs != state.refs or parent.indexes != state.indexes or parent.lost != state.lost:
+            raise _Changed()
+        retired = parent.retired
+        if removed:
+            retired += (repolog.Retired(removed[0], removed[1], "removed", seq),)
+        if replaced:
+            retired += (repolog.Retired(replaced[0], replaced[1], "replaced", seq),)
+        return replace(parent, indexes=(new_index,) if new_index else (), retired=retired, seen=dict(history.tips))
+
+    try:
+        repolog.commit(client, rid, repo_path, change)
+    except _Changed:
         raise common.SnapshotError(
-            f"the record of the ref tips ({base}/{payload_guards._SEEN_NAME}) could not be saved and read back, so a later "
-            "run could miss a rewritten history; nothing was set aside or deleted. Run again"
-        )
-    run, runs = payload_upload._api(lambda: _start_run(client, rid, base), "starting the retention run")
-    now = runs[run]
-
-    def where(name: str) -> str:
-        return f"{base}/{payload_upload.object_dir(name[:64])}/{name}"
-
-    restored = deleted = set_aside = 0
-    freed = 0
-    still_used: set[str] = set()      # run ids an aside name still carries
-    for name in sorted(aside):
-        origin, since = aside_of[name], name.rsplit(".gc-", 1)[1]
-        if name in wanted_back:
-            if origin not in stored and client.rename_entry(rid, where(name), origin):
-                restored += 1
-            else:
-                still_used.add(since)
-        elif since not in runs:
-            # Its run file is gone, so its age is unknown: it starts again under this run.
-            client.rename_entry(rid, where(name), f"{origin}.gc-{run}")
-            still_used.add(run)
-        elif now - runs[since] >= grace:
-            if client.delete_entry(rid, where(name)):
-                deleted += 1
-                freed += aside[name]
-            elif _listed(client, rid, where(name)):          # gone already: another run, or a writer took it back
-                raise common.SnapshotError(f"the server refused to delete {name}")
-        else:
-            still_used.add(since)
-    # Set aside what is unused and older than the grace period: a younger one may belong to a run
-    # that is still working.
-    for index, name in enumerate(sorted(unused), 1):
-        if now - changed.get(name, now) < grace:
-            continue
-        if not client.rename_entry(rid, where(name), f"{name}.gc-{run}"):
-            if _listed(client, rid, where(name)):
-                raise common.SnapshotError(f"the server refused to set aside {name}")
-            continue
-        set_aside += 1
-        still_used.add(run)
-        if index % 100 == 0:
-            print(f"set aside [{index}/{len(unused)}]", flush=True)
-    if set_aside:      # the grace period counts from the last rename, not from the start of a long run
-        client.upload_file(rid, f"{base}/{_RUNS_DIR}", run, b"2\n", replace=True)
-    # A run file nothing carries any more.  Only an old one: a younger one may be a run in progress.
-    for other, stamp in sorted(runs.items()):
-        if other not in still_used and (other == run or now - stamp >= grace):
-            client.delete_entry(rid, f"{base}/{_RUNS_DIR}/{other}")
-    swept = placement.sweep_probe_debris(client, rid, f"{base}/objects")
-    if swept:
-        print(f"removed {swept} file(s) a killed link probe left in {base}/objects")
-    if restored:
-        print(f"renamed back {restored} set-aside object(s) that are in use again")
-    print(f"set aside {set_aside} unused object(s); deleted {deleted} object(s), "
-          f"{remote_ops.human_bytes(freed)}; quota is released at once, disk after the library's history "
-          f"expires and the server's GC runs")
+            "the repository changed while the cleanup was working out what is unused (a push landed); nothing was taken out of use. Run again"
+        ) from None
+    except repolog.OutcomeUnknown as exc:
+        raise common.SnapshotError(f"{exc}; nothing is deleted until a later `gc` reads which") from None
+    print(f"took {len(unused)} unused object(s), {total(unused)}, out of use; `gc` deletes them a month later "
+          f"(quota is released then, disk after the library's history expires and the server's GC runs)")
     return 0
+
+
+class _Changed(Exception):
+    """The repository moved under a cleanup that had decided from its older state."""
 
 
 def payload_command(args: argparse.Namespace) -> int | None:

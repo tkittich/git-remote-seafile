@@ -549,7 +549,10 @@ class RemoteHelper:
         # git with a partial advertisement and a helper that then died; read
         # first, the failure is raised while the listing is still empty and git
         # sees a helper that failed, not one that answered wrongly.
-        head_content = self.client.get_file_text(self.repo_id, self._full_path("HEAD"))
+        # A file read under a folder that does not exist is a 403 or a 500 page on Seafile Professional (issue 6), and a path another
+        # first pusher is making right now looks like that: the folder is asked for first, and only its absence ("not found") is "no HEAD".
+        head_content = (self.client.get_file_text(self.repo_id, self._full_path("HEAD"))
+                        if self.client.dir_exists(self.repo_id, self._full_path("")) else None)
         self._advertised = dict(self._refs_cache)
 
         # A ref this clone fetched before, listed now but unreadable, is not "a planted file":

@@ -44,6 +44,8 @@ def main(argv: list[str] | None = None) -> int:
             except (OSError, ValueError):
                 pass
     gitrun.forget_config_reads()  # a caller may have changed config since the last run
+    from .. import payload2
+    payload2.reset()  # what a run knows of the repository's large files is read afresh
     raw = cli_checks.help_word_to_flag(sys.argv[1:] if argv is None else argv)
     if raw == ["--version"]:
         from .. import __version__
@@ -449,16 +451,19 @@ def run_command(args: argparse.Namespace) -> int:
                     git_dir, source, remote, remote_tip, commit or base or "",
                     manifest, jobs=args.payload_jobs,
                 )
-                remote_ops.push_snapshot(
-                    git_dir,
-                    source,
-                    remote,
-                    branch,
-                    commit or base or "",
-                    tree,
-                    base,
-                    message,
-                )
+                try:
+                    remote_ops.push_snapshot(
+                        git_dir,
+                        source,
+                        remote,
+                        branch,
+                        commit or base or "",
+                        tree,
+                        base,
+                        message,
+                    )
+                finally:
+                    payload_upload.end_of_push()
                 runreport.RUN_FACTS["pushed"] = True
                 if manifest is not None or pushed:
                     try:

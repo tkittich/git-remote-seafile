@@ -160,3 +160,86 @@ def check_rule(need: "set[str]", listed: "set[str]", lost: "tuple[str, ...]") ->
             f"{len(missing)} large file(s) of this push are not in the repository's payload index ({missing[0][:12]}...): "
             "push with 'git seafile-snapshot', which uploads them first"
         )
+
+
+# -- one run's view of the repository's large files ------------------------------------------------
+
+
+def object_folder(repo_path: str, sha: str) -> str:
+    return f"{repo_path.rstrip('/')}/{FOLDER}/{sha[:2]}"
+
+
+class Session:
+    """What a snapshot run knows about the repository's large files: the live names, and the names this run has uploaded and read back.
+
+    A name enters ``fresh`` only after its upload was read back at the right size; nothing names it until the index of this run is written
+    and a push puts that index in an entry.  An upload left by an earlier run is never adopted (3.4): it may have been named once, retired, and
+    have a delete on its way.
+    """
+
+    def __init__(self, client: SeafileClient, repo_id: str, repo_path: str) -> None:
+        self.client, self.repo_id, self.repo_path = client, repo_id, repo_path.rstrip("/")
+        head = repolog.read_head(client, repo_id, self.repo_path)
+        #: ``None`` for a repository with no log (the old layout, readable only).
+        self.head = head
+        self.start = 0 if head is None else head.top + 1
+        self.listing = Listing({}) if head is None else read_listing(client, repo_id, self.repo_path, head.state.indexes)
+        self.lost: tuple[str, ...] = () if head is None else head.state.lost
+        self.fresh: dict[str, str] = {}
+        self.index: "repolog.Listed | None" = None
+
+    def names_for(self, sha: str) -> "list[str]":
+        """Every name that may hold the object: this run's copy first, then the live ones."""
+        names = [self.fresh[sha]] if sha in self.fresh else []
+        return names + [n for n in self.listing.names.get(sha, []) if n not in names]
+
+    def held(self, wanted: "dict[str, int | None]") -> "dict[str, int]":
+        """``{sha: size}`` of the objects among *wanted* (``sha -> expected size or None``) that a listed name holds, and the size it holds.
+
+        Lists only the fan-out folders the hashes fall in (at most 256).  When several names exist, one at the expected size wins.
+        """
+        out: dict[str, int] = {}
+        if self.head is None:
+            return out
+        for prefix in sorted({sha[:2] for sha in wanted}):
+            folder = f"{self.repo_path}/{FOLDER}/{prefix}"
+            try:
+                entries = self.client.list_dir(self.repo_id, folder)
+            except SeafileAPIError as exc:
+                raise SeafileAPIError(f"listing {folder}: {exc}") from exc
+            sizes = {str(e.get("name")): e.get("size") for e in entries if e.get("type") != "dir"}
+            for sha in wanted:
+                if sha[:2] != prefix:
+                    continue
+                for name in self.names_for(sha):
+                    size = sizes.get(name)
+                    if isinstance(size, int) and not isinstance(size, bool):
+                        if sha not in out or size == wanted[sha]:
+                            out[sha] = size
+        return out
+
+    def note_uploaded(self, sha: str, name: str) -> None:
+        self.fresh[sha] = name
+
+    def make_index(self) -> "repolog.Listed | None":
+        """Write the index of this run's uploads once, and give it back for the push (``None`` when nothing was uploaded)."""
+        if self.index is None and self.fresh:
+            self.index = write_index(self.client, self.repo_id, self.repo_path, self.start, sorted(self.fresh.values()))
+        return self.index
+
+
+_SESSIONS: "dict[tuple[str, str], Session]" = {}
+
+
+def session(client: SeafileClient, repo_id: str, repo_path: str) -> Session:
+    """The run's session for this repository (made on first use)."""
+    key = (repo_id, repo_path.rstrip("/"))
+    found = _SESSIONS.get(key)
+    if found is None:
+        found = _SESSIONS[key] = Session(client, repo_id, repo_path)
+    return found
+
+
+def reset() -> None:
+    """Forget every session: a run is over, or the next one must read the repository afresh."""
+    _SESSIONS.clear()

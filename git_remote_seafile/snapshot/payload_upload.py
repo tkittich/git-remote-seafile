@@ -122,8 +122,14 @@ def payload_location(remote: str) -> tuple[str, str, str | None]:
     return parsed.library_name, parsed.repo_path.rstrip("/") + "/payload", parsed.server_url
 
 
-def object_dir(sha: str) -> str:
-    return f"objects/{sha[:2]}"
+def repo_of(base: str) -> str:
+    """The repository's path, from the payload folder's path that :func:`payload_location` gives."""
+    return base[: -len("/payload")] if base.endswith("/payload") else base
+
+
+def _session(client: Any, rid: str, base: str) -> Any:
+    from git_remote_seafile import payload2
+    return _api(lambda: payload2.session(client, rid, repo_of(base)), "reading the repository's large-file index")
 
 
 def _open_client(server_url: str | None) -> Any:
@@ -288,23 +294,14 @@ def find_payload_files(
 # -- the server side -----------------------------------------------------------
 
 
-def _remote_objects(client: Any, rid: str, base: str, shas: set[str]) -> dict[str, int]:
-    """``{sha: size}`` of the objects among *shas* the server already holds.
+def _remote_objects(client: Any, rid: str, base: str, shas: "set[str] | dict[str, int]") -> dict[str, int]:
+    """``{sha: size}`` of the objects among *shas* that a live name holds (with the size it holds).
 
-    Lists only the fan-out directories those hashes fall in (at most 256).
+    Given ``{sha: size}``, a copy at that size is preferred over one at another size.  Lists only the fan-out folders the hashes fall in.
     """
-    held: dict[str, int] = {}
-    for prefix in sorted({sha[:2] for sha in shas}):
-        entries = _api(
-            lambda p=prefix: client.list_dir(rid, f"{base}/objects/{p}"),
-            f"listing {base}/objects/{prefix}",
-        )
-        for entry in entries:
-            name = entry.get("name")
-            if isinstance(name, str) and name in shas and entry.get("type") != "dir":
-                size = entry.get("size", -1)
-                held[name] = size if isinstance(size, int) and not isinstance(size, bool) else -1
-    return held
+    wanted: dict[str, "int | None"] = {sha: (shas[sha] if isinstance(shas, dict) else None) for sha in shas}
+    session = _session(client, rid, base)
+    return _api(lambda: session.held(wanted), f"listing {repo_of(base)}/payload2")
 
 
 def _unchanged(source: Path, rel: str, size: int, mtime_ns: int) -> bool:
@@ -316,21 +313,18 @@ def _unchanged(source: Path, rel: str, size: int, mtime_ns: int) -> bool:
     return st.st_size == size and payload_mtime(st.st_mtime_ns) == mtime_ns
 
 
-def _commit_object(client: Any, rid: str, directory: str, temp: str, sha: str, size: int) -> bool:
-    """Give the verified temporary file its hash name, and say whether the object is stored.
+def _commit_object(client: Any, rid: str, directory: str, temp: str, name: str, size: int) -> bool:
+    """Give the verified temporary file its name (used once), and say whether the object is stored.
 
-    A rename onto a taken name makes ``<sha> (1)`` (CE 13.0.28): that copy is left alone, like every
-    other name this code did not just create.  Stored means the listing, after the rename, shows
-    a **file** named ``<sha>`` at the expected size (RESUME.md D1 step 5: no reply names anything).
-    A name held at another size is damage: the next run repairs it by overwriting (:func:`repair_object`);
-    nothing is deleted or renamed here.
+    Stored means the listing, after the rename, shows a **file** with that name at the expected size (RESUME.md D1 step 5: no reply names
+    anything).  The name is new, so a rename onto a taken one does not happen; if the server made a numbered copy anyway, nothing names it.
     """
     from . import payload_repair
     temp_path = f"{directory}/{temp}"
-    renamed = bool(client.rename_entry(rid, temp_path, sha))
-    stored = payload_repair._holds_object(client.list_dir(rid, directory), sha, size)
+    renamed = bool(client.rename_entry(rid, temp_path, name))
+    stored = payload_repair._holds_object(client.list_dir(rid, directory), name, size)
     if stored and not renamed:
-        client.delete_entry(rid, temp_path)          # our own part file: the object was put there by another writer
+        client.delete_entry(rid, temp_path)
     return stored
 
 
@@ -380,13 +374,15 @@ def _upload_all(
     under another content's name -- the failure that otherwise survives every
     later run, because "present at the right size" is all a listing can prove.
     """
-    from . import payload_repair, payload_restore
+    from git_remote_seafile import payload2
+    from . import payload_restore
     from . import remote_ops
+    repo = repo_of(base)
+    run = _session(client, rid, base)
     for prefix in sorted({sha[:2] for sha in todo}):
-        _api(lambda p=prefix: client.mkdir_p(rid, f"{base}/objects/{p}"),
-             f"creating {base}/objects/{prefix}")
+        _api(lambda p=prefix: client.mkdir_p(rid, f"{repo}/payload2/{p}"),
+             f"creating {repo}/payload2/{prefix}")
     order = sorted(todo, key=lambda sha: (-todo[sha]["size"], todo[sha]["path"]))
-    damaged = set(_remote_objects(client, rid, base, set(todo)))      # listed, and not at the right size (todo is what is not whole): repaired by overwriting
     local = threading.local()
     lock = threading.Lock()
     counter = [0]
@@ -417,27 +413,13 @@ def _upload_all(
                     f"uploading [{counter[0]}/{len(order)}] {rel} ({remote_ops.human_bytes(size)})",
                     flush=True,
                 )
-        directory = f"{base}/{object_dir(sha)}"
+        directory = payload2.object_folder(repo, sha)
+        name = payload2.object_name(sha, run.start)       # used once: an object is never uploaded over another, so a late delete cannot take a newer copy
         temp = f"{sha}{_PART_SUFFIX}{os.urandom(4).hex()}"
         try:
             worker = getattr(local, "client", None)
             if worker is None:
                 worker = local.client = _open_client(server_url)
-            if sha in damaged:
-                verdict = payload_repair.repair_object(worker, rid, directory, source, rel, sha, size, meter)
-                if verdict == "changed":
-                    changed.append(f"{rel}: changed while it was being copied for a repair; run again")
-                    changed_paths.append(rel)
-                    return None
-                if verdict.startswith("failed:"):
-                    failed.append(f"{rel}: {verdict[7:]}")
-                    return None
-                if verdict == "stored":
-                    with lock:
-                        uploaded[0] += size
-                    return None
-                if verdict == "present":
-                    return None
             try:
                 fh = open(payload_restore.extended_path(source / rel), "rb")
             except OSError as exc:
@@ -487,11 +469,12 @@ def _upload_all(
                 changed.append(f"{rel}: changed while it was being uploaded; run again")
                 changed_paths.append(rel)
                 return None
-            if not _commit_object(worker, rid, directory, temp, sha, size):
+            if not _commit_object(worker, rid, directory, temp, name, size):
                 worker.delete_entry(rid, f"{directory}/{temp}")
-                failed.append(f"{rel}: the server does not list the object under its name at its size; the next run repairs it")
+                failed.append(f"{rel}: the server does not list the object under its name at its size; the next run uploads it again")
             else:
                 with lock:
+                    run.note_uploaded(sha, name)
                     uploaded[0] += size
                     now = time.monotonic()
                     if now - last_pulse[0] >= _PULSE_SECONDS:
@@ -559,7 +542,6 @@ def verify_payload_before_push(
     Returns those objects (``sha256`` to size and a path), for the look after
     the push.
     """
-    from . import payload_restore
     span = f"{remote_tip}..{tip}" if remote_tip else tip
     listed = gitrun.git(git_dir, source, ["rev-list", span], cwd=source, check=False)
     if listed.returncode != 0:
@@ -598,10 +580,10 @@ def verify_payload_before_push(
     library, base, server_url = payload_location(remote)
     client = _api(lambda: _open_client(server_url), "opening the Seafile client")
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
-    held = _remote_objects(client, rid, base, set(needed))
+    held = _remote_objects(client, rid, base, needed)
     missing = {sha for sha, size in needed.items() if held.get(sha) != size}
-    missing -= payload_restore.take_back_aside(client, rid, base, {sha: needed[sha] for sha in missing})
     if not missing:
+        _hand_over_index(client, rid, base)
         return named
     current = {item["sha256"]: item for item in (manifest or {}).get("files", [])}
     redo = {
@@ -613,7 +595,7 @@ def verify_payload_before_push(
         print(f"re-uploading {len(redo)} payload object(s) that went missing before the push",
               flush=True)
         _upload_all(client, rid, server_url, base, source, redo, jobs)
-        after = _remote_objects(client, rid, base, set(redo))
+        after = _remote_objects(client, rid, base, {sha: item["size"] for sha, item in redo.items()})
         missing -= {sha for sha, item in redo.items() if after.get(sha) == item["size"]}
     if missing:
         sample = ", ".join(sorted(owners[sha] for sha in missing)[:5])
@@ -622,7 +604,24 @@ def verify_payload_before_push(
             f"missing from the server and the source no longer has them (e.g. {sample}); a "
             "restore of those snapshots would fail. Not pushing"
         )
+    _hand_over_index(client, rid, base)
     return named
+
+
+def end_of_push() -> None:
+    """The push is over, landed or not: the handed-over index is spent and the next run reads the repository afresh."""
+    from git_remote_seafile import payload2
+    os.environ.pop(payload2.HANDOFF_ENV, None)
+    payload2.reset()
+
+
+def _hand_over_index(client: Any, rid: str, base: str) -> None:
+    """Write the index of this run's uploads and give it to the push, which the helper checks the one rule against (3.4)."""
+    from git_remote_seafile import payload2
+    run = _session(client, rid, base)
+    listed = _api(run.make_index, "writing the large-file index")
+    if listed is not None:
+        os.environ[payload2.HANDOFF_ENV] = f"{listed.name}:{listed.sha256}"
 
 
 def verify_payload_after_push(
@@ -643,7 +642,6 @@ def verify_payload_after_push(
     a snapshot just pushed cannot be restored without it.  ``pushed`` covers the
     older snapshots the same push carried, which ``manifest`` does not name.
     """
-    from . import payload_restore
     current = {item["sha256"]: item for item in (manifest or {}).get("files") or []}
     needed = {**pushed, **{sha: (item["size"], item["path"]) for sha, item in current.items()}}
     if not needed:
@@ -651,22 +649,8 @@ def verify_payload_after_push(
     library, base, server_url = payload_location(remote)
     client = _api(lambda: _open_client(server_url), "opening the Seafile client")
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
-    held = _remote_objects(client, rid, base, set(needed))
+    held = _remote_objects(client, rid, base, {sha: size for sha, (size, _) in needed.items()})
     missing = {sha for sha, (size, _) in needed.items() if held.get(sha) != size}
-    missing -= payload_restore.take_back_aside(client, rid, base, {sha: needed[sha][0] for sha in missing})
-    if not missing:
-        return
-    redo = {
-        sha: current[sha] for sha in missing
-        if sha in current and _unchanged(source, current[sha]["path"],
-                                         current[sha]["size"], current[sha]["mtime_ns"])
-    }
-    if redo:
-        print(f"re-uploading {len(redo)} payload object(s) that went missing during the push "
-              "(a --payload-delete on another machine?)", flush=True)
-        _upload_all(client, rid, server_url, base, source, redo, jobs)
-        after = _remote_objects(client, rid, base, set(redo))
-        missing -= {sha for sha, item in redo.items() if after.get(sha) == item["size"]}
     if missing:
         sample = ", ".join(sorted(needed[sha][1] for sha in missing)[:5])
         older = sum(1 for sha in missing if sha not in current)

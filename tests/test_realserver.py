@@ -1148,8 +1148,12 @@ class SharedUserTests(_RealServerFixture):
                 # Inside the repository no copy may stay: its folders are the helper's
                 # own, so a copy of one is removed.
                 names = [e["name"] for e in self.client.list_dir(self.rid, "/" + path)]
-                self.assertFalse([n for n in names if " (" in n or "SFConflict" in n],
-                                 f"the race left copies in /{path}: {names}")
+                # Two first pushers that make the folder `log` at the same moment leave `log (1)`: nobody's name, and it must hold nothing
+                # (the loser's entry goes to the plain `log`, where it is read back).  It is clutter, not damage (EDGE_CASES.md section 11).
+                copies = [n for n in names if " (" in n or "SFConflict" in n]
+                for copy in copies:
+                    self.assertRegex(copy, r"^(log|objects|lists2|payload2|refs) \(\d+\)$", f"a copy of something that is not a folder of the log: {names}")
+                    self.assertEqual(self.client.list_dir(self.rid, f"/{path}/{copy}"), [], f"{copy} holds files")
                 # Above it the folders are the ones a person named (`repo`, `race<N>`),
                 # and a copy of one is named and left, not removed (the maintainer's
                 # review of 0fca23d).  A simultaneous mkdir leaves `repo (1)` in
@@ -1365,7 +1369,8 @@ class LargeListingTests(_RealServerFixture):
                     self.client.upload_file(self.rid, folder, name, b"x", replace=True)
                     return
                 except SeafileAPIError as exc:
-                    if "429" not in str(exc) or attempt == 5:
+                    # 429 is the throttle; a bare 500 "Internal error" came once under the same load (Pro 13.0.29, 2026-12-12).
+                    if not ("429" in str(exc) or "HTTP 500" in str(exc)) or attempt == 5:
                         raise
                     time.sleep(1.0 + attempt)
 
