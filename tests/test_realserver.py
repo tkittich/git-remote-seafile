@@ -1486,7 +1486,7 @@ class UpgradeRealServerTests(_RealServerFixture):
         started = time.monotonic()
         result = upgrade2.upgrade(self.client, self.rid, repo, say=said.append)
         took = time.monotonic() - started
-        print(f"\nMEASURED (upgrade, {self._edition_label()}): {self.PACKS} packs upgraded in {took:.1f} s; {len(said)} steps said")
+        print(f"\nMEASURED (upgrade, {'Pro' if _server_is_pro(self.client) else 'CE'} {_server_info(self.client).get('version', '?')}): {self.PACKS} packs upgraded in {took:.1f} s; {len(said)} steps said")
         self.assertIn("Upgraded", result)
         head = repolog.read_head(self.client, self.rid, repo)
         self.assertEqual((head.seq, head.state.refs), (0, {"refs/heads/main": tip}))
