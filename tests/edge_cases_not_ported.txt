@@ -4,5 +4,4 @@ module:test_e2e_stale_clone_pack
 module:test_pack_split
 module:test_r61_commands
 module:test_repair
-module:test_write_sites
 module:test_e2e_unreadable_advertised_ref

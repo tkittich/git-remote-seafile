@@ -24,7 +24,6 @@ include PAYLOAD.md
 include CODE_OF_CONDUCT.md
 include THREAT_MODEL.md
 include SFBLOB_GUIDE.md
-include BLOB_GUIDE.md
 include pyproject.toml
 
 # The typing marker (PEP 561): without it a downstream type checker reads

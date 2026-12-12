@@ -142,8 +142,7 @@ Why not just keep the repository in a synced folder, a bare repo, a bundle or a 
 - [User's Guide (USER_GUIDE.md)](USER_GUIDE.md): Full walkthrough of setup, configuration files, multi-account usage, and dual-remote (GitHub + Seafile) setups.
 - [Known limitations (USER_GUIDE.md §14)](USER_GUIDE.md#known-limitations-and-what-they-mean-for-you): The places the tool, Git or Seafile stops short — advisory locking, request and object size limits (including Git for Windows and 4 GiB files), encrypted libraries, tested-server scope, snapshot caveats — and what each means for you.
 - [Snapshot Guide (SNAPSHOT_GUIDE.md)](SNAPSHOT_GUIDE.md): How to take, restore and verify a snapshot with `git seafile-snapshot`, and what it costs.
-- [sfblob Guide (SFBLOB_GUIDE.md)](SFBLOB_GUIDE.md): the 0.12 commands (`init root put get ls delete undo status config migrate`): files kept by name on a library, deletes you can undo, space freed when you run `sfblob free`, `migrate` from 0.11. Not reachable as `sfblob` until the release switch.
-- [Blob Guide (BLOB_GUIDE.md)](BLOB_GUIDE.md): Keep large files on a library under their SHA-256 and get them back verified, with `seafile-blob` (`sfblob`).
+- [sfblob Guide (SFBLOB_GUIDE.md)](SFBLOB_GUIDE.md): the 0.12 commands (`init root put get ls delete undo status config migrate`): files kept by name on a library, deletes you can undo, space freed when you run `sfblob free`, `migrate` from 0.11.
 - [Automation & AI Agents (AUTOMATION.md)](AUTOMATION.md): The one-page contract for schedulers, scripts and agents — exit codes, message levels, `--json`, `jq` recipes, and which commands an agent may run without asking.
 - [Upgrading (UPGRADING.md)](UPGRADING.md): What may change for you from one release to the next.
 - [Changelog (CHANGELOG.md)](CHANGELOG.md): What changed in each release.
@@ -227,7 +226,7 @@ sfblob free                             # the only command that frees space, onc
 sfblob status                           # is it all right, and what to type next
 ```
 
-The 0.12 commands are not reachable as `sfblob` until the release switch (the maintainer's decision). 0.11's commands are gone; `sfblob upgrade` brings a store made by 0.11 up to date, and a reference `sha256:...` of 0.11 still fetches its bytes (`sfblob get sha256:... -o PATH`). It is meant for large, rarely-read data that a team already keeps on Seafile, not as a general object store: read [the sfblob Guide](SFBLOB_GUIDE.md), including [what to know before you rely on it](SFBLOB_GUIDE.md#9-what-to-know-before-you-rely-on-it).
+0.11's commands are gone; `sfblob upgrade` brings a store made by 0.11 up to date, and a reference `sha256:...` of 0.11 still fetches its bytes (`sfblob get sha256:... -o PATH`). It is meant for large, rarely-read data that a team already keeps on Seafile, not as a general object store: read [the sfblob Guide](SFBLOB_GUIDE.md), including [what to know before you rely on it](SFBLOB_GUIDE.md#9-what-to-know-before-you-rely-on-it).
 
 ### Diagnostics for the Seafile desktop client
 
