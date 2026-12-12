@@ -609,6 +609,9 @@ def _cmd_doctor(rest: list[str]) -> int:
         sys.stderr.write("Error: --create-library, --set-history and --accept-rollback need a <seafile://url> to act on\n")
         return 2
     if "--accept-rollback" in rest:
+        if set_history is not None or "--create-library" in rest:
+            sys.stderr.write("Error: --accept-rollback is run on its own; --create-library and --set-history are ignored beside it, so they are refused: run them in a separate command\n")
+            return 2
         return _accept_rollback(url)
     return _doctor(url, create_library="--create-library" in rest, set_history=set_history)
 

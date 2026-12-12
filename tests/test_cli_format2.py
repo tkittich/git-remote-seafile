@@ -147,3 +147,14 @@ class GcSaysTheHistoryLimitTests(unittest.TestCase):
     def test_the_limit_is_said_and_a_missing_history_is_warned_about(self):
         self.assertIn("the library keeps 30 days of history: what gc deletes can be put back from the library's trash until then", self.run_gc(30))
         self.assertIn("Warning: the library keeps no history", self.run_gc(0))
+
+
+class DoctorAcceptRollbackAloneTests(unittest.TestCase):
+    def test_the_options_it_would_ignore_are_refused(self):
+        import contextlib
+        import io
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            code = cli._cmd_doctor(["seafile://l/p", "--accept-rollback", "--set-history", "30"])
+        self.assertEqual(code, 2)
+        self.assertIn("--accept-rollback is run on its own", err.getvalue())

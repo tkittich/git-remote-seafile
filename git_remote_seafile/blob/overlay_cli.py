@@ -104,7 +104,7 @@ class Command:
 
 
 COMMANDS = {"init": Command(cmd_init), "upgrade": Command(cmd_migrate), "migrate": Command(cmd_migrate), "free": Command(cmd_free, dry_run=False), "root": Command(cmd_root), "put": Command(cmd_put), "get": Command(cmd_get),
-            "delete": Command(cmd_delete), "undo": Command(cmd_undo), "config": Command(cmd_config), "status": Command(cmd_status), "ls": Command(cmd_ls)}
+            "delete": Command(cmd_delete), "undo": Command(cmd_undo), "config": Command(cmd_config), "status": Command(cmd_status), "ls": Command(cmd_ls, dry_run=False)}
 
 
 VERBS = tuple(COMMANDS)
