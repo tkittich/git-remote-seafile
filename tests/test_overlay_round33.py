@@ -7,6 +7,7 @@ import json
 import pathlib
 import sys
 import unittest
+from git_remote_seafile.blob.overlay_put import OverlayWriter
 import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -104,7 +105,7 @@ class TheConfirmWitness(_Cli):
         self.stub.files[self.rid][f"{key}.gc-0a1b2c3d"] = self.stub.files[self.rid].pop(key)     # then Y was quarantined
         self.stub.touch(self.rid, key, f"{key}.gc-0a1b2c3d")
         self.write("tree/y.txt", y_bytes)
-        real_upload, real_drop = batch_put.upload, batch_put.drop_copies
+        real_upload = batch_put.upload
         confirmed: "list[int]" = []
 
         def upload_lost_then_lag(writer, wanted, pending_id):
@@ -117,11 +118,14 @@ class TheConfirmWitness(_Cli):
             self.stub.lagging_replica(snap)
             return moved
 
-        def caught_up(writer, listed, digests):
-            self.stub.lag.clear()
-            return real_drop(writer, listed, digests)
+        real_confirm = OverlayWriter.presence_by_folder
 
-        with unittest.mock.patch.object(batch_put, "upload", upload_lost_then_lag), unittest.mock.patch.object(batch_put, "drop_copies", caught_up):
+        def caught_up(writer, objects, root=None, listed=None):
+            seen = real_confirm(writer, objects, root, listed)
+            self.stub.lag.clear()                                       # the replica catches up right after the confirm
+            return seen
+
+        with unittest.mock.patch.object(batch_put, "upload", upload_lost_then_lag), unittest.mock.patch.object(OverlayWriter, "presence_by_folder", caught_up):
             code, out, err = self.sf("put", "tree")
         self.stub.lag.clear()
         self.assertTrue(confirmed, "Y must reach the confirm, or this test proves nothing")

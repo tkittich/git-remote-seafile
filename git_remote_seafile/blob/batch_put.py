@@ -6,7 +6,7 @@ reports as it always did.  So any failure of any request only ends the batching.
 
 * each part is read into memory once, hashed, compared with the digest the put took first, and **that buffer** is sent (a source edited in place cannot get a name);
 * over plain http (``verify_by_download``) what landed in staging is read back by zip and only the bytes that hash to their name are moved (STORE.md D8);
-* a name is moved only when listed in staging at its size; a taken destination is numbered by the server, and ``<sha> (N)`` copies with the object's file id are deleted after the confirm;
+* a name is moved only when listed in staging at its size; a taken destination is numbered by the server, and a ``<sha> (N)`` copy is left for ``free`` (it sets the copy aside under a name of its own and decides it from a proved listing: ISSUES_0.12 A10);
 * the staging folder is removed when the batch ends, also on an error; what a killed put leaves is the housekeeper's (``sweep_staging``, in ``housekeeping auto`` only).
 """
 
@@ -125,18 +125,3 @@ def _batches(items: "list[tuple[Any, str, int]]", limit: int = 0) -> "list[list[
     if cur:
         out.append(cur)
     return out
-
-
-def drop_copies(writer: Any, listed: "dict[str, dict[str, dict[str, Any]]]", digests: "list[str]") -> None:
-    """After the proved confirm: delete ``<sha> (N)`` beside ``<sha>`` when the two have **one file id** (F8: the same bytes), for the objects just moved.  *listed* is what the confirm listed, by
-    fan-out folder: no folder is listed again.  Best effort."""
-    store, client, repo = writer.store, writer.client, writer.repo
-    wanted = set(digests)
-    for entries in listed.values():
-        for name, entry in entries.items():
-            m = re.fullmatch(r"([0-9a-f]{64}) \(\d+\)", name)
-            if m and m.group(1) in wanted and m.group(1) in entries and entry.get("id") and entry.get("id") == entries[m.group(1)].get("id"):
-                try:
-                    client.delete_file_checked(repo, f"{store.blob_dir(m.group(1))}/{name}")
-                except Exception:                                  # noqa: BLE001 - a copy left is collected later; the put is not failed for it
-                    continue

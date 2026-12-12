@@ -41,18 +41,52 @@ class TheNumberedCopies(_Left):
             h.writer.write_named("gc/runs", "0a1b2c3d.json", b"{}")           # the run's witness
         self.assertTrue(gc._collect_copies(h, report, gc.Outcome(), gc._inventory(h, None), lambda: False))
 
-    def test_a_copy_beside_its_original_stays(self):
+    def dups(self) -> "list[str]":
+        return [p for p in self.stub.files[self.rid] if ".dup-" in p]
+
+    def test_a_copy_beside_a_proved_original_is_set_aside_and_freed_by_its_own_name(self):
         sha = hashlib.sha256(b"alpha").hexdigest()
         self.seed(self.key(sha) + " (1)", b"alpha")
         self.collect({sha})
-        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
-        self.assertIn(self.key(sha), self.stub.files[self.rid])
+        self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+        self.assertEqual(self.dups(), [])
+        self.assertEqual(self.stub.files[self.rid][self.key(sha)], b"alpha")
 
-    def test_a_file_with_other_bytes_under_a_numbered_name_stays(self):
+    def test_a_file_with_other_bytes_under_a_numbered_name_is_freed_when_the_original_is_proved(self):
         sha = hashlib.sha256(b"alpha").hexdigest()
         self.seed(self.key(sha) + " (1)", b"somebody else's")
         self.collect({sha})
-        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+        self.assertEqual(self.dups(), [])
+        self.assertEqual(self.stub.files[self.rid][self.key(sha)], b"alpha")
+
+    def test_a_copy_beside_a_damaged_original_is_kept_under_its_own_name_and_nothing_else_is_touched(self):
+        sha = hashlib.sha256(b"alpha").hexdigest()
+        self.stub.files[self.rid][self.key(sha)] = b"damaged"                      # the original does not hash right
+        self.seed(self.key(sha) + " (1)", b"alpha")
+        self.collect({sha})
+        self.assertEqual(self.stub.files[self.rid][self.key(sha)], b"damaged")
+        self.assertEqual([self.stub.files[self.rid][p] for p in self.dups()], [b"alpha"])
+        self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+
+    def test_a_dup_a_late_rename_left_is_decided_by_the_next_run(self):
+        sha = hashlib.sha256(b"alpha").hexdigest()
+        self.seed(self.key(sha) + ".dup-0000aaaa-7", b"alpha")                      # an earlier run's, landed after it looked
+        self.collect({sha})
+        self.assertEqual(self.dups(), [])
+
+    def test_a_dup_whose_original_is_gone_is_given_the_name_back_when_its_bytes_hash_right(self):
+        sha = hashlib.sha256(b"gamma").hexdigest()
+        self.seed(self.key(sha) + ".dup-0000aaaa-7", b"gamma")
+        self.collect({sha})
+        self.assertEqual(self.stub.files[self.rid].get(self.key(sha)), b"gamma")
+        self.assertEqual(self.dups(), [])
+
+    def test_a_dup_with_bad_bytes_and_no_original_is_kept(self):
+        sha = hashlib.sha256(b"gamma").hexdigest()
+        self.seed(self.key(sha) + ".dup-0000aaaa-7", b"not gamma")
+        self.collect({sha})
+        self.assertNotIn(self.key(sha), self.stub.files[self.rid])
+        self.assertEqual(len(self.dups()), 1)
 
     def test_a_kept_object_found_only_as_a_copy_gets_its_name_back(self):
         sha = hashlib.sha256(b"gamma").hexdigest()
@@ -116,8 +150,8 @@ class TheNumberedCopies(_Left):
         sha = hashlib.sha256(b"alpha").hexdigest()
         self.seed(self.key(sha) + " (1)", b"alpha")
         code, out, err = self.sf("free")
-        self.assertIn("numbered copy(ies) in blobs/ that nothing needs are left", out + err)
-        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+        self.assertIn("freed 1 duplicate(s)", out + err)
+        self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
 
 
 class TheStagingFolderIsSeen(_Left):

@@ -81,7 +81,6 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("servertest.py", "write_once_problem"): (2, CLEANUP),
     ("client_files.py", "rename_entry_result"): (2, "the rename is applied; only the name it landed under is unknown, which the caller handles"),
     ("blob/batch_put.py", "upload"): (1, CLEANUP),
-    ("blob/batch_put.py", "drop_copies"): (1, CLEANUP),
     ("blob/opening.py", "quota_warning"): (1, ADVICE),
     ("blob/cli_common.py", "_quota_full"): (1, ADVICE),
     ("blob/cli_status.py", "_store_status"): (1, ADVICE),

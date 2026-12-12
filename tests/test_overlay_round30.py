@@ -8,6 +8,7 @@ import json
 import pathlib
 import sys
 import unittest
+from git_remote_seafile.blob.overlay_put import OverlayWriter
 import unittest.mock
 import zipfile
 
@@ -65,13 +66,14 @@ class TheBatchedPutIsProved(_Cli):
             self.stub.lagging_replica(snap)
             return moved
 
-        real_drop = batch_put.drop_copies
+        real_confirm = OverlayWriter.presence_by_folder
 
-        def caught_up(writer, root, digests):
+        def caught_up(writer, objects, root=None, listed=None):
+            seen = real_confirm(writer, objects, root, listed)
             self.stub.lag.clear()                                       # the replica catches up right after the confirm
-            return real_drop(writer, root, digests)
+            return seen
 
-        with unittest.mock.patch.object(self.store.client, "upload_parts", without_y), unittest.mock.patch.object(batch_put, "upload", upload_then_lag),                 unittest.mock.patch.object(batch_put, "drop_copies", caught_up):
+        with unittest.mock.patch.object(self.store.client, "upload_parts", without_y), unittest.mock.patch.object(batch_put, "upload", upload_then_lag), unittest.mock.patch.object(OverlayWriter, "presence_by_folder", caught_up):
             code, out, err = self.sf("put", "tree")
         self.stub.lag.clear()
         named = any(y in json.dumps(fmt.decode(k.split(self.store.root + "/", 1)[1], v)) for k, v in self.stub.files[self.rid].items() if "/layers/" in k)

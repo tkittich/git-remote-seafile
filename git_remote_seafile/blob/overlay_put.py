@@ -682,7 +682,6 @@ class OverlayWriter:
                 seen = self.presence_by_folder(list(moved), after, listed=listed)
                 presence = {k: v for k, v in presence.items() if k not in wanted}
                 presence.update({k: v for k, v in seen.items() if k in wanted})
-                batch_put.drop_copies(self, listed, moved)
         sent = self._upload_large(hashed, presence)
         for index, (spec, digest, size) in enumerate(hashed):
             if sent.get(digest) is spec:                          # this file was the one uploaded, and checked there; another of the same bytes is read again below

@@ -464,6 +464,7 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
 
 
 _COPY = re.compile(r"([0-9a-f]{64}) \((\d+)\)")
+_DUP = re.compile(r"([0-9a-f]{64})\.dup-([^ /()]+)-(\d+)")           # a numbered copy this sweep set aside under a name of its own: ``<sha>.dup-<run>-<k>``, never used twice
 
 
 def _witnessed_root(hk: "Housekeeper", run: str) -> freshness.Listing:
@@ -487,18 +488,25 @@ COPY_READ_LIMIT = 256 * 1024 * 1024
 
 
 def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", inventory: "dict[str, dict[str, dict[str, Any]]]", out_of_time: "Callable[[], bool]") -> bool:
-    """**Numbered copies ``<sha> (N)`` in ``blobs/``.**  The server makes one when two writes meet a taken name; no writer relies on it.  **Nothing is deleted here** (round 33: every way of
-    proving a listing new enough to delete from was wrong once, and what is at stake is only space):
+    """**Numbered copies ``<sha> (N)`` in ``blobs/``.**  The server makes one when two writes meet a taken name; no writer relies on it.  Nothing is ever deleted *by the name the server
+    gave* (round 33: a delete or a repeated delete of ``<sha> (1)`` can land on a newer file of that name).  The protocol (``Q-Copy``, ISSUES_0.12 A10, model-checked over every interleaving
+    with a lagging replica, a late rename, a concurrent put and a concurrent run):
 
     * a copy that is the **only file of an object the keep set names** is downloaded, hashed and renamed back (a rename onto a name that exists only makes another copy);
-    * any other copy is left, and the run says how many there are.
+    * any other copy beside a listed ``<sha>`` is **renamed to a name of its own**, ``<sha>.dup-<run>-<k>``, which no one ever uses again;
+    * the folder is listed again through a witness written **after** the renames (a sent rename is not a landed one), and each ``.dup-`` name shown is decided: it is **deleted by its own
+      name** when ``<sha>`` is listed with the same file id, or when ``<sha>`` is downloaded and hashes right; it is renamed back onto ``<sha>`` when that name is gone and its own bytes hash
+      right; in every other case it stays and the run says so.  A rename that lands late is found by the next run, which decides it the same way.
 
     ``False`` when a folder was not looked at to the end (time, no fresh root, a failed request): the sweep is then not done."""
     store, client = hk.store, hk.client
-    folders = sorted(xx for xx, names in inventory.items() if any(_COPY.fullmatch(n) for n in names))
-    restored = 0
+    folders = sorted(xx for xx, names in inventory.items() if any(_COPY.fullmatch(n) or _DUP.fullmatch(n) for n in names))
+    restored = freed = set_aside = 0
+    freed_bytes = 0
     spare: "list[str]" = []
+    kept: "list[str]" = []
     complete = True
+    counter = 0
     for xx in folders:
         if out_of_time():
             complete = False
@@ -507,6 +515,7 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
             # a root of its own for every folder: our own rename changes the ids above it
             entries = hk.writer.proved_entries(_witnessed_root(hk, report.run), xx)
             renamed: "list[str]" = []
+            aside = 0
             for name in sorted(entries):
                 m = _COPY.fullmatch(name)
                 if m is None or entries[name].get("type") == "dir":
@@ -516,7 +525,12 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
                     break
                 sha, path = m.group(1), f"{store.blob_dir(m.group(1))}/{name}"
                 if sha in entries or sha in renamed or _tombs(entries, sha) or sha not in report.keep:
-                    spare.append(path)
+                    if sha in entries and not _tombs(entries, sha) and entries[sha].get("type") != "dir":
+                        counter += 1
+                        client.rename_entry_result(store.repo_id, path, f"{sha}.dup-{report.run}-{counter}")           # the answer is a hint: the listing below says what landed
+                        aside += 1
+                    else:
+                        spare.append(path)
                     continue
                 if int(entries[name].get("size") or 0) > COPY_READ_LIMIT:          # it would outlast the run: said, with what to do
                     out.notes.append(f"{path} may be the only copy of an object in use and is too large to check here: if `status --verify` says it is gone, rename it to {sha} in the web interface")
@@ -527,18 +541,60 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
                     continue
                 client.rename_entry_result(store.repo_id, path, sha)
                 renamed.append(sha)
-            if renamed:                                             # the answer to a rename is a hint: the listing says what landed (PROTOCOL F6)
-                after = hk.writer.proved_entries(_witnessed_root(hk, report.run), xx)
+            set_aside += aside
+            if renamed or aside or any(_DUP.fullmatch(n) for n in entries):         # the listing after what was sent decides, through a witness written after the sends
+                after = hk.writer.proved_entries(_root_showing(hk, _settle_witness(hk, report.run)), xx)
                 restored += sum(1 for sha in renamed if sha in after)
+                for name in sorted(after):
+                    d = _DUP.fullmatch(name)
+                    if d is None or after[name].get("type") == "dir":
+                        continue
+                    if out_of_time():
+                        complete = False
+                        break
+                    verdict = _decide_dup(hk, after, name, d.group(1))
+                    if verdict == "freed":
+                        freed += 1
+                        freed_bytes += int(after[name].get("size") or 0)
+                    elif verdict == "restored":
+                        restored += 1
+                    else:
+                        kept.append(f"{store.blob_dir(d.group(1))}/{name}")
         except freshness.NotFresh:
             complete = False
         except (SeafileAPIError, StoreError):
             complete = False                                        # a failed request is not a finished sweep
     if restored:
         out.notes.append(f"numbered copies in blobs/: gave {restored} object(s) back their name")
+    if freed:
+        out.notes.append(f"numbered copies in blobs/: freed {freed} duplicate(s), {freed_bytes:,} bytes, after the object under its own name was proved")
+    if kept:
+        out.notes.append(f"{len(kept)} numbered copy(ies) in blobs/ were set aside as <sha>.dup-... and kept because the object under its own name could not be proved yet (the next run decides again), for example {kept[0]}")
     if spare:
         out.notes.append(f"{len(spare)} numbered copy(ies) in blobs/ that nothing needs are left (to free the space, delete them in the web interface), for example {spare[0]}")
     return complete
+
+
+def _decide_dup(hk: "Housekeeper", after: "dict[str, dict[str, Any]]", name: str, sha: str) -> str:
+    """One ``<sha>.dup-<run>-<k>`` the proved listing *after* shows: ``"freed"`` (deleted by its own name, because ``<sha>`` is listed with the same file id or hashes right), ``"restored"``
+    (renamed onto the name that was gone, after it hashed right) or ``"kept"``.  The name is unique, so a delete that is sent twice can only meet this file."""
+    store, client = hk.store, hk.client
+    dup, own = after[name], after.get(sha)
+    dup_path, own_path = f"{store.blob_dir(sha)}/{name}", f"{store.blob_dir(sha)}/{sha}"
+    try:
+        if own is not None and own.get("type") != "dir":
+            same = bool(own.get("id")) and own.get("id") == dup.get("id")
+            if not same:
+                if int(own.get("size") or 0) > COPY_READ_LIMIT or not _is_the_object(hk, own_path, sha):
+                    return "kept"
+            client.delete_file_checked(store.repo_id, dup_path)
+            return "freed"
+        if _tombs(after, sha) or int(dup.get("size") or 0) > COPY_READ_LIMIT or not _is_the_object(hk, dup_path, sha):
+            return "kept"
+        client.rename_entry_result(store.repo_id, dup_path, sha)
+        return "restored"
+    except (SeafileAPIError, StoreError):
+        return "kept"
 
 
 def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[], bool]") -> None:
