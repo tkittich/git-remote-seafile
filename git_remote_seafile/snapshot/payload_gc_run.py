@@ -545,6 +545,10 @@ def payload_gc(
     problem = _consent_problem(history.dropped, accepted or [], keep, history.expired, accept_loss)
     if problem:
         raise common.SnapshotError(problem)
+    from . import placement
+    debris = placement.sweep_probe_debris(client, rid, f"{repo_path}/{payload2.FOLDER}")
+    if debris:
+        print(f"removed {debris} file(s) a killed link probe left")
     if not unused and not gone_unused and dict(state.seen) == history.tips:
         print("nothing to take out of use")
         return 0

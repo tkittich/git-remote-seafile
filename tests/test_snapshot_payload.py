@@ -126,6 +126,11 @@ class _PayloadFixture(unittest.TestCase):
             return state
         self._log(change)
 
+    def set_seen(self, tips: "dict[str, str]") -> None:
+        """What the last cleanup saw, as the head records it."""
+        from git_remote_seafile import repolog
+        self._log(lambda state: repolog.State(**{**state.__dict__, "seen": dict(tips)}))
+
     def drop_ref(self, name: str) -> None:
         def change(state):
             state.refs.pop(name)
@@ -245,6 +250,7 @@ class _PayloadFixture(unittest.TestCase):
         listed = payload2.write_index(client, rid, repo, 0, [name])
 
         def change(state):
+            state = state or repolog.State()          # a repository with no log yet: another machine's object starts it
             return repolog.State(**{**state.__dict__, "indexes": state.indexes + (listed,)})
         self._log(change)
         return key
@@ -715,7 +721,9 @@ class PayloadBasicsTests(_PayloadFixture):
         rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
         self.assertIn("missing from the server", out + err)
-        self.assertIn("Not pushing", out + err)
+        # 0.12 (design 3.4): an old gap must not stop every later backup. The push goes on and the entry records the hash as lost;
+        # the run ends in an error that names it.
+        self.assertIn(_sha(s2), self.head().state.lost)
 
     def test_renumbered_same_size_same_mtime_files_are_not_given_their_predecessors_hash(self):
         (self.src / "big1.bin").unlink()
@@ -1138,10 +1146,10 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
 
         real = SeafileClient.list_dir
 
-        def listing_fails_for_objects(client, rid, path="/"):
-            if "/payload/objects" in path:
+        def listing_fails_for_objects(client, rid, path="/", **kw):
+            if "/payload2" in path:
                 raise SeafileAPIError(f"Failed to list dir {path}: HTTP 500 injected")
-            return real(client, rid, path)
+            return real(client, rid, path, **kw)
 
         with unittest.mock.patch.object(SeafileClient, "list_dir", listing_fails_for_objects):
             rc, out, err = self.snapshot()
@@ -1511,8 +1519,7 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         self.assertEqual(self.gc("--payload-delete")[0], 0)
         # What the last run saw is a tip the remote no longer contains.
-        self.stub.files.setdefault(REPO_ID, {})[f"{self.base}/gc-seen.json"] = json.dumps(
-            {"refs/heads/snapshot": "1" * 40}).encode("ascii")
+        self.set_seen({"refs/heads/snapshot": "1" * 40})
         rc, out, err = self.gc("--payload-delete")
         self.assertEqual(rc, 1, out + err)
         self.assertIn("history was rewritten", err)
@@ -1865,8 +1872,8 @@ class LostRefConsentTests(_PayloadFixture):
     def test_a_tag_moved_forward_is_a_lost_ref(self):
         """Snapshot history is linear, so the old tip stays an ancestor: it must not count as kept."""
         (self.src / "pinned.bin").write_bytes(os.urandom(5000))
-        key = self.object_key((self.src / "pinned.bin").read_bytes())
         self.assertEqual(self.snapshot()[0], 0)
+        key = self.object_key((self.src / "pinned.bin").read_bytes())
         self.stub.files[REPO_ID]
         self.set_ref("refs/tags/pin", self.remote_ref("refs/heads/snapshot"))
         (self.src / "pinned.bin").unlink()
@@ -2290,10 +2297,9 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
 
-    def test_an_object_deleted_between_the_check_and_the_push_is_put_back(self):
-        """A retention run on another machine removes an object after this run
-        verified it and before the ref landed; the snapshot just pushed would
-        name nothing.  One more look after the push re-uploads it."""
+    def test_an_object_that_vanishes_between_the_check_and_the_push_is_said_and_the_next_run_stores_it_again(self):
+        """In 0.12 a cleanup only retires (the file stays a month), so a vanished object is damage from outside.  The entry that
+        lists it has landed: the run says so and fails, and the next snapshot uploads the bytes under a new name."""
         self.assertEqual(self.snapshot()[0], 0)
         victim = self.object_key(self.big1)
         (self.src / "note.txt").write_bytes(b"a change so there is something to push\n")
@@ -2306,9 +2312,15 @@ class PayloadRetentionTests(_PayloadFixture):
 
         with unittest.mock.patch.object(snap.remote_ops, "push_snapshot", push_then_lose_an_object):
             rc, out, err = self.snapshot()
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("big1.bin", out + err)
+        self.assertIn("a restore of the snapshots that name them would fail", out + err)
+        (self.src / "note.txt").write_bytes(b"and another\n")
+        rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("went missing during the push", out)
-        self.assertIn(victim, self.server_files())
+        rc, out, err, into = self.restore("after-vanish")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
 
     def test_an_object_taken_out_of_use_is_uploaded_again_when_a_snapshot_needs_it(self):
         """No revive in the first build: a writer never moves a retired name back; it uploads under a new name
@@ -2372,10 +2384,11 @@ class PayloadRetentionTests(_PayloadFixture):
         self.gc("--payload-delete", "--vault", self.vault)
         self.forget(31)
         self.assertIn(key, self.server_files(), "the local vault's snapshot must protect its object")
-        # Without --vault the same object is unreferenced, which is the point.
+        # An upload no index lists yet is nobody's to clean up (0.12): without --vault it is left alone too.
+        # It is swept only when it started below the floor, 90 days of log entries back (3.6.6).
         self.gc("--payload-delete")
         self.forget(31)
-        self.assertNotIn(key, self.server_files())
+        self.assertIn(key, self.server_files())
 
     def test_gc_will_not_run_with_a_vault_that_is_not_one(self):
         self.assertEqual(self.snapshot()[0], 0)
@@ -2530,9 +2543,9 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         real = SeafileClient.list_dir
 
-        def liar(client, rid, path="/"):
-            entries = real(client, rid, path)
-            if "/payload/objects/" in path:
+        def liar(client, rid, path="/", **kw):
+            entries = real(client, rid, path, **kw)
+            if "/payload2/" in path:
                 for entry in entries:
                     entry["size"] = None
             return entries
@@ -2833,6 +2846,7 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         victim = self.object_key(self.big1)
         self.stub.files[REPO_ID][victim] = self.stub.files[REPO_ID][victim][:3]
+        (self.src / "small.txt").write_bytes(b"a change, so the new copy's index is pushed (EDGE_CASES W13 for the run with no change)\n")
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         prefix = "/".join(victim.split("/")[:-1])
@@ -2841,10 +2855,13 @@ class PayloadRetentionTests(_PayloadFixture):
             if k.startswith(prefix + "/") and "(1)" in k.rsplit("/", 1)[-1]
         ]
         self.assertEqual(dups, [], f"duplicate copies were left: {dups}")
-        self.assertEqual(
-            len(self.stub.files[REPO_ID][victim]), len(self.big1),
-            "the object under the hash name is the right size again",
-        )
+        # Names are used once and never overwritten (0.12): the damaged one stays as it is, and a whole copy is listed under a new name.
+        self.assertEqual(len(self.stub.files[REPO_ID][victim]), 3)
+        whole = [k for k in self.server_files() if f"/{_sha(self.big1)}-" in k and len(self.stub.files[REPO_ID][k]) == len(self.big1)]
+        self.assertEqual(len(whole), 1, "a whole copy is stored under a new name")
+        rc, out, err, into = self.restore("after-damage")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
 
 
 class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
@@ -3079,21 +3096,31 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertIn("count or 'all'", err)
 
     def test_gc_refuses_to_act_when_it_finds_no_manifest(self):
+        from git_remote_seafile import payload2, repolog
         self.assertEqual(self.snapshot()[0], 0)
         other = "seafile://testlib/otherrepo"
-        for key, data in list(self.server_files().items()):
-            if key.startswith(self.objects):
-                self.stub.files[REPO_ID][key.replace("/pvault/", "/otherrepo/")] = data
+        # A repository whose snapshots carry no payload manifest, but whose index lists two objects: every one would look unused.
         self.assertEqual(
             self.run_tool(self.src, "--vault", self.case / "v2", "--remote", other)[0], 0
         )
+        names = []
+        for key, data in list(self.server_files().items()):
+            if key.startswith(self.objects):
+                self.stub.files[REPO_ID][key.replace("/pvault/", "/otherrepo/")] = data
+                names.append(key.rsplit("/", 1)[-1])
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        head = repolog.read_head(client, rid, "/otherrepo")
+        listed = payload2.write_index(client, rid, "/otherrepo", head.top + 1, sorted(names))
+        repolog.commit(client, rid, "/otherrepo",
+                       lambda state: repolog.State(**{**state.__dict__, "indexes": state.indexes + (listed,)}))
         rc, out, err = self.run_tool(
             "payload", "gc", "--remote", other, "--payload-delete", "--vault", self.empty_vault(),
         )
         self.assertNotEqual(rc, 0)
         self.assertIn("found no payload manifest", out + err)
         self.assertEqual(
-            len([k for k in self.server_files() if k.startswith("/otherrepo/payload/objects")]), 2
+            len([k for k in self.server_files() if k.startswith("/otherrepo/payload2")]), 2
         )
 
     def test_a_share_whose_clock_is_behind_does_not_vouch_for_a_fresh_edit(self):

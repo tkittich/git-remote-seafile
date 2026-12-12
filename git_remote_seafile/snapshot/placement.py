@@ -199,7 +199,7 @@ def probe_link(remote: str, *, force: bool = False) -> dict[str, Any] | None:
     """Upload speed to the payload store: ``{"single", "upload", "in_use"}`` in MiB/s.
 
     One stream, then ``_PROBE_STREAMS`` at once, each of ``_PROBE_BYTES`` random
-    bytes named ``probe-*`` directly in ``objects/``, outside the 256 fan-out
+    bytes named ``probe-*`` directly in ``payload2/``, outside the 256 fan-out
     directories that gc, verify, view and restore read, so no payload tool ever
     sees one; all are deleted again (a crash can leave one, which is safe to delete).
     ``in_use`` is whether the store already holds objects; unless *force*, that
@@ -210,7 +210,8 @@ def probe_link(remote: str, *, force: bool = False) -> dict[str, Any] | None:
         library, base, server_url = payload_upload.payload_location(remote)
         client = payload_upload._open_client(server_url)
         rid = client.get_repo_id(library)
-        directory = f"{base}/objects"
+        from git_remote_seafile import payload2
+        directory = f"{payload_upload.repo_of(base)}/{payload2.FOLDER}"
         listed = client.list_dir(rid, directory)
         sweep_probe_debris(client, rid, directory, listed)
         in_use = any(e.get("type") == "dir" for e in listed)

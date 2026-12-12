@@ -409,15 +409,17 @@ def payload_store_line(remote: str) -> str:
         library, base, server_url = payload_upload.payload_location(remote)
         client = payload_upload._open_client(server_url)
         rid = client.get_repo_id(library)
+        from git_remote_seafile import payload2
         count = total = 0
-        for entry in client.list_dir(rid, f"{base}/objects"):
+        repo = payload_upload.repo_of(base)
+        for entry in client.list_dir(rid, f"{repo}/{payload2.FOLDER}"):
             name = entry.get("name")
             if entry.get("type") != "dir" or not isinstance(name, str):
                 continue
-            for obj in client.list_dir(rid, f"{base}/objects/{name}"):
+            for obj in client.list_dir(rid, f"{repo}/{payload2.FOLDER}/{name}"):
                 oname, size = obj.get("name"), obj.get("size")
                 if (obj.get("type") != "dir" and isinstance(oname, str)
-                        and len(oname) == 64 and isinstance(size, int)):
+                        and payload2.parse_name(oname) is not None and isinstance(size, int)):
                     count += 1
                     total += size
         checked = payload_guards.verification_note(client, rid, base)
