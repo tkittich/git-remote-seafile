@@ -474,8 +474,9 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     try:
         from . import repolog
         existing = repolog.read_head(helper.client, helper.repo_id, helper.repo_path) is not None
-    except Exception:
+    except Exception as ex:
         existing = False
+        print(f"Note: the repository's state could not be read to say what to type next ({ex})")
     if existing:
         print(f"Next: git clone {url}   (or, in a clone you have: git remote add origin {url})")
     else:
