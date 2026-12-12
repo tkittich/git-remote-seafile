@@ -111,7 +111,7 @@ class ForgetTests(Gc2Case):
         with patch.object(gc2, "_delete", watch):
             gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
         self.assertTrue(seen)
-        self.assertTrue(all(retired == () for retired in seen), "every delete came after the entry")
+        self.assertTrue(all(retired and all(r.kind == "deleting" for r in retired) for retired in seen), "every delete came after the entry that makes the list 'deleting'")
 
     def test_a_list_that_cannot_be_read_stops_forgetting_and_says_so(self):
         name = self.head().state.retired[0].name
@@ -195,9 +195,11 @@ class SweepTests(Gc2Case):
         self.client.upload_file(self.rid, f"{REPO}/objects/pack2", orphan, b"orphan", replace=False)
         old_window = gc2.SWEEP_WINDOW
         gc2.SWEEP_WINDOW = 2
+        from unittest import mock
         try:
             self.assertGreater(top, 4)
-            report = gc2.gc(self.client, self.rid, REPO, now=now)
+            with mock.patch.object(repolog, "entry_at", lambda *a, **k: 0):          # the mtimes were set by hand; the entries' own clocks are real
+                report = gc2.gc(self.client, self.rid, REPO, now=now)
         finally:
             gc2.SWEEP_WINDOW = old_window
         self.assertEqual(self.head().state.floor, 2)

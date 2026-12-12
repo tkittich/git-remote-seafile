@@ -19,6 +19,7 @@ import inspect
 import json
 import os
 import re
+import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable
 
@@ -94,7 +95,7 @@ class Listed:
 
 #: What a retired list holds: files whose contents are also in a live file (kept a day), data that went out of use (kept a month),
 #: or a list found bad (never forgotten).  DESIGN_0.12_REDESIGN.md 3.6 to 3.8.
-RETIRED_KINDS = ("replaced", "removed", "damaged")
+RETIRED_KINDS = ("replaced", "removed", "damaged", "deleting")
 
 
 @dataclass(frozen=True)
@@ -129,6 +130,9 @@ class State:
     taken_in: tuple[str, ...] = ()
     #: The write version this entry demands of a writer (see ``WRITE_SUPPORTED``); a decoded entry says it, a new one never raises it.
     write: int = 1
+    #: The writer's own wall clock, whole seconds, when the entry was made (0: an entry without one).  A decoded entry says it; ``encode`` always writes the clock now.
+    #: A month or 90 days is over only when the server's times AND this clock say so: one clock that is wrong can only delay a delete (A9 of the second review round).
+    at: int = 0
 
 
 @dataclass(frozen=True)
@@ -156,7 +160,7 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     """One line of JSON with sorted keys, then the SHA-256 of that line.  The second line is the entry's id."""
     body = json.dumps(
         {
-            "format": FORMAT, "read": READ_SUPPORTED, "write": WRITE_SUPPORTED, "seq": seq, "parent": parent, "nonce": nonce,
+            "format": FORMAT, "read": READ_SUPPORTED, "write": WRITE_SUPPORTED, "at": int(time.time()), "seq": seq, "parent": parent, "nonce": nonce,
             "refs": state.refs, "head": state.head, "object_format": state.object_format,
             "packs": [{"name": p.name, "size": p.size, "sha256": p.sha256} for p in state.packs],
             "indexes": [{"name": i.name, "sha256": i.sha256} for i in state.indexes],
@@ -169,7 +173,7 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     return body + b"\n" + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n"
 
 
-_FIELDS = {"format", "read", "write", "seq", "parent", "nonce", "refs", "head", "object_format", "packs",
+_FIELDS = {"format", "read", "write", "at", "seq", "parent", "nonce", "refs", "head", "object_format", "packs",
            "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in"}
 
 
@@ -188,6 +192,9 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             raise NewerFormat(f"log entry {seq} is in format {found!r}: upgrade git-remote-seafile to use this repository")
         if body["seq"] != seq:
             raise LogDamaged(f"log entry {seq} says it is entry {body['seq']!r}")
+        at = body.get("at", 0)
+        if not isinstance(at, int) or isinstance(at, bool) or at < 0:
+            raise LogDamaged(f"log entry {seq} has a time this tool cannot understand ({at!r})")
         read, write = body.get("read", 1), body.get("write", 1)
         if not isinstance(read, int) or not isinstance(write, int) or isinstance(read, bool) or isinstance(write, bool) or read < 1 or write < read:
             raise LogDamaged(f"log entry {seq} has a read or write version this tool cannot understand ({read!r}, {write!r})")
@@ -204,7 +211,7 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             indexes=tuple(Listed(i["name"], i["sha256"]) for i in body["indexes"]),
             retired=tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"]) for r in body["retired"]),
             floor=body["floor"], lost=tuple(body["lost"]), broken=tuple(body["broken"]),
-            seen=dict(body["seen"]), taken_in=tuple(body["taken_in"]), write=write,
+            seen=dict(body["seen"]), taken_in=tuple(body["taken_in"]), write=write, at=at,
         )
         parent = body["parent"]
         _check(parent, state)
@@ -400,6 +407,11 @@ def replace_state(state: State, **changes: Any) -> State:
     return replace(state, **changes)
 
 
+def entry_at(client: SeafileClient, repo_id: str, repo_path: str, seq: int) -> int:
+    """The writer's clock in entry *seq* (0 when it has none).  A missing or unreadable entry is an error: nothing is judged old from an entry that cannot be read."""
+    return _Reader(client, repo_id, repo_path).entry(seq)[2].at
+
+
 def packs_below_floor(packs: "Iterable[Pack]", floor: int) -> "list[str]":
     """The names of packs that started below *floor* (design 3.6.6): such a name may already be swept, so no entry may name it.  A name that does not parse counts."""
     bad = []
@@ -464,5 +476,5 @@ def commit(
 
 __all__: list[Any] = [
     "FORMAT", "SHARD_SIZE", "Head", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
-    "FloorPassed", "Listed", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
+    "FloorPassed", "Listed", "entry_at", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
 ]

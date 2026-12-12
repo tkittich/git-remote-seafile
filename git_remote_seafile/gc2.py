@@ -8,6 +8,7 @@ and hash-checked means nothing is forgotten and nothing is swept in that run.  N
 from __future__ import annotations
 
 import re
+import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
@@ -26,51 +27,42 @@ _PART_NAME = re.compile(r"[0-9a-f]{64}\.part-[0-9a-f]{8}")
 FLOOR_AGE = 90 * DAY
 
 #: What a list may make this tool delete: the old layout's packs and ref folders, and replaced packs of format 2.  Nothing else, whatever a list says.
-_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
+_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged|deleting)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
 _START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
 
 
 SWEEP_WINDOW = 2000          # entries read at a time when looking for the newest one over 90 days old
 
 
-class _Clock:
-    """"Now" in the same clock domain as the times the server lists on the log's entries.
+@dataclass
+class _Clocks:
+    """"Now" by two clocks that do not share a fault: the server's (its ``Date`` header, set against the times it lists on files) and this machine's.
 
-    A waiting time is the difference between "now" and the time the server lists on an entry's file.  The ``Date`` header of an answer may come
-    from another node, or a node whose clock stepped (PROTOCOL F25, F29), and then "now" and the listed times disagree by weeks.  So when
-    something looks due by the ``Date`` header, one entry that changes nothing is written, and its listed time is taken as "now"; if the two
-    disagree by more than a day nothing is deleted.  A caller that passes its own *now* (a test) is trusted."""
+    A month or 90 days is over only when both say so (A9 of the second review round): one clock that is wrong, a server node that stepped or a laptop
+    that did, can only delay a delete.  Entries carry their writer's clock (``at``) for the machine side.  A caller that passes its own *now* (a test)
+    sets both."""
 
-    TOLERANCE = 1 * DAY
+    server: float
+    machine: float
+    given: bool = False
 
-    def __init__(self, client: SeafileClient, repo_id: str, base: str, now: "float | None") -> None:
-        self.client, self.repo_id, self.base = client, repo_id, base
-        self.given = now is not None
-        self.date = client.get_server_time() if now is None else now
-        self._listed: "float | None" = None
-        self._said: "str | None" = None
+    @staticmethod
+    def read(client: SeafileClient, now: "float | None") -> "_Clocks":
+        if now is not None:
+            return _Clocks(now, now, True)
+        return _Clocks(client.get_server_time(), time.time())
 
-    def listed(self, report: "Report") -> "float | None":
-        """The listed time of an entry written just now, or ``None`` (and a note) when the server's clocks disagree or the entry could not be written."""
-        if self.given:
-            return self.date
-        if self._listed is None and self._said is None:
-            try:
-                won = repolog.commit(self.client, self.repo_id, self.base, lambda state: state)
-                found = _entry_times(self.client, self.repo_id, self.base, {won.seq}).get(won.seq)
-            except Exception as exc:            # a failed witness proves nothing: delete nothing
-                found, self._said = None, f"the server's time could not be checked ({exc}); nothing was deleted in this run"
-            else:
-                if found is None:
-                    self._said = "the server did not list the entry this run wrote as a witness of its time; nothing was deleted in this run"
-                elif abs(found - self.date) > self.TOLERANCE:
-                    self._said = (f"the server's clock and the times it lists differ by {abs(found - self.date) / DAY:.1f} day(s) "
-                                  "(a node with another clock?); nothing was deleted in this run")
-                    found = None
-            self._listed = found
-            if self._said:
-                report.note(self._said)
-        return self._listed
+
+def _old_enough(client: SeafileClient, repo_id: str, base: str, report: "Report", clocks: _Clocks, seq: int, listed: float, age: float, what: str) -> bool:
+    """Whether *age* has passed since entry *seq*, by the server's listed time AND by the clock of the machine that wrote the entry.  The second is read only when
+    the first says yes, and an entry with no clock of its own (``at`` 0) is judged by the first alone."""
+    if clocks.server - listed < age:
+        return False
+    at = repolog.entry_at(client, repo_id, base, seq)
+    if at and clocks.machine - at < age:
+        report.wait(f"the server's times say {what} is old enough and this machine's clock does not (entry {seq}): left for a run where the two agree")
+        return False
+    return True
 
 
 @dataclass
@@ -121,7 +113,13 @@ def _listed_names(client: SeafileClient, repo_id: str, base: str, state: repolog
 
 def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, now: "float | None" = None,
            say: Callable[[str], None] = lambda text: None, folders: bool = True) -> None:
-    """Drop every retired list that is old enough from the log, then delete the files it listed."""
+    """Delete what retired lists name once they are old enough, and drop a list only after a fresh listing shows everything it named gone.
+
+    Three steps, each its own entry or its own proof (second review round, A2):
+    1. a list that is old enough (by the server's times and by the clock of the machine that wrote it) becomes kind *deleting*: one entry, the list still named;
+    2. its names are deleted, each only if the entry just read back does not name it as live and no other retired list holds it;
+    3. fresh listings of the folders touched must show every name gone; then one entry drops the list, and the list file is deleted.
+    A delete that failed leaves the list in place for the next run, so nothing is leaked unseen."""
     base = repo_path.rstrip("/")
     head = repolog.read_head(client, repo_id, base)
     if head is None or head.seq < 0 or not head.state.retired:
@@ -130,70 +128,118 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     if lists is None:
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
         return
-    clock = _Clock(client, repo_id, base, now)
+    clocks = _Clocks.read(client, now)
     times = _entry_times(client, repo_id, base, {r.since for r in head.state.retired})
-
-    def due_at(moment: float) -> "list[repolog.Retired]":
-        return [r for r in head.state.retired
-                if r.kind in KEEP_SECONDS and r.since in times and moment - times[r.since] >= KEEP_SECONDS[r.kind]]
-
-    due = due_at(clock.date)
-    if due and not clock.given:                      # something looks due by the Date header: ask the listed times (_Clock)
-        moment = clock.listed(report)
-        due = due_at(moment) if moment is not None else []
-    if not folders:         # a list that names a folder waits for the owner (W15); its other names go with it, so nothing is half done and forgotten
+    due = [r for r in head.state.retired
+           if r.kind in KEEP_SECONDS and r.since in times
+           and _old_enough(client, repo_id, base, report, clocks, r.since, times[r.since], KEEP_SECONDS[r.kind], f"the {r.kind} list {r.name}")]
+    if not folders:         # a list that names a folder waits for the owner (W15); its other names go with it, so nothing is half done
         waiting = [r for r in due if any(n.endswith("/") for n in lists[r.name])]
+        waiting += [r for r in head.state.retired if r.kind == "deleting" and any(n.endswith("/") for n in lists[r.name])]
         if waiting:
             report.wait(f"{len(waiting)} retired list(s) name a folder, and a folder delete removes what the account cannot see, so only the library's owner "
                         "does it (W15): they were left for the owner's next `gc`")
         due = [r for r in due if r not in waiting]
-    if not due:
-        return
-    dropped = {r.name for r in due}
+    state = head.state
+    if due:
+        making = {r.name for r in due}
 
-    def change(state: "repolog.State | None") -> repolog.State:
-        assert state is not None
-        return replace(state, retired=tuple(r for r in state.retired if r.name not in dropped))
+        def start(parent: "repolog.State | None") -> repolog.State:
+            assert parent is not None
+            return replace(parent, retired=tuple(replace(r, kind="deleting") if r.name in making else r for r in parent.retired))
 
-    try:
-        won = repolog.commit(client, repo_id, base, change)
-    except repolog.OutcomeUnknown as exc:
-        report.note(str(exc))
+        try:
+            state = repolog.commit(client, repo_id, base, start).state
+        except repolog.OutcomeUnknown as exc:
+            report.note(str(exc))
+            return
+    work = [r for r in state.retired if r.kind == "deleting" and (folders or not any(n.endswith("/") for n in lists.get(r.name, [])))]
+    if not work:
         return
-    # Only now, and only what the entry just read back no longer names.
-    named = {p.name for p in won.state.packs} | {i.name for i in won.state.indexes}
+    for r in work:
+        if r.name not in lists:          # a list made since the first read: read it, hash-checked, before anything is deleted by it
+            try:
+                lists[r.name] = lists2.read_list(client, repo_id, base, r.name, r.sha256)
+            except Exception as exc:
+                report.note(f"the list {r.name} could not be read ({exc}); nothing it names was deleted in this run")
+                work = [w for w in work if w.name != r.name]
+    protected: "set[str]" = set()          # a name that a list we are not working on still holds (damaged above all) is not ours to delete
+    for item in state.retired:
+        if item.kind != "deleting" and item.name in lists:
+            protected |= set(lists[item.name])
+    named = {p.name for p in state.packs} | {i.name for i in state.indexes}
     live_objects: "set[str] | None" = None
-    for item in due:
-        report.forgotten += 1
+    settled: "dict[str, set[str]]" = {}          # list -> names that need no delete (left alone on purpose)
+    for item in work:
+        settled[item.name] = set()
         for name in lists[item.name]:
             if not _DELETABLE.fullmatch(name):
                 report.note(f"{name} is in a retired list and is not a name this tool deletes: left alone")
+                settled[item.name].add(name)
                 continue
             leaf = name.rsplit("/", 1)[-1]
+            if name in protected:
+                report.note(f"{name} is also held by a retired list that is not being forgotten (a damaged one, or one not old enough): left alone")
+                settled[item.name].add(name)
+                continue
             if name.startswith("payload2/"):
                 if live_objects is None:
                     try:
-                        live_objects = {n for ns in payload2.read_listing(client, repo_id, base, won.state.indexes).names.values() for n in ns}
+                        live_objects = {n for ns in payload2.read_listing(client, repo_id, base, state.indexes).names.values() for n in ns}
                     except Exception as exc:       # an index that cannot be read proves nothing about what is still named
                         report.note(f"the large-file indexes could not be read ({exc}); no large file was deleted in this run")
-                        live_objects = set(leaf for ns in lists.values() for n in ns for leaf in [n.rsplit("/", 1)[-1]])     # leave every one of them alone
+                        live_objects = {n.rsplit("/", 1)[-1] for ns in lists.values() for n in ns}          # leave every one of them alone
                 if leaf in live_objects:
                     report.note(f"{name} is left alone: it is named by an index, or the indexes could not be read")
+                    settled[item.name].add(name)
                     continue
             if name.startswith("lists2/") and leaf in named:
                 report.note(f"{name} is named by the log again: left alone")
+                settled[item.name].add(name)
                 continue
             if name.startswith("objects/pack2/") and (leaf in named or leaf.removesuffix(".idx") + ".pack" in named):
                 report.note(f"{name} is named by the log again: left alone")
+                settled[item.name].add(name)
                 continue
             if _delete(client, repo_id, f"{base}/{name}"):
                 report.deleted += 1
-            else:
-                again = name.startswith(("objects/pack2/", "payload2/", "lists2/"))
-                report.note(f"{name} could not be deleted; " + ("the sweep removes it once the floor has passed it" if again
-                                                                else "nothing retries it (the log no longer lists it): delete it in the library's web interface if it matters"))
-        # The list itself: no entry names it any more and everything it named has been dealt with.
-        _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{item.name}")
+    # A fresh listing of each folder touched decides what is gone.
+    listings: "dict[str, set[str]]" = {}
+
+    def present(name: str) -> bool:
+        folder, _, leaf = name.rstrip("/").rpartition("/")
+        key = f"{base}/{folder}" if folder else base
+        if key not in listings:
+            try:
+                listings[key] = {str(e.get("name")) for e in client.list_dir(repo_id, key, fresh=True) if isinstance(e, dict)}
+            except Exception:
+                listings[key] = {leaf}          # cannot tell: counts as still there, so the list stays
+        return leaf in listings[key]
+
+    finished: list[repolog.Retired] = []
+    for item in work:
+        remaining = [n for n in lists[item.name] if n not in settled[item.name] and present(n)]
+        if remaining:
+            report.note(f"{remaining[0]}{' and %d more' % (len(remaining) - 1) if len(remaining) > 1 else ''} could not be deleted; the list {item.name} stays and the next gc tries again")
+        else:
+            finished.append(item)
+    if not finished:
+        return
+    done = {r.name for r in finished}
+
+    def drop(parent: "repolog.State | None") -> repolog.State:
+        assert parent is not None
+        return replace(parent, retired=tuple(r for r in parent.retired if r.name not in done))
+
+    try:
+        repolog.commit(client, repo_id, base, drop)
+    except repolog.OutcomeUnknown as exc:
+        report.note(str(exc))
+        return
+    for item in finished:
+        report.forgotten += 1
+        if not _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{item.name}"):
+            report.note(f"the list file {item.name} could not be deleted; the sweep removes it once the floor has passed it")
     say(f"Forgot {report.forgotten} retired list(s), deleted {report.deleted} file(s).")
 
 
@@ -219,19 +265,21 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     if _listed_names(client, repo_id, base, head.state) is None:
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
         return
-    clock = _Clock(client, repo_id, base, now)
-    _sweep_part_files(client, repo_id, base, report, clock)
+    clocks = _Clocks.read(client, now)
+    _sweep_part_files(client, repo_id, base, report, clocks)
     low = max(0, head.seq - SWEEP_WINDOW)
     times = _entry_times(client, repo_id, base, set(range(low, head.seq + 1)))
-    while low > 0 and not any(clock.date - t >= FLOOR_AGE for t in times.values()):
+    while low > 0 and not any(clocks.server - t >= FLOOR_AGE for t in times.values()):
         # More than a window of entries in 90 days: look further back until an old one is found, or the floor would never rise (review F9).
         earlier = max(0, low - SWEEP_WINDOW)
         times.update(_entry_times(client, repo_id, base, set(range(earlier, low))))
         low = earlier
-    old = [n for n, t in times.items() if clock.date - t >= FLOOR_AGE]
-    if old and not clock.given:
-        moment = clock.listed(report)
-        old = [n for n, t in times.items() if moment is not None and moment - t >= FLOOR_AGE]
+    # The newest entry that is over 90 days old by the server's times AND by the clock of the machine that wrote it.
+    old = []
+    for n in sorted((n for n, t in times.items() if clocks.server - t >= FLOOR_AGE), reverse=True):
+        if _old_enough(client, repo_id, base, report, clocks, n, times[n], FLOOR_AGE, f"entry {n}"):
+            old = [n]
+            break
     if not old:
         return
     floor = max(old)
@@ -260,7 +308,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report)
 
 
-def _sweep_part_files(client: SeafileClient, repo_id: str, base: str, report: Report, clock: _Clock) -> None:
+def _sweep_part_files(client: SeafileClient, repo_id: str, base: str, report: Report, clocks: _Clocks) -> None:
     """Delete the temporaries of killed large-file uploads that the server lists as a week old.  Only the exact temporary name in its own fan-out folder."""
     try:
         top = client.list_dir(repo_id, f"{base}/{payload2.FOLDER}", fresh=True)
@@ -275,16 +323,13 @@ def _sweep_part_files(client: SeafileClient, repo_id: str, base: str, report: Re
         for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
             name, mtime = (entry.get("name", ""), entry.get("mtime")) if isinstance(entry, dict) else ("", None)
             if (entry.get("type") == "dir" or not isinstance(name, str) or not _PART_NAME.fullmatch(name) or name[:2] != prefix
-                    or not isinstance(mtime, (int, float)) or isinstance(mtime, bool) or mtime <= 0 or clock.date - mtime < PART_AGE):
+                    or not isinstance(mtime, (int, float)) or isinstance(mtime, bool) or mtime <= 0 or clocks.server - mtime < PART_AGE):
                 continue
             candidates.append((f"{base}/{payload2.FOLDER}/{prefix}/{name}", float(mtime)))
     if not candidates:
         return
-    moment = clock.date if clock.given else clock.listed(report)
-    if moment is None:
-        return
     for path, mtime in candidates:
-        if moment - mtime >= PART_AGE and _delete(client, repo_id, path):
+        if clocks.server - mtime >= PART_AGE and _delete(client, repo_id, path):
             report.swept += 1
 
 
@@ -307,10 +352,10 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
                 continue
             if parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}"):
                 report.swept += 1
-    live_lists = {i.name for i in state.indexes}
+    live_lists = {i.name for i in state.indexes} | {r.name for r in state.retired}          # a list file the head names (an index, any retired list) is never swept
     for entry in client.list_dir(repo_id, f"{base}/{lists2.FOLDER}", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
-        match = re.fullmatch(r"index-(\d+)-[0-9a-f]{8}", name)
+        match = re.fullmatch(r"(?:index|removed|replaced|retired|damaged|deleting)-(\d+)-[0-9a-f]{8}", name)
         if match and name not in live_lists and name not in retired_names and int(match.group(1)) < state.floor \
                 and _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{name}"):
             report.swept += 1
