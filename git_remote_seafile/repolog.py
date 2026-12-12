@@ -132,7 +132,7 @@ class State:
     write: int = 1
     #: The writer's own wall clock, whole seconds, when the entry was made (0: an entry without one).  A decoded entry says it; ``encode`` always writes the clock now.
     #: A month or 90 days is over only when the server's times AND this clock say so: one clock that is wrong can only delay a delete (A9 of the second review round).
-    at: int = 0
+    at: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True)

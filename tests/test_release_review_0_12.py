@@ -10,6 +10,7 @@ import os
 import pathlib
 import sys
 import tempfile
+import time
 import unittest
 from dataclasses import replace
 
@@ -328,13 +329,15 @@ class SurvivingMutationTests(Base):
         with self.assertRaises(repolog.LogDamaged):
             repolog.read_head(self.client, self.rid, REPO)
 
-    def test_a_server_clock_far_from_the_listed_times_deletes_nothing(self):          # M4
-        real = self.client.get_server_time()
-        self.client.get_server_time = lambda: real + 10 * DAY          # a node whose clock stepped
+    def test_one_clock_that_says_old_enough_is_not_enough(self):          # M4, in the two-clock form
+        listed = self.newest_time()
+        seq = self.head().seq
         report = gc2.Report()
-        clock = gc2._Clock(self.client, self.rid, REPO, None)
-        self.assertIsNone(clock.listed(report))
-        self.assertTrue(any("differ by" in n for n in report.notes or []), report.notes)
+        server_ahead = gc2._Clocks(server=listed + 40 * DAY, machine=listed + 1)          # a node whose clock stepped, serving both the Date and the listed times
+        self.assertFalse(gc2._old_enough(self.client, self.rid, REPO, report, server_ahead, seq, listed, 30 * DAY, "a list"))
+        self.assertTrue(any("this machine's clock does not" in w for w in report.waiting or []), report.waiting)
+        both = gc2._Clocks(server=listed + 40 * DAY, machine=time.time() + 40 * DAY)
+        self.assertTrue(gc2._old_enough(self.client, self.rid, REPO, gc2.Report(), both, seq, listed, 30 * DAY, "a list"))
 
     def test_a_pack_that_started_at_the_floor_is_kept_and_one_below_it_is_swept(self):          # M15
         for _ in range(5):
@@ -346,7 +349,9 @@ class SurvivingMutationTests(Base):
         below = "pack-" + "ab" * 20 + "-1-deadbeef.pack"
         for name in (at_floor, below):
             self.client.upload_file(self.rid, f"{REPO}/objects/pack2", name, b"x", replace=False)
-        gc2.gc(self.client, self.rid, REPO, now=now)
+        from unittest import mock
+        with mock.patch.object(repolog, "entry_at", lambda *a, **k: 0):          # the mtimes were set by hand; the entries' own clocks are real
+            gc2.gc(self.client, self.rid, REPO, now=now)
         self.assertEqual(self.head().state.floor, 2)
         self.assertIn(f"{REPO}/objects/pack2/{at_floor}", self.files)
         self.assertNotIn(f"{REPO}/objects/pack2/{below}", self.files)

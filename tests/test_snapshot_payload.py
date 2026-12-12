@@ -2070,17 +2070,28 @@ class PayloadRetentionTests(_PayloadFixture):
         self.forget()
         self.assertIn(orphan, self.server_files(), "a Date a month ahead of the listed times made a fresh retirement due")
 
-    def test_a_server_whose_clocks_agree_deletes_after_the_month_and_writes_one_witness_entry(self):
-        """The witness (`gc2._Clock`) is an entry that changes nothing: its listed time is "now" in the clock domain of the entries."""
+    def test_a_server_and_a_machine_that_agree_delete_after_the_month_in_two_entries(self):
+        """A month is over only when the server's times and this machine's clock say so (A9 of the second review round); no witness entry is written."""
         self.stub.clock = int(time.time())
         self.addCleanup(setattr, self.stub, "clock", None)
         orphan = self._marked_orphan()
         seq = self.head().seq
         self.stub.clock += 31 * DAY
-        report = self.forget()
+        later = time.time() + 31 * DAY
+        with unittest.mock.patch("time.time", lambda: later):
+            report = self.forget()
         self.assertNotIn(orphan, self.server_files())
-        self.assertGreaterEqual(self.head().seq, seq + 2, "a witness entry, then the entry that forgets the list")
+        self.assertEqual(self.head().seq, seq + 2, "one entry makes the list 'deleting', one drops it: no witness")
         self.assertEqual(report.notes, None)
+
+    def test_a_server_node_that_stepped_a_month_ahead_cannot_make_a_month_pass_alone(self):
+        """One node serves both the Date header and the listed time of what it writes (the round 2 probe): this machine's clock still says it is fresh."""
+        orphan = self._marked_orphan()
+        self.stub.clock = int(time.time())
+        self.addCleanup(setattr, self.stub, "clock", None)
+        self.stub.clock += 40 * DAY
+        self.forget()
+        self.assertIn(orphan, self.server_files())
 
     def test_a_local_clock_jump_deletes_nothing(self):
         """The age of an entry is the server's time on its file, not this machine's clock."""
@@ -2734,7 +2745,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def rename_entry(self, rid, path, new):
                 return False  # the name is taken
 
-            def list_dir(self, rid, directory):
+            def list_dir(self, rid, directory, fresh=False):
                 return [{"name": "h" * 64, "size": 10}]
 
             def delete_entry(self, rid, path):
@@ -2765,7 +2776,7 @@ class PayloadRetentionTests(_PayloadFixture):
                 self.files[new] = self.files.pop(src)
                 return True
 
-            def list_dir(self, rid, directory):
+            def list_dir(self, rid, directory, fresh=False):
                 return [{"name": name, "size": len(body)} for name, body in self.files.items()]
 
             def delete_entry(self, rid, path):
@@ -2799,7 +2810,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def rename_entry(self, rid, path, new):
                 return True      # create-or-duplicate
 
-            def list_dir(self, rid, directory):
+            def list_dir(self, rid, directory, fresh=False):
                 self.reads += 1
                 if self.reads == 1:
                     return [{"name": sha, "size": 3}, {"name": f"{sha} (1)", "size": 15}]
@@ -2825,7 +2836,7 @@ class PayloadRetentionTests(_PayloadFixture):
                 self.listing = listing
                 self.calls = []
 
-            def list_dir(self, rid, directory):
+            def list_dir(self, rid, directory, fresh=False):
                 self.calls.append("list")
                 return self.listing
 
@@ -2868,7 +2879,7 @@ class PayloadRetentionTests(_PayloadFixture):
             reads = 0
             uploads = 0
 
-            def list_dir(self, rid, directory):
+            def list_dir(self, rid, directory, fresh=False):
                 Fake.reads += 1
                 return [{"name": sha, "size": 5}] if Fake.reads == 1 else [{"name": sha, "type": "dir"}]
 
@@ -2884,7 +2895,7 @@ class PayloadRetentionTests(_PayloadFixture):
         sha = "a" * 64
 
         class Fake:
-            def list_dir(self, rid, directory):
+            def list_dir(self, rid, directory, fresh=False):
                 return [{"name": sha, "size": 5}]
 
             def upload_file(self, *a, **kw):
@@ -2904,7 +2915,7 @@ class PayloadRetentionTests(_PayloadFixture):
         class Fake:
             uploads = 0
 
-            def list_dir(self, rid, directory):
+            def list_dir(self, rid, directory, fresh=False):
                 return [{"name": sha, "size": 5}]
 
             def upload_file(self, *a, **kw):
@@ -2925,7 +2936,7 @@ class PayloadRetentionTests(_PayloadFixture):
                 self.renamed.append((path, new))
                 return True
 
-            def list_dir(self, rid, directory):
+            def list_dir(self, rid, directory, fresh=False):
                 return [{"name": sha, "size": 3}, {"name": f"{sha} (1)", "size": 4}]
 
             def delete_entry(self, rid, path):

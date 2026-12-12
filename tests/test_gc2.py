@@ -104,14 +104,18 @@ class ForgetTests(Gc2Case):
         real = gc2._delete
 
         def watch(client, rid, path):
-            seen.append(self.head().state.retired)          # what the log says at the moment of each delete
+            seen.append((path, self.head().state.retired))          # what the log says at the moment of each delete
             return real(client, rid, path)
 
         from unittest.mock import patch
         with patch.object(gc2, "_delete", watch):
             gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
         self.assertTrue(seen)
-        self.assertTrue(all(retired and all(r.kind == "deleting" for r in retired) for retired in seen), "every delete came after the entry that makes the list 'deleting'")
+        files = [retired for path, retired in seen if "/lists2/" not in path]
+        self.assertTrue(files)
+        self.assertTrue(all(retired and all(r.kind == "deleting" for r in retired) for retired in files), "every delete came after the entry that makes the list 'deleting'")
+        lists = [retired for path, retired in seen if "/lists2/" in path]
+        self.assertTrue(all(retired == () for retired in lists), "the list file goes only after the entry that drops it")
 
     def test_a_list_that_cannot_be_read_stops_forgetting_and_says_so(self):
         name = self.head().state.retired[0].name
@@ -161,10 +165,37 @@ class ForgetTests(Gc2Case):
         gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 3650 * DAY)
         self.assertEqual({k: v for k, v in self.files.items() if "/log/" not in k}, before, "no file but a log entry changed")
 
-    def test_a_delete_that_fails_is_said_and_the_next_run_does_not_need_the_list_again(self):
-        self.stub.faults["delete_missing_404"] = 1
-        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
-        self.assertGreaterEqual(report.forgotten, 1)
+    def test_a_delete_that_fails_leaves_the_list_deleting_and_the_next_run_finishes_it(self):
+        """Second review round A2: a list is dropped only when a fresh listing shows everything it named gone, so a failed or killed delete is retried."""
+        real = gc2._delete
+        calls = []
+
+        def flaky(client, rid, path):
+            calls.append(path)
+            if len(calls) == 1:
+                return False                                       # the first delete of the run fails
+            return real(client, rid, path)
+
+        from unittest.mock import patch
+        with patch.object(gc2, "_delete", flaky):
+            report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
+        self.assertTrue(any("could not be deleted" in n and "next gc tries again" in n for n in report.notes or []), report.notes)
+        self.assertIn("deleting", [r.kind for r in self.head().state.retired], "the list stays")
+        again = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 32 * DAY)
+        self.assertEqual([r.kind for r in self.head().state.retired], [], "the next run deleted the rest and dropped the list")
+        self.assertGreaterEqual(again.forgotten, 1)
+        self.assertEqual(self.old_files(), [])
+
+    def test_a_list_file_that_could_not_be_deleted_is_said(self):
+        real = gc2._delete
+
+        def no_list_file(client, rid, path):
+            return False if "/lists2/" in path else real(client, rid, path)
+
+        from unittest.mock import patch
+        with patch.object(gc2, "_delete", no_list_file):
+            report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
+        self.assertTrue(any("the list file" in n and "could not be deleted" in n for n in report.notes or []), report.notes)
 
 
 class SweepTests(Gc2Case):

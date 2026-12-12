@@ -129,7 +129,7 @@ M = [
     ('git_remote_seafile/gc2.py', '    while low > 0 and not any(', '    while False and not any(', 'tests.test_gc2.SweepTests.test_the_floor_rises_when_more_than_a_window_of_entries_were_written_in_90_days'),
     ('git_remote_seafile/gc2.py', 'if int(match.group(1)) < head.state.floor and _delete(', 'if int(match.group(1)) <= head.state.floor and _delete(', 'tests.test_release_review_0_12.SurvivingMutationTests.test_a_pack_that_started_at_the_floor_is_kept_and_one_below_it_is_swept'),
     ('git_remote_seafile/repair2.py', 'if not bad and not incomplete and state.broken:', 'if False:', 'tests.test_release_review_0_12.RepairClearsBrokenTests'),
-    ('git_remote_seafile/gc2.py', 'elif abs(found - self.date) > self.TOLERANCE:', 'elif False:', 'tests.test_release_review_0_12.SurvivingMutationTests.test_a_server_clock_far_from_the_listed_times_deletes_nothing'),
+    ('git_remote_seafile/gc2.py', '    if at and clocks.machine - at < age:', '    if False:', 'tests.test_release_review_0_12.SurvivingMutationTests.test_one_clock_that_says_old_enough_is_not_enough'),
 ]
 
 only = sys.argv[1:]
