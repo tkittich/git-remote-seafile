@@ -66,6 +66,10 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("payload2.py", "copy_under_new_names", "rename_entry_result"): (1, "own", "safe", "renames the copy in this run's folder to a name nobody has used (sha, this entry's number, random); the landing name is checked"),
     ("payload2.py", "copy_under_new_names", "move_entries"): (1, "own", "safe", "moves the freshly named copies into their fan-out folder; a fresh listing must show each at the original's size before it is named"),
     ("payload2.py", "copy_under_new_names", "delete_entry"): (1, "own", "safe", "the folder this run made, deleted only when a fresh listing shows it empty"),
+    ("gc2.py", "forget", "_delete"): (2, "own", "safe", "(1) a name of a retired list that an entry read back as ours has stopped naming as live, and no index or remaining entry names; (2) the list file itself, after its names. A failed delete of either is said"),
+    ("gc2.py", "sweep", "_delete"): (1, "own", "safe", "an unnamed pack whose start is below the floor (an upload no entry can name any more, 3.6.6)"),
+    ("gc2.py", "_sweep_part_files", "_delete"): (1, "own", "safe", "the exact temporary name of a killed large-file upload, a week old by the witnessed clock, in its own fan-out folder"),
+    ("gc2.py", "_sweep_large_files", "_delete"): (2, "own", "safe", "(1) an unnamed large-file upload whose start is below the floor; (2) an unnamed index list file below the floor"),
     ("servertest.py", "write_once_problem", "delete_entry"): (1, "own", "safe", "the probe's own uniquely named files (a name with a random part), listed first; nothing else is touched"),
     ("snapshot/placement.py", "probe_link", "delete_entry"): (1, "own", "safe", "own probes"),
     ("snapshot/placement.py", "push", "overwrite"): (1, "own", "safe", "own probes"),
@@ -82,6 +86,8 @@ def found() -> "collections.Counter[tuple[str, str, str]]":
                 function = node.name
             if isinstance(node, ast.Attribute) and node.attr in KINDS:
                 out[(rel, function, node.attr)] += 1
+            if isinstance(node, ast.Call) and getattr(node.func, "id", "") == "_delete" and rel == "gc2.py":
+                out[(rel, function, "_delete")] += 1          # every caller of the one delete wrapper of gc2 is its own row (second review round: a new criterion must not slip in)
             if isinstance(node, ast.Call) and getattr(node.func, "attr", "") == "upload_file" and any(
                     k.arg == "replace" and not (isinstance(k.value, ast.Constant) and k.value.value is False) for k in node.keywords):
                 out[(rel, function, "overwrite")] += 1
