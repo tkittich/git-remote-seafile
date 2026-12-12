@@ -432,7 +432,6 @@ class TakeInPayloadTests(test_gc2.Gc2Case):
         run_git(["add", "."], self.src, self.env)
         run_git(["commit", "-q", "-m", "a snapshot with a large file"], self.src, self.env)
         tip = run_git(["rev-parse", "HEAD"], self.src, self.env).stdout.strip()
-        from git_remote_seafile import payload2
         listed = payload2.write_index(self.client, self.rid, test_gc2.REPO, self.head().top + 1, [], [sha])          # the run records the file as lost: the bytes are in no index yet
         run_git(["push", "-o", f"{payload2.PUSH_OPTION}={listed.name}:{listed.sha256}", "origin", "main"], self.src, self.env)
         self.assertIn(sha, self.head().state.lost)
@@ -515,4 +514,3 @@ class UndoDeadlineTests(unittest.TestCase):
         from git_remote_seafile.client_base import _is_layout_dir
         for parent, name in (("/r", "log"), ("/r", "pack2"), ("/r", "payload2"), ("/r", "lists2"), ("/r/log", "0"), ("/r/payload2", "ab")):
             self.assertTrue(_is_layout_dir(parent, name, root="/r"), (parent, name))
-        self.assertFalse(_is_layout_dir("/r/docs", "log", root="/r") and False)
