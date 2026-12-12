@@ -34,7 +34,8 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
         except Exception as exc:
             unreadable.append(f"{item.name} ({type(exc).__name__})")
     if unreadable:
-        out.append(("FAIL", f"{len(unreadable)} list file(s) cannot be read and hash-checked: {', '.join(unreadable[:3])}; gc forgets and sweeps nothing until they are"))
+        out.append(("FAIL", f"{len(unreadable)} list file(s) cannot be read and hash-checked: {', '.join(unreadable[:3])}; gc forgets and sweeps nothing until they are, "
+                            "and a damaged large-file index stops snapshots: run 'git-remote-seafile repair <url>'"))
     elif state.retired:
         out.append(("ok", f"{len(state.retired)} retired list(s), all readable"))
     if state.broken:

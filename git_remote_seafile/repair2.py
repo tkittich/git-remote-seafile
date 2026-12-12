@@ -8,11 +8,12 @@ entry.  A failed download proves nothing: it is an error, not damage.
 from __future__ import annotations
 
 import tempfile
+from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from . import lists2, push2, remote2, repolog
-from .client import SeafileClient
+from . import lists2, payload2, push2, remote2, repolog
+from .client import SeafileAPIError, SeafileClient
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
 from .upgrade2 import UpgradeError, Walk
 
@@ -37,6 +38,47 @@ def _reads_whole(walk: Walk, folder: str, pack: repolog.Pack) -> bool:
     return False
 
 
+def _unreadable_indexes(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "list[repolog.Listed]":
+    """The large-file indexes the head names that cannot be read and hash-checked.  A failed *read* of the server is an error, not damage."""
+    bad: list[repolog.Listed] = []
+    for listed in state.indexes:
+        try:
+            lists2.read_list(client, repo_id, base, listed.name, listed.sha256)
+        except (SeafileAPIError, ValueError):
+            try:
+                lists2.read_list(client, repo_id, base, listed.name, listed.sha256)          # judged on two reads, like a pack
+            except (SeafileAPIError, ValueError):
+                bad.append(listed)
+    return bad
+
+
+def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, bad: "list[repolog.Listed]") -> repolog.Head:
+    """Replace unreadable indexes by one that lists every well-formed object name the large-file folders hold.
+
+    An object's name carries its hash, so the folders say what is stored; sizes are not checked here (``payload verify`` does).  Adds only: the
+    damaged list files move to a retired list of kind *damaged*, which is never forgotten, and no object is touched."""
+    names: list[str] = []
+    for n in range(256):
+        for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{n:02x}", fresh=True):
+            name = entry.get("name", "") if isinstance(entry, dict) else ""
+            if isinstance(name, str) and entry.get("type") != "dir" and payload2.parse_name(name) is not None:
+                names.append(name)
+    start = head.top + 1
+    new_index = payload2.write_index(client, repo_id, base, start, sorted(names))
+    gone = {item.name for item in bad}
+    damaged = lists2.write_list(client, repo_id, base, "damaged", start, [f"{lists2.FOLDER}/{name}" for name in sorted(gone)])
+
+    def change(parent: "repolog.State | None", seq: int) -> repolog.State:
+        assert parent is not None
+        keep = tuple(i for i in parent.indexes if i.name not in gone)
+        return replace(parent, indexes=keep + (new_index,), retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
+
+    try:
+        return repolog.commit(client, repo_id, base, change)
+    except repolog.OutcomeUnknown as exc:
+        raise UpgradeError(str(exc)) from exc
+
+
 def _scratch_objects(walk: Walk) -> "set[str]":
     if walk.bare is None:
         return set()
@@ -52,6 +94,16 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
     if head is None or head.seq < 0:
         raise UpgradeError("this repository has no log: it is not in format 2 (run 'git-remote-seafile upgrade <url>' first)")
     state = head.state
+    index_note = ""
+    broken_indexes = _unreadable_indexes(client, repo_id, base, state)
+    if broken_indexes:
+        if dry_run:
+            index_note = f"{len(broken_indexes)} large-file index file(s) cannot be read ({broken_indexes[0].name}); repair would list again every object the folders hold. "
+        else:
+            head = _rebuild_indexes(client, repo_id, base, head, broken_indexes)
+            state = head.state
+            index_note = (f"{len(broken_indexes)} unreadable large-file index file(s) were taken out of use (kept, never deleted) and every object "
+                          f"the large-file folders hold is listed again, at entry {head.seq}. Run 'git seafile-snapshot payload verify' to check the objects. ")
     folder = f"{base}/{remote2.PACK_FOLDER}"
     present = _present(client, repo_id, base)
     bad = [p.name for p in state.packs if present.get(p.name) != p.size]
@@ -69,9 +121,10 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         usable.add(folder, {p.name: p.size for p in state.packs if p.name not in bad}, {})
         incomplete = usable.incomplete(good_refs)
         if not bad and not incomplete:
-            return "Every packfile the log names is there and every branch and tag can be read to the end: nothing to repair."
+            return index_note + ("Every packfile the log names is there and every branch and tag can be read to the end: nothing more to repair." if index_note
+                                 else "Every packfile the log names is there and every branch and tag can be read to the end: nothing to repair.")
         if dry_run:
-            return (f"{len(bad)} packfile(s) are missing or damaged ({', '.join(bad[:3])}); {len(incomplete)} ref(s) cannot be read to the end"
+            return index_note + (f"{len(bad)} packfile(s) are missing or damaged ({', '.join(bad[:3])}); {len(incomplete)} ref(s) cannot be read to the end"
                     f" ({', '.join(incomplete[:5])}). Run it again without --dry-run, in a clone that has the objects.")
         try:
             git_dir = get_git_dir()
@@ -121,7 +174,8 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             won = repolog.commit(client, repo_id, base, change)
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
-        parts = [f"Repaired {len(repaired)} ref(s): {len(new_packs)} packfile(s) uploaded from this clone, log at entry {won.seq}."]
+        parts = [index_note.strip()] if index_note else []
+        parts += [f"Repaired {len(repaired)} ref(s): {len(new_packs)} packfile(s) uploaded from this clone, log at entry {won.seq}."]
         if damaged:
             parts.append(f"{len(damaged)} damaged packfile(s) were taken out of use and are kept (never deleted).")
         if still:

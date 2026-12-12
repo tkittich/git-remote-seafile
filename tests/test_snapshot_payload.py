@@ -2893,6 +2893,34 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertFalse(snap._commit_object(fake, "r", "/d", f"{sha}.part-1", sha, 15))
         self.assertEqual(len(fake.renamed), 1)     # only the first rename, never the move
 
+    def test_repair_lists_the_objects_again_when_an_index_file_is_damaged_and_keeps_the_damaged_file(self):
+        """Slice 4: an index that cannot be read stops every snapshot and cleanup; the object names carry their hashes, so repair can list them again."""
+        from git_remote_seafile import doctor2, payload2, repair2
+        self.assertEqual(self.snapshot()[0], 0)
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
+        broken = self.head().state.indexes[0]
+        key = f"{repo}/lists2/{broken.name}"
+        self.stub.files[REPO_ID][key] = b"garbage"
+        self.assertTrue(any(level == "FAIL" and "cannot be read" in text for level, text in doctor2.check(client, rid, repo)))
+        rc, out, err = self.snapshot()                       # loud, not an empty listing
+        self.assertNotEqual(rc, 0)
+        said = repair2.repair(client, rid, repo, dry_run=True)
+        self.assertIn("cannot be read", said)
+        self.assertEqual(self.head().state.indexes, (broken,), "a dry run changes nothing")
+        said = repair2.repair(client, rid, repo)
+        self.assertIn("listed again", said)
+        state = self.head().state
+        self.assertNotIn(broken, state.indexes)
+        self.assertIn(key, self.server_files(), "the damaged file is kept")
+        self.assertEqual([r.kind for r in state.retired if r.kind == "damaged"], ["damaged"])
+        listing = payload2.read_listing(client, rid, repo, state.indexes)
+        self.assertEqual(sorted(listing.names), sorted([_sha(self.big1), _sha(self.big2)]))
+        self.assertFalse(any(level == "FAIL" and "list file" in text for level, text in doctor2.check(client, rid, repo)))
+        rc, out, err, into = self.restore("after-index-repair")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
+
     def test_the_lost_record_is_said_by_restore_verify_and_gc(self):
         """3.4: a person must not learn that large files are lost only from a failed restore."""
         from git_remote_seafile import repolog
