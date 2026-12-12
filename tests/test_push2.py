@@ -201,6 +201,22 @@ class RefusalAndRaceTests(PushCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("refs/heads/feat", self.head().state.refs)
 
+    def test_a_repository_of_the_other_object_format_is_refused_and_the_remote_is_untouched(self):
+        """R17: the log records the object format, so it holds even when every ref is gone."""
+        self.push("origin", "main")
+        seq = self.head().seq
+        other = self.work / f"sha256-{self.tag}"
+        other.mkdir()
+        run_git(["init", "-q", "--object-format=sha256", "-b", "main", "."], other, self.env)
+        run_git(["config", "user.email", "t@example.com"], other, self.env)
+        run_git(["config", "user.name", "T"], other, self.env)
+        commit_file(other, "x.txt", "x\n", "x", self.env)
+        run_git(["remote", "add", "origin", f"seafile://testlib{REPO}"], other, self.env)
+        done = run_git(["push", "origin", "main"], other, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("holds sha1 objects", done.stderr)
+        self.assertEqual(self.head().seq, seq)
+
     def test_a_forced_push_over_it_is_allowed(self):
         self.push("origin", "main")
         other = self.clone("o")

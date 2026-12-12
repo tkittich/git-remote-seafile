@@ -595,6 +595,18 @@ class TestCleanGitEnv(unittest.TestCase):
         self.assertNotIn("GIT_INDEX_FILE", env)
         self.assertEqual(env.get("PATH"), "/bin")
 
+    def test_removes_what_would_rewrite_the_history_a_scratch_repository_reads(self):
+        """W14: a graft file, a shallow file or replace refs in the caller's environment would make `gc --full` see another history."""
+        with patch.dict(
+            os.environ,
+            {"GIT_GRAFT_FILE": "/g", "GIT_SHALLOW_FILE": "/s", "GIT_REPLACE_REF_BASE": "refs/mine/", "PATH": "/bin"},
+            clear=True,
+        ):
+            env = clean_git_env()
+        for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE"):
+            self.assertNotIn(var, env)
+        self.assertEqual(env.get("GIT_NO_REPLACE_OBJECTS"), "1")
+
     def test_keeps_unrelated_variables(self):
         with patch.dict(
             os.environ,

@@ -273,6 +273,11 @@ def clean_git_env() -> dict[str, str]:
     env = dict(os.environ)
     for var in _GIT_REPO_ENV_VARS:
         env.pop(var, None)
+    # What narrows or rewrites the history git reads must not reach a scratch repository that decides what is reachable (gc --full, repair,
+    # upgrade): a graft file, a shallow file or replace refs would make objects look unreachable or complete.
+    for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE"):
+        env.pop(var, None)
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
     return env
 
 
