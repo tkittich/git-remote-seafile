@@ -339,6 +339,11 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         return lines[0]
     if state == "strays":
         return _take_in(client, repo_id, base, say=say, sleep=sleep, allow_low_disk=allow_low_disk)
+    say("Testing the server...")
+    from . import servertest
+    problem = servertest.write_once_problem(client, repo_id, base)
+    if problem:
+        raise UpgradeError(f"not started: {problem}")
     root = _names(client, repo_id, base)
     conflicts, truncated = find_conflict_copies(client, repo_id, base)
     conflicts = [c for c in conflicts if not c.endswith(fence2.MARKER_NAME)]

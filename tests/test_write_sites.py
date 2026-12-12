@@ -27,6 +27,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str, str]] = {
     ("git_remote_seafile/repolog.py", "append"): (1, READ_BACK, "the entry is read back by number and must be the writer's own bytes; a lost reply is judged by that read"),
     ("git_remote_seafile/lists2.py", "write_list"): (1, READ_BACK, "the list file is read back and compared before the entry that names it is written"),
     ("git_remote_seafile/push2.py", "upload_pack"): (2, READ_BACK, "the folder is listed fresh and both files must show at their sizes before an entry names the pack"),
+    ("git_remote_seafile/servertest.py", "write_once_problem"): (2, READ_BACK, "the first probe is read back as written, and the second upload's effect is judged by reading the name again: the verdict is exactly that read"),
     ("git_remote_seafile/fence2.py", "put_ticket"): (1, LATER, "written only when missing; every later write lists the root again and puts back what is missing"),
     ("git_remote_seafile/fence2.py", "put_back"): (3, LATER, "the marker, the placeholder pack and its index are put back by every write; a miss only lets an older version see the repository empty, and the next write tries again"),
     ("git_remote_seafile/upgrade2.py", "_copy_packs"): (1, READ_BACK, "the target folder is listed and every copied file must be there at its size, or the upgrade stops"),

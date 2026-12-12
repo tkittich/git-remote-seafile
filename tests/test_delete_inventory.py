@@ -62,6 +62,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("snapshot/payload_upload.py", "_commit_object", "rename_entry"): (1, "content", "safe", "temporary onto the object name: a taken name makes a copy"),
     ("snapshot/payload_upload.py", "one", "delete_entry"): (5, "own", "safe", "the own temporary"),
     ("snapshot/payload_upload.py", "one", "overwrite"): (1, "own", "safe", "the own temporary"),
+    ("servertest.py", "write_once_problem", "delete_entry"): (1, "own", "safe", "the probe's own uniquely named files (a name with a random part), listed first; nothing else is touched"),
     ("snapshot/placement.py", "probe_link", "delete_entry"): (1, "own", "safe", "own probes"),
     ("snapshot/placement.py", "push", "overwrite"): (1, "own", "safe", "own probes"),
     ("snapshot/placement.py", "sweep_probe_debris", "delete_entry"): (1, "own", "safe", "uniquely named probe debris older than a day"),

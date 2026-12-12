@@ -38,7 +38,7 @@ def _handlers() -> dict[str, str]:
     tree = ast.parse(_CLI.read_text(encoding="utf-8"))
     for node in tree.body:
         if isinstance(node, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "_HANDLERS" for t in node.targets):
-            return {k.value: v.id for k, v in zip(node.value.keys, node.value.values)}
+            return {k.value: v.id for k, v in zip(node.value.keys, node.value.values, strict=True)}
     raise AssertionError("_HANDLERS not found in cli.py")
 
 

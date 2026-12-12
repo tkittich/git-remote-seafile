@@ -350,6 +350,8 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
         state = None if head is None else head.state
         if not _fence_holds(helper, head, specs, reported, proto_error):
             return
+        if head is None and not _server_tested(helper, specs, reported, proto_error):
+            return
         updates, refused = _decide(helper, state, specs)
         for dst, why in refused.items():
             if dst not in reported:          # a rebuilt push judges the same specs again
@@ -398,6 +400,24 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
     for upd in updates:
         proto_error(upd.dst, f"the repository kept changing under this push ({REBUILDS} packs were built); push again")
         reported.add(upd.dst)
+
+
+def _server_tested(helper: Any, specs: list[str], reported: set[str], proto_error: Callable[[str, object], None]) -> bool:
+    """The first push into a new repository tests the server once (``servertest``); ``False`` after saying why the push cannot go on."""
+    from . import servertest
+
+    try:
+        helper.client.mkdir_p(helper.repo_id, helper.repo_path)
+        problem = servertest.write_once_problem(helper.client, helper.repo_id, helper.repo_path)
+    except Exception as exc:
+        problem = f"the server could not be tested before the first push: {exc}"
+    if problem is None:
+        return True
+    for spec in specs:
+        dst = helper._spec_destination(spec)
+        proto_error(dst, problem)
+        reported.add(dst)
+    return False
 
 
 def _fail_all(specs: list[str], helper: Any, why: "dict[str, str]", proto_error: Callable[[str, object], None], reported: set[str]) -> None:

@@ -434,6 +434,14 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     if landed != PROBE_BYTES or not removed:
         return fail(f"write probe did not round-trip cleanly in {helper.repo_path}")
     ok(f"can write and delete in {helper.repo_path}")
+    try:
+        from . import servertest
+        problem = servertest.write_once_problem(helper.client, helper.repo_id, helper.repo_path)
+    except Exception as ex:
+        return fail(f"cannot test how the server keeps names in {helper.repo_path}: {ex}")
+    if problem:
+        return fail(problem)
+    ok("the server keeps the first file under a name when told not to overwrite it (the repository log's rule)")
     _doctor_history(helper, set_history)
     _doctor_lfs()
 

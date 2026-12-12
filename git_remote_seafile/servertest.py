@@ -1,0 +1,49 @@
+"""A test the tool makes of the server before it relies on it (DESIGN_0.12_REDESIGN.md 3.5, idea 6).
+
+The repository log rests on one rule of the server: a file uploaded with ``replace=false`` onto a name that exists must **not**
+change that name (Seafile keeps the first and stores the second as a numbered copy, or refuses it; measured on CE and Pro 13.0, PROTOCOL
+F3 and F6).  A server, a proxy or a setting that overwrites instead would let two writers each believe they won an entry.  ``upgrade``,
+``doctor`` and the first push to a new repository run this once; it uses two uniquely named probe files and removes them.
+"""
+
+from __future__ import annotations
+
+import uuid
+
+from .client import SeafileClient
+
+
+def write_once_problem(client: SeafileClient, repo_id: str, folder: str) -> "str | None":
+    """Why the server cannot be trusted with write-once names in *folder*, or ``None``.
+
+    A failure to reach the server is raised, not reported as a verdict: only a read that shows the first bytes gone is a verdict."""
+    folder = folder.rstrip("/") or "/"
+    nonce = uuid.uuid4().hex
+    token = nonce[:12]
+    name = f".git-seafile-probe-{token}"
+    first, second = b"first " + nonce.encode(), b"second " + nonce.encode()
+    path = f"{folder}/{name}" if folder != "/" else f"/{name}"
+    try:
+        client.upload_file(repo_id, folder, name, first, replace=False)
+        if client.get_file_bytes(repo_id, path) != first:
+            return "the server did not store a probe file as written, so nothing can be written here safely"
+        try:
+            client.upload_file(repo_id, folder, name, second, replace=False)
+        except Exception:                                    # a refusal is as good as a numbered copy
+            pass
+        after = client.get_file_bytes(repo_id, path)
+        if after != first:
+            return ("the server overwrote a file that already existed although it was told not to: the repository log needs a server that keeps "
+                    "the first writer's file, so this server (or a proxy or setting in front of it) cannot be used for a repository")
+        return None
+    finally:
+        try:
+            for entry in client.list_dir(repo_id, folder, fresh=True):
+                leaf = entry.get("name", "") if isinstance(entry, dict) else ""
+                if isinstance(leaf, str) and token in leaf:               # a numbered copy puts the number before or after the name
+                    client.delete_entry(repo_id, f"{folder}/{leaf}" if folder != "/" else f"/{leaf}")
+        except Exception:                                    # a probe file left behind is harmless (a uniquely named, hidden file)
+            pass
+
+
+__all__ = ["write_once_problem"]
