@@ -347,5 +347,23 @@ class TestSourceCheckoutLauncher(unittest.TestCase):
         )
 
 
+
+class TestLauncherThroughASymlink(unittest.TestCase):
+    """Second review round X5: `ln -s .../bin/git-remote-seafile /usr/local/bin/` must still find the checkout beside the real file."""
+
+    @unittest.skipIf(os.name == "nt", "a POSIX launcher, and symlinks need privileges on Windows")
+    def test_a_link_to_the_launcher_runs_the_checkout(self):
+        import shutil
+        import tempfile
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("no bash")
+        with tempfile.TemporaryDirectory() as tmp:
+            link = pathlib.Path(tmp) / "git-remote-seafile"
+            os.symlink(LAUNCHER, link)
+            proc = subprocess.run([bash, str(link), "--version"], capture_output=True, text=True, timeout=60)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("git-remote-seafile", proc.stdout + proc.stderr)
+
 if __name__ == "__main__":
     unittest.main()
