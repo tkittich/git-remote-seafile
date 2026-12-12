@@ -194,13 +194,13 @@ def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: C
                 ends = float(ticket["timestamp"]) + min(float(ticket.get("lease", LEASE_CAP)), LEASE_CAP)
             except (ValueError, KeyError, TypeError, AttributeError) as exc:
                 raise UpgradeError(f"the lock ticket {folder}/{name} cannot be read ({type(exc).__name__}), so it cannot be told whether an older version is "
-                                   "pushing now; run 'git-remote-seafile unlock <url> --force' if it is stale, then upgrade again") from exc
+                                   "pushing now; if it is stale (an older push that died), delete that ticket file in the library's web interface, then upgrade again") from exc
             if holding and ends > now:
                 wait = max(wait, ends - now)
         if wait <= 0:
             return
         if time.time() > deadline:
-            raise UpgradeError("an older version has held the repository's lock for longer than a lease can last; run 'git-remote-seafile lock-status <url>'")
+            raise UpgradeError(f"an older version has held the repository's lock for longer than a lease can last; the ticket files are in {folder}: delete the stale ones in the library's web interface, then upgrade again")
         if not said:
             say(f"Waiting for an older version that is using the repository ({int(wait)} s at most)...")
             said = True

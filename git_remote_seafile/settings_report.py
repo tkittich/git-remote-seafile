@@ -30,7 +30,7 @@ class Setting(NamedTuple):
 #: cannot drift.
 SETTINGS: tuple[Setting, ...] = (
     Setting("seafile.gcthreshold", None, "20", False,
-            "small packs at which a push suggests gc --tail"),
+            "small packs at which a push suggests gc"),
     Setting("seafile.gcmaxpackmib", None, "1024", False,
             "largest pack the helper writes, in MiB; lower it behind a proxy with a body limit "
             "(remote.<name>.seafilegcmaxpackmib sets it for one remote)"),
