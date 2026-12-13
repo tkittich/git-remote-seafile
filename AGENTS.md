@@ -13,11 +13,19 @@ this file is the part that is easy to get wrong.
 3. **A delete, rename or overwrite on the server** is a row of `tests/test_delete_inventory.py` and has a reviewed design first. Prove it, or do not do it.
 4. **A design** is walked through every root class of `ROOT_CLASSES.md` before a reviewer sees it (`DESIGN_REVIEW_PROMPT.md` in the specs tree is the
    prompt); `python tools/check_specs.py` in the specs tree checks what was forgotten before.
-5. **A fix** names its cause and its siblings, and its guard test is seen to fail without the fix (`tools/mutate_check.py`, or by hand).
+5. **A fix is not "built"** until all four are true: it names its cause and its siblings; a test **fails without it** and the fix has a row in
+   `tools/guard_mutations.py` (remove the guard, the test goes red); the reviewer's repro, if there was one, was run on the tip; the full run passed.
+   Before you commit a fix, answer four questions in the commit message or the find's row: **What else writes or deletes this** (every writer takes the rule, class S)?
+   **What if it stops half way, or after the lock** (class X, N)? **What if the answer is "don't know"** (class D)? **Is this one writer of a kind, with siblings** (class O: fix the shared writer)?
 6. **Before a commit:** `python tools/gates.py --changed`. A run over ten minutes goes in the background (`run_in_background`), never under a
    command time limit. Commit with the co-author trailer.
 7. **Every find** (a bug, a race, a limit, a reviewer's finding, a surprise) goes into `EDGE_CASES.md` and `ROOT_CLASSES.md` the same day, unasked.
-8. **Say what is not verified.** A message to the maintainer is short, plain, and names what was not run.
+8. **Say what is not verified.** A message to the maintainer is short, plain, and names what was not run. Never report a thing as removed, built or fixed before the
+   run that would show otherwise has finished.
+9. **An error message that advises a command** has a test that is in that state and runs that command (an advice nobody ran sent people into a dead end, round 4 F6).
+10. **A patch script that rewrites a file** opens it for writing only after it has read it, and the diff is looked at before the commit (a script once emptied a file).
+11. **After every ten or so fixes, a fresh-eyes bug hunt** (a subagent, or a reviewer) on the code written since the last one; do not wait for the release. Rounds 3 and 4 each found
+    bugs in the fixes of the round before.
 
 ## What this is
 
@@ -28,17 +36,31 @@ no runtime dependency except `requests`, no dev dependencies.
 
 | Where | What |
 | :--- | :--- |
-| `git_remote_seafile/` | the package: helper, client, packs, gc, lock, LFS, safety guards |
+| `git_remote_seafile/` | the package: the helper (`helper`, `push2`, `remote2`), the log (`repolog`, `lists2`), `gc2`, `repair2`, `upgrade2`, `doctor2`, `fence2`, the client (`client*`), LFS, safety guards |
 | `git_remote_seafile/snapshot/` | the snapshot tool: a package of modules (`gitrun`, `stage`, `payload_*`, `restore_run`, `cli`, ...); the package namespace re-exports every name, **read-only** |
-| `git_remote_seafile/blob/` | the blob store (`seafile-blob`, `sfblob`): `refs`, `record`, `cache`, `store`, `tree`, `pins`, `gcreport`, `putlog`, `progress`, `cli`; spec in the specs tree (STORE.md, CLI.md); the first release has pins and a read-only `gc` report but no object removal and no `offload` |
-| `tools/seafile_snapshot.py` | hand-written wrapper that runs the generated module from a checkout |
+| `git_remote_seafile/blob/` | `sfblob`, the file store: the object store (`store`, `cache`, `refs`), the layer overlay (`overlay*`, `format_v1`), the commands (`cli_*`), placement of another account's files; spec in the specs tree (`SFBLOB_GUIDE.md` here, `BLOB_*`, `STORE.md` there) |
+| `tools/seafile_snapshot.py` | hand-written wrapper that runs the snapshot package from a checkout |
 | `tests/` | `unittest` suite; `e2e_harness.py` is an in-process Seafile stub |
 | `PAYLOAD.md`, `SNAPSHOT.md`, `DESIGN.md` | specifications; the code is held to them |
 | `USER_GUIDE.md`, `SNAPSHOT_GUIDE.md`, `UPGRADING.md` | the user-facing guides; `SNAPSHOT_GUIDE.md` is the old User Guide section 15 (a stub with a map stays there), `UPGRADING.md` holds the per-release "what may change" notes |
 | `CHANGELOG.md`, `.github/release-notes/` | per-release notes (checked by tests) |
 | `RUNBOOK.md` | the operations runbook: §0 is three diagnostics, then a recipe per failure mode |
 | `ROADMAP.md` | §1 is the live backlog — review findings become its rows; §2 records what shipped, by release |
-| `review-prompt.md`, `REVIEW.*.md`, `archive/` | the prompt every review round is run from; reports land in root as `REVIEW.<commit>.<model>.md` (the commit is the reviewed checkout's short hash), are triaged into ROADMAP §1, then move to `archive/` |
+| `review-prompt.md` | the old prompt of the review rounds; the 0.12 rounds' prompts, reports and ledgers are in the specs tree, `reviews/0.12/` |
+
+## How the work is done (moved here from PRINCIPLES.md, 2026-12-13)
+
+- **The maintainer decides; the chief architect (the session) owns the design.** Reviewers (Opus, Gemini, DeepSeek) are consultants: every finding is triaged and verified
+  before anything is built, and a reviewer's list is never executed as a to-do list.
+- **Design first, then code:** design, class walk, review, model or measurement, then code, then a combined bug review and next-slice design (`DESIGN_REVIEW_PROMPT.md`, specs tree).
+- **Walk every design against the root classes** (`ROOT_CLASSES.md`, every class) before review; **every find** goes into `EDGE_CASES.md` and `ROOT_CLASSES.md` **the same day**, unasked.
+- **Fix the cause and its whole class**; **prove deletes**, do not only delete less; **measure before explaining**, verify by execution, and say plainly what was not reproduced.
+  Say whether a vault is local or on the server.
+- **Tests:** targeted tests while working; slow modules through `tools/run_tests_parallel.py -j 12` (12 or 24 workers only) in the gates copy at a committed tip; the full gates
+  before a push. Real servers: Docker CE or Pro by default (one at a time); the real server only for speed, latency and big stores.
+- **Git:** commit finished work; the maintainer pushes and tags (the session may `git push backup <branch>`, never `origin`); commits end with the Co-Authored-By line.
+- **Do not repoint a console script, touch the real data, or start an unapproved long run.** Until the 0.12 tag the maintainer has approved the full runs, the mutation
+  checks and the throwaway Docker drills (2026-12-13).
 
 ## Gates (the full suite green before a push; the targeted one before a commit)
 
