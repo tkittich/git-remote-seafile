@@ -315,6 +315,27 @@ class MergeTests(unittest.TestCase):
         assert found is not None
         return found
 
+    def test_a_merge_whose_packs_another_run_replaced_meanwhile_changes_nothing(self):
+        """Surviving mutation M3: what a merge replaces must still be named by the entry it writes on."""
+        from unittest.mock import patch
+        from dataclasses import replace
+        real = lists2.write_list
+        gone: "list[str]" = []
+
+        def after_another_gc(client, repo_id, base, kind, start, names, *a, **k):
+            result = real(client, repo_id, base, kind, start, names, *a, **k)
+            if kind == "replaced" and not gone:
+                gone.append(self.head().state.packs[0].name)
+                repolog.commit(client, repo_id, base, lambda state: replace(state, packs=tuple(p for p in state.packs if p.name != gone[0])))
+            return result
+
+        report = gc2.Report()
+        with patch.object(gc2.lists2, "write_list", after_another_gc):
+            gc2.merge_small(self.client, self.rid, REPO, report, threshold=3, freeze_bytes=10 ** 9, max_pack_bytes=None, say=lambda text: None)
+        self.assertEqual(report.merged, 0)
+        self.assertTrue(any("already replaced some of these packs" in note for note in report.notes), report.notes)
+        self.assertNotIn(gone[0], {p.name for p in self.head().state.packs})
+
     def test_five_small_packs_become_one_and_nothing_is_lost(self):
         self.assertEqual(len(self.head().state.packs), 5)
         report = gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)

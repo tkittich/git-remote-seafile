@@ -65,6 +65,19 @@ class AServerThatOverwrites(unittest.TestCase):
         self.assertIn("overwrote a file that already existed although it was told not to", problem)
         self.assertEqual(server.files, {})
 
+    def test_a_server_that_damages_the_first_file_instead_of_numbering_is_refused_too(self):
+        """Surviving mutation M6: the check is "still the first bytes", not "not the second bytes"."""
+        server = self._Overwriting()
+        real = server.upload_file
+        sent: "list[int]" = []
+
+        def damages(rid, folder, name, data, replace=True, **kw):
+            sent.append(1)
+            return real(rid, folder, name, b"damaged" if len(sent) == 2 else data, replace=replace, **kw)
+
+        server.upload_file = damages
+        self.assertIn("overwrote a file that already existed", servertest.write_once_problem(server, "rid", "/repo"))
+
     def test_upgrade_does_not_start_on_it(self):
         with patch.object(servertest, "write_once_problem", return_value="the server overwrote a file"):
             with self.assertRaises(upgrade2.UpgradeError) as ctx:
