@@ -80,7 +80,7 @@ git-remote-seafile repair seafile://code/myproject --dry-run   # say what it wou
 git-remote-seafile repair seafile://code/myproject
 ```
 
-`repair` only **adds** to the log: a pack that is missing, the wrong size or does not hash to its record is taken out of use (listed as *damaged*, kept, never deleted by `gc`), and refs that can no longer be read to the end are reported by name. It never deletes a file and never rewrites history. If the objects exist in some clone, `git fsck --full` there, then push the branch again: the pack is uploaded under a new name.
+`repair` only **adds** to the log: a pack that is missing, the wrong size or does not hash to its record is taken out of use (listed as *damaged*, kept, never deleted by `gc`), and refs that can no longer be read to the end are reported by name. It never deletes a file and never rewrites history. What a retired packfile still holds (until `gc` forgets it) is taken back without any clone; otherwise, if the objects exist in some clone, `git fsck --full` there, then push the branch again: the pack is uploaded under a new name.
 
 ---
 
