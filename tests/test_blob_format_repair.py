@@ -165,7 +165,7 @@ class TheRound17Repairs(unittest.TestCase):
         for kind, o in samples.items():
             bf.encode(kind, o)
             for key in o:
-                if key in ("needs",):
+                if key in ("needs",) or (kind == "undo" and key == "expires"):          # an undo's own `expires` is a writer's word no reader uses: optional (round 3, the format freeze)
                     continue
                 bad = {k: v for k, v in o.items() if k != key}
                 with self.assertRaises(bf.FormatError, msg=f"{kind} without {key}"):
