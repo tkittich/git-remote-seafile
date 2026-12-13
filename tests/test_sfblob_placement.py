@@ -18,15 +18,22 @@ ALICE, BOB = "alice@auth.local", "bob@auth.local"
 
 
 class TheRule(unittest.TestCase):
-    def test_a_top_folder_is_its_first_part_and_a_root_is_not_a_folder(self):
-        self.assertEqual(placement.top_of("docs/a.txt"), "docs")
-        self.assertEqual(placement.top_of("+work/src/a.c"), "+work/src")
-        self.assertEqual(placement.top_of("a.txt"), "a.txt")
-
     def test_dot_names_and_startup_folders_are_risky_at_any_depth(self):
-        for path in (".bashrc", "docs/.ssh/authorized_keys", "AppData/Roaming/x", "docs/Start Menu/Programs/Startup/x.lnk", "Library/LaunchAgents/x.plist"):
+        for path in (".bashrc", "docs/.ssh/authorized_keys", "AppData/Roaming/x", "docs/Start Menu/Programs/Startup/x.lnk", "Library/LaunchAgents/x.plist", "Documents/PowerShell/profile.ps1", "bin/git"):
             self.assertTrue(placement.risky(path), path)
         self.assertFalse(placement.risky("docs/readme.txt"))
+
+    def test_the_whole_of_home_gets_only_this_accounts_files_in_place(self):
+        found = placement.Placement("lib", "me@x", writer_of={"docs/a.txt": "bob@x", "docs/mine": "me@x"})
+        self.assertEqual(found.apart("docs/a.txt", explicit=False), "bob@x")
+        self.assertIsNone(found.apart("docs/mine", explicit=False))
+
+    def test_a_named_folder_gets_another_accounts_files_in_place_except_the_risky_ones_and_loose_files(self):
+        found = placement.Placement("lib", "me@x", writer_of={"docs/a.txt": "bob@x", "docs/.git/hooks/x": "bob@x", "loose.txt": "bob@x"})
+        self.assertIsNone(found.apart("docs/a.txt", explicit=True))
+        self.assertEqual(found.apart("docs/.git/hooks/x", explicit=True), "bob@x")
+        self.assertEqual(found.apart("loose.txt", explicit=True), "bob@x")
+        self.assertIsNone(found.apart("loose.txt", explicit=True, single=True), "named by its own name")
 
 
 class ThePlacement(_Cli):
@@ -58,28 +65,37 @@ class ThePlacement(_Cli):
         for rel in ("docs/a.txt", ".bashrc", "other/z.txt", "docs/.hidden", "run.sh", "docs/b.txt"):
             (self.home / rel).unlink()
 
-    def test_get_dot_puts_only_what_is_safe_in_place_and_says_where_the_rest_went(self):
+    def test_get_dot_puts_only_this_accounts_files_in_place_and_says_where_the_rest_went(self):
         code, out, err = self.sf("get", ".")
         self.assertEqual(code, 0, err)
         self.assertEqual((self.home / "docs/b.txt").read_bytes(), b"bob's")                       # his own file: in place
-        self.assertEqual((self.home / "docs/a.txt").read_bytes(), b"docs/a.txt")                  # Alice's, below a folder Bob also put to
+        self.assertFalse((self.home / "docs/a.txt").exists())                                     # Alice's, with `get .`: not in place
         self.assertFalse((self.home / "docs/.hidden").exists())                                   # a dot name: never in place for another account
         self.assertFalse((self.home / ".bashrc").exists())
         self.assertFalse((self.home / "other/z.txt").exists())
         apart = [p for p in self.home.iterdir() if p.name.endswith("-from-alice-auth.local")]
         self.assertEqual(len(apart), 1, list(self.home.iterdir()))
-        for rel, data in ((".bashrc", b".bashrc"), ("other/z.txt", b"other/z.txt"), ("docs/.hidden", b"docs/.hidden"), ("run.sh", b"run.sh")):
+        for rel, data in ((".bashrc", b".bashrc"), ("other/z.txt", b"other/z.txt"), ("docs/.hidden", b"docs/.hidden"), ("run.sh", b"run.sh"), ("docs/a.txt", b"docs/a.txt")):
             self.assertEqual((apart[0] / rel).read_bytes(), data, rel)
         self.assertIn(f"written by {ALICE}", err)
         self.assertIn("not put in place", err)
 
-    def test_the_account_that_wrote_everything_gets_everything_in_place_and_no_note(self):
+    def test_naming_a_folder_puts_another_accounts_ordinary_files_in_place_but_not_the_risky_ones(self):
+        code, out, err = self.sf("get", "docs")
+        self.assertEqual(code, 0, err)
+        self.assertEqual((self.home / "docs/a.txt").read_bytes(), b"docs/a.txt")                  # Alice's, in the folder that was named
+        self.assertEqual((self.home / "docs/b.txt").read_bytes(), b"bob's")
+        self.assertFalse((self.home / "docs/.hidden").exists())
+        apart = [p for p in self.home.iterdir() if p.name.endswith("-from-alice-auth.local")]
+        self.assertEqual([(apart[0] / "docs/.hidden").read_bytes()], [b"docs/.hidden"])
+
+    def test_another_account_is_the_one_left_apart_when_the_other_one_asks(self):
         self.me = ALICE
         code, out, err = self.sf("get", ".")
         self.assertEqual(code, 0, err)
         self.assertTrue((self.home / ".bashrc").exists())
         self.assertTrue((self.home / "other/z.txt").exists())
-        self.assertNotIn("not put in place", err)
+        self.assertIn("written by bob@auth.local", err)                                           # only Bob's one file is left apart
 
     @unittest.skipIf(os.name == "nt", "execute bits are a POSIX thing")
     def test_another_accounts_file_is_never_made_runnable(self):
@@ -107,11 +123,11 @@ class TheRuleFailsClosed(unittest.TestCase):
     def test_an_unknown_writer_goes_apart(self):
         found = placement.Placement("lib", "me@x")
         found.unknown.add("docs/a.txt")
-        self.assertEqual(found.apart("docs/a.txt"), placement.UNKNOWN_ACCOUNT)
+        self.assertEqual(found.apart("docs/a.txt", explicit=True), placement.UNKNOWN_ACCOUNT)
 
     def test_the_account_that_wrote_it_is_never_apart(self):
         found = placement.Placement("lib", "me@x", writer_of={"docs/a.txt": "me@x"})
-        self.assertIsNone(found.apart("docs/a.txt"))
+        self.assertIsNone(found.apart("docs/a.txt", explicit=False))
 
     def test_powershell_profiles_and_a_bin_folder_are_risky(self):
         for path in ("Documents/WindowsPowerShell/Microsoft.PowerShell_profile.ps1", "Documents/PowerShell/profile.ps1", "bin/git"):

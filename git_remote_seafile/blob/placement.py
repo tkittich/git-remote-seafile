@@ -1,13 +1,13 @@
 """Where a ``get`` without ``-o`` puts a file **another account wrote** (the planted-file problem of a shared store, ISSUES_0.12 A1).
 
 A shared store is one namespace.  ``sfblob get .`` writes the home names back where they were put; if another account could put ``.bashrc`` or ``.ssh/authorized_keys``, a restore
-would plant it.  The rule is stateless (it is worked out from the store each time, nothing is kept or trusted on this machine):
+would plant it.  The rule is stateless (worked out from the store at every ``get``; nothing is kept or trusted on this machine) and follows what the person typed:
 
 * A file this account wrote is restored in place, as always.
-* A file another account wrote is restored in place only when **its top folder is one this account has also put to**, no part of its path starts with a dot, and no part is a system
-  startup folder.  Everything else goes under ``~/<store>-from-<account>/`` with its own path below; the person moves what they want by hand.
-* A file another account wrote never gets the execute bit.
-* A file whose writer the server did not say is restored in place, and the ``get`` says how many.
+* ``get .`` (the whole of home) restores **only this account's files** in place.  Everything another account wrote goes under ``~/<store>-from-<account>/``.
+* ``get NAME`` (a folder or a root the person named) restores another account's files in place, **except** a path with a part that starts with a dot or is a startup, profile or
+  program folder, and a bare file at the top of home that was not named: those go under ``~/<store>-from-<account>/`` too.
+* A file whose writer the server did not name counts as another account's.  A file another account wrote never gets the execute bit, with ``-o DIR`` too.
 
 ``-o DIR`` is the person's own choice of a place and is not changed.
 """
@@ -23,16 +23,10 @@ from . import overlay as ov
 from .store import Store, StoreError
 
 #: folders an operating system or a desktop runs things from, whatever they are called in a store (compared case-folded)
-STARTUP_FOLDERS = frozenset({"appdata", "library", "start menu", "startup", "launchagents", "launchdaemons", "windowspowershell", "powershell", "bin"})
+STARTUP_FOLDERS = frozenset({"appdata", "application data", "library", "start menu", "startup", "launchagents", "launchdaemons", "windowspowershell", "powershell", "autostart", "bin", "sbin", "desktop"})
 
 
 UNKNOWN_ACCOUNT = "unknown-writer"
-
-
-def top_of(path: str) -> str:
-    """The top folder of a stored path: its first part, and for ``+root/...`` the part after the root too (a root is where this machine put it, not a folder of its own)."""
-    parts = path.split("/")
-    return "/".join(parts[:2]) if parts[0].startswith("+") and len(parts) > 1 else parts[0]
 
 
 def risky(path: str) -> bool:
@@ -61,24 +55,22 @@ class Placement:
     store_name: str
     me: str
     writer_of: "dict[str, str]" = field(default_factory=dict)         # stored path -> the account that wrote the version the view shows
-    my_tops: "set[str]" = field(default_factory=set)
     unknown: "set[str]" = field(default_factory=set)                  # stored paths whose writer the server did not say
-    other_account: "dict[str, str]" = field(default_factory=dict)     # stored path -> account, for the paths that go elsewhere
     foreign: "set[str]" = field(default_factory=set)                  # stored paths another account wrote (execute bit never set)
 
     def from_folder(self, account: str) -> str:
         return f"{_safe_account(self.store_name)}-from-{_safe_account(account)}"
 
-    def apart(self, path: str) -> "str | None":
-        """The account whose folder *path* goes into, or ``None`` when it is restored in place."""
+    def apart(self, path: str, *, explicit: bool, single: bool = False) -> "str | None":
+        """The account whose folder *path* goes into, or ``None`` when it is restored in place.  *explicit*: the person named a folder or a root (not ``.``); *single*: they named this file."""
         who = self.writer_of.get(path)
         if path in self.unknown:                     # the server did not say who wrote it: that is not "this account" (round 3, F6)
             return UNKNOWN_ACCOUNT
         if who is None or who == self.me:
             return None
-        if top_of(path) in self.my_tops and not risky(path):
-            return None
-        return who
+        if not explicit or risky(path) or ("/" not in path and not single):
+            return who
+        return None
 
 
 def read(store: Store, st: Any, view: "dict[str, Any]", me: str, store_name: str) -> Placement:
@@ -106,14 +98,6 @@ def read(store: Store, st: Any, view: "dict[str, Any]", me: str, store_name: str
                     found.unknown.add(path)
                 else:
                     found.writer_of[path] = who
-    found.my_tops = {top_of(p) for p, w in found.writer_of.items() if w == me}          # a top folder counts while this account still has a file in it, not for ever
-    for path in found.unknown:
-        found.foreign.add(path)
-        found.other_account[path] = UNKNOWN_ACCOUNT
-    for path, who in found.writer_of.items():
-        if who != me:
-            found.foreign.add(path)
-            apart = found.apart(path)
-            if apart is not None:
-                found.other_account[path] = apart
+    found.foreign.update(found.unknown)
+    found.foreign.update(path for path, who in found.writer_of.items() if who != me)
     return found

@@ -258,7 +258,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 problems.append(f"{stored}: {exc}")
                 failed += 1
                 continue
-            account = place.other_account.get(stored) if place is not None and not args.output else None
+            account = place.apart(stored, explicit=bool(tgt.name) and not tgt.top, single=single) if place is not None and not args.output else None
             if account is not None and place is not None:                                    # another account's file, outside what this account also put to: never in place
                 dest_root = os.path.join(home, place.from_folder(account))
                 try:
@@ -349,7 +349,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if place is not None and not args.dry_run:
         for account, count in sorted(apart_count.items()):
             p.note(f"Note: {_n(count, 'file')} written by {account} {'was' if count == 1 else 'were'} not put in place: they are under {os.path.join(home, place.from_folder(account))} "
-                   f"(another account's file goes into your own folders only below a top folder you have also put to, never under a dot name or a startup folder); move what you want by hand")
+                   f"(`get .` puts only your own files in place; naming a folder puts another account's files in place too, except under a dot name, a startup or program folder, or loose at the top); move what you want by hand")
         if place.unknown and args.output:
             p.note(f"Note: the server did not say who wrote {_n(len(place.unknown), 'file')}: none of them was made runnable")
     if transport:
