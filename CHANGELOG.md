@@ -9,7 +9,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 0.12 (the new repository format; breaks compatibility with 0.11 and earlier)
 
-Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed here. Every fix of 0.10.8 to 0.10.23 applies to 0.12 too, or the code it fixed is gone (the lock, `gc --prune`, `--payload-view`, set-aside large files).
+Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed here. Coming from 0.11: 0.11 lacks the fixes of 0.10.8 to 0.10.23, the branch-folder loss of 0.10.9 included, so read their entries too. Every fix of 0.10.8 to 0.10.23 applies to 0.12 too, or the code it fixed is gone (the lock, `gc --prune`, `--payload-view`, set-aside large files).
 
 - **A repository is now a log of write-once entries** (`log/`), not ref files and a lock. A change counts only when it reads back as the writer's own bytes; two machines pushing at once cannot overwrite each other, a crashed push leaves nothing held, and a repository put back to an earlier state is noticed by every clone (`doctor <url> --accept-rollback`). Run `git-remote-seafile upgrade <url>` once per repository (in place, forward only, entry 0 is the commit point). Older versions are fenced out of an upgraded repository: they fail and change nothing (tried with 0.10.23, 0.9.13 and 0.8.0).
 - **`gc <url>` is one command** (forget what is old enough, sweep uploads nobody named, merge small packs) plus `gc --full`. Every delete follows an entry that no longer names the file, read back as ours; a list that cannot be read and checked means nothing is deleted. `repair` only adds.

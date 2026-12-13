@@ -11,6 +11,16 @@ What may change for you from one release to the next, newest first. Apart from t
 
 What you lose from 0.10: `--payload-view` (use `restore --only PATH --into DIR`), `gc --prune` with its grace period (`gc --full` moves unreachable commits aside for a month instead), the lock commands, and the merge of small packs inside a push (run `gc` when it is suggested).
 
+**Coming from 0.11 (any 0.11.x).** Read the notes for **v0.12.0** below. In order:
+
+1. Update **every** machine and every scheduled job. An old version cannot read an upgraded repository. Until you do, note that **0.11 does not have the fix of 0.10.9**: pushing a branch or tag named like a folder of others (`feature` over `feature/login`) deletes all of them and reports success.
+2. Stop 0.11 machines writing to any file store, then run `sfblob upgrade` on each: it names what the store holds under `migrated/`, moves and frees nothing, and 0.11 can then read the store but not write to it.
+3. Change scripts and scheduled jobs. `sfblob` keeps only the names `init`, `put`, `get`, `ls` and `status`, with new meanings (files and folders by name, not references); `path`, `cat`, `exists`, `stat`, `cache`, `pin`, `unpin`, `gc`, `verify`, `payload-record`, `usage` and `log` are gone (`sfblob status` verifies, `sfblob free` frees, `sfblob get sha256:... -o PATH` still fetches a 0.11 reference). For the repository and snapshot commands that are gone, see the list below.
+4. Run `git-remote-seafile upgrade <url>` once for each repository. What your last large-file cleanup recorded about branches and tags comes along.
+5. `git-remote-seafile doctor <url>`, then `git seafile-snapshot status`.
+
+The fixes of 0.10.8 to 0.10.23 are in 0.12 too; their entries below say what may behave differently for you since 0.11.
+
 **Upgrading to v0.12.0 (draft, not released).** 0.12 removes things; a script that uses one of them stops with a message naming what to do instead.
 
 - **A new repository format: run `git-remote-seafile upgrade <url>` once for each repository.** 0.12 keeps a repository's state in a log of write-once files instead of ref files and a lock, so two machines pushing at once cannot overwrite each other, and a delete can no longer remove something newer. **0.12 only reads a repository made by an earlier version; it refuses to push to one until it is upgraded**, and an upgraded repository stops working with every older version (they say so; none of them can damage it). So: update every machine that uses the repository first, then run the upgrade once, on any of them. It takes a few minutes, moves nothing by hand, can be run again if it stops, and cannot be undone; the old files stay for a month and then `gc` removes them (until then the repository counts twice against the library's quota). A snapshot vault's large files are copied inside the library too (next point). New repositories are made in the new format. There is no lock any more: `lock-status`, `unlock` and the `seafile.lock*` settings are gone.
