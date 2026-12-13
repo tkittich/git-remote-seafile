@@ -21,6 +21,7 @@ import tarfile
 import tempfile
 import threading
 import time
+import uuid
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -79,7 +80,7 @@ class Case(drill.Drill):
         self.notes: "list[str]" = []
         self.new = drill.Program(ROOT, work, "new", server, token)
         self.old = self.program(tag)
-        self.library = f"upmx-{''.join(c for c in tag if c.isalnum())}-{int(time.time())}-{os.getpid()}"
+        self.library = f"upmx-{''.join(c for c in tag if c.isalnum())}-{int(time.time())}-{uuid.uuid4().hex[:6]}"          # cases of one release start in the same second
         answer = requests.post(f"{server}/api2/repos/", headers={"Authorization": f"Token {token}"}, data={"name": self.library}, timeout=60)
         answer.raise_for_status()
         self.repo_id = answer.json()["repo_id"]
@@ -283,8 +284,10 @@ class Case(drill.Drill):
             program = self.program(tag)
             name = "".join(c for c in tag if c.isalnum())
             self.commit(program, src, f"{name}.txt", f"written with {tag}\n".encode(), tag)
-            done = program.git(src, "push", "-q", "origin", "main", f"main:refs/heads/by-{name}", check=False)
-            self.check(f"{tag} pushes onto what the earlier versions left", done.returncode == 0, done.stderr)
+            self.old = program
+            for spec in ("main", f"main:refs/heads/by-{name}"):          # one ref a push: 0.1.0 cannot report two
+                done = self.old_push(src, spec)
+                self.check(f"{tag} pushes {spec} onto what the earlier versions left", done.returncode == 0, done.stderr)
         self.old = self.program("0.11.3")
         self.upgrade_and_compare("/team/app", url)
 
@@ -329,16 +332,21 @@ class Case(drill.Drill):
                     self.check(f"{at}: it clones and fsck passes", cloned.returncode == 0 and self.new.git(copy, "fsck", "--full", check=False).returncode == 0, cloned.stderr)
                     shutil.rmtree(copy, ignore_errors=True)
 
+    def same_machine(self, home: Path) -> None:
+        shutil.copytree(self.old.home, home)
+        folders = {name: str(home / name) for name in ("APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")}
+        self.new.env.update(folders, HOME=str(home), USERPROFILE=str(home))
+
     def killed_store(self) -> None:
         """``sfblob upgrade`` of a 0.11 store killed at every request that changes something, then run again."""
         self.fill_store()
-        self.new.env.update({k: self.old.env[k] for k in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME", "XDG_STATE_HOME")})
         for when in ("before", "after"):
             for n in range(1, 200):
                 where = f"/killed/store-{when}-{n}"
                 self.client.mkdir_p(self.repo_id, where)
                 if not self.client.copy_entries(self.repo_id, "/team", ["store"], where):
                     raise AssertionError("the server refused the copy")
+                self.same_machine(self.work / f"home-{when}-{n}")          # one store known at a time, with what the machine that filled it remembers
                 self.new.module(drill.OVERLAY, self.work, "init", f"seafile://{self.repo_id}{where}/store")
                 env = dict(self.new.env, GRS_DIE_AT=str(n), GRS_DIE_WHEN=when, GRS_DIE_MODULE=drill.OVERLAY)
                 died = subprocess.run([sys.executable, "-c", DIE, "upgrade"], cwd=self.work, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
