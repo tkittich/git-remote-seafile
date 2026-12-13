@@ -106,6 +106,9 @@ M = [
     ('git_remote_seafile/push2.py', '        if head is not None and head.state.write > repolog.WRITE_SUPPORTED:          # refused here', '        if False:          # refused here', 'tests.test_newer_is_read_only.ANewerRepository.test_reading_works_and_every_writing_command_refuses_without_writing'),
     ('git_remote_seafile/blob/overlay_ops.py', '    if st.too_new:                             # a record of a later format: the store is only read', '    if False:                             # a record of a later format: the store is only read', 'tests.test_newer_is_read_only.ANewerStore.test_every_writing_command_refuses_without_writing_and_reading_works'),
     ('git_remote_seafile/blob/cli_read.py', '    if st.too_new:\n        p.note("Warning: this store holds records written by a newer version', '    if False:\n        p.note("Warning: this store holds records written by a newer version', 'tests.test_newer_is_read_only.ANewerStore.test_every_writing_command_refuses_without_writing_and_reading_works'),
+    ('git_remote_seafile/push2.py', '        clash = _clashing_ref(dst, held) if remote is None else None', '        clash = _clashing_ref(dst, refs) if remote is None else None', 'tests.test_nested_refs.NestedRefs.test_two_names_of_one_push_that_cannot_both_be_there', 'error_ok'),
+    ('git_remote_seafile/repolog.py', '        if nested:\n            raise LogError(', '        if False:\n            raise LogError(', 'tests.test_nested_refs.NestedRefs.test_no_writer_can_record_it'),
+    ('git_remote_seafile/upgrade2.py', '        name = "/".join(parts[:2] + ["-".join(parts[2:])])', '        pass', 'tests.test_nested_refs.NestedRefs.test_a_name_an_old_client_wrote_inside_a_ref_of_the_log_gets_a_name_beside_it'),
 ]
 
 only = sys.argv[1:]

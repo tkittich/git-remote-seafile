@@ -507,6 +507,19 @@ def _new_names_below_floor(parent: "State", wanted: "State") -> "list[str]":
     return bad
 
 
+def _new_nested_ref(parent: "State | None", wanted: "State") -> "str | None":
+    """A ref *wanted* adds that sits inside another or contains one: git cannot hold both, so no writer may make such an entry (the one gate for every writer, class S)."""
+    old = set() if parent is None else set(parent.refs)
+    names = set(wanted.refs)
+    for name in sorted(names - old):
+        parts = name.split("/")
+        if any("/".join(parts[:i]) in names for i in range(1, len(parts))):
+            return name
+        if any(other.startswith(name + "/") for other in names):
+            return name
+    return None
+
+
 def commit(
     client: SeafileClient, repo_id: str, repo_path: str,
     change: "Callable[..., State]", *, tries: int = COMMIT_TRIES, started_from: "tuple[int, str] | None" = None,
@@ -536,6 +549,9 @@ def commit(
             below = _new_names_below_floor(seen, wanted)
             if below:
                 raise FloorPassed(f"{below[0]} started before the repository's floor, so a cleanup may already have deleted it; run the command again")
+        nested = _new_nested_ref(seen, wanted)
+        if nested:
+            raise LogError(f"{nested} would sit inside another branch or tag, or contain one, which git cannot hold; nothing was written")
         won = append(client, repo_id, repo_path, parent, wanted)
         if won is not None:
             return won

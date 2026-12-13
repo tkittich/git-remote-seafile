@@ -82,7 +82,8 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
     refs = {} if state is None else state.refs
     updates: list[Update] = []
     refused: dict[str, str] = {}
-    for spec in specs:
+    held = dict(refs)          # the refs as this push would leave them: a name may not sit inside another of the same push either
+    for spec in sorted(specs, key=lambda s: not s.startswith((":", "+:"))):          # deletions first: they make room
         parsed = helper._split_spec(spec)
         if parsed is None:
             continue
@@ -99,12 +100,13 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
                 refused[dst] = f"the branch moved since it was listed (now {remote[:12]})"
             else:
                 updates.append(Update(dst, None, remote, force, leased))
+                held.pop(dst, None)
             continue
         local = rev_parse(src)
         if not local:
             refused[dst] = "local ref does not exist"
             continue
-        clash = _clashing_ref(dst, refs) if remote is None else None
+        clash = _clashing_ref(dst, held) if remote is None else None
         if clash is not None:
             refused[dst] = (f"{dst} cannot be created: {clash} exists, and two names that differ only in case collide on Windows and macOS" if clash.casefold() == dst.casefold()
                              else f"{dst} cannot be created: {clash} exists, and a branch or tag cannot be inside another")
@@ -126,6 +128,7 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
                 refused[dst] = "fetch first"      # the remote's value is a commit this clone does not have
                 continue
         updates.append(Update(dst, local, remote, force, leased))
+        held[dst] = local
     return updates, refused
 
 
@@ -349,9 +352,10 @@ class _Entry:
         refs = dict(base.refs)
         self.stale = {}
         applied: list[Update] = []
-        for upd in self.updates:
+        held = dict(refs)
+        for upd in sorted(self.updates, key=lambda u: u.local is not None):          # deletions first
             now = refs.get(upd.dst)
-            if upd.local and now is None and _clashing_ref(upd.dst, refs) is not None:
+            if upd.local and now is None and _clashing_ref(upd.dst, held) is not None:
                 self.stale[upd.dst] = f"{upd.dst} cannot be created: another branch or tag was pushed meanwhile that it would sit inside or contain"
             elif not (upd.force and not upd.leased) and now != upd.expected:
                 self.stale[upd.dst] = "fetch first" if upd.local else _moved(now)
@@ -359,6 +363,10 @@ class _Entry:
                 self.stale[upd.dst] = "remote ref does not exist"
             else:
                 applied.append(upd)
+                if upd.local is None:
+                    held.pop(upd.dst, None)
+                else:
+                    held[upd.dst] = upd.local
         if not applied or (self.atomic and self.stale):
             raise _NothingToWrite()
         # Also when this push sends no pack: its commit may have been left out because a ref that held it has gone since (a

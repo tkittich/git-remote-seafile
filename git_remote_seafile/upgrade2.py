@@ -150,6 +150,9 @@ Walk = _Walk          # public for the commands that check a repository against 
 
 def _side_name(name: str, taken: "set[str]") -> str:
     """``<name>-from-old-client``, numbered when that is taken, and never a name git could not hold beside a ref of the log."""
+    parts = name.split("/")
+    if any("/".join(parts[:i]) in taken for i in range(1, len(parts))):          # no suffix gets it out from inside that ref: the folders are folded into the name
+        name = "/".join(parts[:2] + ["-".join(parts[2:])])
     base = f"{name}-from-old-client"
     candidate, n = base, 1
     while candidate in taken or any(t.startswith(candidate + "/") or candidate.startswith(t + "/") for t in taken):
@@ -165,7 +168,9 @@ def _merge_sources(sources: "list[dict[str, str]]", walk: _Walk) -> "tuple[dict[
     for source in sources:
         for name, sha in source.items():
             have = refs.get(name)
-            if have is None or have == sha:
+            if have is None and any(other.startswith(name + "/") or name.startswith(other + "/") for other in refs):          # git cannot hold both: kept under another name
+                side[name] = sha
+            elif have is None or have == sha:
                 refs[name] = sha
             elif walk.is_ancestor(have, sha):
                 refs[name] = sha
