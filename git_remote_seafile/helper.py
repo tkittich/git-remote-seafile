@@ -96,17 +96,6 @@ _REF_MOVED = (
 )
 
 
-#: The error after a ref write or delete whose lease was then proven lost.  The client
-#: whose push this one may have replaced was told ``ok``; its commits are only in its
-#: own clone until it pushes again, which is what the reader has to pass on (review
-#: 4f1cdd4, opus-5.5 A4).
-_LEASE_LOST_AFTER_WRITE = (
-    "the lock was lost while this ref was being {verb} ({why}), so another client may have "
-    "pushed meanwhile and this change may have replaced its commit, which is then only in "
-    "that client's clone until it pushes again; fetch, check the remote, and push again"
-)
-
-
 def _proto_error(dst: str, message: object) -> None:
     """Report one failure to git as ``error <dst> <message>``.
 

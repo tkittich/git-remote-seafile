@@ -52,21 +52,21 @@ class TheLock(_Old):
         x = self.old_put("x.txt", b"referred to from git")
         writer = overlay_put.OverlayWriter(self.store, "m1")
         writer.write_pending(writer.read_store().next_seq(), [x], 100)       # a 0.12 put of the same bytes that died before its layer
-        self.ok("migrate")
+        self.ok("upgrade")
         self.assertIn(f"sha256-{x[:12]}", self.ok("ls", "migrated/_unpinned"))
 
     def test_an_object_a_0_12_name_holds_is_named_by_migrate_too(self):
         y = self.old_put("y.txt", b"both old and new")
         self.write("mine.txt", b"both old and new")
         self.ok("put", "mine.txt")
-        self.ok("migrate")
+        self.ok("upgrade")
         self.assertIn(f"sha256-{y[:12]}", self.ok("ls", "migrated/_unpinned"))
 
     def test_migrate_locks_and_a_dry_run_does_not(self):
         self.old_put("a.txt", b"alpha")
-        self.assertIn("stop 0.11 machines", self.ok("migrate", "--dry-run"))
+        self.assertIn("stop 0.11 machines", self.ok("upgrade", "--dry-run"))
         self.assertFalse(self.old_client().locked)
-        self.ok("migrate")
+        self.ok("upgrade")
         old = self.old_client()
         self.assertTrue(old.locked)
         with self.assertRaises(store_mod.StoreError):
@@ -76,7 +76,7 @@ class TheLock(_Old):
         self.old_put("a.txt", b"alpha")
         failed = [(overlay_migrate.Layer("migrated/_unpinned", {}), overlay_put.PutResult("failed", why="no"))]
         with mock.patch.object(overlay_migrate, "write_plan", return_value=failed):
-            code, out, err = self.sf("migrate")
+            code, out, err = self.sf("upgrade")
         self.assertEqual(code, 1)
         self.assertIn("migrated/_unpinned/ was not written: no", out + err)
         self.assertFalse(self.old_client().locked)
@@ -96,7 +96,7 @@ class TheMigration(_Old):
         a, b, c = self.old_put("a.txt", b"alpha"), self.old_put("b.txt", b"bravo"), self.old_put("c.txt", b"loose")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a), refs.parse("sha256:" + b)])
         before = self.blob_names()
-        out = self.ok("migrate")
+        out = self.ok("upgrade")
         self.assertIn("migrated 2 folders", out)
         self.assertEqual(self.blob_names(), before, "no object was uploaded, renamed or freed")
         listing = self.ok("ls", "migrated")
@@ -112,7 +112,7 @@ class TheMigration(_Old):
     def test_the_pins_are_not_touched_so_a_0_11_client_still_works(self):
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
-        self.ok("migrate")
+        self.ok("upgrade")
         self.assertEqual(sorted(pins.read_all(self.store)), ["trip"])
 
     def test_a_record_file_names_the_files(self):
@@ -120,16 +120,16 @@ class TheMigration(_Old):
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
         record = self.work / "trip.record"
         record.write_text(f"photos/day1/a.txt\t5\tsha256:{a}\n", encoding="utf-8")
-        out = self.ok("migrate", "--record", str(record))
+        out = self.ok("upgrade", "--record", str(record))
         self.assertIn("1 named from a record", out)
         self.assertIn("a.txt", self.ok("ls", "migrated/trip/photos/day1"))
 
     def test_a_second_run_writes_nothing(self):
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
-        self.ok("migrate")
+        self.ok("upgrade")
         layers = len(self.writer.read_store().layers)
-        out = self.ok("migrate")
+        out = self.ok("upgrade")
         self.assertIn("migrated 0 folders", out)
         self.assertIn("1 folder already there", out)
         self.assertEqual(len(self.writer.read_store().layers), layers)
@@ -137,10 +137,10 @@ class TheMigration(_Old):
     def test_a_later_loose_object_is_added_and_the_earlier_ones_stay(self):
         a, c = self.old_put("a.txt", b"alpha"), self.old_put("c.txt", b"loose")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
-        self.ok("migrate")
+        self.ok("upgrade")
         self.unlock()
         d = self.old_put("d.txt", b"another loose one")             # a bare 0.11 put from another machine, between two runs
-        self.ok("migrate")
+        self.ok("upgrade")
         listing = self.ok("ls", "migrated/_unpinned")
         for h in (c, d):
             self.assertIn(f"sha256-{h[:12]}", listing)
@@ -148,7 +148,7 @@ class TheMigration(_Old):
     def test_a_pin_that_names_a_missing_object_is_a_hole_and_the_rest_is_migrated(self):
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a), refs.parse("sha256:" + "ab" * 32)])
-        code, out, err = self.sf("migrate")
+        code, out, err = self.sf("upgrade")
         self.assertEqual(code, 0, (out, err))
         self.assertIn("trip (1 object)", err)
         self.assertIn("1 file in all", out)
@@ -157,7 +157,7 @@ class TheMigration(_Old):
         real = pins.read_all
         pins.read_all = lambda store, strict=False: {"nothing": []}                          # type: ignore[assignment]  # a pin folder with no pin file in it (0.11 never writes one; a person may; the stub does not list empty folders)
         try:
-            code, out, err = self.sf("migrate")
+            code, out, err = self.sf("upgrade")
         finally:
             pins.read_all = real                                                            # type: ignore[assignment]
         self.assertEqual(code, 0, (out, err))
@@ -167,7 +167,7 @@ class TheMigration(_Old):
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
         layers = len(self.writer.read_store().layers)
-        out = self.ok("migrate", "--dry-run")
+        out = self.ok("upgrade", "--dry-run")
         self.assertIn("would migrate 1 folder", out)
         self.assertEqual(len(self.writer.read_store().layers), layers)
 
@@ -176,7 +176,7 @@ class TheMigration(_Old):
         self.ok("put", "n.txt")
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
-        code, out, err = self.sf("migrate", "--json")
+        code, out, err = self.sf("upgrade", "--json")
         self.assertEqual(code, 0, err)
         self.assertEqual(json.loads(out)["folders"], 2, "0.11 may refer to those bytes from outside the store: naming too much costs nothing (round 34)")
 
@@ -185,7 +185,7 @@ class TheMigration(_Old):
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
         out = self.ok("init", "seafile://lib/other")
         self.assertIn("this is a 0.11 store (1 pin)", out)
-        self.assertIn("sfblob migrate", out)
+        self.assertIn("sfblob upgrade", out)
 
     def test_a_read_only_share_refuses_before_writing(self):
         a = self.old_put("a.txt", b"alpha")
@@ -201,7 +201,7 @@ class TheMigration(_Old):
 
         self.store.client._json_or_none = answer                                    # type: ignore[method-assign]
         layers = len(self.writer.read_store().layers)
-        for argv in (("migrate",), ("migrate", "--dry-run")):
+        for argv in (("upgrade",), ("upgrade", "--dry-run")):
             code, _out, err = self.sf(*argv)
             self.assertEqual(code, 1, argv)
             self.assertIn("read-only", err)
@@ -218,10 +218,10 @@ class TheRound27Findings(_Old):
     def test_a_second_run_keeps_an_earlier_loose_file_that_lives_in_a_folder(self):
         """Gemini 4.2.1: the taken names were the last component only, so a second ``sub/a.txt`` replaced the first in the view."""
         one = self.old_put("one.txt", b"first")
-        self.ok("migrate", "--record", str(self.record_for("sub/a.txt", one)))
+        self.ok("upgrade", "--record", str(self.record_for("sub/a.txt", one)))
         self.unlock()
         two = self.old_put("two.txt", b"second")
-        self.ok("migrate", "--record", str(self.record_for("sub/a.txt", two, 6)))
+        self.ok("upgrade", "--record", str(self.record_for("sub/a.txt", two, 6)))
         self.assertIn("a.txt  5 bytes", self.ok("ls", "migrated/_unpinned/sub", "--long"), "the first file keeps the name it has (it was replaced by the second before)")
         self.assertIn(f"sha256-{two[:12]}", self.ok("ls", "migrated/_unpinned"), "the second took its hash name")
 
@@ -230,7 +230,7 @@ class TheRound27Findings(_Old):
         pins.write(self.store, "trip", [refs.parse("sha256:" + a), refs.parse("sha256:" + b)])
         record = self.work / "clash.record"
         record.write_text(f"foo\t5\tsha256:{a}\nfoo/bar\t5\tsha256:{b}\n", encoding="utf-8")
-        code, out, err = self.sf("migrate", "--record", str(record))
+        code, out, err = self.sf("upgrade", "--record", str(record))
         self.assertEqual(code, 0, (out, err))
         self.assertIn("1 named from a record", out)
 
@@ -238,7 +238,7 @@ class TheRound27Findings(_Old):
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
         layers = len(self.writer.read_store().layers)
-        code, _o, err = self.sf("migrate", "--record", str(self.work / "typo.txt"))
+        code, _o, err = self.sf("upgrade", "--record", str(self.work / "typo.txt"))
         self.assertEqual(code, 1)
         self.assertIn("is not a record file", err)
         self.assertEqual(len(self.writer.read_store().layers), layers)

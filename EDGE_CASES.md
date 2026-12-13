@@ -145,7 +145,7 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | F10 | A path in the object id | Refused | GUARD | `test_lfs::TestLFSTransferAgent::test_lfs_rejects_invalid_oid_path_traversal` |
 | F11 | A library name with a space | The agent URL is quoted; a split URL is refused | GUARD | `test_lfs_setup::TestLfsSetup::test_the_transfer_agent_refuses_a_url_git_lfs_split` |
 | F12 | No git folder found by `lfs-transfer` | Looks at `GIT_DIR` and `./.git`; warns when none | FIXED (0.10.17) | `test_cli::TestCLISetHeadAndLFSTransfer::test_lfs_transfer_without_a_git_folder_falls_back_to_the_repository_folder_or_warns` |
-| F13 | `lfs.standalonetransferagent` set by hand in a repository that has a second remote (GitHub) | Large files of a push to that remote go to Seafile, and it holds pointers it cannot resolve. `lfs-setup` refuses to set this without `--all-remotes` | LIMIT | `test_lfs_setup::TestLfsSetup::test_another_remote_stops_the_all_remotes_selector_unless_asked` |
+| F13 | `lfs.standalonetransferagent` set by hand in a repository that has a second remote (GitHub) | Large files of a push to that remote go to Seafile, and it holds pointers it cannot resolve. `lfs-setup` refuses to set this without `--all-remotes` | LIMIT | `test_lfs_setup::TestLfsSetup::test_another_remote_stops_the_selector_and_says_how_to_set_it_by_hand` |
 | F14 | A proxy that answers a rename with 307 or 308 | Every Git LFS and payload upload fails, with an error; nothing is deleted | LIMIT | none |
 
 ## 6. The snapshot tool: capture, restore, payload and views

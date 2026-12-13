@@ -65,7 +65,7 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.note(f"Note: {note}")
     old = _store_made_by_011(store)
     if old:
-        p.line(f"this is a 0.11 store ({old}): `sfblob migrate` names what it holds under migrated/ (it changes and frees nothing)")
+        p.line(f"this is a 0.11 store ({old}): `sfblob upgrade` names what it holds under migrated/ (it changes and frees nothing)")
     p.line("next: sfblob put PATH   (stores files and folders)   or   sfblob ls")
     p.result({"store": name, "created": True, "owner": acc.owner, "mine": acc.mine, "permission": acc.permission, "shared_with": acc.shared_with})
     return 0
@@ -133,7 +133,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         # Everything is named: keep 0.11 writers out, then name once more what a 0.11 machine added while this ran (one already past its marker check can still be writing).
         store.lock()
         write(overlay_migrate.make_plan(store, sess.writer.read_store(), [Path(x) for x in args.record], every=True))
-        p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob migrate` once more if one was)")
+        p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob upgrade` once more if one was)")
     if args.forget_pins and not failed:
         _forget_pins(p, sess)
     if plan.holes:

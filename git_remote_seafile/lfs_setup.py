@@ -17,7 +17,7 @@ from .git_util import run_git
 from .url import mask_url
 
 _URL_KEY = re.compile(r"^remote\.(.+)\.(url|pushurl)$")
-USAGE = "Usage: git-remote-seafile lfs-setup [<seafile://url>] [--all-remotes]\n"
+USAGE = "Usage: git-remote-seafile lfs-setup [<seafile://url>]\n"
 AGENT = "lfs.customtransfer.seafile"
 
 
@@ -93,7 +93,7 @@ def stale_lfs_destination() -> tuple[str, list[str]] | None:
 
 def run_lfs_setup(rest: list[str]) -> int:
     positional = [a for a in rest if not a.startswith("-")]
-    unknown = [a for a in rest if a.startswith("-") and a != "--all-remotes"]
+    unknown = [a for a in rest if a.startswith("-")]
     if unknown or len(positional) > 1:
         sys.stderr.write(USAGE)
         return 2
@@ -143,7 +143,7 @@ def run_lfs_setup(rest: list[str]) -> int:
             _set(f"{AGENT}.direction", "both"),
         ]
         others = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if not u.lower().startswith("seafile://")})
-        select = not others or "--all-remotes" in rest
+        select = not others
         if select:
             agent, _ = _git("config", "--local", "--get", "lfs.standalonetransferagent")
             if agent and agent != "seafile":
@@ -176,7 +176,7 @@ def run_lfs_setup(rest: list[str]) -> int:
                 + ", ".join(others)
                 + ", and setting it would send their large files to Seafile too (a clone from there "
                 "could not resolve them). If Seafile is the only LFS destination, run "
-                "'git-remote-seafile lfs-setup --all-remotes'; otherwise scope the agent to a server "
+                "'git config lfs.standalonetransferagent seafile'; otherwise scope the agent to a server "
                 "(User Guide, section 11.1)."
             )
     if shutil.which("git-remote-seafile") is None:

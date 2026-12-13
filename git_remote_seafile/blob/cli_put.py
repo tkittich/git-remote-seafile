@@ -328,7 +328,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if not st0.layers and not st0.pending:
                 old = _store_made_by_011(store)
                 if old:
-                    p.note(f"Note: this store was made by 0.11 ({old}): its objects have no names here yet, and this put is the first name; `sfblob migrate` names them (nothing of theirs is lost or changed)")
+                    p.note(f"Note: this store was made by 0.11 ({old}): its objects have no names here yet, and this put is the first name; `sfblob upgrade` names them (nothing of theirs is lost or changed)")
             for w in _hides(view0, plan):
                 p.note(f"Warning: {w}")
             try:                                                            # say whose version this put replaces (told, not blocked): two machines of one account stay silent, another account is named

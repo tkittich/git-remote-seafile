@@ -37,7 +37,7 @@ FREEING = frozenset({"auto"})         # the modes in which a run frees bytes (sl
 DAY = settings.DAY
 
 
-UNLOCKED = "nothing is freed: 0.11 may still write to this store, and what it refers to cannot be seen from here; stop 0.11 machines writing to it and run `sfblob migrate`"
+UNLOCKED = "nothing is freed: 0.11 may still write to this store, and what it refers to cannot be seen from here; stop 0.11 machines writing to it and run `sfblob upgrade`"
 
 
 def pins_message(pinned: "list[str]") -> str:
@@ -236,7 +236,7 @@ class Housekeeper:
                 return None
             root = self.writer.fresh_root()
             if root.entry("layers") is None and root.entry("pending") is None:   # the marker rule: a store is an overlay store when layers/ or pending/ is listed (section 4)
-                report.refused = "this is not an overlay store (`layers/` and `pending/` are not listed): nothing is decided (`sfblob init`, or `migrate`)"
+                report.refused = "this is not an overlay store (`layers/` and `pending/` are not listed): nothing is decided (`sfblob init`, or `upgrade`)"
                 return None
             st = self.writer.read_store(dirs=False)                      # the housekeeper decides to free: it lists every folder itself (bodies may come from the cache)
             verdict, why = st.verdict(None, layers_seen=st.layers_seen)       # the mode comes first, as it did: a store that is off or in an unknown mode says so before anything else

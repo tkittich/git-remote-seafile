@@ -32,7 +32,7 @@ class PinsStopFreeing(_Old):
     def test_a_migrated_pin_keeps_its_object_until_it_is_unpinned(self):
         a = self.old_put("a.txt", b"alpha pinned by 0.11")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
-        self.ok("migrate")
+        self.ok("upgrade")
         self.auto()
         self.ok("delete", "migrated/trip", "--yes")
         self.stub.clock += 2 * 86400

@@ -115,7 +115,7 @@ class TestLfsSetup(_Repo):
         self.assertEqual(rc, 0, err)
         self.assertEqual(self.cfg("lfs.customtransfer.seafile.args"), "lfs-transfer seafile://big/assets")
 
-    def test_another_remote_stops_the_all_remotes_selector_unless_asked(self):
+    def test_another_remote_stops_the_selector_and_says_how_to_set_it_by_hand(self):
         git(self.repo, "remote", "add", "origin", "seafile://code/proj")
         git(self.repo, "remote", "add", "github", "https://github.com/x/y.git")
         rc, out, err = self.setup_lfs()
@@ -123,9 +123,9 @@ class TestLfsSetup(_Repo):
         self.assertEqual(self.cfg("lfs.standalonetransferagent"), "")
         self.assertIn("lfs.standalonetransferagent was not set, because this repository also has", out)
         self.assertEqual(self.cfg("lfs.customtransfer.seafile.args"), "lfs-transfer seafile://code/proj")
+        self.assertIn("git config lfs.standalonetransferagent seafile", out)
         rc, out, err = self.setup_lfs("--all-remotes")
-        self.assertEqual(self.cfg("lfs.standalonetransferagent"), "seafile")
-        self.assertNotIn("was not set", out)
+        self.assertEqual(rc, 2, "the option is gone: 0.12 keeps one way, git config")
 
     def test_a_selector_set_earlier_beside_another_remote_is_called_out(self):
         git(self.repo, "remote", "add", "origin", "seafile://code/proj")

@@ -48,8 +48,7 @@ def _parser() -> argparse.ArgumentParser:
     sub = ap.add_subparsers(dest="verb", required=True)
     a = sub.add_parser("init", parents=[common], help="set up a store on this machine")
     a.add_argument("address", nargs="?")
-    for verb, words in (("upgrade", "bring a store made by 0.11 up to date (names what it holds under migrated/; frees nothing)"),
-                        ("migrate", "the same as upgrade")):
+    for verb, words in (("upgrade", "bring a store made by 0.11 up to date (names what it holds under migrated/; frees nothing)"),):
         a = sub.add_parser(verb, parents=[common], help=words)
         a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (put --record) that names files")
         a.add_argument("--forget-pins", action="store_true", help="afterwards remove 0.11's pins whose files all have a name now (a pinned store is never freed)")
@@ -103,7 +102,7 @@ class Command:
     dry_run: bool = True            # it has a dry run, which writes nothing (``client.WriteRefused`` stops a write it forgot); otherwise ``--dry-run`` is refused
 
 
-COMMANDS = {"init": Command(cmd_init), "upgrade": Command(cmd_migrate), "migrate": Command(cmd_migrate), "free": Command(cmd_free, dry_run=False), "root": Command(cmd_root), "put": Command(cmd_put), "get": Command(cmd_get),
+COMMANDS = {"init": Command(cmd_init), "upgrade": Command(cmd_migrate), "free": Command(cmd_free, dry_run=False), "root": Command(cmd_root), "put": Command(cmd_put), "get": Command(cmd_get),
             "delete": Command(cmd_delete), "undo": Command(cmd_undo), "config": Command(cmd_config), "status": Command(cmd_status), "ls": Command(cmd_ls, dry_run=False)}
 
 

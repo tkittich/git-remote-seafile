@@ -23,6 +23,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `sfblob free` sets a numbered copy aside under a name of its own and deletes it only after the object under its own name is proved. `status --repair` also dismisses late layers left by killed puts, and never deletes a record of a later format.
   - `upgrade` shows broken branches, large files already gone and a too-small quota before it locks anything. `repair` takes missing objects back from retired packfiles. `gc` deletes a folder at a time; the vault index is split over several files.
   - A repository written by a later version is read where possible and never changed or cleaned by this one. Older versions 0.1.x and 0.2.x are **not** stopped by the upgrade: remove them first (UPGRADING.md).
+- Removed: `lfs-setup --all-remotes` (set `lfs.standalonetransferagent` with `git config` if you mean it) and the `sfblob migrate` alias (the verb is `sfblob upgrade`).
 - See [UPGRADING.md](UPGRADING.md), [USER_GUIDE.md](USER_GUIDE.md) sections 10 and 12 and [RUNBOOK.md](RUNBOOK.md).
 
 - `gc` gives its output packs a name of their own run: a delete from an earlier run that arrived late could remove a later pack of the same bytes.

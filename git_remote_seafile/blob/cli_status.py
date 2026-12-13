@@ -285,7 +285,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line("no store is set up on this machine")
         old = _address_011(m)
         if old:
-            p.line(f"0.11's commands use {old}: set the new ones up with that address, then `sfblob migrate` names what it holds")
+            p.line(f"0.11's commands use {old}: set the new ones up with that address, then `sfblob upgrade` names what it holds")
         p.line("next: sfblob init seafile://LIBRARY/FOLDER" if not old else "next: `sfblob init` with that address")
         p.result({"stores": [], "roots": m.roots.load()})
         return 0

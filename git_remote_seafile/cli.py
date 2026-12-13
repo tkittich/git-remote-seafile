@@ -64,11 +64,9 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
      (("--dry-run", "Report what is wrong without uploading anything"),)),
     ("lfs-transfer", "git-remote-seafile lfs-transfer <seafile://url>",
      "Git LFS Custom Transfer Agent", ()),
-    ("lfs-setup", "git-remote-seafile lfs-setup [<seafile://url>] [--all-remotes]",
+    ("lfs-setup", "git-remote-seafile lfs-setup [<seafile://url>]",
      "Point Git LFS in this repository at Seafile (the library comes from its seafile:// remote)",
-     (("--all-remotes",
-       "Also set lfs.standalonetransferagent when the repository has non-Seafile remotes "
-       "(it applies to every remote)"),)),
+     ()),
     ("set-head", "git-remote-seafile set-head <seafile://url> <branch>",
      "Set default branch (HEAD) on remote", ()),
     ("desktop-url", "git-remote-seafile desktop-url <path>",
