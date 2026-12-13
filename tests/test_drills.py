@@ -26,7 +26,7 @@ class WhatRuns(unittest.TestCase):
         self.assertEqual(drills.select(["git_remote_seafile/client.py"]), EVERYTHING)
 
     def test_git_only_code_runs_the_suite_alone(self):
-        self.assertEqual(drills.select(["git_remote_seafile/helper.py"]), [drills.SUITE])
+        self.assertEqual(drills.select(["git_remote_seafile/helper.py"]), [drills.SUITE, "upgrade_drill"])
 
     def test_the_suite_replaces_its_blob_part(self):
         self.assertEqual(drills.select(["git_remote_seafile/blob/store.py", "git_remote_seafile/helper.py"]), EVERYTHING)
