@@ -1973,6 +1973,7 @@ class PayloadRetentionTests(_PayloadFixture):
         rc, out, err = self.gc("--payload-delete")
         self.assertEqual(rc, 0, out + err)
         self.assertIn("took 1 unused object(s)", out)
+        self.assertIn("protects only the snapshots of this machine", out)          # the vault note: another machine's unpushed snapshots are not seen
         self.assertIn(orphan, self.server_files(), "the file stays until the entry is a month old")
         self.assertEqual([r.kind for r in self.head().state.retired], ["removed", "replaced"])
         self.forget(10)          # the replaced index is due after a day; the object after a month
