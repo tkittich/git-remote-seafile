@@ -289,5 +289,44 @@ class ATrottleIsWaitedOutByEveryThread(unittest.TestCase):
         self.assertTrue(all(s <= client_mod.RETRY_AFTER_CAP_SECONDS for s in slept))
 
 
+    def test_a_429_answer_starts_the_cooldown_the_other_threads_wait_for(self):
+        from unittest.mock import MagicMock, patch
+
+        from git_remote_seafile import client as client_mod
+        adapter = client_mod.SeafileClient(server_url="https://example.invalid", token="t").session.get_adapter("https://example.invalid")
+        answers = [MagicMock(status_code=429, headers={"Retry-After": "7"}), MagicMock(status_code=200, headers={})]
+        started: "list[float]" = []
+        with patch.object(adapter, "patient", True), patch.object(adapter, "_raw_send", lambda request, *a, **k: answers.pop(0)), \
+                patch.object(client_mod, "_start_cooldown", started.append), patch.object(client_mod, "_wait_cooldown", lambda: None):
+            self.assertEqual(adapter.send(MagicMock(method="GET", url="https://example.invalid/x")).status_code, 200)
+        self.assertEqual(started, [7.0])
+
+
+class AListingWithoutASizeIsAnError(unittest.TestCase):
+    """Round 3: a size the server did not give is not 0."""
+
+    def test_no_size_is_refused_and_a_size_is_read(self):
+        from git_remote_seafile import upgrade2
+        self.assertEqual(upgrade2.listed_size({"name": "a", "size": 0}), 0)
+        for entry in ({"name": "a"}, {"name": "a", "size": None}, {"name": "a", "size": "5"}, {"name": "a", "size": True}, {"name": "a", "size": -1}):
+            with self.assertRaises(upgrade2.UpgradeError):
+                upgrade2.listed_size(entry)
+
+
+class ARepairedCopyIsListedOnTheLogTheRunBeganFrom(_Log):
+    def test_a_library_put_back_after_the_session_read_it_is_not_written_on(self):
+        from git_remote_seafile import payload2
+        state = repolog.State(refs={"refs/heads/main": "a" * 40})
+        self.put(0, _entry(0, state))
+        session = payload2.Session(self.client, self.rid, REPO)
+        folder, _, name = repolog.entry_path(REPO, 0).rpartition("/")
+        self.client.delete_entry(self.rid, f"{folder}/{name}")
+        self.put(0, repolog.encode(0, "", state, "f" * 32))          # another entry 0: put back and written on
+        session.fresh["ab" * 32] = f"{'ab' * 32}-1-deadbeef"
+        session.replaced.add("ab" * 32)
+        with self.assertRaises(repolog.LogRolledBack):
+            session.list_replacements()
+
+
 if __name__ == "__main__":
     unittest.main()
