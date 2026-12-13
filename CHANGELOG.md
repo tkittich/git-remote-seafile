@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### 0.12 (the new repository format; breaks compatibility with 0.11 and earlier)
 
+Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed here. Every fix of 0.10.8 to 0.10.23 applies to 0.12 too, or the code it fixed is gone (the lock, `gc --prune`, `--payload-view`, set-aside large files).
+
 - **A repository is now a log of write-once entries** (`log/`), not ref files and a lock. A change counts only when it reads back as the writer's own bytes; two machines pushing at once cannot overwrite each other, a crashed push leaves nothing held, and a repository put back to an earlier state is noticed by every clone (`doctor <url> --accept-rollback`). Run `git-remote-seafile upgrade <url>` once per repository (in place, forward only, entry 0 is the commit point). Older versions are fenced out of an upgraded repository: they fail and change nothing (tried with 0.10.23, 0.9.13 and 0.8.0).
 - **`gc <url>` is one command** (forget what is old enough, sweep uploads nobody named, merge small packs) plus `gc --full`. Every delete follows an entry that no longer names the file, read back as ours; a list that cannot be read and checked means nothing is deleted. `repair` only adds.
 - **Gone:** the lock and its settings (`seafile.locktimeout`, `locklease`, `locksettle`), `lock-status`, `unlock`, `seafile.autogc`, `gc --tail/--prune/--min-packs/--grace-days/--allow-low-disk`, and writing to the old format (a push to one is refused with the upgrade hint; fetch and clone still work).
@@ -161,6 +163,194 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - **0.12 housekeeping has no per-run limit of objects or bytes** (it was 20 objects and 20 MiB, and an object over 20 MiB was never freed). A run is bounded by its 120-second budget, checked between objects; what it did not reach, the next run does.
 - **The wait after a lost last-chunk reply no longer guesses how fast the server assembles a file.** 0.11.1 and 0.11.2 sized it by the upload's total at an assumed 100 MiB/s (a failed last chunk of a 50 GiB upload could sit for about 9 minutes, and a server on a slow disk could still be called `unknown` too early). It now waits only while the server says it holds exactly the whole file and has not listed it yet, **for a time that adapts to the server**: four times what the slowest of this upload's own chunks implies for the whole file (between 5 minutes and 6 hours; half an hour when no chunk was timed); when it holds nothing and lists nothing it settles in a few rounds. Measured on a fast local disk only: 1.5 to 2.3 s per GiB up to 5 GiB (`tools/probe_assembly.py`).
 - **Groundwork for a later `gc --apply` (round 9, nothing deletes yet):** `unpin` deletes each pin file by its exact name and removes the folder only if it is empty (it deleted the whole folder, and with it a pin written a moment after its listing); `Client.list_dir_checked` tells a missing folder from an empty one, and `gc`'s read of `pins/` stops for a pin folder that was listed and is gone (it read as an empty pin); `list_dir(..., fresh=True)` adds a one-off nonce and `Cache-Control: no-cache`, and `put --pin` decides presence from such a listing (a caching proxy answers a plain listing from before a write in another folder: measured, `PROTOCOL.md` section 10). Also built, with nothing calling it yet: `Listing` (a listing with the folder's own `oid` header); `blob/freshness.py` (the id chain from the root through `pins/` to each pin folder, plus a witness file under `gc/`, failing closed when a header is missing, an id does not match or the witness is not shown; `pins.read_all_verified`); and `blob/runs.py` (the run file written first, the done file, and "a run deletes only what a finished run quarantined, a grace after it, by the run files' listed mtimes"). And `Client.delete_file_checked`, a delete that refuses a folder (`NotAFileError`): the untyped delete removes a folder's whole tree.
+
+## [0.10.23] - 2026-12-11
+
+Two things that said or did the wrong thing.
+
+- Snapshot restore: a large file whose name the disk cannot hold is no longer followed by "restore is complete" or "verified byte-exact". The ending says it is missing, and a restore drill does not pass it as byte-exact.
+- `--payload-gc` stops when a branch has a numbered copy beside it (`snapshot (1)`), as it already did for conflict copies. Large files used only by that copy counted as unused.
+
+## [0.10.22] - 2026-12-11
+
+A restore that stopped can be continued, and two things that failed or said nothing.
+
+- Snapshot: when one push carries several snapshots, the check after the push looks for the large files of all of them. It looked only for the newest one's, so a file of an earlier one removed during the push (by `--payload-delete` on another machine) went unsaid.
+- A restore that failed while downloading large files can be continued: run the same command again. What was restored is kept and nothing is overwritten; anything that differs from the snapshot, or that the first run could not restore, is said at the end.
+- A branch or tag with non-ASCII characters can be pushed when the system locale is not UTF-8 (ASCII or Latin-1) and Python's UTF-8 mode is off: the helper starts itself again in UTF-8 mode. It was rejected with an encoding error.
+
+## [0.10.21] - 2026-12-10
+
+The snapshot tool: a file that could be left out of a backup, a lock that could be taken from a running snapshot, and messages where there were none.
+
+- `--payload-gc` says when it has no record of the branches and tags from an earlier delete run (so a lost one cannot be noticed), and when unused objects have no modification time (so they are never removed). Both were silent.
+- `repair --dry-run` works with read-only access: it takes no lock, since writing the lock is itself a write.
+- Snapshot: `--exclude /name` also leaves out every `name` deeper in the tree (the leading `/` is ignored, as before). A note now lists what it left out below the top folder.
+- Snapshot: two machines or containers with the same host name sharing a vault could each take the other's live lock for a dead one, so two runs wrote at once. The lock now records which machine or container took it (Windows and Linux; macOS has no such id, so there the host name still decides). After a snapshot is killed inside a container that is then restarted, the lock file has to be deleted by hand once; the message names it.
+- Snapshot: a folder that holds two files differing only in case, inside a source that otherwise ignores case (a WSL folder on Windows, a per-folder case setting), had **one of the two left out of the backup, with exit status 0**. Both are recorded now, and a note says so.
+
+## [0.10.20] - 2026-12-10
+
+Git 2.34 to 2.36 work again, and failures that said nothing now say what happened.
+
+- Git 2.34 to 2.36 (Ubuntu 22.04 ships 2.34): every push, fetch and `ls-remote` exited with status 128 and no message ([issue 7](https://github.com/tkittich/git-remote-seafile/issues/7)). Those versions send `option object-format` with no value; it is now accepted.
+- `--force-with-lease` on a branch or tag with non-ASCII characters: git quotes the value it sends, which was not understood. A forced update was refused as non-fast-forward, and a leased deletion was carried out without the server-side check. A lease value that cannot be read now refuses the push.
+- Failures are no longer silent where they were: `--depth`, `--shallow-since`, `--deepen`, `--filter`, `--refetch` and `-4`/`-6` say that they are ignored on a `seafile://` remote; a push that cannot remove its own lock file warns that others may have to wait; a branch deletion that cannot be read back, a refused upload whose leftover cannot be removed, an unreadable `ccnet/seafile.ini` and a failing `git cat-file` are reported; a process stopped by a termination signal says so; an error with no text shows its type.
+- Deleting a branch or tag that somebody pushed to while your push was waiting is refused ("the ref changed since this push listed it"), as a plain git server does. Before, their new commits were deleted with it. A delete request that reaches the server late is still not detected.
+- `repair` on a URL with no branch or tag (a mistyped path) failed to say so: it printed "nothing to repair" and exited 0. It now exits 1 and says nothing was checked. "Library not found" mentions that a library of somebody else's has to be shared with the account.
+- `git push --force-if-includes` works (git does that check itself); it failed with "helper seafile does not support --force-if-includes". With `push.useForceIfIncludes=true` in git's config, every push failed that way.
+- `git push --force-with-lease` of a new branch was refused as `stale info`: git says "must not exist" with an all-zero id, which was compared as a commit.
+
+## [0.10.19] - 2026-12-10
+
+A small release of the 0.10 line: fewer deletes on a judgment that was not proven.
+
+- Lock: when the server sends no `Date` header, another client's lock ticket that only looks expired on this machine's clock is no longer removed (a clock running ahead would delete a holder that is alive). A note says so; `unlock --force <url>` removes a ticket that is really left over.
+- `set-head` reads HEAD back and fails when the write did not land, instead of reporting success; it also refuses to write where HEAD is a folder.
+- `gc --prune` reads its record back before it deletes on the strength of it: an upload answered with success that did not land could leave a pack restored from the trash due at once, with no grace period.
+- `--payload-gc --payload-delete` saves its record of the branch tips, and reads it back, before it sets aside or deletes anything; if that cannot be proven the run stops and nothing has moved. Saved afterwards and lost, a later run could miss a rewritten history and delete without asking.
+- Tests: every write to the server is listed with how its outcome is known (`tests/test_write_sites.py`); the contract suite covers `update-api` on a deleted, absent or unknown head, `replace=1` onto a folder and writers at once.
+
+## [0.10.18] - 2026-12-10
+
+A small release of the 0.10 line: the repair of a damaged object no longer deletes anything.
+
+- Repairing a damaged object (Git LFS and snapshot payload) no longer deletes or renames anything: bytes proven to hash to the object's name overwrite it in one server operation (`replace=1`, measured safe on CE: M9, M10), a folder under the name is never overwritten, and a numbered copy a rename leaves is left alone. The tool that parsed the rename reply to find a landing name is gone. The snapshot tool copies the source to a private scratch file while hashing it, so a file that changes during the repair is never uploaded onto a name that promises its hash; it needs one object of free space for that. An object of 1 GiB or more is not repaired in place (a chunked overwrite beside a second writer was measured to fail about half the time): the run names the file to delete by hand.
+- The lock lease is capped at 900 seconds (the longest wait for one upload reply, 600 s, plus the gap between renewals): a larger `seafile.locklease` is lowered with a warning, and a lease read from another machine's ticket counts for at most 900 s, so no ticket can hold others out for hours.
+- A contract suite (`tests/server_contract.py`) states the server behaviours the design rests on and runs against the stub on every test run and against the CE and Pro containers in `realserver.yml`.
+
+## [0.10.17] - 2026-12-09
+
+A small release of the 0.10 line.
+
+- A push whose connection dies while the branch is being written now reads the branch once: when it holds the pushed commit, the push reports success (with a note) instead of an error; otherwise the error also says what the branch held. The write is still never resent.
+- `--payload-view`: a vault's views are built under one lock, so two scheduled refreshes of one view name no longer mix their copies (the second waits, or stops with a message naming the other run). A file named with the hash of another object in the same folder is reported and left out instead of risking the wrong bytes under a right-looking name.
+- `EDGE_CASES.md` (new) lists the odd, rare and racy cases with the test that pins each, and `tests/test_edge_cases.py` checks that every test it names exists and pins three known limits (a late update bringing back a deleted branch, a late delete, a restored library).
+- `lock`: the message for a lock ticket that is listed but cannot be read now names the file and the fix (`unlock --force <url>`), which it used to leave out. Ignoring such a ticket by its age was reviewed and rejected: a longer lease, or a client clock that stands in for the server's, would let two pushes hold the lock.
+- `desktop-url` says when a library records no server address and the default account's is used; `lfs-transfer` looks for the repository's own folder (`GIT_DIR`, `./.git`) when git cannot name it, and warns when it finds none.
+- `LIMITATIONS.md` says exactly what a failed upload check can remove, that a file lost with a replaced view is recoverable only while library history is on (measured), and what was tested for 0.10.16.
+
+## [0.10.16] - 2026-12-09
+
+A fixes-only release of the 0.10 line, from the review of `check-auth`, `desktop-url`, `lfs-transfer` and `--payload-view` (round 64).
+
+- `--payload-view-replace` now deletes only a view this tool finished for the same vault: every
+  finished view has a `<name>.grs-view` file beside it, written last. A folder without it (another
+  vault's store, a build that stopped half way, a view made by an older version) is left and
+  reported; delete such a folder by hand once. A failed build says it is unfinished.
+  View names with edge spaces or dots, control characters, or ending `.grs-view` are refused.
+- LFS download: the content is hashed before it is handed to git-lfs; a same-size damaged object on
+  the server is an error, not an installed file. An upload that finds another uploader's identical
+  object no longer leaves its `.part-` file behind.
+- `check-auth` and `doctor`: a 200 answer without an account email (a proxy, a login page) is no
+  longer "authenticated".
+- `desktop-url` on a library's top folder says the URL means the library's default folder.
+
+## [0.10.15] - 2026-12-08
+
+A fixes-only release of the 0.10 line, from reviews of the commands not reviewed before.
+
+### Fixed
+- **`gc --prune` dropped a set-aside pack restored from the library's trash again at the second run after it**, even a minute later: the pack keeps its old time. A pack a run did not write itself now waits the grace period from when it is first found, and the record forgets a pack before deleting it (if that cannot be written, nothing set aside is deleted).
+- **`git-remote-seafile repair` failed every time when the repository and the temporary folder were on different drives or file systems** (for example a repository on `E:` with `TEMP` on `C:`). The repair pack is now written inside the repository's git folder.
+- With `--code-remote`, a source push that failed stopped the whole snapshot, so a colleague's push stopped every scheduled backup. The snapshot is now taken, and the run warns and exits 1.
+- `doctor` and `check-safety` said the safety checks passed when they were switched off, and `doctor` dropped their warnings.
+- `--restore-drill` said the snapshot restores byte-exact after leaving out names this machine cannot hold.
+- `--status --exit-warnings` exited 0 when the newest snapshot was not on the remote.
+- `login` wrote over a credentials file it could not parse.
+- `lfs-setup` replaced a hand-set agent path.
+- `--reset-to-remote` now says how many local snapshots it leaves behind and which was newest.
+- `--maintain --full-repack` pruned without holding the vault's lock, so a snapshot running beside it could fail.
+
+## [0.10.14] - 2026-12-08
+
+A fixes-only release of the 0.10 line, for several people using one repository.
+
+### Fixed
+- **A push that stalled past its lock could overwrite another push that had reported success** (a laptop that slept mid-push; reproduced on Seafile Pro 13.0.29). An existing branch or tag is now updated only if it has not changed since the push looked at it (`update-api?head=`), and such an update is reported `ok` only once read back. A first default branch (`HEAD`) no longer replaces one set meanwhile.
+- **With several people pushing at once on a slow connection, most pushes failed as "Repository is locked"**: a waiting push gave up 15 seconds after the queue last moved, even while the one ahead was still uploading, and every look at the queue downloaded every waiting ticket. The default `seafile.locktimeout` is now 60 seconds, a holder that renews its ticket counts as progress, and an unchanged ticket is read once. The automatic merge after a push still waits at most 15 seconds.
+- A snapshot of a restored folder was refused as if its `.git` were your code repository, and suggested `--allow-shared-remote`, which switches a guard against publishing secrets off. It now says the folder is a restored snapshot and how to go on.
+
+## [0.10.13] - 2026-12-08
+
+Adds a way to remove what no branch or tag reaches. It does nothing unless you run it.
+
+### Added
+- `git-remote-seafile gc --prune [--grace-days N]` removes what no branch or tag reaches: one run sets it aside in `objects/aside/` (clones stop receiving it), a run at least N days later (default 7) drops it. Never automatic. See USER_GUIDE section 10.1.
+
+### Changed
+- A flag that takes no value, written with one (`--allow-low-disk=1`), is now refused with exit code 2. Before, it was silently ignored.
+
+## [0.10.12] - 2026-12-08
+
+A fixes-only release of the 0.10 line, from reviews of taking and restoring snapshots.
+
+### Fixed
+- **`--default-excludes` could leave out a committed folder**: an ignored `build/` at the top also dropped `tools/build/`. A folder the tool finds now means that folder only. A pattern you type is unchanged: `x`, `/x` and `./x` mean that name at any depth, and the guide now says so.
+- **A file that could not be read counted as deleted** (a folder that lost its search permission, an I/O error): it left the snapshot, or kept old content, with exit 0. The run now stops and names it, for large files too.
+- **Parts of the machine's git configuration reached the vault.** A global `core.ignoreStat` left edits out for good, a global hook ran inside the source and could fail every run, and a global `core.fsmonitor` started daemons in the source. These are now switched off for the tool's own git commands; marks left in a vault are cleared. The push of your source repository (`--code-remote`) still runs your hooks.
+- A large file deleted while the run was reading it failed the whole run.
+- **A deleted default branch stopped every restore and clone** of that remote. Restoring a tag or commit no longer needs a branch.
+- A payload file with a name Windows cannot hold failed the restore every time, and `Q: notes` refused the whole manifest; it is now left out with a warning, as other files are. `aux .txt`, `CONIN$` and the like no longer stop the checkout.
+- A short network drop failed a restore: downloads now wait between attempts, and a full disk stops at once.
+
+### Changed
+- A link to a folder outside the source now prints a `Note:` (the link is stored, not what it points at).
+
+## [0.10.11] - 2026-12-07
+
+A fixes-only release of the 0.10 line: snapshot retention could drop a deleted branch's files without stopping.
+
+### Fixed
+- **The `--payload-accept-loss` a scheduled `--payload-keep` job must carry also accepted a deleted or force-pushed branch or tag**: the run printed a warning, exited 0 and replaced its record, and a later run deleted the objects. The flag now accepts expiry only.
+- **A tag moved forward lost its pinned snapshot with no warning** under `--payload-keep`. A tag that points anywhere else than recorded now counts as lost.
+- `--payload-keep` crashed (nothing was deleted) on a non-ASCII branch or tag name where Python cannot encode it, such as the C locale with UTF-8 mode off.
+
+### Added
+- `--payload-accept-rewrite REF=ID` (repeatable) accepts one lost branch or tag, as the refusal prints it. The values must be exactly the losses found, so one left in a job stops the next run. `--json` lists them in `result.lost_refs`.
+
+## [0.10.10] - 2026-12-07
+
+A fixes-only release of the 0.10 line: snapshot payload retention could delete an object in use.
+
+### Fixed
+- **`--payload-gc --payload-delete` could delete an object a snapshot had just reused, and both runs reported success.** A run now only sets unused objects aside (`<name>.gc-<run>`); a later run deletes what it listed before reading the history, that the history does not name and that has stayed aside for the grace period. A push renames back what it needs; `restore` and `--payload-verify` read a set-aside copy (0.10.10 or later only: an older client cannot until a retention run renames it back). Every machine that runs retention must be updated: an older one still deletes at once.
+- **`unlock --force` failed on a lock ticket that could not be read, advising `--force`.** It now watches that ticket's listing entry for 10 minutes and deletes it only if it stands still.
+
+### Changed
+- The grace period is timed on the server's run files, so a retention run no longer refuses over a clock difference or a missing `Date` header, and `payload/gc-pending.json` is no longer used.
+
+## [0.10.9] - 2026-12-05
+
+A fixes-only release of the 0.10 line: a push could delete branches.
+
+### Fixed
+- **Pushing a branch or tag named like a folder of others deleted all of them and reported success.** With `feature/login` on the remote, a push of `feature` replaced the folder with a file (Seafile does that for an overwriting upload, haiwen/seafile#3130). Such a push is now refused, and a new ref is written so that it cannot replace anything. The bug is in 0.10.8 and earlier; **one older client can still do it**.
+- **Pushing `solo/child` over a branch `solo` made the repository unreadable** until a folder `solo (1)` was deleted in the web interface. The push is now refused before anything is created, and the empty folder an older client left is ignored.
+- An upload never deletes a file named by the server's reply; one with the wrong stored size that must not overwrite now fails at once.
+- A numbered copy of a ref (`main (1)`), left by a request sent twice, is ignored with a warning instead of stopping `gc`.
+
+### Changed
+- **`unlock --force` watches the lock before breaking it**, for up to the ticket's lease (60 s by default, at most 10 minutes). If a ticket is renewed or a new one appears it deletes nothing and exits with an error. A push stalled for a whole lease still looks abandoned.
+- **A push warns when the library keeps no history** (only the library's owner can read the setting).
+
+### Documented
+- **Correction to 0.10.8:** it said a repair of a damaged Git LFS or payload object moves and deletes only the copy it uploaded. It cannot be sure of that: the server can give two renames made at the same moment the same name in its replies. Two repairs at exactly the same moment are not guaranteed; run again from one machine (LIMITATIONS.md).
+
+## [0.10.8] - 2026-12-04
+
+A fixes-only release of the 0.10 line: data-safety fixes.
+
+### Documented
+- What is safe, what is not guaranteed, supported setups (LIMITATIONS.md), and the recommended setup (User Guide section 9).
+
+### Fixed
+- **Every listing and file read now asks the server afresh** (a one-off query parameter and `Cache-Control: no-cache`). Behind a proxy that caches by URL, an old answer could let two pushes both hold the lock.
+- `gc` gives its output packs a name of their own run: a delete from an earlier run that arrived late could remove a later pack of the same bytes.
+- **A full `gc` could delete the only pack holding the newest commits** when a ref was answered from an older state or written very late. It now keeps unreachable objects (`repack -k`), so it no longer removes the objects of deleted or force-pushed branches. The bug is in 0.10.7 and earlier.
+- A rename answered by a redirect that names no landing is reported as a failed upload and deletes nothing; a push whose upload check failed removes no name the check did not list.
+- **Two machines repairing one damaged object at the same moment could leave nothing under its name**, while one of them reported it stored. This affected Git LFS objects and the snapshot tool's payload objects. The rename's reply is now read for the name the upload landed under, and a repair moves and deletes only that copy. The server has no compare-and-delete, so this narrows what two writers can do to each other; it does not make them one.
+- **A push whose upload check failed no longer deletes a pack the check merely did not list.** A pack the remote held before the push is removed only when it is listed at the wrong size.
 
 ## [0.11.2] - 2026-11-27
 
@@ -2552,6 +2742,22 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
 [0.12.0rc4]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc3...0.12.0rc4
 [0.12.0rc3]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc2...0.12.0rc3
 [0.12.0rc1]: https://github.com/tkittich/git-remote-seafile/compare/v0.11.2...v0.12.0rc1
+[0.10.23]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.22...v0.10.23
+[0.10.22]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.21...v0.10.22
+[0.10.21]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.20...v0.10.21
+[0.10.20]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.19...v0.10.20
+[0.10.19]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.18...v0.10.19
+[0.10.18]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.17...v0.10.18
+[0.10.17]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.16...v0.10.17
+[0.10.16]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.15...v0.10.16
+[0.10.15]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.14...v0.10.15
+[0.10.14]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.13...v0.10.14
+[0.10.13]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.12...v0.10.13
+[0.10.12]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.11...v0.10.12
+[0.10.11]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.10...v0.10.11
+[0.10.10]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.9...v0.10.10
+[0.10.9]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.8...v0.10.9
+[0.10.8]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.7...v0.10.8
 [0.11.2]: https://github.com/tkittich/git-remote-seafile/compare/v0.11.1...v0.11.2
 [0.11.1]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.7...v0.11.1
 [0.11.0]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.7...1cb90a9
