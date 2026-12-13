@@ -95,13 +95,14 @@ class TheNumberedCopies(_Left):
         self.assertEqual(self.stub.files[self.rid].get(self.key(sha)), b"gamma")
         self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
 
-    def test_an_unkept_copy_of_a_gone_object_stays(self):
+    def test_an_unkept_copy_of_a_gone_object_is_judged_like_any_other(self):
         sha, other = hashlib.sha256(b"delta").hexdigest(), hashlib.sha256(b"epsilon").hexdigest()
         self.seed(self.key(sha) + " (1)", b"delta")
         self.seed(self.key(other) + " (1)", b"not epsilon")
         self.collect(set())
-        self.assertIn(self.key(sha) + " (1)", self.stub.files[self.rid])
-        self.assertIn(self.key(other) + " (1)", self.stub.files[self.rid])
+        self.assertEqual(self.stub.files[self.rid].get(self.key(sha)), b"delta", "bytes that hash right get the name back; the normal collection judges the object after that")
+        self.assertEqual([p for p in self.stub.files[self.rid] if ".dup-" in p], [self.key(other) + ".dup-0a1b2c3d-2"], "bytes that do not hash right are kept under a name of their own, never given the name")
+        self.assertNotIn(self.key(other), self.stub.files[self.rid])
 
     def test_one_sweep_takes_every_folder(self):
         shas = [hashlib.sha256(x).hexdigest() for x in (b"gamma", b"delta")]          # neither is stored under its own name

@@ -554,7 +554,7 @@ def _sort_copies(hk: "Housekeeper", report: "Report", out: "Outcome", entries: "
             break
         sha, path = m.group(1), f"{store.blob_dir(m.group(1))}/{name}"
         if sha in entries or sha in got.renamed or _tombs(entries, sha) or sha not in report.keep:
-            if sha in entries and not _tombs(entries, sha) and entries[sha].get("type") != "dir":
+            if not _tombs(entries, sha) and entries.get(sha, {}).get("type") != "dir":          # beside a listed ``<sha>`` or not: the copy is set aside, and ``_decide_dup`` judges it from a proved listing
                 got.counter += 1
                 client.rename_entry_result(store.repo_id, path, f"{sha}.dup-{report.run}-{got.counter}")           # the answer is a hint: the listing after says what landed
                 got.aside += 1
