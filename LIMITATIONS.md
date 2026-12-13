@@ -43,7 +43,7 @@ A numbered copy `<sha> (N)` that the server makes in `blobs/` is freed by `free`
 
 ## Rare cases
 
-- **A Python started with UTF-8 mode forced off** (`-E`, `-I` or `-X utf8=0`) under a locale that is not UTF-8 cannot push a branch or tag with non-ASCII characters; the helper says so.
+- **A Python started with UTF-8 mode forced off** (`-E`, `-I` or `-X utf8=0`) under a locale that is not UTF-8 cannot push a branch or tag with non-ASCII characters; the helper says so. The launchers in `bin/` force UTF-8 mode, so this applies to a Python you start yourself.
 - **A new branch or tag sent twice** cannot leave a `name (1)` in format 2 (names are not files in `refs/`).
 - **A very late or repeated request** (a proxy that buffers or retries): the server sets no deadline, and an upload fed slowly for an hour was still accepted. The log makes a late write harmless to refs; it can still land a pack nobody names, which `gc` sweeps.
 - **A pack stored damaged at exactly the right size**: the log records each pack's hash, `doctor` and `repair` find it; a push proves packs by size only.
