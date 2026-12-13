@@ -11,8 +11,11 @@ this file is the part that is easy to get wrong.
 2. **Never** push, tag or release unless asked; never run anything that deletes or rewrites data against a library with real data; never put a
    server address, account or token in the repository or a commit message.
 3. **A delete, rename or overwrite on the server** is a row of `tests/test_delete_inventory.py` and has a reviewed design first. Prove it, or do not do it.
-4. **A design** is walked through every root class of `ROOT_CLASSES.md` before a reviewer sees it (`DESIGN_REVIEW_PROMPT.md` in the specs tree is the
-   prompt); `python tools/check_specs.py` in the specs tree checks what was forgotten before.
+4. **Write the failure cases before the code**, for anything new that writes, moves or deletes, with or without a design page (a small addition the maintainer just said
+   "yes" to counts). Walk every root class of `ROOT_CLASSES.md`, at least asking: **what else has this shape** (and is not ours)? **what changes between looking and
+   acting** (a second machine, a late write)? **does every option reach the new path**? **how big can the input get** (names, refs, bytes, quota)? Each answer becomes a
+   test written before the code it tests. A design page goes to its reviewer with that walk (`DESIGN_REVIEW_PROMPT.md` in the specs tree is the prompt);
+   `python tools/check_specs.py` in the specs tree checks what was forgotten before.
 5. **A fix is not "built"** until all four are true: it names its cause and its siblings; a test **fails without it** and the fix has a row in
    `tools/guard_mutations.py` (remove the guard, the test goes red); the reviewer's repro, if there was one, was run on the tip; the full run passed.
    Before you commit a fix, answer four questions in the commit message or the find's row: **What else writes or deletes this** (every writer takes the rule, class S)?
@@ -24,8 +27,9 @@ this file is the part that is easy to get wrong.
    run that would show otherwise has finished.
 9. **An error message that advises a command** has a test that is in that state and runs that command (an advice nobody ran sent people into a dead end, round 4 F6).
 10. **A patch script that rewrites a file** opens it for writing only after it has read it, and the diff is looked at before the commit (a script once emptied a file).
-11. **After every ten or so fixes, a fresh-eyes bug hunt** (a subagent, or a reviewer) on the code written since the last one; do not wait for the release. Rounds 3 and 4 each found
-    bugs in the fixes of the round before.
+11. **New upgrade or delete code is not done until someone else has tried to break it**: a fresh-eyes bug hunt (a subagent, or a reviewer) told to find what goes wrong,
+    before the work is reported as finished, not at the release. For other code, after every ten or so fixes. The author's tests share the author's blind spots
+    (the 2026-12-14 hunt found eight bugs in code whose tests were green); rounds 3 and 4 each found bugs in the fixes of the round before.
 
 ## What this is
 
