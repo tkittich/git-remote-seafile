@@ -115,6 +115,10 @@ M = [
     ('git_remote_seafile/repair2.py', '            return replace(parent, packs=kept + tuple(new_packs),', '            return repolog.State(packs=kept + tuple(new_packs), refs=parent.refs,', 'tests.test_round3_format.EveryWriterCarriesEveryField.test_only_the_first_entry_of_a_log_is_built_field_by_field'),
     ('git_remote_seafile/lfs.py', '        if refusal:\n            self._send_json', '        if False:\n            self._send_json', 'tests.test_newer_is_read_only.ANewerRepository.test_the_lfs_agent_uploads_nothing_into_it'),
     ('git_remote_seafile/upgrade2.py', '        if seen_tips:\n            seen = lists2.write_seen(', '        if False:\n            seen = lists2.write_seen(', 'tests.test_upgrade2.TheRecordOfTheLastCleanupComesAlong.test_the_tips_move_into_the_head'),
+    ('git_remote_seafile/snapshot/payload_upload.py', '    if todo:\n        _require_writable(client, rid, base)', '    if todo:\n        pass', 'tests.test_newer_is_read_only.ANewerRepository.test_the_large_files_of_a_snapshot_are_not_uploaded_into_it'),
+    ('git_remote_seafile/push2.py', '                for item in new:\n', '                for item in new[:1]:\n', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_run_with_more_uploads_than_one_index_holds_hands_over_all_of_them'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', '        if state.seen:\n            old_indexes.append(', '        if False:\n            old_indexes.append(', 'tests.test_snapshot_payload.PayloadRetentionTests.test_the_record_a_cleanup_replaces_goes_on_a_list_to_be_deleted'),
+    ('git_remote_seafile/doctor2.py', '        if aside:\n', '        if False:\n', 'tests.test_upgrade2.DeadEndTests.test_doctor_names_the_command_that_finishes_a_stopped_upgrade_and_it_does'),
 ]
 
 only = sys.argv[1:]

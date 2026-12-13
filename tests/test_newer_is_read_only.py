@@ -87,9 +87,12 @@ class ANewerRepository(unittest.TestCase):
 
     def test_the_large_files_of_a_snapshot_are_not_uploaded_into_it(self):
         from git_remote_seafile.snapshot import common, payload_upload
+        big = self.work / f"large-{self.tag}.bin"
+        big.write_bytes(b"large")
+        todo = {hashlib.sha256(b"large").hexdigest(): {"path": big.name, "size": 5, "mtime_ns": big.stat().st_mtime_ns}}
         before = dict(self.files)
         with self.assertRaises((common.SnapshotError, repolog.NewerFormat)):
-            payload_upload._require_writable(self.client, self.rid, REPO + "/payload")
+            payload_upload._upload_all(self.client, self.rid, None, REPO + "/payload", self.work, todo, 1)
         self.unchanged("payload upload", before)
 
 

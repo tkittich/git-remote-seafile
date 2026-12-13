@@ -3029,6 +3029,30 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("changed while the cleanup", out + err)
 
+    def test_a_run_with_more_uploads_than_one_index_holds_hands_over_all_of_them(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile import payload2
+        with patch.object(payload2, "MAX_NAMES_PER_INDEX", 1):
+            rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertGreaterEqual(len(self.head().state.indexes), 2)
+
+    def test_the_record_a_cleanup_replaces_goes_on_a_list_to_be_deleted(self):
+        from git_remote_seafile import lists2
+        self.assertEqual(self.snapshot()[0], 0)
+        self.orphan()
+        self.assertEqual(self.gc("--payload-delete")[0], 0)
+        first = self.head().state.seen.name
+        (self.src / "small.txt").write_bytes(b"another tip\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.gc("--payload-delete")[0], 0)
+        self.assertNotEqual(self.head().state.seen.name, first)
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
+        retired = [n for r in self.head().state.retired if r.kind == "replaced" for n in lists2.read_list(client, rid, repo, r.name, r.sha256)]
+        self.assertIn(f"lists2/{first}", retired)
+
     def test_a_record_line_that_is_not_a_commit_and_a_ref_is_an_error(self):
         from git_remote_seafile import lists2, repolog
         from git_remote_seafile.client import SeafileAPIError

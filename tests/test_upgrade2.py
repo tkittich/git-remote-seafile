@@ -441,6 +441,16 @@ class DeadEndTests(UpgradeCase):
         self.assertEqual(run_git(["ls-remote", "origin"], self.src, self.env, check=False).returncode, 0)
         self.assertIn("refs/heads/main", self.head().state.refs)
 
+    def test_doctor_names_the_command_that_finishes_a_stopped_upgrade_and_it_does(self):
+        from git_remote_seafile import doctor2
+        self.upgrade()
+        [entry] = [p for p in self.files if p.startswith(f"{REPO}/log/")]
+        self.files[entry] = b"damaged on the way\n"
+        said = doctor2.check(self.client, self.rid, REPO)
+        self.assertTrue(any(level == "FAIL" and "git-remote-seafile upgrade" in text for level, text in said), said)
+        self.upgrade()
+        self.assertFalse([t for level, t in doctor2.check(self.client, self.rid, REPO) if level == "FAIL"])
+
     def test_a_first_push_whose_entry_was_damaged_is_followed_by_the_next_push(self):
         url = "seafile://testlib/brand-new"
         run_git(["push", url, "main"], self.src, self.env)
