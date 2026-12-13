@@ -110,13 +110,15 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     todo = [x for x in plan.layers if not x.already]
     if not store.locked:          # the step that stops 0.11 from writing is asked first whether there is a way back
         from ..library_setup import way_back
-        refusal, history_warning = way_back(store.client.get_history_limit(store.repo_id))
+        history_days = store.client.get_history_limit(store.repo_id)
+        refusal, history_warning = way_back(history_days)
         if refusal and not args.no_way_back and not args.dry_run:
             raise Refusal("no-way-back", refusal, "or add --no-way-back to go on without one")
-        for text in (refusal if not args.no_way_back else "there is no way back from this upgrade (--no-way-back)", history_warning):
+        went_on = "there is no way back from this upgrade (--no-way-back)" if history_days == 0 else "whether there is a way back could not be checked (--no-way-back)"
+        for text in (refusal if not args.no_way_back else (went_on if refusal else ""), history_warning):
             if text:
                 p.note(f"Warning: {text}")
-    if not store.locked and not args.dry_run and not args.no_way_back:          # said before anything changes (tried on Seafile CE and Pro 13.0)
+    if not store.locked and not args.dry_run and history_days != 0:          # said before anything changes (tried on Seafile CE and Pro 13.0)
         p.note(f"Note: to take this back, in the web interface rename the store's folder first, then restore it from the library's history entry from before {time.strftime('%Y-%m-%d %H:%M')}; "
                "restoring without renaming does not undo it")
     if args.dry_run:

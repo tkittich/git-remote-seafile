@@ -180,6 +180,8 @@ class LFSTransferAgent:
                 self._may_write = ""
             except repolog.LogError as exc:
                 self._may_write = str(exc)
+            except Exception as exc:          # noqa: BLE001 - the server or the network: this upload fails and says so, the next one asks again
+                return f"whether the repository can be written could not be checked ({exc}); try again"
         return self._may_write
 
     def handle_upload(self, msg: dict[str, Any]) -> None:

@@ -21,7 +21,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import fence2, numbering, lists2, payload2, repolog
-from .client import SeafileAPIError, SeafileClient, read_listed_text
+from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, run_git_checked
@@ -149,12 +149,18 @@ class _Walk:
 Walk = _Walk          # public for the commands that check a repository against its packs (repair)
 
 
+def _side_stem(name: str, taken: "set[str]") -> str:
+    """*name*, or, when it sits inside a ref that is taken, the same with the folders from that ref down folded into one: no suffix gets a name out from inside a ref."""
+    parts = name.split("/")
+    for i in range(1, len(parts)):
+        if "/".join(parts[:i]) in taken:
+            return "/".join(parts[:i - 1] + ["-".join(parts[i - 1:])])
+    return name
+
+
 def _side_name(name: str, taken: "set[str]") -> str:
     """``<name>-from-old-client``, numbered when that is taken, and never a name git could not hold beside a ref of the log."""
-    parts = name.split("/")
-    if any("/".join(parts[:i]) in taken for i in range(1, len(parts))):          # no suffix gets it out from inside that ref: the folders are folded into the name
-        name = "/".join(parts[:2] + ["-".join(parts[2:])])
-    base = f"{name}-from-old-client"
+    base = f"{_side_stem(name, taken)}-from-old-client"
     candidate, n = base, 1
     while candidate in taken or any(t.startswith(candidate + "/") or candidate.startswith(t + "/") for t in taken):
         n += 1
@@ -280,8 +286,12 @@ def _quota_warning(client: SeafileClient, copied: int) -> "str | None":
 
 def _old_cleanup_record(client: SeafileClient, repo_id: str, base: str) -> "tuple[dict[str, str], bool]":
     """What 0.10's ``payload gc`` recorded it saw (``payload/gc-seen.json``), so that the first cleanup after the upgrade still notices a branch deleted or rewritten since: ``(tips, whether a
-    record is there and cannot be read)``.  A read that fails is an error, never "no record"."""
-    text = read_listed_text(client, repo_id, f"{base}/payload/gc-seen.json")
+    record is there and cannot be read)``.  A read that fails is an error, never "no record"; a file that is listed and cannot be read is "cannot be read", or the upgrade would stop at
+    it for ever, after the lock (round 6)."""
+    try:
+        text = read_listed_text(client, repo_id, f"{base}/payload/gc-seen.json")
+    except ListedButUnreadableError:
+        return {}, True
     if not text:
         return {}, False
     try:
@@ -290,7 +300,8 @@ def _old_cleanup_record(client: SeafileClient, repo_id: str, base: str) -> "tupl
         return {}, True
     if not isinstance(data, dict):
         return {}, True
-    return {k: v for k, v in data.items() if isinstance(v, str) and is_valid_ref_name(k) and HEX_SHA_RE.fullmatch(v)}, False
+    tips = {k: v for k, v in data.items() if isinstance(v, str) and is_valid_ref_name(k) and HEX_SHA_RE.fullmatch(v)}
+    return (tips, False) if len(tips) == len(data) else ({}, True)          # a dropped line would be a branch whose deletion goes unnoticed
 
 
 def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", tips: "list[str]",
@@ -424,7 +435,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             return lines[0] + " Run the upgrade again to take it in."
         return _take_in(client, repo_id, base, say=say, sleep=sleep, allow_low_disk=allow_low_disk)
     from .library_setup import way_back
-    refusal, history_warning = way_back(client.get_history_limit(repo_id))          # asked first: an upgrade cannot be undone by this tool
+    history_days = client.get_history_limit(repo_id)
+    refusal, history_warning = way_back(history_days)          # asked first: an upgrade cannot be undone by this tool
     if refusal and not no_way_back:
         raise UpgradeError(f"not started: {refusal}")
     if not check_only:          # the test writes and removes a file: a check writes nothing
@@ -461,13 +473,16 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         missing = sorted(walk.incomplete({**seen_refs, **seen_side}))
         warnings: "list[str]" = []
         if refusal:
-            warnings.append("there is no way back from this upgrade (--no-way-back)")
+            warnings.append("there is no way back from this upgrade (--no-way-back)" if history_days == 0
+                            else "whether there is a way back could not be checked (--no-way-back)")
         elif history_warning:
             warnings.append(history_warning)
         if missing:
             shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
             warnings.append(f"{len(missing)} branch(es) or tag(s) are already missing objects ({shown}); they will be recorded as broken, and nothing can bring the objects back")
         old_payload = _old_payload_sizes(client, repo_id, base) if "payload" in root else {}
+        if "payload" in root and _old_cleanup_record(client, repo_id, base)[1]:          # read before the lock as well: `--check` says it, and nobody is locked out by surprise
+            warnings.append("payload/gc-seen.json (what the last large-file cleanup saw) cannot be read: the first cleanup will ask before it takes anything out of use")
         sound_tips = sorted({v for n, v in {**seen_refs, **seen_side}.items() if n not in missing})
         gone = _needed_and_lost(walk, sound_tips, {name[:64] for name in old_payload}) if "payload" in root else ()
         if gone:
@@ -486,7 +501,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
                 say(f"Warning: {warning}.")
             if confirm is not None and not confirm(f"{'; '.join(warnings)}. Go on with the upgrade?"):
                 raise UpgradeError("not started: nothing was changed")
-        if not refusal:
+        if history_days != 0:
             say(way_back_steps(base))          # said before anything changes, so that it is on the screen whatever happens next
         say("Locking out older versions...")
         fence2.put_ticket(client, repo_id, base)
@@ -598,7 +613,6 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         indexes, lost, adopted_names, old_payload = _take_in_old_payload(client, repo_id, base, walk, head, sorted({sha for _n, sha in originals} - broken_values), say)          # a broken value has no readable manifests
         old_files = sorted([f"objects/pack/{n}" for n in (*new_packs, *new_idx)] + [f"{f}/" for f in folders] + old_payload)          # what was taken in is retired like what `upgrade` takes in: `gc` removes it after a month
         retired_lists = lists2.write_lists(client, repo_id, base, "removed", head.top + 1, old_files)
-        side_of = {original: re.compile(re.escape(original) + r"-from-old-client(?:-\d+)?") for original, _sha in originals}
         placed: dict[str, str] = {}
 
         def change(state: "repolog.State | None", seq: int) -> repolog.State:
@@ -609,7 +623,9 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             refs = dict(state.refs)
             chosen: dict[str, str] = {}
             for original, sha in originals:
-                if refs.get(original) == sha or any(v == sha and side_of[original].fullmatch(r) for r, v in refs.items()):
+                stems = "|".join(re.escape(s) for s in {original, _side_stem(original, set(refs))})
+                side_of = re.compile(f"(?:{stems})-from-old-client(?:-\\d+)?")
+                if refs.get(original) == sha or any(v == sha and side_of.fullmatch(r) for r, v in refs.items()):
                     continue          # the value is the ref now, or a side ref already holds it (another take-in got there first)
                 final = _side_name(original, set(refs) | set(chosen))
                 chosen[final] = sha

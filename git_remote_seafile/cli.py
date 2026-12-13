@@ -560,16 +560,21 @@ def _verify_upgrade(helper: Any, url: str) -> bool:
     """What ``doctor`` checks of the converted repository, said at once, and what to do next; ``False`` when something is wrong."""
     from . import doctor2
     try:
-        found = doctor2.check(helper.client, helper.repo_id, helper.repo_path) or []
+        found = doctor2.check(helper.client, helper.repo_id, helper.repo_path)
+        if found is None:
+            raise RuntimeError("no log is there to check")
     except Exception as ex:          # noqa: BLE001 - the upgrade is done; only the look after it failed
         print(f"Warning: the upgrade is done, but the repository could not be checked afterwards ({ex}); run 'git-remote-seafile doctor {url}'")
         return True
     bad = [text for level, text in found if level == "FAIL"]
     for text in bad:
         print(f"[FAIL] {text}")
+    for level, text in found:
+        if level == "warn":
+            print(f"Warning: {text}")
     if not bad:
         print("[ ok ] checked: the log, its lists and every packfile it names are there")
-        print("Next: update the other machines, then 'git fetch' in a clone; for a snapshot vault, 'git seafile-snapshot status'.")
+        print("Next: check that every machine that uses it is on 0.12, then 'git fetch' in a clone; for a snapshot vault, 'git seafile-snapshot status'.")
     return not bad
 
 

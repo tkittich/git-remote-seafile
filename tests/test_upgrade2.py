@@ -489,6 +489,24 @@ class TheRecordOfTheLastCleanupComesAlong(UpgradeCase):
         self.upgrade()
         self.assertEqual(lists2.read_seen(self.client, self.rid, REPO, self.head().state.seen), {"refs/heads/gone": "a" * 40, "refs/heads/main": self.sha("main")})
 
+    def test_a_record_that_downloads_empty_does_not_stop_the_upgrade_half_way(self):
+        """Round 6: listed and unreadable, it stopped the upgrade after the lock, on every run."""
+        self._vault_with([b"aaaa"], [b"aaaa"])
+        self.files[f"{REPO}/payload/gc-seen.json"] = b""
+        checked = run_helper(["upgrade", URL, "--check"], self.src, self.env, check=False)
+        self.assertIn("gc-seen.json", checked.stdout + checked.stderr)
+        done = self.upgrade(check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertTrue([r for r in self.head().state.retired if r.kind == "damaged"])
+
+    def test_a_record_with_a_line_that_is_no_ref_is_not_partly_taken(self):
+        import json
+        self._vault_with([b"aaaa"], [b"aaaa"])
+        self.files[f"{REPO}/payload/gc-seen.json"] = json.dumps({"refs/heads/main": self.sha("main"), "not a ref": "x"}).encode()
+        self.upgrade()
+        self.assertIsNone(self.head().state.seen)
+        self.assertTrue([r for r in self.head().state.retired if r.kind == "damaged"])
+
     def test_a_record_that_cannot_be_read_is_not_taken_for_none(self):
         self._vault_with([b"aaaa"], [b"aaaa"])
         self.files[f"{REPO}/payload/gc-seen.json"] = b"{ torn"
@@ -534,6 +552,14 @@ class TheWayBack(UpgradeCase):
         self.assertIn("rename the folder", said)
         self.assertLess(said.index("rename the folder"), said.index("Locking out older versions"))
         self.assertIn("Restoring without renaming first does not undo the upgrade", said)
+
+    def test_an_owner_setting_that_cannot_be_read_still_gets_the_steps_back(self):
+        done, _before = self.refused(None, "--no-way-back")
+        said = done.stdout + done.stderr
+        self.assertEqual(done.returncode, 0, said)
+        self.assertIn("could not be checked", said)
+        self.assertIn("rename the folder", said)
+        self.assertNotIn("there is no way back", said)
 
     def test_a_short_history_warns(self):
         done, _before = self.refused(3)

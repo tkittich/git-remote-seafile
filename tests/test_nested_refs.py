@@ -67,6 +67,8 @@ class NestedRefs(unittest.TestCase):
         self.assertEqual(upgrade2._side_name("refs/heads/a/b", {"refs/heads/a"}), "refs/heads/a-b-from-old-client")
         self.assertEqual(upgrade2._side_name("refs/heads/a/b", {"refs/heads/a", "refs/heads/a-b-from-old-client"}), "refs/heads/a-b-from-old-client-2")
         self.assertEqual(upgrade2._side_name("refs/heads/a", {"refs/heads/a/b"}), "refs/heads/a-from-old-client")
+        self.assertEqual(upgrade2._side_name("refs/foo/bar", {"refs/foo"}), "refs/foo-bar-from-old-client")          # two levels: looped for ever (round 6)
+        self.assertEqual(upgrade2._side_name("refs/heads/a/b/c", {"refs/heads/a"}), "refs/heads/a-b-c-from-old-client")
 
 
 if __name__ == "__main__":

@@ -85,6 +85,20 @@ class ANewerRepository(unittest.TestCase):
         self.assertIn("version 2", said[-1].get("error", {}).get("message", ""), said)
         self.unchanged("lfs upload", before)
 
+    def test_the_lfs_agent_says_when_it_cannot_ask_instead_of_crashing(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile.client import SeafileAPIError
+        from git_remote_seafile.lfs import LFSTransferAgent
+        agent = LFSTransferAgent(self.client, self.rid, REPO)
+        payload = self.work / f"big2-{self.tag}"
+        payload.write_bytes(b"large file")
+        said: "list[dict]" = []
+        agent._send_json = said.append          # type: ignore[method-assign]
+        with patch.object(repolog, "writer_head", side_effect=SeafileAPIError("HTTP 502")):
+            agent.handle_upload({"event": "upload", "oid": hashlib.sha256(b"large file").hexdigest(), "path": str(payload), "size": 10})
+        self.assertIn("could not be checked", said[-1].get("error", {}).get("message", ""), said)
+
     def test_the_large_files_of_a_snapshot_are_not_uploaded_into_it(self):
         from git_remote_seafile.snapshot import common, payload_upload
         big = self.work / f"large-{self.tag}.bin"
