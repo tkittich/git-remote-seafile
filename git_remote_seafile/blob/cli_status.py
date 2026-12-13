@@ -197,6 +197,35 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     return deleted
 
 
+def _dismiss_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: bool) -> int:
+    """``status --dismiss-late``: one empty layer that names the late layers in ``supersedes`` (a record kind that exists already, so nothing in the format changes).  Only when most layers
+    are on time: a store that was copied or synced has nearly every layer late, and that is what the guard is for."""
+    writer: OverlayWriter = doc["_writer"]
+    store = doc["_store"]
+    st = writer.read_store()
+    unreplaced = [x for x in st.late_layers() if x.id not in st.replaced_layers()]
+    if not unreplaced:
+        p.line("  no late layer is being counted")
+        return 0
+    built_on = {parent for x in st.layers for parent in x.obj["parents"]}
+    pick = [x for x in unreplaced if x.id not in built_on]
+    valid = len(st.valid_layers())
+    if valid == 0 or 2 * len(unreplaced) > valid + len(unreplaced):
+        raise Refusal("late-layers", f"{len(unreplaced)} of {valid + len(unreplaced)} layers are listed after their own date: that is a store that was copied or synced, not puts that were killed",
+                      "restore the store from the library's history, or ask for help: nothing was changed")
+    require_write(store)
+    p.line(f"  {_n(len(pick), 'late layer')} would stop being counted; what only they name is freed after the store's wait")
+    if dry_run:
+        return 0
+    _gate_or_refuse(writer)
+    _ask(m, f"write one empty layer that dismisses {_n(len(pick), 'late layer')}?", yes)
+    result = writer.put([], supersede=tuple(x.id for x in pick))
+    if result.outcome != "stored":
+        raise Refusal("late-layers", result.why or "the layer was not stored", "run it again")
+    p.line(f"  dismissed {_n(len(pick), 'late layer')} with layer {result.layer.id[:12] if result.layer else ''}")
+    return len(pick)
+
+
 def _still_unreadable(writer: OverlayWriter, found: "dict[str, Any]") -> str:
     """Why a file reported unreadable is **not** to be deleted, or ``""``: a second download of the whole listed size that still does not decode."""
     data = writer.client.get_file_bytes(writer.repo, writer._folder(found["path"]), max_bytes=fmt.MAX_COMPRESSED)
@@ -334,6 +363,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.line(f"  PROBLEM: {pr}")
             wrong = wrong or bool(problems)
             doc["problems"] = problems
+        if args.dismiss_late:
+            doc["dismissed"] = _dismiss_late(m, p, doc, bool(args.yes), bool(args.dry_run))
         if args.repair:
             doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))
             if doc["repaired"] and doc["repaired"] >= len(bad) and not doc.get("problems"):

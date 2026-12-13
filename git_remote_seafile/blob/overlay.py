@@ -432,7 +432,7 @@ class Store:
         born = min((x.mtime for x in self.settings if x.obj["name"] == "origin"), default=None)
         if born is not None and any(born >= x.obj["expires"] for x in self.layers):          # an undo's own `expires` is a writer's word and decides nothing (round 3, R3-PROOF 6)
             return "refuse", "the store's first record is listed after a later record's expires (a store copied by upload or sync loses its timestamps)"
-        known = {i for x in self.layers for i in x.obj.get("supersedes", ())}          # late layers their own writer replaced: litter, not a sign of a copy
+        known = self.replaced_layers()          # late layers a counted layer replaced: litter, not a sign of a copy (a late layer's own word does not count: round 3)
         late = sum(1 for x in lates if x.id not in known)
         if valid < cache_valid_layers:
             return "refuse", f"{valid} valid layers listed, {cache_valid_layers} known before"
