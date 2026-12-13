@@ -383,6 +383,14 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
         head = remote2.read_log(helper)
         helper._log, helper._log_read = head, True
         state = None if head is None else head.state
+        if head is not None and head.state.write > repolog.WRITE_SUPPORTED:          # refused here, before anything is uploaded or written
+            reason = (f"this repository was written by a newer git-remote-seafile (it asks writers for version {head.state.write}); this one can only read it: "
+                      "upgrade git-remote-seafile to push")
+            for spec in specs:
+                dst = helper._spec_destination(spec)
+                proto_error(dst, reason)
+                reported.add(dst)
+            return
         if not _fence_holds(helper, head, specs, reported, proto_error):
             return
         if head is None and not _server_tested(helper, specs, reported, proto_error):

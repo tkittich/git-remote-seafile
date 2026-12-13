@@ -351,6 +351,12 @@ def _progress_line(done: int, total: int, elapsed: float, verb: str = "uploaded"
             f"{rate:.0f} MiB/s{left}")
 
 
+def _require_writable(client: Any, rid: str, base: str) -> None:
+    """A repository written by a newer version is only read: nothing is uploaded into it (the push that follows would be refused and the upload left behind)."""
+    from git_remote_seafile import repolog
+    _api(lambda: repolog.writer_head(client, rid, repo_of(base)), "checking that the repository can be written")
+
+
 def _upload_all(
     client: Any, rid: str, server_url: str | None, base: str, source: Path,
     todo: dict[str, dict[str, Any]], jobs: int | None, skip_changing: bool = False,
@@ -383,6 +389,8 @@ def _upload_all(
     under another content's name -- the failure that otherwise survives every
     later run, because "present at the right size" is all a listing can prove.
     """
+    if todo:
+        _require_writable(client, rid, base)
     from git_remote_seafile import payload2
     from . import payload_restore
     from . import remote_ops

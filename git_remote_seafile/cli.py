@@ -393,6 +393,15 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     if problem:
         return fail(problem)
 
+    from . import repolog
+    try:
+        newest = repolog.read_head(helper.client, helper.repo_id, helper.repo_path)
+    except repolog.LogError as ex:
+        newest = None
+        print(f"Note: the repository's log cannot be read yet ({ex})")
+    if newest is not None and newest.state.write > repolog.WRITE_SUPPORTED:          # nothing below this may write (no probe, no history change)
+        return fail(f"this repository was written by a newer git-remote-seafile (it asks writers for version {newest.state.write}): this one can only read it; upgrade to change or check it")
+
     try:
         wt = get_local_work_tree()
         warnings = check_preflight_safety(

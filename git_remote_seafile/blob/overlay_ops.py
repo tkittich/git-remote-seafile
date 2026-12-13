@@ -61,6 +61,9 @@ class Undone:
 def _gate(writer: OverlayWriter) -> None:
     writer.store.check_root(create=False)
     writer.store.require_writable()
+    newer = writer.read_store()
+    if newer.too_new:                          # a record of a later format: the store is only read, nothing is written into it
+        raise OpsRefusal("too-new", "this store holds a record of a later format (" + ", ".join(sorted(newer.too_new_in)) + "); upgrade git-remote-seafile to change it")
     risk = writer.client.hidden_history_risk(writer.repo, "objects", lost_raises=True) if hasattr(writer.client, "hidden_history_risk") else None
     if risk:
         raise OpsRefusal("risk", risk)
