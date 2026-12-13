@@ -269,6 +269,16 @@ class TakeInTests(UpgradeCase):
         run_git(["push", "origin", "main"], self.src, self.env)
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
 
+    def test_what_the_take_in_took_is_retired_so_gc_removes_it_after_a_month(self):
+        self.upgrade()
+        self.files[f"{REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+        self.upgrade()
+        head = self.head()
+        removed = [r for r in head.state.retired if r.kind == "removed" and r.since == head.seq]
+        self.assertEqual(len(removed), 1, "one list, written in the take-in's own entry")
+        body = lists2.read_list(self.client, self.rid, REPO, removed[0].name, removed[0].sha256)
+        self.assertTrue(any(n.startswith("refs.pre2-") for n in body), body)
+
 
 class InFlightTests(UpgradeCase):
     def test_an_old_clients_write_that_lands_while_the_upgrade_copies_is_taken_in_afterwards_and_nothing_is_lost(self):

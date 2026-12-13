@@ -14,7 +14,7 @@ from typing import Any, Callable
 
 from . import lists2, payload2, repolog
 from .client import SeafileClient
-from .client_base import NotAFileError
+from .client_base import NotAFileError, SeafileAPIError
 
 DAY = 86400.0
 #: How long a retired list is kept before its files are deleted, by kind (3.6.3).  *Damaged* is never forgotten.
@@ -23,7 +23,7 @@ KEEP_SECONDS = {"replaced": 1 * DAY, "removed": 30 * DAY}
 FLOOR_AGE = 90 * DAY
 
 #: What a list may make this tool delete: the old layout's packs and ref folders, and replaced packs of format 2.  Nothing else, whatever a list says.
-_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged|deleting)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
+_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2-adopt-\d+-[0-9a-f]{8}/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged|deleting)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
 _START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
 
 
@@ -303,6 +303,24 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         if int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}"):
             report.swept += 1
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report)
+    _sweep_adopt_folders(client, repo_id, base, head.state.floor, report)
+
+
+_ADOPT = re.compile(r"payload2-adopt-(\d+)-[0-9a-f]{8}")
+
+
+def _sweep_adopt_folders(client: SeafileClient, repo_id: str, base: str, floor: int, report: Report) -> None:
+    """Delete the staging folders of a copy that did not finish (``payload2.copy_under_new_names``) whose start is below the floor: no entry can name a file in one, and the name is never used again."""
+    try:
+        top = client.list_dir(repo_id, base, fresh=True)
+    except (SeafileAPIError, OSError) as exc:
+        report.note(f"{base} could not be listed to sweep unfinished copies ({exc}); the next gc tries again")
+        return
+    for entry in top:
+        name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
+        match = _ADOPT.fullmatch(name)
+        if match and entry.get("type") == "dir" and int(match.group(1)) < floor and _delete(client, repo_id, f"{base}/{name}/"):
+            report.swept += 1
 
 
 def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report) -> None:

@@ -171,5 +171,18 @@ class RepairDeletesOnlyWhatIsNotARecord(unittest.TestCase):
         self.assertTrue(cli_status._is_garbage(b"[1, 2]"))
 
 
+class AnUnfinishedCopyFolderIsSweptBelowTheFloor(_Log):
+    def test_only_a_staging_folder_that_started_below_the_floor_goes(self):
+        for start in (3, 9):
+            folder = f"{REPO}/payload2-adopt-{start}-abcd0123/ab"
+            self.client.mkdir_p(self.rid, folder)
+            self.client.upload_file(self.rid, folder, "x", b"y", replace=False)
+        report = gc2.Report()
+        gc2._sweep_adopt_folders(self.client, self.rid, REPO, 5, report)
+        left = sorted(str(e["name"]) for e in self.client.list_dir(self.rid, REPO, fresh=True))
+        self.assertEqual(left, ["payload2-adopt-9-abcd0123"])
+        self.assertEqual(report.swept, 1)
+
+
 if __name__ == "__main__":
     unittest.main()
