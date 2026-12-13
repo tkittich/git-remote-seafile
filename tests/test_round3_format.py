@@ -346,5 +346,19 @@ class EveryWriterCarriesEveryField(unittest.TestCase):
         self.assertEqual(built, {"push2.py": 1, "repolog.py": 2, "upgrade2.py": 1}, "a new one is for a repository with no log, or the entry as it is read; change a parent with replace()")
 
 
+class ARepairedCopyNotYetListedIsListedEvenWhenAnotherAlreadyIs(_Log):
+    def test_one_of_two_index_files_in_the_head_does_not_mean_both(self):
+        from git_remote_seafile import payload2
+        state = repolog.State(refs={"refs/heads/main": "a" * 40})
+        self.put(0, _entry(0, state))
+        session = payload2.Session(self.client, self.rid, REPO)
+        first = payload2.write_index(self.client, self.rid, REPO, 1, [f"{'ab' * 32}-1-deadbeef"])
+        second = payload2.write_index(self.client, self.rid, REPO, 1, [f"{'cd' * 32}-1-deadbeef"])
+        repolog.commit(self.client, self.rid, REPO, lambda s: repolog.State(**{**s.__dict__, "indexes": (first,)}))
+        session.indexes, session.replaced = (first, second), {"cd" * 32}
+        self.assertTrue(session.list_replacements())
+        self.assertIn(second, repolog.read_head(self.client, self.rid, REPO).state.indexes)
+
+
 if __name__ == "__main__":
     unittest.main()

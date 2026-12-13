@@ -585,6 +585,17 @@ class TheWayBack(UpgradeCase):
         self.assertEqual(self.files[f"{self.COPY}/something"], b"kept")
         self.assertIn(f"{REPO}.pre-0.12-2/UPGRADE-BACKUP.txt", self.files)
 
+    def test_a_run_again_counts_only_what_is_still_to_be_copied(self):
+        from unittest.mock import patch
+
+        asked: "list[int]" = []
+        packs = {p: len(v) for p, v in self.files.items() if p.startswith(f"{REPO}/objects/pack/")}
+        for path in list(packs)[:2]:          # as a stopped run leaves them: already in pack2
+            self.files[path.replace("/objects/pack/", "/objects/pack2/")] = self.files[path]
+        with patch.object(upgrade2, "_quota_warning", lambda client, copied: asked.append(copied) or None):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None, check_only=True)
+        self.assertEqual(asked, [sum(packs.values()) - sum(list(packs.values())[:2])])
+
     def test_a_dry_run_says_the_size_and_changes_nothing(self):
         before = dict(self.files)
         done = run_helper(["upgrade", URL, "--dry-run"], self.src, self.env, check=False)
