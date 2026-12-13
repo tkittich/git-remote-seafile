@@ -243,10 +243,14 @@ def delete_library(session: requests.Session, token: str, repo_id: str) -> None:
         sys.stderr.flush()
 
 
+#: every real-server module of a default run: the main suite last, and each review round's own (they ran only by hand until 2026-12-13)
+MODULES = ("tests.test_realserver_round3", "tests.test_realserver")
+
+
 def suite_command(body_limit_mib: int | None, only: tuple[str, ...] = (), durations: int | None = None) -> tuple[list[str], dict[str, str]]:
     """The unittest invocation and the environment opt-ins for this run.
 
-    The whole suite by default; with a body limit, only the push through it (the earlier run
+    The whole suite (``MODULES``) by default; with a body limit, only the push through it (the earlier run
     happens before the proxy is lowered, so that class skips there).  *only* names the tests to run instead of the whole module;
     *durations* lists that many slowest tests (Python 3.12 or newer; older ignores it).
     """
@@ -257,7 +261,7 @@ def suite_command(body_limit_mib: int | None, only: tuple[str, ...] = (), durati
         )
     timing = ["--durations", str(durations)] if durations is not None and sys.version_info >= (3, 12) else []
     return (
-        [sys.executable, "-m", "unittest", *timing, *(only or ("tests.test_realserver",)), "-v"],
+        [sys.executable, "-m", "unittest", *timing, *(only or MODULES), "-v"],
         {"SEAFILE_TEST_ALLOW_LIBRARY_CREATE": "1"},
     )
 

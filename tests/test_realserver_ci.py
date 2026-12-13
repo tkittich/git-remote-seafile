@@ -138,5 +138,12 @@ class SuiteCommandTests(unittest.TestCase):
         self.assertEqual(opt_ins, {"SEAFILE_TEST_BODY_LIMIT_MIB": "48"})
 
 
+class EveryRealServerModuleRuns(unittest.TestCase):
+    def test_no_module_of_real_server_tests_is_left_out_of_a_default_run(self):
+        here = Path(__file__).resolve().parent
+        holding = {f"tests.{p.stem}" for p in (*here.glob("test_realserver.py"), *here.glob("test_realserver_round*.py"))}
+        self.assertLessEqual(holding - set(ci.MODULES), set())
+
+
 if __name__ == "__main__":
     unittest.main()
