@@ -390,7 +390,7 @@ class InFlightTests(UpgradeCase):
             self.files[f"{REPO}/refs/heads/late"] = side.encode() + b"\n"          # an old client's push lands
 
         def hook(path):
-            return "objects/pack2" in path and "upload-link" not in path and not fired
+            return "objects/pack2" in path and "upload-link" not in path and not fired and any(p.startswith(f"{REPO}/refs.pre2-") for p in self.files)          # while it copies, after the rename
 
         self.stub.get_hooks.append((hook, fire))
         self.upgrade()

@@ -2742,7 +2742,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
             ("git_remote_seafile/lock.py", "_read_queue"): "a listed ticket read as None or empty refuses the unlock",
             ("git_remote_seafile/lock.py", "_refresh_lease"): "a ticket the folder lists is UNKNOWN, one it does not is LOST",
             ("git_remote_seafile/packs.py", "fetch_pack_artifact"): "None is an error there",
-            ("git_remote_seafile/repair2.py", "_unreadable_indexes"): "None is a missing index, counted bad only after a second complete read; a failed read is CannotTell and changes nothing",
+            ("git_remote_seafile/repair2.py", "_unreadable"): "None is a missing index, counted bad only after a second complete read; a failed read is CannotTell and changes nothing",
             ("git_remote_seafile/lists2.py", "read_body"): "None is an error: a retired list that cannot be read stops the run that wanted it",
             ("git_remote_seafile/lists2.py", "write_list"): "read-back: None is not equal to what was written, and that is an error",
             ("git_remote_seafile/repolog.py", "append"): "read-back of a log entry: None is 'outcome unknown', never 'written'",

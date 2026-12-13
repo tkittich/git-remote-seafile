@@ -71,6 +71,13 @@ class _ListingFaultCase(E2ETestCase):
             self.stub.faults.pop("dir_fail_status", None)
         return rc, self.stub.dir_calls >= target
 
+    #: The positions of one push are shared out between SHARDS classes, so that each finishes well inside the runner's per-target limit (one class took 150 s alone and ran out under load).
+    SHARD = 0
+    SHARDS = 3
+
+    def _positions(self, count: int) -> "range":
+        return range(1 + self.SHARD, count + 1, self.SHARDS)
+
     def _enough_were_reached(self, unreached: list[int], count: int) -> None:
         self.assertLessEqual(
             len(unreached), self.MAX_UNREACHED,
@@ -97,15 +104,15 @@ class _ListingFaultCase(E2ETestCase):
         return src
 
 
-class TestOneFailedListingInAFirstPush(_ListingFaultCase):
-    __test__ = True
+class _InAFirstPush(_ListingFaultCase):
+    __test__ = False
 
-    def test_every_position(self):
+    def run_positions(self):
         probe = self._source("lf-probe")
         count = self._listings_of(lambda: run_git(["push", "-u", "origin", "main"], probe, self.env))
         self.assertGreater(count, 0, "a push lists nothing: the fault has nothing to hit")
         unreached: list[int] = []
-        for n in range(1, count + 1):
+        for n in self._positions(count):
             with self.subTest(listing=n):
                 name = f"lf-first-{n}"
                 src = self._source(name)
@@ -116,17 +123,17 @@ class TestOneFailedListingInAFirstPush(_ListingFaultCase):
         self._enough_were_reached(unreached, count)
 
 
-class TestOneFailedListingInAnUpdate(_ListingFaultCase):
-    __test__ = True
+class _InAnUpdate(_ListingFaultCase):
+    __test__ = False
 
-    def test_every_position(self):
+    def run_positions(self):
         probe = self._source("lu-probe")
         run_git(["push", "-u", "origin", "main"], probe, self.env)
         commit_file(probe, "b.txt", "two\n", "c2", self.env)
         count = self._listings_of(lambda: run_git(["push", "origin", "main"], probe, self.env))
         self.assertGreater(count, 0)
         unreached: list[int] = []
-        for n in range(1, count + 1):
+        for n in self._positions(count):
             with self.subTest(listing=n):
                 name = f"lf-update-{n}"
                 src = self._source(name)
@@ -139,7 +146,7 @@ class TestOneFailedListingInAnUpdate(_ListingFaultCase):
         self._enough_were_reached(unreached, count)
 
 
-class TestOneFailedListingNeverLetsADivergentPushWin(_ListingFaultCase):
+class _NeverLetsADivergentPushWin(_ListingFaultCase):
     """Another machine's branch is not overwritten, whichever listing answers wrongly.
 
     A false "that ref is not there" is the answer a destructive decision is made from
@@ -147,7 +154,7 @@ class TestOneFailedListingNeverLetsADivergentPushWin(_ListingFaultCase):
     be refused, not accepted because one listing said the branch was absent.
     """
 
-    __test__ = True
+    __test__ = False
 
     def _divergent(self, name: str) -> tuple[pathlib.Path, str]:
         a = self._source(name)
@@ -158,13 +165,13 @@ class TestOneFailedListingNeverLetsADivergentPushWin(_ListingFaultCase):
         run_git(["remote", "add", "origin", self.url(name)], b, self.env)
         return b, tip_a
 
-    def test_every_position(self):
+    def run_positions(self):
         probe, _ = self._divergent("ld-probe")
         count = self._listings_of(
             lambda: run_git(["push", "origin", "main"], probe, self.env, check=False))
         self.assertGreater(count, 0)
         unreached: list[int] = []
-        for n in range(1, count + 1):
+        for n in self._positions(count):
             with self.subTest(listing=n):
                 name = f"ld-{n}"
                 b, tip_a = self._divergent(name)
@@ -175,6 +182,78 @@ class TestOneFailedListingNeverLetsADivergentPushWin(_ListingFaultCase):
                 self.assertEqual(self._remote_tip(name, b), tip_a,
                                  f"listing {n}: the branch machine A pushed was overwritten")
         self._enough_were_reached(unreached, count)
+
+
+class TestOneFailedListingInAFirstPush0(_InAFirstPush):
+    __test__ = True
+    SHARD = 0
+
+    def test_every_position(self):
+        self.run_positions()
+
+
+class TestOneFailedListingInAFirstPush1(_InAFirstPush):
+    __test__ = True
+    SHARD = 1
+
+    def test_every_position(self):
+        self.run_positions()
+
+
+class TestOneFailedListingInAFirstPush2(_InAFirstPush):
+    __test__ = True
+    SHARD = 2
+
+    def test_every_position(self):
+        self.run_positions()
+
+
+class TestOneFailedListingInAnUpdate0(_InAnUpdate):
+    __test__ = True
+    SHARD = 0
+
+    def test_every_position(self):
+        self.run_positions()
+
+
+class TestOneFailedListingInAnUpdate1(_InAnUpdate):
+    __test__ = True
+    SHARD = 1
+
+    def test_every_position(self):
+        self.run_positions()
+
+
+class TestOneFailedListingInAnUpdate2(_InAnUpdate):
+    __test__ = True
+    SHARD = 2
+
+    def test_every_position(self):
+        self.run_positions()
+
+
+class TestOneFailedListingNeverLetsADivergentPushWin0(_NeverLetsADivergentPushWin):
+    __test__ = True
+    SHARD = 0
+
+    def test_every_position(self):
+        self.run_positions()
+
+
+class TestOneFailedListingNeverLetsADivergentPushWin1(_NeverLetsADivergentPushWin):
+    __test__ = True
+    SHARD = 1
+
+    def test_every_position(self):
+        self.run_positions()
+
+
+class TestOneFailedListingNeverLetsADivergentPushWin2(_NeverLetsADivergentPushWin):
+    __test__ = True
+    SHARD = 2
+
+    def test_every_position(self):
+        self.run_positions()
 
 
 if __name__ == "__main__":

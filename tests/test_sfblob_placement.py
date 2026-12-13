@@ -3,7 +3,6 @@ runnable; everything else under ``<store>-from-<account>/``.  Run with ``unittes
 
 from __future__ import annotations
 
-import shutil
 import os
 import pathlib
 import sys
@@ -11,6 +10,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _helpers import remove_tree  # noqa: E402
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 from git_remote_seafile.blob import placement  # noqa: E402
@@ -111,7 +111,7 @@ class ThePlacement(_Cli):
 
     def test_a_get_that_cannot_tell_who_it_is_writes_nothing_without_o(self):
         self.me = None
-        shutil.rmtree(self.home / "docs", ignore_errors=True)
+        remove_tree(self.home / "docs")
         code, out, err = self.sf("get", ".")
         self.assertNotEqual(code, 0, out)
         self.assertIn("did not say which account", out + err)

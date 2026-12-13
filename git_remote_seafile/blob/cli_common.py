@@ -96,7 +96,7 @@ def _me(store: Store) -> "str | None":
 
 def account_of(store: Store) -> str:
     """The Seafile account of the token (``/api2/account/info/``): the server vouches for it."""
-    info = store.client._json_or_none("/api2/account/info/") if hasattr(store.client, "_json_or_none") else None
+    info = store.client._json_or_none("/api2/account/info/", lost_raises=True) if hasattr(store.client, "_json_or_none") else None
     email = info.get("email") if isinstance(info, dict) else None
     if not isinstance(email, str) or not email:
         raise Refusal("no-account", "the server did not say which account this is", "check the login, or: sfblob init ADDRESS")
