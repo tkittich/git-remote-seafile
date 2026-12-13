@@ -276,6 +276,42 @@ class FetchTests(StoreCase):
         self.assertNotEqual(seen[0].parent, fresh.cache.partial_dir())
         self.assertFalse(seen[0].exists())
 
+    def test_the_staging_name_does_not_depend_on_the_file_name(self):
+        out = self.work / ("n" * 180 + ".bin")          # a staging name built from it would pass the 255 limit
+        self.store.put(self.source)
+        staged: "list[str]" = []
+        real = store.place_new
+
+        def seen(temp, target):
+            staged.append(temp.name)
+            return real(temp, target)
+
+        with patch.object(store, "place_new", seen):
+            self.store.get_to(self.ref(), out)
+        self.assertNotIn("n" * 20, staged[0])
+
+    def test_get_to_that_loses_a_race_for_the_name_keeps_the_other_file(self):
+        out = self.work / "raced.bin"
+        self.store.put(self.source)
+        real = store.place_new
+
+        def somebody_else_first(temp, target):
+            pathlib.Path(target).write_bytes(b"theirs")
+            return real(temp, target)
+
+        with patch.object(store, "place_new", somebody_else_first), self.assertRaises(store.DestinationExists):
+            self.store.get_to(self.ref(), out)
+        self.assertEqual(out.read_bytes(), b"theirs")
+
+    @unittest.skipIf(os.name == "nt", "without hard links Windows renames, which refuses a taken name by itself")
+    def test_without_hard_links_a_name_taken_in_the_window_is_not_replaced(self):
+        temp, target = self.work / "temp.bin", self.work / "taken.bin"
+        temp.write_bytes(b"ours")
+        target.write_bytes(b"theirs")
+        with patch.object(store.os, "link", side_effect=OSError(1, "no hard links")):
+            self.assertFalse(store.place_new(temp, target))
+        self.assertEqual(target.read_bytes(), b"theirs")
+
 
 class CacheTests(StoreCase):
     def test_an_explicit_size_evicts_what_was_just_handed_out(self):
