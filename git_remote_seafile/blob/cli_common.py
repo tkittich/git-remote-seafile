@@ -253,11 +253,13 @@ def _folds_case(m: Machine, directory: "str | None" = None) -> bool:
         at = at.parent
     probe = at / f".sfblob-case-{os.urandom(6).hex()}"
     try:
+        before = at.stat()
         probe.write_bytes(b"")
         try:
             return (at / probe.name.upper()).exists()
         finally:
             probe.unlink(missing_ok=True)
+            os.utime(at, ns=(before.st_atime_ns, before.st_mtime_ns))          # the probe must not change a folder time a get is about to keep or restore
     except OSError:
         return usual
 
