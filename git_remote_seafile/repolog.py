@@ -126,8 +126,8 @@ class State:
     lost: tuple[str, ...] = ()
     #: Refs whose objects are missing; they stay recorded until repaired, replaced or deleted (3.7).
     broken: tuple[str, ...] = ()
-    #: The ref values the last cleanup saw, for the consent check of a deleted branch (3.6.4).
-    seen: dict[str, str] = field(default_factory=dict)
+    #: The list file holding the ref values the last large-file cleanup saw, for the consent check of a deleted branch (3.6.4).  Kept out of the entry, which every push writes whole.
+    seen: "Listed | None" = None
     #: Old-layout files and folders already taken in by ``upgrade`` (3.5).
     taken_in: tuple[str, ...] = ()
     #: The lowest log number a reader needs: a later version that prunes old log folders sets it (a multiple of ``SHARD_SIZE``); folders below it may be gone.  0.12 never sets it and
@@ -171,7 +171,7 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
             "indexes": [{"name": i.name, "sha256": i.sha256} for i in state.indexes],
             "retired": [{"name": r.name, "sha256": r.sha256, "kind": r.kind, "since": r.since} for r in state.retired],
             "floor": state.floor, "lost": list(state.lost), "broken": list(state.broken),
-            "seen": state.seen, "taken_in": list(state.taken_in),
+            "seen": {} if state.seen is None else {"name": state.seen.name, "sha256": state.seen.sha256}, "taken_in": list(state.taken_in),
             **({"log_base": state.log_base} if state.log_base else {}),
         },
         sort_keys=True, separators=(",", ":"), ensure_ascii=True,
@@ -235,7 +235,7 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             indexes=tuple(Listed(i["name"], i["sha256"]) for i in body["indexes"]),
             retired=tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"]) for r in body["retired"]),
             floor=body["floor"], lost=tuple(body["lost"]), broken=tuple(body["broken"]),
-            seen=dict(body["seen"]), taken_in=tuple(body["taken_in"]), log_base=body.get("log_base", 0), write=write, at=at,
+            seen=_seen_list(body["seen"], newer=write > WRITE_SUPPORTED), taken_in=tuple(body["taken_in"]), log_base=body.get("log_base", 0), write=write, at=at,
         )
         parent = body["parent"]
         try:
@@ -247,6 +247,16 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
         raise LogDamaged(f"log entry {seq} cannot be understood ({type(exc).__name__}: {exc})") from exc
     return digest, parent, state
+
+
+def _seen_list(value: Any, *, newer: bool) -> "Listed | None":
+    if value == {}:
+        return None
+    if isinstance(value, dict) and set(value) == {"name", "sha256"}:
+        return Listed(value["name"], value["sha256"])
+    if newer:
+        return None                         # a later writer's form of it: only writers use it, and this one refuses before it acts
+    raise ValueError("bad seen list")
 
 
 def _check(parent: str, state: State, *, newer: bool = False) -> None:
@@ -269,7 +279,7 @@ def _check(parent: str, state: State, *, newer: bool = False) -> None:
         raise ValueError("bad log base")
     if newer:
         return                              # retired kinds, list names, floor, lost, broken, seen and taken-in are for writers, and a writer of this version refuses before it acts (writer_head)
-    files: tuple[Listed | Retired, ...] = (*state.indexes, *state.retired)
+    files: tuple[Listed | Retired, ...] = (*state.indexes, *state.retired, *((state.seen,) if state.seen else ()))
     for listed in files:
         if not _LIST_NAME.fullmatch(listed.name) or not _HEX64.fullmatch(listed.sha256):
             raise ValueError(f"bad list file {listed.name!r}")
@@ -283,9 +293,6 @@ def _check(parent: str, state: State, *, newer: bool = False) -> None:
     for name in state.broken:
         if not isinstance(name, str) or not is_valid_ref_name(name):
             raise ValueError(f"bad broken ref {name!r}")
-    for name, sha in state.seen.items():
-        if not is_valid_ref_name(name) or not HEX_SHA_RE.fullmatch(sha):
-            raise ValueError(f"bad seen ref {name!r}")
     for name in state.taken_in:
         if not isinstance(name, str) or not _COMPONENT.fullmatch(name):
             raise ValueError(f"bad taken-in name {name!r}")

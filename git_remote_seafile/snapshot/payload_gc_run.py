@@ -476,7 +476,8 @@ def payload_gc(
             f"an older version of git-remote-seafile wrote into this repository ({', '.join(strays[:3])}); a snapshot reachable only from there would look "
             "unreferenced: run 'git-remote-seafile upgrade <url>' to take it in, then run again"
         )
-    seen = {} if from_vault else dict(state.seen)
+    recorded = payload_upload._api(lambda: lists2.read_seen(client, rid, repo_path, state.seen), "reading what the last cleanup saw")
+    seen = {} if from_vault else recorded
     listing = payload_upload._api(
         lambda: payload2.read_listing(client, rid, repo_path, state.indexes), "reading the large-file indexes")
     # What the folders hold now: a listed name whose file is gone or the wrong size is damage, not storage.
@@ -561,13 +562,18 @@ def payload_gc(
     debris = placement.sweep_probe_debris(client, rid, f"{repo_path}/{payload2.FOLDER}")
     if debris:
         print(f"removed {debris} file(s) a killed link probe left")
-    if not unused and not gone_unused and dict(state.seen) == history.tips:
+    if not unused and not gone_unused and recorded == history.tips:
         print("nothing to take out of use")
         return 0
     start = head.top + 1
     keep_names = sorted(named - unused - gone_unused)
     retire_paths = sorted(f"{payload2.FOLDER}/{n[:2]}/{n}" for n in unused)
     old_indexes = [f"{lists2.FOLDER}/{listed.name}" for listed in state.indexes]
+    new_seen = state.seen
+    if recorded != history.tips:
+        new_seen = payload_upload._api(lambda: lists2.write_seen(client, rid, repo_path, start, history.tips), "writing what this cleanup saw")
+        if state.seen:
+            old_indexes.append(f"{lists2.FOLDER}/{state.seen.name}")
     # Written and read back before the entry that names them (3.6).
     new_indexes = payload_upload._api(
         lambda: payload2.write_indexes(client, rid, repo_path, start, keep_names), "writing the new index")
@@ -579,14 +585,14 @@ def payload_gc(
         "writing the list of replaced indexes")
 
     def change(parent: "repolog.State | None", seq: int) -> "repolog.State":
-        if parent is None or parent.refs != state.refs or parent.indexes != state.indexes or parent.lost != state.lost:
+        if parent is None or parent.refs != state.refs or parent.indexes != state.indexes or parent.seen != state.seen or parent.lost != state.lost:
             raise _Changed()
         retired = parent.retired
         if removed:
             retired += (repolog.Retired(removed[0], removed[1], "removed", seq),)
         if replaced:
             retired += (repolog.Retired(replaced[0], replaced[1], "replaced", seq),)
-        return replace(parent, indexes=tuple(new_indexes), retired=retired, seen=dict(history.tips))
+        return replace(parent, indexes=tuple(new_indexes), retired=retired, seen=new_seen)
 
     try:
         repolog.commit(client, rid, repo_path, change, started_from=repolog.start_of(head))

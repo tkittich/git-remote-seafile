@@ -76,7 +76,7 @@ class ReadAndWriteTests(Base):
             packs=(repolog.Pack("pack-" + A + "-3-ab12.pack", 7, "d" * 64),),
             indexes=(repolog.Listed("index-3-ab12cd34", "e" * 64),),
             retired=(repolog.Retired("retired-4-cd340000", "f" * 64, "removed", 4), repolog.Retired("retired-5-ef560000", "1" * 64, "damaged", 5)),
-            floor=2, lost=("2" * 64,), broken=("refs/heads/side",), seen={"refs/heads/main": A}, taken_in=("refs.pre2-1a2b",),
+            floor=2, lost=("2" * 64,), broken=("refs/heads/side",), seen=repolog.Listed("seen-3-ab12cd34", "3" * 64), taken_in=("refs.pre2-1a2b",),
         )
         won = repolog.append(self.client, self.rid, REPO, None, state)
         self.assertEqual(self.head().state, state)
@@ -328,7 +328,7 @@ class DamagedLogTests(Base):
             "a floor that is not a number": dict(floor=True),
             "a lost hash that is a ref": dict(lost=("refs/heads/main",)),
             "a broken ref that is a path": dict(broken=("../../x",)),
-            "a seen value that is not a commit": dict(seen={"refs/heads/main": "zz"}),
+            "a seen list with a short hash": dict(seen=repolog.Listed("seen-1-ab12cd34", "e" * 10)),
             "a taken-in name with a slash": dict(taken_in=("a/b",)),
         }
         for what, fields in bad.items():

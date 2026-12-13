@@ -28,7 +28,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
     else:
         out.append(("ok", "every packfile the log names is there at its size"))
     unreadable = []
-    listed: list[repolog.Listed | repolog.Retired] = [*state.retired, *state.indexes]
+    listed: list[repolog.Listed | repolog.Retired] = [*state.retired, *state.indexes, *([state.seen] if state.seen else [])]
     for item in listed:
         try:
             lists2.read_list(client, repo_id, base, item.name, item.sha256)

@@ -65,10 +65,10 @@ def _judge_pack(client: SeafileClient, repo_id: str, base: str, pack: repolog.Pa
     return "absent" if pack.name not in _present(client, repo_id, base) else "damaged"
 
 
-def _unreadable_indexes(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "list[repolog.Listed]":
-    """The large-file indexes the head names that cannot be read and hash-checked.  A failed *read* of the server is an error, not damage."""
+def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "tuple[repolog.Listed, ...]") -> "list[repolog.Listed]":
+    """Those of the list files the head names that cannot be read and hash-checked.  A failed *read* of the server is an error, not damage."""
     bad: list[repolog.Listed] = []
-    for listed in state.indexes:
+    for listed in lists:
         for _look in range(2):                                          # judged on two complete reads, like a pack
             try:
                 data = client.get_file_bytes(repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}/{listed.name}", max_bytes=lists2.MAX_LIST_BYTES)
@@ -117,6 +117,19 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
         assert parent is not None
         keep = tuple(i for i in parent.indexes if i.name not in gone)
         return replace(parent, indexes=keep + (new_index,), retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
+
+    try:
+        return repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
+    except repolog.OutcomeUnknown as exc:
+        raise UpgradeError(str(exc)) from exc
+
+
+def _set_aside_seen(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, gone: repolog.Listed) -> repolog.Head:
+    damaged = lists2.write_list(client, repo_id, base, "damaged", head.top + 1, [f"{lists2.FOLDER}/{gone.name}"])
+
+    def change(parent: "repolog.State | None", seq: int) -> repolog.State:
+        assert parent is not None
+        return replace(parent, seen=None if parent.seen == gone else parent.seen, retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
 
     try:
         return repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
@@ -187,7 +200,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         raise UpgradeError("this repository has no log: it is not in format 2 (run 'git-remote-seafile upgrade <url>' first)")
     state = head.state
     index_note = ""
-    broken_indexes = _unreadable_indexes(client, repo_id, base, state)
+    broken_indexes = _unreadable(client, repo_id, base, state.indexes)
     if broken_indexes:
         if dry_run:
             index_note = f"{len(broken_indexes)} large-file index file(s) cannot be read ({broken_indexes[0].name}); repair would list again every object the folders hold. "
@@ -196,6 +209,14 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             state = head.state
             index_note = (f"{len(broken_indexes)} unreadable large-file index file(s) were taken out of use (kept, never deleted) and every object "
                           f"the large-file folders hold is listed again, at entry {head.seq}. Run 'git seafile-snapshot payload verify' to check the objects. ")
+    if state.seen and _unreadable(client, repo_id, base, (state.seen,)):
+        if dry_run:
+            index_note += f"The record of what the last large-file cleanup saw ({state.seen.name}) cannot be read; repair would set it aside. "
+        else:
+            head = _set_aside_seen(client, repo_id, base, head, state.seen)
+            state = head.state
+            index_note += ("The record of what the last large-file cleanup saw could not be read and was set aside (kept, never deleted): the next "
+                           "'payload gc --payload-delete' cannot tell whether history was rewritten since that cleanup, so read its report before agreeing. ")
     folder = f"{base}/{remote2.PACK_FOLDER}"
     bad: list[str] = []
     from .scratch import scratch_needed, scratch_shortfall

@@ -23,7 +23,7 @@ KEEP_SECONDS = {"replaced": 1 * DAY, "removed": 30 * DAY}
 FLOOR_AGE = 90 * DAY
 
 #: What a list may make this tool delete: the old layout's packs and ref folders, and replaced packs of format 2.  Nothing else, whatever a list says.
-_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2-adopt-\d+-[0-9a-f]{8}/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged|deleting)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
+_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2-adopt-\d+-[0-9a-f]{8}/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged|deleting|seen)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
 _START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
 
 
@@ -163,7 +163,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     for item in state.retired:
         if item.kind != "deleting" and item.name in lists:
             protected |= set(lists[item.name])
-    named = {p.name for p in state.packs} | {i.name for i in state.indexes}
+    named = {p.name for p in state.packs} | {i.name for i in state.indexes} | ({state.seen.name} if state.seen else set())
     live_objects: "set[str] | None" = None
     settled: "dict[str, set[str]]" = {}          # list -> names that need no delete (left alone on purpose)
     batches: "dict[str, list[str]]" = {}          # folder -> the file names to delete from it, sent a folder at a time
@@ -378,10 +378,10 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
                 continue
             if parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}"):
                 report.swept += 1
-    live_lists = {i.name for i in state.indexes} | {r.name for r in state.retired}          # a list file the head names (an index, any retired list) is never swept
+    live_lists = {i.name for i in state.indexes} | {r.name for r in state.retired} | ({state.seen.name} if state.seen else set())          # a list file the head names (an index, any retired list) is never swept
     for entry in client.list_dir(repo_id, f"{base}/{lists2.FOLDER}", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
-        match = re.fullmatch(r"(?:index|removed|replaced|retired|damaged|deleting)-(\d+)-[0-9a-f]{8}", name)
+        match = re.fullmatch(r"(?:index|removed|replaced|retired|damaged|deleting|seen)-(\d+)-[0-9a-f]{8}", name)
         if match and name not in live_lists and name not in retired_names and int(match.group(1)) < state.floor \
                 and _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{name}"):
             report.swept += 1

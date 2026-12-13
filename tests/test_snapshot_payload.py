@@ -128,8 +128,15 @@ class _PayloadFixture(unittest.TestCase):
 
     def set_seen(self, tips: "dict[str, str]") -> None:
         """What the last cleanup saw, as the head records it."""
-        from git_remote_seafile import repolog
-        self._log(lambda state: repolog.State(**{**state.__dict__, "seen": dict(tips)}))
+        from git_remote_seafile import lists2, repolog
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        listed = lists2.write_seen(client, client.get_repo_id("testlib"), self.base[: -len("/payload")], self.head().top + 1, dict(tips))
+        self._log(lambda state: repolog.State(**{**state.__dict__, "seen": listed}))
+
+    def seen_tips(self) -> "dict[str, str]":
+        from git_remote_seafile import lists2
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        return lists2.read_seen(client, client.get_repo_id("testlib"), self.base[: -len("/payload")], self.head().state.seen)
 
     def drop_ref(self, name: str) -> None:
         def change(state):
@@ -2304,14 +2311,14 @@ class PayloadRetentionTests(_PayloadFixture):
         """The tips a cleanup saw are what the next one compares against (ROADMAP S2); they live in the log's head,
         written by the cleanup's own entry, so no machine and no side file holds the fence."""
         self.assertEqual(self.snapshot()[0], 0)
-        self.assertEqual(self.head().state.seen, {})
+        self.assertIsNone(self.head().state.seen)
         rc, out, err = self.gc()   # report only
         self.assertEqual(rc, 0, out + err)
-        self.assertEqual(self.head().state.seen, {}, "a report writes no entry")
+        self.assertIsNone(self.head().state.seen, "a report writes no entry")
         self.orphan()
         self.assertEqual(self.gc("--payload-delete")[0], 0)
         seen = self.head().state.seen
-        self.assertEqual(seen.get("refs/heads/snapshot"), self.remote_ref("refs/heads/snapshot"))
+        self.assertEqual(self.seen_tips().get("refs/heads/snapshot"), self.remote_ref("refs/heads/snapshot"))
         # The weekly vault-only report after a push must not rewrite the record.
         _git(self.vault, "config", "snapshot.payloadgcreport", str(time.time() - 8 * 86400))
         (self.src / "small.txt").write_bytes(b"force a snapshot\n")
@@ -2331,7 +2338,7 @@ class PayloadRetentionTests(_PayloadFixture):
             rc, out, err = self.gc()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("may count live objects as unused", out)
-        self.assertEqual(self.head().state.seen, {})
+        self.assertIsNone(self.head().state.seen)
 
     def test_a_snapshot_that_lands_while_gc_is_deciding_loses_nothing(self):
         """The 0.10.9 loss: gc read the refs, another machine pushed a snapshot reusing the object
@@ -2937,6 +2944,27 @@ class PayloadRetentionTests(_PayloadFixture):
         rc, out, err, into = self.restore("after-index-repair")
         self.assertEqual(rc, 0, out + err)
         self.assertEqual((into / "big1.bin").read_bytes(), self.big1)
+
+    def test_repair_sets_aside_a_damaged_record_of_what_the_last_cleanup_saw(self):
+        """The seen tags are a list file the head names: a damaged one stops the cleanup (never read as "nothing seen") until repair sets it aside."""
+        from git_remote_seafile import repair2
+        self.assertEqual(self.snapshot()[0], 0)
+        self.orphan()
+        self.assertEqual(self.gc("--payload-delete")[0], 0)
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
+        record = self.head().state.seen
+        key = f"{repo}/lists2/{record.name}"
+        self.stub.files[REPO_ID][key] = b"garbage"
+        rc, out, err = self.gc("--payload-delete")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("what the last cleanup saw", out + err)
+        self.assertIn("would set it aside", repair2.repair(client, rid, repo, dry_run=True))
+        self.assertEqual(self.head().state.seen, record, "a dry run changes nothing")
+        self.assertIn("set aside", repair2.repair(client, rid, repo))
+        self.assertIsNone(self.head().state.seen)
+        self.assertIn(key, self.server_files(), "the damaged file is kept")
+        self.assertEqual(self.gc("--payload-delete")[0], 0)
 
     def test_a_restore_reads_the_head_again_once_when_the_names_it_started_with_fail(self):
         """W11: a cleanup or repair that moved an object to a new name while a restore ran must not fail the restore."""

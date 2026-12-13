@@ -13,6 +13,8 @@ from typing import Any
 
 from . import repolog
 from .client import SeafileAPIError, SeafileClient
+from .git_util import HEX_SHA_RE
+from .refs import is_valid_ref_name
 
 FOLDER = "lists2"
 MAX_LIST_BYTES = 64 * 1024 * 1024            # about 600,000 names: a bigger file is not one this program wrote
@@ -38,6 +40,24 @@ def read_list(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
     if not all(isinstance(n, str) for n in names):
         raise SeafileAPIError(f"the list file {name} holds a name that is not text")
     return list(names)
+
+
+def write_seen(client: SeafileClient, repo_id: str, repo_path: str, start: int, tips: "dict[str, str]") -> repolog.Listed:
+    """The ref values a large-file cleanup saw, as a list file of ``<id> <ref>`` lines."""
+    return repolog.Listed(*write_list(client, repo_id, repo_path, "seen", start, [f"{sha} {ref}" for ref, sha in tips.items()]))
+
+
+def read_seen(client: SeafileClient, repo_id: str, repo_path: str, listed: "repolog.Listed | None") -> "dict[str, str]":
+    """``{ref: id}`` of the last cleanup, empty if none has recorded one.  A list that cannot be read is an error: it is never read as empty."""
+    if listed is None:
+        return {}
+    tips: "dict[str, str]" = {}
+    for line in read_list(client, repo_id, repo_path, listed.name, listed.sha256):
+        sha, _, ref = line.partition(" ")
+        if not HEX_SHA_RE.fullmatch(sha) or not is_valid_ref_name(ref):
+            raise SeafileAPIError(f"the list file {listed.name} holds a line that is not a commit and a ref")
+        tips[ref] = sha
+    return tips
 
 
 def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> "dict[str, Any]":
