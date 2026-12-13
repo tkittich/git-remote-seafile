@@ -395,6 +395,19 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
     return "old", lines
 
 
+def way_back_steps(base: str) -> str:
+    """How to take this upgrade back with the server's own history (tried on Seafile CE and Pro 13.0).  Restoring the folder over itself is not enough: the server keeps the files added
+    since, and the repository stays upgraded."""
+    started = time.strftime("%Y-%m-%d %H:%M")
+    folder = base.strip("/")
+    if not folder:
+        return (f"To take this upgrade back (note the time, {started}): restore the whole library in the web interface to its history entry from before that time. "
+                "This returns every folder of the library, not only the repository.")
+    return (f"To take this upgrade back (note the time, {started}): in the web interface, 1) rename the folder '{folder}' (to '{folder.rsplit('/', 1)[-1]}-upgraded', say), "
+            f"2) open the library's history, the entry from before that time, and restore the folder '{folder}'. Restoring without renaming first does not undo the upgrade. "
+            "Pushes made after the upgrade are not in the restored folder.")
+
+
 def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None],
             sleep: Callable[[float], None] = time.sleep, allow_low_disk: bool = False, confirm: "Callable[[str], bool] | None" = None,
             no_way_back: bool = False, check_only: bool = False) -> str:
@@ -473,6 +486,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
                 say(f"Warning: {warning}.")
             if confirm is not None and not confirm(f"{'; '.join(warnings)}. Go on with the upgrade?"):
                 raise UpgradeError("not started: nothing was changed")
+        if not refusal:
+            say(way_back_steps(base))          # said before anything changes, so that it is on the screen whatever happens next
         say("Locking out older versions...")
         fence2.put_ticket(client, repo_id, base)
         _wait_for_old_clients(client, repo_id, base, say, sleep)

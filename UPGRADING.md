@@ -10,7 +10,7 @@ For anyone on 0.10.0 to 0.10.23. 0.12 changes how a repository is stored, so **e
 
 ### How to upgrade
 
-1. **Make a way back.** `upgrade` cannot be undone. Check that the library keeps history (web interface, library settings), or copy the library first.
+1. **Keep a way back.** `upgrade` checks that the library keeps history and refuses to start if it does not; `upgrade <url> --check` says whether it would go through, and changes nothing. See [Taking an upgrade back](#taking-an-upgrade-back).
 2. **Stop scheduled jobs** (snapshot and gc tasks) on every machine that uses the repository.
 3. **Install 0.12 on every machine**, the way you installed it before:
 
@@ -50,11 +50,12 @@ A script that passes a removed name stops with exit code 2 and a message saying 
 
 ### What you lose
 
-- **Views of a snapshot on the server** (`--payload-view`). Get files back with `restore --only PATH --into DIR`.
+- **Views of a snapshot on the server** (`--payload-view`), which you could browse in the web interface. `restore --only PATH --into DIR` gets the files back on your machine instead; nothing shows them on the server.
 - **`gc --prune`'s grace period you choose.** `gc --full` moves commits no branch reaches into a pack that is deleted a month later.
 - **Merging during a push.** Run `gc` when a push suggests it; `seafile.autogc` is ignored.
 - **`--reset-to-remote`.** A run now keeps your own snapshots on a branch of their own and continues from the remote.
-- **`--payload-keep-days`** (`--payload-keep N` stays), **`--payload-grace-days`** (a month, by rule), **`--no-embedded-repos`** and **`--allow-gitlinks`** (a nested repository's files are always captured).
+- **`--payload-grace-days`**: large files taken out of use are deleted a month later, by rule.
+- **`--no-embedded-repos`** and **`--allow-gitlinks`**: a nested repository's files are always captured; leave one out with `--exclude`.
 - **Switching safety checks off:** `--allow-shared-remote`, `--allow-non-owner`, `--payload-allow-non-owner`, `--payload-no-vault`, `--allow-low-disk` of `gc` and `repair`, and `SEAFILE_SKIP_SAFETY_CHECKS`. `--allow-synced` stays.
 - **Settings:** `seafile.locktimeout`, `locklease`, `locksettle`, `gcmaxmib` and `autogc` do nothing now.
 - **On Seafile Professional**, a full `gc` and `payload gc --payload-delete` run only as the library's owner, and not at all on a library a group owns.
@@ -73,7 +74,7 @@ For anyone on 0.11.x. **0.11 does not have the fix of 0.10.9:** pushing a branch
 
 ### How to upgrade
 
-1. **Make a way back.** Neither conversion below can be undone. Check that each library keeps history, or copy it first.
+1. **Keep a way back.** Both conversions below refuse to start when the library keeps no history. See [Taking an upgrade back](#taking-an-upgrade-back).
 2. **Stop scheduled jobs**, and stop writing to file stores from every machine.
 3. **Install 0.12 on every machine** (the commands of step 3 under Coming from 0.10).
 4. **Convert each repository once:** `git-remote-seafile upgrade seafile://<library>/<path>` (what it does is step 4 above). What your last large-file cleanup recorded about branches and tags comes along.
@@ -100,7 +101,7 @@ The snapshot commands are the ones you have. For `git-remote-seafile`: `check-au
 | `put FILE` (printed a `sha256:` reference) | `put PATH...` (files or folders, found again by name) |
 | `get sha256:... -o PATH` | the same still works; or `get NAME` |
 | `ls`, `status`, `init` | same words, new output and meaning |
-| `verify` | `status` (it verifies what it reports) |
+| `verify` | `status --verify` (add `--deep` to hash the bytes) |
 | `gc` | `free` (after `delete`, and only when the wait has passed) |
 | `pin`, `unpin` | gone: nothing is freed unless you `delete` it |
 | `path`, `cat`, `exists`, `stat`, `cache`, `usage`, `log`, `payload-record` | gone |
@@ -110,10 +111,23 @@ The snapshot commands are the ones you have. For `git-remote-seafile`: `check-au
 - **References and pins** as the way to keep files. Names replace them; a store with pins is freed only after `sfblob upgrade --forget-pins`.
 - **Scripting by reference** (`path`, `cat`, `exists`, `stat`): use `get` and `ls`, with `--json` for scripts.
 - **Views** (`payload view`): use `restore --only PATH --into DIR`.
-- **`--reset-to-remote`, `--payload-keep-days`, `--no-embedded-repos`, `--allow-gitlinks`** and the options that switched safety checks off (the list under Coming from 0.10).
+- **`--payload-keep-days`** (keeping snapshots by age): `--payload-keep N` keeps by number, and keeping every snapshot is the default. Nothing keeps by age.
+- **`--reset-to-remote`** (a run now keeps your snapshots on a branch of their own by itself), **`--no-embedded-repos`, `--allow-gitlinks`** and the options that switched safety checks off (the list under Coming from 0.10).
+- **Printing a stored file to standard output** (`cat`): `get` writes a file or a folder.
+- **A reference for each new file.** `put` gives no `sha256:` to keep in a script or a git file; name the file by its path. References 0.11 gave out still work.
 - **The lock settings** and `seafile.autogc`.
 
 The points under "What else behaves differently" above apply to you too.
+
+## Taking an upgrade back
+
+The way back is the library's history, and it lasts as long as the library keeps history (30 days is a good setting). Tried on Seafile CE and Pro 13.0, for a repository and for a file store:
+
+1. In the web interface, **rename** the repository's folder (`proj` to `proj-upgraded`, say).
+2. Open the library's **history**, pick the entry from before the upgrade (the upgrade prints the time), and **restore** the folder `proj`.
+3. Put the old version back on the machines. It clones and pushes as before, and you can upgrade again later.
+
+**Restoring the folder without renaming it first does not work**: the server puts back what was removed and keeps what was added, so the repository stays upgraded. What was pushed or stored after the upgrade is not in the restored folder (it is in the renamed one, and in the clones that fetched it). A repository that is the whole library (`seafile://library`) can only be taken back by restoring the whole library.
 
 ## Release by release
 

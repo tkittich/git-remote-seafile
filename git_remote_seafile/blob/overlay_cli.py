@@ -112,7 +112,7 @@ VERBS = tuple(COMMANDS)
 
 #: 0.11's verbs that are gone, and what to type now: a script that still uses one is told.
 REMOVED_VERBS = {
-    "verify": "`sfblob status` verifies what it reports",
+    "verify": "`sfblob status --verify` checks the stored files (add --deep to hash their bytes)",
     "gc": "`sfblob free` frees what `sfblob delete` hid, once the wait has passed",
     "pin": "there are no pins: nothing is freed unless you `sfblob delete` it",
     "unpin": "there are no pins: nothing is freed unless you `sfblob delete` it",

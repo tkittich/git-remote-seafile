@@ -528,6 +528,13 @@ class TheWayBack(UpgradeCase):
         self.assertIn("there is no way back", done.stdout + done.stderr)
         self.assertIn("[ ok ] checked", done.stdout)
 
+    def test_it_says_how_to_take_it_back_before_it_changes_anything(self):
+        done = self.upgrade()
+        said = done.stdout + done.stderr
+        self.assertIn("rename the folder", said)
+        self.assertLess(said.index("rename the folder"), said.index("Locking out older versions"))
+        self.assertIn("Restoring without renaming first does not undo the upgrade", said)
+
     def test_a_short_history_warns(self):
         done, _before = self.refused(3)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)

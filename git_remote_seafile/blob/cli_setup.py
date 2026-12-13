@@ -116,6 +116,9 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         for text in (refusal if not args.no_way_back else "there is no way back from this upgrade (--no-way-back)", history_warning):
             if text:
                 p.note(f"Warning: {text}")
+    if not store.locked and not args.dry_run and not args.no_way_back:          # said before anything changes (tried on Seafile CE and Pro 13.0)
+        p.note(f"Note: to take this back, in the web interface rename the store's folder first, then restore it from the library's history entry from before {time.strftime('%Y-%m-%d %H:%M')}; "
+               "restoring without renaming does not undo it")
     if args.dry_run:
         for layer in plan.layers:
             p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))
