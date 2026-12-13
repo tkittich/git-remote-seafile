@@ -93,12 +93,20 @@ def anchor_len(parts: "list[str]") -> int:
     return names.anchor_length(parts)
 
 
-def _excluded(patterns: "list[str]", leaf: str, stored: str) -> bool:
-    """``put --exclude PATTERN``: a pattern (``*``, ``?``) matches a file or folder by its own name or by its stored path."""
-    import fnmatch
-    nfc = lambda s: unicodedata.normalize("NFC", s)  # noqa: E731  - a macOS tree walks names in NFD; the pattern the person types is usually NFC (A11)
-    leaf, stored = nfc(leaf), nfc(stored)
-    return any(fnmatch.fnmatchcase(leaf, nfc(pat)) or fnmatch.fnmatchcase(stored, nfc(pat)) for pat in patterns)
+def _excluded(patterns: "list[str]", rel: str, stored: str) -> bool:
+    """``put --exclude PATTERN``, the same rules as ``git seafile-snapshot`` (round 3, C9): a bare name is a file or folder of that name at any depth, a path is a prefix, ``*`` and ``?`` match,
+    case and Unicode form do not matter, and a leading ``/`` means the top of the folder being put.  Matched against the path below that folder and against the stored name."""
+    from ..snapshot.stage import exclude_matches
+    for pattern in patterns:
+        forward = pattern.strip().replace("\\", "/")
+        if forward.startswith("/"):
+            top_only = unicodedata.normalize("NFC", forward.strip("/")).casefold()
+            below = unicodedata.normalize("NFC", rel).casefold()
+            if top_only and (below == top_only or below.startswith(top_only + "/")):
+                return True
+        elif exclude_matches(rel, pattern) or exclude_matches(stored, pattern):
+            return True
+    return False
 
 
 def _cannot_list(exc: OSError) -> None:
@@ -211,7 +219,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                 for d in sorted(dirnames):
                     full = os.path.join(dirpath, d)
                     sub = f"{here}/{d}" if here else d
-                    if _excluded(patterns, d, sub):
+                    if _excluded(patterns, sub[len(top) + 1:] if top else sub, sub):
                         plan.excluded.append(sub)
                         continue
                     _check_child(m, entry, here, d, full)
@@ -236,7 +244,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                     sub = f"{here}/{f}" if here else f
                     if f == names.MARKER:
                         continue                                        # a root's marker belongs to this machine's folder: restoring it elsewhere would make that folder a root
-                    if _excluded(patterns, f, sub):
+                    if _excluded(patterns, sub[len(top) + 1:] if top else sub, sub):
                         plan.excluded.append(sub)
                         continue
                     _check_child(m, entry, here, f, full)

@@ -46,7 +46,7 @@ sfblob get photos/a.jpg --at 2d     # as it was two days ago (an age, a date or 
 
 - `put` writes nothing ("already there") when every file's size, modification time, executable bit and content are unchanged. A file whose time changed is stored again, as a new layer (a nightly job that rewrites its files adds a layer a night, and every cold look at the store reads one more record).
 - `put FOLDER` stores the folder **as a whole**: a file you removed from the folder since the last put is no longer in the view. The earlier version is still in the history (`get --at`, `ls --history`).
-- `--dry-run` shows what would happen and writes nothing. `--exclude PATTERN` leaves files out of a folder put.
+- `--dry-run` shows what would happen and writes nothing. `--exclude PATTERN` leaves files out of a folder put, by the same rules as `git seafile-snapshot`: a bare name is a file or folder of that name at any depth, a path is a prefix, `*` and `?` match, case does not matter, and a leading `/` means the top of the folder being put.
 - `get` never overwrites: a file that differs is reported and left; `--overwrite` replaces it. Every file it writes is checked against its hash before it is handed over.
 - `ls PATH --long` adds the time of each entry and, for a folder, what deleting it (with its older versions) would free; `ls --history PATH` lists the versions of one path; `ls --deleted` lists what a delete hid and until when `undo` works.
 
