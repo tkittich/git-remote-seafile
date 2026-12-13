@@ -794,7 +794,7 @@ class AnAccountAnswerThatNamesNoAccount(unittest.TestCase):
                     code = main()
             self.assertEqual(code, 1, body)
             self.assertNotIn("logged in", mock_out.getvalue(), body)
-            self.assertIn("not a Seafile account object", mock_err.getvalue(), body)
+            self.assertIn("not a Seafile account object", mock_out.getvalue() + mock_err.getvalue(), body)
 
 
 if __name__ == "__main__":

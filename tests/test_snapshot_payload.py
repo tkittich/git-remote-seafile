@@ -2964,7 +2964,9 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn("set aside", repair2.repair(client, rid, repo))
         self.assertIsNone(self.head().state.seen)
         self.assertIn(key, self.server_files(), "the damaged file is kept")
-        self.assertEqual(self.gc("--payload-delete")[0], 0)
+        rc, out, err = self.gc("--payload-delete")          # "not known" is not "nothing seen": it asks once (round 5)
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("--payload-accept-rewrite", out + err)
 
     def test_the_cleanup_splits_its_new_index_like_every_list(self):
         from unittest.mock import patch
