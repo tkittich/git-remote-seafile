@@ -269,6 +269,17 @@ class TakeInTests(UpgradeCase):
         run_git(["push", "origin", "main"], self.src, self.env)
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
 
+    def test_a_take_in_that_has_no_room_for_the_packs_it_would_copy_does_not_start(self):
+        self.upgrade()
+        self.files[f"{REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+        # an old client also wrote a pack after the upgrade: the take-in would copy it, and the disk is checked first
+        pack = next(k for k in list(self.files) if k.startswith(f"{REPO}/objects/pack2/") and k.endswith(".pack"))
+        self.files[f"{REPO}/objects/pack/pack-{'a' * 40}.pack"] = self.files[pack]
+        self.files[f"{REPO}/objects/pack/pack-{'a' * 40}.idx"] = self.files[pack[:-5] + ".idx"]
+        with patch.object(upgrade2, "scratch_shortfall", lambda needed: "not enough room"), self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+        self.assertIn("not started: not enough room", str(caught.exception))
+
     def test_what_the_take_in_took_is_retired_so_gc_removes_it_after_a_month(self):
         self.upgrade()
         self.files[f"{REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"

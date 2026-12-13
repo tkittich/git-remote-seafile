@@ -470,6 +470,10 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
     have2 = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")
     new_packs = {n: s for n, s in old_packs.items() if have2.get(n) != s}
     new_idx = {n: s for n, s in old_idx.items() if have2.get(n) != s}
+    if new_packs and not allow_low_disk:
+        short = scratch_shortfall(scratch_needed(sum(new_packs.values()) + sum(new_idx.values())))
+        if short:
+            raise UpgradeError(f"not started: {short}")
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
     try:
         walk = _Walk(client, repo_id, tmp)

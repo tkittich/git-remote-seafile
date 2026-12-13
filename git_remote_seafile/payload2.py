@@ -133,7 +133,8 @@ def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_
         target = f"{base}/{FOLDER}/{prefix}"
         client.mkdir_p(repo_id, target)
         fresh: "dict[str, int]" = {}
-        if not client.copy_entries(repo_id, source, sorted(found), stage):
+        names_here = sorted(found)
+        if not all(client.copy_entries(repo_id, source, names_here[i:i + 50], stage) for i in range(0, len(names_here), 50)):          # 50 a request, as `upgrade` copies packs
             skipped += len(found)
             continue
         for old, size in sorted(found.items()):
