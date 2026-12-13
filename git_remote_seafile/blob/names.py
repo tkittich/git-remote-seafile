@@ -327,6 +327,14 @@ def own_base(name: str, *, flavor: Flavor, home: str, roots: "Mapping[str, str] 
     return pure(home), parts
 
 
+def long_path(path: str) -> str:
+    """*path* in Windows' extended-length form when it is near the 260-character limit (a machine that has not opted in to long paths fails on it otherwise); unchanged elsewhere."""
+    if os.name != "nt" or len(path) < 248:
+        return path
+    from ..snapshot.payload_restore import extended_path
+    return str(extended_path(Path(path)))
+
+
 def check_leaf(component: str, flavor: Flavor) -> None:
     """``check_component`` as a ``NamesError``: for the one name a person types as ``-o FILE`` or a typed path."""
     why = check_component(component, flavor)

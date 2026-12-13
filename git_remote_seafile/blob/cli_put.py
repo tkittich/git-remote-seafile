@@ -101,6 +101,10 @@ def _excluded(patterns: "list[str]", leaf: str, stored: str) -> bool:
     return any(fnmatch.fnmatchcase(leaf, nfc(pat)) or fnmatch.fnmatchcase(stored, nfc(pat)) for pat in patterns)
 
 
+def _cannot_list(exc: OSError) -> None:
+    raise Refusal("unreadable", f"{exc.filename or 'a folder'} cannot be listed ({exc.strerror or exc}); nothing was uploaded", "fix its permissions or leave it out with --exclude, then run it again")
+
+
 def _already_there(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", known: "dict[Path, tuple[str, int]]", folders: "dict[str, int]") -> bool:
     """The view already holds exactly what this put would store (the same size, time and executable bit for every file, and nothing more under a folder it is complete for): no layer is written."""
     for sp in plan.specs:
@@ -196,11 +200,13 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
             count = 0
             if not _is_place(top):
                 plan.complete.append(top)
-            for dirpath, dirnames, filenames in os.walk(real):
+            walk_root = names.long_path(real)
+            for raw_dir, dirnames, filenames in os.walk(walk_root, onerror=_cannot_list):          # a folder that cannot be listed stops the put: skipping it would hide what it held
+                dirpath = real + raw_dir[len(walk_root):]
                 rel_dir = os.path.relpath(dirpath, real)
                 here = top if rel_dir == "." else (f"{top}/{rel_dir.replace(os.sep, '/')}" if top else rel_dir.replace(os.sep, "/"))
                 if here and not (rel_dir == "." and _is_place(top)):
-                    plan.folders[here] = os.stat(dirpath).st_mtime_ns
+                    plan.folders[here] = os.stat(names.long_path(dirpath)).st_mtime_ns
                 keep = []
                 for d in sorted(dirnames):
                     full = os.path.join(dirpath, d)
@@ -209,11 +215,11 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                         plan.excluded.append(sub)
                         continue
                     _check_child(m, entry, here, d, full)
-                    if os.path.islink(full) or is_link_or_junction(Path(full)):
+                    if os.path.islink(names.long_path(full)) or is_link_or_junction(Path(names.long_path(full))):
                         plan.skipped.append(sub)
                         continue
                     try:
-                        inner = names.default_reader(PurePath(full))
+                        inner = names.default_reader(PurePath(names.long_path(full)))
                         nested = names.parse_marker(inner) if inner is not None else None
                     except NamesError as exc:
                         raise Refusal("marker", f"{full}: {exc}", "fix or remove that .sfblob file; nothing was uploaded") from None
@@ -234,16 +240,16 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                         plan.excluded.append(sub)
                         continue
                     _check_child(m, entry, here, f, full)
-                    if os.path.islink(full) or is_link_or_junction(Path(full)):
+                    if os.path.islink(names.long_path(full)) or is_link_or_junction(Path(names.long_path(full))):
                         plan.skipped.append(sub)
                         continue
-                    st = os.stat(full)
+                    st = os.stat(names.long_path(full))
                     if not stat.S_ISREG(st.st_mode):
                         plan.skipped.append(sub)                        # a pipe, a device, a socket: skipped and named (a pipe would hang the hash)
                         plan.special.add(sub)
                         continue
                     plan.bytes += st.st_size
-                    plan.specs.append(FileSpec(sub, Path(full), st.st_mtime_ns, bool(exec_bits and st.st_mode & stat.S_IXUSR)))
+                    plan.specs.append(FileSpec(sub, Path(names.long_path(full)), st.st_mtime_ns, bool(exec_bits and st.st_mode & stat.S_IXUSR)))
                     count += 1
             plan.lines.append(f"{t}: {top or '(home)'}  ({_n(count, 'file')})")
         else:

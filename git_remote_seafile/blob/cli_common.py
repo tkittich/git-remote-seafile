@@ -242,8 +242,24 @@ def _rescue_any(store: Store, sha: str) -> bool:
     return _rescue(store, sha) or recover.restore_from_trash(store, sha)
 
 
-def _folds_case(m: Machine) -> bool:
-    return m.flavor == "windows" or sys.platform == "darwin"
+def _folds_case(m: Machine, directory: "str | None" = None) -> bool:
+    """Whether names that differ only in case are one file where *directory* lies.  Probed with a throwaway file in the nearest folder that exists and can be written (a USB stick or a
+    share does not follow the machine's usual rule); without that, the platform's usual answer."""
+    usual = m.flavor == "windows" or sys.platform == "darwin"
+    if directory is None:
+        return usual
+    at = Path(directory)
+    while not at.is_dir() and at != at.parent:
+        at = at.parent
+    probe = at / f".sfblob-case-{os.urandom(6).hex()}"
+    try:
+        probe.write_bytes(b"")
+        try:
+            return (at / probe.name.upper()).exists()
+        finally:
+            probe.unlink(missing_ok=True)
+    except OSError:
+        return usual
 
 
 def _pure(flavor: Flavor) -> "type[PurePath]":

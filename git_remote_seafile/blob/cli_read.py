@@ -216,7 +216,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     problems: "list[str]" = []
     results: "list[dict[str, Any]]" = []
     folded: "dict[str, str]" = {}
-    fold = _folds_case(m)
+    folds: "dict[str, bool]" = {}                                              # per destination folder: its volume decides whether two names are one
     times = _FolderTimes()
     plans = [(typed, _resolve(m, entry, known, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
     place: "placement.Placement | None" = None
@@ -268,12 +268,18 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     failed += 1
                     continue
                 apart_count[account] = apart_count.get(account, 0) + 1
+            shown = Path(str(target))
+            if os.name == "nt" and len(str(target)) >= 248:                          # past the usual Windows limit: both in the extended form, so the containment check compares like with like
+                from ..snapshot.payload_restore import extended_path
+                dest_root, target = str(extended_path(Path(dest_root))), extended_path(Path(str(target)))
             tpath = Path(str(target))
-            line = f"restoring {stored} -> {tpath}"
+            line = f"restoring {stored} -> {shown}"
             if args.dry_run:
                 p.line("would " + line)
                 continue
-            key = str(tpath).casefold() if fold else str(tpath)
+            if dest_root not in folds:
+                folds[dest_root] = _folds_case(m, None if args.dry_run else dest_root)
+            key = str(tpath).casefold() if folds[dest_root] else str(tpath)
             if key in folded and folded[key] != stored:
                 problems.append(f"{stored}: would replace {folded[key]} (the names differ only by case and this volume does not tell them apart): -o DIR puts it elsewhere")
                 failed += 1
