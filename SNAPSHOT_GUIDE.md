@@ -243,11 +243,11 @@ Measured on real pushes, not estimated (`SNAPSHOT.md` §8):
 | A 1-byte edit to an 8 MB file | +8202 KB, until `git-remote-seafile gc` |
 | A 32 MB file snapshotted three times | remote grows 33 → 65 → 97 MB |
 
-The last row is the one to watch: a large file that changes daily adds its own size to the Seafile library every day. Run `git-remote-seafile gc <url>` ([User Guide §10](USER_GUIDE.md#10-remote-packfile-compaction-git-remote-seafile-gc)), or a full `gc`, on the *vault's* remote periodically — or keep large build artefacts out with `--default-excludes` ([section 2.1](#21-what-is-not-excluded-by-default)).
+The last row is the one to watch: a large file that changes daily adds its own size to the Seafile library every day. Run `git-remote-seafile gc <url>` ([User Guide §10](USER_GUIDE.md#10-cleaning-up-git-remote-seafile-gc)), or a full `gc`, on the *vault's* remote periodically — or keep large build artefacts out with `--default-excludes` ([section 2.1](#21-what-is-not-excluded-by-default)).
 
 ## 8. Keeping the vault small
 
-Every snapshot commit writes new objects into the vault's local object store, and like any repository they accumulate in tiers: loose objects (one file per object — what a fresh clone or first commits produce), incremental packs, and full packs after consolidation. The tool maintains the first two tiers itself; the remote tier is the helper's job ([User Guide §10](USER_GUIDE.md#10-remote-packfile-compaction-git-remote-seafile-gc)).
+Every snapshot commit writes new objects into the vault's local object store, and like any repository they accumulate in tiers: loose objects (one file per object — what a fresh clone or first commits produce), incremental packs, and full packs after consolidation. The tool maintains the first two tiers itself; the remote tier is the helper's job ([User Guide §10](USER_GUIDE.md#10-cleaning-up-git-remote-seafile-gc)).
 
 - **Automatic incremental repack.** Before each push that has a destination, the tool measures its own loose tier, and once it passes 256 MiB it runs `git repack -d` + prune — consolidating *loose objects only*, never touching existing packs. (An object-*count* trigger already exists in git itself: the `git fetch` this tool runs launches `gc --auto` once about 6,700 loose objects exist.) It is best-effort: a failure is reported and the push proceeds anyway. `--no-repack` skips it for one run.
 - **Manual full reset.** `--full-repack` runs `git repack -ad` + prune over the whole store, collapsing everything into one pack. Use it after large deletions or when the local pack count has grown high; nothing runs it automatically.
@@ -268,14 +268,11 @@ Before the first staging the tool samples the tree (a few chunks from each of up
 
 **An incremental run hands `git add` only what changed.** A run that leaves files out (`--exclude`, `--default-excludes`, and always on Windows) passes `git add` a list of paths, and git compares each listed path with every file it already has, so a list of every file of a 222,000-file tree took 22 minutes where a list of the 2,600 new ones takes seconds. The run lists only the new and modified files and says so: `staging: 2612 of 224102 path(s) are new or changed; the rest are already in the vault index`. A file that was only touched (new time, same bytes) is brought up to date in the index and not read again. A file that changes while git reads it (`short read while indexing`) is tried again twice, two seconds apart, before the run stops; if it is always being written, `--exclude` it. A list of 10,000 or more files (a first run, a large change) goes to `git update-index` instead, which does not do that comparison and records the same tree: 43 s against 121 s for 80,000 files on scratch data.
 
-**The vault's remote is a remote.** Every push adds one small packfile there, so the [User Guide §10](USER_GUIDE.md#10-remote-packfile-compaction-git-remote-seafile-gc) threshold warning and tail merge apply to it exactly as to any other — and SNAPSHOT.md §8's large-files caveat is the reason to watch it.
+**The vault's remote is a remote.** Every push adds one small packfile there, so the [User Guide §10](USER_GUIDE.md#10-cleaning-up-git-remote-seafile-gc) suggestion to run `gc` applies to it exactly as to any other — and SNAPSHOT.md §8's large-files caveat is the reason to watch it.
 
 The full design — the alternatives that do not work, the nested-repository analysis (the measured capture shipped in 0.9.1), the own-review findings, and a comparison with restic and Borg — is in [SNAPSHOT.md](SNAPSHOT.md).
 
 ## 9. Large payloads: payload mode
-
-> [!WARNING]
-> **Upgrading to 0.9.0: payload mode is on by default.** A vault that holds files of 64 MiB or more (or 4 MiB or more that do not compress) in git moves them out of git on its **next** snapshot: one full hash-and-upload pass, the large files stored twice on the server (the old blobs stay in the vault's history, the new objects sit under `payload/`), and they show as deleted in `git diff`. Snapshots taken before the switch restore as before; later ones need the payload, **and 0.8.8 cannot restore them completely** -- it has no manifest support and restores the tree without the large files. A plain `git clone` of a payload vault does not contain the large files either. A vault with no such file is unaffected. To keep a vault exactly as it was, run once with `--no-payload`; it is remembered.
 
 A vault carries every file *through git*: each is hashed, written as a loose object,
 packed, uploaded. For a tree that is mostly large, immutable, already-compressed
@@ -338,8 +335,7 @@ What to know:
   - *Outside git* the large files are plain files in `<vault path>/payload2/` on the server, each under a name used once and listed by an index the log names. Git never sees them, so `git gc` does not touch them; the helper's `gc` deletes only what `payload gc --payload-delete` took out of use a month before, and nothing else.
   - *A checkout is not a restore.* `git clone`, `git checkout` or `git switch` gives you the manifest, not the files; `restore` is what produces them, and verifies each by SHA-256.
   - *History rewrites need care.* The manifests are what keep objects alive: `git push --force`, `git filter-repo` or deleting a snapshot branch or tag make older manifests unreachable, and a later `payload gc --payload-delete` will then treat their objects as unused.
-- **A snapshot costs nothing to keep.** Objects are not overwritten (the one exception
-  is an object found with the wrong size, which is replaced), so a snapshot is a
+- **A snapshot costs nothing to keep.** Objects are never overwritten (each is stored under a name used once), so a snapshot is a
   manifest; a renamed or duplicated file uploads nothing.
 - **A payload vault cannot take a snapshot without pushing.** The objects must be on the
   server before a commit names them, so `--no-push` is refused on a vault that uses
@@ -365,8 +361,8 @@ What to know:
   `payload gc --payload-delete`.
 - **Hashing is parallel too, as far as the disk allows.** A first run over a large tree is hours of `sha256` on one core when the disk could feed several. Once more than 512 MiB must be hashed, the run starts with one file at a time, reads the rate over short windows and doubles the number in flight while it grows by 15% (up to the CPU count, at most 16), with the same patience and the same "best level seen" rule as the uploads: `payload: hashing 120 file(s) (15.0 GiB) with up to 16 parallel hashers, found by measuring`, then `payload: settled on 8 parallel hasher(s) (MiB/s by count: 1: 1381, 2: 2410, 4: 3300, 8: 3350)`. On a spinning disk the search finds that more readers only seek and stays at one. Largest files go first, so the last one in flight is small. The manifest and the hash cache are byte-for-byte what the serial loop writes. `SEAFILE_SNAPSHOT_HASH_WORKERS=N` forces exactly N (`1` is the plain serial loop).
 - **Uploads are parallel and verified, and as parallel as the link allows.** Without `--payload-jobs N` the run starts at 3 uploads and doubles while the aggregate rate (bytes per second over ten-second windows) grows by 15%, trying up to 16 and stopping after two levels in a row that did not help; it then settles on the best level it saw and prints `payload: settled on 12 parallel upload(s) (MiB/s by count: 3: 55, 6: 71, 12: 82, 16: 91)`. Two flat steps are allowed because a real server showed a shelf at 3-4 and a 30% rise at 8. A `429`, `502`, `503` or `504` from the server halves the level for the rest of the run and queues the object again (a `Note:` says so); only after that fails twice is it an error. A typed `--payload-jobs N` is used exactly, with no measuring: a push-back puts the object back in the queue the same way, at most twice, and the level stays N. Each object
-  goes up under a temporary name, is hashed as it is sent, and is renamed to its hash
-  only if the bytes match; the whole set is re-checked just before the vault is pushed.
+  goes up under a name used once, is hashed as it is sent, and counts only if the bytes match
+  its hash and the server lists it at its size; the whole set is re-checked just before the vault is pushed.
 - **Audit it.** `payload verify [N|all]` downloads and hashes a sample, which is the only way to find an object damaged after it was stored.
 - **Retention is explicit.** `payload gc` reports what no snapshot references;
   `--payload-delete` takes it out of use and `gc` deletes it a month later;

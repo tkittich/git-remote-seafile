@@ -13,7 +13,7 @@
 7. [URL Syntax](#7-url-syntax)
 8. [Daily Workflows](#8-daily-workflows)
 9. [Concurrency & Conflict Prevention](#9-concurrency--conflict-prevention)
-10. [Remote Packfile Compaction (`git-remote-seafile gc`)](#10-remote-packfile-compaction-git-remote-seafile-gc)
+10. [Cleaning Up (`git-remote-seafile gc`)](#10-cleaning-up-git-remote-seafile-gc)
 11. [Git LFS (Large File Storage) Integration](#11-git-lfs-large-file-storage-integration)
 12. [Several Users at Once](#12-several-users-at-once)
 13. [Desktop Integration & Path Helper](#13-desktop-integration--path-helper)
@@ -86,7 +86,7 @@ C:\code\myproject\                    <-- Seafile Client NEVER touches this!
 [Seafile Server]
 https://seafile.example.com
   └── Library: code
-        └── /myproject/               <-- Clean, bare Git packfiles and refs stored on the server!
+        └── /myproject/               <-- Clean, bare Git packfiles and a log stored on the server!
 ```
 
 With `git-remote-seafile`, your local repository operates completely free of cloud sync daemons. When you run `git push`, the helper bundles your commits into compressed Git packfiles and transfers them directly to your Seafile server over HTTP/HTTPS Web API v2 (`/api2/`)—exactly like pushing to GitHub or GitLab.
@@ -165,7 +165,7 @@ If you prefer keeping remote repositories within an existing synced library (suc
 
 #### 🛡️ Trap 1: Working Tree & Remote Path Collision (Hard Block)
 - **The Hazard**: Setting your remote URL to the exact same library path as your local working tree (e.g., local code at `C:\Users\<username>\Documents\code\myproject` and remote at `seafile://Documents/code/myproject`).
-- **The Consequence**: Pushing uploads bare Git packfiles and refs (`objects/pack/`, `refs/heads/main`) to the server. The desktop sync client would see these files on the server and download them directly into your working copy, corrupting your index, spraying bare packfiles across your project, and creating sync conflicts.
+- **The Consequence**: Pushing uploads bare Git packfiles and refs (`objects/pack2/`, `log/`) to the server. The desktop sync client would see these files on the server and download them directly into your working copy, corrupting your index, spraying bare packfiles across your project, and creating sync conflicts.
 - **The Guardrail**: The helper detects the collision between your local working tree and the remote destination and **aborts the push immediately**, suggesting either an unsynced library or an ignored subfolder (`seafile-git/`).
 
 #### 🛡️ Trap 2: Download Reflection in Synced Library (Hard Block)
@@ -286,7 +286,7 @@ git pull
 pip install -e .
 ```
 
-What may change for you in each release (newest first) is in **[UPGRADING.md](UPGRADING.md)**; the repository format changed in 0.12 and needs that one `upgrade` per repository. The two facts below are about running a fleet, so they stay here.
+What may change for you in each release (newest first) is in **[UPGRADING.md](UPGRADING.md)**; the repository format changed in 0.12 and needs that one `upgrade` per repository. `upgrade` first copies the folder inside the library, which is the way back ([UPGRADING.md](UPGRADING.md#taking-an-upgrade-back)). The two facts below are about running a fleet, so they stay here.
 
 Two compatibility facts are worth knowing before upgrading a fleet:
 
@@ -588,7 +588,7 @@ git clone seafile://seafile.example.com/code/myproject
 ```
 
 > [!NOTE]
-> **A `--depth` or `--filter` clone is silently a full clone.** The helper does not implement Git's `depth` or `filter` options. Git sends them anyway, the helper answers `unsupported`, and Git then falls back to a full clone *without a word* — so `git clone --depth 1 seafile://…` and `git clone --filter=blob:none seafile://…` cost exactly what a plain clone costs. Nothing is broken; nothing is smaller either. What the helper does handle is a repository that is shallow or partial for some *other* reason (cloned from a different remote, restored from a bundle): the fetch-skip optimisation reasons from tip-commit presence, which implies a complete object store only in a full clone, so the helper withholds the skip there and fetches the pack instead of leaving `git checkout` to report missing objects.
+> **A `--depth` or `--filter` clone is a full clone.** The helper does not implement Git's `depth` or `filter` options. Git sends them anyway, the helper answers `unsupported`, and Git then falls back to a full clone, after the helper says in a `Note:` that the option is ignored — so `git clone --depth 1 seafile://…` and `git clone --filter=blob:none seafile://…` cost exactly what a plain clone costs. Nothing is broken; nothing is smaller either. What the helper does handle is a repository that is shallow or partial for some *other* reason (cloned from a different remote, restored from a bundle): the fetch-skip optimisation reasons from tip-commit presence, which implies a complete object store only in a full clone, so the helper withholds the skip there and fetches the pack instead of leaving `git checkout` to report missing objects.
 
 > [!NOTE]
 > **Symlinks survive the repository, but not every Windows checkout.** A symlink is an ordinary tree entry — mode `120000`, with the link target stored as the blob's content — so packfiles carry it verbatim and a clone on Linux or macOS reproduces real links. Windows is the exception: unless `core.symlinks` is enabled (Developer Mode, or an elevated process), Git checks a link out as a **regular text file whose contents are the target path**. The repository is unaffected and `git status` stays clean, because Git knows the entry is a link; only that working tree differs, and a clone on a symlink-capable machine gets the links back (`git seafile-snapshot restore` reports such links in a `Warning:` and goes on; see SNAPSHOT_GUIDE.md). Nothing in the helper needs to special-case this — there is no symlink code in it, because a packfile never had a link to preserve.
@@ -727,7 +727,7 @@ Understanding how `git-remote-seafile` handles complex Git workflows and remote 
 
 #### 3. Branching & Multi-Branch Management
 - **Branch Independence**: Every ref is a name in the log's newest entry. Pushing a new branch only uploads objects unique to that branch (base commits on `main` are not re-uploaded).
-- **Global Cross-Delta Compression**: When compaction runs, `gc.py` discovers **all** remote branches and tags. Objects across all branches are packed together, optimizing deduplication and significantly reducing storage for long-lived feature branches.
+- **Global Cross-Delta Compression**: When compaction runs, `gc` reads **all** branches and tags from the log. Objects across all branches are packed together, optimizing deduplication and significantly reducing storage for long-lived feature branches.
 
 #### 4. Measured Cost
 
@@ -814,7 +814,7 @@ For teams, or CI runners that push at the same time, there is no lock and nothin
 - **A stale clone is told so.** `git push` of a branch that moved says `stale info` as with any remote; `--force-with-lease` works.
 - **Several accounts** on one library work the same way. A reader with read-only access can clone and fetch; a push needs write permission.
 - **The log never goes back unseen.** Each clone remembers the newest entry it has seen (`.git/seafile-log-seen.json`). If the repository is later at an earlier entry (a folder restored from a backup or from the library's history), the clone refuses with "put back to an earlier state". If that was on purpose: `git-remote-seafile doctor <url> --accept-rollback`.
-- **Old versions cannot write by mistake.** `upgrade` leaves a marker that makes version 0.10 and earlier fail on the repository instead of writing into it.
+- **Old versions cannot write by mistake.** `upgrade` leaves a marker that makes versions 0.3 to 0.11 fail on the repository instead of writing into it.
 
 
 ## 13. Desktop Integration & Path Helper
@@ -856,25 +856,22 @@ The table below covers the common failures. For a repository that is unreadable,
 | `Warning: the server refused an upload of … (HTTP 413)` (or `the connection was closed`) | A reverse proxy's request-size limit (nginx `client_max_body_size`) is smaller than the pack | Nothing to do: the push removes what it uploaded, rebuilds in smaller packs and goes on, up to six times. After a 413 it keeps four fifths of the size that worked as `remote.<name>.seafilegcmaxpackmib` in that repository and says so in a `Notice:`. If the push gives up, the limit is below 4 MiB and the proxy needs raising ([RUNBOOK.md](RUNBOOK.md) section 2). |
 | `login`: `Error: http://… is plain HTTP` | `login` will not send a password unencrypted | Use the server's `https://` address. |
 | `HTTP 403 Forbidden` on push | Read-only library permissions | Ensure your Seafile account has Read-Write permission on the target library. |
-| `Failed to get download link for /<path>/HEAD: HTTP 403` (or `HTTP 500` with an HTML page) on the **first** push to a new path | Seafile Professional answers a file read under a folder that does not exist with 403 (one level missing) or a 500 page (two or more); Community Edition answers 404 (issue 6, measured on Pro 13.0.29). Later versions ask for the folder's listing and treat a missing folder as "not there yet". A 403 that remains means the account may not read that folder. | Upgrade. If the message still appears, check the library's and the folder's permissions, then run `git-remote-seafile doctor <url>` and add its output to the issue. Do not create `refs/heads/<branch>` by hand: a folder where a ref file belongs makes every run fail with `twice answered empty`. |
-| `the uploaded packfile could not be verified on the remote (... bytes on the remote but ... locally); no ref was updated` | The push uploaded a pack and the directory listing does not show it whole (a truncated write, a proxy that answered 2xx for a failed upload) | Nothing was published; re-run the push. If it repeats, check the server and any proxy limits (`seafile.gcmaxpackmib`, §14 *Size and storage*). |
+| `Failed to get download link for /<path>/HEAD: HTTP 403` (or `HTTP 500` with an HTML page) on the **first** push to a new path | Seafile Professional answers a file read under a folder that does not exist with 403 (one level missing) or a 500 page (two or more); Community Edition answers 404 (issue 6, measured on Pro 13.0.29). Later versions ask for the folder's listing and treat a missing folder as "not there yet". A 403 that remains means the account may not read that folder. | Upgrade. If the message still appears, check the library's and the folder's permissions, then run `git-remote-seafile doctor <url>` and add its output to the issue. |
 | `error <ref> stale info` | `git push --force-with-lease` and the remote moved since you last fetched | `git fetch`, look at what landed, and push again. |
 | `... was put back to an earlier state (or replaced): this clone has seen log entry N and the repository's newest is M` on a fetch, pull or push | The repository's folder was restored from a backup or from the library's history, moved, replaced, or deleted in the web UI; the clone remembers the newest entry it has seen (`.git/seafile-log-seen.json`) and will not take an older state silently | If it moved: `git remote set-url <name> <new url>`. If it was restored on purpose: `git-remote-seafile doctor <url> --accept-rollback`, then fetch. Nothing was fetched and no branch was pruned. |
-| `Warning: the ref <name> is listed but its content could not be read (missing or empty); it is not advertised` | A ref file the server lists could not be downloaded (a transient failure, or a damaged file) | Re-run. A branch that is missing from `git ls-remote` for this reason is *not* gone; do not run `gc` until it reads. `gc` refuses in this state. |
-| `pack-<hash>.pack already on the remote; not uploaded again` (a `Note:` during a push) | The remote already holds a pack of that name at the size this push would send: an earlier push or another clone built the same object set. A name held at another size is not skipped, it is uploaded over | Nothing to do. The listing that verifies the push covers that pack too. |
+| `Warning: the ref <name> is listed but its content could not be read (missing or empty); it is not advertised` | (A repository not yet upgraded.) A ref file the server lists could not be downloaded (a transient failure, or a damaged file) | Re-run. A branch that is missing from `git ls-remote` for this reason is *not* gone; do not run `gc` until it reads. `gc` refuses in this state. |
 | `answered with Content-Encoding` (a download is refused) | A file host or proxy compressed a pack or object download; its length is then wrong | The client asks for `identity`; fix the proxy so it does not compress `/seafhttp/` responses. |
 | `--x does not apply to --mode` (exit 2; a `Warning:` up to 0.10.x) | The mode never reads that option; it was always ignored | Drop the option; the run is the same without it. See "Options by mode" in `SNAPSHOT.md` |
 | `restore destination is not a directory` (a restore stops) | `--into` names an existing file | Give a new or empty directory |
 | `cannot expand ~name` / `has no parent to put a vault beside` (the snapshot tool stops) | A path with `~user` for a user the machine does not know, or a source that is a drive root with no `--vault` | Spell the path out; pass `--vault <directory>` |
 | `push complete (the remote already has this snapshot)` | The push landed and only its answer was lost; the tool found its own commit on the remote and did not push again | Nothing: the snapshot is stored once |
-| `error <ref> the remote lists this ref (or could not list its folder) but its content could not be read` | The ref file is listed (or its folder listing failed twice) but its download failed or came back empty, so the push cannot check what it would replace | Run `git-remote-seafile doctor <url>` and push again once the ref reads. A plain `git push --force` overwrites it anyway, if replacing it is what you want. |
 | `payload gc --payload-delete` refuses: `... snapshots under a hidden folder would look unreferenced` | Seafile Professional, and the account is not the library's owner: a folder permission could hide snapshots from it, and retention would delete what only those reach | Run it as the library's owner. A report, plain `gc` and `gc --full` are not affected. |
 | `... this library is owned by a group (...), so no account is its owner ...` | A Seafile Professional group (department) library: there is no owner account to run it as | `payload gc --payload-delete` refuses to run on it. Keep what needs it in a library an account owns. Plain `gc` works, but an account that is not the owner deletes no folder (it says so and leaves the old copy of the refs for the owner's next `gc`: a folder delete removes what the account cannot see, measured on Pro 13.0.29). |
 | `... the server did not say which edition it runs ...` | `/api2/server-info/` failed or gave no feature list (a proxy rule, an outage), so the tool cannot tell Community Edition from Professional | Retry; if it persists, fix the proxy so that the request gets through. |
 | `Note: ... This report may count live objects as unused` (from `payload gc` without `--payload-delete`) | The account is not the library's owner on Seafile Professional, so a folder permission may hide refs, and objects only those refs reach are printed as unused | Read the number as an upper bound; delete nothing from it, and run `payload gc` as the owner for a count to rely on. |
 | `lfs-transfer`: `the server accepted the upload but lists <oid> ...` | The server or a proxy answered success for an LFS upload it did not store whole | Push again; if it repeats, check the proxy's request-size limit and the library's quota. |
 | `Warning: <path> (1) appeared beside <path> as it was created ... it is left for you to delete in the web UI` | Two clients created the same folder at once (two first pushes to one new path); Seafile then makes a numbered copy. The helper removes such a copy only of its own folders (`.git-lock.d`, `refs`, `pack` ...), not of a folder you named | Nothing uses the copy. Delete it in the web UI when it is empty; the repository is the folder without the number. |
-| `gc: the log could not be read and checked, so nothing is deleted` / `... entry N was not read back as ours` | `gc` could not prove its change was recorded, so it stopped before deleting anything | Nothing was deleted. Re-run once the server answers normally; it is the guard working. |
+| `gc` says `a retired list could not be read, so nothing was forgotten or swept in this run` | `gc` could not prove what may be deleted, so it deleted nothing | Re-run once the server answers normally; `git-remote-seafile doctor <url>` names a list that stays unreadable, and `repair` deals with it. |
 | `fatal: bad object <sha>` on clone or checkout | A ref names objects no remote packfile carries — a pack was removed out of band, or an upload was interrupted after the ref landed | From a clone that holds the objects (`git fsck --full` proves it): `git-remote-seafile repair <url> --dry-run` names the broken refs, and re-running without `--dry-run` uploads what they need. It never deletes and never rewrites a ref; `repair` downloads every remote pack first and refuses, naming what it needs, when the temporary directory cannot hold about twice them (point `TMPDIR`, or `TEMP` on Windows, at a larger volume). |
 | `the server returned a transfer link with an unreadable host` | A download or upload link had a backslash, userinfo or control character in its host | The helper will not send anything to it. Check the server's `SERVICE_URL` / `FILE_SERVER_ROOT` settings. |
 | `N director(ies) could not be read, so what is under them is not in the snapshot` | The snapshot tool met a directory it cannot open (a permission, an ACL) | Make it readable, or `--exclude` it on purpose. |
@@ -890,7 +887,7 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 | **Nothing is enforced by the server.** Seafile has no atomic compare-and-swap, so exclusion rests on the log: a change counts only when it reads back as your own bytes. | Helpers of this version never collide. A writer that ignores the log (an old version, a script, the web UI) can still overwrite a file. Old versions are fenced out by `upgrade`. Measured: simultaneous same-path uploads all report success and leave `(SFConflict …)` copies beside the file. | The helper reads every change back and warns about copies; do not edit the repository's folder by hand. |
 | **A push of several refs is not all-or-nothing unless you ask.** One push is one log entry, but a ref that is refused (it moved, or would sit inside another) does not stop the others. | A push of several branches can land some and fail others; each ref is reported separately, exactly as git expects. | Use `git push --atomic` to make one refused ref stop all of them (every ref is then answered with an error and nothing is written), or re-run the push; completed refs are no-ops. |
 | **A lost race is reported, not retried.** If another client moved the branch between the check and the write, you get `fetch first`. | Your push did not land; nothing is corrupted. | `git fetch`, integrate, push again. |
-| **Each push is a burst of library commits.** Measured: about 13 history entries per push (ticket create/renew/delete, pack, index, ref). | The library's history view is noisy, and server history grows with every push. | Use a library dedicated to remotes, not your document library. |
+| **Each push is a burst of library commits.** Measured: about 5 history entries per push (pack, index, log entry and the read-back). | The library's history view is noisy, and server history grows with every push. | Use a library dedicated to remotes, not your document library. |
 
 #### Size and storage
 
@@ -918,8 +915,8 @@ These are the places where the tool, Git, or Seafile stops short. None is hidden
 
 | Feature | Status |
 | :--- | :--- |
-| Push options (`-o`), signed pushes, `followtags` | Not supported; git refuses them before the push. (`--atomic` is supported.) |
-| `--force-with-lease` | Supported (from the release after 0.9.1; 0.9.1 and earlier rejected it as non-fast-forward). The helper accepts git's `cas` option, so a push may rewrite history over exactly the value you last saw and is refused as `stale info` if the remote moved; the lock and the re-check under it still apply. |
+| Push options, signed pushes, `followtags` | Not supported; git refuses them before the push. (`--atomic` is supported; the one push option taken is the snapshot tool's own.) |
+| `--force-with-lease` | Supported (from the release after 0.9.1; 0.9.1 and earlier rejected it as non-fast-forward). The helper accepts git's `cas` option, so a push may rewrite history over exactly the value you last saw and is refused as `stale info` if the remote moved. |
 | Shallow (`--depth`) or partial (`--filter`) clones | The helper installs every remote pack whatever git asked for, so these options do not reduce what is downloaded. |
 | `git lfs` | Supported through the custom transfer agent; `lfs.standalonetransferagent` is not scoped per remote, so a dual-remote setup splits objects (see §8.5 and §11.1). |
 | Hostile repository config | `seafile.gittimeout` is read only from system/global git config and the environment; a repository's own config cannot weaken it. |

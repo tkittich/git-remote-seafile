@@ -76,7 +76,7 @@ Something not working? `git-remote-seafile doctor <url>` checks, in order, the l
 | `git-remote-seafile login [server] [--user NAME]` | Sign in with your username and password (and a two-factor code if the server asks) and save the API token in git's credential store, or in `~/.git-seafile.json` when git has none (`--store file` or `--store credential` chooses). For machines without the Seafile desktop client; the password is never stored. |
 | `git-remote-seafile doctor [url] [--create-library] [--set-history DAYS]` | Check everything. With no URL: your login, and any settings not at their default. With a URL: also how it is read, the safety guards, reading its branches and tags, a write/delete probe, the library's history setting, whether this repository's Git LFS settings still name its remote's library, and a search for conflict copies. `--create-library` makes a missing library (30 days of history), `--set-history` changes the days kept. |
 | `git-remote-seafile gc <url> [--full]` | Tidy a repository in the 0.12 format: delete what a retired list says is old enough, sweep uploads nobody named, merge small packfiles. `--full` also moves what no branch or tag reaches into a pack that is kept a month, then deleted. Every delete follows an entry that no longer names the file; nothing is deleted on one look. |
-| `git-remote-seafile upgrade <url> [--yes]` | Move a repository made by an earlier version to the 0.12 format, in place. Update every machine that uses it first: older versions stop working with an upgraded repository (they say so and change nothing). Run again if it stops; it cannot be undone. |
+| `git-remote-seafile upgrade <url> [--dry-run] [--yes] [--no-backup]` | Move a repository made by an earlier version to the 0.12 format. Update every machine that uses it first: older versions stop working with an upgraded repository (they say so and change nothing). It first copies the folder inside the library (`<name>.pre-0.12`), which is the way back ([UPGRADING.md](UPGRADING.md#taking-an-upgrade-back)); `--dry-run` says whether it would go through. Run again if it stops. |
 | `git-remote-seafile repair <url> [--dry-run]` | Restore what a packfile the log names lost, from the clone you run it in. Adds only; a damaged pack's name is kept for ever and nothing is deleted. |
 | `git-remote-seafile lfs-setup [url]` | Point Git LFS in the current repository at Seafile: writes the four `lfs.*` settings, taking the library from the repository's own `seafile://` remote. Safe to re-run; it will not send other remotes' large files to Seafile (set `lfs.standalonetransferagent` yourself if you want that). |
 | `git-remote-seafile lfs-transfer <url>` | Git LFS Custom Transfer Agent—invoked by Git LFS itself once you point it here (`git config lfs.customtransfer.seafile.*`, see [USER_GUIDE.md](USER_GUIDE.md)). No manual invocation needed. |
@@ -99,7 +99,6 @@ Instead of syncing the local `.git/` folder, `git-remote-seafile` communicates d
 - **Automated Pre-Flight Safety**: Built-in guardrails detect and block path collisions (Trap 1) and download reflection loops (Trap 2) before any data is transferred.
 - **Fast & Efficient**: Commits are packed using Git packfiles (`.pack` and `.idx`). Pushing 100 commits uploads only **two files**, with disk-staged streaming avoiding memory spikes.
 - **Git LFS**: A custom transfer agent streams large assets straight into Seafile, so multi-GB models and datasets live in the library and quota you already pay for. Both directions stream — peak memory on a 64 MB transfer is **0.16 MB**, against **128 MB** for the same payload held in memory. (`tracemalloc` over 16 KiB reads; `tests/test_client.py::TestStreamingTransfers` pins the property, with a 16 MB payload required to stay under 1 MB.)
-- **Concurrent Ref Discovery**: Discovers remote branches and tags concurrently using a worker pool while strictly preserving deterministic alphabetical sort order.
 - **Smart Pack Filtering**: Bypasses redundant remote pack downloads during fetch when requested commits already exist locally.
 - **Fast-forward Protection**: Rejects non-fast-forward pushes unless force-pushed, preventing accidental clobbering.
 - **Honest Dry Runs**: `git push --dry-run` answers exactly as a real push would—same namespace and fast-forward decisions—while building no packfile and writing nothing.
@@ -117,7 +116,7 @@ Instead of syncing the local `.git/` folder, `git-remote-seafile` communicates d
 flowchart TD
     A["Developer Worktree<br/>C:/code/myproject<br/>(Unsynced Folder)"] -->|"git push / fetch"| B["git-remote-seafile<br/>Git Remote Helper"]
     B -->|"REST API (/api2)"| C["Seafile Server<br/>https://seafile.example.com"]
-    C -->|"Stores Packfiles and Refs"| D["Seafile Library: code<br/>/myproject/"]
+    C -->|"Stores packfiles and the log"| D["Seafile Library: code<br/>/myproject/"]
 
     style A fill:#4a5568,stroke:#2d3748,stroke-width:2px,color:#fff
     style B fill:#2b6cb0,stroke:#2d3748,stroke-width:2px,color:#fff
@@ -140,16 +139,16 @@ Why not just keep the repository in a synced folder, a bare repo, a bundle or a 
 **Use it**
 
 - [User's Guide (USER_GUIDE.md)](USER_GUIDE.md): Full walkthrough of setup, configuration files, multi-account usage, and dual-remote (GitHub + Seafile) setups.
-- [Known limitations (USER_GUIDE.md §14)](USER_GUIDE.md#known-limitations-and-what-they-mean-for-you): The places the tool, Git or Seafile stops short — advisory locking, request and object size limits (including Git for Windows and 4 GiB files), encrypted libraries, tested-server scope, snapshot caveats — and what each means for you.
+- [Known limitations (USER_GUIDE.md §14)](USER_GUIDE.md#known-limitations-and-what-they-mean-for-you): The places the tool, Git or Seafile stops short — what the server cannot guarantee, request and object size limits (including Git for Windows and 4 GiB files), encrypted libraries, tested-server scope, snapshot caveats — and what each means for you.
 - [Snapshot Guide (SNAPSHOT_GUIDE.md)](SNAPSHOT_GUIDE.md): How to take, restore and verify a snapshot with `git seafile-snapshot`, and what it costs.
-- [sfblob Guide (SFBLOB_GUIDE.md)](SFBLOB_GUIDE.md): the 0.12 commands (`init root put get ls delete undo status config free upgrade`): files kept by name on a library, deletes you can undo, space freed when you run `sfblob free`, `upgrade` from 0.11.
+- [sfblob Guide (SFBLOB_GUIDE.md)](SFBLOB_GUIDE.md): the 0.12 commands (`init root put get cat ls delete undo status config free upgrade`): files kept by name on a library, deletes you can undo, space freed when you run `sfblob free`, `upgrade` from 0.11.
 - [Automation & AI Agents (AUTOMATION.md)](AUTOMATION.md): The one-page contract for schedulers, scripts and agents — exit codes, message levels, `--json`, `jq` recipes, and which commands an agent may run without asking.
 - [Upgrading (UPGRADING.md)](UPGRADING.md): What may change for you from one release to the next.
 - [Changelog (CHANGELOG.md)](CHANGELOG.md): What changed in each release.
 
 **Run it and fix it**
 
-- [Operations Runbook (RUNBOOK.md)](RUNBOOK.md): Recovery procedures — stray or conflicting files, an interrupted upgrade, half-uploaded packfiles, half-uploaded packfiles, and what to capture before opening an issue.
+- [Operations Runbook (RUNBOOK.md)](RUNBOOK.md): Recovery procedures — stray or conflicting files, an interrupted upgrade, half-uploaded packfiles, and what to capture before opening an issue.
 - [Security Policy (SECURITY.md)](SECURITY.md): Credential handling and precedence, the threat model, TLS/private-CA and proxy configuration, and how to report a vulnerability.
 
 **Understand it**
@@ -202,9 +201,6 @@ git seafile-snapshot --dry-run
 git seafile-snapshot restore --remote seafile://code/myproject-vault \
     --into C:/restore/myproject
 ```
-
-> [!WARNING]
-> **Upgrading to 0.9.0: payload mode is on by default.** A vault whose tree holds files of 64 MiB or more (or 4 MiB or more that do not compress) moves them out of git on its next snapshot, uploads them as payload objects (one full pass; stored twice on the server, since the old blobs stay in the history), and `git diff` shows them deleted. Older snapshots restore as before; newer ones need the payload, **and 0.8.8 cannot restore them completely** (it restores the tree without the large files). A plain `git clone` of a payload vault does not contain the large files either. Vaults with no such file are unaffected. To keep a vault exactly as it was, run once with `--no-payload`; the vault remembers it. See [SNAPSHOT_GUIDE.md §9](SNAPSHOT_GUIDE.md#9-large-payloads-payload-mode).
 
 **Scripting and trust:** `--json` writes one JSON document to stdout (the text goes to stderr) and `--exit-warnings` exits 3 for a run that completed with a warning, so a scheduled job can alert on anything unusual; `drill` restores the newest snapshot into a temporary directory, checks it byte-for-byte and `git fsck`, samples the payload by SHA-256 and deletes it, so the first restore is not the day you need one.
 
