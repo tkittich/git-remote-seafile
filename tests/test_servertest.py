@@ -50,7 +50,7 @@ class AServerThatOverwrites(unittest.TestCase):
             return True
 
         def get_file_bytes(self, rid, path, **kw):
-            return self.files[path]
+            return self.files.get(path)
 
         def list_dir(self, rid, folder, **kw):
             return [{"name": p.rsplit("/", 1)[1], "type": "file"} for p in self.files if p.rsplit("/", 1)[0] == folder]
@@ -77,6 +77,20 @@ class AServerThatOverwrites(unittest.TestCase):
 
         server.upload_file = damages
         self.assertIn("overwrote a file that already existed", servertest.write_once_problem(server, "rid", "/repo"))
+
+    def test_a_proxy_that_remembers_the_not_found_answer_is_refused(self):
+        """Opus round 1: the file is asked for before it is made, so a cache that keeps that answer shows itself."""
+        server = self._Overwriting()
+        remembered: "dict[str, object]" = {}
+        real = server.get_file_bytes
+
+        def cached(rid, path, **kw):
+            if path not in remembered:
+                remembered[path] = real(rid, path)
+            return remembered[path]
+
+        server.get_file_bytes = cached
+        self.assertIn("did not store a probe file as written", servertest.write_once_problem(server, "rid", "/repo"))
 
     def test_upgrade_does_not_start_on_it(self):
         with patch.object(servertest, "write_once_problem", return_value="the server overwrote a file"):

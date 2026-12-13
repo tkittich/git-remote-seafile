@@ -406,6 +406,7 @@ def _upload_all(
     seen: set[str] = set()
 
     def one(sha: str) -> "tuple[str, str] | None":
+        # An upload that fails or changed is left where it is: no index names it, so `gc` sweeps it once the floor has passed it (nothing is deleted here).
         if failed:
             return None
         item = todo[sha]
@@ -444,20 +445,12 @@ def _upload_all(
                     except UploadSourceChangedError:
                         # The bytes sent were not the same on every attempt of a chunk: the file changed while it
                         # was being uploaded (RESUME.md D1 step 1-2).  Not a server failure: the queue goes on.
-                        try:
-                            worker.delete_entry(rid, f"{directory}/{name}")          # the own, never-named upload
-                        except Exception:
-                            pass
                         changed.append(f"{rel}: changed while it was being uploaded; run again")
                         changed_paths.append(rel)
                         return None
                     except UploadCorruptedError:
                         # The server stored a chunk one byte too long: not repairable in place, so the object is
                         # uploaded again under a new temporary name (RESUME.md D1; measured on CE 13.0).
-                        try:
-                            worker.delete_entry(rid, f"{directory}/{name}")
-                        except Exception:
-                            pass
                         if restart == UPLOAD_RESTARTS:
                             raise
                         name = payload2.object_name(sha, run.start)          # a new name, used once
@@ -473,12 +466,10 @@ def _upload_all(
             else:
                 clean = reader.complete and reader.hexdigest() == sha
             if not clean:
-                worker.delete_entry(rid, f"{directory}/{name}")
                 changed.append(f"{rel}: changed while it was being uploaded; run again")
                 changed_paths.append(rel)
                 return None
             if not _stored(worker, rid, directory, name, size):
-                worker.delete_entry(rid, f"{directory}/{name}")
                 failed.append(f"{rel}: the server does not list the object under its name at its size; the next run uploads it again")
             else:
                 with lock:
@@ -493,12 +484,6 @@ def _upload_all(
         except Exception as exc:  # SeafileAPIError, requests errors: reported once, below
             text = f"{rel}: {type(exc).__name__}: {exc}"
             if climb.throttle_status(text):
-                try:     # the half-sent upload; best effort, the floor sweep removes it anyway
-                    cleaner = getattr(local, "client", None)
-                    if cleaner is not None:
-                        cleaner.delete_entry(rid, f"{directory}/{name}")
-                except Exception:
-                    pass
                 return ("throttled", text)
             failed.append(text)
         return None

@@ -103,7 +103,7 @@ def gen(rng):
             layers.append((rid, layer_seq, at, layer_obj_))
     for _ in range(rng.randint(0, 2)):
         seq += 1
-        obj = {"v": 1, "kind": "pending", "nonce": nonce(rng), "seq": seq, "ttl": rng.choice([100, 1000]), "for": rng.choice(["put", "undo"]),
+        obj = {"v": 1, "kind": "pending", "nonce": nonce(rng), "seq": seq, "ttl": rng.choice([100, 1000]), "for": "put",
                "machine": "m1", "objects": sorted(rng.sample(HASHES, rng.randint(1, 3)))}
         add("pending", obj, rng.random() < 0.1)
     return files

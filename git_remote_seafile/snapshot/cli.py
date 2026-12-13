@@ -289,6 +289,9 @@ def run_command(args: argparse.Namespace) -> int:
             joining = False
             if remote:
                 remote_tip = branches.fetch_remote_tip(git_dir, source, remote, branch)
+                if remote_tip is None and remote_ops.recorded_pushed_tip(git_dir, source, branch, remote):
+                    print(f"Warning: this vault pushed branch '{branch}' to this remote before and the remote no longer has it (deleted there?); this run creates it again",
+                          file=sys.stderr, flush=True)
                 joining = remote_tip is not None and branches.current_tip(git_dir, source, branch) is None
                 base = branches.reconcile_with_remote(
                     git_dir,

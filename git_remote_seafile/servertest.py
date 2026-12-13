@@ -25,6 +25,7 @@ def write_once_problem(client: SeafileClient, repo_id: str, folder: str) -> "str
     first, second = b"first " + nonce.encode(), b"second " + nonce.encode()
     path = f"{folder}/{name}" if folder != "/" else f"/{name}"
     try:
+        client.get_file_bytes(repo_id, path)          # asked for before it exists: a proxy that remembers this "not found" then answers it after the file is made, and is refused below
         client.upload_file(repo_id, folder, name, first, replace=False)
         if client.get_file_bytes(repo_id, path) != first:
             return "the server did not store a probe file as written, so nothing can be written here safely"

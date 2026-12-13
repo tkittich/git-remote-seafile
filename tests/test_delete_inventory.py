@@ -61,7 +61,6 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("snapshot/payload_repair.py", "repair_object", "overwrite"): (1, "content", "residual", "a damaged object under 1 GiB, overwritten with bytes proven to hash to its name; a folder under the name is refused"),
     ("snapshot/payload_upload.py", "_commit_object", "delete_entry"): (1, "own", "safe", "the own temporary"),
     ("snapshot/payload_upload.py", "_commit_object", "rename_entry"): (1, "content", "safe", "temporary onto the object name: a taken name makes a copy"),
-    ("snapshot/payload_upload.py", "one", "delete_entry"): (5, "own", "safe", "the own temporary"),
     ("payload2.py", "copy_under_new_names", "copy_entries"): (1, "own", "safe", "a server-side copy of an object into a folder this run made; the original is not touched (design 3.8: a repair never names an existing name)"),
     ("payload2.py", "copy_under_new_names", "rename_entry_result"): (1, "own", "safe", "renames the copy in this run's folder to a name nobody has used (sha, this entry's number, random); the landing name is checked"),
     ("payload2.py", "copy_under_new_names", "move_entries"): (1, "own", "safe", "moves the freshly named copies into their fan-out folder; a fresh listing must show each at the original's size before it is named"),

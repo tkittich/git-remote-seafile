@@ -1240,6 +1240,17 @@ class PushRaceTests(_SnapshotFixture):
         proc = _git(self.vault, "rev-parse", "-q", "--verify", f"refs/heads/{BRANCH}")
         self.assertNotEqual(proc.returncode, 0)
 
+    def test_a_branch_deleted_on_the_remote_is_recreated_with_a_warning(self):
+        """Opus round 1 (limit k): a scheduled job must not bring back a branch someone deleted without saying so."""
+        rc, _, err = self.snapshot("--remote", str(self.remote))
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("no longer has it", err)
+        _git(self.remote, "update-ref", "-d", f"refs/heads/{BRANCH}")
+        (self.code / "b.txt").write_bytes(b"b\n")
+        rc, _, err = self.snapshot("--remote", str(self.remote))
+        self.assertEqual(rc, 0, err)
+        self.assertIn("the remote no longer has it", err)
+
     def test_a_push_that_loses_a_race_is_reparented_and_retried(self):
         # Two machines can land between this run's fetch and its push.  The
         # loser's commit is rejected as non-fast-forward; because a snapshot is
