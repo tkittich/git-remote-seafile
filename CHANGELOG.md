@@ -55,6 +55,10 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - The batched upload asks for one upload link a folder, not one a request.
 - `migrate --from-payload-vault` keeps the manifest's modification times and executable bits.
 
+### Upgrading
+- **`upgrade <library> --all`** finds every repository of a library, shows them (`--dry-run`) and converts the old ones; `sfblob` stores are listed. `upgrade` also says when something was pushed in the last hour and, for a snapshot vault, which machines take snapshots there and with which version; `doctor` names a backup copy that still takes quota.
+- **A branch that needs what an older cleanup had set aside (`objects/aside/`) is whole after `upgrade`,** not recorded as broken. Without a server `Date` header nothing is deleted by age, and `payload gc --payload-delete` says again when it has no record of an earlier run.
+
 ## [0.12.0rc8] - 2026-12-04
 
 - Overlay housekeeping could delete an object a layer names when a rename request landed very late and two housekeepers ran (round 36): every rename now makes a quarantine name of its own (`<sha>.gc-<run><nn>`), and the weekly sweep adopts a run only if a run list newer than what it saw does not know it. Do not run `housekeeping auto` with `0.12.0rc4` to `rc7`, and do not mix them with newer builds.
