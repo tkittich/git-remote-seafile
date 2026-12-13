@@ -251,7 +251,7 @@ Self-hosted instances on private CAs are the common case and are supported throu
 
 **State.** `refs` and `head`; `packs` (name, size, SHA-256) and `indexes`; `retired` (a list's name, its hash, its kind — `replaced`, `removed`, `damaged` — and when); `floor` (the log number below which unnamed uploads may be swept); `lost` and `broken` (what `repair` found); `seen` (the list file holding what the last large-file cleanup saw) and `taken_in` (what `upgrade` took in).
 
-**Upgrade.** `upgrade <url>` takes the old repository's refs and packs into entry 0 (the commit point), moves the old ref folder aside as `refs.pre2-<id>`, writes the fence, and puts the old files on a `removed` list (30 days). It runs forward only and cannot be undone. A repository in the old format is never written by this version: a push is refused with the upgrade hint.
+**Upgrade.** `upgrade <url>` reads every pack and checks every branch (including packs 0.10's `gc --prune` set aside, when something is missing), copies the folder inside the library as `<name>.pre-0.12` (`--no-backup` skips it), takes the old repository's refs and packs into entry 0 (the commit point), moves the old ref folder aside as `refs.pre2-<id>`, writes the fence, and puts the old files on a `removed` list (30 days). Room for every copy is checked before anything is locked. A stopped run is finished by running it again. It runs forward only; the way back is the copy. A git folder that a sync put in the library is refused. `--all` finds every repository under a library or folder (`upgrade_all.py`) and converts them one at a time. A repository in the old format is never written by this version: a push is refused with the upgrade hint.
 
 ### 4.5 Cleaning Up
 

@@ -45,6 +45,12 @@ No lock exists, so there is nothing to release. `lock-status` and `unlock` were 
 
 **`this repository is in the old format ... run 'git-remote-seafile upgrade <url>'`** — the repository was written by 0.11 or earlier. Update every machine that uses it first, then run `upgrade <url>` once. See [UPGRADING.md](UPGRADING.md). Fetch and clone of an old-format repository still work.
 
+**An `upgrade` that stopped part way.** Run the same command again: it continues from where it stopped. Until it finishes, older versions may already be locked out, so finish it rather than leaving it. With `--all`, one repository that fails does not stop the others; the run names it at the end.
+
+**Going back after an `upgrade`.** The folder as it was is at `<name>.pre-0.12` in the same library; the steps are in [UPGRADING.md](UPGRADING.md#taking-an-upgrade-back). What was pushed after the upgrade is not in that copy.
+
+**`the upgrade copies N bytes inside the library and the quota has M free`** — nothing was locked or changed. Free quota (or delete an earlier `.pre-0.12` copy you no longer need), or use `--no-backup` and accept that only the library's history can take the upgrade back.
+
 **`safety check failed`** — the pre-flight guardrails refused. The message names the check:
 - **Trap 1**: the working tree is inside a synced library *and* shares the path with the remote. Move the working tree out of the synced folder, or push elsewhere.
 - **Trap 2**: the destination is inside a synced library but the subfolder is not listed in `seafile-ignore.txt`. Add it at the **library root**, with no leading dot on the filename.

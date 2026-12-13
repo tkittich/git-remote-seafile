@@ -286,7 +286,7 @@ git pull
 pip install -e .
 ```
 
-What may change for you in each release (newest first) is in **[UPGRADING.md](UPGRADING.md)**; the repository format changed in 0.12 and needs that one `upgrade` per repository. `upgrade` first copies the folder inside the library, which is the way back ([UPGRADING.md](UPGRADING.md#taking-an-upgrade-back)). The two facts below are about running a fleet, so they stay here.
+What may change for you in each release (newest first) is in **[UPGRADING.md](UPGRADING.md)**; the repository format changed in 0.12 and needs that one `upgrade` per repository. `upgrade` first copies the folder inside the library, which is the way back ([UPGRADING.md](UPGRADING.md#taking-an-upgrade-back)). With several repositories in one library, `upgrade seafile://<library> --all` does them all ([UPGRADING.md](UPGRADING.md#upgrading-a-whole-library)). The two facts below are about running a fleet, so they stay here.
 
 Two compatibility facts are worth knowing before upgrading a fleet:
 
