@@ -24,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   - `upgrade` shows broken branches, large files already gone and a too-small quota before it locks anything. `repair` takes missing objects back from retired packfiles. `gc` deletes a folder at a time; the vault index is split over several files.
   - A repository written by a later version is read where possible and never changed or cleaned by this one; every writing command refuses before its first upload.
   - The tips the last large-file cleanup saw moved out of the log entry into a list file. A repository on which a release candidate ran `payload gc --payload-delete` cannot be read by 0.12.0, and a release candidate cannot read one after 0.12.0 ran it: upgrade every machine that used a candidate. Older versions 0.1.x and 0.2.x are **not** stopped by the upgrade: remove them first (UPGRADING.md).
+- **After round 4:** a vault with a broken branch upgrades; a log with only a damaged entry is no longer a dead end; list files are split, so a repository of any size upgrades and cleans; `sfblob get` writes nothing in place when the server does not say which account is asking; `get` and `ls` say when records of a newer version are not shown.
 - Removed: `lfs-setup --all-remotes` (set `lfs.standalonetransferagent` with `git config` if you mean it) and the `sfblob migrate` alias (the verb is `sfblob upgrade`).
 - See [UPGRADING.md](UPGRADING.md), [USER_GUIDE.md](USER_GUIDE.md) sections 10 and 12 and [RUNBOOK.md](RUNBOOK.md).
 
