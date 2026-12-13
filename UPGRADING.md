@@ -2,24 +2,120 @@
 
 What may change for you from one release to the next, newest first. Apart from the one `upgrade` step of 0.12 (below), there is no migration step and no state stored outside your libraries and the small local caches of `sfblob`: reinstall (see [User Guide section 5](USER_GUIDE.md#upgrading--version-compatibility)) and run `git-remote-seafile doctor`. Every entry says the same two things, what is stored and what is renamed, and then the behaviours that may surface on a workflow that already works. The full list of changes is in [CHANGELOG.md](CHANGELOG.md); running a mixed fleet of versions is covered in the [User Guide](USER_GUIDE.md#upgrading--version-compatibility).
 
-**Coming from 0.10 (any 0.10.x).** You pass through two breaking releases at once: read the notes for **v0.12.0** below, then those for **v0.11.0** (the snapshot tool's commands). In order:
+**Start here if you are moving to 0.12:** [Coming from 0.10](#coming-from-010) or [Coming from 0.11](#coming-from-011). The release-by-release notes are [further down](#release-by-release).
 
-1. Update **every** machine and every scheduled job that uses a repository, a vault or a file store. An old version cannot read an upgraded repository.
-2. Change scripts and scheduled jobs: the snapshot tool's mode flags are commands now (`--restore` is `restore`, `--status` is `status`, `--payload-gc` is `payload gc`, ...), `gc` has no `--prune`/`--tail`/`--grace-days`, and there is no `lock-status` or `unlock`. A removed name stops with a message that says what replaces it.
-3. Run `git-remote-seafile upgrade <url>` once for each repository. What your last large-file cleanup recorded about branches and tags comes along.
-4. `git-remote-seafile doctor <url>`, then `git seafile-snapshot status`.
+## Coming from 0.10
 
-What you lose from 0.10: `--payload-view` (use `restore --only PATH --into DIR`), `gc --prune` with its grace period (`gc --full` moves unreachable commits aside for a month instead), the lock commands, and the merge of small packs inside a push (run `gc` when it is suggested).
+For anyone on 0.10.0 to 0.10.23. 0.12 changes how a repository is stored, so **every machine moves together** and each repository is converted once.
 
-**Coming from 0.11 (any 0.11.x).** Read the notes for **v0.12.0** below. In order:
+### How to upgrade
 
-1. Update **every** machine and every scheduled job. An old version cannot read an upgraded repository. Until you do, note that **0.11 does not have the fix of 0.10.9**: pushing a branch or tag named like a folder of others (`feature` over `feature/login`) deletes all of them and reports success.
-2. Stop 0.11 machines writing to any file store, then run `sfblob upgrade` on each: it names what the store holds under `migrated/`, moves and frees nothing, and 0.11 can then read the store but not write to it.
-3. Change scripts and scheduled jobs. `sfblob` keeps only the names `init`, `put`, `get`, `ls` and `status`, with new meanings (files and folders by name, not references); `path`, `cat`, `exists`, `stat`, `cache`, `pin`, `unpin`, `gc`, `verify`, `payload-record`, `usage` and `log` are gone (`sfblob status` verifies, `sfblob free` frees, `sfblob get sha256:... -o PATH` still fetches a 0.11 reference). For the repository and snapshot commands that are gone, see the list below.
-4. Run `git-remote-seafile upgrade <url>` once for each repository. What your last large-file cleanup recorded about branches and tags comes along.
-5. `git-remote-seafile doctor <url>`, then `git seafile-snapshot status`.
+1. **Make a way back.** `upgrade` cannot be undone. Check that the library keeps history (web interface, library settings), or copy the library first.
+2. **Stop scheduled jobs** (snapshot and gc tasks) on every machine that uses the repository.
+3. **Install 0.12 on every machine**, the way you installed it before:
 
-The fixes of 0.10.8 to 0.10.23 are in 0.12 too; their entries below say what may behave differently for you since 0.11.
+   ```bash
+   uv tool install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.12.0
+   pipx install --force git+https://github.com/tkittich/git-remote-seafile.git@v0.12.0
+   cd /path/to/your/checkout && git pull && pip install -e .     # installed from a checkout
+   git-remote-seafile version                                     # must say 0.12
+   ```
+
+4. **Convert each repository once**, from any one machine. The URL is what `git remote -v` shows; a snapshot vault's remote is a repository too.
+
+   ```bash
+   git-remote-seafile upgrade seafile://<library>/<path>
+   ```
+
+   It reads every packfile first (it needs temporary disk for them), names the branches that are already broken and asks before it changes anything. It can be run again if it stops. The old files stay for a month, so the library counts them twice against the quota until `gc` removes them.
+5. **Check:** `git-remote-seafile doctor seafile://<library>/<path>`, then `git fetch` in a clone, and `git seafile-snapshot status` for a vault.
+6. **Edit scheduled jobs** as below, run each once by hand, then turn them on again.
+
+Your clones, remote URLs, vault folders, stored settings and login stay as they are.
+
+### What changes in your commands
+
+| 0.10 | 0.12 |
+|---|---|
+| `git seafile-snapshot --restore`, `--restore-drill`, `--status`, `--maintain` | `git seafile-snapshot restore`, `drill`, `status`, `maintain` (the command comes first) |
+| `--payload-gc`, `--payload-verify` | `payload gc`, `payload verify` |
+| `check-auth`, `config`, `test`, `check-safety` | `git-remote-seafile doctor [<url>]` |
+| `gc --tail`, `--min-packs` | `gc` (merges small packfiles by itself) |
+| `gc --prune`, `--grace-days` | `gc --full` |
+| `lock-status`, `unlock` | gone: there is no lock. `doctor <url>` shows the state |
+| `doctor --upload-limit`, `--max-mib` | gone: a refused upload is split by itself |
+| `lfs-setup --all-remotes` | `git config lfs.standalonetransferagent ...` |
+
+A script that passes a removed name stops with exit code 2 and a message saying what to do instead. A source folder named `restore`, `drill`, `status`, `maintain`, `payload` or `snapshot` must be given as `--source NAME`.
+
+### What you lose
+
+- **Views of a snapshot on the server** (`--payload-view`). Get files back with `restore --only PATH --into DIR`.
+- **`gc --prune`'s grace period you choose.** `gc --full` moves commits no branch reaches into a pack that is deleted a month later.
+- **Merging during a push.** Run `gc` when a push suggests it; `seafile.autogc` is ignored.
+- **`--reset-to-remote`.** A run now keeps your own snapshots on a branch of their own and continues from the remote.
+- **`--payload-keep-days`** (`--payload-keep N` stays), **`--payload-grace-days`** (a month, by rule), **`--no-embedded-repos`** and **`--allow-gitlinks`** (a nested repository's files are always captured).
+- **Switching safety checks off:** `--allow-shared-remote`, `--allow-non-owner`, `--payload-allow-non-owner`, `--payload-no-vault`, `--allow-low-disk` of `gc` and `repair`, and `SEAFILE_SKIP_SAFETY_CHECKS`. `--allow-synced` stays.
+- **Settings:** `seafile.locktimeout`, `locklease`, `locksettle`, `gcmaxmib` and `autogc` do nothing now.
+- **On Seafile Professional**, a full `gc` and `payload gc --payload-delete` run only as the library's owner, and not at all on a library a group owns.
+
+### What else behaves differently
+
+- A push of `a/b` where `a` exists (or the other way round) is refused; `git push --atomic` works.
+- After a library is restored from history, each clone refuses it until you run `doctor <url> --accept-rollback` there.
+- A new vault reads `--exclude /name` as the top folder only; an older vault keeps the old meaning until you run the command it prints.
+- A machine still on 0.10 cannot read a converted repository. It says it "contains packfiles but no refs could be listed" and blames the server: update it.
+- **New:** `sfblob`, a file store with deletes you can undo ([SFBLOB_GUIDE.md](SFBLOB_GUIDE.md)).
+
+## Coming from 0.11
+
+For anyone on 0.11.x. **0.11 does not have the fix of 0.10.9:** pushing a branch or tag named like a folder of others (`feature` while `feature/login` exists) deletes all of them and reports success. Until a machine is on 0.12, do not push such a name from it.
+
+### How to upgrade
+
+1. **Make a way back.** Neither conversion below can be undone. Check that each library keeps history, or copy it first.
+2. **Stop scheduled jobs**, and stop writing to file stores from every machine.
+3. **Install 0.12 on every machine** (the commands of step 3 under Coming from 0.10).
+4. **Convert each repository once:** `git-remote-seafile upgrade seafile://<library>/<path>` (what it does is step 4 above). What your last large-file cleanup recorded about branches and tags comes along.
+5. **Convert each file store once:**
+
+   ```bash
+   sfblob init seafile://<library>/<store>
+   sfblob upgrade --dry-run
+   sfblob upgrade
+   sfblob status
+   ```
+
+   It names what the store holds under `migrated/` and moves and frees nothing. From then on 0.11 can read the store and cannot write to it. If you kept records with `put --record`, pass each file with `--record FILE` so the files get their names.
+6. **Check** with `doctor`, `git fetch`, `git seafile-snapshot status` and `sfblob ls`, edit scheduled jobs, and turn them on again.
+
+### What changes in your commands
+
+The snapshot commands are the ones you have. For `git-remote-seafile`: `check-auth`, `config`, `test` and `check-safety` are `doctor`; `gc --tail` and `--min-packs` are plain `gc`; `lock-status` and `unlock` are gone with the lock.
+
+`sfblob` is a different program now: files and folders **by name**, not by reference.
+
+| 0.11 `sfblob` | 0.12 |
+|---|---|
+| `put FILE` (printed a `sha256:` reference) | `put PATH...` (files or folders, found again by name) |
+| `get sha256:... -o PATH` | the same still works; or `get NAME` |
+| `ls`, `status`, `init` | same words, new output and meaning |
+| `verify` | `status` (it verifies what it reports) |
+| `gc` | `free` (after `delete`, and only when the wait has passed) |
+| `pin`, `unpin` | gone: nothing is freed unless you `delete` it |
+| `path`, `cat`, `exists`, `stat`, `cache`, `usage`, `log`, `payload-record` | gone |
+
+### What you lose
+
+- **References and pins** as the way to keep files. Names replace them; a store with pins is freed only after `sfblob upgrade --forget-pins`.
+- **Scripting by reference** (`path`, `cat`, `exists`, `stat`): use `get` and `ls`, with `--json` for scripts.
+- **Views** (`payload view`): use `restore --only PATH --into DIR`.
+- **`--reset-to-remote`, `--payload-keep-days`, `--no-embedded-repos`, `--allow-gitlinks`** and the options that switched safety checks off (the list under Coming from 0.10).
+- **The lock settings** and `seafile.autogc`.
+
+The points under "What else behaves differently" above apply to you too.
+
+## Release by release
 
 **Upgrading to v0.12.0 (draft, not released).** 0.12 removes things; a script that uses one of them stops with a message naming what to do instead.
 

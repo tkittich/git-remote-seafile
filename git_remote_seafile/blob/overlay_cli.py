@@ -109,8 +109,28 @@ COMMANDS = {"init": Command(cmd_init), "upgrade": Command(cmd_migrate), "free": 
 VERBS = tuple(COMMANDS)
 
 
+#: 0.11's verbs that are gone, and what to type now: a script that still uses one is told.
+REMOVED_VERBS = {
+    "verify": "`sfblob status` verifies what it reports",
+    "gc": "`sfblob free` frees what `sfblob delete` hid, once the wait has passed",
+    "pin": "there are no pins: nothing is freed unless you `sfblob delete` it",
+    "unpin": "there are no pins: nothing is freed unless you `sfblob delete` it",
+    "cat": "`sfblob get sha256:... -o PATH` fetches a reference",
+    "path": "`sfblob get sha256:... -o PATH` fetches a reference",
+    "exists": "`sfblob ls NAME` says what the store holds",
+    "stat": "`sfblob ls NAME` says what the store holds",
+    "usage": "`sfblob status` shows the size",
+    "cache": "there is no cache command: the cache keeps itself within bounds",
+    "log": "`sfblob ls --history PATH` shows the history",
+    "payload-record": "there is no payload record: a snapshot's large files belong to its repository",
+}
+
+
 def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO | None" = None) -> int:
     out, err = out or sys.stdout, err or sys.stderr
+    if argv and argv[0] in REMOVED_VERBS:
+        err.write(f"Error: `sfblob {argv[0]}` was removed in 0.12: {REMOVED_VERBS[argv[0]]} (UPGRADING.md, Coming from 0.11)\n")
+        return EXIT_USAGE
     try:
         args = _parser().parse_args(argv)
     except SystemExit as exc:

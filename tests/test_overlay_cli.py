@@ -404,5 +404,16 @@ class TheLibrarysOwnSharing(_Cli):
         self.assertEqual(sorted(self.writer.read_store().view_entries()), ["docs/a.txt"])
         self.assertNotIn("--shared", self.sf("init", "--help")[1] + self.sf("--help")[2])
 
+
+class TheVerbsOf011(_Cli):
+    def test_a_removed_verb_says_what_to_type_now(self):
+        from git_remote_seafile.blob import overlay_cli
+        for verb in overlay_cli.REMOVED_VERBS:
+            code, out, err = self.sf(verb, "x")
+            self.assertEqual(code, 2, verb)
+            self.assertIn("was removed in 0.12", err)
+            self.assertNotIn(verb, overlay_cli.VERBS)
+
+
 if __name__ == "__main__":
     unittest.main()

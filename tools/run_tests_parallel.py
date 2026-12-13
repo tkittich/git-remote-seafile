@@ -331,7 +331,7 @@ def _start_worker(target: str, log_dir: Path, job_index: int) -> tuple:
     env["PYTHONPATH"] = os.pathsep.join(entries)
 
     try:
-        proc = subprocess.Popen(
+        proc = subprocess.Popen(          # stdin closed: a test that reads it would otherwise wait for a keyboard until the timeout kills it
             [
                 sys.executable,
                 str(Path(__file__).resolve()),
@@ -347,6 +347,7 @@ def _start_worker(target: str, log_dir: Path, job_index: int) -> tuple:
             # Its own process group on POSIX, so a stop can reach what the worker
             # started (git, helpers, the stub's threads' children) in one call.
             start_new_session=(os.name != "nt"),
+            stdin=subprocess.DEVNULL,
         )
     except BaseException:
         log_file.close()  # an unclosed handle here pinned the temp directory

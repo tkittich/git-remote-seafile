@@ -519,6 +519,7 @@ REMOVED_OPTIONS = {
     ("gc", "--grace-days"): "retired files are kept a day or a month by rule, not by option",
     ("gc", "--allow-low-disk"): "gc checks the room it needs and stops with a note when there is not enough: point TMPDIR (TEMP on Windows) at a larger volume",
     ("repair", "--allow-low-disk"): "repair checks the room it needs by itself",
+    ("lfs-setup", "--all-remotes"): "set it yourself if you mean every remote: git config lfs.standalonetransferagent seafile",
     ("doctor", "--upload-limit"): "a push whose upload the server refuses splits its packs by itself and remembers the size",
     ("doctor", "--max-mib"): "a push whose upload the server refuses splits its packs by itself and remembers the size",
 }
