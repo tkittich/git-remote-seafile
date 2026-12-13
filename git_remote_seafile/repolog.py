@@ -183,8 +183,26 @@ _FIELDS = {"format", "read", "write", "at", "seq", "parent", "nonce", "refs", "h
            "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in", "log_base"}
 
 
+def inflate(data: bytes, limit: int) -> bytes:
+    """The bytes of a gzip file, never more than *limit* (a bomb is not read); ``ValueError`` for anything that is not one whole gzip member."""
+    import zlib
+    try:
+        inflater = zlib.decompressobj(31)
+        out = inflater.decompress(data, limit + 1)
+        if len(out) > limit or not inflater.eof or inflater.unused_data:
+            raise ValueError("not one whole gzip member within the limit")
+    except zlib.error as exc:
+        raise ValueError(str(exc)) from None
+    return out
+
+
 def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
-    """``(id, parent id, state)`` of the bytes stored as entry *seq*."""
+    """``(id, parent id, state)`` of the bytes stored as entry *seq*.  A later version may store an entry gzip-compressed (a reader of this version inflates it, within ``MAX_ENTRY_BYTES``)."""
+    if data[:2] == b"\x1f\x8b":
+        try:
+            data = inflate(data, MAX_ENTRY_BYTES)
+        except ValueError:
+            raise _Void() from None
     lines = data.split(b"\n")
     if len(lines) != 3 or lines[2] or hashlib.sha256(lines[0]).hexdigest().encode("ascii") != lines[1]:
         raise _Void()
@@ -522,6 +540,6 @@ def commit(
 
 
 __all__: list[Any] = [
-    "FORMAT", "SHARD_SIZE", "Head", "writer_head", "void_with_material", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
+    "FORMAT", "SHARD_SIZE", "Head", "inflate", "writer_head", "void_with_material", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
     "FloorPassed", "Listed", "entry_at", "start_of", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
 ]

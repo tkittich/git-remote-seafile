@@ -11,6 +11,7 @@ import json
 import os
 from typing import Any
 
+from . import repolog
 from .client import SeafileAPIError, SeafileClient
 
 FOLDER = "lists2"
@@ -33,7 +34,10 @@ def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, s
 
 def read_list(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> list[str]:
     """The names in a list file, checked against the hash the log records for it."""
-    return [str(n) for n in read_body(client, repo_id, repo_path, name, sha256)["names"]]
+    names = read_body(client, repo_id, repo_path, name, sha256)["names"]
+    if not all(isinstance(n, str) for n in names):
+        raise SeafileAPIError(f"the list file {name} holds a name that is not text")
+    return list(names)
 
 
 def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> "dict[str, Any]":
@@ -42,6 +46,8 @@ def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
     if data is None or hashlib.sha256(data).hexdigest() != sha256:
         raise SeafileAPIError(f"the list file {name} is missing or is not the one the log records")
     try:
+        if data[:2] == b"\x1f\x8b":                 # a later version may compress a list: the hash the log records is of the stored bytes, checked above
+            data = repolog.inflate(data, MAX_LIST_BYTES)
         body = json.loads(data)
     except (ValueError, RecursionError):
         raise SeafileAPIError(f"the list file {name} is not valid JSON") from None

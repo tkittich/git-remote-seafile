@@ -205,7 +205,7 @@ def _validate(o, kind) -> None:
         else:
             _check_hex(layer)
     elif kind == "undo":
-        if not _is_int(o.get("expires")):
+        if "expires" in o and not _is_int(o["expires"]):          # a writer's word that no reader uses: optional, so a later writer may leave it out
             raise FormatError("undo.expires")
         _check_hex(o.get("cancels"))
         paths = o.get("paths")

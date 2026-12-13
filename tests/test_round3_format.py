@@ -231,5 +231,40 @@ class DeletesGoAFolderAtATime(unittest.TestCase):
         self.assertTrue(report.notes)
 
 
+class AGzipEntryAndListAreReadByThisVersion(_Log):
+    """Round 3, G1: a later version may store an entry or a list compressed; a reader of this version, frozen at release, inflates it (within the limits) and still checks the hash."""
+
+    def test_a_gzipped_entry_reads_and_a_bomb_does_not(self):
+        import gzip
+        plain = _entry(0, repolog.State(refs={"refs/heads/main": "a" * 40}))
+        self.put(0, gzip.compress(plain, mtime=0))
+        self.assertEqual(repolog.read_head(self.client, self.rid, REPO).state.refs, {"refs/heads/main": "a" * 40})
+        with self.assertRaises(ValueError):
+            repolog.inflate(gzip.compress(b"0" * 10_000, mtime=0), 1_000)
+
+    def test_a_gzipped_list_is_read_against_the_hash_of_its_stored_bytes_and_a_non_text_name_is_refused(self):
+        import gzip
+        from git_remote_seafile import lists2
+        from git_remote_seafile.client import SeafileAPIError
+        good = gzip.compress(json.dumps({"format": 2, "names": ["a-1-abcd0123"]}).encode(), mtime=0)
+        self.client.mkdir_p(self.rid, f"{REPO}/lists2")
+        self.client.upload_file(self.rid, f"{REPO}/lists2", "removed-1-abcd0123", good, replace=False)
+        self.assertEqual(lists2.read_list(self.client, self.rid, REPO, "removed-1-abcd0123", hashlib.sha256(good).hexdigest()), ["a-1-abcd0123"])
+        bad = json.dumps({"format": 2, "names": [1, 2]}).encode()
+        self.client.upload_file(self.rid, f"{REPO}/lists2", "removed-2-abcd0123", bad, replace=False)
+        with self.assertRaises(SeafileAPIError):
+            lists2.read_list(self.client, self.rid, REPO, "removed-2-abcd0123", hashlib.sha256(bad).hexdigest())
+
+
+class AnUndoMayLeaveExpiresOut(unittest.TestCase):
+    def test_a_record_without_the_writers_expires_is_valid_and_a_wrong_one_is_not(self):
+        from git_remote_seafile.blob import format_v1 as fmt
+        base = {"v": 1, "kind": "undo", "nonce": "3" * 16, "seq": 3, "machine": "m", "cancels": "a" * 64, "paths": "all"}
+        fmt.encode("undo", dict(base))
+        fmt.encode("undo", {**base, "expires": 5})
+        with self.assertRaises(fmt.FormatError):
+            fmt.encode("undo", {**base, "expires": "soon"})
+
+
 if __name__ == "__main__":
     unittest.main()
