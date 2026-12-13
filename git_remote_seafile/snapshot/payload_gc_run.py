@@ -598,6 +598,8 @@ def payload_gc(
         raise common.SnapshotError(f"{exc}; nothing is deleted until a later `gc` reads which") from None
     print(f"took {len(unused)} unused object(s), {total(unused)}, out of use; `gc` deletes them a month later "
           f"(quota is released then, disk after the library's history expires and the server's GC runs)")
+    print("Note: --vault protects only the snapshots of this machine that were not pushed; another machine's unpushed snapshots are not seen here "
+          "(their large files stay for those 30 days, and a later push uploads again what is gone)")
     return 0
 
 

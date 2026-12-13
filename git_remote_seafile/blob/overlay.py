@@ -422,7 +422,7 @@ class Store:
         bad = {k: v for k, v in self.invalid.items() if v}
         if bad:
             first = f"; e.g. {self.invalid_files[0][0]} ({self.invalid_files[0][1]} bytes)" if self.invalid_files else ""
-            return "refuse", "files that are not valid records, so nothing is freed: " + ", ".join(f"{v} in {k}/" for k, v in sorted(bad.items())) + first
+            return "refuse", "files that are not valid records, so nothing is freed: " + ", ".join(f"{v} in {k}/" for k, v in sorted(bad.items())) + first + "; `sfblob status --repair` removes the ones that are damaged"
         valid, lates = len(self.valid_layers()), self.late_layers()
         # A layer born late is never anybody's parent (``tips`` takes valid ones): a late parent once counted, so its listed time moved (a copy, a sync).
         named = {p for x in self.layers for p in x.obj["parents"]}

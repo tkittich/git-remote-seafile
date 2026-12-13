@@ -16,6 +16,7 @@ What the pins say is read through the freshness chain (``pins.read_all_verified`
 from __future__ import annotations
 
 import re
+import sys
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
@@ -154,6 +155,9 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
         scan_stat = data.get("scan_stat") if isinstance(data, dict) else None
         if not (isinstance(data, dict) and data.get("more") and scan_stat):
             break
+    else:                                                                # the ceiling, not the end of the trash: said, so "not found" is not read as "gone"
+        sys.stderr.write(f"Note: the library's trash was read to its limit ({TRASH_MAX_PAGES * 50:,} items) without finding {sha[:12]}; it may still be deeper in the trash: restore it in the web interface\n")
+        sys.stderr.flush()
     return any(_revert_one(store, folder, sha, hit) for hit in hits[:TRASH_TRIES])        # an entry that does not hash right does not end the search
 
 
