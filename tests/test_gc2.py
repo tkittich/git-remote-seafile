@@ -68,6 +68,28 @@ class Gc2Case(unittest.TestCase):
         self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout.strip(), run_git(["rev-parse", "main"], self.src, self.env).stdout.strip())
 
 
+class ARestoreUnderARunningGc(Gc2Case):
+    """PLAN 5b, must (round 2, X1): the library is put back and written on while a ``gc`` works; the ``gc`` refuses to write on the new log and deletes nothing."""
+
+    def test_forget_stops_when_the_entry_it_started_from_is_no_longer_in_the_log(self):
+        from unittest.mock import patch
+        before = dict(self.files)
+        head = self.head()
+        real = gc2._old_enough
+        done: "list[int]" = []
+
+        def restore_then_judge(*args, **kwargs):
+            if not done:
+                done.append(1)
+                other = repolog.encode(head.seq, "", head.state, "f" * 32)              # a different entry 0: the library was restored and written on again
+                self.files[repolog.entry_path(REPO, head.seq)] = other
+            return real(*args, **kwargs)
+
+        with patch.object(gc2, "_old_enough", restore_then_judge), self.assertRaises(repolog.LogRolledBack):
+            gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.entry_time() + 40 * DAY)
+        self.assertEqual({k: v for k, v in self.files.items() if k.startswith(f"{REPO}/objects/")}, {k: v for k, v in before.items() if k.startswith(f"{REPO}/objects/")}, "nothing was deleted")
+
+
 class ForgetTests(Gc2Case):
     def test_nothing_that_is_not_old_enough_is_touched(self):
         before = dict(self.files)
