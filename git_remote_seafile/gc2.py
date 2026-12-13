@@ -543,8 +543,10 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
         for pack_path in live_files:
             for part in (pack_path, pack_path.with_suffix(".idx")):
                 shutil.copyfile(part, proof.local / part.name)
-        if proof.incomplete(sound):
-            report.note("the live packs would not hold everything the branches reach; nothing was moved")
+        missing_refs = sorted(proof.incomplete(sound))
+        if missing_refs:
+            report.note("the live packs would not hold everything the branches reach; nothing was moved "
+                        f"(the ref{'s' if len(missing_refs) > 1 else ''} that {'need' if len(missing_refs) > 1 else 'needs'} it: {', '.join(missing_refs[:3])}{' and more' if len(missing_refs) > 3 else ''}; `repair` looks at them)")
             return
         uploaded = [push2.upload_pack(client, repo_id, folder, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], head.top + 1)
                     for p in live_files + removed_files]
