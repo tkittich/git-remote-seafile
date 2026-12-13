@@ -341,8 +341,9 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
 
 
 def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None],
-            sleep: Callable[[float], None] = time.sleep, allow_low_disk: bool = False) -> str:
-    """Do it.  Returns a sentence for the person; raises :class:`UpgradeError` when it cannot go on."""
+            sleep: Callable[[float], None] = time.sleep, allow_low_disk: bool = False, confirm: "Callable[[str], bool] | None" = None) -> str:
+    """Do it.  Returns a sentence for the person; raises :class:`UpgradeError` when it cannot go on.  *confirm* is asked, before the lock and the rename that cannot be undone, whether to
+    go on when branches are already missing objects (the walk has read every pack by then); ``None`` goes on after saying so."""
     base = repo_path.rstrip("/")
     state, lines = describe(client, repo_id, base)
     if state == "upgraded":
@@ -380,6 +381,14 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         walk = _Walk(client, repo_id, tmp)
         say("Reading every packfile and checking every branch...")
         walk.add(f"{base}/objects/pack", packs, idx)
+        seen_refs, seen_side = _merge_sources([_refs_of(source) for source in sources], walk)
+        missing = sorted(walk.incomplete({**seen_refs, **seen_side}))
+        if missing:
+            shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
+            warning = f"{len(missing)} branch(es) or tag(s) are already missing objects ({shown}); they will be recorded as broken, and nothing can bring the objects back"
+            say(f"Warning: {warning}.")
+            if confirm is not None and not confirm(f"{warning}. Go on with the upgrade?"):
+                raise UpgradeError("not started: nothing was changed")
         say("Locking out older versions...")
         fence2.put_ticket(client, repo_id, base)
         _wait_for_old_clients(client, repo_id, base, say, sleep)

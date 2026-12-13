@@ -571,7 +571,15 @@ def _cmd_upgrade(rest: list[str]) -> int:
             print("Nothing was changed.")
             return 1
     try:
-        print(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say))
+        def confirm(question: str) -> bool:
+            if "--yes" in rest:
+                return True
+            try:
+                return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+            except EOFError:
+                return False
+
+        print(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say, confirm=confirm))
     except (upgrade2.UpgradeError, SeafileAPIError) as ex:
         return _error(str(ex))
     return 0

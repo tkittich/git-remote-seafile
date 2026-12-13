@@ -184,6 +184,19 @@ class UpgradeTests(UpgradeCase):
         self.assertIn("recorded as broken", done.stdout)
         self.assertTrue(self.head().state.broken)
 
+    def test_a_person_who_says_no_to_broken_refs_leaves_the_repository_as_it_was(self):
+        packs = sorted(p for p in self.files if p.startswith(f"{REPO}/objects/pack/") and p.endswith(".pack"))
+        del self.files[packs[-1]]
+        del self.files[packs[-1][:-5] + ".idx"]
+        said: "list[str]" = []
+        asked: "list[str]" = []
+        with self.assertRaises(upgrade2.UpgradeError):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=said.append, sleep=lambda s: None, confirm=lambda q: asked.append(q) or False)
+        self.assertEqual(len(asked), 1)
+        self.assertTrue(any("already missing objects" in line for line in said))
+        self.assertTrue(any(p.startswith(f"{REPO}/refs/") for p in self.files), "nothing was moved: the old refs are still where they were")
+        self.assertFalse(any(p.startswith(f"{REPO}/log/") for p in self.files))
+
 
 class RerunTests(UpgradeCase):
     def test_a_failure_after_the_refs_moved_is_finished_by_running_it_again(self):
