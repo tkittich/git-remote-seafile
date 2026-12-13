@@ -138,10 +138,12 @@ class ForgetIsNotGuessing(Gc2Case):
         folder = f"{REPO}/payload2-adopt-0-abcd0123"
         self.client.mkdir_p(self.rid, folder)
         self.client.upload_file(self.rid, folder, "x", b"y", replace=False)
-        from unittest.mock import patch
-        with patch.object(gc2, "_entry_times", lambda *a: {n: 0.0 for n in a[3]}), patch.object(gc2, "_old_enough", lambda *a, **k: True):
-            gc2.sweep(self.client, self.rid, REPO, gc2.Report(), folders=False)
+        repolog.commit(self.client, self.rid, REPO, lambda s: s)          # entry 1, so that the floor can rise above the folder's start
+        late = self.entry_time(1) + 100 * DAY
+        gc2.sweep(self.client, self.rid, REPO, gc2.Report(), now=late, folders=False)
         self.assertIn(f"{folder}/x", self.files)
+        gc2.sweep(self.client, self.rid, REPO, gc2.Report(), now=late)
+        self.assertNotIn(f"{folder}/x", self.files, "the owner's sweep takes it, so the run above had something to leave")
 
     def test_the_sweep_never_deletes_the_list_the_head_names_as_what_the_last_cleanup_saw(self):
         from dataclasses import replace
