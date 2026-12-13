@@ -103,7 +103,11 @@ def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Any) -> None:
     elif args.dry_run:
         p.line(f"a backup copy of the store's folder ({_size(backup.total(backup.tree(store.client, store.repo_id, store.root)))}) is made first")
     elif not backup.existing(store.client, store.repo_id, store.root):
-        copied = backup.copy(store.client, store.repo_id, store.root, say=p.line)
+        def still_the_old_store() -> None:
+            if store.locked_now():
+                raise StoreError("another machine upgraded this store while it was being copied: run the command again (an unfinished copy may be beside the store; delete it)")
+
+        copied = backup.copy(store.client, store.repo_id, store.root, say=p.line, confirm=still_the_old_store)
         p.line(backup.steps(store.root, copied))
 
 

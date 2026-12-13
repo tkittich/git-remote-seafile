@@ -36,12 +36,12 @@ def way_back(days: "int | None") -> "tuple[str, str]":
     """``(refusal, warning)`` for a change that cannot be undone by the tool: the library's history is the way back, so no history (or a setting that cannot be read: "cannot tell" is
     not "kept") refuses, and a short one warns.  Either may be ``""``."""
     how = ("as the library's owner, set it in the web interface (the library's History Setting: keep 30 days) or run "
-           f"`git-remote-seafile doctor <url> --set-history {RECOMMENDED_HISTORY_DAYS}`, then run this again")
+           f"`git-remote-seafile doctor <url> --set-history {RECOMMENDED_HISTORY_DAYS}`")
     if not isinstance(days, int) or isinstance(days, bool):
-        return ("this account cannot read how much history the library keeps (only the owner can), so it cannot be told that there would be a way back. "
-                "Ask the library's owner to run it; or, when the owner has confirmed that history is kept, add --no-way-back"), ""
+        return ("this account cannot read how much history the library keeps (only the owner can), so it cannot be told that there would be a way back; "
+                "ask the library's owner"), ""
     if days == 0:
-        return f"the library keeps no history, so there would be no way back: {how}. To go on with no way back, add --no-way-back", ""
+        return f"the library keeps no history, so there would be no way back: {how}", ""
     if 0 < days < UPGRADE_HISTORY_COMFORT_DAYS:
         return "", f"the library keeps only {days} day(s) of history: a problem found later than that cannot be taken back; {how}"
     return "", ""

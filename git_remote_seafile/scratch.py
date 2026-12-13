@@ -61,7 +61,7 @@ def scratch_shortfall(needed: int, where: str | None = None) -> str | None:
     return (
         f"it needs about {format_bytes(needed)} of scratch space in {place} and "
         f"{format_bytes(free)} is free; free some space or point TMPDIR (TEMP on Windows) "
-        "elsewhere, or pass --allow-low-disk to try anyway"
+        "elsewhere"
     )
 
 

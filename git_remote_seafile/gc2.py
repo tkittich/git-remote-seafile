@@ -30,6 +30,9 @@ _START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
 SWEEP_WINDOW = 2000          # entries read at a time when looking for the newest one over 90 days old
 
 
+NO_SERVER_CLOCK = "the server sends no Date header, so it cannot be told how old anything is by two clocks: nothing is deleted by age"
+
+
 @dataclass
 class _Clocks:
     """"Now" by two clocks that do not share a fault: the server's (its ``Date`` header, set against the times it lists on files) and this machine's.
@@ -54,7 +57,7 @@ def _old_enough(client: SeafileClient, repo_id: str, base: str, report: "Report"
     """Whether *age* has passed since entry *seq*, by the server's listed time AND by the clock of the machine that wrote the entry.  The second is read only when
     the first says yes, and an entry with no clock of its own (``at`` 0) is judged by the first alone."""
     if clocks.server == float("-inf"):
-        report.wait("the server sends no Date header, so it cannot be told how old anything is by two clocks: nothing is deleted by age")
+        report.wait(NO_SERVER_CLOCK)
         return False
     if clocks.server - listed < age:
         return False
@@ -79,7 +82,8 @@ class Report:
     def wait(self, text: str) -> None:
         if self.waiting is None:
             self.waiting = []
-        self.waiting.append(text)
+        if text not in self.waiting:
+            self.waiting.append(text)
 
     def note(self, text: str) -> None:
         if self.notes is None:
@@ -307,8 +311,12 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         return
     clocks = _Clocks.read(client, now)
     low = max(0, head.seq - SWEEP_WINDOW)
-    times = _entry_times(client, repo_id, base, set(range(low, head.seq + 1)))
-    while low > 0 and not any(clocks.server - t >= FLOOR_AGE for t in times.values()):
+    if clocks.server == float("-inf"):          # only a floor raised earlier still stands
+        report.wait(NO_SERVER_CLOCK)
+        times = {}
+    else:
+        times = _entry_times(client, repo_id, base, set(range(low, head.seq + 1)))
+    while times and low > 0 and not any(clocks.server - t >= FLOOR_AGE for t in times.values()):
         # More than a window of entries in 90 days: look further back until an old one is found, or the floor would never rise (review F9).
         earlier = max(0, low - SWEEP_WINDOW)
         times.update(_entry_times(client, repo_id, base, set(range(earlier, low))))

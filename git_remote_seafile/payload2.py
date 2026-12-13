@@ -197,8 +197,9 @@ def needed_by(run_git: Any, tips: "list[str]", parent_tips: "list[str]") -> "set
     # reachable already, whose payload a cleanup has taken out of use).
     commits: list[str] = []
     seen_commits: set[str] = set()          # a set: a list membership test made this quadratic in the number of commits
-    for args in (["rev-list", *tips, "--not", *parent_tips], ["rev-list", "--no-walk", *tips]):
-        out, err, code = run_git(args)
+    ranges = ((["rev-list", "--stdin"], [*tips, *(f"^{p}" for p in parent_tips)]), (["rev-list", "--no-walk", "--stdin"], tips))          # on stdin: a command line is too short for many refs
+    for args, revs in ranges:
+        out, err, code = run_git(args, input_bytes="".join(f"{r}\n" for r in revs).encode("ascii"))
         if code != 0:
             raise SeafileAPIError(f"git rev-list failed while checking large files: {err.decode('utf-8', 'replace').strip()[:200]}")
         for c in out.decode("ascii", "replace").split():

@@ -104,7 +104,7 @@ class WholeLibrary(TwoRepositories):
 class WhatGoesWrongInTheMiddle(TwoRepositories):
     def run_all(self, **options) -> "tuple[int, str]":
         said: "list[str]" = []
-        failed = upgrade_all.run(self.client, self.rid, "testlib", "", say=said.append, confirm=None, **options)
+        failed = upgrade_all.run(self.client, self.rid, ALL, "", say=said.append, confirm=None, **options)
         return failed, "\n".join(said)
 
     def test_too_little_quota_for_the_copies_starts_nothing(self):

@@ -60,23 +60,28 @@ def _places(folder: str, n: int) -> "tuple[str, str]":
     return parent, name + SUFFIX + tail
 
 
-def existing(client: Any, repo_id: str, folder: str) -> "str | None":
-    """The newest complete copy of *folder* an earlier run made, or ``None``."""
+def copies(client: Any, repo_id: str, folder: str) -> "list[tuple[str, bool]]":
+    """``(path, complete)`` of every copy of *folder* an earlier run made, oldest first; an incomplete one is what a stopped run left."""
     folder = folder.rstrip("/")
     parent = _places(folder, 1)[0]
     names = {str(e["name"]) for e in _listing(client, repo_id, parent) if e.get("type") == "dir"}
-    found = None
+    found = []
     n = 1
     while _places(folder, n)[1] in names:
         path = f"{parent}/{_places(folder, n)[1]}"
-        if any(e["name"] == DONE_FILE for e in _listing(client, repo_id, path)):
-            found = path
+        found.append((path, any(e["name"] == DONE_FILE for e in _listing(client, repo_id, path))))
         n += 1
     return found
 
 
-def copy(client: Any, repo_id: str, folder: str, *, skip: "tuple[str, ...]" = (), say: "Callable[[str], None]") -> str:
-    """Copy *folder* (without the top names in *skip*) beside itself under a name nothing has, check every file and size, and return the copy's path."""
+def existing(client: Any, repo_id: str, folder: str) -> "str | None":
+    """The newest complete copy of *folder* an earlier run made, or ``None``."""
+    return next((path for path, complete in reversed(copies(client, repo_id, folder)) if complete), None)
+
+
+def copy(client: Any, repo_id: str, folder: str, *, skip: "tuple[str, ...]" = (), say: "Callable[[str], None]", confirm: "Callable[[], None] | None" = None) -> str:
+    """Copy *folder* (without the top names in *skip*) beside itself under a name nothing has, check every file and size, and return the copy's path.  *confirm* is asked before the copy
+    is marked complete and raises when what was copied is not what should be kept."""
     folder = folder.rstrip("/")
     before = tree(client, repo_id, folder, skip)
     parent = _places(folder, 1)[0]
@@ -85,6 +90,8 @@ def copy(client: Any, repo_id: str, folder: str, *, skip: "tuple[str, ...]" = ()
     while _places(folder, n)[1] in taken:
         n += 1
     target = f"{parent}/{_places(folder, n)[1]}"
+    for earlier, complete in copies(client, repo_id, folder):
+        say(f"A {'copy' if complete else 'partial copy'} from an earlier run is at '{earlier.strip('/')}'; it counts against the quota: delete it when you do not need it.")
     say(f"Copying the folder as it is to {target} (inside the library; no data is sent)...")
     client.mkdir_p(repo_id, target)
     names = sorted({p.split("/", 1)[0] for p in before})
@@ -96,6 +103,8 @@ def copy(client: Any, repo_id: str, folder: str, *, skip: "tuple[str, ...]" = ()
         missing = sorted(set(before) - set(after))
         raise BackupError(f"the copy at {target} does not match the original ({len(missing)} file(s) missing"
                           f"{', for example ' + missing[0] if missing else ', or sizes differ'})")
+    if confirm is not None:
+        confirm()
     note = (f"A copy of {folder or 'this library'} as it was before the upgrade to git-remote-seafile 0.12, every file checked.\n"
             "To go back, use this folder with the old version, or rename the upgraded folder away and give this one its name.\n"
             "It counts against the library's quota: delete it when you are satisfied with the upgrade.\n")

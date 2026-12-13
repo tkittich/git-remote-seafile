@@ -10,16 +10,20 @@ from dataclasses import dataclass
 from typing import Any, Callable
 
 from . import backup, doctor2, upgrade2
-from .client import SeafileAPIError
 
 #: folders looked into before the search gives up: a library of code holds far fewer
 MAX_FOLDERS = 20_000
+
+
+#: what a repository holds: not looked into when the folder the search starts at is one itself
+_INSIDE = {"objects", "refs", "log", "lists2", "payload", "payload2", "lfs", ".git-lock.d"}
 
 
 @dataclass
 class Found:
     repositories: "list[str]"          # folder paths ("" is the library itself)
     stores: "list[str]"
+    skipped: "list[tuple[str, str]]"          # folders that look like a repository and are git's own, with the reason
 
 
 def _folders(entries: "list[dict[str, Any]]") -> "set[str]":
@@ -34,7 +38,7 @@ def _is_copy(name: str) -> bool:
 
 def find(client: Any, repo_id: str, start: str = "") -> Found:
     """The repositories and stores under *start*; neither is looked into, and backup copies are left out."""
-    found = Found([], [])
+    found = Found([], [], [])
     queue, looked = [start.rstrip("/")], 0
     while queue:
         folder = queue.pop(0)
@@ -49,18 +53,27 @@ def find(client: Any, repo_id: str, start: str = "") -> Found:
         if "objects" in folders and folders & {"refs", "log"}:
             inside = _folders([e for e in client.list_dir(repo_id, f"{folder}/objects", fresh=True) if isinstance(e, dict)])
             if inside & {"pack", "pack2"}:
+                reason = upgrade2.git_folder(client, repo_id, folder) if "log" not in folders else None
+                if reason:
+                    found.skipped.append((folder, reason))
+                    continue
                 found.repositories.append(folder)
-                continue
+                if folder != start.rstrip("/"):          # the folder named, or the library itself, may hold others beside its own files
+                    continue
+                folders = {n for n in folders if n not in _INSIDE and not n.startswith("refs.pre2-")}
         queue.extend(f"{folder}/{name}" for name in sorted(folders) if not _is_copy(name) and name != ".git-lock.d")
     return found
 
 
-def run(client: Any, repo_id: str, library: str, start: str, *, say: Callable[[str], None], confirm: "Callable[[str], bool] | None",
-        dry_run: bool = False, no_backup: bool = False, allow_low_disk: bool = False) -> int:
+def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str], None], confirm: "Callable[[str], bool] | None",
+        dry_run: bool = False, no_backup: bool = False) -> int:
     """Show every repository of the library and, unless *dry_run*, convert the old ones after one question.  Returns the number that failed."""
     say("Looking for repositories and file stores...")
     found = find(client, repo_id, start)
-    url = f"seafile://{library}"
+    def at(folder: str) -> str:          # as typed back into a shell; *url* is what the person typed, without the folder
+        full = url + folder
+        return f'"{full}"' if " " in full else full
+
     old: "list[str]" = []
     needed = 0
     failed: "list[str]" = []
@@ -69,37 +82,39 @@ def run(client: Any, repo_id: str, library: str, start: str, *, say: Callable[[s
         try:
             state, lines = upgrade2.describe(client, repo_id, folder)
             if state == "old":
-                size = 0 if no_backup else backup.total(backup.tree(client, repo_id, folder, (".git-lock.d",)))
+                size = upgrade2.room_needed(client, repo_id, folder, no_backup)
                 needed += size
                 old.append(folder)
-                say(f"  {name}: old format" + (f", {size:,} bytes to copy first" if size else ""))
+                say(f"  {name}: old format" + (f", {size:,} bytes to copy" if size else "") + (" (the library itself)" if not folder else ""))
             elif state == "strays":
                 old.append(folder)
                 say(f"  {name}: converted, and an older version wrote into it since")
             else:
                 say(f"  {name}: {'already converted' if state == 'upgraded' else 'empty'}")
-        except (upgrade2.UpgradeError, SeafileAPIError) as exc:
+        except Exception as exc:          # noqa: BLE001 - one repository that cannot be looked at must not hide the rest
             failed.append(name)
             say(f"  {name}: cannot be looked at ({exc})")
+    for folder, reason in found.skipped:
+        say(f"  {url}{folder}: left alone, a git folder copied into the library ({reason})")
     for folder in found.stores:
-        say(f"  {url}{folder}: a file store, converted with: sfblob init {url}{folder} ; sfblob upgrade")
+        say(f"  {url}{folder}: a file store, converted with: sfblob init {at(folder)} ; sfblob upgrade")
     if not found.repositories:
         say("No repository was found.")
     if not old:
         return len(failed)
     if needed:
-        say(f"The copies need {needed:,} bytes of quota in all.")
+        say(f"The upgrades copy {needed:,} bytes inside the library in all.")
         short = upgrade2.quota_short(client, needed)
         if short:
-            say(f"Warning: {short}: free space first, or add --no-backup")
+            say(f"Warning: {short}: free space first" + ("" if no_backup else ", or add --no-backup"))
             if not dry_run:
                 raise upgrade2.UpgradeError("not started: " + short)
     if dry_run:
         for folder in old:
             say(f"Checking {url}{folder}...")
             try:
-                say("  " + upgrade2.upgrade(client, repo_id, folder, say=lambda line: say("  " + line), check_only=True, no_backup=no_backup, allow_low_disk=allow_low_disk))
-            except (upgrade2.UpgradeError, SeafileAPIError) as exc:
+                say("  " + upgrade2.upgrade(client, repo_id, folder, say=lambda line: say("  " + line), check_only=True, no_backup=no_backup))
+            except Exception as exc:          # noqa: BLE001 - said, counted, and the others are still looked at
                 failed.append(url + folder)
                 say(f"  would not go through: {exc}")
         stopped = sum(1 for name in failed if name[len(url):] in old)
@@ -110,12 +125,12 @@ def run(client: Any, repo_id: str, library: str, start: str, *, say: Callable[[s
     for number, folder in enumerate(old, 1):
         say(f"[{number}/{len(old)}] {url}{folder}")
         try:
-            say(upgrade2.upgrade(client, repo_id, folder, say=say, confirm=confirm, no_backup=no_backup, allow_low_disk=allow_low_disk))
+            say(upgrade2.upgrade(client, repo_id, folder, say=say, confirm=confirm, no_backup=no_backup))
             bad = [text for level, text in (doctor2.check(client, repo_id, folder) or []) if level == "FAIL"]
             if bad:
                 failed.append(url + folder)
                 say(f"Error: {url}{folder} was converted and then did not check: {bad[0]}")
-        except (upgrade2.UpgradeError, SeafileAPIError) as exc:
+        except Exception as exc:          # noqa: BLE001 - said, counted, and the next one still runs
             failed.append(url + folder)
             say(f"Error: {url}{folder} was not converted: {exc}")
     converted = len(old) - sum(1 for name in failed if name[len(url):] in old)

@@ -193,23 +193,29 @@ class UpgradeTests(UpgradeCase):
         self.assertIn("recorded as lost", done.stdout)
         self.assertEqual(self.head().state.lost, (hashlib.sha256(b"gone").hexdigest(),))
 
-    def test_lost_large_files_and_a_tight_quota_are_shown_before_anything_is_locked(self):
+    def test_lost_large_files_are_shown_before_anything_is_locked(self):
         self._vault_with([b"aaaa"], [b"aaaa", b"gone"])
         asked: "list[str]" = []
-        with patch.object(upgrade2, "_quota_warning", lambda client, copied: f"the upgrade copies {copied:,} bytes inside the library"), self.assertRaises(upgrade2.UpgradeError):
+        with self.assertRaises(upgrade2.UpgradeError):
             upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None, confirm=lambda q: asked.append(q) or False)
         self.assertEqual(len(asked), 1)
         self.assertIn("1 large file(s) that old snapshots name are already gone", asked[0])
-        self.assertIn("copies", asked[0])
         self.assertTrue(any(p.startswith(f"{REPO}/refs/") for p in self.files), "nothing was moved")
 
-    def test_a_quota_with_no_room_for_the_copies_is_warned_about_and_a_quota_that_fits_is_not(self):
+    def test_a_quota_with_no_room_for_the_copies_starts_nothing_and_one_that_fits_does(self):
         from git_remote_seafile.snapshot import payload_guards
         with patch.object(payload_guards, "_account_quota", lambda client: (90, 100)):
-            self.assertIn("this account's quota has 10 free", upgrade2._quota_warning(self.client, 50))
-            self.assertIsNone(upgrade2._quota_warning(self.client, 5))
+            self.assertIn("the quota has 10 free", upgrade2.quota_short(self.client, 50))
+            self.assertIsNone(upgrade2.quota_short(self.client, 5))
         with patch.object(payload_guards, "_account_quota", lambda client: None):
-            self.assertIsNone(upgrade2._quota_warning(self.client, 10**15))
+            self.assertIsNone(upgrade2.quota_short(self.client, 10**15))
+        need = upgrade2.room_needed(self.client, self.rid, REPO, False)
+        only_backup = need - upgrade2.room_needed(self.client, self.rid, REPO, True)
+        before = dict(self.files)
+        with patch.object(payload_guards, "_account_quota", lambda client: (0, only_backup)):          # the backup alone fits, the pack copies do not
+            with self.assertRaisesRegex(upgrade2.UpgradeError, "not started: the upgrade copies"):
+                upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None)
+        self.assertEqual(self.files, before)
 
     def test_a_copy_a_cleanup_had_set_aside_is_taken_in_too_and_counts_as_present(self):
         self._vault_with([], [b"aside"], aside=[b"aside"])
@@ -620,8 +626,8 @@ class TheWayBack(UpgradeCase):
         packs = {p: len(v) for p, v in self.files.items() if p.startswith(f"{REPO}/objects/pack/")}
         for path in list(packs)[:2]:          # as a stopped run leaves them: already in pack2
             self.files[path.replace("/objects/pack/", "/objects/pack2/")] = self.files[path]
-        with patch.object(upgrade2, "_quota_warning", lambda client, copied: asked.append(copied) or None):
-            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None, check_only=True)
+        with patch.object(upgrade2, "quota_short", lambda client, needed: asked.append(needed) or None):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None, check_only=True, no_backup=True)
         self.assertEqual(asked, [sum(packs.values()) - sum(list(packs.values())[:2])])
 
     def test_a_dry_run_says_the_size_and_changes_nothing(self):

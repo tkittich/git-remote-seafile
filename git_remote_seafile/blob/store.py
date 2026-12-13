@@ -328,6 +328,11 @@ class Store:
             self.check_root(create=False)
         return LOCK in self.marker.get("ro_compat", [])
 
+    def locked_now(self) -> bool:
+        """``locked``, from the marker as it is on the server this moment: another machine may have upgraded the store since it was opened."""
+        self._read_marker()
+        return LOCK in self.marker.get("ro_compat", [])
+
     def lock(self) -> None:
         """Put ``LOCK`` into the marker, and prove it by reading the marker back."""
         if self.locked:

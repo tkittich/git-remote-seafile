@@ -30,7 +30,7 @@ from .library_setup import (
     history_finding,
     looks_like_library_id,
 )
-from .url import mask_url, parse_seafile_url
+from .url import mask_url
 
 
 # (name, usage, summary, options) for every subcommand, in listing order.
@@ -333,10 +333,10 @@ def _mention_backup(helper: RemoteHelper) -> None:
     from . import backup
 
     try:
-        copied = backup.existing(helper.client, helper.repo_id, helper.repo_path)
-        if copied:
+        for copied, complete in backup.copies(helper.client, helper.repo_id, helper.repo_path):
             size = backup.total(backup.tree(helper.client, helper.repo_id, copied))
-            print(f"Note: the copy from before the upgrade is still at '{copied.strip('/')}' ({size:,} bytes of the quota): delete it when you are satisfied.")
+            what = "the copy from before the upgrade is still" if complete else "a partial copy that a stopped upgrade left is"
+            print(f"Note: {what} at '{copied.strip('/')}' ({size:,} bytes of the quota): delete it when you are satisfied.")
     except SeafileAPIError as ex:
         print(f"Warning: the copy from before the upgrade could not be looked for ({ex}).")
 
@@ -614,12 +614,14 @@ def _upgrade_all(url: str, rest: list[str]) -> int:
     try:
         helper = RemoteHelper("upgrade", url)
         start = "" if helper.path_defaulted else helper.repo_path
-        library = parse_seafile_url(url).library_name
+        base = url.rstrip("/")
+        if not helper.path_defaulted:
+            base = base.removesuffix(start)
         def say(line: str) -> None:          # the list is what was asked for, so it goes to stdout
             print(line, flush=True)
 
-        failed = upgrade_all.run(helper.client, helper.repo_id, library, start, say=say, confirm=confirm, dry_run=checking,
-                                 no_backup="--no-backup" in rest, allow_low_disk="--allow-low-disk" in rest)
+        failed = upgrade_all.run(helper.client, helper.repo_id, base, start, say=say, confirm=confirm, dry_run=checking,
+                                 no_backup="--no-backup" in rest)
     except Exception as ex:          # noqa: BLE001 - whatever stops the search or the run is said, with the exit code
         return _error(str(ex))
     return 1 if failed else 0
