@@ -111,6 +111,8 @@ Seafile's own sharing decides who may do what: an account with read-only permiss
 
 A 0.11 store holds objects and **pins** (lists of hashes), and no names. `sfblob upgrade` makes it readable here:
 
+Before it stops 0.11 from writing, `upgrade` copies the store's folder beside itself (`<store>.pre-0.12`), checks every file, and says how to go back: point 0.11 at the copy, or rename the folders. Delete the copy when you are satisfied: it counts against the quota. `--no-backup` skips it.
+
 ```
 sfblob upgrade --dry-run            # what would be named
 sfblob upgrade                      # writes the names

@@ -10,7 +10,7 @@ For anyone on 0.10.0 to 0.10.23. 0.12 changes how a repository is stored, so **e
 
 ### How to upgrade
 
-1. **Keep a way back.** `upgrade` checks that the library keeps history and refuses to start if it does not; `upgrade <url> --dry-run` says whether it would go through, and changes nothing. See [Taking an upgrade back](#taking-an-upgrade-back).
+1. **Nothing to prepare for the way back:** `upgrade` copies the repository's folder inside the library before it changes anything ([Taking an upgrade back](#taking-an-upgrade-back)). The copy needs quota for one more of the repository. `upgrade <url> --dry-run` says whether it would go through, and how large the copy is, and changes nothing.
 2. **Stop scheduled jobs** (snapshot and gc tasks) on every machine that uses the repository.
 3. **Install 0.12 on every machine**, the way you installed it before:
 
@@ -74,7 +74,7 @@ For anyone on 0.11.x. **0.11 does not have the fix of 0.10.9:** pushing a branch
 
 ### How to upgrade
 
-1. **Keep a way back.** Both conversions below refuse to start when the library keeps no history. See [Taking an upgrade back](#taking-an-upgrade-back).
+1. **Check the quota.** Both conversions below first copy the folder inside the library, so that there is a way back ([Taking an upgrade back](#taking-an-upgrade-back)); each copy counts against the quota.
 2. **Stop scheduled jobs**, and stop writing to file stores from every machine.
 3. **Install 0.12 on every machine** (the commands of step 3 under Coming from 0.10).
 4. **Convert each repository once:** `git-remote-seafile upgrade seafile://<library>/<path>` (what it does is step 4 above). What your last large-file cleanup recorded about branches and tags comes along.
@@ -121,13 +121,20 @@ The points under "What else behaves differently" above apply to you too.
 
 ## Taking an upgrade back
 
-The way back is the library's history, and it lasts as long as the library keeps history (30 days is a good setting). Tried on Seafile CE and Pro 13.0, for a repository and for a file store:
+Before it changes anything, `upgrade` (and `sfblob upgrade`) copies the folder beside itself inside the library, checks every file and size, and says where: `proj` is also at `proj.pre-0.12`. No data is sent. The copy is a repository (or store) of the old version, as it was at the moment old versions were locked out. Tried on Seafile CE and Pro 13.0: 0.10.23 clones and pushes to the copy, and 0.11 uses a copied store.
 
-1. In the web interface, **rename** the repository's folder (`proj` to `proj-upgraded`, say).
-2. Open the library's **history**, pick the entry from before the upgrade (the upgrade prints the time), and **restore** the folder `proj`.
-3. Put the old version back on the machines. It clones and pushes as before, and you can upgrade again later.
+**To go back**, do either:
 
-**Restoring the folder without renaming it first does not work**: the server puts back what was removed and keeps what was added, so the repository stays upgraded. What was pushed or stored after the upgrade is not in the restored folder (it is in the renamed one, and in the clones that fetched it). A repository that is the whole library (`seafile://library`) can only be taken back by restoring the whole library.
+- **Point the old version at the copy:** `git remote set-url origin seafile://<library>/<path>.pre-0.12` in each clone; or
+- **Give the copy the old name:** in the web interface rename `proj` to `proj-upgraded`, then `proj.pre-0.12` to `proj`. Remotes, scheduled jobs and settings work as before.
+
+Then put the old version back on the machines. What was pushed or stored **after** the upgrade is not in the copy: it is in the upgraded folder and in the clones that fetched it, and a clone can push it again with the old version.
+
+**When you are satisfied, delete the copy** in the web interface: it counts against the library's quota (during the first month the upgrade also keeps the old files inside the upgraded folder, so plan for about three times the repository).
+
+A repository that is the whole library (`seafile://library`) is copied into the folder `pre-0.12-backup` inside it.
+
+`--no-backup` skips the copy, for a quota that cannot hold it. Then only the library's history can take the upgrade back: as the owner, rename the folder first, then restore it from the history entry from before the upgrade (restoring without renaming does not undo it).
 
 ## Release by release
 
