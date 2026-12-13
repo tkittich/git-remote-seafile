@@ -166,6 +166,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     named = {p.name for p in state.packs} | {i.name for i in state.indexes}
     live_objects: "set[str] | None" = None
     settled: "dict[str, set[str]]" = {}          # list -> names that need no delete (left alone on purpose)
+    batches: "dict[str, list[str]]" = {}          # folder -> the file names to delete from it, sent a folder at a time
     for item in work:
         settled[item.name] = set()
         for name in lists[item.name]:
@@ -197,8 +198,13 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                 report.note(f"{name} is named by the log again: left alone")
                 settled[item.name].add(name)
                 continue
-            if _delete(client, repo_id, f"{base}/{name}"):
-                report.deleted += 1
+            if name.endswith("/"):
+                if _delete(client, repo_id, f"{base}/{name}"):
+                    report.deleted += 1
+            else:
+                folder, _, last = f"{base}/{name}".rpartition("/")
+                batches.setdefault(folder, []).append(last)
+    report.deleted += _delete_batches(client, repo_id, batches, report)
     # A fresh listing of each folder touched decides what is gone.
     listings: "dict[str, set[str] | None]" = {}          # None: the folder could not be listed, so every name in it counts as still there
 
@@ -239,6 +245,31 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         if not _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{item.name}"):
             report.note(f"the list file {item.name} could not be deleted; the sweep removes it once the floor has passed it")
     say(f"Forgot {report.forgotten} retired list(s), deleted {report.deleted} file(s).")
+
+
+#: Names sent in one batch delete: one request and one library commit for all of them (a 100,000-file forget is about a thousand commits instead of a hundred thousand)
+DELETE_BATCH = 100
+
+
+def _delete_batches(client: SeafileClient, repo_id: str, batches: "dict[str, list[str]]", report: Report) -> int:
+    """Delete the named files of each folder a batch at a time.  Only names a fresh listing shows as **files** are sent (a folder of that name would go with its tree), and nothing here says what
+    is gone: the caller lists every folder again and a list is dropped only when its names are absent from that listing."""
+    sent = 0
+    for folder, leaves in sorted(batches.items()):
+        try:
+            files = {str(e.get("name")) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
+        except (SeafileAPIError, OSError) as exc:
+            report.note(f"{folder} could not be listed ({exc}); nothing in it was deleted in this run")
+            continue
+        wanted = [n for n in leaves if n in files]
+        for start in range(0, len(wanted), DELETE_BATCH):
+            chunk = wanted[start:start + DELETE_BATCH]
+            try:
+                if client.batch_delete_files(repo_id, folder, chunk):
+                    sent += len(chunk)
+            except (SeafileAPIError, OSError) as exc:
+                report.note(f"{len(chunk)} file(s) of {folder} could not be deleted in one request ({exc}); the next gc tries again")
+    return sent
 
 
 def _delete(client: SeafileClient, repo_id: str, path: str) -> bool:

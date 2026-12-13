@@ -197,5 +197,39 @@ class AVaultOfAnySizeCanBeIndexed(_Log):
         self.assertEqual(payload2.write_indexes(self.client, self.rid, REPO, 5, []), [])
 
 
+class DeletesGoAFolderAtATime(unittest.TestCase):
+    """Round 3, C5/B(a): one request and one library commit for up to 100 names of a folder, and a folder that has a pack's name is never sent."""
+
+    def test_250_files_and_a_folder_are_three_requests_and_the_folder_stays(self):
+        calls: "list[tuple[str, int]]" = []
+
+        class Client:
+            def list_dir(self, repo, folder, fresh=False):
+                return [{"name": f"f{i}", "type": "file"} for i in range(250)] + [{"name": "adir", "type": "dir"}]
+
+            def batch_delete_files(self, repo, folder, names):
+                calls.append((folder, len(names)))
+                assert "adir" not in names
+                return True
+
+        report = gc2.Report()
+        sent = gc2._delete_batches(Client(), "r", {"/x/pack2": [f"f{i}" for i in range(250)] + ["adir"]}, report)
+        self.assertEqual((sent, [n for _f, n in calls]), (250, [100, 100, 50]))
+
+    def test_a_folder_that_cannot_be_listed_is_said_and_nothing_in_it_is_sent(self):
+        from git_remote_seafile.client import SeafileAPIError
+
+        class Client:
+            def list_dir(self, repo, folder, fresh=False):
+                raise SeafileAPIError("502")
+
+            def batch_delete_files(self, *a):
+                raise AssertionError("must not be called")
+
+        report = gc2.Report()
+        self.assertEqual(gc2._delete_batches(Client(), "r", {"/x": ["a"]}, report), 0)
+        self.assertTrue(report.notes)
+
+
 if __name__ == "__main__":
     unittest.main()

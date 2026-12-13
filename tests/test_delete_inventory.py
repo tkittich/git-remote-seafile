@@ -47,6 +47,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("cli.py", "_doctor_history", "set_history_limit"): (1, "shared", "residual", "the library's history length, when the operator passes --set-history: a shorter one shortens every recovery"),
     ("cli.py", "_doctor", "delete_entry"): (1, "own", "safe", "the doctor's probe file"),
     ("cli.py", "_doctor", "overwrite"): (1, "own", "safe", "the doctor's probe file"),
+    ("gc2.py", "_delete_batches", "batch_delete_files"): (1, "own", "safe", "names of a retired list that an entry read back as ours no longer names, a fresh listing showing each as a file, a folder at a time; what is gone is decided by a listing after, never by the answer"),
     ("gc2.py", "_delete", "delete_entry"): (1, "folder", "residual", "a refs.pre2- folder (the allowlist) named by a hash-checked retired list that an entry read back as ours no longer names; the name is never used again, so a late or repeated delete removes nothing newer (3.6)"),
     ("gc2.py", "_delete", "delete_file_checked"): (1, "own", "safe", "an old pack or index (the allowlist) named by a hash-checked retired list that an entry read back as ours no longer names, or an unnamed upload below the floor (3.6); a folder under the name is refused"),
     ("upgrade2.py", "_rename_refs", "rename_dir"): (1, "folder", "residual", "refs/ moved aside under a name nobody has used, after the lock ticket and the wait for older versions: nothing is removed, a late write by an older version lands in the moved folder and is read from there (3.5)"),
