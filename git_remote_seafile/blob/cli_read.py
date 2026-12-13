@@ -224,7 +224,10 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     apart_count: "dict[str, int]" = {}
     me = placement.account(store)                                                            # who wrote what is worked out for every get: -o DIR chooses the place, never the execute bit
     if me is None:
-        p.note("Note: the server did not say which account this is, so files another account wrote could not be told apart; they are restored in place as always")
+        if not args.output:          # nobody's file can be told apart, so none is put in place (round 4, F7)
+            raise Refusal("account", "the server did not say which account this is, so files another account wrote cannot be told apart; nothing was written",
+                          "run it again, or put the copies in a folder of your choice: sfblob get NAME -o DIR")
+        p.note("Note: the server did not say which account this is, so no file is made runnable")
     else:
         place = placement.read(store, st, view, me, name)
     for typed, tgt in plans:
@@ -316,7 +319,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                     os.utime(tpath, ns=(mtime_ns, mtime_ns))
                 except (OverflowError, ValueError):                                          # a record may carry any integer
                     p.note(f"Note: {stored}: its stored time is not one this system can set; the file is restored with the time of now")
-                if executable and flavor == "posix" and not (place is not None and stored in place.foreign):          # another account's file is never made runnable by a get
+                if executable and flavor == "posix" and place is not None and stored not in place.foreign:          # another account's file is never made runnable by a get
                     tpath.chmod(with_execute_bits(tpath.stat().st_mode))
             except (SeafileConnectionError, StoreTransportError) as exc:
                 problems.append(f"{stored}: the connection failed: {exc}")

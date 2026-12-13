@@ -3,6 +3,7 @@ runnable; everything else under ``<store>-from-<account>/``.  Run with ``unittes
 
 from __future__ import annotations
 
+import shutil
 import os
 import pathlib
 import sys
@@ -108,6 +109,14 @@ class ThePlacement(_Cli):
         self.sf("get", "docs/tool.sh")
         self.assertFalse(os.access(script, os.X_OK))
 
+    def test_a_get_that_cannot_tell_who_it_is_writes_nothing_without_o(self):
+        self.me = None
+        shutil.rmtree(self.home / "docs", ignore_errors=True)
+        code, out, err = self.sf("get", ".")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("did not say which account", out + err)
+        self.assertFalse((self.home / ".bashrc").exists())
+
     def test_a_file_asked_for_with_o_goes_where_the_person_said(self):
         out_dir = self.elsewhere / "back"
         out_dir.mkdir()
@@ -118,6 +127,11 @@ class ThePlacement(_Cli):
 
 
 class TheRuleFailsClosed(unittest.TestCase):
+    def test_a_windows_short_name_is_risky(self):
+        for path in ("Documents/WINDOW~1/profile.ps1", "APPDAT~1/Local/x", "docs/STARTU~2.EXT/x", "a/Startup./x"):
+            self.assertTrue(placement.risky(path), path)
+        self.assertFalse(placement.risky("docs/report~final.txt"))
+
     """Round 3, F6: a writer the server did not name is not this account, and a top folder counts only while this account still has a file in it."""
 
     def test_an_unknown_writer_goes_apart(self):

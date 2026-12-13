@@ -33,6 +33,8 @@ class DismissLate(_Cli):
         before = {k for k in self.stub.files[self.rid] if "/layers/" in k}
         code, out, err = self.sf("status", "--repair", "--yes")
         self.assertEqual(code, 0, out + err)
+        self.assertIn("only these layers hold", out)
+        self.assertIn("f0.txt", out)
         after = {k for k in self.stub.files[self.rid] if "/layers/" in k}
         self.assertTrue(before < after and len(after) == len(before) + 1, "one layer is added and none is removed")
         self.assertEqual(self.verdict(), "free")

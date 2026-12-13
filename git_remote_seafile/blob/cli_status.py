@@ -197,6 +197,17 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     return deleted
 
 
+def _only_late(st: Any, pick: "list[Any]") -> "list[str]":
+    """What no counted layer names and these late ones do: the files a dismissal gives up, so the person agrees to names and sizes, not to a number (round 4, F10)."""
+    kept = {ent[0] for layer in st.valid_layers() for ent in ov.entries_of(layer).values()}
+    lost = {path: ent[1] for layer in pick for path, ent in ov.entries_of(layer).items() if ent[0] not in kept}
+    if not lost:
+        return ["  no file is only in these layers"]
+    shown = [f"    {path}  {_size(size)}" for path, size in sorted(lost.items())[:20]]
+    more = [f"    ... and {len(lost) - 20} more"] if len(lost) > 20 else []
+    return [f"  {_n(len(lost), 'file')} ({_size(sum(lost.values()))}) only these layers hold, which would be freed:", *shown, *more]
+
+
 def _dismiss_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: bool) -> int:
     """``status --repair`` also dismisses late layers: one empty layer that names the late layers in ``supersedes`` (a record kind that exists already, so nothing in the format changes).  Only when most layers
     are on time: a store that was copied or synced has nearly every layer late, and that is what the guard is for."""
@@ -213,6 +224,8 @@ def _dismiss_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_
         raise Refusal("late-layers", f"{len(unreplaced)} of {valid + len(unreplaced)} layers are listed after their own date: that is a store that was copied or synced, not puts that were killed",
                       "restore the store from the library's history, or ask for help: nothing was changed")
     require_write(store)
+    for line in _only_late(st, pick):
+        p.line(line)
     p.line(f"  {_n(len(pick), 'late layer')} would stop being counted; what only they name is freed after the store's wait")
     if dry_run:
         return 0
@@ -242,14 +255,15 @@ def _still_unreadable(writer: OverlayWriter, found: "dict[str, Any]") -> str:
 
 
 def _is_garbage(data: bytes) -> bool:
-    """Whether *data* is not one complete record of any version: it does not open as a whole gzip member or JSON, or holds no object with a ``kind``.  A record that parses and names a
-    kind was written on purpose by something, so it is never deleted by a version that cannot judge it (round 3, F3: the log reader's rule is the same: a checksum that holds is intended)."""
+    """Whether *data*, which does not decode and is not ``TooNew``, is damage: not a whole gzip member or JSON, no object with a ``kind``, or a record that says it is of **this** format
+    (``v`` 1) and is not valid in it, which no writer of any version makes (a later meaning sets ``v`` or ``needs``: the design's rules for a later version).  Anything else parses, names a
+    kind and may be a later version's, so it is never deleted (round 3, F3; round 4, F8: one planted record stopped ``free`` for good)."""
     try:
         raw = gzip.decompress(data) if data[:2] == b"\x1f\x8b" else data
         body = json.loads(raw)
     except (OSError, EOFError, ValueError, zlib.error):
         return True
-    return not (isinstance(body, dict) and isinstance(body.get("kind"), str))
+    return not (isinstance(body, dict) and isinstance(body.get("kind"), str)) or (type(body.get("v")) is int and body["v"] == fmt.V)
 
 
 def _paths(m: Machine, p: Printer) -> int:

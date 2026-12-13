@@ -9,7 +9,7 @@ would plant it.  The rule is stateless (worked out from the store at every ``get
   program folder, and a bare file at the top of home that was not named: those go under ``~/<store>-from-<account>/`` too.
 * A file whose writer the server did not name counts as another account's.  A file another account wrote never gets the execute bit, with ``-o DIR`` too.
 
-``-o DIR`` is the person's own choice of a place and is not changed.
+``-o DIR`` is the person's own choice of a place and is not changed.  When the server does not say which account this is, a ``get`` without ``-o`` is refused: nobody's file could be told apart.
 """
 
 from __future__ import annotations
@@ -29,9 +29,14 @@ STARTUP_FOLDERS = frozenset({"appdata", "application data", "library", "start me
 UNKNOWN_ACCOUNT = "unknown-writer"
 
 
+#: how Windows spells the short (8.3) name of a longer one: ``WINDOW~1`` opens ``WindowsPowerShell``, so such a part says nothing about where it leads
+_SHORT_NAME = re.compile(r"[^.]{1,6}~[0-9]+(\.[^.]{0,3})?")
+
+
 def risky(path: str) -> bool:
-    """A path some part of which starts with a dot, or is a startup folder: another account's file is never written there by itself."""
-    return any(c.startswith(".") or c.casefold() in STARTUP_FOLDERS for c in path.split("/"))
+    """A path some part of which starts with a dot, is a startup folder, or is spelled like a Windows short name: another account's file is never written there by itself."""
+    parts = path.split("/")
+    return any(c.startswith(".") or c.rstrip(". ").casefold() in STARTUP_FOLDERS or _SHORT_NAME.fullmatch(c.rstrip(". ")) for c in parts)
 
 
 def account(store: Store) -> "str | None":

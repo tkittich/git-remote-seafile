@@ -163,12 +163,13 @@ class RepairDeletesOnlyWhatIsNotARecord(unittest.TestCase):
     def test_garbage_is_garbage_and_a_record_of_a_later_version_is_not(self):
         import gzip
         from git_remote_seafile.blob import cli_status
-        later = json.dumps({"v": 1, "kind": "layer", "tree": {"": {"entries": [["x", "a-new-kind-of-entry"]]}}}).encode()
+        later = json.dumps({"v": 2, "kind": "layer", "tree": {"": {"entries": [["x", "a-new-kind-of-entry"]]}}}).encode()
         self.assertFalse(cli_status._is_garbage(gzip.compress(later, mtime=0)))
         self.assertFalse(cli_status._is_garbage(later))
         self.assertTrue(cli_status._is_garbage(b"\x1f\x8b\x08 truncated"))
         self.assertTrue(cli_status._is_garbage(b"not json at all"))
         self.assertTrue(cli_status._is_garbage(b"[1, 2]"))
+        self.assertTrue(cli_status._is_garbage(b'{"v":1,"kind":"layer"}'), "of this format and not valid in it: damage, or planted (round 4, F8)")
 
 
 class AnUnfinishedCopyFolderIsSweptBelowTheFloor(_Log):
