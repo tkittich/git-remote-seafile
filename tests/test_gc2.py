@@ -143,6 +143,15 @@ class ForgetIsNotGuessing(Gc2Case):
             gc2.sweep(self.client, self.rid, REPO, gc2.Report(), folders=False)
         self.assertIn(f"{folder}/x", self.files)
 
+    def test_the_sweep_never_deletes_the_list_the_head_names_as_what_the_last_cleanup_saw(self):
+        from dataclasses import replace
+        listed = lists2.write_seen(self.client, self.rid, REPO, self.head().top + 1, {"refs/heads/main": "a" * 40})
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, seen=listed))
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=()))          # one entry more, so that the floor rises above the list's start
+        gc2.sweep(self.client, self.rid, REPO, gc2.Report(), now=self.entry_time(self.head().seq) + 100 * DAY)
+        self.assertGreater(self.head().state.floor, int(listed.name.split("-")[1]), "the floor is above the list's start: only the head's naming keeps it")
+        self.assertIn(f"{REPO}/lists2/{listed.name}", self.files)
+
     def test_the_merge_refuses_a_repository_a_newer_version_writes(self):
         from unittest.mock import patch
         with patch.object(repolog, "WRITE_SUPPORTED", 0), self.assertRaises(repolog.NewerFormat):
