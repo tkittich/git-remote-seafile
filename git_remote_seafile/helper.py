@@ -488,7 +488,7 @@ class RemoteHelper:
                     if is_conflict_copy(ref_name):
                         sys.stderr.write(
                             f"Warning: '{ref_name}' is a Seafile conflict copy; ignoring it "
-                            f"(RUNBOOK.md, \"Conflict Artifacts\").\n"
+                            f"(RUNBOOK.md section 4).\n"
                         )
                     else:
                         sys.stderr.write(f"Warning: ignoring malformed ref name '{ref_name}'\n")
@@ -598,6 +598,9 @@ class RemoteHelper:
         # Skip this check when listing for push: pushing into an empty repository
         # or one where all refs were deleted must be allowed.
         if not listed_any and not for_push and self._repository_has_objects():
+            if any(str(e.get("name", "")).startswith("refs.pre2-") for e in self.client.list_dir(self.repo_id, self.repo_path, fresh=True)):
+                raise SeafileAPIError(f"{self.library_name}:{self.repo_path} holds an upgrade to the 0.12 format that started and did not finish: "
+                                      "run 'git-remote-seafile upgrade <url>' to finish it (nothing is lost)")
             raise SeafileAPIError(
                 f"{self.library_name}:{self.repo_path} contains packfiles but no refs could be "
                 "listed. Refusing to report an empty repository -- this is usually a transient "

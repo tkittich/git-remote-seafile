@@ -313,7 +313,7 @@ What to know:
   `--payload-auto-ratio R` changes it, and is remembered. A **new** vault with a
   gigabyte or more of compressible 4--64 MiB files measures your deflate speed and
   link once on its first real run (four 16 MiB probe files, uploaded and deleted;
-  a crash can leave one, named `probe-*` directly under `payload/objects/`, which the next
+  a crash can leave one, named `probe-*` directly under `payload2/`, which the next
   probe or `--payload-delete` run removes once it is a day old) and remembers a cut-off between `0.5` and `0.9`. An existing vault is
   never re-tuned on its own; `--payload-auto-ratio measure` measures again.
 - **It is on by default, and remembered.** With a `seafile://` remote and a push, a

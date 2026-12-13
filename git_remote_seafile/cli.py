@@ -461,7 +461,7 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
             + chr(10) + shown + more
         )
         print("Hint: keep the file that holds the right content, delete the others (RUNBOOK.md, "
-              "\"Conflict Artifacts\"), then run doctor again")
+              "section 4), then run doctor again")
         return 1
     if capped:
         # Not [ ok ]: the walk did not finish, so "none found" is not "none".

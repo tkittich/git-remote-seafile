@@ -332,7 +332,7 @@ def iter_refs(
                     sys.stderr.write(
                         f"Warning: '{ref_name}' is a Seafile conflict copy -- two clients wrote the "
                         f"same ref at once. It is ignored; delete it once you have decided which "
-                        f"commit is right (RUNBOOK.md, \"Conflict Artifacts\").\n"
+                        f"commit is right (RUNBOOK.md section 4).\n"
                     )
                     sys.stderr.flush()
                     continue

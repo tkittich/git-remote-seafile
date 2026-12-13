@@ -365,7 +365,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     conflicts = [c for c in conflicts if not c.endswith(fence2.MARKER_NAME)]
     if conflicts:
         raise UpgradeError("Seafile made conflict copies in this repository, which an upgrade cannot tell from branches:\n  " + "\n  ".join(conflicts[:10])
-                           + "\nRemove them (RUNBOOK.md, \"Conflict Artifacts\") and run the upgrade again.")
+                           + "\nRemove them (RUNBOOK.md section 4) and run the upgrade again.")
     packs, idx = _packs(client, repo_id, f"{base}/objects/pack")
     pre2 = sorted(n for n in root if n.startswith("refs.pre2-"))
     sources = [_tree(client, repo_id, f"{base}/{folder}") for folder in (["refs"] if "refs" in root else []) + pre2]

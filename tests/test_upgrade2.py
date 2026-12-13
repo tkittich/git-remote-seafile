@@ -262,6 +262,18 @@ class RerunTests(UpgradeCase):
         self.assertEqual(self.head().seq, 0)
 
 
+class HalfDoneUpgradeTests(UpgradeCase):
+    def test_a_fetch_from_an_upgrade_that_stopped_after_the_rename_says_so(self):
+        def stop(*a, **k):
+            raise upgrade2.UpgradeError("stopped here")
+
+        with patch.object(upgrade2, "_copy_packs", stop), self.assertRaises(upgrade2.UpgradeError):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None)
+        done = run_git(["ls-remote", "origin"], self.src, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("started and did not finish", done.stderr)
+
+
 class TakeInTests(UpgradeCase):
     def test_what_an_old_client_wrote_after_the_upgrade_is_kept_under_a_side_name_and_pushing_goes_on(self):
         self.upgrade()
