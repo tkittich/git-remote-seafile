@@ -82,7 +82,7 @@ class ANewerRepository(unittest.TestCase):
         agent._send_json = said.append          # type: ignore[method-assign]
         before = dict(self.files)
         agent.handle_upload({"event": "upload", "oid": hashlib.sha256(b"large file").hexdigest(), "path": str(payload), "size": 10})
-        self.assertIn("version 2", said[-1]["error"]["message"])
+        self.assertIn("version 2", said[-1].get("error", {}).get("message", ""), said)
         self.unchanged("lfs upload", before)
 
     def test_the_large_files_of_a_snapshot_are_not_uploaded_into_it(self):
@@ -91,8 +91,9 @@ class ANewerRepository(unittest.TestCase):
         big.write_bytes(b"large")
         todo = {hashlib.sha256(b"large").hexdigest(): {"path": big.name, "size": 5, "mtime_ns": big.stat().st_mtime_ns}}
         before = dict(self.files)
-        with self.assertRaises((common.SnapshotError, repolog.NewerFormat)):
+        with self.assertRaises((common.SnapshotError, repolog.NewerFormat)) as caught:
             payload_upload._upload_all(self.client, self.rid, None, REPO + "/payload", self.work, todo, 1)
+        self.assertIn("version 2", str(caught.exception), "refused for that reason, not for another")
         self.unchanged("payload upload", before)
 
 
