@@ -426,7 +426,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         gone = _needed_and_lost(walk, sound_tips, {name[:64] for name in old_payload}) if "payload" in root else ()
         if gone:
             warnings.append(f"{len(gone)} large file(s) that old snapshots name are already gone ({gone[0][:12]}{' ...' if len(gone) > 1 else ''}); they will be recorded as lost")
-        too_full = _quota_warning(client, sum(packs.values()) + sum(idx.values()) + sum(old_payload.values()))
+        copied_before = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")          # a run again copies only what is not there yet
+        too_full = _quota_warning(client, sum(s for n, s in {**packs, **idx}.items() if copied_before.get(n) != s) + sum(old_payload.values()))
         if too_full:
             warnings.append(too_full)
         if warnings:
@@ -497,6 +498,13 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
     before = _names(client, repo_id, base)
     for folder in (["refs"] if "refs" in before else []) + [n for n in before if n.startswith("refs.pre2-") and n not in head.state.taken_in]:
         _refs_of(_tree(client, repo_id, f"{base}/{folder}"))          # a stray file under refs/ stops the take-in here, before the lock and the rename (round 3: the check `upgrade` has made since F7)
+    if not allow_low_disk:          # the walk downloads every pack the log names and every new one: asked before the lock, as "not started" says (round 4, F4)
+        coming, coming_idx = _packs(client, repo_id, f"{base}/objects/pack")
+        held = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")
+        short = scratch_shortfall(scratch_needed(sum(p.size for p in head.state.packs) + sum(s for n, s in coming.items() if held.get(n) != s)
+                                                 + sum(s for n, s in coming_idx.items() if held.get(n) != s)))
+        if short:
+            raise UpgradeError(f"not started: {short}")
     say("Locking out older versions...")
     fence2.put_ticket(client, repo_id, base)
     _wait_for_old_clients(client, repo_id, base, say, sleep)
@@ -512,10 +520,6 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
     have2 = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")
     new_packs = {n: s for n, s in old_packs.items() if have2.get(n) != s}
     new_idx = {n: s for n, s in old_idx.items() if have2.get(n) != s}
-    if new_packs and not allow_low_disk:
-        short = scratch_shortfall(scratch_needed(sum(new_packs.values()) + sum(new_idx.values())))
-        if short:
-            raise UpgradeError(f"not started: {short}")
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
     try:
         walk = _Walk(client, repo_id, tmp)

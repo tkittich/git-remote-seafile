@@ -329,6 +329,56 @@ class TakeInTests(UpgradeCase):
         self.assertTrue(any(n.startswith("refs.pre2-") for n in body), body)
 
 
+class TakeInGuards(UpgradeCase):
+    """Round 4: what a take-in asks before it locks anything, and what it never guesses."""
+
+    def old_push(self) -> None:
+        self.upgrade()
+        self.files[f"{REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+
+    def take_in(self) -> str:
+        return upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None)
+
+    def refs_untouched(self) -> None:
+        self.assertIn(f"{REPO}/refs/heads/late", self.files)
+        self.assertFalse([p for p in self.files if p.startswith(f"{REPO}/refs.pre2-") and p.endswith("/late")])
+
+    def test_the_disk_is_asked_before_the_lock_even_with_no_new_pack(self):
+        self.old_push()
+        with patch.object(upgrade2, "scratch_shortfall", lambda needed: "not enough room"), self.assertRaises(upgrade2.UpgradeError):
+            self.take_in()
+        self.refs_untouched()
+
+    def test_a_file_that_is_no_ref_stops_it_before_the_lock(self):
+        self.old_push()
+        self.files[f"{REPO}/refs/heads/not-a-ref"] = b"hello\n"
+        with self.assertRaises(upgrade2.UpgradeError):
+            self.take_in()
+        self.refs_untouched()
+
+    def test_it_refuses_a_repository_a_newer_version_writes(self):
+        self.old_push()
+        with patch.object(repolog, "WRITE_SUPPORTED", 0), self.assertRaises(repolog.NewerFormat):
+            self.take_in()
+        self.refs_untouched()
+
+    def test_a_large_file_folder_that_cannot_be_listed_records_nothing_as_lost(self):
+        from git_remote_seafile.client import SeafileAPIError
+        self.old_push()
+        real = self.client.list_dir
+
+        def fails(repo_id, path, *a, **k):
+            if path.endswith("/payload/objects"):
+                raise SeafileAPIError("HTTP 502")
+            return real(repo_id, path, *a, **k)
+
+        before = self.head().seq
+        with patch.object(self.client, "list_dir", fails), self.assertRaises(upgrade2.UpgradeError) as caught:
+            self.take_in()
+        self.assertIn("nothing was recorded as lost", str(caught.exception))
+        self.assertEqual(self.head().seq, before)
+
+
 class InFlightTests(UpgradeCase):
     def test_an_old_clients_write_that_lands_while_the_upgrade_copies_is_taken_in_afterwards_and_nothing_is_lost(self):
         """Concurrency (audit of 2026-12-12): an old client's push lands in the new `refs/` between the upgrade's rename and entry 0."""

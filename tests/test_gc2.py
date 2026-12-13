@@ -90,6 +90,65 @@ class ARestoreUnderARunningGc(Gc2Case):
         self.assertEqual({k: v for k, v in self.files.items() if k.startswith(f"{REPO}/objects/")}, {k: v for k, v in before.items() if k.startswith(f"{REPO}/objects/")}, "nothing was deleted")
 
 
+class ForgetIsNotGuessing(Gc2Case):
+    """Round 4: the guards of the batched deletes, each of which a mutation showed untested."""
+
+    def later(self) -> float:
+        return self.entry_time() + 31 * DAY
+
+    def test_a_folder_that_cannot_be_listed_afterwards_keeps_the_list(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile.client import SeafileAPIError
+        real, calls = SeafileClient.list_dir, []
+
+        def fails_the_second_look(client, repo_id, path, *a, **k):
+            if path.endswith("/objects/pack"):
+                calls.append(1)
+                if len(calls) > 1:
+                    raise SeafileAPIError("HTTP 502")
+            return real(client, repo_id, path, *a, **k)
+
+        with patch.object(SeafileClient, "list_dir", fails_the_second_look):
+            gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.later())
+        self.assertTrue(self.head().state.retired, "what cannot be seen to be gone is counted as there")
+
+    def test_a_library_put_back_between_two_folders_stops_before_the_next_delete(self):
+        from unittest.mock import patch
+        gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10**12, max_pack_bytes=None, say=lambda t: None)          # a second folder to delete from
+        later = self.entry_time(self.head().seq) + 31 * DAY
+        real = SeafileClient.batch_delete_files
+        deleted: "list[str]" = []
+
+        def restore_after_the_first(client, repo_id, folder, names):
+            done = real(client, repo_id, folder, names)
+            if not deleted:          # the newest entry becomes another one of the same number: put back and written on
+                head = self.head()
+                path = repolog.entry_path(REPO, head.seq)
+                parent = json.loads(self.files[path].split(b"\n")[0])["parent"]
+                self.files[path] = repolog.encode(head.seq, parent, head.state, "f" * 32)
+            deleted.append(folder)
+            return done
+
+        with patch.object(SeafileClient, "batch_delete_files", restore_after_the_first), self.assertRaises(repolog.LogRolledBack):
+            gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=later)
+        self.assertEqual(len(deleted), 1, deleted)
+
+    def test_an_account_that_may_not_see_everything_deletes_no_staging_folder(self):
+        folder = f"{REPO}/payload2-adopt-0-abcd0123"
+        self.client.mkdir_p(self.rid, folder)
+        self.client.upload_file(self.rid, folder, "x", b"y", replace=False)
+        from unittest.mock import patch
+        with patch.object(gc2, "_entry_times", lambda *a: {n: 0.0 for n in a[3]}), patch.object(gc2, "_old_enough", lambda *a, **k: True):
+            gc2.sweep(self.client, self.rid, REPO, gc2.Report(), folders=False)
+        self.assertIn(f"{folder}/x", self.files)
+
+    def test_the_merge_refuses_a_repository_a_newer_version_writes(self):
+        from unittest.mock import patch
+        with patch.object(repolog, "WRITE_SUPPORTED", 0), self.assertRaises(repolog.NewerFormat):
+            gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10**12, max_pack_bytes=None, say=lambda t: None)
+
+
 class ForgetTests(Gc2Case):
     def test_nothing_that_is_not_old_enough_is_touched(self):
         before = dict(self.files)

@@ -140,6 +140,67 @@ class Repair2Tests(unittest.TestCase):
         self.repair()
         self.assertEqual(payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names, {})
 
+    def _merged(self) -> None:
+        from git_remote_seafile import gc2
+        gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10**12, max_pack_bytes=None, say=lambda t: None)
+
+    def _repair_refused_outside_a_clone(self) -> None:
+        outside = self.work / f"outside-{self.tag}"
+        outside.mkdir()
+        entries = {k for k in self.files if "/log/" in k}
+        done = self.repair(cwd=outside, check=False)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertEqual({k for k in self.files if "/log/" in k}, entries, "nothing was written to the log")
+
+    def test_a_list_that_is_being_deleted_is_no_source_of_objects(self):
+        from dataclasses import replace
+        self._merged()
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=tuple(replace(r, kind="deleting") for r in s.retired)))
+        self.lose_the_newest_pack()
+        self._repair_refused_outside_a_clone()
+
+    def test_retired_packs_that_do_not_make_a_branch_whole_repair_nothing(self):
+        self._merged()
+        commit_file(self.src, "c.txt", "three\n", "third", self.env)          # in no retired pack
+        run_git(["push", "origin", "main"], self.src, self.env)
+        self.lose_the_newest_pack()
+        self._repair_refused_outside_a_clone()
+
+    def test_a_ref_someone_pushed_while_repair_looked_stays_recorded_as_broken(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        from git_remote_seafile import repair2
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/main",)))
+        older = run_git(["rev-parse", "main~1"], self.src, self.env).stdout.strip()
+        real = repair2.Walk.incomplete
+
+        def push_meanwhile(walk, refs):
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, refs={**s.refs, "refs/heads/main": older}))
+            return real(walk, refs)
+
+        with patch.object(repair2.Walk, "incomplete", push_meanwhile):
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.head().state.broken, ("refs/heads/main",), "what was not looked at is not cleared")
+
+    def test_an_index_that_the_server_fails_to_give_is_not_damage(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile import repair2
+        from git_remote_seafile.client import SeafileAPIError
+        listed = self.damaged_index_over((f"{'ab' * 32}-1-deadbeef", b"aaaa"))
+        real = SeafileClient.get_file_bytes
+        before = dict(self.files)
+
+        def bad_gateway(client, repo_id, path, *a, **k):
+            if path.endswith(listed.name):
+                raise SeafileAPIError("HTTP 502")
+            return real(client, repo_id, path, *a, **k)
+
+        with patch.object(SeafileClient, "get_file_bytes", bad_gateway), self.assertRaises(repair2.CannotTell):
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.files, before, "nothing was changed")
+
     def test_a_healthy_repository_has_nothing_to_repair_and_nothing_changes(self):
         before = dict(self.files)
         done = self.repair()

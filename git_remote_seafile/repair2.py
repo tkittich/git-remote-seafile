@@ -165,6 +165,11 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     if not old:
         return [], []
     sizes = {str(e.get("name")): listed_size(e) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
+    from .scratch import scratch_needed, scratch_shortfall
+    short = scratch_shortfall(scratch_needed(sum(p.size for p in good) + sum(sizes.get(n, 0) for n in old), read_back=sum(p.size for p in good)))          # downloaded beside the first walk's copies
+    if short:
+        say(f"The retired packfiles are not looked through: {short}. The clone is asked for what is missing.")
+        return [], []
     salvage = Walk(client, repo_id, tmp / "s")
     (tmp / "s").mkdir()
     try:

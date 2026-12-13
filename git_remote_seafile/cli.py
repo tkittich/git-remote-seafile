@@ -587,7 +587,7 @@ def _cmd_upgrade(rest: list[str]) -> int:
                 return False
 
         print(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say, confirm=confirm))
-    except (upgrade2.UpgradeError, SeafileAPIError) as ex:
+    except (upgrade2.UpgradeError, SeafileAPIError, repolog.LogError) as ex:
         return _error(str(ex))
     return 0
 

@@ -23,7 +23,7 @@ KEEP_SECONDS = {"replaced": 1 * DAY, "removed": 30 * DAY}
 FLOOR_AGE = 90 * DAY
 
 #: What a list may make this tool delete: the old layout's packs and ref folders, and replaced packs of format 2.  Nothing else, whatever a list says.
-_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2-adopt-\d+-[0-9a-f]{8}/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged|deleting|seen)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
+_DELETABLE = re.compile(r"(?:objects/pack/pack-[0-9a-f-]+\.(?:pack|idx)|objects/pack2/pack-[0-9a-z._-]+\.(?:pack|idx)|refs\.pre2-[0-9a-f]+/|payload2/[0-9a-f]{2}/[0-9a-f]{64}(?:-\d+-[0-9a-f]{8}|\.gc-[0-9a-f]{16})?|lists2/(?:removed|replaced|retired|damaged|deleting|seen)-\d+-[0-9a-f]{8}|payload/objects/[0-9a-f]{2}/[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?|lists2/index-\d+-[0-9a-f]{8})")
 _START = re.compile(r"-(\d+)-[0-9a-f]{8}\.(?:pack|idx)$")
 
 
@@ -137,6 +137,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                         "does it (W15): they were left for the owner's next `gc`")
         due = [r for r in due if r not in waiting]
     state = head.state
+    marked = head          # the newest entry this run relies on: the one that marked its lists, once it wrote it
     if due:
         making = {r.name for r in due}
 
@@ -145,7 +146,8 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             return replace(parent, retired=tuple(replace(r, kind="deleting") if r.name in making else r for r in parent.retired))
 
         try:
-            state = repolog.commit(client, repo_id, base, start, started_from=repolog.start_of(head)).state
+            marked = repolog.commit(client, repo_id, base, start, started_from=repolog.start_of(head))
+            state = marked.state
         except repolog.OutcomeUnknown as exc:
             report.note(str(exc))
             return
@@ -204,7 +206,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
             else:
                 folder, _, last = f"{base}/{name}".rpartition("/")
                 batches.setdefault(folder, []).append(last)
-    started = repolog.start_of(head)
+    started = repolog.start_of(marked)
     report.deleted += _delete_batches(client, repo_id, batches, report,
                                       before=lambda: repolog.check_not_rolled_back(client, repo_id, base, repolog.read_head(client, repo_id, base), started) if started else None)          # design 3.6.8: between batches
     # A fresh listing of each folder touched decides what is gone.
@@ -239,7 +241,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         return replace(parent, retired=tuple(r for r in parent.retired if r.name not in done), taken_in=tuple(t for t in parent.taken_in if t not in emptied))
 
     try:
-        repolog.commit(client, repo_id, base, drop, started_from=repolog.start_of(head))
+        repolog.commit(client, repo_id, base, drop, started_from=repolog.start_of(marked))
     except repolog.OutcomeUnknown as exc:
         report.note(str(exc))
         return
@@ -290,7 +292,7 @@ def _delete(client: SeafileClient, repo_id: str, path: str) -> bool:
     return True
 
 
-def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, now: "float | None" = None) -> None:
+def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, now: "float | None" = None, folders: bool = True) -> None:
     """Raise the floor to the newest entry that is itself over 90 days old, then delete the packs in ``objects/pack2`` that no entry names and that started below it."""
     base = repo_path.rstrip("/")
     head = repolog.writer_head(client, repo_id, base)
@@ -339,7 +341,8 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         if int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}"):
             report.swept += 1
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report)
-    _sweep_adopt_folders(client, repo_id, base, head.state.floor, report)
+    if folders:          # a folder is deleted whole: not by an account that may not see all of the library (W15; round 4, F3)
+        _sweep_adopt_folders(client, repo_id, base, head.state.floor, report)
 
 
 _ADOPT = re.compile(r"payload2-adopt-(\d+)-[0-9a-f]{8}")
@@ -596,7 +599,7 @@ def gc(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[st
     """One ``gc`` of a repository in format 2: forget, sweep, merge small packs; with *full_run* also move unreachable objects aside."""
     report = Report()
     forget(client, repo_id, repo_path, report, now=now, say=say, folders=folders)
-    sweep(client, repo_id, repo_path, report, now=now)
+    sweep(client, repo_id, repo_path, report, now=now, folders=folders)
     if full_run:
         full(client, repo_id, repo_path, report, max_pack_bytes=max_pack_bytes, say=say)
     else:

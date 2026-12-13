@@ -609,7 +609,7 @@ def _say_copies(out: "Outcome", restored: int, freed: int, freed_bytes: int, kep
     if freed:
         out.notes.append(f"numbered copies in blobs/: freed {freed} duplicate(s), {freed_bytes:,} bytes, after the object under its own name was proved")
     if kept:
-        out.notes.append(f"{len(kept)} numbered copy(ies) in blobs/ were set aside as <sha>.dup-... and kept because the object under its own name could not be proved yet (the next run decides again), for example {kept[0]}")
+        out.notes.append(f"{len(kept)} numbered copy(ies) in blobs/ were set aside as <sha>.dup-... and kept: neither they nor a file under the object's own name could be proved to hold the object (each run looks again; if this stays, delete them in the web interface), for example {kept[0]}")
     if spare:
         out.notes.append(f"{len(spare)} numbered copy(ies) in blobs/ that nothing needs are left (to free the space, delete them in the web interface), for example {spare[0]}")
 
