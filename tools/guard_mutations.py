@@ -125,6 +125,13 @@ M = [
     ('git_remote_seafile/upgrade2.py', '            if short_quota:\n', '            if False:\n', 'tests.test_upgrade2.TheWayBack.test_a_quota_too_small_for_the_copy_stops_before_anything'),
     ('git_remote_seafile/upgrade2.py', '        if not no_backup:          # after the lock', '        if False:          # after the lock', 'tests.test_upgrade2.TheWayBack.test_the_copy_is_the_repository_as_it_was_and_is_named_before_anything_changes'),
     ('git_remote_seafile/blob/cli_setup.py', '    elif not backup.existing(store.client, store.repo_id, store.root):', '    elif False:', 'tests.test_overlay_migrate.TheWayBackOfAStore.test_the_store_is_copied_before_old_versions_are_locked_out'),
+    ("git_remote_seafile/upgrade2.py", "    before = walk.incomplete(wanted)\n    if not before:", "    before = walk.incomplete(wanted)\n    if True:", "tests.test_upgrade2.SetAsideByAnOldCleanup"),
+    ("git_remote_seafile/upgrade2.py", "        busy = _just_pushed(client, repo_id, base)", "        busy = None", "tests.test_upgrade_all.TheSmallAids.test_a_push_just_made_is_mentioned_before_anybody_is_locked_out"),
+    ("git_remote_seafile/gc2.py", "server if client.server_time_measured else float(\"-inf\")", "server", "tests.test_no_server_clock", "error_ok"),
+    ("git_remote_seafile/upgrade_all.py", "if not _is_copy(name) and name != \".git-lock.d\")", "if name != \".git-lock.d\")", "tests.test_upgrade_all.WholeLibrary.test_the_search_finds_repositories_and_stores_and_nothing_else"),
+    ("git_remote_seafile/upgrade_all.py", "        except (upgrade2.UpgradeError, SeafileAPIError) as exc:\n            failed.append(url + folder)\n            say(f\"Error: {url}{folder} was not converted: {exc}\")", "        except ZeroDivisionError as exc:\n            failed.append(url + folder)\n            say(f\"Error: {url}{folder} was not converted: {exc}\")", "tests.test_upgrade_all.WhatGoesWrongInTheMiddle.test_one_that_stops_half_way_is_named_and_the_next_still_runs", "error_ok"),
+    ("git_remote_seafile/upgrade_all.py", "            if bad:\n", "            if False:\n", "tests.test_upgrade_all.WhatGoesWrongInTheMiddle.test_a_converted_repository_that_does_not_check_is_reported"),
+    ("git_remote_seafile/upgrade_all.py", "            if not dry_run:\n                raise upgrade2.UpgradeError(\"not started: \" + short)", "            if False:\n                raise upgrade2.UpgradeError(\"not started: \" + short)", "tests.test_upgrade_all.WhatGoesWrongInTheMiddle.test_too_little_quota_for_the_copies_starts_nothing"),
 ]
 
 only = sys.argv[1:]
