@@ -8,7 +8,7 @@ assembles it in one place. For recovering after something breaks, the manual
 for humans is [RUNBOOK.md](RUNBOOK.md); its §0 is three diagnostics that need
 no preparation.
 
-## The output contract (both tools)
+## The output contract (`git-remote-seafile` and `git seafile-snapshot`; `sfblob` has its own below)
 
 stdout carries the command's result or report. stderr carries usage errors,
 failures, and warnings. Exit codes:
@@ -34,6 +34,10 @@ Report commands print a greppable verdict and exit `1` when it is negative:
 `doctor`'s `[FAIL]`. Match on the word as well as the exit code. These
 strings are part of the tested contract; matching on them is stable.
 
+## `sfblob`
+
+Every command takes `--json` and prints one document with `"schema": 1` and `"ok"`. Exit codes: `0` done, `1` refused or failed, `2` wrong command line, `3` the network (run the same command again), `4` part of a `get` or `undo` was not done. A `get` of a store that holds records written by a newer version exits `4` and says so. Details: [SFBLOB_GUIDE.md](SFBLOB_GUIDE.md) section 8.
+
 ## The snapshot run document: `--json`
 
 With `--json`, `git seafile-snapshot` prints exactly one JSON line on stdout
@@ -46,7 +50,7 @@ dying with no output. The fields:
 |:---|:---|
 | `schema` | `1` |
 | `tool`, `version` | `git-seafile-snapshot` and the version a support question should quote |
-| `mode` | `snapshot`, `status`, `restore`, `restore-drill`, `maintain`, `payload-verify`, `payload-gc` |
+| `mode` | `snapshot`, `status`, `restore`, `restore-drill` (the `drill` command), `maintain`, `payload-verify`, `payload-gc` |
 | `status` | `ok`, `warnings`, or `failed` |
 | `exit_code` | the process's exit status |
 | `seconds` | wall time |
@@ -117,10 +121,10 @@ vault's remembered settings.
 
 | Run freely — read-only | Run on a schedule — mutating, additive | Ask the human first |
 |:---|:---|:---|
-| `status`, `payload verify`, `drill` | a snapshot (push included); `--dry-run` (initialises a missing vault on disk); `git-remote-seafile doctor` (writes and removes one probe file on the server); `git-remote-seafile gc`; `set-head`; `restore --into` a **new, empty** directory | `payload gc --payload-delete` and any `--payload-keep` change; `unlock --force`; any `--allow-*` or `--payload-accept-loss` bypass; `doctor --create-library`; restoring anywhere a human's files might already be |
+| `status`, `payload verify`, `drill`; `payload gc` without `--payload-delete`; `sfblob ls` and `sfblob status` | a snapshot (push included); `--dry-run` (initialises a missing vault on disk); `git-remote-seafile doctor` (writes and removes one probe file on the server); `git-remote-seafile gc`; `set-head`; `sfblob put`; `restore --into` a **new, empty** directory | `payload gc --payload-delete` and any `--payload-keep` change; `--payload-accept-loss` and `--payload-accept-rewrite`; `--allow-synced`, `--allow-low-disk`; `git-remote-seafile upgrade` (it locks older versions out for good), `gc --full`, `repair`; `doctor --accept-rollback`, `--create-library` and `--set-history`; `sfblob free`, `delete`, `undo`, `status --repair`; restoring anywhere a human's files might already be |
 
 The right column is not politeness, it is the shape of the commands: payload
-retention deletes server-side objects, `--force` overrides a refusal of the snapshot tool, and the `--allow-*` flags exist precisely to switch off a guard.
+retention and `sfblob free` take data away, `upgrade` cannot be undone, the `--payload-accept-*` options consent to a loss, and the `--allow-*` flags exist precisely to switch off a guard. Commands that would ask a question need `--yes` when there is no terminal: that answer is the human's, not the agent's.
 Two guards make the middle column safe to automate: `restore` refuses a
 non-empty destination ("restore destination is not empty"), so an agent cannot
 overwrite an existing tree by accident, and `payload gc` without
