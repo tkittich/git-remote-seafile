@@ -119,6 +119,8 @@ M = [
     ('git_remote_seafile/payload2.py', 'for value in values[0].strip().split(","):', 'for value in values[0].strip().split(",")[:1]:', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_run_with_more_uploads_than_one_index_holds_hands_over_all_of_them'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', '        if state.seen:\n            old_indexes.append(', '        if False:\n            old_indexes.append(', 'tests.test_snapshot_payload.PayloadRetentionTests.test_the_record_a_cleanup_replaces_goes_on_a_list_to_be_deleted'),
     ('git_remote_seafile/doctor2.py', '        if aside:\n', '        if False:\n', 'tests.test_upgrade2.DeadEndTests.test_doctor_names_the_command_that_finishes_a_stopped_upgrade_and_it_does'),
+    ('git_remote_seafile/upgrade2.py', '    if refusal and not no_way_back:\n', '    if False:\n', 'tests.test_upgrade2.TheWayBack.test_no_history_refuses_and_says_what_to_do_and_changes_nothing'),
+    ('git_remote_seafile/blob/cli_setup.py', '        if refusal and not args.no_way_back and not args.dry_run:', '        if False:', 'tests.test_overlay_migrate.TheWayBackOfAStore.test_no_history_refuses_until_the_person_says_so_and_a_dry_run_warns'),
 ]
 
 only = sys.argv[1:]

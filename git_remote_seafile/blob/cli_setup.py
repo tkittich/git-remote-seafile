@@ -108,6 +108,14 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     for note in plan.notes:
         p.note(f"Note: {note}")
     todo = [x for x in plan.layers if not x.already]
+    if not store.locked:          # the step that stops 0.11 from writing is asked first whether there is a way back
+        from ..library_setup import way_back
+        refusal, history_warning = way_back(store.client.get_history_limit(store.repo_id))
+        if refusal and not args.no_way_back and not args.dry_run:
+            raise Refusal("no-way-back", refusal, "or add --no-way-back to go on without one")
+        for text in (refusal if not args.no_way_back else "there is no way back from this upgrade (--no-way-back)", history_warning):
+            if text:
+                p.note(f"Warning: {text}")
     if args.dry_run:
         for layer in plan.layers:
             p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))

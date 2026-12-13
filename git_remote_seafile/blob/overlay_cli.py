@@ -51,6 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     for verb, words in (("upgrade", "bring a store made by 0.11 up to date (names what it holds under migrated/; frees nothing)"),):
         a = sub.add_parser(verb, parents=[common], help=words)
         a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (put --record) that names files")
+        a.add_argument("--no-way-back", action="store_true", help="go on although the library keeps no history, or its setting cannot be read")
         a.add_argument("--forget-pins", action="store_true", help="afterwards remove 0.11's pins whose files all have a name now (a pinned store is never freed)")
         a.add_argument("--yes", action="store_true")
     a = sub.add_parser("root", parents=[common], help="make a folder a root: one name on every machine")

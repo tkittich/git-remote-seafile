@@ -498,5 +498,53 @@ class TheRecordOfTheLastCleanupComesAlong(UpgradeCase):
         self.assertTrue([r for r in self.head().state.retired if r.kind == "damaged"])
 
 
+
+class TheWayBack(UpgradeCase):
+    """An upgrade cannot be undone by this tool; the library's history is the way back, so it is asked first (the maintainer, 2026-12-13)."""
+
+    def refused(self, keep_days, *args: str):
+        self.stub.faults["keep_days"] = keep_days
+        self.addCleanup(self.stub.faults.pop, "keep_days", None)
+        before = dict(self.files)
+        done = run_helper(["upgrade", URL, "--yes", *args], self.src, self.env, check=False)
+        return done, before
+
+    def test_no_history_refuses_and_says_what_to_do_and_changes_nothing(self):
+        done, before = self.refused(0)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("keeps no history", done.stdout + done.stderr)
+        self.assertIn("--set-history", done.stdout + done.stderr)
+        self.assertEqual(self.files, before)
+
+    def test_a_setting_that_cannot_be_read_is_not_history_kept(self):
+        done, before = self.refused(None)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("only the owner can", done.stdout + done.stderr)
+        self.assertEqual(self.files, before)
+
+    def test_no_way_back_goes_on_and_says_so(self):
+        done, _before = self.refused(0, "--no-way-back")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("there is no way back", done.stdout + done.stderr)
+        self.assertIn("[ ok ] checked", done.stdout)
+
+    def test_a_short_history_warns(self):
+        done, _before = self.refused(3)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("only 3 day(s) of history", done.stdout + done.stderr)
+
+    def test_check_says_it_is_ready_and_changes_nothing(self):
+        done, before = self.refused(30, "--check")
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("Ready to upgrade", done.stdout)
+        self.assertEqual(self.files, before)
+
+    def test_check_does_not_need_a_terminal_or_yes(self):
+        before = dict(self.files)
+        done = run_helper(["upgrade", URL, "--check"], self.src, self.env, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.files, before)
+
+
 if __name__ == "__main__":
     unittest.main()

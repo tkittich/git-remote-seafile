@@ -396,7 +396,8 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
 
 
 def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None],
-            sleep: Callable[[float], None] = time.sleep, allow_low_disk: bool = False, confirm: "Callable[[str], bool] | None" = None) -> str:
+            sleep: Callable[[float], None] = time.sleep, allow_low_disk: bool = False, confirm: "Callable[[str], bool] | None" = None,
+            no_way_back: bool = False, check_only: bool = False) -> str:
     """Do it.  Returns a sentence for the person; raises :class:`UpgradeError` when it cannot go on.  *confirm* is asked, before the lock and the rename that cannot be undone, whether to
     go on when branches are already missing objects (the walk has read every pack by then); ``None`` goes on after saying so."""
     base = repo_path.rstrip("/")
@@ -406,12 +407,19 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     if state == "empty":
         return lines[0]
     if state == "strays":
+        if check_only:
+            return lines[0] + " Run the upgrade again to take it in."
         return _take_in(client, repo_id, base, say=say, sleep=sleep, allow_low_disk=allow_low_disk)
-    say("Testing the server...")
-    from . import servertest
-    problem = servertest.write_once_problem(client, repo_id, base)
-    if problem:
-        raise UpgradeError(f"not started: {problem}")
+    from .library_setup import way_back
+    refusal, history_warning = way_back(client.get_history_limit(repo_id))          # asked first: an upgrade cannot be undone by this tool
+    if refusal and not no_way_back:
+        raise UpgradeError(f"not started: {refusal}")
+    if not check_only:          # the test writes and removes a file: a check writes nothing
+        say("Testing the server...")
+        from . import servertest
+        problem = servertest.write_once_problem(client, repo_id, base)
+        if problem:
+            raise UpgradeError(f"not started: {problem}")
     root = _names(client, repo_id, base)
     conflicts, truncated = find_conflict_copies(client, repo_id, base)
     if truncated:
@@ -439,6 +447,10 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         seen_refs, seen_side = _merge_sources([_refs_of(source) for source in sources], walk)
         missing = sorted(walk.incomplete({**seen_refs, **seen_side}))
         warnings: "list[str]" = []
+        if refusal:
+            warnings.append("there is no way back from this upgrade (--no-way-back)")
+        elif history_warning:
+            warnings.append(history_warning)
         if missing:
             shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
             warnings.append(f"{len(missing)} branch(es) or tag(s) are already missing objects ({shown}); they will be recorded as broken, and nothing can bring the objects back")
@@ -451,6 +463,11 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         too_full = _quota_warning(client, sum(s for n, s in {**packs, **idx}.items() if copied_before.get(n) != s) + sum(old_payload.values()))
         if too_full:
             warnings.append(too_full)
+        if check_only:
+            for warning in warnings:
+                say(f"Warning: {warning}.")
+            return (f"Ready to upgrade: {len(seen_refs) + len(seen_side)} branch(es) and tag(s), {len(packs)} packfile(s), {sum(packs.values()):,} bytes"
+                    + (f", {len(old_payload)} large file(s)" if old_payload else "") + ". Nothing was changed.")
         if warnings:
             for warning in warnings:
                 say(f"Warning: {warning}.")

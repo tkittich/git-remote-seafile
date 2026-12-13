@@ -56,9 +56,11 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
     ("gc", "git-remote-seafile gc <seafile://url> [--full]",
      "Tidy a repository in the 0.12 format: delete what is old enough, sweep uploads nobody named, merge small packfiles",
      (("--full", "Also move what no branch or tag reaches into a pack that is kept for a month, then deleted (reads every packfile)"),)),
-    ("upgrade", "git-remote-seafile upgrade <seafile://url> [--yes]",
+    ("upgrade", "git-remote-seafile upgrade <seafile://url> [--check] [--yes] [--no-way-back]",
      "Move a repository made by an earlier version to the 0.12 format, in place (older versions then stop working with it)",
-     (("--yes", "Go ahead without asking (needed when not run on a terminal)"),)),
+     (("--check", "Say whether the upgrade would go through, and what it would warn about; nothing is changed"),
+      ("--yes", "Go ahead without asking (needed when not run on a terminal)"),
+      ("--no-way-back", "Go ahead although the library keeps no history, or its setting cannot be read: nothing could take the upgrade back"))),
     ("repair", "git-remote-seafile repair <seafile://url> [--dry-run]",
      "Restore what a packfile the log names lost, from this clone; nothing is deleted",
      (("--dry-run", "Report what is wrong without uploading anything"),)),
@@ -554,6 +556,23 @@ def _error(message: str) -> int:
     return 1
 
 
+def _verify_upgrade(helper: Any, url: str) -> bool:
+    """What ``doctor`` checks of the converted repository, said at once, and what to do next; ``False`` when something is wrong."""
+    from . import doctor2
+    try:
+        found = doctor2.check(helper.client, helper.repo_id, helper.repo_path) or []
+    except Exception as ex:          # noqa: BLE001 - the upgrade is done; only the look after it failed
+        print(f"Warning: the upgrade is done, but the repository could not be checked afterwards ({ex}); run 'git-remote-seafile doctor {url}'")
+        return True
+    bad = [text for level, text in found if level == "FAIL"]
+    for text in bad:
+        print(f"[FAIL] {text}")
+    if not bad:
+        print("[ ok ] checked: the log, its lists and every packfile it names are there")
+        print("Next: update the other machines, then 'git fetch' in a clone; for a snapshot vault, 'git seafile-snapshot status'.")
+    return not bad
+
+
 def _cmd_upgrade(rest: list[str]) -> int:
     from . import upgrade2
 
@@ -568,7 +587,8 @@ def _cmd_upgrade(rest: list[str]) -> int:
     print("\n".join(lines))
     if state in ("upgraded", "empty"):
         return 0
-    if "--yes" not in rest:
+    checking = "--check" in rest
+    if "--yes" not in rest and not checking:
         if not sys.stdin.isatty():
             return _error("this changes the repository for every machine that uses it: run it on a terminal, or add --yes")
         try:
@@ -587,7 +607,9 @@ def _cmd_upgrade(rest: list[str]) -> int:
             except EOFError:
                 return False
 
-        print(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say, confirm=confirm))
+        print(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say, confirm=confirm, no_way_back="--no-way-back" in rest, check_only=checking))
+        if not checking and not _verify_upgrade(helper, mask_url(positional[0])):
+            return 1
     except (upgrade2.UpgradeError, SeafileAPIError, repolog.LogError) as ex:
         return _error(str(ex))
     return 0

@@ -91,6 +91,21 @@ class TheLock(_Old):
         self.assertTrue(self.old_client().locked)
 
 
+class TheWayBackOfAStore(_Old):
+    def test_no_history_refuses_until_the_person_says_so_and_a_dry_run_warns(self):
+        self.stub.faults["keep_days"] = 0
+        self.addCleanup(self.stub.faults.pop, "keep_days", None)
+        before = dict(self.stub.files[self.rid])
+        code, out, err = self.sf("upgrade")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("keeps no history", out + err)
+        self.assertEqual(self.stub.files[self.rid], before)
+        code, out, err = self.sf("upgrade", "--dry-run")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("keeps no history", out + err)
+        self.ok("upgrade", "--no-way-back")
+
+
 class TheMigration(_Old):
     def test_each_pin_and_what_no_pin_holds_become_names_and_nothing_is_uploaded_again(self):
         a, b, c = self.old_put("a.txt", b"alpha"), self.old_put("b.txt", b"bravo"), self.old_put("c.txt", b"loose")
