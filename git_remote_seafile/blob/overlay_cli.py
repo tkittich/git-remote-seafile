@@ -32,7 +32,7 @@ from .overlay_put import OverlayWriter  # noqa: F401  (the probes use it)
 from .cli_change import (cmd_delete, cmd_undo)  # noqa: F401
 from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, EXIT_USAGE, Machine, Printer, STORE_SETTINGS, _AGE, _DURATION, _SUBSET, _ask, _ask_on_a_terminal, _candidates, _folds_case, _me, _modifier_of, _name_of, _pure, _quota_full, _quote, _rescue, _rescue_any, _save, _setting_now, _sha256, _show_wait, _size, _store_made_by_011, _view_at, _what, _who_wrote, account_of, default_label, parse_duration)  # noqa: F401
 from .cli_put import (_Plan, _already_there, _check_child, _excluded, _hides, _is_place, _plan_put, _put_in_flight, anchor_len, cmd_put, replaced_versions)  # noqa: F401
-from .cli_read import (_Target, _destination, _fetch, _ls_history, _prefetch_small, _resolve, _restore_rel, _under, cmd_get, cmd_ls)  # noqa: F401
+from .cli_read import (_Target, _destination, _fetch, _ls_history, _prefetch_small, _resolve, _restore_rel, _under, cmd_cat, cmd_get, cmd_ls)  # noqa: F401
 from .cli_setup import (cmd_config, cmd_free, cmd_init, cmd_migrate, cmd_root)  # noqa: F401
 from .cli_status import (_address_011, _paths, _repair, _staging, _store_status, _subset_of, _verify, cmd_status)  # noqa: F401
 
@@ -87,6 +87,9 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--accept-revert", action="store_true")
     a.add_argument("--paths", action="store_true", help="where this machine keeps its settings and caches")
     a.add_argument("--yes", action="store_true")
+    a = sub.add_parser("cat", parents=[common], help="write one stored file to standard output (the same as get NAME -o -)")
+    a.add_argument("paths", nargs="+", help="a path, a stored name or a sha256:HEX reference")
+    a.add_argument("--at", metavar="ID|AGE|DATE", default=None)
     a = sub.add_parser("ls", parents=[common], help="list what is stored")
     a.add_argument("path", nargs="?")
     a.add_argument("--deleted", action="store_true")
@@ -104,6 +107,7 @@ class Command:
 
 
 COMMANDS = {"init": Command(cmd_init), "upgrade": Command(cmd_migrate), "free": Command(cmd_free, dry_run=False), "root": Command(cmd_root), "put": Command(cmd_put), "get": Command(cmd_get),
+            "cat": Command(cmd_cat, dry_run=False),
             "delete": Command(cmd_delete), "undo": Command(cmd_undo), "config": Command(cmd_config), "status": Command(cmd_status), "ls": Command(cmd_ls, dry_run=False)}
 
 
@@ -116,7 +120,6 @@ REMOVED_VERBS = {
     "gc": "`sfblob free` frees what `sfblob delete` hid, once the wait has passed",
     "pin": "there are no pins: nothing is freed unless you `sfblob delete` it",
     "unpin": "there are no pins: nothing is freed unless you `sfblob delete` it",
-    "cat": "`sfblob get NAME -o -` writes a file (or a sha256: reference) to standard output",
     "path": "`sfblob get sha256:... -o PATH` fetches a reference",
     "exists": "`sfblob ls NAME` says what the store holds",
     "stat": "`sfblob ls NAME` says what the store holds",

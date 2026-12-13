@@ -100,7 +100,7 @@ The snapshot commands are the ones you have. For `git-remote-seafile`: `check-au
 |---|---|
 | `put FILE` (printed a `sha256:` reference) | `put PATH...` (files or folders, found again by name) |
 | `get sha256:... -o PATH` | the same still works; or `get NAME` |
-| `cat` | `get NAME -o -` |
+| `cat` | `cat NAME`, one file by name or reference (or `get NAME -o -`) |
 | `ls`, `status`, `init` | same words, new output and meaning |
 | `verify` | `status --verify` (add `--deep` to hash the bytes) |
 | `gc` | `free` (after `delete`, and only when the wait has passed) |

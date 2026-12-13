@@ -228,6 +228,12 @@ def _get_to_stdout(m: Machine, p: Printer, args: argparse.Namespace, sess: Any) 
     return EXIT_PARTIAL if newer else 0
 
 
+def cmd_cat(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    """``cat NAME``: ``get NAME -o -``."""
+    args.output, args.overwrite = "-", False
+    return cmd_get(m, p, args)
+
+
 def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store

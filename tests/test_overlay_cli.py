@@ -439,6 +439,11 @@ class GetToStandardOutput(_Cli):
         code, out, err = self.raw("get", "docs/blob.bin", "-o", "-")
         self.assertEqual((code, out), (0, self.data), err)
 
+    def test_cat_is_the_same(self):
+        code, out, err = self.raw("cat", "docs/blob.bin")
+        self.assertEqual((code, out), (0, self.data), err)
+        self.assertNotEqual(self.raw("cat", "docs")[0], 0)
+
     def test_a_folder_a_missing_name_and_json_are_refused_and_print_nothing(self):
         for argv in (("docs",), ("nothing-here",), ("docs/blob.bin", "docs/other.txt"), ("docs/blob.bin", "--json")):
             code, out, _err = self.raw("get", *argv, "-o", "-")

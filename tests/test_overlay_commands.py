@@ -20,6 +20,7 @@ from git_remote_seafile.blob import freshness, overlay_cli, overlay_hk, overlay_
 LINES: "dict[str, list[tuple[str, ...]]]" = {
     "init": [("init", "seafile://lib/other"), ("init", ADDRESS)],
     "upgrade": [("upgrade",), ("upgrade", "--forget-pins")],
+    "cat": [("cat", "docs/a.txt")],
     "free": [("free",)],
     "root": [("root", "pics", "docs"), ("root", "pics", "--remove")],
     "put": [("put", "docs"), ("put", "docs", "--rehash")],
