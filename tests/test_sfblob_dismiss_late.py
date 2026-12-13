@@ -1,4 +1,4 @@
-"""``sfblob status --dismiss-late`` (round 3, B(m)): killed puts left late layers that stop ``free`` for good once there are more than max(5, 5%) of them; one empty layer that names them in
+"""the dismissal of late layers by ``sfblob status --repair`` (round 3, B(m)): killed puts left late layers that stop ``free`` for good once there are more than max(5, 5%) of them; one empty layer that names them in
 ``supersedes`` (a kind the format has) stops counting them, with nothing deleted.  A store that was copied (most layers late) is refused.  Run with ``unittest``, not pytest."""
 
 from __future__ import annotations
@@ -31,7 +31,7 @@ class DismissLate(_Cli):
         self.seed(8, 6)
         self.assertEqual(self.verdict(), "refuse")
         before = {k for k in self.stub.files[self.rid] if "/layers/" in k}
-        code, out, err = self.sf("status", "--dismiss-late", "--yes")
+        code, out, err = self.sf("status", "--repair", "--yes")
         self.assertEqual(code, 0, out + err)
         after = {k for k in self.stub.files[self.rid] if "/layers/" in k}
         self.assertTrue(before < after and len(after) == len(before) + 1, "one layer is added and none is removed")
@@ -40,7 +40,7 @@ class DismissLate(_Cli):
     def test_a_store_that_was_copied_is_refused_and_nothing_is_written(self):
         self.seed(2, 6)
         before = dict(self.stub.files[self.rid])
-        code, out, err = self.sf("status", "--dismiss-late", "--yes")
+        code, out, err = self.sf("status", "--repair", "--yes")
         self.assertNotEqual(code, 0)
         self.assertIn("copied or synced", out + err)
         self.assertEqual(self.stub.files[self.rid], before)
@@ -48,7 +48,7 @@ class DismissLate(_Cli):
     def test_a_dry_run_writes_nothing(self):
         self.seed(8, 6)
         before = dict(self.stub.files[self.rid])
-        self.sf("status", "--dismiss-late", "--dry-run")
+        self.sf("status", "--repair", "--dry-run")
         self.assertEqual(self.stub.files[self.rid], before)
 
 

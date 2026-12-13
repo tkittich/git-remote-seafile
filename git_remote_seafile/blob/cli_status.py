@@ -198,14 +198,13 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
 
 
 def _dismiss_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: bool) -> int:
-    """``status --dismiss-late``: one empty layer that names the late layers in ``supersedes`` (a record kind that exists already, so nothing in the format changes).  Only when most layers
+    """``status --repair`` also dismisses late layers: one empty layer that names the late layers in ``supersedes`` (a record kind that exists already, so nothing in the format changes).  Only when most layers
     are on time: a store that was copied or synced has nearly every layer late, and that is what the guard is for."""
     writer: OverlayWriter = doc["_writer"]
     store = doc["_store"]
     st = writer.read_store()
     unreplaced = [x for x in st.late_layers() if x.id not in st.replaced_layers()]
     if not unreplaced:
-        p.line("  no late layer is being counted")
         return 0
     built_on = {parent for x in st.layers for parent in x.obj["parents"]}
     pick = [x for x in unreplaced if x.id not in built_on]
@@ -363,9 +362,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.line(f"  PROBLEM: {pr}")
             wrong = wrong or bool(problems)
             doc["problems"] = problems
-        if args.dismiss_late:
-            doc["dismissed"] = _dismiss_late(m, p, doc, bool(args.yes), bool(args.dry_run))
         if args.repair:
+            doc["dismissed"] = _dismiss_late(m, p, doc, bool(args.yes), bool(args.dry_run))          # what stops freeing: unreadable files (below) and puts that were killed after they landed too late
             doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))
             if doc["repaired"] and doc["repaired"] >= len(bad) and not doc.get("problems"):
                 wrong = False                                                   # everything that was wrong was unreadable files, and they are gone: the run's exit says so

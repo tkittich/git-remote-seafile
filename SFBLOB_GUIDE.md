@@ -96,8 +96,7 @@ sfblob status                 # every store of this machine: how it is and what 
 sfblob status --verify        # reads the store and says what is missing or damaged
 sfblob status --verify --deep # re-reads the bytes from the server and hashes them
 sfblob status --verify --deep --subset 3/30   # a big store: only the 3rd of 30 parts (by hash), so day K of N covers every object once
-sfblob status --repair        # removes records that cannot be read (--yes to skip the question); never one that is well formed but of a later version
-sfblob status --dismiss-late  # puts that were killed after they landed too late: one empty layer stops counting them, so `free` can go on (refused for a copied store)
+sfblob status --repair        # removes records that cannot be read, never one that is well formed but of a later version, and dismisses puts that were killed after they landed too late with one empty layer, so `free` can go on (refused for a copied store); --yes skips the questions
 ```
 
 `status` never stops on several stores. It prints the next command to type when something needs doing. After the library was restored to an older state on purpose (a Seafile "restore"), `status --accept-revert` tells this machine to forget the layers it had seen.
@@ -227,7 +226,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 | `delete [PATH...]` | hide now, free after the wait (`--at ID` removes one layer; `--yes`) |
 | `undo [PATH...]` | bring back what `delete` hid (`--at ID`) |
 | `free` | free the space of what is deleted and past its wait: the only command that does (`--max-time DURATION`) |
-| `status` | how every store is (`--verify`, `--deep`, `--subset K/N`, `--repair`, `--dismiss-late`, `--accept-revert`, `--paths`) |
+| `status` | how every store is (`--verify`, `--deep`, `--subset K/N`, `--repair`, `--accept-revert`, `--paths`) |
 | `config [NAME [VALUE]]` | `wait` |
 | `upgrade` | name what a 0.11 store holds (`--record FILE`, `--dry-run`) |
 

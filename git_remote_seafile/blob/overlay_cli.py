@@ -85,7 +85,6 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--subset", metavar="K/N", default=None, help="verify only the K-th of N parts of the objects (a big store: one part a day)")
     a.add_argument("--repair", action="store_true")
     a.add_argument("--accept-revert", action="store_true")
-    a.add_argument("--dismiss-late", action="store_true", help="stop counting late layers (puts that were killed after they landed too late): an empty layer names them")
     a.add_argument("--paths", action="store_true", help="where this machine keeps its settings and caches")
     a.add_argument("--yes", action="store_true")
     a = sub.add_parser("ls", parents=[common], help="list what is stored")
