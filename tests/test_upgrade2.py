@@ -367,5 +367,41 @@ def repolog_list(client, rid, state):
     return out
 
 
+
+class DeadEndTests(UpgradeCase):
+    """States an upgrade or a first push can leave behind: the command the message advises must get out of them (round 4, F1 and F6)."""
+
+    def test_a_vault_with_a_broken_branch_upgrades(self):
+        self._vault_with([b"aaaa"], [b"aaaa"])
+        newest = sorted(p for p in self.files if p.startswith(f"{REPO}/objects/pack/") and p.endswith(".pack"))[-1]
+        del self.files[newest]
+        del self.files[newest[:-5] + ".idx"]
+        said = upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None, confirm=lambda q: True)
+        self.assertIn("recorded as broken", said)
+        self.assertTrue(self.head().state.broken)
+
+    def test_a_damaged_first_entry_is_finished_by_upgrading_again(self):
+        self.upgrade()
+        [entry] = [p for p in self.files if p.startswith(f"{REPO}/log/")]
+        self.files[entry] = b"damaged on the way\n"
+        listing = run_git(["ls-remote", "origin"], self.src, self.env, check=False)
+        self.assertIn("upgrade <url>", listing.stderr)
+        again = self.upgrade()
+        self.assertNotIn("nothing to do", again.stdout)
+        self.assertEqual(run_git(["ls-remote", "origin"], self.src, self.env, check=False).returncode, 0)
+        self.assertIn("refs/heads/main", self.head().state.refs)
+
+    def test_a_first_push_whose_entry_was_damaged_is_followed_by_the_next_push(self):
+        url = "seafile://testlib/brand-new"
+        run_git(["push", url, "main"], self.src, self.env)
+        entry = repolog.entry_path("/brand-new", 0)
+        self.files[entry] = b"damaged on the way\n"
+        for seen in (self.src / ".git").glob("seafile-log-seen*"):          # as a machine that never read the entry
+            seen.unlink()
+        commit_file(self.src, "later.txt", "later\n", "later", self.env)
+        run_git(["push", url, "main"], self.src, self.env)
+        self.assertIn("refs/heads/main", repolog.read_head(self.client, self.rid, "/brand-new").state.refs)
+
+
 if __name__ == "__main__":
     unittest.main()

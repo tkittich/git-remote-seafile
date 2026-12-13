@@ -390,16 +390,12 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
 
 
 def void_with_material(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
-    """For a head with no readable entry (``seq`` -1): what the repository holds that an empty one would not (an old layout moved aside by ``upgrade``, or a named pack), else ``None``.
-    A log that never got a good entry is empty only if nothing else is there; otherwise a reader must say so and never show an empty repository (round 3, F4)."""
+    """For a head with no readable entry (``seq`` -1): the old layout an ``upgrade`` moved aside, else ``None``.  A reader must then say so and never show an empty repository (round 3, F4);
+    ``upgrade`` finishes it.  A pack without an entry is only what a first push that stopped leaves, and the next push goes on (round 4, F6)."""
     base = repo_path.rstrip("/")
     found = client.list_dir_checked(repo_id, base or "/", fresh=True) or []
     aside = sorted(str(e.get("name")) for e in found if str(e.get("name")).startswith("refs.pre2-"))
-    if aside:
-        return aside[0]
-    packs = client.list_dir_checked(repo_id, f"{base}/objects/pack2", fresh=True) or []
-    named = sorted(str(e.get("name")) for e in packs if e.get("type") != "dir")
-    return f"objects/pack2/{named[0]}" if named else None
+    return aside[0] if aside else None
 
 
 def writer_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | None":

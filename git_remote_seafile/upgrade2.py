@@ -357,7 +357,7 @@ def _rename_refs(client: SeafileClient, repo_id: str, base: str) -> "str | None"
 def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list[str]]":
     """``(state, lines)``: ``"upgraded"``, ``"old"``, ``"empty"`` or ``"strays"``, and what to tell the person first."""
     head = repolog.read_head(client, repo_id, base)
-    if head is not None:
+    if head is not None and head.seq >= 0:          # a log with no readable entry is what a stopped upgrade or first push left, and is finished below
         found = fence2.strays(client, repo_id, base, head.state.taken_in)
         if found:
             return "strays", [f"This repository is in format 2, and an older version of git-remote-seafile wrote into it ({', '.join(found[:3])})."]
@@ -453,7 +453,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         _copy_packs(client, repo_id, base, packs, idx)
         refs, side = _merge_sources(sources, walk)
         broken = walk.incomplete({**refs, **side})
-        payload_index, payload_lost, payload_old = _take_in_payload(client, repo_id, base, walk, sorted(set({**refs, **side}.values())), say)
+        payload_index, payload_lost, payload_old = _take_in_payload(client, repo_id, base, walk, sorted({v for n, v in {**refs, **side}.items() if n not in broken}), say)          # a broken ref's history cannot be walked
         old_files = sorted([f"objects/pack/{n}" for n in (*packs, *idx)] + [f"{f}/" for f in folders] + payload_old)
         retired: tuple[repolog.Retired, ...] = ()
         if old_files:
