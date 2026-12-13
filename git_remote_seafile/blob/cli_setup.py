@@ -94,6 +94,8 @@ def _forget_pins(p: Printer, sess: Session) -> None:
 def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Any) -> None:
     """The store's folder as it is, copied inside the library before 0.11 is stopped from writing to it (``--no-backup``: only the library's history could take that back)."""
     from .. import backup
+    if store.locked:
+        return
     if args.no_backup:
         from ..library_setup import way_back
         refusal, history_warning = way_back(store.client.get_history_limit(store.repo_id))
@@ -122,8 +124,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     for note in plan.notes:
         p.note(f"Note: {note}")
     todo = [x for x in plan.layers if not x.already]
-    if not store.locked:
-        _keep_a_way_back(p, args, store)          # the step that stops 0.11 from writing cannot be taken back
+    _keep_a_way_back(p, args, store)          # before 0.11 is stopped from writing, which cannot be taken back
     if args.dry_run:
         for layer in plan.layers:
             p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))
