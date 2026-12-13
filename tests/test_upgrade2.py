@@ -493,7 +493,7 @@ class TheRecordOfTheLastCleanupComesAlong(UpgradeCase):
         """Round 6: listed and unreadable, it stopped the upgrade after the lock, on every run."""
         self._vault_with([b"aaaa"], [b"aaaa"])
         self.files[f"{REPO}/payload/gc-seen.json"] = b""
-        checked = run_helper(["upgrade", URL, "--check"], self.src, self.env, check=False)
+        checked = run_helper(["upgrade", URL, "--dry-run"], self.src, self.env, check=False)
         self.assertIn("gc-seen.json", checked.stdout + checked.stderr)
         done = self.upgrade(check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
@@ -518,64 +518,78 @@ class TheRecordOfTheLastCleanupComesAlong(UpgradeCase):
 
 
 class TheWayBack(UpgradeCase):
-    """An upgrade cannot be undone by this tool; the library's history is the way back, so it is asked first (the maintainer, 2026-12-13)."""
+    """An upgrade cannot be undone by this tool, so the folder is copied inside the library before anything of it changes (the maintainer, 2026-12-13)."""
 
-    def refused(self, keep_days, *args: str):
+    COPY = f"{REPO}.pre-0.12"
+
+    def copied(self) -> "dict[str, bytes]":
+        return {p[len(self.COPY):]: v for p, v in self.files.items() if p.startswith(self.COPY + "/") and not p.endswith("/UPGRADE-BACKUP.txt")}
+
+    def original(self) -> "dict[str, bytes]":
+        return {p[len(REPO):]: v for p, v in self.files.items() if p.startswith(REPO + "/")}
+
+    def run_upgrade(self, *args: str, keep_days=-1):
         self.stub.faults["keep_days"] = keep_days
         self.addCleanup(self.stub.faults.pop, "keep_days", None)
-        before = dict(self.files)
-        done = run_helper(["upgrade", URL, "--yes", *args], self.src, self.env, check=False)
-        return done, before
+        return run_helper(["upgrade", URL, "--yes", *args], self.src, self.env, check=False)
 
-    def test_no_history_refuses_and_says_what_to_do_and_changes_nothing(self):
-        done, before = self.refused(0)
-        self.assertNotEqual(done.returncode, 0)
-        self.assertIn("keeps no history", done.stdout + done.stderr)
-        self.assertIn("--set-history", done.stdout + done.stderr)
-        self.assertEqual(self.files, before)
-
-    def test_a_setting_that_cannot_be_read_is_not_history_kept(self):
-        done, before = self.refused(None)
-        self.assertNotEqual(done.returncode, 0)
-        self.assertIn("only the owner can", done.stdout + done.stderr)
-        self.assertEqual(self.files, before)
-
-    def test_no_way_back_goes_on_and_says_so(self):
-        done, _before = self.refused(0, "--no-way-back")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("there is no way back", done.stdout + done.stderr)
-        self.assertIn("[ ok ] checked", done.stdout)
-
-    def test_it_says_how_to_take_it_back_before_it_changes_anything(self):
-        done = self.upgrade()
-        said = done.stdout + done.stderr
-        self.assertIn("rename the folder", said)
-        self.assertLess(said.index("rename the folder"), said.index("Locking out older versions"))
-        self.assertIn("Restoring without renaming first does not undo the upgrade", said)
-
-    def test_an_owner_setting_that_cannot_be_read_still_gets_the_steps_back(self):
-        done, _before = self.refused(None, "--no-way-back")
+    def test_the_copy_is_the_repository_as_it_was_and_is_named_before_anything_changes(self):
+        before = self.original()
+        done = self.run_upgrade()
         said = done.stdout + done.stderr
         self.assertEqual(done.returncode, 0, said)
-        self.assertIn("could not be checked", said)
-        self.assertIn("rename the folder", said)
-        self.assertNotIn("there is no way back", said)
+        self.assertEqual(self.copied(), before)
+        self.assertIn(f"{self.COPY}/UPGRADE-BACKUP.txt", self.files)
+        self.assertLess(said.index("To go back"), said.index("Copying the packfiles"))
 
-    def test_a_short_history_warns(self):
-        done, _before = self.refused(3)
+    def test_no_history_does_not_stop_it_because_the_copy_is_the_way_back(self):
+        done = self.run_upgrade(keep_days=0)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("only 3 day(s) of history", done.stdout + done.stderr)
+        self.assertNotIn("keeps no history", done.stdout + done.stderr)
 
-    def test_check_says_it_is_ready_and_changes_nothing(self):
-        done, before = self.refused(30, "--check")
-        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
-        self.assertIn("Ready to upgrade", done.stdout)
+    def test_no_backup_makes_none_and_says_what_is_left(self):
+        done = self.run_upgrade("--no-backup", keep_days=0)
+        said = done.stdout + done.stderr
+        self.assertEqual(done.returncode, 0, said)
+        self.assertIn("no copy is made", said)
+        self.assertIn("keeps no history", said)
+        self.assertEqual(self.copied(), {})
+
+    def test_a_quota_too_small_for_the_copy_stops_before_anything(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile.snapshot import payload_guards
+        before = dict(self.files)
+        with patch.object(payload_guards, "_account_quota", lambda client: (90, 100)), self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None)
+        self.assertIn("--no-backup", str(caught.exception))
         self.assertEqual(self.files, before)
 
-    def test_check_does_not_need_a_terminal_or_yes(self):
-        before = dict(self.files)
-        done = run_helper(["upgrade", URL, "--check"], self.src, self.env, check=False)
+    def test_a_copy_that_does_not_match_stops_before_the_original_is_touched(self):
+        from unittest.mock import patch
+        real = self.client.copy_entries
+
+        def drops_one(repo_id, src, names, dst):
+            return real(repo_id, src, [n for n in names if n != "HEAD"], dst)
+
+        with patch.object(self.client, "copy_entries", drops_one), self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None)
+        self.assertIn("nothing of the repository was changed", str(caught.exception))
+        self.assertIn(f"{REPO}/refs/heads/main", self.files)
+        self.assertNotIn(f"{self.COPY}/UPGRADE-BACKUP.txt", self.files, "a copy that did not check is never marked as one to go back to")
+
+    def test_an_earlier_copy_is_left_and_a_new_name_is_used(self):
+        self.files[f"{self.COPY}/something"] = b"kept"
+        done = self.run_upgrade()
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertEqual(self.files[f"{self.COPY}/something"], b"kept")
+        self.assertIn(f"{REPO}.pre-0.12-2/UPGRADE-BACKUP.txt", self.files)
+
+    def test_a_dry_run_says_the_size_and_changes_nothing(self):
+        before = dict(self.files)
+        done = run_helper(["upgrade", URL, "--dry-run"], self.src, self.env, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("a backup copy of", done.stdout)
         self.assertEqual(self.files, before)
 
 

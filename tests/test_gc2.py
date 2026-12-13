@@ -154,6 +154,19 @@ class ForgetIsNotGuessing(Gc2Case):
         self.assertGreater(self.head().state.floor, int(listed.name.split("-")[1]), "the floor is above the list's start: only the head's naming keeps it")
         self.assertIn(f"{REPO}/lists2/{listed.name}", self.files)
 
+    def test_the_record_of_the_last_cleanup_is_kept_although_a_retired_list_names_it(self):
+        from dataclasses import replace
+        listed = lists2.write_seen(self.client, self.rid, REPO, self.head().top + 1, {"refs/heads/main": "a" * 40})
+        retired = lists2.write_list(self.client, self.rid, REPO, "replaced", self.head().top + 1, [f"lists2/{listed.name}"])
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, seen=listed, retired=s.retired + (repolog.Retired(retired[0], retired[1], "replaced", 1),)))
+        gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.entry_time(self.head().seq) + 40 * DAY)
+        self.assertIn(f"{REPO}/lists2/{listed.name}", self.files)
+
+    def test_the_taken_in_name_leaves_with_its_folder(self):
+        self.assertTrue(self.head().state.taken_in)
+        gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)
+        self.assertEqual(self.head().state.taken_in, ())
+
     def test_the_merge_refuses_a_repository_a_newer_version_writes(self):
         from unittest.mock import patch
         with patch.object(repolog, "WRITE_SUPPORTED", 0), self.assertRaises(repolog.NewerFormat):

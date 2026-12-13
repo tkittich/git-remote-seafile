@@ -10,7 +10,7 @@ For anyone on 0.10.0 to 0.10.23. 0.12 changes how a repository is stored, so **e
 
 ### How to upgrade
 
-1. **Keep a way back.** `upgrade` checks that the library keeps history and refuses to start if it does not; `upgrade <url> --check` says whether it would go through, and changes nothing. See [Taking an upgrade back](#taking-an-upgrade-back).
+1. **Keep a way back.** `upgrade` checks that the library keeps history and refuses to start if it does not; `upgrade <url> --dry-run` says whether it would go through, and changes nothing. See [Taking an upgrade back](#taking-an-upgrade-back).
 2. **Stop scheduled jobs** (snapshot and gc tasks) on every machine that uses the repository.
 3. **Install 0.12 on every machine**, the way you installed it before:
 
@@ -100,20 +100,20 @@ The snapshot commands are the ones you have. For `git-remote-seafile`: `check-au
 |---|---|
 | `put FILE` (printed a `sha256:` reference) | `put PATH...` (files or folders, found again by name) |
 | `get sha256:... -o PATH` | the same still works; or `get NAME` |
+| `cat` | `get NAME -o -` |
 | `ls`, `status`, `init` | same words, new output and meaning |
 | `verify` | `status --verify` (add `--deep` to hash the bytes) |
 | `gc` | `free` (after `delete`, and only when the wait has passed) |
 | `pin`, `unpin` | gone: nothing is freed unless you `delete` it |
-| `path`, `cat`, `exists`, `stat`, `cache`, `usage`, `log`, `payload-record` | gone |
+| `path`, `exists`, `stat`, `cache`, `usage`, `log`, `payload-record` | gone |
 
 ### What you lose
 
 - **References and pins** as the way to keep files. Names replace them; a store with pins is freed only after `sfblob upgrade --forget-pins`.
-- **Scripting by reference** (`path`, `cat`, `exists`, `stat`): use `get` and `ls`, with `--json` for scripts.
+- **Scripting by reference** (`path`, `exists`, `stat`): use `get` and `ls`, with `--json` for scripts.
 - **Views** (`payload view`): use `restore --only PATH --into DIR`.
 - **`--payload-keep-days`** (keeping snapshots by age): `--payload-keep N` keeps by number, and keeping every snapshot is the default. Nothing keeps by age.
 - **`--reset-to-remote`** (a run now keeps your snapshots on a branch of their own by itself), **`--no-embedded-repos`, `--allow-gitlinks`** and the options that switched safety checks off (the list under Coming from 0.10).
-- **Printing a stored file to standard output** (`cat`): `get` writes a file or a folder.
 - **A reference for each new file.** `put` gives no `sha256:` to keep in a script or a git file; name the file by its path. References 0.11 gave out still work.
 - **The lock settings** and `seafile.autogc`.
 

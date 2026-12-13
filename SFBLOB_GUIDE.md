@@ -221,7 +221,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 | `init [ADDRESS]` | name a store on this machine; no address lists the libraries |
 | `root NAME [FOLDER]` | make a folder a root: one name on every machine (`--remove` forgets it here) |
 | `put PATH...` | store files and folders (`--exclude`, `--dry-run`, `--rehash`) |
-| `get PATH...` | restore (`-o DIR`, `--overwrite`, `--at ID\|AGE\|DATE`) |
+| `get PATH...` | restore (`-o DIR`, `--overwrite`, `--at ID\|AGE\|DATE`); `get NAME -o -` writes one file to standard output |
 | `ls [PATH]` | list (`--long`, `--history`, `--deleted`, `--at`) |
 | `delete [PATH...]` | hide now, free after the wait (`--at ID` removes one layer; `--yes`) |
 | `undo [PATH...]` | bring back what `delete` hid (`--at ID`) |

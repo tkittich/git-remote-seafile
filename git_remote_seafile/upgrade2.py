@@ -20,7 +20,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
-from . import fence2, numbering, lists2, payload2, repolog
+from . import backup, fence2, numbering, lists2, payload2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
@@ -284,6 +284,18 @@ def _quota_warning(client: SeafileClient, copied: int) -> "str | None":
             "it stops half way (nothing is lost; free space and run it again)")
 
 
+def _quota_short(client: SeafileClient, needed: int) -> "str | None":
+    """Why the backup copy would not fit in the quota, or ``None``; a quota that cannot be read (only the owner's counts) does not refuse: the copy itself says if it is full."""
+    from .snapshot import payload_guards
+    try:
+        quota = payload_guards._account_quota(client)
+    except Exception:          # noqa: BLE001 - informational
+        return None
+    if quota is None or quota[1] - quota[0] >= needed:
+        return None
+    return f"the backup copy needs {needed:,} bytes of quota and {max(quota[1] - quota[0], 0):,} are free"
+
+
 def _old_cleanup_record(client: SeafileClient, repo_id: str, base: str) -> "tuple[dict[str, str], bool]":
     """What 0.10's ``payload gc`` recorded it saw (``payload/gc-seen.json``), so that the first cleanup after the upgrade still notices a branch deleted or rewritten since: ``(tips, whether a
     record is there and cannot be read)``.  A read that fails is an error, never "no record"; a file that is listed and cannot be read is "cannot be read", or the upgrade would stop at
@@ -406,22 +418,9 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
     return "old", lines
 
 
-def way_back_steps(base: str) -> str:
-    """How to take this upgrade back with the server's own history (tried on Seafile CE and Pro 13.0).  Restoring the folder over itself is not enough: the server keeps the files added
-    since, and the repository stays upgraded."""
-    started = time.strftime("%Y-%m-%d %H:%M")
-    folder = base.strip("/")
-    if not folder:
-        return (f"To take this upgrade back (note the time, {started}): restore the whole library in the web interface to its history entry from before that time. "
-                "This returns every folder of the library, not only the repository.")
-    return (f"To take this upgrade back (note the time, {started}): in the web interface, 1) rename the folder '{folder}' (to '{folder.rsplit('/', 1)[-1]}-upgraded', say), "
-            f"2) open the library's history, the entry from before that time, and restore the folder '{folder}'. Restoring without renaming first does not undo the upgrade. "
-            "Pushes made after the upgrade are not in the restored folder.")
-
-
 def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None],
             sleep: Callable[[float], None] = time.sleep, allow_low_disk: bool = False, confirm: "Callable[[str], bool] | None" = None,
-            no_way_back: bool = False, check_only: bool = False) -> str:
+            no_backup: bool = False, check_only: bool = False) -> str:
     """Do it.  Returns a sentence for the person; raises :class:`UpgradeError` when it cannot go on.  *confirm* is asked, before the lock and the rename that cannot be undone, whether to
     go on when branches are already missing objects (the walk has read every pack by then); ``None`` goes on after saying so."""
     base = repo_path.rstrip("/")
@@ -434,11 +433,6 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if check_only:
             return lines[0] + " Run the upgrade again to take it in."
         return _take_in(client, repo_id, base, say=say, sleep=sleep, allow_low_disk=allow_low_disk)
-    from .library_setup import way_back
-    history_days = client.get_history_limit(repo_id)
-    refusal, history_warning = way_back(history_days)          # asked first: an upgrade cannot be undone by this tool
-    if refusal and not no_way_back:
-        raise UpgradeError(f"not started: {refusal}")
     if not check_only:          # the test writes and removes a file: a check writes nothing
         say("Testing the server...")
         from . import servertest
@@ -472,16 +466,21 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         seen_refs, seen_side = _merge_sources([_refs_of(source) for source in sources], walk)
         missing = sorted(walk.incomplete({**seen_refs, **seen_side}))
         warnings: "list[str]" = []
-        if refusal:
-            warnings.append("there is no way back from this upgrade (--no-way-back)" if history_days == 0
-                            else "whether there is a way back could not be checked (--no-way-back)")
-        elif history_warning:
-            warnings.append(history_warning)
+        backup_bytes = 0
+        if no_backup:          # then only the library's history can take it back
+            from .library_setup import way_back
+            refusal, history_warning = way_back(client.get_history_limit(repo_id))
+            warnings.append("no copy is made (--no-backup): " + (refusal or history_warning or "only the library's history could take this upgrade back"))
+        else:
+            backup_bytes = backup.total(backup.tree(client, repo_id, base, (fence2.TICKET_FOLDER,)))
+            short_quota = _quota_short(client, backup_bytes)
+            if short_quota:
+                raise UpgradeError(f"not started: {short_quota}. Free space, or add --no-backup (then only the library's history can take the upgrade back)")
         if missing:
             shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
             warnings.append(f"{len(missing)} branch(es) or tag(s) are already missing objects ({shown}); they will be recorded as broken, and nothing can bring the objects back")
         old_payload = _old_payload_sizes(client, repo_id, base) if "payload" in root else {}
-        if "payload" in root and _old_cleanup_record(client, repo_id, base)[1]:          # read before the lock as well: `--check` says it, and nobody is locked out by surprise
+        if "payload" in root and _old_cleanup_record(client, repo_id, base)[1]:          # read before the lock as well: `--dry-run` says it, and nobody is locked out by surprise
             warnings.append("payload/gc-seen.json (what the last large-file cleanup saw) cannot be read: the first cleanup will ask before it takes anything out of use")
         sound_tips = sorted({v for n, v in {**seen_refs, **seen_side}.items() if n not in missing})
         gone = _needed_and_lost(walk, sound_tips, {name[:64] for name in old_payload}) if "payload" in root else ()
@@ -495,17 +494,29 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             for warning in warnings:
                 say(f"Warning: {warning}.")
             return (f"Ready to upgrade: {len(seen_refs) + len(seen_side)} branch(es) and tag(s), {len(packs)} packfile(s), {sum(packs.values()):,} bytes"
-                    + (f", {len(old_payload)} large file(s)" if old_payload else "") + ". Nothing was changed.")
+                    + (f", {len(old_payload)} large file(s)" if old_payload else "") + (f"; a backup copy of {backup_bytes:,} bytes is made first" if backup_bytes else "")
+                    + ". Nothing was changed.")
         if warnings:
             for warning in warnings:
                 say(f"Warning: {warning}.")
             if confirm is not None and not confirm(f"{'; '.join(warnings)}. Go on with the upgrade?"):
                 raise UpgradeError("not started: nothing was changed")
-        if history_days != 0:
-            say(way_back_steps(base))          # said before anything changes, so that it is on the screen whatever happens next
         say("Locking out older versions...")
         fence2.put_ticket(client, repo_id, base)
         _wait_for_old_clients(client, repo_id, base, say, sleep)
+        if not no_backup:          # after the lock, so that nothing is pushed while it is made; before anything of the original is changed
+            if pre2:          # a run that stopped had moved folders already: the copy to go back to is the one made before that
+                copied = backup.existing(client, repo_id, base)
+                if copied is None:
+                    say("Warning: a stopped upgrade left no complete backup copy, and the folder is partly converted now; only the library's history could take it back.")
+            else:
+                try:
+                    copied = backup.copy(client, repo_id, base, skip=(fence2.TICKET_FOLDER,), say=say)
+                except SeafileAPIError as exc:
+                    raise UpgradeError(f"the backup copy could not be made ({exc}); nothing of the repository was changed. Older versions stay locked out until the upgrade is run "
+                                       "again; --no-backup goes on without a copy") from exc
+            if copied:
+                say(backup.steps(base, copied))          # said before anything changes, so that it is on the screen whatever happens next
         moved = _rename_refs(client, repo_id, base)
         for line in fence2.put_back(client, repo_id, base):
             say(f"Wrote {line}.")

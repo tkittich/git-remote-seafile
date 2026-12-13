@@ -66,6 +66,10 @@ class ANewerWriterIsNotDamage(_Log):
         with self.assertRaises(repolog.LogDamaged):
             repolog.read_head(self.client, self.rid, REPO)
 
+    def test_a_later_form_of_the_cleanup_record_is_no_damage_to_a_reader(self):
+        self.put(0, _entry(0, repolog.State(), write=2, seen=["a", "new", "shape"]))
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO).state.seen)
+
 
 class EveryWriterRefusesANewerRepository(_Log):
     def setUp(self) -> None:

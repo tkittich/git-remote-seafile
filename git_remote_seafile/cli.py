@@ -56,11 +56,11 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
     ("gc", "git-remote-seafile gc <seafile://url> [--full]",
      "Tidy a repository in the 0.12 format: delete what is old enough, sweep uploads nobody named, merge small packfiles",
      (("--full", "Also move what no branch or tag reaches into a pack that is kept for a month, then deleted (reads every packfile)"),)),
-    ("upgrade", "git-remote-seafile upgrade <seafile://url> [--check] [--yes] [--no-way-back]",
+    ("upgrade", "git-remote-seafile upgrade <seafile://url> [--dry-run] [--yes] [--no-backup]",
      "Move a repository made by an earlier version to the 0.12 format, in place (older versions then stop working with it)",
-     (("--check", "Say whether the upgrade would go through, and what it would warn about; nothing is changed"),
+     (("--dry-run", "Say whether the upgrade would go through, and what it would warn about; nothing is changed"),
       ("--yes", "Go ahead without asking (needed when not run on a terminal)"),
-      ("--no-way-back", "Go ahead although the library keeps no history, or its setting cannot be read: nothing could take the upgrade back"))),
+      ("--no-backup", "Do not copy the folder first (for a quota that cannot hold the copy): then only the library's history can take the upgrade back"))),
     ("repair", "git-remote-seafile repair <seafile://url> [--dry-run]",
      "Restore what a packfile the log names lost, from this clone; nothing is deleted",
      (("--dry-run", "Report what is wrong without uploading anything"),)),
@@ -592,7 +592,7 @@ def _cmd_upgrade(rest: list[str]) -> int:
     print("\n".join(lines))
     if state in ("upgraded", "empty"):
         return 0
-    checking = "--check" in rest
+    checking = "--dry-run" in rest
     if "--yes" not in rest and not checking:
         if not sys.stdin.isatty():
             return _error("this changes the repository for every machine that uses it: run it on a terminal, or add --yes")
@@ -612,7 +612,7 @@ def _cmd_upgrade(rest: list[str]) -> int:
             except EOFError:
                 return False
 
-        print(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say, confirm=confirm, no_way_back="--no-way-back" in rest, check_only=checking))
+        print(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say, confirm=confirm, no_backup="--no-backup" in rest, check_only=checking))
         if not checking and not _verify_upgrade(helper, mask_url(positional[0])):
             return 1
     except (upgrade2.UpgradeError, SeafileAPIError, repolog.LogError) as ex:

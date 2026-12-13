@@ -108,19 +108,17 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     for note in plan.notes:
         p.note(f"Note: {note}")
     todo = [x for x in plan.layers if not x.already]
-    if not store.locked:          # the step that stops 0.11 from writing is asked first whether there is a way back
-        from ..library_setup import way_back
-        history_days = store.client.get_history_limit(store.repo_id)
-        refusal, history_warning = way_back(history_days)
-        if refusal and not args.no_way_back and not args.dry_run:
-            raise Refusal("no-way-back", refusal, "or add --no-way-back to go on without one")
-        went_on = "there is no way back from this upgrade (--no-way-back)" if history_days == 0 else "whether there is a way back could not be checked (--no-way-back)"
-        for text in (refusal if not args.no_way_back else (went_on if refusal else ""), history_warning):
-            if text:
-                p.note(f"Warning: {text}")
-    if not store.locked and not args.dry_run and history_days != 0:          # said before anything changes (tried on Seafile CE and Pro 13.0)
-        p.note(f"Note: to take this back, in the web interface rename the store's folder first, then restore it from the library's history entry from before {time.strftime('%Y-%m-%d %H:%M')}; "
-               "restoring without renaming does not undo it")
+    if not store.locked:          # the step that stops 0.11 from writing cannot be taken back: the folder is copied first
+        from .. import backup
+        if args.no_backup:
+            from ..library_setup import way_back
+            refusal, history_warning = way_back(store.client.get_history_limit(store.repo_id))
+            p.note("Warning: no copy is made (--no-backup): " + (refusal or history_warning or "only the library's history could take this upgrade back"))
+        elif args.dry_run:
+            p.line(f"a backup copy of the store's folder ({_size(backup.total(backup.tree(store.client, store.repo_id, store.root)))}) is made first")
+        elif not backup.existing(store.client, store.repo_id, store.root):
+            copied = backup.copy(store.client, store.repo_id, store.root, say=p.line)
+            p.line(backup.steps(store.root, copied))
     if args.dry_run:
         for layer in plan.layers:
             p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))

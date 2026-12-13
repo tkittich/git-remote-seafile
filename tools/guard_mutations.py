@@ -118,12 +118,13 @@ M = [
     ('git_remote_seafile/payload2.py', 'for value in values[0].strip().split(","):', 'for value in values[0].strip().split(",")[:1]:', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_run_with_more_uploads_than_one_index_holds_hands_over_all_of_them'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', '        if state.seen:\n            old_indexes.append(', '        if False:\n            old_indexes.append(', 'tests.test_snapshot_payload.PayloadRetentionTests.test_the_record_a_cleanup_replaces_goes_on_a_list_to_be_deleted'),
     ('git_remote_seafile/doctor2.py', '        if aside:\n', '        if False:\n', 'tests.test_upgrade2.DeadEndTests.test_doctor_names_the_command_that_finishes_a_stopped_upgrade_and_it_does'),
-    ('git_remote_seafile/upgrade2.py', '    if refusal and not no_way_back:\n', '    if False:\n', 'tests.test_upgrade2.TheWayBack.test_no_history_refuses_and_says_what_to_do_and_changes_nothing'),
-    ('git_remote_seafile/blob/cli_setup.py', '        if refusal and not args.no_way_back and not args.dry_run:', '        if False:', 'tests.test_overlay_migrate.TheWayBackOfAStore.test_no_history_refuses_until_the_person_says_so_and_a_dry_run_warns'),
     ('git_remote_seafile/upgrade2.py', '    except ListedButUnreadableError:\n        return {}, True\n', '    except ZeroDivisionError:\n        return {}, True\n', 'tests.test_upgrade2.TheRecordOfTheLastCleanupComesAlong.test_a_record_that_downloads_empty_does_not_stop_the_upgrade_half_way'),
     ('git_remote_seafile/upgrade2.py', '    return (tips, False) if len(tips) == len(data) else ({}, True)', '    return tips, False', 'tests.test_upgrade2.TheRecordOfTheLastCleanupComesAlong.test_a_record_with_a_line_that_is_no_ref_is_not_partly_taken'),
-    ('git_remote_seafile/upgrade2.py', '        if history_days != 0:\n            say(way_back_steps(base))', '        if not refusal:\n            say(way_back_steps(base))', 'tests.test_upgrade2.TheWayBack.test_an_owner_setting_that_cannot_be_read_still_gets_the_steps_back'),
     ('git_remote_seafile/upgrade2.py', '            return "/".join(parts[:i - 1] + ["-".join(parts[i - 1:])])', '            return "/".join(parts[:2] + ["-".join(parts[2:])])', 'tests.test_nested_refs.NestedRefs.test_a_name_an_old_client_wrote_inside_a_ref_of_the_log_gets_a_name_beside_it', 'hangs'),
+    ('git_remote_seafile/backup.py', '    if after != before:\n', '    if False:\n', 'tests.test_upgrade2.TheWayBack.test_a_copy_that_does_not_match_stops_before_the_original_is_touched'),
+    ('git_remote_seafile/upgrade2.py', '            if short_quota:\n', '            if False:\n', 'tests.test_upgrade2.TheWayBack.test_a_quota_too_small_for_the_copy_stops_before_anything'),
+    ('git_remote_seafile/upgrade2.py', '        if not no_backup:          # after the lock', '        if False:          # after the lock', 'tests.test_upgrade2.TheWayBack.test_the_copy_is_the_repository_as_it_was_and_is_named_before_anything_changes'),
+    ('git_remote_seafile/blob/cli_setup.py', '        elif not backup.existing(store.client, store.repo_id, store.root):', '        elif False:', 'tests.test_overlay_migrate.TheWayBackOfAStore.test_the_store_is_copied_before_old_versions_are_locked_out'),
 ]
 
 only = sys.argv[1:]

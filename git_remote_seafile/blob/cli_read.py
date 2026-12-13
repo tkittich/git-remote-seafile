@@ -199,10 +199,41 @@ def _get_by_hash(m: Machine, p: Printer, args: argparse.Namespace, store: Any) -
     return 0
 
 
+def _get_to_stdout(m: Machine, p: Printer, args: argparse.Namespace, sess: Any) -> int:
+    """``get NAME -o -``: one stored file (or ``sha256:`` reference) on standard output, and nothing else there.  The bytes are proved against their name before the first one is written."""
+    stream = getattr(p.out, "buffer", None)
+    if p.json or len(args.paths) != 1 or stream is None:
+        raise Refusal("one-file", "-o - writes exactly one file to standard output, without --json", "sfblob get NAME -o -")
+    store, typed = sess.store, args.paths[0]
+    newer = False
+    if typed.startswith(refs.PREFIX):
+        try:
+            ref = store.resolve(refs.parse(typed))
+        except refs.RefError as exc:
+            raise Refusal("name", str(exc), "a reference is sha256: and 6 to 64 hex characters") from None
+    else:
+        st = sess.writer.read_store()
+        _newer_warning(st, p)
+        newer = st.too_new
+        view, _folders = reading_at(st, args.at, overlay_ops.server_now(store, st))
+        tgt = _resolve(m, sess.entry, view, typed)
+        matched = _under(view, tgt.name, home=not tgt.top)
+        if matched != [tgt.name]:
+            raise Refusal("one-file", f"{typed} is {'a folder' if matched else 'not stored'}: -o - writes one file", "sfblob ls " + _quote(typed))
+        ref = refs.full(f"sha256:{view[tgt.name][0]}")
+    if not args.dry_run:
+        p.out.flush()
+        store.cat(ref, stream)
+        stream.flush()
+    return EXIT_PARTIAL if newer else 0
+
+
 def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store
     read_warning(store, p)
+    if args.output == "-":
+        return _get_to_stdout(m, p, args, sess)
     if any(x.startswith(refs.PREFIX) for x in args.paths):
         return _get_by_hash(m, p, args, store)
     st = sess.writer.read_store()

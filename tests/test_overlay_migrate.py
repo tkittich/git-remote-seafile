@@ -37,7 +37,7 @@ class _Old(_Cli):
         return self.store.put(path).ref.hex
 
     def blob_names(self) -> "list[str]":
-        return sorted(k for k in self.stub.files.get(self.rid, {}) if "/blobs/" in k)
+        return sorted(k for k in self.stub.files.get(self.rid, {}) if "/blobs/" in k and ".pre-0.12" not in k)
 
 
 class TheLock(_Old):
@@ -92,18 +92,23 @@ class TheLock(_Old):
 
 
 class TheWayBackOfAStore(_Old):
-    def test_no_history_refuses_until_the_person_says_so_and_a_dry_run_warns(self):
-        self.stub.faults["keep_days"] = 0
-        self.addCleanup(self.stub.faults.pop, "keep_days", None)
-        before = dict(self.stub.files[self.rid])
-        code, out, err = self.sf("upgrade")
-        self.assertNotEqual(code, 0, out)
-        self.assertIn("keeps no history", out + err)
-        self.assertEqual(self.stub.files[self.rid], before)
-        code, out, err = self.sf("upgrade", "--dry-run")
+    def test_the_store_is_copied_before_old_versions_are_locked_out(self):
+        root = self.store.root
+        here = self.stub.files[self.rid]
+        before = {p[len(root):]: v for p, v in here.items() if p.startswith(root + "/")}
+        out = self.ok("upgrade", "--dry-run")
+        self.assertIn("a backup copy", out)
+        self.assertFalse([p for p in here if ".pre-0.12" in p])
+        out = self.ok("upgrade")
+        self.assertIn("To go back", out)
+        copy = f"{root}.pre-0.12"
+        self.assertEqual({p[len(copy):]: v for p, v in self.stub.files[self.rid].items() if p.startswith(copy + "/") and not p.endswith("UPGRADE-BACKUP.txt")}, before)
+
+    def test_no_backup_makes_none_and_says_so(self):
+        code, out, err = self.sf("upgrade", "--no-backup")
         self.assertEqual(code, 0, out + err)
-        self.assertIn("keeps no history", out + err)
-        self.ok("upgrade", "--no-way-back")
+        self.assertIn("Warning: no copy is made (--no-backup):", out + err)
+        self.assertFalse([p for p in self.stub.files[self.rid] if ".pre-0.12" in p])
 
 
 class TheMigration(_Old):
@@ -275,7 +280,7 @@ class TheWayFrom011(_Old):
     """0.11's own commands are gone: ``upgrade`` is the way over, and a ``sha256:`` reference still fetches its bytes."""
 
     def pin_files(self) -> "list[str]":
-        return [k for k in self.stub.files.get(self.rid, {}) if "/pins/" in k]
+        return [k for k in self.stub.files.get(self.rid, {}) if "/pins/" in k and ".pre-0.12" not in k]
 
     def test_a_reference_from_011_fetches_the_bytes_after_the_upgrade(self):
         x = self.old_put("x.txt", b"kept in a script")

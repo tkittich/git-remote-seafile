@@ -51,7 +51,7 @@ def _parser() -> argparse.ArgumentParser:
     for verb, words in (("upgrade", "bring a store made by 0.11 up to date (names what it holds under migrated/; frees nothing)"),):
         a = sub.add_parser(verb, parents=[common], help=words)
         a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (put --record) that names files")
-        a.add_argument("--no-way-back", action="store_true", help="go on although the library keeps no history, or its setting cannot be read")
+        a.add_argument("--no-backup", action="store_true", help="do not copy the store's folder first: then only the library's history can take this back")
         a.add_argument("--forget-pins", action="store_true", help="afterwards remove 0.11's pins whose files all have a name now (a pinned store is never freed)")
         a.add_argument("--yes", action="store_true")
     a = sub.add_parser("root", parents=[common], help="make a folder a root: one name on every machine")
@@ -64,7 +64,7 @@ def _parser() -> argparse.ArgumentParser:
     a.add_argument("--rehash", action="store_true", help="read every file again, also one that looks unchanged")
     a = sub.add_parser("get", parents=[common], help="restore what you put")
     a.add_argument("paths", nargs="+", help="paths or stored names; or sha256:HEX references, with -o")
-    a.add_argument("-o", "--output", metavar="DIR", default=None)
+    a.add_argument("-o", "--output", metavar="DIR", default=None, help="put the copies here; - writes one file to standard output")
     a.add_argument("--overwrite", action="store_true")
     a.add_argument("--at", metavar="ID|AGE|DATE", default=None)
     a = sub.add_parser("delete", parents=[common], help="hide paths now and free their bytes after the wait")
@@ -116,7 +116,7 @@ REMOVED_VERBS = {
     "gc": "`sfblob free` frees what `sfblob delete` hid, once the wait has passed",
     "pin": "there are no pins: nothing is freed unless you `sfblob delete` it",
     "unpin": "there are no pins: nothing is freed unless you `sfblob delete` it",
-    "cat": "`sfblob get sha256:... -o PATH` fetches a reference",
+    "cat": "`sfblob get NAME -o -` writes a file (or a sha256: reference) to standard output",
     "path": "`sfblob get sha256:... -o PATH` fetches a reference",
     "exists": "`sfblob ls NAME` says what the store holds",
     "stat": "`sfblob ls NAME` says what the store holds",

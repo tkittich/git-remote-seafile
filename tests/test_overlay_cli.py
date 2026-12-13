@@ -415,5 +415,36 @@ class TheVerbsOf011(_Cli):
             self.assertNotIn(verb, overlay_cli.VERBS)
 
 
+
+class GetToStandardOutput(_Cli):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.data = bytes(range(256)) * 20
+        self.write("docs/blob.bin", self.data)
+        self.write("docs/other.txt", b"two")
+        self.ok("put", "docs")
+
+    def raw(self, *argv: str) -> "tuple[int, bytes, str]":
+        import io
+
+        from git_remote_seafile.blob import overlay_cli
+        buffer, err = io.BytesIO(), io.StringIO()
+        out = io.TextIOWrapper(buffer, encoding="utf-8")
+        code = overlay_cli.run(list(argv), self.machine, out, err)
+        out.flush()
+        return code, buffer.getvalue(), err.getvalue()
+
+    def test_the_bytes_and_nothing_else_come_out(self):
+        code, out, err = self.raw("get", "docs/blob.bin", "-o", "-")
+        self.assertEqual((code, out), (0, self.data), err)
+
+    def test_a_folder_a_missing_name_and_json_are_refused_and_print_nothing(self):
+        for argv in (("docs",), ("nothing-here",), ("docs/blob.bin", "docs/other.txt"), ("docs/blob.bin", "--json")):
+            code, out, _err = self.raw("get", *argv, "-o", "-")
+            self.assertNotEqual(code, 0, argv)
+            self.assertNotIn(self.data, out, argv)
+
+
 if __name__ == "__main__":
     unittest.main()

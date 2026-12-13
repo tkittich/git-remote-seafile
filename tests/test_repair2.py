@@ -159,6 +159,18 @@ class Repair2Tests(unittest.TestCase):
         self.lose_the_newest_pack()
         self._repair_refused_outside_a_clone()
 
+    def test_retired_packs_that_do_not_fit_on_disk_are_not_downloaded(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile import repair2, scratch
+        self._merged()
+        self.lose_the_newest_pack()
+        answers = iter([None, "it needs more room"])
+        said: "list[str]" = []
+        with patch.object(scratch, "scratch_shortfall", lambda needed, where=None: next(answers)):
+            repair2.repair(self.client, self.rid, REPO, say=said.append)          # outside a clone: with no retired source there is nothing to repair from
+        self.assertTrue(any("retired packfiles are not looked through" in line for line in said), said)
+
     def test_retired_packs_that_do_not_make_a_branch_whole_repair_nothing(self):
         self._merged()
         commit_file(self.src, "c.txt", "three\n", "third", self.env)          # in no retired pack
