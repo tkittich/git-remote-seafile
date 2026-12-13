@@ -402,6 +402,25 @@ class FullTests(unittest.TestCase):
         self.assertNotEqual(run_git(["cat-file", "-e", self.side_tip], dst, self.env, check=False).returncode, 0, "the deleted branch's commit is not served")
         run_git(["fsck", "--connectivity-only"], dst, self.env)
 
+    def test_a_new_pack_that_reads_back_wrong_moves_nothing(self):
+        """Surviving mutation M7 of the second round: the read-back hash of every new pack is checked before the entry that names it."""
+        from unittest.mock import patch
+        before = self.head().seq
+        real = self.client.download_file_to
+
+        def wrong_back(repo, path, dest, *a, **k):
+            ok = real(repo, path, dest, *a, **k)
+            if "/back-" in str(dest) or str(dest).rsplit("/", 1)[-1].startswith("back-") or "back-" in str(dest).replace("\\", "/").rsplit("/", 1)[-1]:
+                with open(dest, "ab") as fh:
+                    fh.write(b"x")                                         # the server handed back something else
+            return ok
+
+        with patch.object(self.client, "download_file_to", wrong_back):
+            report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertEqual(report.moved, 0)
+        self.assertTrue(any("could not be read back as uploaded" in note for note in report.notes), report.notes)
+        self.assertEqual(self.head().seq, before, "no entry was written")
+
     def test_the_moved_objects_are_still_on_the_server_for_a_month_and_gone_after(self):
         gc2.gc(self.client, self.rid, REPO, full_run=True)
         times = gc2._entry_times(self.client, self.rid, REPO, {self.head().seq})

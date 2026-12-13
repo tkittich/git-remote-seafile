@@ -184,6 +184,14 @@ class UpgradeTests(UpgradeCase):
         self.assertIn("recorded as broken", done.stdout)
         self.assertTrue(self.head().state.broken)
 
+    def test_an_upgrade_that_has_no_room_for_the_packs_does_not_start_and_moves_nothing(self):
+        """Surviving mutation M5 of the second round: the low-disk guard."""
+        said: "list[str]" = []
+        with patch.object(upgrade2, "scratch_shortfall", lambda needed: "not enough room"), self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=said.append, sleep=lambda s: None)
+        self.assertIn("not started: not enough room", str(caught.exception))
+        self.assertTrue(any(p.startswith(f"{REPO}/refs/") for p in self.files), "the old refs were not moved")
+
     def test_a_person_who_says_no_to_broken_refs_leaves_the_repository_as_it_was(self):
         packs = sorted(p for p in self.files if p.startswith(f"{REPO}/objects/pack/") and p.endswith(".pack"))
         del self.files[packs[-1]]
