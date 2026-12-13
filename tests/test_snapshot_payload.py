@@ -2966,6 +2966,28 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertIn(key, self.server_files(), "the damaged file is kept")
         self.assertEqual(self.gc("--payload-delete")[0], 0)
 
+    def test_the_cleanup_splits_its_new_index_like_every_list(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile import payload2
+        self.assertEqual(self.snapshot()[0], 0)
+        self.orphan()
+        with patch.object(payload2, "MAX_NAMES_PER_INDEX", 1):
+            self.assertEqual(self.gc("--payload-delete")[0], 0)
+        self.assertGreaterEqual(len(self.head().state.indexes), 2)
+
+    def test_the_cleanup_refuses_a_repository_a_newer_version_writes(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile import repolog
+        self.assertEqual(self.snapshot()[0], 0)
+        self.orphan()
+        before = self.server_files()
+        with patch.object(repolog, "WRITE_SUPPORTED", 0):
+            rc, out, err = self.gc("--payload-delete")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertEqual(self.server_files(), before)
+
     def test_a_restore_reads_the_head_again_once_when_the_names_it_started_with_fail(self):
         """W11: a cleanup or repair that moved an object to a new name while a restore ran must not fail the restore."""
         from git_remote_seafile import payload2, repolog
