@@ -92,7 +92,12 @@ class ANewerStore(_Cli):
         self.stub.files[self.rid][f"{self.store.root}/deletes/0/{9:010d}-{hashlib.sha256(data).hexdigest()}"] = data
 
     def test_every_writing_command_refuses_without_writing_and_reading_works(self):
-        self.assertIn("docs", self.ok("ls"))
+        code, stdout, stderr = self.sf("ls")
+        self.assertIn("docs", stdout)
+        self.assertIn("newer version", stderr)
+        code, stdout, stderr = self.sf("get", "docs", "-o", str(self.elsewhere / "restored"))          # never a success: something may be missing from it
+        self.assertNotEqual(code, 0, stdout)
+        self.assertIn("not shown and not restored", stderr)
         before = dict(self.stub.files[self.rid])
         self.write("docs/b.txt", b"b")
         for argv in (("put", "docs"), ("delete", "docs/a.txt", "--yes"), ("config", "wait", "3d"), ("free",)):

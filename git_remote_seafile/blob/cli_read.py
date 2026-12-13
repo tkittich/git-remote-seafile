@@ -206,6 +206,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if any(x.startswith(refs.PREFIX) for x in args.paths):
         return _get_by_hash(m, p, args, store)
     st = sess.writer.read_store()
+    _newer_warning(st, p)
     view, folders = reading_at(st, args.at, overlay_ops.server_now(store, st))
     known: "dict[str, Any]" = {**dict.fromkeys(folders), **view}          # a name that is only an empty folder can be asked for
     flavor = m.flavor
@@ -366,7 +367,13 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if not args.dry_run:
         p.line(f"proved {_n(restored, 'file')}, {_size(total)}" + (f"; {skipped} already there" if skipped else "") + (f"; {failed} not restored" if failed else ""))
     p.result({"store": name, "restored": restored, "already_there": skipped, "failed": failed, "bytes": total, "files": results})
-    return EXIT_TRANSPORT if transport else (EXIT_PARTIAL if failed else 0)
+    return EXIT_TRANSPORT if transport else (EXIT_PARTIAL if failed or st.too_new else 0)          # what a newer version added was not restored: never a success
+
+
+def _newer_warning(st: "ov.Store", p: Printer) -> None:
+    """A record this version cannot read may name files: what is listed or restored without it is not the whole store, and saying nothing would pass it off as that."""
+    if st.too_new:
+        p.note("Warning: this store holds records written by a newer version (in " + ", ".join(sorted(st.too_new_in)) + "); files they name are not shown and not restored: upgrade git-remote-seafile")
 
 
 # ---- ls -----------------------------------------------------------------------------------------------------------------------------------------------
@@ -375,6 +382,7 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, entry, store = sess.name, sess.entry, sess.store
     read_warning(store, p)
     st = sess.writer.read_store()
+    _newer_warning(st, p)
     if args.deleted:
         rows = []
         now_ts = overlay_ops.server_now(store, st)
