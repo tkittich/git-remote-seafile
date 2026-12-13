@@ -266,5 +266,27 @@ class AnUndoMayLeaveExpiresOut(unittest.TestCase):
             fmt.encode("undo", {**base, "expires": "soon"})
 
 
+class ATrottleIsWaitedOutByEveryThread(unittest.TestCase):
+    """Round 3, B(i): a 429 that tells one thread to wait makes every thread of the process wait, not each learn it alone."""
+
+    def test_the_cooldown_one_thread_starts_holds_the_others_and_is_capped(self):
+        import threading
+        import time
+        from unittest.mock import patch
+        from git_remote_seafile import client as client_mod
+        slept: "list[float]" = []
+        with patch.object(client_mod, "_COOLDOWN_UNTIL", 0.0):
+            client_mod._start_cooldown(1000.0)                                 # a server that asks for a long wait: capped
+            self.assertLessEqual(client_mod._COOLDOWN_UNTIL - time.monotonic(), client_mod.RETRY_AFTER_CAP_SECONDS + 0.5)
+            with patch.object(client_mod.time, "sleep", lambda s: slept.append(s) or setattr(client_mod, "_COOLDOWN_UNTIL", 0.0)):
+                threads = [threading.Thread(target=client_mod._wait_cooldown) for _ in range(3)]
+                for t in threads:
+                    t.start()
+                for t in threads:
+                    t.join()
+        self.assertTrue(slept, "a thread that finds a cooldown running waits")
+        self.assertTrue(all(s <= client_mod.RETRY_AFTER_CAP_SECONDS for s in slept))
+
+
 if __name__ == "__main__":
     unittest.main()

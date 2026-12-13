@@ -511,6 +511,28 @@ def _server_reads(items: "list[Any]", work: "Callable[[Any], Any]") -> "list[Any
     return _server_writes(items, work, SERVER_READ_CEILING)
 
 
+#: When (``time.monotonic()``) the whole process may send again after a 429 told some thread to wait: every thread of a worker pool then waits together instead of each one learning the same
+#: lesson on its own (round 3, B(i)).  Never longer than ``RETRY_AFTER_CAP_SECONDS`` from the answer.
+_COOLDOWN_UNTIL = 0.0
+_COOLDOWN_LOCK = threading.Lock()
+
+
+def _start_cooldown(wait: float) -> None:
+    global _COOLDOWN_UNTIL
+    with _COOLDOWN_LOCK:
+        _COOLDOWN_UNTIL = max(_COOLDOWN_UNTIL, time.monotonic() + min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS))
+
+
+def _wait_cooldown() -> None:
+    """Sleep until the shared cooldown is over (no sleep when none is running)."""
+    while True:
+        with _COOLDOWN_LOCK:
+            left = _COOLDOWN_UNTIL - time.monotonic()
+        if left <= 0:
+            return
+        time.sleep(min(left, RETRY_AFTER_CAP_SECONDS))
+
+
 class _CappedRetry(Retry):
     """``Retry`` that never sleeps longer than ``RETRY_AFTER_CAP_SECONDS`` for ``Retry-After``."""
 
@@ -527,6 +549,7 @@ class _CappedRetry(Retry):
             return None
         if wait > RETRY_AFTER_CAP_SECONDS:
             wait = RETRY_AFTER_CAP_SECONDS
+        _start_cooldown(wait)
         if wait > 0 and not _RETRY_AFTER_NOTED:
             _RETRY_AFTER_NOTED = True
             sys.stderr.write(
@@ -563,6 +586,7 @@ class _PatientAdapter(HTTPAdapter):
 
     def send(self, request: Any, *args: Any, **kwargs: Any) -> Any:
         global _THROTTLE_ANSWERS
+        _wait_cooldown()
         response = self._raw_send(request, *args, **kwargs)
         if not self.patient or request.method not in ("GET", "HEAD", "OPTIONS"):
             return response
@@ -576,7 +600,8 @@ class _PatientAdapter(HTTPAdapter):
             if wait != wait:
                 wait = 1.0
             response.close()
-            time.sleep(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS))
+            _start_cooldown(wait)
+            _wait_cooldown()
             response = self._raw_send(request, *args, **kwargs)
         return response
 
