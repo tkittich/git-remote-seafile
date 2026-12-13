@@ -273,7 +273,7 @@ def _quota_warning(client: SeafileClient, copied: int) -> "str | None":
 
 
 def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", tips: "list[str]",
-                     say: Callable[[str], None]) -> "tuple[repolog.Listed | None, tuple[str, ...], list[str]]":
+                     say: Callable[[str], None]) -> "tuple[tuple[repolog.Listed, ...], tuple[str, ...], list[str]]":
     """Copy a vault's large files (``payload/objects``, set-aside ``.gc-`` copies too) into ``payload2`` inside the library, and list them.
 
     Returns ``(index, hashes the manifests name that the old layout does not hold, the old files)``.  Objects keep their old names, which
@@ -290,7 +290,7 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
         if names:
             found[prefix] = names
     if not found:
-        return None, (), []
+        return (), (), []
     total = sum(len(v) for v in found.values())
     say(f"Copying {total} large file(s) inside the library (no data is sent)...")
     for prefix, names in sorted(found.items()):
@@ -306,11 +306,11 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
         if missing:
             raise UpgradeError(f"{len(missing)} copied large file(s) are not in payload2/{prefix} at their size (for example {missing[0]}); run the upgrade again")
     listed_names = sorted(n for names in found.values() for n in names)
-    index = payload2.write_index(client, repo_id, base, 0, listed_names)
+    indexes = tuple(payload2.write_indexes(client, repo_id, base, 0, listed_names))
     present = {n[:64] for n in listed_names}
     lost = _needed_and_lost(walk, tips, present)
     old_files = sorted(f"payload/objects/{prefix}/{n}" for prefix, names in found.items() for n in names)
-    return index, lost, old_files
+    return indexes, lost, old_files
 
 
 def _listed_size(entry: "dict[str, Any]") -> int:
@@ -453,18 +453,15 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         _copy_packs(client, repo_id, base, packs, idx)
         refs, side = _merge_sources(sources, walk)
         broken = walk.incomplete({**refs, **side})
-        payload_index, payload_lost, payload_old = _take_in_payload(client, repo_id, base, walk, sorted({v for n, v in {**refs, **side}.items() if n not in broken}), say)          # a broken ref's history cannot be walked
+        payload_indexes, payload_lost, payload_old = _take_in_payload(client, repo_id, base, walk, sorted({v for n, v in {**refs, **side}.items() if n not in broken}), say)          # a broken ref's history cannot be walked
         old_files = sorted([f"objects/pack/{n}" for n in (*packs, *idx)] + [f"{f}/" for f in folders] + payload_old)
-        retired: tuple[repolog.Retired, ...] = ()
-        if old_files:
-            name, digest = lists2.write_list(client, repo_id, base, "retired", 0, old_files)
-            retired = (repolog.Retired(name, digest, "removed", 0),)
+        retired = lists2.retired(lists2.write_lists(client, repo_id, base, "retired", 0, old_files), "removed", 0)
         head_ref = head_text.split(":", 1)[1].strip() if head_text and head_text.startswith("ref:") else "refs/heads/main"
         entry = repolog.State(
             refs={**refs, **side}, head=head_ref if is_valid_ref_name(head_ref) else "refs/heads/main",
             object_format=_object_format(refs, packs),
             packs=tuple(repolog.Pack(n, packs[n], walk.hashes[n]) for n in sorted(packs)),
-            indexes=(payload_index,) if payload_index else (), lost=payload_lost,
+            indexes=payload_indexes, lost=payload_lost,
             retired=retired, broken=tuple(broken), taken_in=tuple(folders))
         def first_entry(parent: "repolog.State | None") -> repolog.State:
             if parent is not None:
@@ -480,7 +477,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len(packs)} packfile(s); older versions are locked out."
         if side:
             text += f" {len(side)} differing value(s) were kept as {', '.join(sorted(side))}."
-        if payload_index:
+        if payload_indexes:
             text += f" {len(payload_old)} large file(s) were copied inside the library."
         if payload_lost:
             text += f" Warning: {len(payload_lost)} large file(s) that old snapshots name were already gone and are recorded as lost."
@@ -534,9 +531,9 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         originals = [(name, sha) for name, sha in sorted(added.items()) if head.state.refs.get(name) != sha]
         broken_values = {sha for _name, sha in originals if walk.incomplete({"value": sha})}          # judged by value: the final names are known only in `change`
         packs = tuple(repolog.Pack(n, new_packs[n], walk.hashes[n]) for n in sorted(new_packs))
-        index, lost, adopted_names, old_payload = _take_in_old_payload(client, repo_id, base, walk, head, sorted({sha for _n, sha in originals} - broken_values), say)          # a broken value has no readable manifests
+        indexes, lost, adopted_names, old_payload = _take_in_old_payload(client, repo_id, base, walk, head, sorted({sha for _n, sha in originals} - broken_values), say)          # a broken value has no readable manifests
         old_files = sorted([f"objects/pack/{n}" for n in (*new_packs, *new_idx)] + [f"{f}/" for f in folders] + old_payload)          # what was taken in is retired like what `upgrade` takes in: `gc` removes it after a month
-        retired_list = lists2.write_list(client, repo_id, base, "removed", head.top + 1, old_files) if old_files else None
+        retired_lists = lists2.write_lists(client, repo_id, base, "removed", head.top + 1, old_files)
         side_of = {original: re.compile(re.escape(original) + r"-from-old-client(?:-\d+)?") for original, _sha in originals}
         placed: dict[str, str] = {}
 
@@ -558,8 +555,8 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             known_names = {p.name for p in state.packs}
             return repolog.State(
                 refs=refs, head=state.head, object_format=state.object_format, packs=state.packs + tuple(p for p in packs if p.name not in known_names),
-                indexes=state.indexes + ((index,) if index is not None and index not in state.indexes else ()),
-                retired=state.retired + ((repolog.Retired(retired_list[0], retired_list[1], "removed", seq),) if retired_list else ()), floor=state.floor,
+                indexes=state.indexes + tuple(i for i in indexes if i not in state.indexes),
+                retired=state.retired + lists2.retired(retired_lists, "removed", seq), floor=state.floor,
                 lost=tuple(sorted((set(state.lost) - {n[:64] for n in adopted_names}) | set(lost))),          # bytes found now are no longer lost
                 broken=tuple(sorted(set(state.broken) | {final for final, sha in chosen.items() if sha in broken_values})),
                 seen=state.seen, taken_in=tuple(sorted(set(state.taken_in) | set(folders))))
@@ -586,7 +583,7 @@ class _AlreadyTakenIn(Exception):
 
 
 def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", head: repolog.Head, tips: "list[str]",
-                         say: Callable[[str], None]) -> "tuple[repolog.Listed | None, tuple[str, ...], list[str], list[str]]":
+                         say: Callable[[str], None]) -> "tuple[tuple[repolog.Listed, ...], tuple[str, ...], list[str], list[str]]":
     """The large files an older snapshot client wrote into ``payload/objects`` after the upgrade, for the values being taken in: copied inside the library under new
     names (``payload2.copy_under_new_names``: the old name would start below a floor that a sweep may have raised) and listed in an index; what they need and
     nobody holds is recorded as lost in the same entry.  ``(index or None, lost hashes, the new names, the old paths that were copied)``."""
@@ -604,7 +601,7 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "
             if names:
                 found[prefix] = names
     if not tips or walk.bare is None:
-        return None, (), [], []
+        return (), (), [], []
     bare = walk.bare
 
     def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
@@ -619,7 +616,7 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "
     held = payload2.read_listing(client, repo_id, base, head.state.indexes).hashes() if head.state.indexes else set()
     wanted = {sha for sha in needed if sha not in held}
     if not wanted:
-        return None, (), [], []
+        return (), (), [], []
     pick = {prefix: {n: size for n, size in names.items() if n[:64] in wanted} for prefix, names in found.items()}
     pick = {prefix: names for prefix, names in pick.items() if names}
     adopted: list[str] = []
@@ -629,10 +626,10 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "
         if skipped:
             sys.stderr.write(f"Note: {skipped} large file(s) could not be copied and are recorded as lost; run 'git seafile-snapshot payload verify' after the next snapshot\n")
             sys.stderr.flush()
-    index = payload2.write_index(client, repo_id, base, head.top + 1, sorted(adopted)) if adopted else None
+    indexes = tuple(payload2.write_indexes(client, repo_id, base, head.top + 1, sorted(adopted)))
     copied = {n[:64] for n in adopted}
     old_paths = sorted(f"payload/objects/{prefix}/{n}" for prefix, names in pick.items() for n in names if n[:64] in copied)
-    return index, tuple(sorted(wanted - copied)), adopted, old_paths
+    return indexes, tuple(sorted(wanted - copied)), adopted, old_paths
 
 
 def _remove(path: Path) -> None:

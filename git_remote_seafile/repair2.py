@@ -109,14 +109,14 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
     if skipped:
         sys.stderr.write(f"Note: {skipped} large-file object(s) could not be copied to a new name and are not in the rebuilt index; run repair again\n")
         sys.stderr.flush()
-    new_index = payload2.write_index(client, repo_id, base, start, sorted(adopted))
+    new_indexes = payload2.write_indexes(client, repo_id, base, start, sorted(adopted))
     gone = {item.name for item in bad}
     damaged = lists2.write_list(client, repo_id, base, "damaged", start, [f"{lists2.FOLDER}/{name}" for name in sorted(gone)])
 
     def change(parent: "repolog.State | None", seq: int) -> repolog.State:
         assert parent is not None
         keep = tuple(i for i in parent.indexes if i.name not in gone)
-        return replace(parent, indexes=keep + (new_index,), retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
+        return replace(parent, indexes=keep + tuple(new_indexes), retired=parent.retired + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
 
     try:
         return repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
@@ -288,11 +288,8 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             finally:
                 remove_tree(staging)
         damaged = sorted(bad)
-        list_name = ""
-        digest = ""
-        if damaged:
-            names = [f"objects/pack2/{n}" for n in damaged] + [f"objects/pack2/{n[:-5]}.idx" for n in damaged]
-            list_name, digest = lists2.write_list(client, repo_id, base, "damaged", head.top + 1, names)
+        names = [f"objects/pack2/{n}" for n in damaged] + [f"objects/pack2/{n[:-5]}.idx" for n in damaged]
+        damaged_lists = lists2.write_lists(client, repo_id, base, "damaged", head.top + 1, names)
 
         def change(parent: "repolog.State | None", seq: int) -> repolog.State:
             assert parent is not None
@@ -301,7 +298,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             if not set(damaged) <= {p.name for p in parent.packs}:
                 raise UpgradeError("another repair or gc already took a damaged packfile out of use while this ran; run repair again")
             kept = tuple(p for p in parent.packs if p.name not in damaged)
-            retired = parent.retired + ((repolog.Retired(list_name, digest, "damaged", seq),) if damaged else ())
+            retired = parent.retired + lists2.retired(damaged_lists, "damaged", seq)
             # only what this run judged on the values it read: a ref someone has pushed to since is neither cleared nor marked
             unchanged = {n for n, v in state.refs.items() if parent.refs.get(n) == v}
             broken = (set(parent.broken) - (set(repaired) & unchanged)) | (set(still) & unchanged)

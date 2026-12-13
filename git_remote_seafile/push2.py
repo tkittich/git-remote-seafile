@@ -275,7 +275,7 @@ class _Entry:
     """What one push writes into the log, built on whatever state the log has when this push's turn comes."""
 
     def __init__(self, updates: list[Update], packs: list[repolog.Pack], exclude: "set[str]", helper: Any = None,
-                 handoff: "repolog.Listed | None" = None, lost: "tuple[str, ...]" = (), atomic: bool = False) -> None:
+                 handoff: "tuple[repolog.Listed, ...]" = (), lost: "tuple[str, ...]" = (), atomic: bool = False) -> None:
         self.updates, self.packs, self.exclude = updates, packs, exclude
         self.atomic = atomic
         self.helper, self.handoff, self.ask_lost = helper, handoff, lost
@@ -295,13 +295,16 @@ class _Entry:
         indexes = base.indexes
         handed: "set[str]" = set()
         handed_lost: "tuple[str, ...]" = ()
-        if self.handoff is not None and self.handoff not in indexes:
+        new = tuple(item for item in self.handoff if item not in indexes)
+        if new:
             if helper is None:
                 raise payload2.PayloadNotListed("a large-file index was handed over to a push that has no repository to check it against")
+            names: "list[str]" = []
             try:
-                body = payload2.lists2.read_body(helper.client, helper.repo_id, helper.repo_path, self.handoff.name, self.handoff.sha256)
-                names = [str(n) for n in body["names"]]
-                handed_lost = payload2.lost_in(body)
+                for item in new:
+                    body = payload2.lists2.read_body(helper.client, helper.repo_id, helper.repo_path, item.name, item.sha256)
+                    names += [str(n) for n in body["names"]]
+                    handed_lost += payload2.lost_in(body)
             except SeafileAPIError as exc:
                 raise payload2.PayloadNotListed(f"the large-file index of this push could not be read back ({exc}); push again") from exc
             bad = [n for n in names if payload2.parse_name(n) is None or payload2.parse_name(n)[1] < base.floor]      # type: ignore[index]
@@ -309,7 +312,7 @@ class _Entry:
                 raise payload2.PayloadNotListed(
                     f"the large-file index of this push names {bad[0][:24]}..., which is not a name this repository takes (too old, or not an object); push again")
             handed = {n[:64] for n in names}
-            indexes = indexes + (self.handoff,)
+            indexes = indexes + new
         lost = set(base.lost) | set(self.ask_lost) | set(handed_lost)
         if lost and helper is not None:
             listed = payload2.read_listing(helper.client, helper.repo_id, helper.repo_path, base.indexes).hashes() | handed

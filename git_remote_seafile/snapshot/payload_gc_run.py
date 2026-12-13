@@ -578,20 +578,16 @@ def payload_gc(
     new_indexes = payload_upload._api(
         lambda: payload2.write_indexes(client, rid, repo_path, start, keep_names), "writing the new index")
     removed = payload_upload._api(
-        lambda: lists2.write_list(client, rid, repo_path, "removed", start, retire_paths) if retire_paths else None,
+        lambda: lists2.write_lists(client, rid, repo_path, "removed", start, retire_paths),
         "writing the list of objects taken out of use")
     replaced = payload_upload._api(
-        lambda: lists2.write_list(client, rid, repo_path, "replaced", start, old_indexes) if old_indexes else None,
+        lambda: lists2.write_lists(client, rid, repo_path, "replaced", start, old_indexes),
         "writing the list of replaced indexes")
 
     def change(parent: "repolog.State | None", seq: int) -> "repolog.State":
         if parent is None or parent.refs != state.refs or parent.indexes != state.indexes or parent.seen != state.seen or parent.lost != state.lost:
             raise _Changed()
-        retired = parent.retired
-        if removed:
-            retired += (repolog.Retired(removed[0], removed[1], "removed", seq),)
-        if replaced:
-            retired += (repolog.Retired(replaced[0], replaced[1], "replaced", seq),)
+        retired = parent.retired + lists2.retired(removed, "removed", seq) + lists2.retired(replaced, "replaced", seq)
         return replace(parent, indexes=tuple(new_indexes), retired=retired, seen=new_seen)
 
     try:

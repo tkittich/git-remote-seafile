@@ -42,6 +42,21 @@ def read_list(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
     return list(names)
 
 
+#: Most names one list file holds: about 11 MB at 100,000, far below the 64 MiB a reader accepts, so a repository of any size can be listed (round 3 and round 4, F2)
+MAX_NAMES_PER_LIST = 100_000
+
+
+def write_lists(client: SeafileClient, repo_id: str, repo_path: str, kind: str, start: int, names: "list[str]") -> "list[tuple[str, str]]":
+    """``write_list`` for any number of names, in as many files as the size limit needs (none for no names)."""
+    ordered = sorted(names)
+    return [write_list(client, repo_id, repo_path, kind, start, ordered[i:i + MAX_NAMES_PER_LIST]) for i in range(0, len(ordered), MAX_NAMES_PER_LIST)]
+
+
+def retired(lists: "list[tuple[str, str]]", kind: str, seq: int) -> "tuple[repolog.Retired, ...]":
+    """The records an entry holds for those list files."""
+    return tuple(repolog.Retired(name, digest, kind, seq) for name, digest in lists)
+
+
 def write_seen(client: SeafileClient, repo_id: str, repo_path: str, start: int, tips: "dict[str, str]") -> repolog.Listed:
     """The ref values a large-file cleanup saw, as a list file of ``<id> <ref>`` lines."""
     return repolog.Listed(*write_list(client, repo_id, repo_path, "seen", start, [f"{sha} {ref}" for ref, sha in tips.items()]))

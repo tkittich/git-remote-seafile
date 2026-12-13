@@ -52,17 +52,21 @@ def object_path(repo_path: str, name: str) -> str:
     return f"{repo_path.rstrip('/')}/{FOLDER}/{name[:2]}/{name}"
 
 
-def handoff_from_options(options: "list[str]") -> "repolog.Listed | None":
-    """The index a snapshot run handed to this push (its ``-o seafile-payload-index=<name>:<sha256>``), or ``None``.  A malformed or repeated one is an error: it is never guessed at."""
+def handoff_from_options(options: "list[str]") -> "tuple[repolog.Listed, ...]":
+    """The indexes a snapshot run handed to this push (its ``-o seafile-payload-index=<name>:<sha256>[,<name>:<sha256>...]``), none without one.  A malformed or repeated option is an
+    error: it is never guessed at."""
     values = [o.partition("=")[2] for o in options if o.partition("=")[0] == PUSH_OPTION]
     if not values:
-        return None
+        return ()
     if len(values) > 1:
-        raise SeafileAPIError(f"-o {PUSH_OPTION} was given {len(values)} times; one push hands over one index")
-    name, _, digest = values[0].strip().partition(":")
-    if not name or "/" in name or not _HASH.match(digest):
-        raise SeafileAPIError(f"-o {PUSH_OPTION} is not '<index file>:<sha256>': {values[0][:60]!r}")
-    return repolog.Listed(name, digest)
+        raise SeafileAPIError(f"-o {PUSH_OPTION} was given {len(values)} times; one push hands over its indexes once")
+    handed = []
+    for value in values[0].strip().split(","):
+        name, _, digest = value.partition(":")
+        if not name or "/" in name or not _HASH.match(digest):
+            raise SeafileAPIError(f"-o {PUSH_OPTION} is not '<index file>:<sha256>': {values[0][:60]!r}")
+        handed.append(repolog.Listed(name, digest))
+    return tuple(handed)
 
 
 def lost_in(body: "dict[str, object]") -> "tuple[str, ...]":
@@ -108,10 +112,11 @@ def write_index(client: SeafileClient, repo_id: str, repo_path: str, start: int,
 MAX_NAMES_PER_INDEX = 100_000
 
 
-def write_indexes(client: SeafileClient, repo_id: str, repo_path: str, start: int, names: "list[str]") -> "list[repolog.Listed]":
-    """``write_index`` for every name of a vault, in as many index files as the size limit needs (none for no names)."""
+def write_indexes(client: SeafileClient, repo_id: str, repo_path: str, start: int, names: "list[str]", lost: "tuple[str, ...] | list[str]" = ()) -> "list[repolog.Listed]":
+    """``write_index`` for any number of names, in as many index files as the size limit needs (none for no names and nothing *lost*; the first one carries *lost*)."""
     ordered = sorted(names)
-    return [write_index(client, repo_id, repo_path, start, ordered[i:i + MAX_NAMES_PER_INDEX]) for i in range(0, len(ordered), MAX_NAMES_PER_INDEX)]
+    chunks = [ordered[i:i + MAX_NAMES_PER_INDEX] for i in range(0, len(ordered), MAX_NAMES_PER_INDEX)] or ([[]] if lost else [])
+    return [write_index(client, repo_id, repo_path, start, chunk, lost if n == 0 else ()) for n, chunk in enumerate(chunks)]
 
 
 def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_root: str, candidates: "dict[str, dict[str, int]]",
@@ -262,7 +267,7 @@ class Session:
         self.listing = Listing({}) if head is None else read_listing(client, repo_id, self.repo_path, head.state.indexes)
         self.lost: tuple[str, ...] = () if head is None else head.state.lost
         self.fresh: dict[str, str] = {}
-        self.index: "repolog.Listed | None" = None
+        self.indexes: "tuple[repolog.Listed, ...]" = ()
         #: Hashes of an earlier, unpushed snapshot that no copy and no source can supply any more: recorded in the entry of the push (3.4).
         self.newly_lost: set[str] = set()
         #: Hashes this run uploaded again although an index lists a name for them (that name was damaged or gone): the new copy needs an entry
@@ -329,28 +334,29 @@ class Session:
         Returns whether an entry was written.  Nothing else is changed by it: no ref moves, no name leaves an index."""
         if not self.replaced:
             return False
-        listed = self.make_index()
-        if listed is None:
+        listed = self.make_indexes()
+        if not listed:
             return False
         head = repolog.read_head(self.client, self.repo_id, self.repo_path)
-        if head is None or head.seq < 0 or any(item.name == listed.name for item in head.state.indexes):
+        if head is None or head.seq < 0 or all(item in head.state.indexes for item in listed):
             return False
 
         def change(state: "repolog.State | None") -> "repolog.State":
             if state is None:
                 raise PayloadNotListed("the repository has no log to list a repaired large file in")
-            if any(item.name == listed.name for item in state.indexes):
+            fresh = tuple(item for item in listed if item not in state.indexes)
+            if not fresh:
                 return state
-            return replace(state, indexes=state.indexes + (listed,), lost=tuple(h for h in state.lost if h not in self.fresh))          # uploaded again: no longer lost
+            return replace(state, indexes=state.indexes + fresh, lost=tuple(h for h in state.lost if h not in self.fresh))          # uploaded again: no longer lost
 
         repolog.commit(self.client, self.repo_id, self.repo_path, change, started_from=repolog.start_of(self.head if self.head is not None else head))          # the entry this session began from, not the one read a moment ago (round 3)
         return True
 
-    def make_index(self) -> "repolog.Listed | None":
-        """Write the index of this run's uploads once, and give it back for the push (``None`` when nothing was uploaded)."""
-        if self.index is None and (self.fresh or self.newly_lost):
-            self.index = write_index(self.client, self.repo_id, self.repo_path, self.start, sorted(self.fresh.values()), sorted(self.newly_lost))
-        return self.index
+    def make_indexes(self) -> "tuple[repolog.Listed, ...]":
+        """Write the index of this run's uploads once, and give it back for the push (nothing when nothing was uploaded)."""
+        if not self.indexes and (self.fresh or self.newly_lost):
+            self.indexes = tuple(write_indexes(self.client, self.repo_id, self.repo_path, self.start, sorted(self.fresh.values()), sorted(self.newly_lost)))
+        return self.indexes
 
 
 _SESSIONS: "dict[tuple[str, str], Session]" = {}

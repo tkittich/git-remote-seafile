@@ -453,7 +453,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
                 report.note(f"{pack.name} is not what was uploaded; not merged")
                 return
         names = [f"objects/pack2/{p.name}" for p in movable] + [f"objects/pack2/{p.name[:-5]}.idx" for p in movable]
-        list_name, digest = lists2.write_list(client, repo_id, base, "replaced", head.top + 1, names)
+        replaced_lists = lists2.write_lists(client, repo_id, base, "replaced", head.top + 1, names)
         old = {p.name for p in movable}
 
         def change(state: "repolog.State | None", seq: int) -> repolog.State:
@@ -463,7 +463,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
             if repolog.packs_below_floor(new, state.floor):
                 raise RuntimeError("the floor rose above the new pack while this ran (3.6.6); run gc again")
             kept = tuple(p for p in state.packs if p.name not in old)
-            return replace(state, packs=kept + tuple(new), retired=state.retired + (repolog.Retired(list_name, digest, "replaced", seq),))
+            return replace(state, packs=kept + tuple(new), retired=state.retired + lists2.retired(replaced_lists, "replaced", seq))
 
         try:
             repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
@@ -563,8 +563,8 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
         live_new, removed_new = uploaded[:len(live_files)], uploaded[len(live_files):]
         old = {p.name for p in state.packs}
         old_names = [f"objects/pack2/{n}" for n in sorted(old)] + [f"objects/pack2/{n[:-5]}.idx" for n in sorted(old)]
-        replaced_list = lists2.write_list(client, repo_id, base, "replaced", head.top + 1, old_names)
-        removed_list = lists2.write_list(client, repo_id, base, "removed", head.top + 1,
+        replaced_lists = lists2.write_lists(client, repo_id, base, "replaced", head.top + 1, old_names)
+        removed_lists = lists2.write_lists(client, repo_id, base, "removed", head.top + 1,
                                          [f"objects/pack2/{p.name}" for p in removed_new] + [f"objects/pack2/{p.name[:-5]}.idx" for p in removed_new])
 
         def change(parent: "repolog.State | None", seq: int) -> repolog.State:
@@ -577,8 +577,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
                 raise RuntimeError("a branch or tag changed while this ran, and a push without a pack may now rely on what this moves aside; run gc --full again")
             if repolog.packs_below_floor(live_new + removed_new, parent.floor):
                 raise RuntimeError("the floor rose above a new pack while this ran (3.6.6); run gc --full again")
-            return replace(parent, packs=tuple(live_new), retired=parent.retired + (repolog.Retired(replaced_list[0], replaced_list[1], "replaced", seq),
-                                                                                   repolog.Retired(removed_list[0], removed_list[1], "removed", seq)))
+            return replace(parent, packs=tuple(live_new), retired=parent.retired + lists2.retired(replaced_lists, "replaced", seq) + lists2.retired(removed_lists, "removed", seq))
 
         try:
             repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))

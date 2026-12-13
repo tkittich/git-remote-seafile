@@ -708,10 +708,10 @@ def _hand_over_index(client: Any, rid: str, base: str) -> None:
     """Write the index of this run's uploads and give it to the push, which the helper checks the one rule against (3.4)."""
     from git_remote_seafile import payload2
     run = _session(client, rid, base)
-    listed = _api(run.make_index, "writing the large-file index")
+    listed = _api(run.make_indexes, "writing the large-file index")
     _HANDED_OVER.clear()
-    if listed is not None:
-        _HANDED_OVER.append(f"{payload2.PUSH_OPTION}={listed.name}:{listed.sha256}")          # the index file carries the lost list too
+    if listed:
+        _HANDED_OVER.append(f"{payload2.PUSH_OPTION}={','.join(f'{item.name}:{item.sha256}' for item in listed)}")          # the first index file carries the lost list too
 
 
 def verify_payload_after_push(

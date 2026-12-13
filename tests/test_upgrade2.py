@@ -403,5 +403,20 @@ class DeadEndTests(UpgradeCase):
         self.assertIn("refs/heads/main", repolog.read_head(self.client, self.rid, "/brand-new").state.refs)
 
 
+    def test_a_vault_with_more_names_than_one_list_file_holds_upgrades(self):
+        """Every list file is split (round 4, F2): a model of the 64 MiB wall at a small scale."""
+        from unittest.mock import patch
+
+        from git_remote_seafile import lists2, payload2
+        blobs = [bytes([i]) * 9 for i in range(120)]
+        self._vault_with(blobs, blobs[:1])
+        with patch.object(lists2, "MAX_LIST_BYTES", 4096), patch.object(lists2, "MAX_NAMES_PER_LIST", 30), patch.object(payload2, "MAX_NAMES_PER_INDEX", 30):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None, confirm=lambda q: True)
+            state = self.head().state
+            self.assertEqual(len(payload2.read_listing(self.client, self.rid, REPO, state.indexes).hashes()), 120)
+            self.assertGreater(len([r for r in state.retired]), 3)
+        self.assertTrue(all(len(v) <= 4096 for p, v in self.files.items() if p.startswith(f"{REPO}/lists2/")))
+
+
 if __name__ == "__main__":
     unittest.main()
