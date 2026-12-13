@@ -418,7 +418,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             return entry
 
         try:
-            repolog.commit(client, repo_id, base, first_entry)          # the commit loop: an entry stored damaged is written again on the next number, never taken for a lost race
+            repolog.commit(client, repo_id, base, first_entry, started_from=None)          # no earlier entry to start from; the commit loop: an entry stored damaged is written again on the next number, never taken for a lost race
         except _AlreadyUpgraded:
             return "Another machine finished the upgrade first: nothing more to do here."
         except repolog.OutcomeUnknown as exc:
