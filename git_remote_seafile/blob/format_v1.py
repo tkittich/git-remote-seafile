@@ -189,7 +189,7 @@ def _validate(o, kind) -> None:
         for k in ("skipped", "followed"):
             _sorted_distinct(links.get(k), _check_path, f"links.{k}")
     elif kind == "pending":
-        if not _bounded(o.get("ttl"), MAX_TTL, 1) or o.get("for") != "put":
+        if not _bounded(o.get("ttl"), MAX_TTL, 1) or o.get("for") not in ("put", "undo"):
             raise FormatError("pending fields")
         _sorted_distinct(o.get("objects"), _check_hex, "objects")
     elif kind == "delete":

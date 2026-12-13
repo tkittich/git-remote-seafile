@@ -258,8 +258,8 @@ def cmd_config(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.result({"store": name, "name": args.name, "value": value, "dry_run": True})
         return 0
     try:
-        overlay_ops._gate(writer)
-        rec = {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": writer.read_store().next_seq(), "name": args.name, "value": value, "machine": m.label}
+        st = overlay_ops._gate(writer)
+        rec = {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": st.next_seq(), "name": args.name, "value": value, "machine": m.label}
         writer.write_record("setting", rec)
         now = None
         for _ in range(3):                                          # a read through a proved root may still be from before the write: it is taken again before it is believed

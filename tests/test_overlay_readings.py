@@ -121,7 +121,7 @@ def family(rnd: random.Random, paths, nlayers: int, ndeletes: int, nundos: int, 
         seq += 1
     for j in range(npending):
         obj = {"v": 1, "kind": "pending", "nonce": f"{2000 + j:016x}", "seq": seq, "ttl": rnd.randrange(1, 40),
-               "for": "put", "machine": "m",
+               "for": rnd.choice(["put", "undo"]), "machine": "m",
                "objects": sorted({f"{rnd.randrange(1, 8):064x}" for _ in range(rnd.randrange(1, 3))})}
         path, data, rid = fmt.encode("pending", obj)
         files.append((path, rnd.randrange(1, 60), data))

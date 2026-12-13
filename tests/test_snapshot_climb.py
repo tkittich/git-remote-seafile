@@ -164,6 +164,9 @@ class _FakeServer:
     def mkdir_p(self, rid, path):
         return True
 
+    def list_dir_checked(self, rid, path, fresh=False):
+        return None                                                  # no log: nothing newer has written here
+
     def upload_file(self, rid, directory, name, reader, **_):
         with self._lock:
             self.active += 1

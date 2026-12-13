@@ -1,4 +1,4 @@
-"""``sfblob migrate``: a 0.11 store becomes readable by the overlay commands (BLOB_FOR_A_PERSON.md section 11; additive: nothing is edited, nothing is freed, nothing is uploaded again).
+"""``sfblob upgrade``: a 0.11 store becomes readable by the overlay commands (BLOB_FOR_A_PERSON.md section 11; additive: nothing is edited, nothing is freed, nothing is uploaded again).
 
 0.11 kept objects (``blobs/<xx>/<sha>``) and **pins** (keep-lists of hashes); it kept no names except in a record file a person chose to write, and in a put log on the machine that
 put.  The overlay is a view of names.  So, for each pin, one layer complete for ``migrated/<pin>/`` names the pin's objects, and one layer complete for ``migrated/_unpinned/`` names

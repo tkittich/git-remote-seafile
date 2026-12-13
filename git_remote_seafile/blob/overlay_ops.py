@@ -58,15 +58,17 @@ class Undone:
     note: str = ""
 
 
-def _gate(writer: OverlayWriter) -> None:
+def _gate(writer: OverlayWriter) -> ov.Store:
+    """What every change to the store asks first; the store it read, so the caller does not read it twice."""
     writer.store.check_root(create=False)
     writer.store.require_writable()
-    newer = writer.read_store()
-    if newer.too_new:                          # a record of a later format: the store is only read, nothing is written into it
-        raise OpsRefusal("too-new", "this store holds a record of a later format (" + ", ".join(sorted(newer.too_new_in)) + "); upgrade git-remote-seafile to change it")
     risk = writer.client.hidden_history_risk(writer.repo, "objects", lost_raises=True) if hasattr(writer.client, "hidden_history_risk") else None
     if risk:
         raise OpsRefusal("risk", risk)
+    st = writer.read_store()
+    if st.too_new:                             # a record of a later format: the store is only read, nothing is written into it
+        raise OpsRefusal("too-new", "this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade git-remote-seafile to change it")
+    return st
 
 
 def store_wait(st: ov.Store) -> int:
@@ -151,8 +153,7 @@ def resolve_layer(st: ov.Store, given: str) -> str:
 # ---- delete -------------------------------------------------------------------------------------------------------------------------------------------
 def delete(writer: OverlayWriter, *, paths: "list[str]", layers: "list[str]", machine: str, wait: "int | None" = None) -> "list[Deleted]":
     """Write one delete record per path or layer, each with a fresh ``seq`` above everything listed.  The caller has resolved and confirmed the targets."""
-    _gate(writer)
-    st = writer.read_store()
+    st = _gate(writer)
     view = st.view_entries()
     wait = store_wait(st) if wait is None else wait
     seq = st.next_seq()
@@ -301,10 +302,9 @@ def below(st: ov.Store, name: str) -> "list[str]":
 
 def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *, machine: str, now: "float | None" = None) -> "list[Undone]":
     """One undo record per target still in time; each listed, and the ones that landed late removed.  Then a fresh read decides what is back."""
-    _gate(writer)
+    st = _gate(writer)
     results: "list[Undone]" = []
     written: "list[tuple[Undone, Written, Rec, list[str]]]" = []
-    st = writer.read_store()
     floor = server_floor(st)
     seq = st.next_seq()
     for rec, paths in targets:

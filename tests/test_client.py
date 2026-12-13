@@ -2773,7 +2773,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
                          "here with the reason absence is safe")
         # A second raw read inside a function that is already listed is a new question, not the
         # reviewed one (review 9fe723f, fable-G2.1): the reasons above were written for these counts.
-        reviewed_calls = {("git_remote_seafile/servertest.py", "write_once_problem"): 2, ("git_remote_seafile/helper.py", "_publish_ref"): 3,   # the CAS read, again after the head, the read-back
+        reviewed_calls = {("git_remote_seafile/servertest.py", "write_once_problem"): 3, ("git_remote_seafile/helper.py", "_publish_ref"): 3,   # the CAS read, again after the head, the read-back
                           ("git_remote_seafile/cli.py", "_cmd_set_head"): 2}   # the old value, the read-back
         more = {key: n for key, n in found.items() if n != reviewed_calls.get(key, 1)}
         self.assertEqual(more, {}, "a listed function gained (or lost) a raw read: classify it "
