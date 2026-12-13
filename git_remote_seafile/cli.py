@@ -30,7 +30,7 @@ from .library_setup import (
     history_finding,
     looks_like_library_id,
 )
-from .url import mask_url
+from .url import mask_url, parse_seafile_url
 
 
 # (name, usage, summary, options) for every subcommand, in listing order.
@@ -56,9 +56,10 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
     ("gc", "git-remote-seafile gc <seafile://url> [--full]",
      "Tidy a repository in the 0.12 format: delete what is old enough, sweep uploads nobody named, merge small packfiles",
      (("--full", "Also move what no branch or tag reaches into a pack that is kept for a month, then deleted (reads every packfile)"),)),
-    ("upgrade", "git-remote-seafile upgrade <seafile://url> [--dry-run] [--yes] [--no-backup]",
+    ("upgrade", "git-remote-seafile upgrade <seafile://url> [--all] [--dry-run] [--yes] [--no-backup]",
      "Move a repository made by an earlier version to the 0.12 format, in place (older versions then stop working with it)",
-     (("--dry-run", "Say whether the upgrade would go through, and what it would warn about; nothing is changed"),
+     (("--all", "Do it for every repository under the URL (a library with no path is searched whole); file stores are listed"),
+      ("--dry-run", "Say whether the upgrade would go through, and what it would warn about; nothing is changed"),
       ("--yes", "Go ahead without asking (needed when not run on a terminal)"),
       ("--no-backup", "Do not copy the folder first (for a quota that cannot hold the copy): then only the library's history can take the upgrade back"))),
     ("repair", "git-remote-seafile repair <seafile://url> [--dry-run]",
@@ -327,6 +328,19 @@ def _readable_refs(helper: Any) -> str:
     return f"can read: {branches} branch(es), {tags} tag(s)" + (f"; default branch {head}" if head else "")
 
 
+def _mention_backup(helper: RemoteHelper) -> None:
+    """A copy an upgrade left costs quota until somebody deletes it: ``doctor`` names it."""
+    from . import backup
+
+    try:
+        copied = backup.existing(helper.client, helper.repo_id, helper.repo_path)
+        if copied:
+            size = backup.total(backup.tree(helper.client, helper.repo_id, copied))
+            print(f"Note: the copy from before the upgrade is still at '{copied.strip('/')}' ({size:,} bytes of the quota): delete it when you are satisfied.")
+    except SeafileAPIError as ex:
+        print(f"Warning: the copy from before the upgrade could not be looked for ({ex}).")
+
+
 def _doctor_format_2(helper: RemoteHelper) -> "bool | None":
     """Print the checks of a repository in format 2.  ``None`` when it is not in format 2, else whether one of them failed."""
     from . import doctor2
@@ -334,6 +348,7 @@ def _doctor_format_2(helper: RemoteHelper) -> "bool | None":
     found = doctor2.check(helper.client, helper.repo_id, helper.repo_path)
     if found is None:
         return None
+    _mention_backup(helper)
     failed = False
     for level, text in found:
         if level == "ok":
@@ -581,12 +596,43 @@ def _verify_upgrade(helper: Any, url: str) -> bool:
     return not bad
 
 
+def _upgrade_all(url: str, rest: list[str]) -> int:
+    from . import upgrade_all
+
+    checking = "--dry-run" in rest
+    if not checking and "--yes" not in rest and not sys.stdin.isatty():
+        return _error("this changes every repository of the library for every machine that uses them: run it on a terminal, or add --yes")
+
+    def confirm(question: str) -> bool:
+        if "--yes" in rest:
+            return True
+        try:
+            return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+        except EOFError:
+            return False
+
+    try:
+        helper = RemoteHelper("upgrade", url)
+        start = "" if helper.path_defaulted else helper.repo_path
+        library = parse_seafile_url(url).library_name
+        def say(line: str) -> None:          # the list is what was asked for, so it goes to stdout
+            print(line, flush=True)
+
+        failed = upgrade_all.run(helper.client, helper.repo_id, library, start, say=say, confirm=confirm, dry_run=checking,
+                                 no_backup="--no-backup" in rest, allow_low_disk="--allow-low-disk" in rest)
+    except Exception as ex:          # noqa: BLE001 - whatever stops the search or the run is said, with the exit code
+        return _error(str(ex))
+    return 1 if failed else 0
+
+
 def _cmd_upgrade(rest: list[str]) -> int:
     from . import upgrade2
 
     positional = _positional_args(rest)
     if len(positional) != 1:          # one URL: a second word is a mistake, not something to ignore
         return _usage("upgrade")
+    if "--all" in rest:
+        return _upgrade_all(positional[0], rest)
     try:
         helper = RemoteHelper("upgrade", positional[0])
         state, lines = upgrade2.describe(helper.client, helper.repo_id, helper.repo_path)

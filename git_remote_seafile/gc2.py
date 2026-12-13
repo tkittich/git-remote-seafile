@@ -46,12 +46,16 @@ class _Clocks:
     def read(client: SeafileClient, now: "float | None") -> "_Clocks":
         if now is not None:
             return _Clocks(now, now, True)
-        return _Clocks(client.get_server_time(), time.time())
+        server = client.get_server_time()
+        return _Clocks(server if client.server_time_measured else float("-inf"), time.time())          # no Date header: this machine's clock alone would decide, so nothing is old
 
 
 def _old_enough(client: SeafileClient, repo_id: str, base: str, report: "Report", clocks: _Clocks, seq: int, listed: float, age: float, what: str) -> bool:
     """Whether *age* has passed since entry *seq*, by the server's listed time AND by the clock of the machine that wrote the entry.  The second is read only when
     the first says yes, and an entry with no clock of its own (``at`` 0) is judged by the first alone."""
+    if clocks.server == float("-inf"):
+        report.wait("the server sends no Date header, so it cannot be told how old anything is by two clocks: nothing is deleted by age")
+        return False
     if clocks.server - listed < age:
         return False
     at = repolog.entry_at(client, repo_id, base, seq)

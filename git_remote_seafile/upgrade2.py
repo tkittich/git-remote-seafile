@@ -211,6 +211,9 @@ def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: C
             except (ValueError, KeyError, TypeError, AttributeError) as exc:
                 raise UpgradeError(f"the lock ticket {folder}/{name} cannot be read ({type(exc).__name__}), so it cannot be told whether an older version is "
                                    "pushing now; if it is stale (an older push that died), delete that ticket file in the library's web interface, then upgrade again") from exc
+            if holding and not client.server_time_measured:          # this machine's clock must not decide that an older push is over
+                raise UpgradeError(f"the server sends no Date header, so it cannot be told whether the lock ticket {folder}/{name} is still held; if no older version is running, "
+                                   "delete that ticket file in the library's web interface, then upgrade again")
             if holding and ends > now:
                 wait = max(wait, ends - now)
         if wait <= 0:
@@ -223,7 +226,70 @@ def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: C
         sleep(min(5.0, wait))
 
 
-def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", idx: "dict[str, int]") -> None:
+#: where 0.10's cleanup put what no branch or tag reached, to be dropped after a grace period
+ASIDE = "objects/aside"
+
+
+def _from_aside(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", wanted: "dict[str, str]") -> "tuple[dict[str, int], dict[str, int]]":
+    """The packs 0.10's cleanup set aside, when a branch or tag in *wanted* needs one of them (a branch brought back after it was deleted); else nothing."""
+    before = walk.incomplete(wanted)
+    if not before:
+        return {}, {}
+    packs, idx = _packs(client, repo_id, f"{base}/{ASIDE}")
+    if not packs:
+        return {}, {}
+    short = scratch_shortfall(scratch_needed(sum(packs.values()) + sum(idx.values())))
+    if short:
+        raise UpgradeError(f"not started: {short}")
+    walk.add(f"{base}/{ASIDE}", packs, idx)
+    return (packs, idx) if len(walk.incomplete(wanted)) < len(before) else ({}, {})
+
+
+#: a push younger than this is mentioned before anybody is locked out
+RECENT = 3600
+
+
+def _just_pushed(client: SeafileClient, repo_id: str, base: str) -> "str | None":
+    """A sentence when a branch or tag was written less than an hour ago: somebody may be working there now."""
+    newest = 0.0
+    folders = [f"{base}/refs"]
+    while folders:
+        folder = folders.pop()
+        for entry in client.list_dir(repo_id, folder, fresh=True):
+            if not isinstance(entry, dict):
+                continue
+            if entry.get("type") == "dir":
+                folders.append(f"{folder}/{entry.get('name')}")
+            elif isinstance(entry.get("mtime"), (int, float)):
+                newest = max(newest, float(entry["mtime"]))
+    ago = client.get_server_time() - newest
+    if not newest or ago >= RECENT:
+        return None
+    return f"something was pushed {max(int(ago // 60), 0)} minute(s) ago: make sure nobody is in the middle of work on it"
+
+
+_SNAPSHOT_BY = re.compile(r"^snapshot (\S+) on (\S+)")
+_TOOL_LINE = re.compile(r"^Git-Remote-Seafile: (\S+)", re.MULTILINE)
+
+
+def _machines(walk: "_Walk", tips: "list[str]") -> "str | None":
+    """For a snapshot vault: which machines took the last snapshots, when, and with which version: the ones to update."""
+    if walk.bare is None or not tips:
+        return None
+    done = subprocess.run(["git", "-C", str(walk.bare), "log", "--max-count=2000", "--date-order", "--format=%B%x00", *tips],
+                          capture_output=True, env=walk.env, check=False)
+    seen: "dict[str, str]" = {}
+    for message in done.stdout.decode("utf-8", "replace").split("\0"):
+        found = _SNAPSHOT_BY.match(message.strip())
+        if found and found.group(2) not in seen:          # newest first
+            tool = _TOOL_LINE.search(message)
+            seen[found.group(2)] = f"{found.group(2)} (last {found.group(1)[:10]}" + (f", version {tool.group(1)})" if tool else ")")
+    if not seen:
+        return None
+    return "Machines that take snapshots here, update each before it runs again: " + "; ".join(list(seen.values())[:20])
+
+
+def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", idx: "dict[str, int]", folder: str = "objects/pack") -> None:
     """Copy the old packs and indexes into ``objects/pack2`` on the server (metadata only), and check that each landed at its size."""
     target = f"{base}/{PACK2}"
     client.mkdir_p(repo_id, target)
@@ -231,7 +297,7 @@ def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str
     wanted = {**packs, **{n: s for n, s in idx.items()}}
     todo = sorted(n for n, s in wanted.items() if have.get(n) != s)
     for i in range(0, len(todo), 50):
-        if not client.copy_entries(repo_id, f"{base}/objects/pack", todo[i:i + 50], target):
+        if not client.copy_entries(repo_id, f"{base}/{folder}", todo[i:i + 50], target):
             raise UpgradeError("the server refused to copy the packs; nothing has been lost, run the upgrade again")
     have = _names_with_sizes(client, repo_id, target)
     missing = [n for n, s in wanted.items() if have.get(n) != s]
@@ -284,7 +350,7 @@ def _quota_warning(client: SeafileClient, copied: int) -> "str | None":
             "it stops half way (nothing is lost; free space and run it again)")
 
 
-def _quota_short(client: SeafileClient, needed: int) -> "str | None":
+def quota_short(client: SeafileClient, needed: int) -> "str | None":
     """Why the backup copy would not fit in the quota, or ``None``; a quota that cannot be read (only the owner's counts) does not refuse: the copy itself says if it is full."""
     from .snapshot import payload_guards
     try:
@@ -464,8 +530,17 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         say("Reading every packfile and checking every branch...")
         walk.add(f"{base}/objects/pack", packs, idx)
         seen_refs, seen_side = _merge_sources([_refs_of(source) for source in sources], walk)
+        aside, aside_idx = _from_aside(client, repo_id, base, walk, {**seen_refs, **seen_side})
+        if aside:
+            say("Some branches need packs that the cleanup of an older version had set aside: they are taken back.")
         missing = sorted(walk.incomplete({**seen_refs, **seen_side}))
+        machines = _machines(walk, sorted({v for n, v in {**seen_refs, **seen_side}.items() if n not in missing}))
+        if machines:
+            say(machines)
         warnings: "list[str]" = []
+        busy = _just_pushed(client, repo_id, base)
+        if busy:
+            warnings.append(busy)
         backup_bytes = 0
         if no_backup:          # then only the library's history can take it back
             from .library_setup import way_back
@@ -473,7 +548,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             warnings.append("no copy is made (--no-backup): " + (refusal or history_warning or "only the library's history could take this upgrade back"))
         else:
             backup_bytes = backup.total(backup.tree(client, repo_id, base, (fence2.TICKET_FOLDER,)))
-            short_quota = _quota_short(client, backup_bytes)
+            short_quota = quota_short(client, backup_bytes)
             if short_quota:
                 raise UpgradeError(f"not started: {short_quota}. Free space, or add --no-backup (then only the library's history can take the upgrade back)")
         if missing:
@@ -487,7 +562,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if gone:
             warnings.append(f"{len(gone)} large file(s) that old snapshots name are already gone ({gone[0][:12]}{' ...' if len(gone) > 1 else ''}); they will be recorded as lost")
         copied_before = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")          # a run again copies only what is not there yet
-        too_full = _quota_warning(client, sum(s for n, s in {**packs, **idx}.items() if copied_before.get(n) != s) + sum(old_payload.values()))
+        too_full = _quota_warning(client, sum(s for n, s in {**packs, **idx, **aside, **aside_idx}.items() if copied_before.get(n) != s) + sum(old_payload.values()))
         if too_full:
             warnings.append(too_full)
         if check_only:
@@ -532,6 +607,11 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         say("Copying the packfiles inside the library (no data is sent)...")
         _copy_packs(client, repo_id, base, packs, idx)
         refs, side = _merge_sources(sources, walk)
+        if not aside:          # a branch moved during the lock may need them too
+            aside, aside_idx = _from_aside(client, repo_id, base, walk, {**refs, **side})
+        if aside:
+            _copy_packs(client, repo_id, base, aside, aside_idx, ASIDE)
+            refs, side = _merge_sources(sources, walk)
         broken = walk.incomplete({**refs, **side})
         payload_indexes, payload_lost, payload_old = _take_in_payload(client, repo_id, base, walk, sorted({v for n, v in {**refs, **side}.items() if n not in broken}), say)          # a broken ref's history cannot be walked
         old_files = sorted([f"objects/pack/{n}" for n in (*packs, *idx)] + [f"{f}/" for f in folders] + payload_old)
@@ -547,7 +627,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         entry = repolog.State(
             refs={**refs, **side}, head=head_ref if is_valid_ref_name(head_ref) else "refs/heads/main",
             object_format=_object_format(refs, packs),
-            packs=tuple(repolog.Pack(n, packs[n], walk.hashes[n]) for n in sorted(packs)),
+            packs=tuple(repolog.Pack(n, {**packs, **aside}[n], walk.hashes[n]) for n in sorted({**packs, **aside})),
             indexes=payload_indexes, lost=payload_lost,
             retired=retired, broken=tuple(broken), taken_in=tuple(folders), seen=seen)
         def first_entry(parent: "repolog.State | None") -> repolog.State:
@@ -561,13 +641,15 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             return "Another machine finished the upgrade first: nothing more to do here."
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
-        text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len(packs)} packfile(s); older versions are locked out."
+        text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len({**packs, **aside})} packfile(s); older versions are locked out."
         if side:
             text += f" {len(side)} differing value(s) were kept as {', '.join(sorted(side))}."
         if payload_indexes:
             text += f" {len(payload_old)} large file(s) were copied inside the library."
         if payload_lost:
             text += f" Warning: {len(payload_lost)} large file(s) that old snapshots name were already gone and are recorded as lost."
+        if "aside" in _names(client, repo_id, f"{base}/objects"):
+            text += f" '{ASIDE}' (what the cleanup of an older version had set aside) is left as it is: nothing reads it now, delete it when you are satisfied."
         if broken:
             text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
         return text
@@ -616,11 +698,14 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             walk.add(f"{base}/objects/pack", new_packs, new_idx)
             _copy_packs(client, repo_id, base, new_packs, new_idx)
         added = {name: sha for source in sources for name, sha in source.items()}
+        aside, aside_idx = _from_aside(client, repo_id, base, walk, added)
+        if aside:
+            _copy_packs(client, repo_id, base, aside, aside_idx, ASIDE)
         # Side names are made from the ORIGINAL ref name, inside `change`, against the log as it is then: a second take-in at the same moment must
         # not add a second side ref, or one with a doubled suffix (second review round, A6).
         originals = [(name, sha) for name, sha in sorted(added.items()) if head.state.refs.get(name) != sha]
         broken_values = {sha for _name, sha in originals if walk.incomplete({"value": sha})}          # judged by value: the final names are known only in `change`
-        packs = tuple(repolog.Pack(n, new_packs[n], walk.hashes[n]) for n in sorted(new_packs))
+        packs = tuple(repolog.Pack(n, {**new_packs, **aside}[n], walk.hashes[n]) for n in sorted({**new_packs, **aside}))
         indexes, lost, adopted_names, old_payload = _take_in_old_payload(client, repo_id, base, walk, head, sorted({sha for _n, sha in originals} - broken_values), say)          # a broken value has no readable manifests
         old_files = sorted([f"objects/pack/{n}" for n in (*new_packs, *new_idx)] + [f"{f}/" for f in folders] + old_payload)          # what was taken in is retired like what `upgrade` takes in: `gc` removes it after a month
         retired_lists = lists2.write_lists(client, repo_id, base, "removed", head.top + 1, old_files)

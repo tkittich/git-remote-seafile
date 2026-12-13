@@ -2316,7 +2316,9 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertIsNone(self.head().state.seen, "a report writes no entry")
         self.orphan()
-        self.assertEqual(self.gc("--payload-delete")[0], 0)
+        rc, out, err = self.gc("--payload-delete")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("there is no record of the branches and tags", out, "the lost-history check is off on this run, and it is said")
         seen = self.head().state.seen
         self.assertEqual(self.seen_tips().get("refs/heads/snapshot"), self.remote_ref("refs/heads/snapshot"))
         # The weekly vault-only report after a push must not rewrite the record.

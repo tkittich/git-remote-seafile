@@ -47,6 +47,8 @@ A numbered copy `<sha> (N)` that the server makes in `blobs/` is freed by `free`
 - **A new branch or tag sent twice** cannot leave a `name (1)` in format 2 (names are not files in `refs/`).
 - **A very late or repeated request** (a proxy that buffers or retries): the server sets no deadline, and an upload fed slowly for an hour was still accepted. The log makes a late write harmless to refs; it can still land a pack nobody names, which `gc` sweeps.
 - **A pack stored damaged at exactly the right size**: the log records each pack's hash, `doctor` and `repair` find it; a push proves packs by size only.
+- **A damaged LFS object of 1 GiB or more** is not repaired in place: delete the damaged file by hand in the library and push again.
+- **A branch no clone holds any more**, after `gc --full`: its commits are kept for a month in a pack the log has retired, but no command brings the branch name back. Restore the library from its history, or `git push` the commit from any clone that still has it.
 - **Memory-mapped writes on Windows** (numpy memmap, SQLite, LMDB) do not change a file's size or time, so a snapshot keeps the old bytes; `--payload-rehash` finds them.
 
 - **`repair` is smaller than the design.** It mends a lost pack or ref from the packfiles the log has retired but not yet forgotten (no clone needed), and otherwise from a clone you have, on whole evidence only (never from one failed transfer or one listing). It does **not** search the library's trash or a damaged log's other history, and does not look for lost large files; run `git seafile-snapshot payload verify` and restore from a clone. Those recoveries are 0.13.

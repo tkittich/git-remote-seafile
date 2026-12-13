@@ -21,7 +21,7 @@ For anyone on 0.10.0 to 0.10.23. 0.12 changes how a repository is stored, so **e
    git-remote-seafile version                                     # must say 0.12
    ```
 
-4. **Convert each repository once**, from any one machine. The URL is what `git remote -v` shows; a snapshot vault's remote is a repository too.
+4. **Convert each repository once**, from any one machine. The URL is what `git remote -v` shows; a snapshot vault's remote is a repository too. Several in one library: [Upgrading a whole library](#upgrading-a-whole-library).
 
    ```bash
    git-remote-seafile upgrade seafile://<library>/<path>
@@ -111,13 +111,32 @@ The snapshot commands are the ones you have. For `git-remote-seafile`: `check-au
 
 - **References and pins** as the way to keep files. Names replace them; a store with pins is freed only after `sfblob upgrade --forget-pins`.
 - **Scripting by reference** (`path`, `exists`, `stat`): use `get` and `ls`, with `--json` for scripts.
-- **Views** (`payload view`): use `restore --only PATH --into DIR`.
+- **Views** (`payload view`): use `restore --only PATH --into DIR`. A `<path>-view/` folder an earlier version built stays in the library and counts against its quota until you delete it.
 - **`--payload-keep-days`** (keeping snapshots by age): `--payload-keep N` keeps by number, and keeping every snapshot is the default. Nothing keeps by age.
 - **`--reset-to-remote`** (a run now keeps your snapshots on a branch of their own by itself), **`--no-embedded-repos`, `--allow-gitlinks`** and the options that switched safety checks off (the list under Coming from 0.10).
 - **A reference for each new file.** `put` gives no `sha256:` to keep in a script or a git file; name the file by its path. References 0.11 gave out still work.
 - **The lock settings** and `seafile.autogc`.
 
 The points under "What else behaves differently" above apply to you too.
+
+## Upgrading a whole library
+
+One command looks through a library, shows every repository and snapshot vault in it, and converts the old ones after one question:
+
+```bash
+git-remote-seafile upgrade seafile://<library> --all --dry-run
+```
+
+```bash
+git-remote-seafile upgrade seafile://<library> --all
+```
+
+- **The dry run changes nothing.** It says which are old or already converted, what would stop one, how much quota the backup copies need in all, and which machines take snapshots into each vault.
+- **One that cannot be converted does not stop the others.** They are named at the end; run the same command again when that is put right.
+- **A repository is a folder with `objects/pack` and `refs/` or `log/`.** Other folders are not touched, backup copies are left alone, and nothing inside a repository or store is searched.
+- **`sfblob` stores are listed, not converted:** run `sfblob upgrade` for each on the machine that used it.
+- **Name a folder** (`seafile://<library>/<folder>`) to do only what is under it.
+- There is no command for all your libraries at once: a shared library may be in use by someone who has not updated.
 
 ## Taking an upgrade back
 
@@ -152,7 +171,7 @@ A repository that is the whole library (`seafile://library`) is copied into the 
 - **Nothing frees space by itself.** A push merges no packs: run `git-remote-seafile gc <url>` when it suggests it (`seafile.autogc` is gone). In the file store only `sfblob free` frees; its `housekeeping` setting is gone.
 - **Commands that are part of `doctor` now:** `test`, `check-auth`, `check-safety`, `config`.
 - **Snapshot tool.** The mode flags are commands (`restore`, `drill`, `status`, `maintain`, `payload gc`, `payload verify`). Gone: `payload view` (use `restore --only PATH --into DIR`), `--reset-to-remote` (a run now keeps your own snapshots on a branch of their own and continues from the remote), `--payload-keep-days` (`--payload-keep N` stays), `--no-embedded-repos` and `--allow-gitlinks` (a nested repository's files are always captured).
-- **Safety checks can no longer be switched off:** `--allow-shared-remote`, `--allow-non-owner`, `--payload-allow-non-owner`, `--payload-no-vault` and `SEAFILE_SKIP_SAFETY_CHECKS` are gone. `--allow-synced` stays. So on Seafile Professional a full `gc` and `payload gc --payload-delete` run only as the library's owner, and not at all on a library a group owns.
+- **Safety checks can no longer be switched off:** `--allow-shared-remote`, `--allow-non-owner`, `--payload-allow-non-owner`, `--payload-no-vault` and `SEAFILE_SKIP_SAFETY_CHECKS` are gone. `--allow-synced` stays. So on Seafile Professional `payload gc --payload-delete` runs only as the library's owner, and not at all on a library a group owns. `gc` and `gc --full` run for other accounts too, and leave the deletes of whole folders to the owner.
 - **`login`** keeps the token in git's credential store when git has one that lasts (`--store file` for a job that runs without your desktop session).
 - **`sfblob` is the new file store** ([SFBLOB_GUIDE.md](SFBLOB_GUIDE.md)): files by name, deletes you can undo. 0.11's commands are gone. For a store made by 0.11 run `sfblob upgrade`: it names what the store holds under `migrated/`, moves and frees nothing, and from then on 0.11 can read the store and no longer write to it (stop 0.11 machines writing first). A reference of 0.11 still fetches its bytes: `sfblob get sha256:... -o PATH`. A pinned store is freed only after `sfblob upgrade --forget-pins`.
 

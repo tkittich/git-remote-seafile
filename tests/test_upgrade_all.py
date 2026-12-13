@@ -1,0 +1,141 @@
+"""``upgrade <library> --all``: every repository of a library is found, shown and converted, and nothing else is touched."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+from unittest.mock import patch
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import format1  # noqa: E402
+from e2e_harness import commit_file, init_repo, run_git, run_helper  # noqa: E402
+from test_upgrade2 import REPO, URL, UpgradeCase  # noqa: E402
+
+from git_remote_seafile import doctor2, repolog, upgrade2, upgrade_all  # noqa: E402
+
+ALL = "seafile://testlib"
+OTHER = "/team/other"
+
+
+class TheSmallAids(UpgradeCase):
+    def test_a_push_just_made_is_mentioned_before_anybody_is_locked_out(self):
+        done = run_helper(["upgrade", URL, "--dry-run"], self.src, self.env)
+        self.assertIn("something was pushed", done.stderr)
+
+    def test_the_machines_that_take_snapshots_here_are_named_with_their_versions(self):
+        run_git(["commit", "--allow-empty", "-q", "-m", "snapshot 2026-12-01T10:00:00+07:00 on old-laptop\n\nGit-Remote-Seafile: 0.10.23"], self.src, self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+        done = run_helper(["upgrade", URL, "--dry-run"], self.src, self.env)
+        self.assertIn("old-laptop (last 2026-12-01, version 0.10.23)", done.stderr)
+
+    def test_doctor_names_the_copy_that_still_takes_quota(self):
+        self.upgrade()
+        done = run_helper(["doctor", URL], self.src, self.env, check=False)
+        self.assertIn("the copy from before the upgrade is still at 'old.pre-0.12'", done.stdout)
+
+
+class TwoRepositories(UpgradeCase):
+    """``/old``, ``/team/other``, a store, a backup copy and a folder that is none of these."""
+
+    def setUp(self):
+        super().setUp()
+        src = init_repo(self.work / f"other-{self.tag}", self.env)
+        commit_file(src, "o.txt", "other\n", "other", self.env)
+        format1.push(self.client, self.rid, OTHER, src, self.env, ["refs/heads/main"])
+        self.files["/plain/objects/note.txt"] = b"a folder that only looks a little like one\n"
+        self.files["/plain/refs/list.txt"] = b"x\n"
+        self.files["/store/.seafile-store"] = b"{}"
+        self.files["/old.pre-0.12/refs/heads/main"] = b"0" * 40
+        self.files["/old.pre-0.12/objects/pack/pack-" + "a" * 40 + ".pack"] = b"x"
+
+    def all_of_it(self, *options: str, check: bool = True):
+        return run_helper(["upgrade", ALL, "--all", *options], self.src, self.env, check=check)
+
+class WholeLibrary(TwoRepositories):
+    def test_the_search_finds_repositories_and_stores_and_nothing_else(self):
+        found = upgrade_all.find(self.client, self.rid)
+        self.assertEqual(sorted(found.repositories), sorted([REPO, OTHER]))
+        self.assertEqual(found.stores, ["/store"])
+        self.assertEqual(upgrade_all.find(self.client, self.rid, "/team").repositories, [OTHER])
+
+    def test_a_dry_run_shows_every_one_and_changes_nothing(self):
+        before = dict(self.files)
+        done = self.all_of_it("--dry-run")
+        self.assertIn(f"{ALL}{REPO}: old format", done.stdout)
+        self.assertIn(f"{ALL}{OTHER}: old format", done.stdout)
+        self.assertIn(f"sfblob init {ALL}/store", done.stdout)
+        self.assertIn("2 of 2 would go through. Nothing was changed.", done.stdout)
+        self.assertEqual(self.files, before)
+
+    def test_every_repository_is_converted_and_a_second_run_finds_nothing_to_do(self):
+        done = self.all_of_it("--yes")
+        self.assertIn("2 of 2 converted.", done.stdout)
+        for base in (REPO, OTHER):
+            self.assertIsNotNone(repolog.read_head(self.client, self.rid, base))
+        self.assertEqual(self.files["/plain/refs/list.txt"], b"x\n")
+        self.assertIsNone(repolog.read_head(self.client, self.rid, "/old.pre-0.12"), "a backup copy was upgraded")
+        again = self.all_of_it("--yes")
+        self.assertIn(f"{ALL}{OTHER}: already converted", again.stdout)
+        self.assertNotIn("converted.", again.stdout.replace("already converted", ""))
+
+    def test_one_that_cannot_be_converted_does_not_stop_the_others(self):
+        self.files[f"{REPO}/refs/heads/main (1)"] = b"0" * 40 + b"\n"          # a conflict copy: only a person can say which value holds
+        done = self.all_of_it("--yes", check=False)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("1 of 2 converted. Not converted: ", done.stdout)
+        self.assertIsNotNone(repolog.read_head(self.client, self.rid, OTHER))
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO))
+        self.assertIn("main (1)", done.stdout)
+
+    def test_without_a_terminal_it_asks_for_yes(self):
+        done = self.all_of_it(check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("--yes", done.stderr)
+
+    def test_branches_are_still_there_after_it(self):
+        self.all_of_it("--yes")
+        clone = self.work / f"clone-{self.tag}"
+        run_git(["clone", "-q", ALL + OTHER, str(clone)], self.work, self.env)
+        self.assertTrue((clone / "o.txt").exists())
+
+
+class WhatGoesWrongInTheMiddle(TwoRepositories):
+    def run_all(self, **options) -> "tuple[int, str]":
+        said: "list[str]" = []
+        failed = upgrade_all.run(self.client, self.rid, "testlib", "", say=said.append, confirm=None, **options)
+        return failed, "\n".join(said)
+
+    def test_too_little_quota_for_the_copies_starts_nothing(self):
+        before = dict(self.files)
+        with patch.object(upgrade2, "quota_short", return_value="the copy needs more than the quota has left"):
+            _failed, said = self.run_all(dry_run=True)
+            self.assertIn("free space first, or add --no-backup", said)
+            with self.assertRaisesRegex(upgrade2.UpgradeError, "not started: the copy needs"):
+                self.run_all()
+        self.assertEqual(self.files, before)
+
+    def test_one_that_stops_half_way_is_named_and_the_next_still_runs(self):
+        real = upgrade2.upgrade
+
+        def fails_for_one(client, repo_id, folder, **options):
+            if folder == REPO:
+                raise upgrade2.UpgradeError("the server refused to copy the packs")
+            return real(client, repo_id, folder, **options)
+
+        with patch.object(upgrade2, "upgrade", fails_for_one):
+            failed, said = self.run_all()
+        self.assertEqual(failed, 1)
+        self.assertIn(f"{ALL}{REPO} was not converted: the server refused", said)
+        self.assertIn("1 of 2 converted.", said)
+
+    def test_a_converted_repository_that_does_not_check_is_reported(self):
+        with patch.object(doctor2, "check", return_value=[("FAIL", "a packfile the log names is missing")]):
+            failed, said = self.run_all()
+        self.assertEqual(failed, 2)
+        self.assertIn("was converted and then did not check: a packfile the log names is missing", said)
+
+
+if __name__ == "__main__":
+    unittest.main()

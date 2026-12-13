@@ -24,6 +24,7 @@ UNCHECKED = "unchecked"          # nothing reads it again; the reason says why t
 
 # (file, function): (number of write calls, kind, reason)
 REVIEWED: dict[tuple[str, str], tuple[int, str, str]] = {
+    ("git_remote_seafile/backup.py", "copy"): (2, LATER, "the folder of the copy is made and every file in it compared; the marker of a complete copy, added after every file was compared: if it did not land, the copy is not taken as complete and the next run makes another"),
     ("git_remote_seafile/repolog.py", "append"): (1, READ_BACK, "the entry is read back by number and must be the writer's own bytes; a lost reply is judged by that read"),
     ("git_remote_seafile/lists2.py", "write_list"): (1, READ_BACK, "the list file is read back and compared before the entry that names it is written"),
     ("git_remote_seafile/push2.py", "upload_pack"): (2, READ_BACK, "the folder is listed fresh and both files must show at their sizes before an entry names the pack"),

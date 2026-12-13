@@ -493,6 +493,9 @@ def payload_gc(
     unknown_record = None if from_vault or state.seen is not None else payload_upload._api(
         lambda: _set_aside_record(client, rid, repo_path, state.retired), "looking for a record of an earlier cleanup that was set aside")
     seen = {} if from_vault else recorded
+    if not from_vault and state.seen is None and not unknown_record:
+        print("Note: there is no record of the branches and tags from an earlier delete run. Expected the first time; otherwise a branch or tag deleted or rewritten "
+              "since the last one cannot be noticed.")
     listing = payload_upload._api(
         lambda: payload2.read_listing(client, rid, repo_path, state.indexes), "reading the large-file indexes")
     # What the folders hold now: a listed name whose file is gone or the wrong size is damage, not storage.

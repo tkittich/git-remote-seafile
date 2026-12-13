@@ -78,6 +78,34 @@ class UpgradeCase(unittest.TestCase):
         format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main", "refs/heads/side", "refs/tags/v1"])
 
 
+class SetAsideByAnOldCleanup(UpgradeCase):
+    """0.10's cleanup moved what no ref reached to ``objects/aside/``; a branch brought back afterwards is still whole there."""
+
+    def set_aside(self) -> "list[str]":
+        """Move a pack where the old cleanup would have put it."""
+        moved = []
+        for path in [p for p in list(self.files) if p.startswith(f"{REPO}/objects/pack/") and p.endswith(".pack")]:
+            name = path.rsplit("/", 1)[-1]
+            for suffix in (".pack", ".idx"):
+                old = path[:-5] + suffix
+                self.files[f"{REPO}/objects/aside/{name[:-5]}{suffix}"] = self.files.pop(old)
+            moved.append(name)
+            break
+        return moved
+
+    def test_a_branch_that_needs_a_set_aside_pack_is_whole_after_the_upgrade(self):
+        moved = self.set_aside()
+        done = self.upgrade()
+        state = self.head().state
+        self.assertEqual(state.broken, ())
+        self.assertIn(moved[0], [p.name for p in state.packs])
+        self.assertIn(f"{REPO}/objects/pack2/{moved[0]}", self.files)
+        self.assertIn("objects/aside", done.stdout)
+        clone = self.work / f"clone-{self.tag}"
+        run_git(["clone", "-q", URL, str(clone)], self.work, self.env)
+        self.assertEqual(self.sha("HEAD", clone), self.sha("main"))
+
+
 class UpgradeTests(UpgradeCase):
     def test_every_branch_tag_and_pack_moves_and_nothing_is_deleted(self):
         before = dict(self.files)
