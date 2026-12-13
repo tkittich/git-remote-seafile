@@ -8,7 +8,7 @@ table is how that is kept from coming back.  Add a row for every guard a test is
 hand-picked mutation; this one keeps the list).  A row whose pattern no longer matches exactly once is STALE and fails the run: fix the row when the code moves.  A row may
 carry flags after its test: ``posix`` / ``nt`` (the guard only runs on that platform; elsewhere it prints SKIPPED and does not
 fail: run it where it can), ``error_ok`` (the mutation makes the code raise and the test notices; reviewed).  A red
-that is only an *error* fails the run unless the row says ``error_ok``.  Exit status 1 for a survivor, a stale row or an
+that is only an *error* fails the run unless the row says ``error_ok``; one that never ends, unless it says ``hangs``.  Exit status 1 for a survivor, a stale row or an
 unreviewed error.  The working tree
 is restored after every row, also on Ctrl-C; do not edit files while it runs.
 """
@@ -108,7 +108,7 @@ M = [
     ('git_remote_seafile/blob/cli_read.py', '    if st.too_new:\n        p.note("Warning: this store holds records written by a newer version', '    if False:\n        p.note("Warning: this store holds records written by a newer version', 'tests.test_newer_is_read_only.ANewerStore.test_every_writing_command_refuses_without_writing_and_reading_works'),
     ('git_remote_seafile/push2.py', '        clash = _clashing_ref(dst, held) if remote is None else None', '        clash = _clashing_ref(dst, refs) if remote is None else None', 'tests.test_nested_refs.NestedRefs.test_two_names_of_one_push_that_cannot_both_be_there', 'error_ok'),
     ('git_remote_seafile/repolog.py', '        if nested:\n            raise LogError(', '        if False:\n            raise LogError(', 'tests.test_nested_refs.NestedRefs.test_no_writer_can_record_it'),
-    ('git_remote_seafile/upgrade2.py', '        name = "/".join(parts[:2] + ["-".join(parts[2:])])', '        pass', 'tests.test_nested_refs.NestedRefs.test_a_name_an_old_client_wrote_inside_a_ref_of_the_log_gets_a_name_beside_it'),
+    ('git_remote_seafile/upgrade2.py', '        name = "/".join(parts[:2] + ["-".join(parts[2:])])', '        pass', 'tests.test_nested_refs.NestedRefs.test_a_name_an_old_client_wrote_inside_a_ref_of_the_log_gets_a_name_beside_it', 'hangs'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', '    if unknown_record:          # "not known"', '    if False:          # "not known"', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_record_that_was_set_aside_is_not_taken_for_nothing_seen'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', 'parent.seen != state.seen or ', '', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_cleanup_stops_when_another_one_recorded_what_it_saw_meanwhile'),
     ('git_remote_seafile/lists2.py', '        if not HEX_SHA_RE.fullmatch(sha) or not is_valid_ref_name(ref):', '        if False:', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_record_line_that_is_not_a_commit_and_a_ref_is_an_error'),
@@ -146,7 +146,13 @@ for n, (path, old, new, test, *flags) in enumerate(M):
         continue
     try:
         open(path, "w", encoding="utf-8", newline="").write(raw.replace(old, new))
-        r = subprocess.run([sys.executable, "-m", "unittest", test], capture_output=True, text=True, timeout=300)
+        try:
+            r = subprocess.run([sys.executable, "-m", "unittest", test], capture_output=True, text=True, timeout=60 if "hangs" in flags else 300)
+        except subprocess.TimeoutExpired:          # without the guard the code loops for ever (a row that says so), or something else is stuck
+            print(n, "RED (hang, reviewed)" if "hangs" in flags else "TIMEOUT: the guard may not be what failed", test.split(".")[-1][:70])
+            if "hangs" not in flags:
+                problems.append(f"{n} timeout")
+            continue
         tail = [l for l in (r.stderr or "").splitlines() if l.startswith(("OK", "FAILED"))]
         red = r.returncode != 0
         errored = red and bool(tail) and "errors=" in tail[0] and "failures=" not in tail[0]
