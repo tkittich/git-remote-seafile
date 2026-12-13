@@ -73,6 +73,18 @@ class ANewerRepository(unittest.TestCase):
         done = run_helper(["upgrade", URL, "--yes"], self.src, self.env, check=False)
         self.unchanged("upgrade", before)
 
+    def test_the_lfs_agent_uploads_nothing_into_it(self):
+        from git_remote_seafile.lfs import LFSTransferAgent
+        agent = LFSTransferAgent(self.client, self.rid, REPO)
+        payload = self.work / f"big-{self.tag}"
+        payload.write_bytes(b"large file")
+        said: "list[dict]" = []
+        agent._send_json = said.append          # type: ignore[method-assign]
+        before = dict(self.files)
+        agent.handle_upload({"event": "upload", "oid": hashlib.sha256(b"large file").hexdigest(), "path": str(payload), "size": 10})
+        self.assertIn("version 2", said[-1]["error"]["message"])
+        self.unchanged("lfs upload", before)
+
     def test_the_large_files_of_a_snapshot_are_not_uploaded_into_it(self):
         from git_remote_seafile.snapshot import common, payload_upload
         before = dict(self.files)

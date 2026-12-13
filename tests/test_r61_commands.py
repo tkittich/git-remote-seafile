@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from test_snapshot_tool import _SnapshotFixture, _git, snap  # noqa: E402
+from test_snapshot_tool import _SnapshotFixture, snap  # noqa: E402
 
 
 class TestWhatTheCommandsSay(_SnapshotFixture):

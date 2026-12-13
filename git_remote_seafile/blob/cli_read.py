@@ -216,7 +216,8 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     transport = False
     problems: "list[str]" = []
     results: "list[dict[str, Any]]" = []
-    folded: "dict[str, str]" = {}
+    folded: "dict[str, tuple[str, str]]" = {}          # case-folded destination -> (stored name, destination)
+    same_spelling: "set[str]" = set()
     folds: "dict[str, bool]" = {}                                              # per destination folder: its volume decides whether two names are one
     times = _FolderTimes()
     plans = [(typed, _resolve(m, entry, known, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
@@ -282,17 +283,18 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.line("would " + line)
                 continue
             key = str(tpath).casefold()                                               # the volume is asked only when two stored names differ in nothing but case
-            if key in folded and folded[key] != stored:
+            clash = key in folded and folded[key][0] != stored
+            if clash:
                 if dest_root not in folds:
                     folds[dest_root] = _folds_case(m, None if args.dry_run else dest_root)
-                if not folds[dest_root]:
-                    key = str(tpath)
-            if key in folded and folded[key] != stored:
-                problems.append(f"{stored}: would replace {folded[key]} (the names differ only by case and this volume does not tell them apart): -o DIR puts it elsewhere")
+                clash = folds[dest_root] or str(tpath) in same_spelling
+            if clash:
+                problems.append(f"{stored}: would replace {folded[key][0]} (the names differ only by case and this volume does not tell them apart): -o DIR puts it elsewhere")
                 failed += 1
                 results.append({"path": stored, "to": str(tpath), "status": "case clash"})
                 continue
-            folded[key] = stored
+            folded[key] = (stored, str(tpath))
+            same_spelling.add(str(tpath))
             if tpath.exists() or tpath.is_symlink():
                 if tpath.is_file() and not tpath.is_symlink() and _sha256(tpath) == h and not args.overwrite:
                     skipped += 1

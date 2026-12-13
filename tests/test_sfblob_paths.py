@@ -61,6 +61,17 @@ class Paths(_Cli):
             self.assertTrue(probed)
         self.assertEqual(cli_common._folds_case(self.machine), self.machine.flavor == "windows" or sys.platform == "darwin")
 
+    @unittest.skipIf(os.name == "nt", "needs a volume that keeps two names apart by case")
+    def test_two_names_that_differ_only_in_case_are_both_restored_where_the_volume_keeps_them_apart(self):
+        self.ok("init", ADDRESS)
+        self.write("docs/Doc.txt", b"one")
+        self.write("docs/doc.txt", b"two")
+        self.ok("put", "docs")
+        dest = self.elsewhere / "lower"
+        code, out, err = self.sf("get", "docs", "-o", str(dest))
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(sorted(p.name for p in dest.rglob("*.txt")), ["Doc.txt", "doc.txt"])
+
 
 class TheTwoToolsReadAnExcludeAlike(unittest.TestCase):
     """Round 3, C9: ``sfblob put --exclude`` and ``git seafile-snapshot --exclude`` follow one rule."""

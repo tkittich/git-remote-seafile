@@ -407,6 +407,39 @@ class RestoreTests(_Fixture):
         rc, out, err, into = self.restore("only-the-tag", "--ref", "pin")
         self.assertEqual(rc, 0, out + err)
 
+    def test_the_reserved_names_git_refuses_are_recognised(self):
+        for name in ("aux .txt", "CONIN$", "conout$.log", "nul  ", "com1.tar.gz"):
+            self.assertIsNotNone(snap.windows_name_problem(name), name)
+        for name in ("auxiliary", "conin", "nullable.txt"):
+            self.assertIsNone(snap.windows_name_problem(name), name)
+
+    def test_a_short_outage_is_waited_out_and_a_full_disk_stops_at_once(self):
+        calls = []
+
+        class Client:
+            def download_file_to(self, rid, source, part, max_bytes=0, **_kw):
+                calls.append(1)
+                if len(calls) < 3:
+                    raise ConnectionError("dropped")
+                part.write_bytes(b"abc")
+                return True
+
+        item = {"size": 3, "sha256": payload._sha(b"abc")}
+        slept = []
+        with unittest.mock.patch.object(snap.payload_restore, "_DOWNLOAD_WAITS", (0.0, 2.0, 10.0, 30.0)), \
+                unittest.mock.patch.object(snap.payload_restore.time, "sleep", slept.append):
+            why = snap._download_verified(Client(), "r", "/o", self.case / "out", item, self.case)
+        self.assertIsNone(why)
+        self.assertEqual(slept, [2.0, 10.0])
+
+        class Full:
+            def download_file_to(self, *args, **kwargs):
+                raise OSError(28, "No space left on device")
+
+        with self.assertRaises(snap.SnapshotError) as ctx:
+            snap._download_verified(Full(), "r", "/o", self.case / "out2", item, self.case)
+        self.assertIn("disk is full", str(ctx.exception))
+
 
 if __name__ == "__main__":
     unittest.main()

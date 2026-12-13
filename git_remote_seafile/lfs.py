@@ -78,6 +78,7 @@ class LFSTransferAgent:
         self.repo_id = repo_id
         self.repo_path = repo_path.rstrip("/")
         self.lfs_dir = f"{self.repo_path}/lfs"
+        self._may_write: "str | None" = None
         if isinstance(client, SeafileClient):
             client.layout_root = self.repo_path
         tmp_parent: Path | None = None
@@ -170,6 +171,17 @@ class LFSTransferAgent:
                 return "ok" if entry.get("size") == size else "damaged"
         return "none"
 
+    def _newer_repository(self) -> str:
+        """Why nothing may be uploaded (a newer version writes this repository, or its log cannot be read), or ``""``; asked once a run."""
+        if self._may_write is None:
+            from . import repolog
+            try:
+                repolog.writer_head(self.client, self.repo_id, self.repo_path)
+                self._may_write = ""
+            except repolog.LogError as exc:
+                self._may_write = str(exc)
+        return self._may_write
+
     def handle_upload(self, msg: dict[str, Any]) -> None:
         """Upload a local file to Seafile LFS object store."""
         oid = msg.get("oid")
@@ -188,6 +200,11 @@ class LFSTransferAgent:
                 "oid": oid,
                 "error": {"code": 400, "message": f"Local file not found: {local_path}"},
             })
+            return
+
+        refusal = self._newer_repository()
+        if refusal:
+            self._send_json({"event": "complete", "oid": oid, "error": {"code": 500, "message": refusal}})
             return
 
         parent_dir, filename = self._object_subpath(oid)

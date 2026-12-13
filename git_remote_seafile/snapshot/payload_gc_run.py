@@ -3,6 +3,7 @@ from __future__ import annotations
 import shlex
 
 import argparse
+import hashlib
 import json
 import os
 import random
@@ -53,6 +54,17 @@ _OBJECT_NAME = re.compile(r"^[0-9a-f]{64}$")
 
 #: ``<ref>=<id>`` as a refusal prints it (``--payload-accept-rewrite``).
 _ACCEPT_VALUE = re.compile(r"^(refs/.+)=([0-9a-f]{12,64})$")
+
+
+def _set_aside_record(client: Any, rid: str, repo_path: str, retired: "tuple[Any, ...]") -> "str | None":
+    """The name of a record of what a cleanup saw that ``repair`` set aside as damaged, if the log still holds one."""
+    from git_remote_seafile import lists2
+    for item in retired:
+        if item.kind == "damaged":
+            for name in lists2.read_list(client, rid, repo_path, item.name, item.sha256):
+                if name.startswith(f"{lists2.FOLDER}/seen-"):
+                    return name
+    return None
 
 
 class _LostRef(NamedTuple):
@@ -476,7 +488,10 @@ def payload_gc(
             f"an older version of git-remote-seafile wrote into this repository ({', '.join(strays[:3])}); a snapshot reachable only from there would look "
             "unreferenced: run 'git-remote-seafile upgrade <url>' to take it in, then run again"
         )
-    recorded = payload_upload._api(lambda: lists2.read_seen(client, rid, repo_path, state.seen), "reading what the last cleanup saw")
+    recorded = payload_upload._api(lambda: lists2.read_seen(client, rid, repo_path, state.seen),
+                                   "reading what the last cleanup saw (if it cannot be read, 'git-remote-seafile repair <url>' sets it aside)")
+    unknown_record = None if from_vault or state.seen is not None else payload_upload._api(
+        lambda: _set_aside_record(client, rid, repo_path, state.retired), "looking for a record of an earlier cleanup that was set aside")
     seen = {} if from_vault else recorded
     listing = payload_upload._api(
         lambda: payload2.read_listing(client, rid, repo_path, state.indexes), "reading the large-file indexes")
@@ -511,6 +526,10 @@ def payload_gc(
               + "\n  ".join(f"{item.ref}: {item.why}; to accept: {item.option()}" for item in history.dropped)
               + "\n  snapshots only reachable from there no longer count as using objects")
         runreport.RUN_FACTS["lost_refs"] = [{"ref": item.ref, "id": item.old} for item in history.dropped]
+    if unknown_record:          # "not known" is not "nothing seen": a branch deleted since that cleanup cannot be noticed, so a person says go on (class D)
+        history.dropped.append(_LostRef("refs/cleanup-record", hashlib.sha256(unknown_record.encode("utf-8")).hexdigest(),
+                                        "the record of what the last cleanup saw could not be read and was set aside: a branch or tag deleted since then cannot be noticed"))
+        print("Warning: " + history.dropped[-1].why + f"; to accept: {history.dropped[-1].option()}")
     print(f"history: {commits} commit(s), {manifests} distinct manifest(s), "
           f"{len(referenced)} referenced object(s)")
 

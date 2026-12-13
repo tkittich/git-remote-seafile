@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -562,13 +563,13 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             placed.clear()
             placed.update(chosen)
             known_names = {p.name for p in state.packs}
-            return repolog.State(
-                refs=refs, head=state.head, object_format=state.object_format, packs=state.packs + tuple(p for p in packs if p.name not in known_names),
+            return replace(
+                state, refs=refs, packs=state.packs + tuple(p for p in packs if p.name not in known_names),
                 indexes=state.indexes + tuple(i for i in indexes if i not in state.indexes),
-                retired=state.retired + lists2.retired(retired_lists, "removed", seq), floor=state.floor,
+                retired=state.retired + lists2.retired(retired_lists, "removed", seq),
                 lost=tuple(sorted((set(state.lost) - {n[:64] for n in adopted_names}) | set(lost))),          # bytes found now are no longer lost
                 broken=tuple(sorted(set(state.broken) | {final for final, sha in chosen.items() if sha in broken_values})),
-                seen=state.seen, taken_in=tuple(sorted(set(state.taken_in) | set(folders))))
+                taken_in=tuple(sorted(set(state.taken_in) | set(folders))))
 
         try:
             won = repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))

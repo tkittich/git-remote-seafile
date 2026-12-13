@@ -1923,6 +1923,26 @@ class WarningAndTipTests(_SnapshotFixture):
         self.assertIn("--rebuild-index", advanced)
         self.assertNotIn("--rebuild-index", everyday)
 
+    def test_a_folder_restored_by_an_older_version_is_recognised_by_its_content(self):
+        self.assertFalse(snap.is_restored_snapshot(self.code))
+        old = self.tmp / "old-restore"
+        (old / ".seafile-payload").mkdir(parents=True)
+        (old / ".seafile-payload" / "mtimes.json").write_text("{}", encoding="utf-8")
+        for args in (("init", "-q"), ("add", "-A"),
+                     ("-c", "user.name=t", "-c", "user.email=t@t.invalid", "commit", "-qm", "snapshot")):
+            self.assertEqual(_git(old, *args).returncode, 0)
+        self.assertTrue(snap.is_restored_snapshot(old))
+
+    def test_a_failed_code_push_does_not_stop_the_backup(self):
+        # Review r61: a colleague's push, a branch with no upstream or a detached HEAD stopped
+        # every scheduled backup, which is what holds the commits that could not be pushed.
+        _git(self.code, "remote", "add", "origin", str(self.tmp / "absent.git"))
+        rc, out, err = self.snapshot("--remote", self.remote, "--code-remote", "origin")
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("the snapshot is taken all the same", err)
+        self.assertIn("something else in this run failed", err)
+        self.assertEqual(_git(self.remote, "rev-list", "--count", "snapshot").stdout.strip(), "1")
+
 
 class _Tty(io.StringIO):
     def isatty(self):

@@ -2988,6 +2988,57 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertNotEqual(rc, 0, out + err)
         self.assertEqual(self.server_files(), before)
 
+    def test_a_record_that_was_set_aside_is_not_taken_for_nothing_seen(self):
+        """Round 5: after repair sets the record aside, a deleted branch cannot be noticed, so a person accepts that once, by the value shown."""
+        import re
+
+        from git_remote_seafile import repair2
+        self.assertEqual(self.snapshot()[0], 0)
+        self.orphan()
+        self.assertEqual(self.gc("--payload-delete")[0], 0)
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
+        self.stub.files[REPO_ID][f"{repo}/lists2/{self.head().state.seen.name}"] = b"garbage"
+        rc, out, err = self.gc("--payload-delete")
+        self.assertIn("git-remote-seafile repair", out + err)
+        repair2.repair(client, rid, repo)
+        rc, out, err = self.gc("--payload-delete", "--payload-keep", "5", "--payload-accept-loss")
+        self.assertNotEqual(rc, 0, "a scheduled job's standing consent does not cover it: " + out + err)
+        value = re.search(r"--payload-accept-rewrite [\"']?(refs/cleanup-record=[0-9a-f]+)", out + err).group(1)
+        rc, out, err = self.gc("--payload-delete", "--payload-accept-rewrite", value)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.gc("--payload-delete")[0], 0, "asked once")
+
+    def test_a_cleanup_stops_when_another_one_recorded_what_it_saw_meanwhile(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile import lists2
+        self.assertEqual(self.snapshot()[0], 0)
+        self.orphan()
+        real = lists2.write_seen
+
+        def another_first(client, rid, repo_path, start, tips):
+            listed = real(client, rid, repo_path, start, tips)
+            other = real(client, rid, repo_path, start, {"refs/heads/snapshot": "a" * 40})
+            self._log(lambda state: repolog.State(**{**state.__dict__, "seen": other}))
+            return listed
+
+        from git_remote_seafile import repolog
+        with patch.object(lists2, "write_seen", another_first):
+            rc, out, err = self.gc("--payload-delete")
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("changed while the cleanup", out + err)
+
+    def test_a_record_line_that_is_not_a_commit_and_a_ref_is_an_error(self):
+        from git_remote_seafile import lists2, repolog
+        from git_remote_seafile.client import SeafileAPIError
+        self.assertEqual(self.snapshot()[0], 0)
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid, repo = client.get_repo_id("testlib"), self.base[: -len("/payload")]
+        listed = repolog.Listed(*lists2.write_list(client, rid, repo, "seen", 1, ["not-a-sha refs/heads/x"]))
+        with self.assertRaises(SeafileAPIError):
+            lists2.read_seen(client, rid, repo, listed)
+
     def test_a_restore_reads_the_head_again_once_when_the_names_it_started_with_fail(self):
         """W11: a cleanup or repair that moved an object to a new name while a restore ran must not fail the restore."""
         from git_remote_seafile import payload2, repolog

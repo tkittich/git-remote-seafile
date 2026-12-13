@@ -307,9 +307,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             # only what this run judged on the values it read: a ref someone has pushed to since is neither cleared nor marked
             unchanged = {n for n, v in state.refs.items() if parent.refs.get(n) == v}
             broken = (set(parent.broken) - (set(repaired) & unchanged)) | (set(still) & unchanged)
-            return repolog.State(refs=parent.refs, head=parent.head, object_format=parent.object_format, packs=kept + tuple(new_packs),
-                                 indexes=parent.indexes, retired=retired, floor=parent.floor, lost=parent.lost, broken=tuple(sorted(broken)),
-                                 seen=parent.seen, taken_in=parent.taken_in)
+            return replace(parent, packs=kept + tuple(new_packs), retired=retired, broken=tuple(sorted(broken)))          # every other field is carried, those of a later version's pruning too
 
         try:
             won = repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))

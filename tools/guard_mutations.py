@@ -109,6 +109,11 @@ M = [
     ('git_remote_seafile/push2.py', '        clash = _clashing_ref(dst, held) if remote is None else None', '        clash = _clashing_ref(dst, refs) if remote is None else None', 'tests.test_nested_refs.NestedRefs.test_two_names_of_one_push_that_cannot_both_be_there', 'error_ok'),
     ('git_remote_seafile/repolog.py', '        if nested:\n            raise LogError(', '        if False:\n            raise LogError(', 'tests.test_nested_refs.NestedRefs.test_no_writer_can_record_it'),
     ('git_remote_seafile/upgrade2.py', '        name = "/".join(parts[:2] + ["-".join(parts[2:])])', '        pass', 'tests.test_nested_refs.NestedRefs.test_a_name_an_old_client_wrote_inside_a_ref_of_the_log_gets_a_name_beside_it'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', '    if unknown_record:          # "not known"', '    if False:          # "not known"', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_record_that_was_set_aside_is_not_taken_for_nothing_seen'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', 'parent.seen != state.seen or ', '', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_cleanup_stops_when_another_one_recorded_what_it_saw_meanwhile'),
+    ('git_remote_seafile/lists2.py', '        if not HEX_SHA_RE.fullmatch(sha) or not is_valid_ref_name(ref):', '        if False:', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_record_line_that_is_not_a_commit_and_a_ref_is_an_error'),
+    ('git_remote_seafile/repair2.py', '            return replace(parent, packs=kept + tuple(new_packs),', '            return repolog.State(packs=kept + tuple(new_packs), refs=parent.refs,', 'tests.test_round3_format.EveryWriterCarriesEveryField.test_only_the_first_entry_of_a_log_is_built_field_by_field'),
+    ('git_remote_seafile/lfs.py', '        if refusal:\n            self._send_json', '        if False:\n            self._send_json', 'tests.test_newer_is_read_only.ANewerRepository.test_the_lfs_agent_uploads_nothing_into_it'),
 ]
 
 only = sys.argv[1:]

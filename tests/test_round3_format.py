@@ -328,5 +328,19 @@ class ARepairedCopyIsListedOnTheLogTheRunBeganFrom(_Log):
             session.list_replacements()
 
 
+class EveryWriterCarriesEveryField(unittest.TestCase):
+    """Round 5: ``repair`` and the take-in built a new state from the fields they knew and dropped ``log_base``: a writer changes a copy of its parent, never builds one anew."""
+
+    def test_only_the_first_entry_of_a_log_is_built_field_by_field(self):
+        import ast
+        package = pathlib.Path(__file__).resolve().parents[1] / "git_remote_seafile"
+        built: "dict[str, int]" = {}
+        for path in package.rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.Call) and getattr(node.func, "attr", getattr(node.func, "id", "")) == "State" and getattr(getattr(node.func, "value", None), "id", "repolog") == "repolog":
+                    built[path.name] = built.get(path.name, 0) + 1
+        self.assertEqual(built, {"push2.py": 1, "repolog.py": 2, "upgrade2.py": 1}, "a new one is for a repository with no log, or the entry as it is read; change a parent with replace()")
+
+
 if __name__ == "__main__":
     unittest.main()

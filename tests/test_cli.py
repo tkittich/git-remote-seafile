@@ -774,5 +774,28 @@ class TestGitDrivingARemoteNamedLikeARemovedCommand(unittest.TestCase):
         helper.assert_called_once()
 
 
+class AnAccountAnswerThatNamesNoAccount(unittest.TestCase):
+    """Carried over from the 0.10 line (2026-12-13)."""
+
+    @patch("git_remote_seafile.cli.SeafileClient")
+    def test_check_auth_with_an_object_that_names_no_account_is_an_error(self, mock_client_cls):
+        # A proxy or captive portal can answer 200 with some JSON object; only an
+        # account object (it always carries the email) means "authenticated".
+        for body in ({}, {"detail": "please sign in"}, {"email": ""}, {"email": None}, {"email": 7}):
+            mock_client = MagicMock()
+            mock_client_cls.return_value = mock_client
+            mock_client.server_url = "https://seafile.example.com"
+            mock_resp = MagicMock(status_code=200)
+            mock_resp.json.return_value = body
+            mock_client.session.get.return_value = mock_resp
+            with patch.object(sys, "argv", ["git-remote-seafile", "doctor"]):
+                with patch("sys.stderr", new_callable=io.StringIO) as mock_err, \
+                        patch("sys.stdout", new_callable=io.StringIO) as mock_out:
+                    code = main()
+            self.assertEqual(code, 1, body)
+            self.assertNotIn("logged in", mock_out.getvalue(), body)
+            self.assertIn("not a Seafile account object", mock_err.getvalue(), body)
+
+
 if __name__ == "__main__":
     unittest.main()
