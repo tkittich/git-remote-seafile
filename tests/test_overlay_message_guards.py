@@ -53,5 +53,19 @@ class TheMessagesNameRealCommands(unittest.TestCase):
         self.assertGreater(seen, 2)
 
 
+class TheProbesNameRealCommands(unittest.TestCase):
+    """A probe runs only in the Docker drills, so a removed command in one is found late (the drills of 2026-12-13 found ``migrate``)."""
+
+    def test_every_verb_a_probe_passes_to_sfblob_exists(self):
+        import pathlib
+        import re
+
+        from git_remote_seafile.blob import overlay_cli
+        tools = pathlib.Path(__file__).resolve().parent.parent / "tools"
+        wrong = [f"{p.name}: {verb}" for p in sorted(tools.glob("probe_*.py")) for verb in re.findall(r"\bsf\(\s*\"([a-z-]+)\"", p.read_text(encoding="utf-8"))
+                 if verb not in overlay_cli.VERBS]
+        self.assertEqual(wrong, [])
+
+
 if __name__ == "__main__":
     unittest.main()

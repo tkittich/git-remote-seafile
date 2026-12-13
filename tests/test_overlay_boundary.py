@@ -53,7 +53,9 @@ class LostConnection(_Cli):
         wrong: "list[str]" = []
         before()
         with _Cut(None) as whole:
-            self.sf(*argv, "--json")
+            code, _out, err = self.sf(*argv, "--json")
+        self.assertNotEqual(code, 2, f"{argv}: the command line itself is refused, so nothing would be swept ({err})")
+        self.assertGreater(whole.sent, 0, f"{argv}: no request was made, so no fault can be injected")
         for at in range(min(whole.sent, 60)):
             before()
             with _Cut(at):
@@ -116,8 +118,8 @@ class LostConnection(_Cli):
             self.sf("delete", "docs/b.txt", "--yes")
         self.sweep("undo", "docs/b.txt", before=deleted)
 
-    def test_migrate(self):
-        self.sweep("migrate")
+    def test_upgrade(self):
+        self.sweep("upgrade")
 
     def test_a_file_on_this_machine_that_cannot_be_read_is_a_refusal_not_a_traceback(self):
         self.write("docs/locked.txt", b"held by another program")

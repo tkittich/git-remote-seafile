@@ -1,4 +1,4 @@
-"""``sfblob migrate`` (git_remote_seafile/blob/overlay_migrate.py, BLOB_FOR_A_PERSON.md section 11): a 0.11 store, made with 0.11's own ``Store.put`` and ``pins.write``, becomes readable by the
+"""``sfblob upgrade`` (git_remote_seafile/blob/overlay_migrate.py, BLOB_FOR_A_PERSON.md section 11): a 0.11 store, made with 0.11's own ``Store.put`` and ``pins.write``, becomes readable by the
 overlay commands; additive, nothing uploaded again, nothing freed."""
 
 from __future__ import annotations
