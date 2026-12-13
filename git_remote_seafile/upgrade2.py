@@ -278,6 +278,21 @@ def _quota_warning(client: SeafileClient, copied: int) -> "str | None":
             "it stops half way (nothing is lost; free space and run it again)")
 
 
+def _old_cleanup_record(client: SeafileClient, repo_id: str, base: str) -> "tuple[dict[str, str], bool]":
+    """What 0.10's ``payload gc`` recorded it saw (``payload/gc-seen.json``), so that the first cleanup after the upgrade still notices a branch deleted or rewritten since: ``(tips, whether a
+    record is there and cannot be read)``.  A read that fails is an error, never "no record"."""
+    text = read_listed_text(client, repo_id, f"{base}/payload/gc-seen.json")
+    if not text:
+        return {}, False
+    try:
+        data = json.loads(text)
+    except (ValueError, RecursionError):
+        return {}, True
+    if not isinstance(data, dict):
+        return {}, True
+    return {k: v for k, v in data.items() if isinstance(v, str) and is_valid_ref_name(k) and HEX_SHA_RE.fullmatch(v)}, False
+
+
 def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", tips: "list[str]",
                      say: Callable[[str], None]) -> "tuple[tuple[repolog.Listed, ...], tuple[str, ...], list[str]]":
     """Copy a vault's large files (``payload/objects``, set-aside ``.gc-`` copies too) into ``payload2`` inside the library, and list them.
@@ -464,12 +479,19 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         old_files = sorted([f"objects/pack/{n}" for n in (*packs, *idx)] + [f"{f}/" for f in folders] + payload_old)
         retired = lists2.retired(lists2.write_lists(client, repo_id, base, "retired", 0, old_files), "removed", 0)
         head_ref = head_text.split(":", 1)[1].strip() if head_text and head_text.startswith("ref:") else "refs/heads/main"
+        seen: "repolog.Listed | None" = None
+        seen_tips, seen_unreadable = _old_cleanup_record(client, repo_id, base) if "payload" in root else ({}, False)
+        if seen_tips:
+            seen = lists2.write_seen(client, repo_id, base, 0, seen_tips)
+        if seen_unreadable:          # the first cleanup then asks a person, as after a record that repair set aside
+            say("Warning: payload/gc-seen.json cannot be read, so the first cleanup cannot notice a branch deleted since the last one; it will ask before it takes anything out of use.")
+            retired += lists2.retired(lists2.write_lists(client, repo_id, base, "damaged", 0, [f"{lists2.FOLDER}/seen-0-00000000"]), "damaged", 0)
         entry = repolog.State(
             refs={**refs, **side}, head=head_ref if is_valid_ref_name(head_ref) else "refs/heads/main",
             object_format=_object_format(refs, packs),
             packs=tuple(repolog.Pack(n, packs[n], walk.hashes[n]) for n in sorted(packs)),
             indexes=payload_indexes, lost=payload_lost,
-            retired=retired, broken=tuple(broken), taken_in=tuple(folders))
+            retired=retired, broken=tuple(broken), taken_in=tuple(folders), seen=seen)
         def first_entry(parent: "repolog.State | None") -> repolog.State:
             if parent is not None:
                 raise _AlreadyUpgraded()                # another machine wrote a good entry first

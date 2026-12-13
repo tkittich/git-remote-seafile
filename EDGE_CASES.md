@@ -635,6 +635,7 @@ Found by the independent review of the payload move (2026-12-12; class letters f
 | W62 | `sfblob get` on a case-sensitive volume skipped one of two names that differ only by case, saying the volume does not tell them apart (P; a regression of the 0.12 batch, round 5) | FIXED (0.12) | `test_sfblob_paths::Paths::test_two_names_that_differ_only_in_case_are_both_restored_where_the_volume_keeps_them_apart` (not on Windows) |
 | W63 | `repair` and the take-in built a new state from the fields they knew and dropped `log_base`: on a log a later version pruned, one such write would make it unreadable (S, Y; round 5) | FIXED (0.12): writers change a copy of the parent | `test_round3_format::EveryWriterCarriesEveryField::test_only_the_first_entry_of_a_log_is_built_field_by_field` |
 | W64 | The git-lfs agent uploaded into a repository a newer version writes, before the push was refused (S; round 5) | FIXED (0.12) | `test_newer_is_read_only::ANewerRepository::test_the_lfs_agent_uploads_nothing_into_it` |
+| W65 | `upgrade` did not carry 0.10's record of the branch tips (`payload/gc-seen.json`) into the log, so the first cleanup after it could not notice a branch deleted since the last one and dropped its large files without asking (D, T). Found by the carry-over check, 2026-12-13 | FIXED (0.12): carried over; an unreadable one makes the cleanup ask | `test_upgrade2::TheRecordOfTheLastCleanupComesAlong::test_the_tips_move_into_the_head` |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

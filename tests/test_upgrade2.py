@@ -468,5 +468,25 @@ class DeadEndTests(UpgradeCase):
         self.assertTrue(all(len(v) <= 4096 for p, v in self.files.items() if p.startswith(f"{REPO}/lists2/")))
 
 
+
+class TheRecordOfTheLastCleanupComesAlong(UpgradeCase):
+    """0.10 kept what its cleanup saw in ``payload/gc-seen.json``; the upgrade carries it into the log (found by the carry-over check, 2026-12-13)."""
+
+    def test_the_tips_move_into_the_head(self):
+        import json
+        self._vault_with([b"aaaa"], [b"aaaa"])
+        self.files[f"{REPO}/payload/gc-seen.json"] = json.dumps({"refs/heads/gone": "a" * 40, "refs/heads/main": self.sha("main")}).encode()
+        self.upgrade()
+        self.assertEqual(lists2.read_seen(self.client, self.rid, REPO, self.head().state.seen), {"refs/heads/gone": "a" * 40, "refs/heads/main": self.sha("main")})
+
+    def test_a_record_that_cannot_be_read_is_not_taken_for_none(self):
+        self._vault_with([b"aaaa"], [b"aaaa"])
+        self.files[f"{REPO}/payload/gc-seen.json"] = b"{ torn"
+        done = self.upgrade()
+        self.assertIn("gc-seen.json cannot be read", done.stdout + done.stderr)
+        self.assertIsNone(self.head().state.seen)
+        self.assertTrue([r for r in self.head().state.retired if r.kind == "damaged"])
+
+
 if __name__ == "__main__":
     unittest.main()

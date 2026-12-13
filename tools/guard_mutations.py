@@ -114,6 +114,7 @@ M = [
     ('git_remote_seafile/lists2.py', '        if not HEX_SHA_RE.fullmatch(sha) or not is_valid_ref_name(ref):', '        if False:', 'tests.test_snapshot_payload.PayloadRetentionTests.test_a_record_line_that_is_not_a_commit_and_a_ref_is_an_error'),
     ('git_remote_seafile/repair2.py', '            return replace(parent, packs=kept + tuple(new_packs),', '            return repolog.State(packs=kept + tuple(new_packs), refs=parent.refs,', 'tests.test_round3_format.EveryWriterCarriesEveryField.test_only_the_first_entry_of_a_log_is_built_field_by_field'),
     ('git_remote_seafile/lfs.py', '        if refusal:\n            self._send_json', '        if False:\n            self._send_json', 'tests.test_newer_is_read_only.ANewerRepository.test_the_lfs_agent_uploads_nothing_into_it'),
+    ('git_remote_seafile/upgrade2.py', '        if seen_tips:\n            seen = lists2.write_seen(', '        if False:\n            seen = lists2.write_seen(', 'tests.test_upgrade2.TheRecordOfTheLastCleanupComesAlong.test_the_tips_move_into_the_head'),
 ]
 
 only = sys.argv[1:]
