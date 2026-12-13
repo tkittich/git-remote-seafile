@@ -277,9 +277,12 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if args.dry_run:
                 p.line("would " + line)
                 continue
-            if dest_root not in folds:
-                folds[dest_root] = _folds_case(m, None if args.dry_run else dest_root)
-            key = str(tpath).casefold() if folds[dest_root] else str(tpath)
+            key = str(tpath).casefold()                                               # the volume is asked only when two stored names differ in nothing but case
+            if key in folded and folded[key] != stored:
+                if dest_root not in folds:
+                    folds[dest_root] = _folds_case(m, None if args.dry_run else dest_root)
+                if not folds[dest_root]:
+                    key = str(tpath)
             if key in folded and folded[key] != stored:
                 problems.append(f"{stored}: would replace {folded[key]} (the names differ only by case and this volume does not tell them apart): -o DIR puts it elsewhere")
                 failed += 1
