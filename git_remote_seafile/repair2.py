@@ -131,6 +131,53 @@ def _scratch_objects(walk: Walk) -> "set[str]":
     return set(done.stdout.split())
 
 
+def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog.State, good: "list[repolog.Pack]", tmp: Path, usable: Walk,
+                  incomplete: "list[str]", head: repolog.Head, say: "Callable[[str], None]") -> "tuple[list[str], list[repolog.Pack]]":
+    """Refs whose missing objects are in a packfile the log has retired but not yet forgotten: the objects they need are packed out of it under a new name (never the retired name, whose
+    delete may be on its way).  Returns ``(the refs repaired, the new packs)``.  Retired lists that cannot be read, and packs that are gone, are simply not a source."""
+    folder = f"{base}/{remote2.PACK_FOLDER}"
+    listed = _present(client, repo_id, base)
+    old: "dict[str, int]" = {}
+    for item in state.retired:
+        if item.kind not in ("replaced", "removed"):
+            continue
+        try:
+            names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
+        except SeafileAPIError:
+            continue
+        for name in names:
+            leaf = name.rsplit("/", 1)[-1]
+            if name.startswith("objects/pack2/") and leaf.endswith(".pack") and leaf in listed:
+                old[leaf] = -1
+    if not old:
+        return [], []
+    sizes = {str(e.get("name")): int(e.get("size") or 0) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
+    salvage = Walk(client, repo_id, tmp / "s")
+    (tmp / "s").mkdir()
+    try:
+        salvage.add(folder, {**{p.name: p.size for p in good}, **{n: sizes[n] for n in old if n in sizes}}, {})
+    except (SeafileAPIError, UpgradeError) as exc:
+        say(f"A retired packfile could not be read ({exc}); the clone is asked for what is missing.")
+        return [], []
+    assert salvage.bare is not None
+    have = _scratch_objects(usable)
+    fixed, needed = [], set()
+    for name in incomplete:
+        if salvage.incomplete({name: state.refs[name]}):
+            continue
+        walked = run_git_checked(["-C", str(salvage.bare), "rev-list", "--objects", state.refs[name]], salvage.env, capture_output=True, text=True)
+        needed |= {line.split()[0] for line in walked.stdout.splitlines() if line.strip()}
+        fixed.append(name)
+    if not fixed or not (needed - have):
+        return [], []
+    out = tmp / "from-retired"
+    out.mkdir()
+    run_git_checked(["-C", str(salvage.bare), "pack-objects", str(out / "pack")], salvage.env, input="".join(f"{o}\n" for o in sorted(needed - have)), capture_output=True, text=True)
+    packs = [push2.upload_pack(client, repo_id, folder, p, p.with_suffix(".idx"), p.name[len("pack-"):-len(".pack")], head.top + 1) for p in sorted(out.glob("pack-*.pack"))]
+    say(f"Took the missing objects of {len(fixed)} ref(s) from retired packfiles the log still keeps.")
+    return fixed, packs
+
+
 def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool = False, max_pack_bytes: "int | None" = None,
            say: Callable[[str], None] = lambda text: None) -> str:
     """Repair what can be repaired from this clone; return what to tell the person.  Raises :class:`UpgradeError` when it cannot judge."""
@@ -187,14 +234,18 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         if dry_run:
             return index_note + (f"{len(bad)} packfile(s) are missing or damaged ({', '.join(bad[:3])}); {len(incomplete)} ref(s) cannot be read to the end"
                     f" ({', '.join(incomplete[:5])}). Run it again without --dry-run, in a clone that has the objects.")
+        salvaged, salvaged_packs = _from_retired(client, repo_id, base, state, [p for p in state.packs if p.name not in bad], tmp, usable, incomplete, head, say)
+        incomplete = [n for n in incomplete if n not in salvaged]
         try:
             git_dir = get_git_dir()
         except Exception as exc:
-            raise UpgradeError("run this in a clone that has the missing objects (it is not inside a repository)") from exc
-        if run_git(["rev-parse", "--is-shallow-repository"])[0].decode().strip() == "true":
+            if incomplete or not salvaged:
+                raise UpgradeError("run this in a clone that has the missing objects (it is not inside a repository)") from exc
+            git_dir = None
+        if incomplete and run_git(["rev-parse", "--is-shallow-repository"])[0].decode().strip() == "true":
             raise UpgradeError("this clone is shallow: it would repair with part of the history; run 'git fetch --unshallow' first")
         have = _scratch_objects(usable)
-        repaired: list[str] = []
+        repaired: list[str] = list(salvaged)
         still: list[str] = []
         needed: set[str] = set()
         for name in incomplete:
@@ -205,7 +256,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
                 continue
             needed |= {line.split()[0] for line in walked[0].decode().splitlines() if line.strip()}
             repaired.append(name)
-        new_packs: list[repolog.Pack] = []
+        new_packs: list[repolog.Pack] = list(salvaged_packs)
         if needed - have:
             staging = Path(tempfile.mkdtemp(prefix="grs-repair-", dir=str(git_dir)))
             try:

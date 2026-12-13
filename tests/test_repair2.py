@@ -56,6 +56,22 @@ class Repair2Tests(unittest.TestCase):
         assert found is not None
         return found
 
+    def test_a_lost_pack_is_taken_back_from_retired_ones_without_any_clone(self):
+        """Opus round 2, A8: what the log has retired but not yet forgotten still holds the objects; they are packed again under a new name."""
+        from git_remote_seafile import gc2
+        report = gc2.Report()
+        gc2.merge_small(self.client, self.rid, REPO, report, threshold=1, freeze_bytes=10**12, max_pack_bytes=None, say=lambda t: None)
+        self.assertEqual(len(self.head().state.packs), 1, "merged into one; the two old ones are retired")
+        lost = self.lose_the_newest_pack()
+        outside = self.work / f"outside-{self.tag}"
+        outside.mkdir()
+        done = self.repair(cwd=outside)
+        self.assertIn("Repaired 1 ref(s)", done.stdout)
+        self.assertNotIn(lost, {p.name for p in self.head().state.packs})
+        dst = self.work / f"clone-{self.tag}"
+        run_git(["clone", URL, str(dst)], self.work, self.env)
+        self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout.strip(), run_git(["rev-parse", "main"], self.src, self.env).stdout.strip())
+
     def lose_the_newest_pack(self) -> str:
         pack = self.head().state.packs[-1].name
         del self.files[f"{REPO}/objects/pack2/{pack}"]
