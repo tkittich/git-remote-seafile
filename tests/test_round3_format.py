@@ -184,5 +184,18 @@ class AnUnfinishedCopyFolderIsSweptBelowTheFloor(_Log):
         self.assertEqual(report.swept, 1)
 
 
+class AVaultOfAnySizeCanBeIndexed(_Log):
+    def test_the_names_are_split_over_as_many_index_files_as_the_limit_needs(self):
+        from unittest.mock import patch
+        from git_remote_seafile import payload2
+        names = [f"{i:02x}" + "0" * 62 + "-5-abcd0123" for i in range(5)]
+        with patch.object(payload2, "MAX_NAMES_PER_INDEX", 2):
+            listed = payload2.write_indexes(self.client, self.rid, REPO, 5, names)
+        self.assertEqual(len(listed), 3)
+        got = payload2.read_listing(self.client, self.rid, REPO, tuple(listed))
+        self.assertEqual(sum(len(v) for v in got.names.values()), 5)
+        self.assertEqual(payload2.write_indexes(self.client, self.rid, REPO, 5, []), [])
+
+
 if __name__ == "__main__":
     unittest.main()

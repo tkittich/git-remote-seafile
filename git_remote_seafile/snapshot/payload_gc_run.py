@@ -569,8 +569,8 @@ def payload_gc(
     retire_paths = sorted(f"{payload2.FOLDER}/{n[:2]}/{n}" for n in unused)
     old_indexes = [f"{lists2.FOLDER}/{listed.name}" for listed in state.indexes]
     # Written and read back before the entry that names them (3.6).
-    new_index = payload_upload._api(
-        lambda: payload2.write_index(client, rid, repo_path, start, keep_names) if keep_names else None, "writing the new index")
+    new_indexes = payload_upload._api(
+        lambda: payload2.write_indexes(client, rid, repo_path, start, keep_names), "writing the new index")
     removed = payload_upload._api(
         lambda: lists2.write_list(client, rid, repo_path, "removed", start, retire_paths) if retire_paths else None,
         "writing the list of objects taken out of use")
@@ -586,7 +586,7 @@ def payload_gc(
             retired += (repolog.Retired(removed[0], removed[1], "removed", seq),)
         if replaced:
             retired += (repolog.Retired(replaced[0], replaced[1], "replaced", seq),)
-        return replace(parent, indexes=(new_index,) if new_index else (), retired=retired, seen=dict(history.tips))
+        return replace(parent, indexes=tuple(new_indexes), retired=retired, seen=dict(history.tips))
 
     try:
         repolog.commit(client, rid, repo_path, change, started_from=repolog.start_of(head))

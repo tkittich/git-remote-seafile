@@ -104,6 +104,16 @@ def write_index(client: SeafileClient, repo_id: str, repo_path: str, start: int,
     return repolog.Listed(file_name, digest)
 
 
+#: Most names one index file holds: about 8 MB at 100,000 names, far below the 64 MiB a reader accepts, so a vault of any size can be indexed (round 3, L40: one index of ~600,000 names could no longer be read)
+MAX_NAMES_PER_INDEX = 100_000
+
+
+def write_indexes(client: SeafileClient, repo_id: str, repo_path: str, start: int, names: "list[str]") -> "list[repolog.Listed]":
+    """``write_index`` for every name of a vault, in as many index files as the size limit needs (none for no names)."""
+    ordered = sorted(names)
+    return [write_index(client, repo_id, repo_path, start, ordered[i:i + MAX_NAMES_PER_INDEX]) for i in range(0, len(ordered), MAX_NAMES_PER_INDEX)]
+
+
 def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_root: str, candidates: "dict[str, dict[str, int]]",
                          start: int) -> "tuple[list[str], int]":
     """Copy existing large-file objects to names nobody has used, inside the library; ``(the new names, how many were skipped)``.
