@@ -321,8 +321,12 @@ def _listed_size(entry: "dict[str, Any]") -> int:
     return size
 
 
+#: the public name: another module reads a listed size the same way (a listing without one is an error, not 0)
+listed_size = _listed_size
+
+
 def _names_with_sizes(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, int]":
-    return {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
+    return {e["name"]: _listed_size(e) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
 
 
 def _object_format(refs: "dict[str, str]", packs: "dict[str, int]") -> str:

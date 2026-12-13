@@ -671,7 +671,11 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
     import tempfile
 
     from . import payload_restore
+    from ..scratch import scratch_needed, scratch_shortfall
     todo: dict[str, dict[str, Any]] = {}
+    short = scratch_shortfall(scratch_needed(sum(wanted.values()), max(wanted.values(), default=0)))          # every one is on this disk before the first is uploaded
+    if short:
+        raise common.SnapshotError(f"large files of retired copies cannot be brought back yet: {short}")
     scratch = Path(tempfile.mkdtemp(prefix="grs-recover-"))
     try:
         for sha, size in wanted.items():

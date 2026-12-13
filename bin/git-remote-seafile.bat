@@ -31,4 +31,4 @@ if errorlevel 1 (
 
 rem Expanded on a top-level line, not inside a block: the parentheses in the
 rem bootstrap are safe here, and cmd's block parser is not asked to skip them.
-%GRS_PY% -E -c "%GRS_BOOT%" "%DIR%" %*
+%GRS_PY% -E -X utf8 -c "%GRS_BOOT%" "%DIR%" %*

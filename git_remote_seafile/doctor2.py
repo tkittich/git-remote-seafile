@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from .upgrade2 import listed_size
 from . import fence2, lists2, remote2, repolog
 from .client import SeafileClient
 
@@ -20,7 +21,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
     if head.seq < 0:
         return [("warn", "the log has no readable entry yet (the first write was damaged); the next push goes on")]
     out.append(("ok", f"the log is at entry {head.seq}: {len(state.refs)} branch(es) and tag(s), {len(state.packs)} packfile(s)"))
-    sizes = {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict)}
+    sizes = {e["name"]: listed_size(e) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
     bad = [p.name for p in state.packs if sizes.get(p.name) != p.size]
     if bad:
         out.append(("FAIL", f"{len(bad)} packfile(s) the log names are missing or the wrong size, for example {bad[0]}: run 'git-remote-seafile repair <url>'"))

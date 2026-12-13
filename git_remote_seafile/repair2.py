@@ -17,11 +17,11 @@ from typing import Callable
 from . import lists2, payload2, push2, remote2, repolog
 from .client import SeafileAPIError, SeafileClient
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
-from .upgrade2 import UpgradeError, Walk
+from .upgrade2 import UpgradeError, Walk, listed_size
 
 
 def _present(client: SeafileClient, repo_id: str, base: str) -> "dict[str, int]":
-    return {e["name"]: int(e.get("size") or 0) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict)}
+    return {e["name"]: listed_size(e) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
 
 
 class CannotTell(UpgradeError):
@@ -151,7 +151,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
                 old[leaf] = -1
     if not old:
         return [], []
-    sizes = {str(e.get("name")): int(e.get("size") or 0) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
+    sizes = {str(e.get("name")): listed_size(e) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
     salvage = Walk(client, repo_id, tmp / "s")
     (tmp / "s").mkdir()
     try:

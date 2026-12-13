@@ -13,7 +13,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import cli_common, names  # noqa: E402
+from git_remote_seafile.blob import cli_common  # noqa: E402
 
 
 class Paths(_Cli):
@@ -72,6 +72,17 @@ class TheTwoToolsReadAnExcludeAlike(unittest.TestCase):
             (["/build"], "build/x", True), (["/build"], "a/build/x", False), (["*.TMP"], "a/x.tmp", True), (["café"], "café/x", True), (["build"], "rebuild/x", False),
         ):
             self.assertEqual(cli_put._excluded(patterns, rel, "proj/" + rel), expected, (patterns, rel))
+
+
+class RetiredCopiesAreBroughtBackOnlyWithRoom(unittest.TestCase):
+    """Round 1 M8: the retired copies are all on this disk before the first is uploaded, so the space is checked first."""
+
+    def test_no_room_stops_before_anything_is_downloaded(self):
+        from git_remote_seafile import scratch
+        from git_remote_seafile.snapshot import common, payload_upload
+        with patch.object(scratch, "scratch_shortfall", lambda needed: "not enough room"), self.assertRaises(common.SnapshotError) as caught:
+            payload_upload._recover_retired(None, "r", None, "/x/payload", {"a" * 64: 10}, None)
+        self.assertIn("cannot be brought back yet: not enough room", str(caught.exception))
 
 
 if __name__ == "__main__":

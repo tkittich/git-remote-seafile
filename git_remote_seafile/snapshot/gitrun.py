@@ -5,6 +5,7 @@ import tempfile
 from typing import Iterator
 
 import os
+import signal
 import re
 import subprocess
 import sys
@@ -157,6 +158,26 @@ def _status_line(
     return line
 
 
+def _descendants(pid: int) -> "list[int]":
+    """The processes *pid* started, and theirs (POSIX: from ``ps``; none when it cannot be asked)."""
+    try:
+        listed = subprocess.run(["ps", "-A", "-o", "pid=,ppid="], capture_output=True, text=True, timeout=15).stdout
+    except (OSError, subprocess.SubprocessError):
+        return []
+    children: "dict[int, list[int]]" = {}
+    for line in listed.splitlines():
+        parts = line.split()
+        if len(parts) == 2 and parts[0].isdigit() and parts[1].isdigit():
+            children.setdefault(int(parts[1]), []).append(int(parts[0]))
+    found: "list[int]" = []
+    pending = [pid]
+    while pending:
+        for child in children.get(pending.pop(), ()):
+            found.append(child)
+            pending.append(child)
+    return found
+
+
 def _kill_tree(proc: "subprocess.Popen[Any]") -> None:
     """Kill *proc* and, where the platform lets us, what it started.
 
@@ -174,6 +195,12 @@ def _kill_tree(proc: "subprocess.Popen[Any]") -> None:
             )
         except (OSError, subprocess.SubprocessError):
             pass
+    else:                                                    # the children first, found by parent id: no new process group, so Ctrl-C still reaches them
+        for child in _descendants(proc.pid):
+            try:
+                os.kill(child, getattr(signal, "SIGKILL", signal.SIGTERM))
+            except OSError:
+                pass
     try:
         proc.kill()
     except OSError:

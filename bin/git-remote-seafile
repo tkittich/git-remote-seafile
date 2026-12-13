@@ -55,7 +55,7 @@ fi
 # `python -c` puts `''` (the cwd) at sys.path[0], so that is what the filter
 # removes.  It runs before the checkout is inserted, so the checkout is always
 # the first entry and a file in the working directory can never shadow it.
-exec "$PY" -E -c '
+exec "$PY" -E -X utf8 -c '
 import sys
 sys.path = [p for p in sys.path if p not in ("", ".")]
 sys.path.insert(0, sys.argv[1])
