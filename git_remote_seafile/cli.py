@@ -566,7 +566,10 @@ def _verify_upgrade(helper: Any, url: str) -> bool:
     except Exception as ex:          # noqa: BLE001 - the upgrade is done; only the look after it failed
         print(f"Warning: the upgrade is done, but the repository could not be checked afterwards ({ex}); run 'git-remote-seafile doctor {url}'")
         return True
-    bad = [text for level, text in found if level == "FAIL"]
+    late = [text for level, text in found if level == "FAIL" and "an older version wrote into this repository" in text]          # an old client's push during the upgrade: run it again
+    for text in late:
+        print(f"Warning: {text}")
+    bad = [text for level, text in found if level == "FAIL" and text not in late]
     for text in bad:
         print(f"[FAIL] {text}")
     for level, text in found:

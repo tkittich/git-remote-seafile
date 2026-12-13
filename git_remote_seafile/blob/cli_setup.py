@@ -91,6 +91,20 @@ def _forget_pins(p: Printer, sess: Session) -> None:
         p.line(f"forgot the 0.11 pin {pin}: every file it kept has a name")
 
 
+def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Any) -> None:
+    """The store's folder as it is, copied inside the library before 0.11 is stopped from writing to it (``--no-backup``: only the library's history could take that back)."""
+    from .. import backup
+    if args.no_backup:
+        from ..library_setup import way_back
+        refusal, history_warning = way_back(store.client.get_history_limit(store.repo_id))
+        p.note("Warning: no copy is made (--no-backup): " + (refusal or history_warning or "only the library's history could take this upgrade back"))
+    elif args.dry_run:
+        p.line(f"a backup copy of the store's folder ({_size(backup.total(backup.tree(store.client, store.repo_id, store.root)))}) is made first")
+    elif not backup.existing(store.client, store.repo_id, store.root):
+        copied = backup.copy(store.client, store.repo_id, store.root, say=p.line)
+        p.line(backup.steps(store.root, copied))
+
+
 def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     """A 0.11 store becomes readable here (BLOB_FOR_A_PERSON.md section 11): one layer per pin, one for what no pin holds; additive, nothing is freed."""
     from . import overlay_migrate
@@ -108,17 +122,8 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     for note in plan.notes:
         p.note(f"Note: {note}")
     todo = [x for x in plan.layers if not x.already]
-    if not store.locked:          # the step that stops 0.11 from writing cannot be taken back: the folder is copied first
-        from .. import backup
-        if args.no_backup:
-            from ..library_setup import way_back
-            refusal, history_warning = way_back(store.client.get_history_limit(store.repo_id))
-            p.note("Warning: no copy is made (--no-backup): " + (refusal or history_warning or "only the library's history could take this upgrade back"))
-        elif args.dry_run:
-            p.line(f"a backup copy of the store's folder ({_size(backup.total(backup.tree(store.client, store.repo_id, store.root)))}) is made first")
-        elif not backup.existing(store.client, store.repo_id, store.root):
-            copied = backup.copy(store.client, store.repo_id, store.root, say=p.line)
-            p.line(backup.steps(store.root, copied))
+    if not store.locked:
+        _keep_a_way_back(p, args, store)          # the step that stops 0.11 from writing cannot be taken back
     if args.dry_run:
         for layer in plan.layers:
             p.line(f"{layer.folder}/: {_n(len(layer.files), 'file')}" + (" (already there)" if layer.already else ""))

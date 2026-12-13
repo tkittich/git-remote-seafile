@@ -124,7 +124,7 @@ M = [
     ('git_remote_seafile/backup.py', '    if after != before:\n', '    if False:\n', 'tests.test_upgrade2.TheWayBack.test_a_copy_that_does_not_match_stops_before_the_original_is_touched'),
     ('git_remote_seafile/upgrade2.py', '            if short_quota:\n', '            if False:\n', 'tests.test_upgrade2.TheWayBack.test_a_quota_too_small_for_the_copy_stops_before_anything'),
     ('git_remote_seafile/upgrade2.py', '        if not no_backup:          # after the lock', '        if False:          # after the lock', 'tests.test_upgrade2.TheWayBack.test_the_copy_is_the_repository_as_it_was_and_is_named_before_anything_changes'),
-    ('git_remote_seafile/blob/cli_setup.py', '        elif not backup.existing(store.client, store.repo_id, store.root):', '        elif False:', 'tests.test_overlay_migrate.TheWayBackOfAStore.test_the_store_is_copied_before_old_versions_are_locked_out'),
+    ('git_remote_seafile/blob/cli_setup.py', '    elif not backup.existing(store.client, store.repo_id, store.root):', '    elif False:', 'tests.test_overlay_migrate.TheWayBackOfAStore.test_the_store_is_copied_before_old_versions_are_locked_out'),
 ]
 
 only = sys.argv[1:]
