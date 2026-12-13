@@ -230,6 +230,48 @@ def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str
 _OLD_OBJECT = re.compile(r"^[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?$")
 
 
+def _old_payload_sizes(client: SeafileClient, repo_id: str, base: str) -> "dict[str, int]":
+    """``{name: size}`` of the large files an older version stored (``payload/objects``), for the preview before the lock; empty when there are none."""
+    sizes: "dict[str, int]" = {}
+    old_root = f"{base}/payload/objects"
+    for entry in client.list_dir(repo_id, old_root, fresh=True):
+        prefix = entry.get("name", "") if isinstance(entry, dict) else ""
+        if re.fullmatch(r"[0-9a-f]{2}", prefix) and entry.get("type") == "dir":
+            sizes.update({e["name"]: _listed_size(e) for e in client.list_dir(repo_id, f"{old_root}/{prefix}", fresh=True)
+                          if isinstance(e, dict) and e.get("type") != "dir" and _OLD_OBJECT.match(str(e.get("name", "")))})
+    return sizes
+
+
+def _needed_and_lost(walk: "_Walk", tips: "list[str]", held: "set[str]") -> "tuple[str, ...]":
+    """The large files the history of *tips* names that *held* does not hold."""
+    if walk.bare is None or not tips:
+        return ()
+    bare = walk.bare
+
+    def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
+        done = subprocess.run(["git", "-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
+        return done.stdout, done.stderr, done.returncode
+
+    try:
+        needed = payload2.needed_by(run, tips, [])
+    except SeafileAPIError as exc:
+        raise UpgradeError(f"a payload manifest in the history could not be read ({exc}); run 'git-remote-seafile doctor <url>'") from exc
+    return tuple(sorted(needed - held))
+
+
+def _quota_warning(client: SeafileClient, copied: int) -> "str | None":
+    """A warning when this account's quota has less free than the copies the upgrade makes (the owner's quota is the one that counts, and only the owner can read theirs)."""
+    from .snapshot import payload_guards
+    try:
+        quota = payload_guards._account_quota(client)
+    except Exception:          # noqa: BLE001 - informational: the upgrade stops by itself if the server refuses a copy
+        return None
+    if quota is None or quota[1] - quota[0] >= copied:
+        return None
+    return (f"the upgrade copies {copied:,} bytes inside the library and this account's quota has {max(quota[1] - quota[0], 0):,} free: if the library's owner is at the limit too, "
+            "it stops half way (nothing is lost; free space and run it again)")
+
+
 def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Walk", tips: "list[str]",
                      say: Callable[[str], None]) -> "tuple[repolog.Listed | None, tuple[str, ...], list[str]]":
     """Copy a vault's large files (``payload/objects``, set-aside ``.gc-`` copies too) into ``payload2`` inside the library, and list them.
@@ -266,19 +308,7 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
     listed_names = sorted(n for names in found.values() for n in names)
     index = payload2.write_index(client, repo_id, base, 0, listed_names)
     present = {n[:64] for n in listed_names}
-    lost: tuple[str, ...] = ()
-    if walk.bare is not None and tips:
-        bare = walk.bare
-
-        def run(args: "list[str]", input_bytes: "bytes | None" = None) -> "tuple[bytes, bytes, int]":
-            done = subprocess.run(["git", "-C", str(bare), *args], input=input_bytes, capture_output=True, env=walk.env, check=False)
-            return done.stdout, done.stderr, done.returncode
-
-        try:
-            needed = payload2.needed_by(run, tips, [])
-        except SeafileAPIError as exc:
-            raise UpgradeError(f"a payload manifest in the history could not be read ({exc}); run 'git-remote-seafile doctor <url>'") from exc
-        lost = tuple(sorted(needed - present))
+    lost = _needed_and_lost(walk, tips, present)
     old_files = sorted(f"payload/objects/{prefix}/{n}" for prefix, names in found.items() for n in names)
     return index, lost, old_files
 
@@ -383,11 +413,22 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         walk.add(f"{base}/objects/pack", packs, idx)
         seen_refs, seen_side = _merge_sources([_refs_of(source) for source in sources], walk)
         missing = sorted(walk.incomplete({**seen_refs, **seen_side}))
+        warnings: "list[str]" = []
         if missing:
             shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
-            warning = f"{len(missing)} branch(es) or tag(s) are already missing objects ({shown}); they will be recorded as broken, and nothing can bring the objects back"
-            say(f"Warning: {warning}.")
-            if confirm is not None and not confirm(f"{warning}. Go on with the upgrade?"):
+            warnings.append(f"{len(missing)} branch(es) or tag(s) are already missing objects ({shown}); they will be recorded as broken, and nothing can bring the objects back")
+        old_payload = _old_payload_sizes(client, repo_id, base) if "payload" in root else {}
+        sound_tips = sorted({v for n, v in {**seen_refs, **seen_side}.items() if n not in missing})
+        gone = _needed_and_lost(walk, sound_tips, {name[:64] for name in old_payload}) if "payload" in root else ()
+        if gone:
+            warnings.append(f"{len(gone)} large file(s) that old snapshots name are already gone ({gone[0][:12]}{' ...' if len(gone) > 1 else ''}); they will be recorded as lost")
+        too_full = _quota_warning(client, sum(packs.values()) + sum(idx.values()) + sum(old_payload.values()))
+        if too_full:
+            warnings.append(too_full)
+        if warnings:
+            for warning in warnings:
+                say(f"Warning: {warning}.")
+            if confirm is not None and not confirm(f"{'; '.join(warnings)}. Go on with the upgrade?"):
                 raise UpgradeError("not started: nothing was changed")
         say("Locking out older versions...")
         fence2.put_ticket(client, repo_id, base)

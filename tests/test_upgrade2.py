@@ -165,6 +165,24 @@ class UpgradeTests(UpgradeCase):
         self.assertIn("recorded as lost", done.stdout)
         self.assertEqual(self.head().state.lost, (hashlib.sha256(b"gone").hexdigest(),))
 
+    def test_lost_large_files_and_a_tight_quota_are_shown_before_anything_is_locked(self):
+        self._vault_with([b"aaaa"], [b"aaaa", b"gone"])
+        asked: "list[str]" = []
+        with patch.object(upgrade2, "_quota_warning", lambda client, copied: f"the upgrade copies {copied:,} bytes inside the library"), self.assertRaises(upgrade2.UpgradeError):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None, sleep=lambda s: None, confirm=lambda q: asked.append(q) or False)
+        self.assertEqual(len(asked), 1)
+        self.assertIn("1 large file(s) that old snapshots name are already gone", asked[0])
+        self.assertIn("copies", asked[0])
+        self.assertTrue(any(p.startswith(f"{REPO}/refs/") for p in self.files), "nothing was moved")
+
+    def test_a_quota_with_no_room_for_the_copies_is_warned_about_and_a_quota_that_fits_is_not(self):
+        from git_remote_seafile.snapshot import payload_guards
+        with patch.object(payload_guards, "_account_quota", lambda client: (90, 100)):
+            self.assertIn("this account's quota has 10 free", upgrade2._quota_warning(self.client, 50))
+            self.assertIsNone(upgrade2._quota_warning(self.client, 5))
+        with patch.object(payload_guards, "_account_quota", lambda client: None):
+            self.assertIsNone(upgrade2._quota_warning(self.client, 10**15))
+
     def test_a_copy_a_cleanup_had_set_aside_is_taken_in_too_and_counts_as_present(self):
         self._vault_with([], [b"aside"], aside=[b"aside"])
         done = self.upgrade()
