@@ -342,7 +342,7 @@ class Session:
                 return state
             return replace(state, indexes=state.indexes + (listed,), lost=tuple(h for h in state.lost if h not in self.fresh))          # uploaded again: no longer lost
 
-        repolog.commit(self.client, self.repo_id, self.repo_path, change, started_from=repolog.start_of(head))
+        repolog.commit(self.client, self.repo_id, self.repo_path, change, started_from=repolog.start_of(self.head if self.head is not None else head))          # the entry this session began from, not the one read a moment ago (round 3)
         return True
 
     def make_index(self) -> "repolog.Listed | None":

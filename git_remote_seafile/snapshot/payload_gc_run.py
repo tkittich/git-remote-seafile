@@ -318,7 +318,7 @@ def _refs_the_helper_cannot_see(client: Any, rid: str, repo_path: str) -> list[s
     stack = [f"{repo_path}/refs"]
     while stack:
         directory = stack.pop()
-        for entry in client.list_dir(rid, directory):
+        for entry in client.list_dir(rid, directory, fresh=True):
             name = entry.get("name", "")
             full = f"{directory}/{name}"
             if (is_conflict_copy(name) or is_numbered_copy(name)) and name != fence2.MARKER_NAME and not numbering.is_numbered_copy(fence2.MARKER_NAME, name):          # the fence's own marker is one on purpose
@@ -393,7 +393,7 @@ def history_fetch_space_problem(
         need = sum(p.size for p in head.state.packs)          # format 2: the packs the log names (objects/pack holds only a placeholder)
     else:
         need = sum(
-            e.get("size", 0) for e in client.list_dir(rid, f"{repo_path}/objects/pack")
+            e.get("size", 0) for e in client.list_dir(rid, f"{repo_path}/objects/pack", fresh=True)
             if e.get("type") == "file" and isinstance(e.get("size"), int)
         )
     try:
