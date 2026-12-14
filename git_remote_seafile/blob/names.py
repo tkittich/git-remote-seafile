@@ -114,10 +114,10 @@ def default_reader(folder: "PurePath") -> "str | None":
         return None
     except UnicodeError:
         raise NamesError(f"{path} is not a UTF-8 text file", f"remove it, or write it again: sfblob root NAME {folder}") from None
-    except OSError:
+    except OSError as exc:          # not "no root": the file would be stored under another name
         if path.is_dir():
             raise NamesError(f"{path} is a folder where a root marker file belongs", f"rename or remove that folder, then: sfblob root NAME {folder}") from None
-        return None
+        raise NamesError(f"{path} cannot be read ({exc.strerror}), so the root of {folder} cannot be told", "make it readable, or remove it") from None
 
 
 def write_marker(folder: str, name: str) -> Path:
@@ -129,8 +129,10 @@ def write_marker(folder: str, name: str) -> Path:
         have = parse_marker(path.read_text(encoding="utf-8"))
     except UnicodeError:
         raise NamesError(f"{path} is not a UTF-8 text file", f"remove it, then: sfblob root {name} {folder}") from None
-    except OSError:
+    except FileNotFoundError:
         have = None
+    except OSError as exc:          # never write over a marker that was not read
+        raise NamesError(f"{path} cannot be read ({exc.strerror})", f"make it readable, or remove it, then: sfblob root {name} {folder}") from None
     if have is not None and have != name:
         raise NamesError(f"{folder} is already the root {have!r}", f"remove {path} first, or use: sfblob root {have} {folder}")
     if have is None:
@@ -146,12 +148,17 @@ class Roots:
         self.path = Path(path) if path is not None else default_registry_path()
 
     def load(self) -> "dict[str, str]":
+        """Empty when there is no list yet.  A list that is there and cannot be read raises: the next save would drop every root in it."""
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
+        except FileNotFoundError:
             return {}
+        except (OSError, ValueError) as exc:
+            raise NamesError(f"the list of roots {self.path} cannot be read ({exc})", "repair it, or remove it and set the roots again: sfblob root NAME FOLDER") from None
         roots = data.get("roots") if isinstance(data, dict) else None
-        return {str(k): str(v) for k, v in roots.items()} if isinstance(roots, dict) else {}
+        if not isinstance(roots, dict):
+            raise NamesError(f"the list of roots {self.path} holds no roots", "repair it, or remove it and set the roots again: sfblob root NAME FOLDER")
+        return {str(k): str(v) for k, v in roots.items()}
 
     def add(self, name: str, folder: str) -> None:
         check_root_name(name)

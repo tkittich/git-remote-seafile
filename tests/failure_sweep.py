@@ -24,6 +24,7 @@ import tempfile
 from typing import Any, Callable
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+sys.path.insert(1, str(pathlib.Path(__file__).resolve().parent.parent))          # run as a script, another checkout may be the installed one
 
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
@@ -47,6 +48,8 @@ class World:
         self.work.mkdir()
         self.env = make_helper_env(self.base / "bin", self.stub.base_url, ROOT)
         self.env["GIT_REMOTE_SEAFILE_HOME"] = str(self.work / "home")
+        # the snapshot tool wants an identity for its vault
+        (pathlib.Path(self.env["HOME"]) / ".gitconfig").write_text("[user]\n\tname = sweep\n\temail = sweep@example.invalid\n", encoding="utf-8", newline="\n")
         self._kept: "dict[str, Any]" = {}
 
     def keep(self) -> None:
@@ -75,6 +78,10 @@ def _remove(folder: pathlib.Path) -> None:
     shutil.rmtree(folder, onerror=writable)
 
 
+#: what a clone says of a repository an upgrade stopped half way through
+UNFINISHED = "did not finish: run 'git-remote-seafile upgrade"
+
+
 def _refs(world: World) -> str:
     """What a new clone would get: every ref, and that its history is whole."""
     into = world.base / "look"
@@ -82,7 +89,7 @@ def _refs(world: World) -> str:
         _remove(into)
     done = run_git(["clone", "-q", "--mirror", URL, str(into)], world.base, world.env, check=False)
     if done.returncode != 0:
-        return "cannot clone"
+        return UNFINISHED if UNFINISHED in done.stderr else "cannot clone"
     listed = run_git(["for-each-ref", "--format=%(refname) %(objectname)"], into, world.env, check=False)
     whole = run_git(["fsck", "--full", "--no-dangling"], into, world.env, check=False)
     return listed.stdout + ("" if whole.returncode == 0 else "NOT WHOLE")
@@ -209,8 +216,9 @@ def restore(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     return lambda: _snapshot_tool(world, "restore", "--remote", URL, "--into", str(into)), lambda: _tree(into)
 
 
-#: scenarios where a failed run may leave part of the result in place, to be continued
-MAY_BE_PARTIAL = {"restore"}
+#: scenario -> may this be left by a failed run, to be continued by the same command?  A restore leaves part of the files; an upgrade
+#: leaves a repository that says so to whoever reads it
+MAY_BE_LEFT: "dict[str, Callable[[str], bool]]" = {"restore": lambda got: True, "upgrade": lambda got: got == UNFINISHED}
 SCENARIOS = {"upgrade": upgrade, "repair": repair, "snapshot": snapshot, "restore": restore, "push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc}
 
 
@@ -240,7 +248,7 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Call
                 where = f"{name} [{mode} #{n} {world.stub.swept}]"
                 if code == 0 and got != new:
                     found.append(f"{where}: SILENT -- exit 0 and not the result of a clean run")
-                elif got not in (old, new) and name not in MAY_BE_PARTIAL:
+                elif got not in (old, new) and not (code != 0 and name in MAY_BE_LEFT and MAY_BE_LEFT[name](got)):
                     found.append(f"{where}: BROKEN -- neither the old nor the new state (exit {code}): {got[:80]!r}")
                 if got != new and (act() != 0 or result() != new):
                     found.append(f"{where}: WEDGED -- a rerun does not get there")

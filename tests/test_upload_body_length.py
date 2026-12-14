@@ -13,7 +13,7 @@ import pathlib
 import sys
 import unittest
 import uuid
-from unittest.mock import patch
+from unittest.mock import MagicMock, patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -108,6 +108,15 @@ class AgainstTheServersRuleTests(unittest.TestCase):
             self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(data), replace=False)
         names = [n for n in self.stub.files[self.rid] if n.startswith("/d/obj")]
         self.assertEqual(names, ["/d/obj.bin"])
+
+    def test_a_200_that_names_no_stored_file_is_not_a_success(self):
+        """A proxy or a sign-in page can answer 200 to the upload: only the server's list of what it stored counts."""
+        page = MagicMock(status_code=200, text="<html>sign in</html>")
+        page.json.side_effect = ValueError("not JSON")
+        for replace in (False, True):
+            with patch.object(self.client, "_xfer", return_value=page) as sent, self.assertRaisesRegex(SeafileAPIError, "names no stored file"):
+                self.client.upload_file(self.rid, "/d", "mine.refs", b"x" * 100, replace=replace)
+            self.assertEqual(sent.call_count == 1, not replace, "a create is not sent again: it would add a numbered copy")
 
     def test_a_reply_that_names_no_file_never_deletes_the_parent_folder_or_another_file(self):
         """A reply does not prove which file is ours, so a wrong-sized upload deletes nothing at all."""

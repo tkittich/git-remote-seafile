@@ -197,12 +197,15 @@ class _History(NamedTuple):
 
 def _hashes_in_history(
     remote: str | None, vault: Path | None, keep: int | None = None,
-    seen: dict[str, str] | None = None, want_lost: bool = True,
+    seen: dict[str, str] | None = None, want_lost: bool = True, newest: bool = False,
 ) -> _History:
     """Every payload object referenced from every ref of *remote* and, when given, of
     the local *vault* (which must be one).  *seen* is the ref tips the last
     --payload-delete run saw: any that the remote no longer contains are reported.
-    With ``remote=None`` only the vault is read: nothing is downloaded."""
+    With ``remote=None`` only the vault is read: nothing is downloaded.  ``newest``
+    (with ``keep=1``) asks what the newest snapshots need, not what to keep: a vault
+    branch that is only behind the remote's is left out, since the remote's retention
+    may rightly have removed what its old tip needed."""
     from . import payload_history
     if vault is not None and not (vault / ".git").exists():
         raise common.SnapshotError(
@@ -283,6 +286,12 @@ def _hashes_in_history(
         else:
             # Ids, not names: a name Python cannot encode (the C locale) never goes on a command line.
             refs = gitrun.git(repo, None, ["for-each-ref", "--format=%(objectname)"], cwd=Path(td)).stdout.split()
+            if newest and remote is not None and vault is not None and tips:
+                mine = gitrun.git(repo, None, ["for-each-ref", "--format=%(objectname)", "refs/remotes/local/"], cwd=Path(td)).stdout.split()
+                theirs = set(tips.values())
+                on_remote = set(gitrun.git(repo, None, ["rev-list", "--stdin"], cwd=Path(td), stdin="".join(f"{oid}\n" for oid in sorted(theirs))).stdout.split())
+                behind = {oid for oid in mine if oid in on_remote and oid not in theirs}
+                refs = [ref for ref in refs if ref not in behind]
             kept: set[str] = set()
             for ref in sorted(set(refs)):
                 kept.update(gitrun.git(repo, None, ["rev-list", f"--max-count={keep}", ref],
@@ -350,7 +359,7 @@ def payload_verify(
     client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
     rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     _require_room_for_history(client, rid, base[: -len("/payload")], allow_low_disk)
-    history = _hashes_in_history(remote, vault, 1, want_lost=False)
+    history = _hashes_in_history(remote, vault, 1, want_lost=False, newest=True)
     sizes, manifests = history.hashes, history.manifests
     if manifests == 0:
         raise common.SnapshotError("found no payload manifest in the newest snapshot of the remote")
@@ -561,7 +570,7 @@ def payload_gc(
     if missing:
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
               f"the snapshots that need them cannot be restored")
-    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False).hashes)
+    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False, newest=True).hashes)
     if needed_now:
         print(f"Warning: the newest snapshot of a branch needs {len(needed_now)} of them")
     print(payload_guards.verification_note(client, rid, base))

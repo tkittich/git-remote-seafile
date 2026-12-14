@@ -158,7 +158,8 @@ class TheRoots(unittest.TestCase):
         self.reg.remove("work")
         self.assertEqual(self.reg.load(), {})
         self.reg.path.write_text("not json", encoding="utf-8")
-        self.assertEqual(self.reg.load(), {})
+        with self.assertRaises(NamesError):          # read as empty, the next save dropped every root in it
+            self.reg.load()
 
 
 class TheRestoreRules(unittest.TestCase):

@@ -7,6 +7,7 @@ from typing import Iterator
 import os
 import signal
 import re
+import stat
 import subprocess
 import sys
 import threading
@@ -570,26 +571,48 @@ def pinned_git_environment() -> "Iterator[None]":
             os.environ.update(saved)
 
 
+#: stale ``.git`` pointers already warned about, so that one is said once a run
+_STALE_POINTERS_SAID: set[str] = set()
+
+
+def _mode_at(path: Path) -> int:
+    """``st_mode`` of *path*, 0 when nothing is there.  Anything else raises: ``Path.is_file`` answers False for it on Python 3.14,
+    and "cannot look" is not "nothing there"."""
+    from . import payload_restore          # which imports this module
+    try:
+        if os.name == "nt":          # the long-path form takes ".." literally, so it goes first
+            path = payload_restore.extended_path(Path(os.path.abspath(path)))
+        return os.stat(payload_restore.extended_path(path)).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
+
+
 def _is_git_folder(folder: Path) -> bool:
-    return (folder / "HEAD").is_file() and (folder / "objects").is_dir() and (folder / "refs").is_dir()
+    return stat.S_ISREG(_mode_at(folder / "HEAD")) and stat.S_ISDIR(_mode_at(folder / "objects")) and stat.S_ISDIR(_mode_at(folder / "refs"))
 
 
 def repository_at(path: Path) -> bool:
     """Would git find a repository at *path* or above it?  Asked of the folders, so that git's refusal to read one is not taken for there being none.
 
-    As git looks: a ``.git`` pointer file ends the search (at a repository only if what it names is one: a stale pointer is none), and so does
-    a filesystem boundary.  What cannot be looked at counts as there: git is asked, and what git cannot read stops the run.
+    As git looks: a ``.git`` pointer file ends the search (at a repository only if what it names is one: a stale pointer is none, and is said),
+    and so does a filesystem boundary (not on Windows, where git reports no device numbers and so crosses it).  What cannot be looked at counts
+    as there: git is asked, and what git cannot read stops the run.
     """
     try:
         device = path.stat().st_dev
         for folder in (path, *path.parents):
-            if folder.stat().st_dev != device and not os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"):
+            if os.name != "nt" and folder.stat().st_dev != device and not os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"):
                 return False
             dot = folder / ".git"
-            if dot.is_file():
+            if stat.S_ISREG(_mode_at(dot)):
                 text = dot.read_text(encoding="utf-8", errors="surrogateescape").strip()
-                return text.startswith("gitdir:") and (folder / text[len("gitdir:"):].strip() / "HEAD").is_file()
-            if (dot / "HEAD").is_file() or _is_git_folder(folder):
+                if text.startswith("gitdir:") and stat.S_ISREG(_mode_at(folder / text[len("gitdir:"):].strip() / "HEAD")):
+                    return True
+                if str(dot) not in _STALE_POINTERS_SAID:
+                    _STALE_POINTERS_SAID.add(str(dot))
+                    print(f"Warning: {dot} names no repository that is there, so what it tracked and its remotes are not known to this run", file=sys.stderr)
+                return False
+            if stat.S_ISREG(_mode_at(dot / "HEAD")) or _is_git_folder(folder):
                 return True
     except OSError:
         return True

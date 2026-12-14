@@ -176,7 +176,7 @@ class SingleRequestRetryTests(unittest.TestCase):
                 fh.seek(0)
                 fh.write(second)                       # the file changes between the attempts
                 fh.seek(0)
-            return unittest.mock.MagicMock(status_code=status, text="x")
+            return unittest.mock.MagicMock(status_code=status, text="x", json=lambda: [{"name": "obj.part-1", "id": "0" * 40, "size": len(first)}])
 
         with patch.object(self.client, "_xfer", xfer):
             self.client.upload_file("rid", "/d", "obj.part-1", reader, replace=True)

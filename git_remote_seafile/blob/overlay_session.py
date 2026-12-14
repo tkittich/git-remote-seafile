@@ -109,11 +109,18 @@ def read_warning(store: Store, p: "Printer") -> None:
 
 
 def load_config(m: Machine) -> "dict[str, Any]":
+    """This machine's stores; none when there is no file yet.  A file that is there and cannot be read refuses: ``init`` would write over the others."""
+    path = m.config_dir / CONFIG_FILE
+    hint = "repair it, or move it aside and run `sfblob init seafile://LIBRARY/FOLDER` for each store again"
     try:
-        data = json.loads((m.config_dir / CONFIG_FILE).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
         return {"v": 1, "stores": {}}
-    return data if isinstance(data, dict) and isinstance(data.get("stores"), dict) else {"v": 1, "stores": {}}
+    except (OSError, ValueError) as exc:
+        raise Refusal("config", f"the list of stores {path} cannot be read ({exc})", hint) from None
+    if not (isinstance(data, dict) and isinstance(data.get("stores"), dict)):
+        raise Refusal("config", f"the list of stores {path} holds no stores", hint)
+    return data
 
 
 def _dry(store: Store, m: Machine) -> None:

@@ -28,6 +28,11 @@ from git_remote_seafile.client import (
 )
 
 
+def stored(size: int, status: int = 200) -> MagicMock:
+    """What the server answers an upload with ``ret-json=1``: the list of what it stored."""
+    return MagicMock(status_code=status, json=lambda: [{"name": "f", "id": "0" * 40, "size": size}])
+
+
 class TestClientCredentials(unittest.TestCase):
     """Test credential discovery mechanisms."""
 
@@ -606,7 +611,7 @@ class TestClientAPI(unittest.TestCase):
             )
         )
         session = MagicMock()
-        session.post.return_value = MagicMock(status_code=200)
+        session.post.return_value = stored(2)
         self.client._transfer_session = MagicMock(return_value=session)
 
         self.client.upload_file("repo1", "/seafile", ".git-lock.json", b"{}", replace=True)
@@ -623,7 +628,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.dir_exists = MagicMock(return_value=True)
         self.client.session.get = MagicMock(side_effect=[throttled, throttled, link])
         session = MagicMock()
-        session.post.return_value = MagicMock(status_code=200)
+        session.post.return_value = stored(1)
         self.client._transfer_session = MagicMock(return_value=session)
         with patch("git_remote_seafile.client.time.sleep") as slept:
             self.client.upload_file("repo1", "/seafile", "f", b"x", replace=True)
@@ -723,10 +728,10 @@ class TestClientAPI(unittest.TestCase):
 
     def test_uploads_wait_long_for_the_servers_reply_but_connect_quickly(self):
         sess = MagicMock()
-        sess.post.return_value = MagicMock(status_code=200, text="ok")
+        sess.post.return_value = stored(3)
         link_resp = MagicMock(status_code=200, text='"http://127.0.0.1:1/upload-api/x"')
         self.client.session.get = MagicMock(return_value=link_resp)
-        self.client.session.post = MagicMock(return_value=MagicMock(status_code=201, text="{}"))
+        self.client.session.post = MagicMock(return_value=stored(3, 201))
         with patch.object(self.client, "_transfer_session", return_value=sess),              patch.object(self.client, "mkdir_p", return_value=True):
             self.client.upload_file("rid", "/p", "f.bin", b"abc", replace=True)
         connect, read = sess.post.call_args.kwargs["timeout"]
@@ -1046,7 +1051,7 @@ class TestClientAPI(unittest.TestCase):
 
         with patch("requests.post") as bare_post:
             # Upload post success
-            self.client.session.post = MagicMock(return_value=MagicMock(status_code=200))
+            self.client.session.post = MagicMock(return_value=stored(7))
             self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True)
             bare_post.assert_not_called()
 
@@ -1068,7 +1073,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.get = MagicMock(return_value=MagicMock(status_code=200, text=link))
         # First attempt returns 502, second attempt returns 200
         resp_fail = MagicMock(status_code=502, text="Bad Gateway")
-        resp_ok = MagicMock(status_code=200)
+        resp_ok = stored(16)
         self.client.session.post = MagicMock(side_effect=[resp_fail, resp_ok])
 
         bio = io.BytesIO(b"hello rewindable")
@@ -1097,7 +1102,7 @@ class TestClientAPI(unittest.TestCase):
         link = '"https://seafile.example.com/seafhttp/upload/xyz"'
         self.client.session.get = MagicMock(return_value=MagicMock(status_code=200, text=link))
         self.client.session.post = MagicMock(
-            side_effect=[MagicMock(status_code=502, text="Bad Gateway"), MagicMock(status_code=200)]
+            side_effect=[MagicMock(status_code=502, text="Bad Gateway"), stored(1)]
         )
         self.client.upload_file("repo1", "/test", "f", b"x", replace=True)
         self.assertEqual(self.client.session.post.call_count, 2)
@@ -1112,7 +1117,7 @@ class TestClientAPI(unittest.TestCase):
             MagicMock(status_code=200, text=link2),
         ])
         resp_fail = MagicMock(status_code=500, text="Internal Error")
-        resp_ok = MagicMock(status_code=200)
+        resp_ok = stored(7)
         self.client.session.post = MagicMock(side_effect=[resp_fail, resp_ok])
 
         bio = io.BytesIO(b"payload")
@@ -1188,7 +1193,7 @@ class TestStreamingTransfers(unittest.TestCase):
                 captured["content"] = payload.read()
             else:
                 captured["content"] = payload
-            return MagicMock(status_code=200)
+            return stored(len(captured["content"]))
 
         self.client.session.post = MagicMock(side_effect=fake_post)
         return captured
@@ -1486,9 +1491,14 @@ class TestStreamingTransfers(unittest.TestCase):
                 received["body"] = self.rfile.read(length)
                 received["content_length"] = length
                 received["transfer_encoding"] = self.headers.get("Transfer-Encoding")
+                # the server's list of what it stored: the size of the one file in the body
+                part = received["body"].split(b"\r\n\r\n")
+                size = max(len(piece.rsplit(b"\r\n--", 1)[0]) for piece in part[1:])
+                reply = json.dumps([{"name": "f", "id": "0" * 40, "size": size}]).encode()
                 self.send_response(200)
-                self.send_header("Content-Length", "0")
+                self.send_header("Content-Length", str(len(reply)))
                 self.end_headers()
+                self.wfile.write(reply)
 
         server = http.server.HTTPServer(("127.0.0.1", 0), Handler)
         threading.Thread(target=server.serve_forever, daemon=True).start()

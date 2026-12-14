@@ -20,6 +20,9 @@ from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_gi
 from .upgrade2 import UpgradeError, Walk, listed_size
 
 
+#: how the result names refs that are still broken: the command then exits 1, as it does for a repair that did not happen
+NOT_REPAIRED = "Not repaired:"
+
 def _present(client: SeafileClient, repo_id: str, base: str) -> "dict[str, int]":
     return {e["name"]: listed_size(e) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
 
@@ -321,11 +324,11 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         if damaged:
             parts.append(f"{len(damaged)} damaged packfile(s) were taken out of use and are kept (never deleted).")
         if still:
-            parts.append(f"Not repaired: {', '.join(still)} (this clone does not have their objects either). Deleting or replacing those branches still works.")
+            parts.append(f"{NOT_REPAIRED} {', '.join(still)} (this clone does not have their objects either). Deleting or replacing those branches still works.")
         return " ".join(parts)
     finally:
         remove_tree(tmp)
 
 
-__all__ = ["repair"]
+__all__ = ["repair", "NOT_REPAIRED"]
 

@@ -263,8 +263,9 @@ class Repair2Tests(unittest.TestCase):
     def test_a_clone_that_lacks_the_objects_says_which_refs_stay_broken(self):
         self.lose_the_newest_pack()
         other = init_repo(self.work / f"empty-{self.tag}", self.env)
-        done = self.repair(cwd=other)
+        done = self.repair(cwd=other, check=False)
         self.assertIn("Not repaired", done.stdout)
+        self.assertEqual(done.returncode, 1, "a branch that still cannot be read is not a success")
         self.assertTrue(self.head().state.broken)
 
     def test_it_needs_a_repository_in_format_2(self):

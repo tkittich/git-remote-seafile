@@ -24,6 +24,7 @@ from .. import __version__
 from ..client import SeafileAPIError, SeafileConnectionError
 from . import format_v1 as fmt
 from . import names
+from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
 from .store import StoreError, StoreTransportError, lost_connection
@@ -153,6 +154,9 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
             r = Refusal("transport", r.reason, "check your network connection and run the same command again", EXIT_TRANSPORT)
         p.refusal(r)
         return r.exit_code
+    except NamesError as exc:
+        p.refusal(Refusal("name", str(exc), exc.hint))
+        return EXIT_REFUSED
     except (SeafileConnectionError, StoreTransportError, requests.RequestException) as exc:
         p.refusal(Refusal("transport", f"the connection failed: {exc}", "check your network connection and run the same command again", EXIT_TRANSPORT))
         return EXIT_TRANSPORT

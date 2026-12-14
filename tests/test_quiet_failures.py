@@ -9,11 +9,13 @@ from __future__ import annotations
 
 import ast
 import io
+import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
 from git_remote_seafile import cli, git_util, seafile_paths
+from git_remote_seafile.blob import names, overlay_session
 from git_remote_seafile.helper import RemoteHelper, _proto_error
 
 _ROOT = Path(__file__).resolve().parent.parent
@@ -229,6 +231,41 @@ class FailuresThatUsedToBeSilentTests(unittest.TestCase):
                 patch("sys.stderr", err):
             seafile_paths.get_seafile_data_dirs()
         self.assertIn("may be missed by the safety check", err.getvalue())
+
+
+class StateFilesThatCannotBeReadAreNotEmpty(unittest.TestCase):
+    """sfblob's own files: read as empty, the next save writes over what was there."""
+
+    def setUp(self):
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.dir.cleanup)
+        self.root = Path(self.dir.name)
+
+    def test_a_damaged_list_of_roots(self):
+        path = self.root / "roots.json"
+        self.assertEqual(names.Roots(path).load(), {})
+        for damaged in (b"{", b"[]"):
+            path.write_bytes(damaged)
+            with self.assertRaises(names.NamesError):
+                names.Roots(path).add("work", str(self.root))
+            self.assertEqual(path.read_bytes(), damaged)
+
+    def test_a_damaged_list_of_stores(self):
+        machine = MagicMock(config_dir=self.root)
+        self.assertEqual(overlay_session.load_config(machine)["stores"], {})
+        for damaged in (b"{", b"{}"):
+            (self.root / overlay_session.CONFIG_FILE).write_bytes(damaged)
+            with self.assertRaises(overlay_session.Refusal):
+                overlay_session.load_config(machine)
+
+    def test_a_root_marker_that_cannot_be_read(self):
+        (self.root / names.MARKER).write_text(names.marker_text("work"), encoding="utf-8")
+        with patch.object(Path, "read_text", side_effect=PermissionError(13, "denied")):
+            with self.assertRaises(names.NamesError):
+                names.default_reader(self.root)
+            with self.assertRaises(names.NamesError), patch.object(Path, "write_text") as written:
+                names.write_marker(str(self.root), "other")
+            written.assert_not_called()
 
 
 if __name__ == "__main__":

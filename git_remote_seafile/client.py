@@ -1606,6 +1606,12 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
 
             if up_resp is not None:
                 if up_resp.status_code in (200, 201):
+                    if not self._says_what_it_stored(up_resp):
+                        last_error = f"HTTP {up_resp.status_code}, but the reply names no stored file (a proxy or a sign-in page may have answered)"
+                        up_resp = None
+                        if not replace:
+                            break          # it may have landed: sending it again would add a numbered copy
+                        continue
                     wrong = self._wrong_stored_size(up_resp, expected_size)
                     if wrong is not None:
                         # The server's upload parser can store a body one byte longer than it was sent, and answer 200
@@ -1662,6 +1668,15 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 f"Failed to upload {filename} to {clean_parent}: {last_error} "
                 f"(POST {self._error_origin(upload_url)})"
             )
+
+    @staticmethod
+    def _says_what_it_stored(resp: Any) -> bool:
+        """Whether an upload reply (``ret-json=1``) is the server's list of what it stored; a 200 alone proves nothing."""
+        try:
+            entries = resp.json()
+        except ValueError:          # not JSON
+            return False
+        return isinstance(entries, list) and any(isinstance(entry, dict) and isinstance(entry.get("size"), int) for entry in entries)
 
     @staticmethod
     def _wrong_stored_size(resp: Any, expected: "int | None") -> "tuple[str, int] | None":
