@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import io
-import os
 import random
 import re
 import shutil
@@ -33,6 +32,8 @@ import requests  # noqa: E402
 
 import realserver_ci as ci  # noqa: E402
 import upgrade_drill as drill  # noqa: E402
+
+from git_remote_seafile.git_util import remove_tree  # noqa: E402
 
 #: releases that read an upgraded repository as empty: their write gets through once something removed the lock file (0.7 and 0.8 delete it when they try to push)
 LOCK_FILE_ONLY = ("v0.1.", "v0.2.")
@@ -167,7 +168,7 @@ class Case(drill.Drill):
             last = (done.stderr.strip().splitlines() or [""])[-1]
             self.notes.append(f"  note {self.line}: the old version could not {what}: {last[:160]}")
 
-    def fill_vault(self) -> bool:
+    def old_snapshots(self) -> bool:
         tree = self.old.tree / "git_remote_seafile"
         if not (tree / "snapshot_tool.py").exists() and not (tree / "snapshot").is_dir():
             return False
@@ -253,15 +254,15 @@ class Case(drill.Drill):
         self.check(f"{label}: a push is refused until the old write is taken in", waiting.returncode != 0 and "upgrade" in waiting.stderr, waiting.stderr)
         taken = self.new.helper(self.work, "upgrade", url, "--yes", check=False)
         self.check(f"{label}: upgrade takes it in", taken.returncode == 0, taken.stdout + taken.stderr)
-        now = self.clean(self.refs(self.new, url))
-        self.check(f"{label}: nothing that was there is lost or moved", all(now.get(n) == s for n, s in expected.items()), f"before {expected}\nafter {now}")
-        self.check(f"{label}: the old write is there under some name", len(now) > len(expected), f"{now}")
+        after = self.clean(self.refs(self.new, url))
+        self.check(f"{label}: nothing that was there is lost or moved", all(after.get(n) == s for n, s in expected.items()), f"before {expected}\nafter {after}")
+        self.check(f"{label}: the old write is there under some name", len(after) > len(expected), f"{after}")
         pushed = self.new.git(work, "push", "-q", "origin", "after-upgrade", check=False)
         self.check(f"{label}: and the push goes through", pushed.returncode == 0, pushed.stderr)
 
     def release(self) -> None:
         self.fill()
-        has_vault = self.fill_vault()
+        has_vault = self.old_snapshots()
         has_store = self.line.startswith("0.11.")
         if has_store:
             self.fill_store()
@@ -305,7 +306,7 @@ class Case(drill.Drill):
         """An upgrade killed at every request that changes something, before it is sent and after it is done, then run again."""
         self.fill("/seed/app")
         seed = self.clean(self.refs(self.old, self.url("/seed/app")))
-        vault = self.fill_vault()
+        vault = self.old_snapshots()
         kinds = [("app", "/seed", seed)]
         if vault:
             kinds.append(("vault", "/team", self.clean(self.refs(self.old, self.vault_url))))
@@ -425,13 +426,8 @@ def run_case(tag: str, name: str, method: str, server: str, token: str) -> "tupl
     if case.failed:
         print(f"{name}: its files are kept in {work}", flush=True)
     else:
-        shutil.rmtree(work, onexc=_writable)
+        remove_tree(work)          # git writes read-only pack files
     return name, failed
-
-
-def _writable(func, path, _exc) -> None:
-    os.chmod(path, 0o700)
-    func(path)
 
 
 def main(argv: "list[str] | None" = None) -> int:
@@ -451,7 +447,7 @@ def main(argv: "list[str] | None" = None) -> int:
                   ("0.11.3", "killed store upgrade", "killed_store"), ("v0.10.23", "way back", "way_back"),
                   ("v0.10.23", "no backup", "no_backup")]
     with ThreadPoolExecutor(max_workers=WORKERS) as pool:
-        results = list(pool.map(lambda c: run_case(*c, server, token), cases))
+        results = list(pool.map(lambda c: run_case(c[0], c[1], c[2], server, token), cases))
     failed = [f for _name, fs in results for f in fs]
     print(f"upgrade_matrix: {len(results)} cases, " + ("ALL OK" if not failed else f"{len(failed)} FAILED: " + "; ".join(failed)), flush=True)
     return 1 if failed else 0
