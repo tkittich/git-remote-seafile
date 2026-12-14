@@ -44,6 +44,8 @@ WORKERS = 4
 UNTAGGED = {"0.11.0": "7899121", "0.11.1": "544e562", "0.11.2": "9e93bab"}
 BRANCHES = ("feature/login", "release/1.0", "งาน/ทดสอบ")
 _print = threading.Lock()
+#: set by ``main`` from what the server says it is
+ON_PRO = False
 
 #: runs the command line, and ends the process at the Nth request that changes something: before it is sent, or after the server answered and before the answer is used
 DIE = """
@@ -70,6 +72,22 @@ sys.exit(importlib.import_module(os.environ.get("GRS_DIE_MODULE", "git_remote_se
 def releases() -> "list[str]":
     tags = subprocess.run(["git", "-C", str(ROOT), "tag", "--sort=v:refname"], capture_output=True, text=True, check=True).stdout.split()
     return sorted([*tags, *UNTAGGED], key=lambda t: [int(n) for n in re.findall(r"\d+", t)])
+
+
+def cannot_start_on_pro(tag: str) -> bool:
+    """Whether a release cannot push to a new repository on Seafile Pro: before 0.9.23 a file under a missing folder, answered with HTTP 500, stops it (issue 6)."""
+    shown = subprocess.run(["git", "-C", str(ROOT), "show", f"{UNTAGGED.get(tag, tag)}:git_remote_seafile/client.py"], capture_output=True, check=True).stdout
+    return b"not in (403, 500)" not in shown
+
+
+def runnable(tags: "list[str]") -> "list[str]":
+    """The releases that can make a repository on this server.  On Pro the older ones cannot, so no repository there was made by them; CE runs them all."""
+    if not ON_PRO:
+        return tags
+    left_out = [t for t in tags if cannot_start_on_pro(t)]
+    if left_out:
+        print(f"note: on Seafile Pro, not run: {len(left_out)} release(s) that cannot push to a new repository there ({left_out[0]} .. {left_out[-1]})", flush=True)
+    return [t for t in tags if t not in left_out]
 
 
 class Case(drill.Drill):
@@ -130,8 +148,6 @@ class Case(drill.Drill):
         src = self.src = self.source("src")
         rng = random.Random(1)
         url = self.url(path)
-        if not self.knows_missing_folders():          # Pro answers 500 there, and those releases stop on it (issue 6): as their users did, make the folder first
-            self.client.mkdir_p(self.repo_id, path)
         self.old.git(src, "remote", "add", "origin", url)
         for n in range(3):
             self.commit(self.old, src, f"src/file{n}.txt", "".join(f"line {n} {i}\n" for i in range(100)).encode(), f"c{n}")
@@ -150,11 +166,6 @@ class Case(drill.Drill):
         self.attempt("push then delete a branch", self.old_push(src, "gone"))
         self.attempt("delete it", self.old_push(src, ":gone"))
         self.attempt("gc", self.old.helper(src, "gc", url, check=False))
-
-    def knows_missing_folders(self) -> bool:
-        """Whether the old release can make its first push into a folder that does not exist yet on Seafile Pro (0.10.0 and later)."""
-        client = self.old.tree / "git_remote_seafile" / "client.py"
-        return client.is_file() and "not in (403, 500)" in client.read_text(encoding="utf-8", errors="replace")
 
     def old_push(self, src: Path, *args: str) -> "subprocess.CompletedProcess[str]":
         """A push by the old version, again after its own lock ran out: the first releases leave one behind when a push fails."""
@@ -295,11 +306,10 @@ class Case(drill.Drill):
     def many_versions(self) -> None:
         """One repository that each version of the tool pushed to in turn, as a team that upgraded one machine at a time leaves it."""
         url = self.url("/team/app")
-        self.client.mkdir_p(self.repo_id, "/team/app")          # 0.1.0 pushes first, and cannot make the folder itself on Pro
         first = self.old
         src = self.source("src")
         first.git(src, "remote", "add", "origin", url)
-        for tag in ("v0.1.0", "v0.3.3", "v0.6.4", "v0.9.27", "v0.10.23", "0.11.3"):
+        for tag in runnable(["v0.1.0", "v0.3.3", "v0.6.4", "v0.9.27", "v0.10.23", "0.11.3"]):
             program = self.program(tag)
             name = "".join(c for c in tag if c.isalnum())
             self.commit(program, src, f"{name}.txt", f"written with {tag}\n".encode(), tag)
@@ -447,9 +457,11 @@ def main(argv: "list[str] | None" = None) -> int:
         return 2
     ci.wait_for_admin(time.monotonic() + 60)
     token = ci.auth_token(requests.Session())
+    global ON_PRO
+    ON_PRO = "seafile-pro" in requests.get(f"{server}/api2/server-info/", timeout=60).json()["features"]
     cases: "list[tuple[str, str, str]]" = []
     if "releases" in what:
-        cases += [(tag, tag, "release") for tag in (args[1:] or releases())]
+        cases += [(tag, tag, "release") for tag in runnable(args[1:] or releases())]
     if "paths" in what:
         cases += [("v0.10.23", "many versions", "many_versions"), ("v0.10.23", "killed upgrade", "killed_upgrade"), ("0.11.3", "killed upgrade of 0.11", "killed_upgrade"),
                   ("0.11.3", "killed store upgrade", "killed_store"), ("v0.10.23", "way back", "way_back"),
