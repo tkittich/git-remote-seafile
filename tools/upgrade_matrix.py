@@ -130,6 +130,8 @@ class Case(drill.Drill):
         src = self.src = self.source("src")
         rng = random.Random(1)
         url = self.url(path)
+        if not self.knows_missing_folders():          # Pro answers 500 there, and those releases stop on it (issue 6): as their users did, make the folder first
+            self.client.mkdir_p(self.repo_id, path)
         self.old.git(src, "remote", "add", "origin", url)
         for n in range(3):
             self.commit(self.old, src, f"src/file{n}.txt", "".join(f"line {n} {i}\n" for i in range(100)).encode(), f"c{n}")
@@ -148,6 +150,11 @@ class Case(drill.Drill):
         self.attempt("push then delete a branch", self.old_push(src, "gone"))
         self.attempt("delete it", self.old_push(src, ":gone"))
         self.attempt("gc", self.old.helper(src, "gc", url, check=False))
+
+    def knows_missing_folders(self) -> bool:
+        """Whether the old release can make its first push into a folder that does not exist yet on Seafile Pro (0.10.0 and later)."""
+        client = self.old.tree / "git_remote_seafile" / "client.py"
+        return client.is_file() and "not in (403, 500)" in client.read_text(encoding="utf-8", errors="replace")
 
     def old_push(self, src: Path, *args: str) -> "subprocess.CompletedProcess[str]":
         """A push by the old version, again after its own lock ran out: the first releases leave one behind when a push fails."""
@@ -288,6 +295,7 @@ class Case(drill.Drill):
     def many_versions(self) -> None:
         """One repository that each version of the tool pushed to in turn, as a team that upgraded one machine at a time leaves it."""
         url = self.url("/team/app")
+        self.client.mkdir_p(self.repo_id, "/team/app")          # 0.1.0 pushes first, and cannot make the folder itself on Pro
         first = self.old
         src = self.source("src")
         first.git(src, "remote", "add", "origin", url)
