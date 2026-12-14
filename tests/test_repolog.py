@@ -314,6 +314,23 @@ class OneBadDownloadTests(Base):
             self.head()
 
 
+class WriterRecordTests(Base):
+    """Each entry says which version on which machine wrote it, so that a later upgrade can name who has to move (the format freezes at release)."""
+
+    def test_each_write_records_its_own_writer_not_the_one_before(self):
+        with patch.object(repolog, "writer_name", lambda: "1.0 on a"):
+            self.commit("refs/heads/main", A)
+        with patch.object(repolog, "writer_name", lambda: "1.1 on b"):
+            self.commit("refs/heads/main", B)
+        self.assertEqual(self.head().state.by, "1.1 on b")
+        self.assertEqual(repolog.recent_writers(self.client, self.rid, REPO), ["1.1 on b", "1.0 on a"])
+
+    def test_a_record_of_another_shape_is_ignored_not_damage(self):
+        with patch.object(repolog, "writer_name", lambda: {"odd": 1}):
+            self.commit("refs/heads/main", A)
+        self.assertEqual(self.head().state.by, "")
+
+
 class DamagedLogTests(Base):
     def fill(self, n: int) -> None:
         for i in range(n):

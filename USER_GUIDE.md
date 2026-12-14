@@ -746,6 +746,8 @@ Seafile CE 13.0.28, one server, small commits; your network will differ.
 
 ## 11. Git LFS (Large File Storage) Integration
 
+A push that stores a file over 100 MiB in git itself (not through LFS) says so and goes on.
+
 `git-remote-seafile` implements the official **Git LFS Custom Transfer Agent** protocol. You can store multi-gigabyte models, datasets, or video assets in Seafile while keeping Git repository history fast and light.
 
 ### 11.1 Configure Git LFS in Your Repository
@@ -816,6 +818,14 @@ For teams, or CI runners that push at the same time, there is no lock and nothin
 - **The log never goes back unseen.** Each clone remembers the newest entry it has seen (`.git/seafile-log-seen.json`). If the repository is later at an earlier entry (a folder restored from a backup or from the library's history), the clone refuses with "put back to an earlier state". If that was on purpose: `git-remote-seafile doctor <url> --accept-rollback`.
 - **Old versions cannot write by mistake.** `upgrade` leaves a marker that makes versions 0.3 to 0.11 fail on the repository instead of writing into it.
 
+
+### The server's request limit
+
+Seafile limits an account to 3,000 requests a minute, shared by all its machines. A push makes 100 to 250 of them. Past the limit the server answers 429 and the tool waits and tries again, so a big job or several machines at once go slower but do not fail. You do not need to change anything for a small team. If first uploads or busy hours keep waiting on your own server, an administrator can raise the rates in seahub's `REST_FRAMEWORK` throttle settings (`DEFAULT_THROTTLE_RATES`, in `seahub_settings.py`), then restart seahub.
+
+`git-remote-seafile doctor <url>` also says which versions on which machines wrote to a repository lately.
+
+---
 
 ## 13. Desktop Integration & Path Helper
 

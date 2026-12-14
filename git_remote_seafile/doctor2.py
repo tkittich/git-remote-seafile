@@ -24,6 +24,9 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
             return [("FAIL", f"the log has no entry that can be read, and {aside} is there: an upgrade stopped half way; run 'git-remote-seafile upgrade <url>' again")]
         return [("warn", "the log has no readable entry yet (the first write was damaged); the next push goes on")]
     out.append(("ok", f"the log is at entry {head.seq}: {len(state.refs)} branch(es) and tag(s), {len(state.packs)} packfile(s)"))
+    writers = repolog.recent_writers(client, repo_id, base)
+    if writers:
+        out.append(("ok", f"written lately by: {', '.join(writers)}"))
     sizes = {e["name"]: listed_size(e) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
     bad = [p.name for p in state.packs if sizes.get(p.name) != p.size]
     if bad:

@@ -56,6 +56,11 @@ class Doctor2Tests(unittest.TestCase):
         self.assertNotIn("[FAIL]", done.stdout)
         self.assertNotIn("conflict copy", done.stdout, "the fence's marker is not reported")
 
+    def test_it_names_the_versions_and_machines_that_wrote_lately(self):
+        import socket
+        from git_remote_seafile import __version__
+        self.assertIn(f"written lately by: {__version__} on {socket.gethostname()}", self.doctor().stdout)
+
     def test_a_missing_pack_is_a_failure_and_names_repair(self):
         pack = repolog.read_head(self.client, self.rid, REPO).state.packs[0].name
         del self.files[f"{REPO}/objects/pack2/{pack}"]

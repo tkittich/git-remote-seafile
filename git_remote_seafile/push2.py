@@ -211,6 +211,28 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+#: a file this large in git itself stays in every clone for good: worth a word before it is uploaded
+LARGE_FILE_BYTES = 100 << 20
+
+
+def _warn_large_files(helper: Any, objects: "list[str]") -> None:
+    """Name each very large file this push stores in git (not through LFS), once per push.  It does not stop the push."""
+    if getattr(helper, "_warned_large", False):
+        return
+    helper._warned_large = True
+    out, err, code = run_git(["cat-file", "--batch-check=%(objecttype) %(objectsize) %(rest)"], input_bytes=("\n".join(objects) + "\n").encode("utf-8", "surrogateescape"))
+    if code != 0:
+        sys.stderr.write(f"Note: the sizes of the files being pushed could not be checked ({err.decode('utf-8', 'replace').strip()[:200]}).\n")
+        return
+    for line in out.decode("utf-8", "replace").split("\n"):
+        kind, _sep, rest = line.partition(" ")
+        size, _sep, path = rest.partition(" ")
+        if kind == "blob" and size.isdigit() and int(size) > LARGE_FILE_BYTES:
+            sys.stderr.write(f"Warning: {path or 'a file'} is {int(size) >> 20} MiB and is stored in git itself: every clone downloads it, and removing it later means rewriting history. "
+                             "For large files use git lfs (see the guide), or undo this commit before others fetch it.\n")
+    sys.stderr.flush()
+
+
 def _build_and_upload(helper: Any, state: "repolog.State | None", start: int, updates: list[Update],
                       max_pack_bytes: "int | None") -> "tuple[list[repolog.Pack], set[str]]":
     """Pack what the updates need and the remote lacks and upload it; where the server refuses a pack for its size, in smaller packs."""
@@ -256,6 +278,7 @@ def _build_and_upload_once(helper: Any, state: "repolog.State | None", start: in
     objects = get_objects_to_push(targets, sorted(exclude)) if targets else []
     if not objects:
         return [], exclude
+    _warn_large_files(helper, objects)
     try:
         git_dir: "Path | None" = get_git_dir()
     except GitError:

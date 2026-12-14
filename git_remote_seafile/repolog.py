@@ -18,11 +18,13 @@ import hashlib
 import inspect
 import json
 import os
+import socket
 import re
 import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable
 
+from . import __version__
 from .client import SeafileAPIError, SeafileClient
 from .git_util import HEX_SHA_RE
 from .packs import is_valid_pack_name
@@ -138,6 +140,8 @@ class State:
     #: The writer's own wall clock, whole seconds, when the entry was made (0: an entry without one).  A decoded entry says it; ``encode`` always writes the clock now.
     #: A month or 90 days is over only when the server's times AND this clock say so: one clock that is wrong can only delay a delete (A9 of the second review round).
     at: int = field(default=0, compare=False)
+    #: Which version on which machine wrote the entry, for a person: nothing is decided from it.  ``encode`` always writes the writer's own.
+    by: str = field(default="", compare=False)
 
 
 @dataclass(frozen=True)
@@ -161,6 +165,11 @@ def entry_path(repo_path: str, seq: int) -> str:
 # -- one entry as bytes ----------------------------------------------------------------------------
 
 
+def writer_name() -> str:
+    """``0.12.0 on laptop``: what an entry says about its writer."""
+    return f"{__version__} on {socket.gethostname()}"[:200]
+
+
 def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     """One line of JSON with sorted keys, then the SHA-256 of that line.  The second line is the entry's id."""
     body = json.dumps(
@@ -172,7 +181,7 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
             "retired": [{"name": r.name, "sha256": r.sha256, "kind": r.kind, "since": r.since} for r in state.retired],
             "floor": state.floor, "lost": list(state.lost), "broken": list(state.broken),
             "seen": {} if state.seen is None else {"name": state.seen.name, "sha256": state.seen.sha256}, "taken_in": list(state.taken_in),
-            **({"log_base": state.log_base} if state.log_base else {}),
+            **({"log_base": state.log_base} if state.log_base else {}), "by": writer_name(),
         },
         sort_keys=True, separators=(",", ":"), ensure_ascii=True,
     ).encode("ascii")
@@ -180,7 +189,7 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
 
 
 _FIELDS = {"format", "read", "write", "at", "seq", "parent", "nonce", "refs", "head", "object_format", "packs",
-           "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in", "log_base"}
+           "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in", "log_base", "by"}
 
 
 class TooLarge(ValueError):
@@ -244,6 +253,7 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             retired=tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"]) for r in body["retired"]),
             floor=body["floor"], lost=tuple(body["lost"]), broken=tuple(body["broken"]),
             seen=_seen_list(body["seen"], newer=write > WRITE_SUPPORTED), taken_in=tuple(body["taken_in"]), log_base=body.get("log_base", 0), write=write, at=at,
+            by=body["by"][:200] if isinstance(body.get("by"), str) else "",
         )
         parent = body["parent"]
         try:
@@ -409,6 +419,23 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
     if parent != expected:
         raise LogDamaged(f"log entry {seq} does not follow the entry before it")
     return Head(seq=seq, digest=digest, state=state, top=top)
+
+
+def recent_writers(client: SeafileClient, repo_id: str, repo_path: str, entries: int = 20) -> "list[str]":
+    """Who wrote the newest *entries* of the log, newest first, each once."""
+    head = read_head(client, repo_id, repo_path)
+    found: list[str] = []
+    if head is None or head.seq < 0:
+        return found
+    reader = _Reader(client, repo_id, repo_path)
+    for seq in range(head.seq, max(head.state.log_base, head.seq - entries + 1) - 1, -1):
+        try:
+            by = reader.entry(seq)[2].by
+        except _Void:
+            continue
+        if by and by not in found:
+            found.append(by)
+    return found
 
 
 def void_with_material(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":

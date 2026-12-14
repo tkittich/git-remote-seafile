@@ -60,6 +60,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - **Versions 0.1, 0.2 and 0.4.0 to 0.4.2 can no longer push into an upgraded repository** (`upgrade` also takes their lock file, and waits for one that is held).
 - **One damaged download of the newest log entry no longer counts:** an entry is damaged only when two reads agree, so a good change cannot be passed over.
 - **Snapshots:** what a run sets aside because another machine got there first is now pushed to its own branch, with its large files, instead of advising a command that could not work.
+- **A push warns about a file over 100 MiB stored in git itself**, and `doctor` says which versions on which machines wrote lately (each log entry records it).
 - **A branch that needs what an older cleanup had set aside (`objects/aside/`) is whole after `upgrade`,** not recorded as broken. Without a server `Date` header nothing is deleted by age, and `payload gc --payload-delete` says again when it has no record of an earlier run.
 
 ## [0.12.0rc8] - 2026-12-04

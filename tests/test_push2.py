@@ -159,6 +159,20 @@ class CreateAndUpdateTests(PushCase):
         self.assertIn("main -> main", done.stderr)
 
 
+class LargeFileWarningTests(PushCase):
+    def test_a_very_large_file_committed_without_lfs_is_named_and_the_push_goes_on(self):
+        commit_file(self.src, "disk image.bin", "\0" * (101 << 20), "large", self.env)          # zeros pack to almost nothing
+        done = self.push("origin", "main")
+        self.assertIn("Warning: disk image.bin is 101 MiB and is stored in git itself", done.stderr)
+        self.assertIn("git lfs", done.stderr)
+        self.assertIn("is stored in git itself: every clone downloads it, and removing it later means rewriting history", done.stderr)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("HEAD"), "the push went on")
+
+    def test_ordinary_files_say_nothing(self):
+        done = self.push("origin", "main")
+        self.assertNotIn("is stored in git itself", done.stderr)
+
+
 class RefusalAndRaceTests(PushCase):
     def test_a_push_that_is_not_a_fast_forward_is_refused(self):
         self.push("origin", "main")

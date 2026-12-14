@@ -51,7 +51,7 @@ A numbered copy `<sha> (N)` that the server makes in `blobs/` is freed by `free`
 - **A branch no clone holds any more**, after `gc --full`: its commits are kept for a month in a pack the log has retired, but no command brings the branch name back. Restore the library from its history, or `git push` the commit from any clone that still has it.
 - **Memory-mapped writes on Windows** (numpy memmap, SQLite, LMDB) do not change a file's size or time, so a snapshot keeps the old bytes; `--payload-rehash` finds them.
 
-- **`repair` is smaller than the design.** It mends a lost pack or ref from the packfiles the log has retired but not yet forgotten (no clone needed), and otherwise from a clone you have, on whole evidence only (never from one failed transfer or one listing). It does **not** search the library's trash or a damaged log's other history, and does not look for lost large files; run `git seafile-snapshot payload verify` and restore from a clone. Those recoveries are 0.13.
+- **`repair` is smaller than the design.** It mends a lost pack or ref from the packfiles the log has retired but not yet forgotten (no clone needed), and otherwise from a clone you have, on whole evidence only (never from one failed transfer or one listing). It does **not** search the library's trash or a damaged log's other history, and does not look for lost large files; run `git seafile-snapshot payload verify` and restore from a clone. Those recoveries are not built.
 
 ## To keep your work safe
 
