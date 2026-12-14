@@ -96,11 +96,18 @@ class OutsideACloneThereIsNothingToPrune(unittest.TestCase):
                 os.chdir(old)
             repo = root / "repo"
             subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            empty_cfg = root / "empty-gitconfig"
+            empty_cfg.write_text("", encoding="utf-8", newline="\n")
             old = os.getcwd()
             try:
                 os.chdir(repo)
-                with patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}, clear=False):
+                with patch.dict(os.environ, {
+                    "GIT_TEST_ASSUME_DIFFERENT_OWNER": "1",
+                    "GIT_CONFIG_NOSYSTEM": "1",
+                    "GIT_CONFIG_GLOBAL": str(empty_cfg),
+                }, clear=False):
                     os.environ.pop("GIT_DIR", None)
+                    os.environ.pop("GIT_CONFIG_COUNT", None)
                     with self.assertRaisesRegex(git_util.GitError, "could not list this clone's tracking branches"):
                         git_util.remote_tracking_refs("origin")
             finally:
