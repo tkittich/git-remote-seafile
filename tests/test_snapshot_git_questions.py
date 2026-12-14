@@ -99,6 +99,14 @@ class ARepositoryGitRefusesToRead(Folders):
             self.assertEqual(snap.embedded_tracked_paths(src), [])
         self.assertIn("git cannot list what lib tracks", err.getvalue())
 
+    def test_a_subdir_of_a_git_repo_protects_its_committed_files(self):
+        src = self.source()
+        sub = src / "sub" / "build"
+        sub.mkdir(parents=True)
+        (sub / "keep.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
+        self.git("add", "sub/build/keep.py", cwd=src)
+        self.assertIn("build/keep.py", snap.source_tracked_paths(src / "sub"))
+
 
 class ARestoreReadsTheCommit(Folders):
     def test_a_manifest_the_folder_does_not_show_is_not_a_snapshot_without_large_files(self):
@@ -196,6 +204,40 @@ class LookingForARepository(Folders):
             self.assertFalse(snap.repository_at(stale))
             self.assertFalse(snap.repository_at(stale))
         self.assertEqual(err.getvalue().count("names no repository that is there"), 1, err.getvalue())
+
+    def test_a_relative_path_inside_a_repo_subdir_finds_the_repo(self):
+        src = self.source()
+        sub = src / "sub"
+        sub.mkdir()
+        old = os.getcwd()
+        try:
+            os.chdir(sub)
+            self.assertTrue(snap.repository_at(pathlib.Path(".")))
+        finally:
+            os.chdir(old)
+
+    def test_an_empty_gitdir_pointer_beside_a_head_file_is_not_a_repo(self):
+        odd = self.root / "odd"
+        odd.mkdir()
+        (odd / ".git").write_text("gitdir:   \n", encoding="utf-8", newline="\n")
+        (odd / "HEAD").write_text("not a git head\n", encoding="utf-8", newline="\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertFalse(snap.repository_at(odd))
+        self.assertIn("names no repository that is there", err.getvalue())
+
+    def test_git_discovery_across_filesystem_zero_still_stops(self):
+        src = self.source()
+        below = src / "mounted"
+        below.mkdir()
+        real = pathlib.Path.stat
+
+        def other_disk(path, *args, **kwargs):
+            seen = real(path, *args, **kwargs)
+            return os.stat_result((*seen[:2], seen.st_dev + 1, *seen[3:10])) if path == below else seen
+
+        with patch.object(pathlib.Path, "stat", other_disk), patch.dict(os.environ, {"GIT_DISCOVERY_ACROSS_FILESYSTEM": "0"}):
+            self.assertEqual(snap.repository_at(below), os.name == "nt")
 
 
 if __name__ == "__main__":

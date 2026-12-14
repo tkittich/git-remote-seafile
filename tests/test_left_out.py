@@ -6,8 +6,10 @@ import contextlib
 import io
 import os
 import pathlib
+import subprocess
 import sys
 import tempfile
+import types
 import unittest
 from unittest.mock import patch
 
@@ -79,6 +81,35 @@ class OutsideACloneThereIsNothingToPrune(unittest.TestCase):
         with patch.object(git_util, "_repo_git", return_value=(b"", b"fatal: not a git repository", 128)), patch.object(git_util, "_fetch_destinations", return_value=["refs/remotes/o/"]):
             self.assertEqual(git_util.remote_tracking_refs("o"), [])
 
+    def test_real_git_outside_a_repo_returns_empty_and_broken_or_unowned_repo_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            plain = root / "plain"
+            plain.mkdir()
+            old = os.getcwd()
+            try:
+                os.chdir(plain)
+                with patch.dict(os.environ, {}, clear=False):
+                    os.environ.pop("GIT_DIR", None)
+                    self.assertEqual(git_util.remote_tracking_refs("origin"), [])
+            finally:
+                os.chdir(old)
+            repo = root / "repo"
+            subprocess.run(["git", "init", "-q", str(repo)], check=True)
+            old = os.getcwd()
+            try:
+                os.chdir(repo)
+                with patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"}, clear=False):
+                    os.environ.pop("GIT_DIR", None)
+                    with self.assertRaisesRegex(git_util.GitError, "could not list this clone's tracking branches"):
+                        git_util.remote_tracking_refs("origin")
+            finally:
+                os.chdir(old)
+            (repo / ".git" / "config").write_text("[bad\n", encoding="utf-8", newline="\n")
+            with patch.dict(os.environ, {"GIT_DIR": str(repo / ".git")}):
+                with self.assertRaisesRegex(git_util.GitError, "could not list this clone's tracking branches"):
+                    git_util.remote_tracking_refs("origin")
+
 
 class ABrokenRecordOfFileTimesIsSaid(unittest.TestCase):
     def test_it_warns_and_a_missing_one_does_not(self):
@@ -89,10 +120,28 @@ class ABrokenRecordOfFileTimesIsSaid(unittest.TestCase):
                 self.assertEqual(snap.apply_recorded_mtimes(into), (0, 0))
             self.assertEqual(err.getvalue(), "")
             (into / ".seafile-payload").mkdir()
-            (into / ".seafile-payload" / "mtimes.json").write_text("not json", encoding="utf-8")
+            (into / ".seafile-payload" / "mtimes.json").write_text("not json", encoding="utf-8", newline="\n")
             with contextlib.redirect_stderr(err):
                 snap.apply_recorded_mtimes(into)
             self.assertIn("the record of file times cannot be read", err.getvalue())
+
+    def test_non_mapping_files_in_mtimes_warns_and_unwritable_mtimes_setting_raises(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = pathlib.Path(tmp)
+            into = root / "into"
+            (into / ".seafile-payload").mkdir(parents=True)
+            (into / ".seafile-payload" / "mtimes.json").write_text('{"format": 1, "files": []}', encoding="utf-8", newline="\n")
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertEqual(snap.apply_recorded_mtimes(into), (0, 0))
+            self.assertIn("the record of file times cannot be read", err.getvalue())
+
+            vault = root / "vault"
+            subprocess.run(["git", "init", "-q", str(vault)], check=True)
+            (vault / ".git" / "config.lock").write_bytes(b"locked")
+            args = types.SimpleNamespace(record_mtimes=True, no_record_mtimes=False)
+            with self.assertRaisesRegex(snap.SnapshotError, "could not update the vault's memory"):
+                snap.remember_record_mtimes(vault, args, dry_run=False)
 
 
 if __name__ == "__main__":

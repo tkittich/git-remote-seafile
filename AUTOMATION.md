@@ -18,7 +18,7 @@ failures, and warnings. Exit codes:
 | `0` | Done, or nothing to do. A `Warning:` may still have been printed. |
 | `1` | The command ran and the answer is "no", or it failed. |
 | `2` | The command line was wrong. |
-| `3` | Only `git seafile-snapshot` with `--exit-warnings`: the run completed but printed a `Warning:`. Off by default, so a job that works today does not start failing tomorrow. |
+| `3` | Incomplete result or `--exit-warnings`: a `--restore` / `--restore-drill` that left a file or name out or `--payload-gc` where the newest snapshot needs a missing object exits `3` by default; other warnings exit `3` only with `--exit-warnings`. |
 
 Every message opens with a level word, and the level is the instruction:
 
@@ -34,7 +34,7 @@ Report commands print a greppable verdict and exit `1` when it is negative:
 `doctor`'s `[FAIL]` and `check-safety`'s `[BLOCKED ...]`. `lock-status` is the exception:
 it prints `LOCKED` (or `UNLOCKED`; a lease whose ticket has expired reports `STALE`
 under `LOCKED`) and exits `0`, because a held lock is a fact and not a failure; it exits
-`1` only when the queue could not be read. Match on the word, not the exit code. These
+`1` when the queue could not be read or when there is no repository at that URL. Match on the word, not the exit code. These
 strings are part of the tested contract; matching on them is stable.
 
 ## The snapshot run document: `--json`

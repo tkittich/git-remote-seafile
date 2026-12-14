@@ -11,13 +11,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 Failures that said nothing, or said the wrong thing.
 
-- Snapshot: a source folder git refuses to read (another account's, or on a drive that records no owner) stops the run (a nested one inside the source is warned about instead). It was read as a folder with no remotes, so the check that keeps the vault off your code remote was skipped; a remembered `--exclude` could be forgotten, and `--default-excludes` could leave committed files out.
+- Snapshot: a source folder git refuses to read (another account's, or on a drive that records no owner) stops the run (a nested one inside the source is warned about instead). It was read as a folder with no remotes, so the check that keeps the vault off your code remote was skipped; a remembered `--exclude` could be forgotten, and `--default-excludes` could leave committed files out (including when backing up a subdirectory of a git repository).
 - Snapshot restore: the list of large files is read from the snapshot itself, so a list the folder does not show cannot end in "verified" with no large files restored.
-- Push: a new branch or tag that can neither be read back nor found in its folder is no longer answered `ok`.
+- Push: a new branch or tag (or a forced push onto one that vanished) that can neither be read back nor found in its folder is no longer answered `ok`.
 - A branch delete that cannot remove its empty folder says so (a fetch stops at that folder). A failed automatic merge says why.
 - `repair` no longer says "nothing to repair" over a ref that holds no commit id, and a deleted ref that cannot be read back is called unverified, not gone.
 - A path with nothing in it: `gc`, `gc --tail`, `lock-status` and `unlock` say there is no repository there and fail; `test` notes it. `doctor --set-history` exits 1 when the server refuses.
-- Snapshot: a restore or restore drill that leaves a file or name out, and a `--payload-gc` that finds objects the newest snapshot needs missing, exit 3 (not 0); a drill no longer says "passed" then. A times record that cannot be read is said.
+- Snapshot: a restore or restore drill that leaves a file or name out, and a `--payload-gc` that finds objects the newest snapshot needs missing, exit 3 (not 0); a drill no longer says "passed" then. A times record that cannot be read is said, and `--record-mtimes` / `--no-record-mtimes` fail if the vault setting cannot be written.
 - `git fetch --prune` of an emptied remote: if git cannot list this clone's tracking branches, or the record of what the remote advertised cannot be read, the fetch stops instead of pruning.
 
 ## [0.10.23] - 2026-12-11

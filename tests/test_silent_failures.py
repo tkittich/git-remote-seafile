@@ -18,7 +18,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from e2e_harness import SeafileStub  # noqa: E402
 
 from git_remote_seafile import repair  # noqa: E402
-from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.helper import RemoteHelper  # noqa: E402
 
 
@@ -79,6 +79,29 @@ class ARefThatHoldsNoCommitIsNotHealthy(Stubbed):
             result = repair.repair_remote(self.client, self.rid, "/r", dry_run=True, verbose=False)
         self.assertEqual(result["status"], "partial")
         self.assertIn("does not hold a commit id", result["unrepaired"][0][1])
+
+    def test_repair_bounds_and_quotes_a_long_or_multiline_ref_body(self):
+        hostile = b"bad\nline " + b"x" * 120
+        self.client.upload_file(self.rid, "/r/refs/heads", "bad", hostile, replace=False)
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            repair.repair_remote(self.client, self.rid, "/r", dry_run=True, verbose=False)
+        self.assertIn("ignoring invalid SHA 'bad\\nline ", err.getvalue())
+        self.assertNotIn("x" * 100, err.getvalue())
+
+
+class AVanishedHeadsFolderWithTagsFailsBeforeWritingStdout(Stubbed):
+    def test_cmd_list_writes_nothing_to_stdout_when_heads_vanished(self):
+        self.client.upload_file(self.rid, "/r/refs/tags", "v1", b"a" * 40, replace=False)
+        h = self.helper()
+        h.remote_name = "origin"
+        h.raw_url = "seafile://testlib/r"
+        out = io.StringIO()
+        with patch("git_remote_seafile.helper.read_advertised_refs", return_value=["refs/heads/main"]), \
+                contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(SeafileAPIError, "lists no branch"):
+                h.cmd_list(for_push=False)
+        self.assertEqual(out.getvalue(), "")
 
 
 class ADeletedRefThatCannotBeReadIsNotTakenForGone(Stubbed):

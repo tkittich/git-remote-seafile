@@ -3308,6 +3308,21 @@ class TestPushRefReadBack(unittest.TestCase):
         self.assertNotIn("ok refs/heads/main", out.getvalue())
         self.assertIn("may or may not have been written", out.getvalue())
 
+    def test_a_forced_push_onto_a_vanished_ref_that_is_nowhere_is_not_reported_ok(self):
+        remote = _FakeRemote()
+        h = make_helper()
+        h.client = remote
+        h.repo_id = "repo1"
+        h.repo_path = "/git-repo"
+        h._full_path = lambda p: f"/git-repo/{p.lstrip('/')}"
+        remote.upload_file = lambda *a, **kw: True
+        out, err = io.StringIO(), io.StringIO()
+        with patch("sys.stdout", out), patch("sys.stderr", err):
+            ok = h._publish_ref("refs/heads/main", "a" * 40, "b" * 40, force=True, lock=None)
+        self.assertFalse(ok)
+        self.assertNotIn("ok refs/heads/main", out.getvalue())
+        self.assertIn("may or may not have been written", out.getvalue())
+
 
 class TestAnAbsentLookingRefWhoseFolderCannotBeListed(unittest.TestCase):
     """Review 06cc623 (deepseek G2.1): the ref read as absent and the listing that

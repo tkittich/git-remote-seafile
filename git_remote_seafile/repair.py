@@ -207,7 +207,7 @@ def _read_tips(
                 sys.stderr.flush()
                 continue
             if not HEX_SHA_RE.fullmatch(sha):
-                sys.stderr.write(f"Warning: ignoring invalid SHA '{sha}' for ref '{ref_name}'\n")
+                sys.stderr.write(f"Warning: ignoring invalid SHA {sha[:80]!r} for ref '{ref_name}'\n")
                 sys.stderr.flush()
                 if unusable is not None:          # a ref that holds no commit id is broken: it must not end in "nothing to repair"
                     unusable.append((ref_name, f"its file does not hold a commit id ({sha[:40]!r}); delete it or push the branch again"))

@@ -86,10 +86,7 @@ def remember_record_mtimes(vault: Path, args: argparse.Namespace, *, dry_run: bo
     """Remember an explicit choice after a complete real run (never a default)."""
     if dry_run or not (args.record_mtimes or args.no_record_mtimes):
         return
-    _run(
-        ["git", "-C", str(vault), "config", "snapshot.mtimes", "0" if args.no_record_mtimes else "1"],
-        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    )
+    write_vault_setting(vault, "snapshot.mtimes", "0" if args.no_record_mtimes else "1")
 
 
 def _blobs_of_tree(git_dir: Path, work_tree: Path, rev: str) -> dict[str, str]:
@@ -267,7 +264,7 @@ def apply_recorded_mtimes(into: Path) -> tuple[int, int]:
         data = json.loads(record.read_text(encoding="utf-8"))
         files = data["files"]
         if not isinstance(files, dict):
-            return 0, 0
+            raise TypeError("files is not a mapping")
         # A record of another format is not read as this one: its stamps may mean something else
         # (the manifest is held to the same rule; review dfd2269, gemini-4-hydrogen-2-E2).  The
         # times are best effort, so they are counted as skipped, not applied.

@@ -306,7 +306,7 @@ run, which is a `Warning:` like any other (`--exit-warnings` exits 3 on it). The
 | `0` | Done (a warning may have been printed), or there was nothing to do. |
 | `1` | The run failed; `Error:` on stderr names why. |
 | `2` | The command line was wrong: an unknown flag, or flags that cannot be combined (`--no-push` with `--remote`). Under `--json` stdout is still one document. |
-| `3` | The run completed but printed a `Warning:`. **Only with `--exit-warnings`**: without it the same run exits `0`, as it always did. |
+| `3` | Incomplete result or `--exit-warnings`: a `--restore` / `--restore-drill` that left a file or name out or a `--payload-gc` where the newest snapshot needs a missing object exits `3` by default; other `Warning:` runs exit `3` only with `--exit-warnings`. |
 
 A scheduled job that must alert on anything unusual runs with `--json
 --exit-warnings`: stdout is then exactly one JSON line, so `jq -e '.status == "ok"'`

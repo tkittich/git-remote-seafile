@@ -4036,7 +4036,7 @@ def source_tracked_paths(source: Path) -> list[str]:
     exclude never drops source the user has committed: ``build`` also names
     ``tools/build/make.py``.
     """
-    if not (source / ".git").exists():
+    if not repository_at(source):
         return embedded_tracked_paths_walk(source)
     said = ask_repository(source, ["ls-files", "-z"], of_the_work_tree=True) or ""
     return [p for p in said.split("\0") if p] + embedded_tracked_paths(source)
@@ -5214,10 +5214,7 @@ def remember_record_mtimes(vault: Path, args: argparse.Namespace, *, dry_run: bo
     """Remember an explicit choice after a complete real run (never a default)."""
     if dry_run or not (args.record_mtimes or args.no_record_mtimes):
         return
-    _run(
-        ["git", "-C", str(vault), "config", "snapshot.mtimes", "0" if args.no_record_mtimes else "1"],
-        text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-    )
+    write_vault_setting(vault, "snapshot.mtimes", "0" if args.no_record_mtimes else "1")
 
 
 def _blobs_of_tree(git_dir: Path, work_tree: Path, rev: str) -> dict[str, str]:
@@ -5395,7 +5392,7 @@ def apply_recorded_mtimes(into: Path) -> tuple[int, int]:
         data = json.loads(record.read_text(encoding="utf-8"))
         files = data["files"]
         if not isinstance(files, dict):
-            return 0, 0
+            raise TypeError("files is not a mapping")
         # A record of another format is not read as this one: its stamps may mean something else
         # (the manifest is held to the same rule; review dfd2269, gemini-4-hydrogen-2-E2).  The
         # times are best effort, so they are counted as skipped, not applied.
@@ -10748,7 +10745,7 @@ def _restore(
         files += len(names)
     print(f"restored {files} files from {target} into {into}")
     # After a renamed, collided or excluded name the proof covers the files that were
-    # written, not the whole snapshot (AA14); the exit status is unchanged.
+    # written, not the whole snapshot (AA14); unholdable/differing/skipped exit 3.
     partial = bool(unholdable or as_text or names_differ or skipped)
     RUN_FACTS.update({"left_out": True} if unholdable or names_differ or skipped else {})          # not on the disk; a link written as its text is
     print(
@@ -11884,14 +11881,17 @@ def repository_at(path: Path) -> bool:
     as there: git is asked, and what git cannot read stops the run.
     """
     try:
+        path = Path(os.path.abspath(path))
         device = path.stat().st_dev
+        cross = os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM", "").strip().lower() not in ("", "0", "false", "no", "off")
         for folder in (path, *path.parents):
-            if os.name != "nt" and folder.stat().st_dev != device and not os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"):
+            if os.name != "nt" and folder.stat().st_dev != device and not cross:
                 return False
             dot = folder / ".git"
             if stat.S_ISREG(_mode_at(dot)):
                 text = dot.read_text(encoding="utf-8", errors="surrogateescape").strip()
-                if text.startswith("gitdir:") and stat.S_ISREG(_mode_at(folder / text[len("gitdir:"):].strip() / "HEAD")):
+                target = text[len("gitdir:"):].strip() if text.startswith("gitdir:") else ""
+                if target and stat.S_ISREG(_mode_at(folder / target / "HEAD")):
                     return True
                 if str(dot) not in _STALE_POINTERS_SAID:
                     _STALE_POINTERS_SAID.add(str(dot))

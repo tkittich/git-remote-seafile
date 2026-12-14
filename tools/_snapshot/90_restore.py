@@ -625,7 +625,7 @@ def _restore(
         files += len(names)
     print(f"restored {files} files from {target} into {into}")
     # After a renamed, collided or excluded name the proof covers the files that were
-    # written, not the whole snapshot (AA14); the exit status is unchanged.
+    # written, not the whole snapshot (AA14); unholdable/differing/skipped exit 3.
     partial = bool(unholdable or as_text or names_differ or skipped)
     RUN_FACTS.update({"left_out": True} if unholdable or names_differ or skipped else {})          # not on the disk; a link written as its text is
     print(

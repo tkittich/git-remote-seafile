@@ -323,7 +323,7 @@ def _start_worker(target: str, log_dir: Path, job_index: int) -> tuple:
     # cannot import `git_remote_seafile` from a checkout that was never
     # installed.  Prepend rather than replace: anything the caller already had
     # on PYTHONPATH (a sandbox hook, a virtualenv helper) must survive.
-    env = _like_a_fresh_machine(dict(os.environ), log_dir / "home")
+    env = _like_a_fresh_machine(dict(os.environ), log_dir / f"home-{job_index}")
     existing = env.get("PYTHONPATH", "")
     entries = [str(_TESTS), str(_ROOT)]
     if existing:

@@ -151,6 +151,7 @@ def _communicate(
     input_bytes: bytes | None,
     timeout: float | None,
     renew: "Callable[[], None] | None" = None,
+    env: "dict[str, str] | None" = None,
 ) -> tuple[bytes, bytes, int]:
     """Run *cmd* with piped output; kill it and raise TimeoutExpired on overrun.
 
@@ -167,6 +168,7 @@ def _communicate(
         stdin=subprocess.PIPE if input_bytes is not None else None,
         stdout=subprocess.PIPE,
         stderr=subprocess.PIPE,
+        env=env,
     )
     if renew is None:
         try:
@@ -205,6 +207,7 @@ def run_git(
     input_bytes: bytes | None = None,
     timeout: float | None | _TimeoutUnset = _UNSET,
     renew: "Callable[[], None] | None" = None,
+    env: "dict[str, str] | None" = None,
 ) -> tuple[bytes, bytes, int]:
     """Execute a git command and return (stdout, stderr, returncode).
 
@@ -220,7 +223,7 @@ def run_git(
     if isinstance(timeout, _TimeoutUnset):
         timeout = get_git_timeout()
     try:
-        return _communicate(["git"] + args, input_bytes, timeout, renew)
+        return _communicate(["git"] + args, input_bytes, timeout, renew, env=env)
     except subprocess.TimeoutExpired:
         raise GitError(
             f"git {' '.join(args)} did not finish within {timeout:g}s and was killed. "
@@ -530,6 +533,18 @@ def filter_existing_objects(shas: list[str] | str | None) -> list[str]:
     return existing
 
 
+def _c_messages_env() -> dict[str, str]:
+    """Environment with English git diagnostics while preserving ``LC_CTYPE``."""
+    env = dict(os.environ)
+    lc_all = env.get("LC_ALL", "")
+    if lc_all and lc_all not in ("C", "POSIX"):
+        env.setdefault("LC_CTYPE", lc_all)
+        env.pop("LC_ALL", None)
+    env["LC_MESSAGES"] = "C"
+    env["LANGUAGE"] = "C"
+    return env
+
+
 def _repo_git(*args: str) -> tuple[bytes, bytes, int]:
     """Run a git command against the *caller's* repository.
 
@@ -548,7 +563,7 @@ def _repo_git(*args: str) -> tuple[bytes, bytes, int]:
     except Exception:
         pass
     argv.extend(args)
-    return run_git(argv)
+    return run_git(argv, env=_c_messages_env())
 
 
 def is_shallow_repository() -> bool:
@@ -593,9 +608,10 @@ def remote_tracking_refs(remote: str) -> list[str]:
     ordinary clone, every ref for ``git clone --mirror``), since those are the refs
     a ``fetch --prune`` of an empty listing would delete.  Empty when *remote* is
     not a remote name (git passes the URL itself for an anonymous ``git fetch
-    <url>``), when git cannot answer, and of course when the clone tracks nothing
-    from it -- a first clone does not.  Only whether there are any matters to the
-    caller, so the count is capped.
+    <url>``), outside any git repository, and of course when the clone tracks nothing
+    from it -- a first clone does not.  Raises :class:`GitError` when git cannot
+    list the clone's tracking branches inside a repository.  Only whether there are
+    any matters to the caller, so the count is capped.
     """
     if not remote or "://" in remote or remote.startswith("-"):
         return []
@@ -603,8 +619,10 @@ def remote_tracking_refs(remote: str) -> list[str]:
         "for-each-ref", "--count=8", "--format=%(refname)", *_fetch_destinations(remote)
     )
     if code != 0:          # "could not list" is not "tracks nothing": the caller uses that to let a `fetch --prune` delete branches
-        if _repo_git("rev-parse", "--git-dir")[2] != 0:          # no clone here at all (`ls-remote` outside one): nothing to prune
-            return []
+        if not os.environ.get("GIT_DIR"):          # no clone here at all (`ls-remote` outside one): nothing to prune
+            _, rev_err, rev_code = _repo_git("rev-parse", "--git-dir")
+            if rev_code != 0 and b"not a git repository" in rev_err.lower():
+                return []
         raise GitError(f"git could not list this clone's tracking branches of '{remote}', so it cannot be told whether a prune would delete them: "
                        f"{err.decode('utf-8', errors='replace').strip()}")
     return [line for line in out.decode("utf-8", errors="replace").splitlines() if line.strip()]
@@ -673,7 +691,8 @@ def read_advertised_refs(remote: str, url: str) -> list[str]:
     refspec may be on the command line (a ``git clone --bare`` has none), and ``refs/tags/``
     is never a configured destination.  What the remote *did* advertise is the one fact that
     holds for every shape.  Keyed by the URL, so a remote pointed at another repository is not
-    judged by the old one's record.  Unreadable or foreign files read as no record.
+    judged by the old one's record.  Foreign URL records read as no record; unreadable files
+    raise :class:`GitError`.
     """
     path = advertised_record_path(remote)
     if path is None:
