@@ -17,6 +17,13 @@ from git_remote_seafile import client as client_module
 from git_remote_seafile.client import SeafileAPIError, SeafileClient
 
 
+def _no_wait_left_over(test):
+    """The wait after a 429 is shared by the process: a test that fakes ``sleep`` while an earlier test's wait is still pending spins."""
+    patcher = patch.object(client_module, "_COOLDOWN_UNTIL", 0.0)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 class _Throttle(BaseHTTPRequestHandler):
     protocol_version = "HTTP/1.1"
     hits = 0
@@ -35,6 +42,9 @@ class _Throttle(BaseHTTPRequestHandler):
 
 
 class TestRetryAfterIsCapped(unittest.TestCase):
+    def setUp(self):
+        _no_wait_left_over(self)
+
     def test_a_long_retry_after_is_not_slept_through_and_is_said_once(self):
         _Throttle.hits = 0
         server = ThreadingHTTPServer(("127.0.0.1", 0), _Throttle)
@@ -83,6 +93,9 @@ class _DeleteThrottle(BaseHTTPRequestHandler):
 class TestARenameIsSentAgainAfterAThrottle(unittest.TestCase):
     """fable-E2 (review 134c8af): the rename that publishes an object answered a bare False for a
     429, which the payload and LFS callers read as "that name is taken"."""
+    def setUp(self):
+        _no_wait_left_over(self)
+
 
     def test_a_429_is_waited_out_and_the_rename_goes_through(self):
         client = SeafileClient(server_url="http://127.0.0.1:9", token="t")
@@ -110,6 +123,9 @@ class TestAFolderCreateAndACopyAreSentAgainAfterAThrottle(unittest.TestCase):
     """AA23's other pools: a 429 on the create POST ended ``mkdir_p`` (the AA18 listing run died
     there), and one on a batch copy read as "refused".  A 429 refuses before acting, so both wait
     and send again; a create that landed (a timeout) is still never re-sent."""
+    def setUp(self):
+        _no_wait_left_over(self)
+
 
     def _client(self):
         client = SeafileClient(server_url="http://127.0.0.1:9", token="t")
@@ -151,6 +167,9 @@ class TestAFolderCreateAndACopyAreSentAgainAfterAThrottle(unittest.TestCase):
 class TestADeleteIsSentAgainAfterAThrottle(unittest.TestCase):
     """fable-E1 (AA44): the session never re-sends a DELETE, so the first 429 of a payload
     delete ended the run as "the server refused"; a 429 is the limiter refusing before it acted."""
+    def setUp(self):
+        _no_wait_left_over(self)
+
 
     def _client(self, answers):
         _DeleteThrottle.answers = list(answers)

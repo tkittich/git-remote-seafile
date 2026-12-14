@@ -76,7 +76,7 @@ class TestTheChangedMap(unittest.TestCase):
         # A one-line fix to tools/model_log.py ran all 1,129 tests: an unmapped tool is not shared code.
         got = gates.suite_for_changes(["tools/model_log.py"])
         self.assertIsNotNone(got)
-        self.assertLess(len(got), 12, got)          # the always-set and the few tests that name it, not the suite
+        self.assertLess(len(got), len(gates._ALWAYS) + 4, got)          # the always-set and the few tests that name it, not the suite
         self.assertNotIn("test_lfs", got)
         soak = gates.suite_for_changes(["tools/soak.py"])
         self.assertIn("test_soak", soak)
