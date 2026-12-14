@@ -148,6 +148,15 @@ M = [
     ("git_remote_seafile/snapshot/remote_ops.py", "if payload_upload._unchanged(work_tree, i[\"path\"], i[\"size\"], i[\"mtime_ns\"])]}", "]}", "tests.test_snapshot_payload.KeptBranchTests.test_a_large_file_that_is_nowhere_is_recorded_lost_and_the_branch_still_goes"),
     ("git_remote_seafile/snapshot/payload_upload.py", "            if _list_where_it_is(client, rid, base, sha, size, scratch):", "            if False:", "tests.test_snapshot_payload.KeptBranchTests.test_a_large_file_the_source_lost_comes_from_the_upload_the_failed_push_left"),
     ("git_remote_seafile/repolog.py", "            if stored != data and stored != first:", "            if False:", "tests.test_repolog.OurOwnEntryReadBackTests", "error_ok"),
+    ("git_remote_seafile/repolog.py", "        if head.state.log_base > seq:", "        if False:", "tests.test_round7_review.WhatFreezesWithTheRelease.test_an_entry_pruned_by_a_later_version_is_called_pruned_not_put_back"),
+    ("git_remote_seafile/repolog.py", "                if newer:\n                    return default\n                raise", "                raise", "tests.test_round7_review.WhatFreezesWithTheRelease.test_a_later_writers_new_shape_of_a_writers_field_is_still_read", "error_ok"),
+    ("git_remote_seafile/repolog.py", "        if newer:\n            raise NewerFormat(f\"log entry {seq} holds a shape", "        if False:\n            raise NewerFormat(f\"log entry {seq} holds a shape", "tests.test_round7_review.WhatFreezesWithTheRelease.test_a_later_writers_new_shape_of_a_readers_field_is_newer_not_damaged", "error_ok"),
+    ("git_remote_seafile/repolog.py", "    below = reader.newest_at_or_below(seq - 1, max(state.log_base, shards[0] * SHARD_SIZE))", "    below = reader.newest_at_or_below(seq - 1)", "tests.test_round7_review.WhatFreezesWithTheRelease.test_a_damaged_entry_at_the_base_does_not_send_the_reader_into_pruned_folders", "error_ok"),
+    ("git_remote_seafile/servertest.py", "            if isinstance(exc, SeafileConnectionError) or refused is None or refused.group(1) == \"429\":", "            if False:", "tests.test_round7_review.TheServerTest"),
+    ("git_remote_seafile/git_util.py", "[\"rev-list\", \"--objects\", \"--quiet\", \"--stdin\"], input_bytes=(\"\\n\".join(candidates) + \"\\n\").encode(\"ascii\"))", "[\"rev-list\", \"--objects\", \"--quiet\", *candidates])", "tests.test_round7_review.SizeAndQuiet.test_many_tips_are_not_put_on_a_command_line", "error_ok"),
+    ("git_remote_seafile/gc2.py", "        report.note(f\"{path} could not be deleted", "        (lambda *a: None)(f\"{path} could not be deleted", "tests.test_round7_review.SizeAndQuiet.test_a_delete_that_fails_is_said"),
+    ("git_remote_seafile/blob/cli_read.py", "if place is not None and place.foreign and not args.output and placement.risky(stored):", "if False:", "tests.test_sfblob_placement.ThePlacement.test_a_shared_store_makes_no_risky_empty_folder_by_itself"),
+    ("git_remote_seafile/client_files.py", "            _client()._start_cooldown(wait)\n", "", "tests.test_round7_review.BigMovesAndThrottles.test_a_429_on_a_copy_makes_every_thread_wait"),
 ]
 
 only = sys.argv[1:]

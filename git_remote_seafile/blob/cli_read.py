@@ -380,8 +380,14 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         for stored in inside:
             if stored == tgt.name and (tgt.contents or tgt.top):          # asked for what is in it: the folder itself is the destination, not ours to set
                 continue
+            if place is not None and place.foreign and not args.output and placement.risky(stored):          # a folder carries no writer: in a shared store no risky one is made by itself
+                p.note(f"Note: the empty folder {stored}/ is not made: the store is shared, and a folder like this is not made without knowing whose it is")
+                continue
             try:
                 dest_root, target = _destination(m, entry, tgt, args, stored, False, own)
+                if os.name == "nt" and len(str(target)) >= 248:
+                    from ..snapshot.payload_restore import extended_path
+                    dest_root, target = str(extended_path(Path(dest_root))), extended_path(Path(str(target)))
                 if args.dry_run:
                     continue
                 tpath = Path(str(target))

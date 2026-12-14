@@ -224,6 +224,7 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
     if len(lines) != 3 or lines[2] or hashlib.sha256(lines[0]).hexdigest().encode("ascii") != lines[1]:
         raise _Void()
     digest = lines[1].decode("ascii")
+    newer = False          # the entry asks writers for more than this version: what it cannot make out is then a newer shape, never damage
     # The checksum holds, so these are the bytes somebody meant to write: anything wrong from here on
     # is an error, never a reason to fall back to an older entry.
     try:
@@ -246,13 +247,23 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             # A field this version does not know, in an entry that says an older writer may write it: not something any writer produces.
             raise NewerFormat(f"log entry {seq} has fields this version does not know ({', '.join(sorted(extra))}): "
                               "upgrade git-remote-seafile to use this repository")
+        newer = write > WRITE_SUPPORTED
+
+        def of_writers(build: Callable[[], Any], default: Any) -> Any:          # a field only writers act on: a newer one's shape of it is left empty, and this version refuses to write
+            try:
+                return build()
+            except (ValueError, KeyError, TypeError, AttributeError):
+                if newer:
+                    return default
+                raise
+
         state = State(
             refs=dict(body["refs"]), head=body["head"], object_format=body["object_format"],
             packs=tuple(Pack(p["name"], p["size"], p["sha256"]) for p in body["packs"]),
             indexes=tuple(Listed(i["name"], i["sha256"]) for i in body["indexes"]),
-            retired=tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"]) for r in body["retired"]),
-            floor=body["floor"], lost=tuple(body["lost"]), broken=tuple(body["broken"]),
-            seen=_seen_list(body["seen"], newer=write > WRITE_SUPPORTED), taken_in=tuple(body["taken_in"]), log_base=body.get("log_base", 0), write=write, at=at,
+            retired=of_writers(lambda: tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"]) for r in body["retired"]), ()),
+            floor=of_writers(lambda: body["floor"], 0), lost=of_writers(lambda: tuple(body["lost"]), ()), broken=of_writers(lambda: tuple(body["broken"]), ()),
+            seen=of_writers(lambda: _seen_list(body["seen"], newer=newer), None), taken_in=of_writers(lambda: tuple(body["taken_in"]), ()), log_base=body.get("log_base", 0), write=write, at=at,
             by=body["by"][:200] if isinstance(body.get("by"), str) else "",
         )
         parent = body["parent"]
@@ -263,6 +274,8 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
                 raise NewerFormat(f"log entry {seq} holds a value this version does not know ({exc}) and asks writers for version {write}: upgrade git-remote-seafile to use this repository") from exc
             raise
     except (ValueError, KeyError, TypeError, AttributeError, RecursionError) as exc:
+        if newer:
+            raise NewerFormat(f"log entry {seq} holds a shape this version does not know ({type(exc).__name__}: {exc}): upgrade git-remote-seafile to use this repository") from exc
         raise LogDamaged(f"log entry {seq} cannot be understood ({type(exc).__name__}: {exc})") from exc
     return digest, parent, state
 
@@ -371,9 +384,9 @@ class _Reader:
             raise SeafileAPIError(f"log entry {seq} is listed at {size} bytes and the download gave {got}")
         return data
 
-    def newest_at_or_below(self, seq: int) -> "tuple[int, str, str, State] | None":
-        """The newest entry that is not void, looking down from *seq*."""
-        while seq >= 0:
+    def newest_at_or_below(self, seq: int, lowest: int = 0) -> "tuple[int, str, str, State] | None":
+        """The newest entry that is not void, looking down from *seq*, not below *lowest* (folders under a pruned log's base are gone)."""
+        while seq >= lowest:
             try:
                 return (seq, *self.entry(seq))
             except _Void:
@@ -402,7 +415,7 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
     missing = set(range(newest * SHARD_SIZE, top + 1)) - set(reader.sizes(newest))
     if missing:
         raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}")
-    found = reader.newest_at_or_below(top)
+    found = reader.newest_at_or_below(top, shards[0] * SHARD_SIZE)
     if found is None:
         if top < VOID_ONLY_MAX:
             # Every write so far was damaged on its way (a repository whose creation failed): there is no state yet, and the numbers
@@ -414,7 +427,9 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
         raise LogDamaged(f"log folder {state.log_base // SHARD_SIZE if state.log_base else 0} is missing from {repo_path}")
     if state.log_base and seq - 1 < state.log_base:          # the entry before the base was pruned with its folder: what it followed cannot be checked, and the base says so
         return Head(seq=seq, digest=digest, state=state, top=top)
-    below = reader.newest_at_or_below(seq - 1)
+    below = reader.newest_at_or_below(seq - 1, max(state.log_base, shards[0] * SHARD_SIZE))
+    if below is None and state.log_base:          # everything between the base and this entry is void: what it followed was pruned
+        return Head(seq=seq, digest=digest, state=state, top=top)
     expected = below[1] if below else ""
     if parent != expected:
         raise LogDamaged(f"log entry {seq} does not follow the entry before it")
@@ -465,6 +480,9 @@ def check_not_rolled_back(
     if head is not None and head.seq == seq and head.digest == digest:
         return
     if head is not None and head.seq > seq:
+        if head.state.log_base > seq:          # a newer version pruned the log: refused as before (it cannot be checked), and called what it is
+            raise LogRolledBack(f"the log entries before {head.state.log_base} were pruned by a newer version, so this clone cannot check what it saw at entry {seq}. "
+                                "If nobody restored the library, run `git-remote-seafile doctor <url> --accept-rollback` in this clone")
         try:
             if _Reader(client, repo_id, repo_path).entry(seq)[0] == digest:
                 return

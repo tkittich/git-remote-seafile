@@ -828,7 +828,7 @@ def tips_are_locally_complete(shas: list[str] | str) -> bool:
     if not candidates:
         return False
     try:
-        _out, _err, code = run_git(["rev-list", "--objects", "--quiet", *candidates])
+        _out, _err, code = run_git(["rev-list", "--objects", "--quiet", "--stdin"], input_bytes=("\n".join(candidates) + "\n").encode("ascii"))          # on stdin: many refs are too long for a command line
     except GitError:
         return False
     return code == 0

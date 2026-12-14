@@ -8,10 +8,11 @@ F3 and F6).  A server, a proxy or a setting that overwrites instead would let tw
 
 from __future__ import annotations
 
+import re
 import uuid
 
 from . import numbering
-from .client import SeafileClient
+from .client import SeafileAPIError, SeafileClient, SeafileConnectionError
 
 
 def write_once_problem(client: SeafileClient, repo_id: str, folder: str) -> "str | None":
@@ -31,8 +32,10 @@ def write_once_problem(client: SeafileClient, repo_id: str, folder: str) -> "str
             return "the server did not store a probe file as written, so nothing can be written here safely"
         try:
             client.upload_file(repo_id, folder, name, second, replace=False)
-        except Exception:                                    # a refusal is as good as a numbered copy
-            pass
+        except SeafileAPIError as exc:          # a refusal (a 4xx answer) is as good as a numbered copy; a dropped link, a 429 or a 5xx says nothing about what the server would have done
+            refused = re.search(r"HTTP (4\d\d)", str(exc))
+            if isinstance(exc, SeafileConnectionError) or refused is None or refused.group(1) == "429":
+                raise
         after = client.get_file_bytes(repo_id, path)
         if after != first:
             return ("the server overwrote a file that already existed although it was told not to: the repository log needs a server that keeps "

@@ -91,7 +91,10 @@ _SHARED = {
 #: Checked by the suite on any code change: message rules, the suite's shape, the
 #: generated tool, versions.
 _ALWAYS = ["test_message_style", "test_message_coverage", "test_suite_shape",
-           "test_snapshot_package", "test_version_consistency"]
+           "test_snapshot_package", "test_version_consistency",
+           # these read the sources as text and import nothing of them, so no import chain would ever choose them
+           "test_delete_inventory", "test_write_sites", "test_commit_callers", "test_quiet_failures", "test_cli_commands_say_how_they_write",
+           "test_newer_is_read_only", "test_guard_mutation_rows", "test_ratchets", "test_round3_format", "test_edge_cases", "test_proof_boundary"]
 #: Package modules that everything imports: a change that reaches one of them, through
 #: any chain of imports, runs the whole suite.
 _SHARED_STEMS = {"client", "git_util", "url"}

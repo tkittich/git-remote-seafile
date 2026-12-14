@@ -65,12 +65,13 @@ def copies(client: Any, repo_id: str, folder: str) -> "list[tuple[str, bool]]":
     folder = folder.rstrip("/")
     parent = _places(folder, 1)[0]
     names = {str(e["name"]) for e in _listing(client, repo_id, parent) if e.get("type") == "dir"}
+    first = _places(folder, 1)[1]
+    numbers = sorted({1 if name == first else int(name[len(first) + 1:]) for name in names
+                      if name == first or (name.startswith(first + "-") and name[len(first) + 1:].isdigit() and int(name[len(first) + 1:]) > 1)})          # any one may have been deleted
     found = []
-    n = 1
-    while _places(folder, n)[1] in names:
+    for n in numbers:
         path = f"{parent}/{_places(folder, n)[1]}"
         found.append((path, any(e["name"] == DONE_FILE for e in _listing(client, repo_id, path))))
-        n += 1
     return found
 
 

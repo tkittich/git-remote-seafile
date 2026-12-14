@@ -98,6 +98,20 @@ class ThePlacement(_Cli):
         self.assertTrue((self.home / "other/z.txt").exists())
         self.assertIn("written by bob@auth.local", err)                                           # only Bob's one file is left apart
 
+    def test_a_shared_store_makes_no_risky_empty_folder_by_itself(self):
+        (self.home / "kit" / "Startup").mkdir(parents=True)
+        (self.home / "kit" / "plain").mkdir()
+        (self.home / "kit" / "a.txt").write_bytes(b"x")
+        self.ok("put", "kit")
+        (self.home / "kit" / "a.txt").unlink()
+        (self.home / "kit" / "Startup").rmdir()
+        (self.home / "kit" / "plain").rmdir()
+        code, out, err = self.sf("get", "kit")
+        self.assertEqual(code, 0, err)
+        self.assertTrue((self.home / "kit" / "plain").is_dir())
+        self.assertFalse((self.home / "kit" / "Startup").exists())
+        self.assertIn("the empty folder kit/Startup/ is not made", out + err)
+
     @unittest.skipIf(os.name == "nt", "execute bits are a POSIX thing")
     def test_another_accounts_file_is_never_made_runnable(self):
         script = self.home / "docs" / "tool.sh"

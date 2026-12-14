@@ -209,7 +209,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                 settled[item.name].add(name)
                 continue
             if name.endswith("/"):
-                if _delete(client, repo_id, f"{base}/{name}"):
+                if _delete(client, repo_id, f"{base}/{name}", report):
                     report.deleted += 1
             else:
                 folder, _, last = f"{base}/{name}".rpartition("/")
@@ -255,7 +255,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         return
     for item in finished:
         report.forgotten += 1
-        if not _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{item.name}"):
+        if not _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{item.name}", report):
             report.note(f"the list file {item.name} could not be deleted; the sweep removes it once the floor has passed it")
     say(f"Forgot {report.forgotten} retired list(s), deleted {report.deleted} file(s).")
 
@@ -287,17 +287,23 @@ def _delete_batches(client: SeafileClient, repo_id: str, batches: "dict[str, lis
     return sent
 
 
-def _delete(client: SeafileClient, repo_id: str, path: str) -> bool:
-    """Delete one file, or one ``refs.pre2-`` folder; ``True`` when it is gone (a name that was already gone counts)."""
-    if path.endswith("/"):
-        return client.delete_entry(repo_id, path.rstrip("/"))
+def _delete(client: SeafileClient, repo_id: str, path: str, report: "Report") -> bool:
+    """Delete one file, or one ``refs.pre2-`` folder; ``True`` when it is gone (a name that was already gone counts).  A delete that fails is said in *report*, once."""
+    why = "the server did not accept it"
     try:
-        client.delete_file_checked(repo_id, path)
+        if path.endswith("/"):
+            if client.delete_entry(repo_id, path.rstrip("/")):
+                return True
+        else:
+            client.delete_file_checked(repo_id, path)
+            return True
     except NotAFileError:
-        return False
-    except Exception:
-        return False
-    return True
+        why = "it is a folder"
+    except Exception as exc:          # noqa: BLE001 - said, and the next gc tries again
+        why = str(exc)
+    if not any("could not be deleted and stays" in n for n in report.notes or []):
+        report.note(f"{path} could not be deleted and stays for the next gc ({why}); others may too")
+    return False
 
 
 def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, now: "float | None" = None, folders: bool = True) -> None:
@@ -350,7 +356,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         match = _START.search(name)
         if not match or name in named or name in retired_names or entry.get("type") == "dir":
             continue
-        if int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}"):
+        if int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}", report):
             report.swept += 1
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report)
     if folders:          # a folder is deleted whole: not by an account that may not see all of the library (W15; round 4, F3)
@@ -370,7 +376,7 @@ def _sweep_adopt_folders(client: SeafileClient, repo_id: str, base: str, floor: 
     for entry in top:
         name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
         match = _ADOPT.fullmatch(name)
-        if match and entry.get("type") == "dir" and int(match.group(1)) < floor and _delete(client, repo_id, f"{base}/{name}/"):
+        if match and entry.get("type") == "dir" and int(match.group(1)) < floor and _delete(client, repo_id, f"{base}/{name}/", report):
             report.swept += 1
 
 
@@ -391,14 +397,14 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
             parsed = payload2.parse_name(name)
             if parsed is None or name in named or name in retired_names or entry.get("type") == "dir":
                 continue
-            if parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}"):
+            if parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}", report):
                 report.swept += 1
     live_lists = {i.name for i in state.indexes} | {r.name for r in state.retired} | ({state.seen.name} if state.seen else set())          # a list file the head names (an index, any retired list) is never swept
     for entry in client.list_dir(repo_id, f"{base}/{lists2.FOLDER}", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
         match = re.fullmatch(r"(?:index|removed|replaced|retired|damaged|deleting|seen)-(\d+)-[0-9a-f]{8}", name)
         if match and name not in live_lists and name not in retired_names and int(match.group(1)) < state.floor \
-                and _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{name}"):
+                and _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{name}", report):
             report.swept += 1
 
 

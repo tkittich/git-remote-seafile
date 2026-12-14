@@ -20,6 +20,10 @@ def _client():
 
     return client
 
+#: names one server-side copy or move takes
+_ENTRIES_A_REQUEST = 50
+
+
 class _FileOpsMixin(ClientHost):
     """Operations on files and libraries: rename, copy, move, delete, zip downloads, history limits."""
 
@@ -115,6 +119,8 @@ class _FileOpsMixin(ClientHost):
         on CE 13.0: 20-30 ms for a 1,500-entry tree, 0 bytes added).  The
         destination directory must already exist and keeps the source names.
         """
+        if len(names) > _ENTRIES_A_REQUEST:          # here, so that no caller can forget
+            return all(self.copy_entries(repo_id, src_parent, list(names)[i:i + _ENTRIES_A_REQUEST], dst_parent) for i in range(0, len(names), _ENTRIES_A_REQUEST))
         url = f"{self.server_url}/api/v2.1/repos/sync-batch-copy-item/"
         body = {
             "src_repo_id": repo_id,
@@ -156,6 +162,8 @@ class _FileOpsMixin(ClientHost):
     def move_entries(self, repo_id: str, src_parent: str, names: "list[str]", dst_parent: str) -> bool:
         """Move named files of one folder into another folder of the same library in one commit (``sync-batch-move-item``; F9, F36).  A taken destination name is numbered, and a 200 does not say
         that anything moved: the caller proves by listing."""
+        if len(names) > _ENTRIES_A_REQUEST:          # here, so that no caller can forget
+            return all(self.move_entries(repo_id, src_parent, list(names)[i:i + _ENTRIES_A_REQUEST], dst_parent) for i in range(0, len(names), _ENTRIES_A_REQUEST))
         url = f"{self.server_url}/api/v2.1/repos/sync-batch-move-item/"
         body = {"src_repo_id": repo_id, "src_parent_dir": "/" + src_parent.strip("/"), "src_dirents": list(names), "dst_repo_id": repo_id, "dst_parent_dir": "/" + dst_parent.strip("/")}
         resp = self._send_waiting_out_a_throttle(lambda: self.session.post(url, json=body, timeout=self.timeout))
@@ -178,6 +186,7 @@ class _FileOpsMixin(ClientHost):
         For a request the session does not re-send on its own (a DELETE or a POST: after a
         timeout it may have landed).  A 429 refuses before acting, so the wait is safe.
         """
+        _client()._wait_cooldown()          # the wait any request of this process was told to make holds for this one too
         resp = send()
         for _ in range(3):
             if resp.status_code != 429:
@@ -188,7 +197,9 @@ class _FileOpsMixin(ClientHost):
                 wait = 1.0
             if wait != wait:      # "nan" parses; time.sleep would refuse it
                 wait = 1.0
+            _client()._start_cooldown(wait)
             time.sleep(min(max(wait, 0.0), _client().RETRY_AFTER_CAP_SECONDS))
+            _client()._wait_cooldown()
             resp = send()
         return resp
 
