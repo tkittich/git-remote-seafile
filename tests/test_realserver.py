@@ -263,11 +263,10 @@ class RealServerTests(unittest.TestCase):
         count = 1100
         self.client.mkdir_p(self.rid, many)
         with ThreadPoolExecutor(max_workers=8) as pool:
-            done = list(pool.map(
+            list(pool.map(          # an upload that is not made raises
                 lambda i: self.client.upload_file(self.rid, many, f"f{i:04d}.txt", b"x", replace=True),
                 range(count),
             ))
-        self.assertTrue(all(done))
         self.assertEqual(len(self.client.list_dir(self.rid, many)), count)
         # The endpoint ignores paging parameters rather than rejecting them, so
         # a reader that asked for "page 2" would get page 1 again.
