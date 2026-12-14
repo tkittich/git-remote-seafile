@@ -599,11 +599,12 @@ def remote_tracking_refs(remote: str) -> list[str]:
     """
     if not remote or "://" in remote or remote.startswith("-"):
         return []
-    out, _, code = _repo_git(
+    out, err, code = _repo_git(
         "for-each-ref", "--count=8", "--format=%(refname)", *_fetch_destinations(remote)
     )
-    if code != 0:
-        return []
+    if code != 0:          # "could not list" is not "tracks nothing": the caller uses that to let a `fetch --prune` delete branches
+        raise GitError(f"git could not list this clone's tracking branches of '{remote}', so it cannot be told whether a prune would delete them: "
+                       f"{err.decode('utf-8', errors='replace').strip()}")
     return [line for line in out.decode("utf-8", errors="replace").splitlines() if line.strip()]
 
 
@@ -677,15 +678,17 @@ def read_advertised_refs(remote: str, url: str) -> list[str]:
         return []
     try:
         lines = path.read_text(encoding="utf-8").splitlines()
-    except (OSError, UnicodeError):
+    except FileNotFoundError:
         return []
+    except (OSError, UnicodeError) as exc:          # a record that is there and cannot be read is not "nothing was advertised"
+        raise GitError(f"the record of what '{remote}' advertised cannot be read ({path}: {exc}); it guards a `fetch --prune`, so delete it only if the remote's branches may go") from None
     if not lines or lines[0] != f"url {_url_key(url)}":
         return []
     return [line for line in lines[1:] if line.startswith("refs/")]
 
 
 def write_advertised_refs(remote: str, url: str, names: list[str]) -> None:
-    """Remember the non-empty advertisement of *remote* (temp file and rename; failures are silent).
+    """Remember the non-empty advertisement of *remote* (temp file and rename; a failure is said and does not fail the fetch).
 
     A read-only git directory, a file in the way, a full disk: the record is a safety net, and
     a fetch that worked must not fail for want of it.  Rewritten only when it changed.
@@ -704,8 +707,9 @@ def write_advertised_refs(remote: str, url: str, names: list[str]) -> None:
         temp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
         temp.write_bytes(body.encode("utf-8"))
         os.replace(temp, path)
-    except OSError:
-        pass
+    except OSError as exc:
+        sys.stderr.write(f"Note: what '{remote}' advertised could not be recorded ({exc}), so a later `fetch --prune` of an emptied remote is guarded less\n")
+        sys.stderr.flush()
 
 
 def tracked_remote_names(remote: str) -> set[str]:

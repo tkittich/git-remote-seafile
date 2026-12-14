@@ -648,7 +648,7 @@ def _remove_tree(path: Path) -> None:
 def restore_drill(
     remote: str, branch: str, ref: str | None, sample: int, *, branch_explicit: bool,
     allow_low_disk: bool = False, allow_synced: bool = False,
-) -> None:
+) -> bool:
     """Restore into a temporary directory, check it, and delete it.
 
     The point is the answer to "would a restore work today", asked without the
@@ -672,9 +672,10 @@ def restore_drill(
     _remove_tree(scratch)
     verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial
                else "the snapshot restores byte-exact")
-    print(f"restore drill passed in {_fmt_elapsed(seconds)}: {verdict}, "
+    print(f"restore drill {'finished but NOT complete' if partial else 'passed'} in {_fmt_elapsed(seconds)}: {verdict}, "
           f"git fsck is clean and every {'downloaded' if partial else 'sampled'} payload file matches its SHA-256", flush=True)
     RUN_FACTS.update(drill_seconds=round(seconds, 1), sample=sample)
+    return partial
 
 
 def drill_sample(text: str) -> int:
@@ -689,9 +690,9 @@ def drill_sample(text: str) -> int:
 def restore_drill_command(args: argparse.Namespace) -> int:
     if not args.remote:
         raise SnapshotError("--restore-drill requires --remote <url>")
-    restore_drill(
+    partial = restore_drill(
         args.remote, args.branch or DEFAULT_BRANCH, args.ref, drill_sample(args.restore_drill),
         branch_explicit=bool(args.branch), allow_low_disk=args.allow_low_disk,
         allow_synced=args.allow_synced,
     )
-    return 0
+    return EXIT_WARNINGS if partial else 0

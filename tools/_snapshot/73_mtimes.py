@@ -273,7 +273,10 @@ def apply_recorded_mtimes(into: Path) -> tuple[int, int]:
         # times are best effort, so they are counted as skipped, not applied.
         if data.get("format") != _MTIMES_FORMAT:
             return 0, len(files)
-    except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError):
+    except FileNotFoundError:
+        return 0, 0
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError) as exc:
+        print(f"Warning: the record of file times cannot be read ({exc}); no modification time was restored", file=sys.stderr, flush=True)
         return 0, 0
     root = into.resolve()
     applied = skipped = 0

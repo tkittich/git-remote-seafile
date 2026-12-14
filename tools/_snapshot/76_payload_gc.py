@@ -624,7 +624,7 @@ def payload_gc(
         if unused or aside:
             print("\nnothing changed (report only); --payload-delete sets unused objects aside now "
                   "and deletes them once they have stayed aside and unused for the grace period")
-        return 0
+        return EXIT_WARNINGS if missing else 0          # a snapshot that cannot be restored is not a clean report
     if manifests == 0:
         raise SnapshotError(
             "found no payload manifest anywhere in the history, so every object would look "
@@ -696,4 +696,4 @@ def payload_gc(
     print(f"set aside {set_aside} unused object(s); deleted {deleted} object(s), "
           f"{human_bytes(freed)}; quota is released at once, disk after the library's history "
           f"expires and the server's GC runs")
-    return 0
+    return EXIT_WARNINGS if missing else 0

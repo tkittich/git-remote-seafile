@@ -142,7 +142,7 @@ def run_reported(
         if args.json:
             status = (
                 "failed" if rc in (EXIT_FAILED, EXIT_USAGE)
-                else "warnings" if warnings else "ok"
+                else "warnings" if warnings or rc == EXIT_WARNINGS else "ok"
             )
             document = {
                 "schema": 1,

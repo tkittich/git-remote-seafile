@@ -341,19 +341,30 @@ def _ensure_library(helper: Any, create: bool) -> str | None:
         return str(ex)
 
 
-def _doctor_history(helper: Any, set_history: int | None) -> None:
-    """Report (and with ``--set-history`` change) how long the library keeps history."""
+def _no_repository(helper: Any) -> "str | None":
+    """Why there is no repository here, or ``None``: a mistyped path used to read as a healthy, empty one."""
+    names = {str(entry.get("name")) for entry in helper.client.list_dir(helper.repo_id, helper.repo_path)}
+    if names & {"HEAD", "refs", "objects", "info", ".git-lock.d", ".git-lock.json"}:
+        return None
+    return "there is no repository at this URL. Check the library name and the path"
+
+
+def _doctor_history(helper: Any, set_history: int | None) -> bool:
+    """Report (and with ``--set-history`` change) how long the library keeps history; ``False`` when a change that was asked for was not made."""
+    done = True
     if set_history is not None:
         if helper.client.set_history_limit(helper.repo_id, set_history):
             print(f"[ ok ] the library now keeps {set_history} days of history")
         else:
             print(f"Warning: the server did not accept a history of {set_history} days; "
                   "set it in the web UI (Library settings -> History Setting)")
+            done = False
     level, text = history_finding(helper.client.get_history_limit(helper.repo_id))
     if level == "ok":
         print(f"[ ok ] {text}")
     elif level == "warn":
         print(f"Warning: {text}")
+    return done
 
 
 def _doctor_lfs() -> None:
@@ -448,7 +459,7 @@ def _doctor(url: str | None, *, upload_limit: bool = False, max_mib: int | None 
     if landed != PROBE_BYTES or not removed:
         return fail(f"write probe did not round-trip cleanly in {helper.repo_path}")
     ok(f"can write and delete in {helper.repo_path}")
-    _doctor_history(helper, set_history)
+    history_done = _doctor_history(helper, set_history)
     _doctor_lfs()
 
     try:
@@ -481,7 +492,7 @@ def _doctor(url: str | None, *, upload_limit: bool = False, max_mib: int | None 
         if code:
             return code
     print(f"Next: git remote add origin {url} && git push -u origin <branch>")
-    return 0
+    return 0 if history_done else 1
 
 
 def _doctor_upload_limit(helper: Any, max_mib: int | None) -> int:
@@ -686,6 +697,9 @@ def _cmd_test(rest: list[str]) -> int:
                 sha, _, name = line.partition(" ")
                 print(f"  {name} {sha}")
         print("Connection successful!")
+        missing = _no_repository(helper)
+        if missing:          # a new path before its first push is fine, so this is not a failure
+            print(f"Note: {missing}, if you expected one; the first push would create it here.")
 
         warnings = check_preflight_safety(helper.client, helper.library_name, helper.repo_path, push_mode=False)
         for w in warnings:
@@ -710,6 +724,9 @@ def _gc_tail(url: str, allow_low_disk: bool = False) -> int:
         from .config import RemoteConfig, remote_name_for_url
         from .gc import describe_size_delta, tail_merge
         helper = RemoteHelper("gc", url)
+        missing = _no_repository(helper)
+        if missing:
+            return _error(f"Error: {missing}.")
         res = tail_merge(
             helper.client, helper.repo_id, helper.repo_path,
             config=RemoteConfig.load(remote_name_for_url(url)),
@@ -790,6 +807,9 @@ def _cmd_gc(rest: list[str]) -> int:
         # A full gc mirrors only the refs it can list.  On Pro a folder
         # permission can hide refs from an account that is not the owner (ROADMAP
         # B2, measured); the tail merge prunes nothing, so only this path asks.
+        missing = _no_repository(helper)
+        if missing:
+            return _error(f"Error: {missing}.")
         if prune:      # it asks about the account itself, under the lock, and takes no override
             return _gc_prune(helper, url, grace, allow_low_disk)
         risk = None if "--allow-non-owner" in rest else helper.client.hidden_history_risk(
@@ -986,6 +1006,9 @@ def _cmd_lock_status(rest: list[str]) -> int:
     url = positional[0]
     try:
         helper = RemoteHelper("lock-status", url)
+        missing = _no_repository(helper)
+        if missing:
+            return _error(f"Error: {missing}.")
         lock = RemoteLock(helper.client, helper.repo_id, helper.repo_path)
         status = lock.get_status()
     except Exception as ex:
@@ -1029,6 +1052,9 @@ def _cmd_unlock(rest: list[str]) -> int:
     force = "--force" in rest
     try:
         helper = RemoteHelper("unlock", url)
+        missing = _no_repository(helper)
+        if missing:
+            return _error(f"Error: {missing}.")
         lock = RemoteLock(helper.client, helper.repo_id, helper.repo_path)
         was_locked = lock.unlock(force=force)
     except RepositoryLockedError as rle:

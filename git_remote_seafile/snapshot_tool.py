@@ -5405,7 +5405,10 @@ def apply_recorded_mtimes(into: Path) -> tuple[int, int]:
         # times are best effort, so they are counted as skipped, not applied.
         if data.get("format") != _MTIMES_FORMAT:
             return 0, len(files)
-    except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError):
+    except FileNotFoundError:
+        return 0, 0
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, AttributeError) as exc:
+        print(f"Warning: the record of file times cannot be read ({exc}); no modification time was restored", file=sys.stderr, flush=True)
         return 0, 0
     root = into.resolve()
     applied = skipped = 0
@@ -7435,7 +7438,7 @@ def payload_gc(
         if unused or aside:
             print("\nnothing changed (report only); --payload-delete sets unused objects aside now "
                   "and deletes them once they have stayed aside and unused for the grace period")
-        return 0
+        return EXIT_WARNINGS if missing else 0          # a snapshot that cannot be restored is not a clean report
     if manifests == 0:
         raise SnapshotError(
             "found no payload manifest anywhere in the history, so every object would look "
@@ -7507,7 +7510,7 @@ def payload_gc(
     print(f"set aside {set_aside} unused object(s); deleted {deleted} object(s), "
           f"{human_bytes(freed)}; quota is released at once, disk after the library's history "
           f"expires and the server's GC runs")
-    return 0
+    return EXIT_WARNINGS if missing else 0
 
 
 # -- Payload restore (see 75_payload.py) -------------------------------------------
@@ -10764,7 +10767,7 @@ def _remove_tree(path: Path) -> None:
 def restore_drill(
     remote: str, branch: str, ref: str | None, sample: int, *, branch_explicit: bool,
     allow_low_disk: bool = False, allow_synced: bool = False,
-) -> None:
+) -> bool:
     """Restore into a temporary directory, check it, and delete it.
 
     The point is the answer to "would a restore work today", asked without the
@@ -10788,9 +10791,10 @@ def restore_drill(
     _remove_tree(scratch)
     verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial
                else "the snapshot restores byte-exact")
-    print(f"restore drill passed in {_fmt_elapsed(seconds)}: {verdict}, "
+    print(f"restore drill {'finished but NOT complete' if partial else 'passed'} in {_fmt_elapsed(seconds)}: {verdict}, "
           f"git fsck is clean and every {'downloaded' if partial else 'sampled'} payload file matches its SHA-256", flush=True)
     RUN_FACTS.update(drill_seconds=round(seconds, 1), sample=sample)
+    return partial
 
 
 def drill_sample(text: str) -> int:
@@ -10805,12 +10809,12 @@ def drill_sample(text: str) -> int:
 def restore_drill_command(args: argparse.Namespace) -> int:
     if not args.remote:
         raise SnapshotError("--restore-drill requires --remote <url>")
-    restore_drill(
+    partial = restore_drill(
         args.remote, args.branch or DEFAULT_BRANCH, args.ref, drill_sample(args.restore_drill),
         branch_explicit=bool(args.branch), allow_low_disk=args.allow_low_disk,
         allow_synced=args.allow_synced,
     )
-    return 0
+    return EXIT_WARNINGS if partial else 0
 def link_text_equal(blob: bytes, actual: bytes, *, windows: "bool | None" = None) -> bool:
     """Whether a restored link's target is the one the snapshot holds.
 
@@ -12819,7 +12823,7 @@ def run_reported(
         if args.json:
             status = (
                 "failed" if rc in (EXIT_FAILED, EXIT_USAGE)
-                else "warnings" if warnings else "ok"
+                else "warnings" if warnings or rc == EXIT_WARNINGS else "ok"
             )
             document = {
                 "schema": 1,
@@ -12906,7 +12910,7 @@ def run_command(args: argparse.Namespace) -> int:
             check_paths_are_unsynced(
                 ("restore destination", into), allow_synced=args.allow_synced
             )
-            restore(
+            partial = restore(
                 args.remote,
                 into,
                 args.branch or DEFAULT_BRANCH,
@@ -12916,7 +12920,7 @@ def run_command(args: argparse.Namespace) -> int:
                 allow_low_disk=args.allow_low_disk,
             )
             RUN_FACTS.update(into=str(into), ref=args.ref or args.branch or DEFAULT_BRANCH)
-            return 0
+            return EXIT_WARNINGS if partial else 0          # something was left out: not a success, and not a failed restore
 
         if args.maintain and args.vault and not (args.source or args.source_positional):
             # Housekeeping works on the vault alone ("never touches the source tree"), so naming the vault is
