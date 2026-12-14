@@ -191,7 +191,11 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
         if why:
             p.line(f"  left alone: {x['path']} ({why})")
             continue
-        _delete_by_name(writer, x["path"])
+        try:
+            _delete_by_name(writer, x["path"])
+        except SeafileAPIError as exc:
+            p.line(f"  not deleted: {x['path']} ({exc})")
+            continue
         p.line(f"  deleted {x['path']}")
         deleted += 1
     return deleted

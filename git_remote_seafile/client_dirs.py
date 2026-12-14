@@ -156,10 +156,9 @@ class _DirectoryMixin(ClientHost):
                                      "This account is not the library's owner, so it is left for the owner to delete\n")
                     sys.stderr.flush()
                     continue
-                removed = (
-                    self.list_dir(repo_id, copy_path, fresh=True) == []
-                    and self.delete_entry(repo_id, copy_path)
-                )
+                removed = self.list_dir(repo_id, copy_path, fresh=True) == []
+                if removed:
+                    self.delete_entry(repo_id, copy_path)
             except (SeafileAPIError, requests.RequestException):
                 removed = False
             if not removed:

@@ -174,7 +174,7 @@ def sweep_probe_debris(client: Any, rid: str, directory: str, entries: list | No
                 or now - mtime < _PROBE_DEBRIS_SECONDS):
             continue
         try:
-            removed += bool(client.delete_entry(rid, f"{directory}/{name}"))
+            removed += client.remove_leftover(rid, f"{directory}/{name}")
         except Exception:
             pass
     return removed
@@ -248,7 +248,7 @@ def probe_link(remote: str, *, force: bool = False) -> dict[str, Any] | None:
     finally:
         for name in names:
             try:
-                client.delete_entry(rid, f"{directory}/{name}")
+                client.remove_leftover(rid, f"{directory}/{name}")
             except Exception:
                 pass  # a probe file left behind is ignored by every payload tool
 

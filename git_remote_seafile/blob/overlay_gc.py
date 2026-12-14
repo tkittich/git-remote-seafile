@@ -378,7 +378,8 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settle
             try:
                 hk.client.batch_delete_files(hk.store.repo_id, parent, names[k:k + DELETE_BATCH])
                 sent = True
-            except SeafileAPIError:
+            except SeafileAPIError as exc:
+                out.notes.append(f"a delete was refused and its files stay for the next run: {exc}")
                 break
         still: "set[str] | None" = None
         if sent:
@@ -458,7 +459,8 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
             continue                                                    # some of its objects are still waiting for a run to quarantine them
         try:
             hk.client.delete_file_checked(store.repo_id, f"{store.root}/{pf.path}")
-        except SeafileAPIError:
+        except SeafileAPIError as exc:
+            out.notes.append(f"a finished put's record was not removed: {exc}")
             continue
         out.pending_deleted.append(pf.path)
 
@@ -659,8 +661,12 @@ def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[],
             if e.get("type") == "dir" and str(e.get("name")) not in live:
                 folder = f"{store.root}/staging/{e['name']}"
                 size = sum(int(f.get("size") or 0) for f in (hk.client.list_dir_checked(store.repo_id, folder, fresh=True) or []))
-                if hk.client.delete_entry(store.repo_id, folder):
-                    removed, held = removed + 1, held + size
+                try:
+                    hk.client.delete_entry(store.repo_id, folder)
+                except SeafileAPIError as exc:
+                    out.notes.append(f"a staging folder was not removed: {exc}")
+                    continue
+                removed, held = removed + 1, held + size
         if removed:
             out.notes.append(f"removed {removed} staging folder{'s' if removed != 1 else ''} left by puts that did not finish ({held:,} bytes)")
     except (freshness.NotFresh, SeafileAPIError, StoreError):

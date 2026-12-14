@@ -326,7 +326,7 @@ def _commit_object(client: Any, rid: str, directory: str, temp: str, name: str, 
     renamed = bool(client.rename_entry(rid, temp_path, name))
     stored = payload_repair._holds_object(client.list_dir(rid, directory, fresh=True), name, size)
     if stored and not renamed:
-        client.delete_entry(rid, temp_path)
+        client.remove_leftover(rid, temp_path)
     return stored
 
 
@@ -452,20 +452,14 @@ def _upload_all(
                     except UploadSourceChangedError:
                         # The bytes sent were not the same on every attempt of a chunk: the file changed while it
                         # was being uploaded (RESUME.md D1 step 1-2).  Not a server failure: the queue goes on.
-                        try:
-                            worker.delete_entry(rid, f"{directory}/{name}")          # the own, never-named upload
-                        except Exception:
-                            pass
+                        worker.remove_leftover(rid, f"{directory}/{name}")          # the own, never-named upload
                         changed.append(f"{rel}: changed while it was being uploaded; run again")
                         changed_paths.append(rel)
                         return None
                     except UploadCorruptedError:
                         # The server stored a chunk one byte too long: not repairable in place, so the object is
                         # uploaded again under a new temporary name (RESUME.md D1; measured on CE 13.0).
-                        try:
-                            worker.delete_entry(rid, f"{directory}/{name}")
-                        except Exception:
-                            pass
+                        worker.remove_leftover(rid, f"{directory}/{name}")
                         if restart == UPLOAD_RESTARTS:
                             raise
                         name = payload2.object_name(sha, run.start)          # a new name, used once
@@ -478,12 +472,12 @@ def _upload_all(
             else:
                 clean = reader.complete and reader.hexdigest() == sha
             if not clean:
-                worker.delete_entry(rid, f"{directory}/{name}")
+                worker.remove_leftover(rid, f"{directory}/{name}")
                 changed.append(f"{rel}: changed while it was being uploaded; run again")
                 changed_paths.append(rel)
                 return None
             if not _stored(worker, rid, directory, name, size):
-                worker.delete_entry(rid, f"{directory}/{name}")
+                worker.remove_leftover(rid, f"{directory}/{name}")
                 failed.append(f"{rel}: the server does not list the object under its name at its size; the next run uploads it again")
             else:
                 with lock:
@@ -501,7 +495,7 @@ def _upload_all(
                 try:     # the half-sent upload; best effort, the floor sweep removes it anyway
                     cleaner = getattr(local, "client", None)
                     if cleaner is not None:
-                        cleaner.delete_entry(rid, f"{directory}/{name}")
+                        cleaner.remove_leftover(rid, f"{directory}/{name}")
                 except Exception:
                     pass
                 return ("throttled", text)

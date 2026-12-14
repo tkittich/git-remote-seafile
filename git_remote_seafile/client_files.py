@@ -6,6 +6,7 @@ Part of ``SeafileClient`` (``client.py``): this is a mixin of it, moved out with
 from __future__ import annotations
 
 from __future__ import annotations
+import sys
 import time
 from typing import Any, Callable
 from urllib.parse import quote, unquote, urlparse
@@ -22,6 +23,10 @@ def _client():
 
 #: names one server-side copy or move takes
 _ENTRIES_A_REQUEST = 100
+
+
+#: one note a process about leftovers that stay (``remove_leftover``)
+_LEFTOVER_SAID = False
 
 
 class _FileOpsMixin(ClientHost):
@@ -206,8 +211,14 @@ class _FileOpsMixin(ClientHost):
             resp = send()
         return resp
 
-    def delete_entry(self, repo_id: str, path: str) -> bool:
-        """Delete file or directory at path."""
+    def _not_done(self, what: str, resp: requests.Response) -> SeafileAPIError:
+        """The error of a request the server did not carry out, with its status: a caller decides by the number, never by the words."""
+        error = SeafileAPIError(f"could not {what}: HTTP {resp.status_code} {self._said(resp.text)}" + _denied_hint(resp, "write"))
+        error.http_status = resp.status_code
+        return error
+
+    def delete_entry(self, repo_id: str, path: str) -> None:
+        """Delete file or directory at path; raises when the server did not.  A name that is not there is answered 200."""
         clean_path = "/" + path.strip("/")
         # Seafile's /file/ endpoint deletes both files and directories,
         # while /dir/ returns 404 when deleting a file. Try /file/ first.
@@ -215,16 +226,32 @@ class _FileOpsMixin(ClientHost):
         resp = self._delete_waiting_out_a_throttle(url)
         if resp.status_code == 200:
             self._forget_dirs_under(repo_id, clean_path)
-            return True
+            return
         dir_url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
         resp_dir = self._delete_waiting_out_a_throttle(dir_url)
         if resp_dir.status_code == 200:
             self._forget_dirs_under(repo_id, clean_path)
-            return True
-        return False
+            return
+        raise self._not_done(f"delete {clean_path}", resp_dir)
 
-    def delete_file_checked(self, repo_id: str, path: str) -> bool:
-        """Delete a **file**: ``False`` when nothing is there, ``NotAFileError`` when a folder holds the name.
+    def remove_leftover(self, repo_id: str, path: str, *, file_only: bool = False) -> bool:
+        """Delete a leftover of this program's own, which nothing depends on: never raises.  ``False`` when it stays, which is said once a process."""
+        global _LEFTOVER_SAID
+        try:
+            if file_only:
+                self.delete_file_checked(repo_id, path)
+            else:
+                self.delete_entry(repo_id, path)
+        except (SeafileAPIError, requests.RequestException, OSError) as exc:
+            if not _LEFTOVER_SAID:
+                _LEFTOVER_SAID = True
+                sys.stderr.write(f"Note: a leftover file on the server could not be removed and stays: {path} ({exc}). It takes space until a later cleanup takes it\n")
+                sys.stderr.flush()
+            return False
+        return True
+
+    def delete_file_checked(self, repo_id: str, path: str) -> None:
+        """Delete a **file**: done when nothing is there, ``NotAFileError`` when a folder holds the name, ``SeafileAPIError`` when the server did not.
 
         ``delete_entry`` answers 200 for a missing name and, through ``/file/``, removes a whole folder tree (PROTOCOL.md F5, measured),
         so a delete that must never take a folder looks first (a fresh listing of the parent).  The look and the delete are two requests:
@@ -235,19 +262,20 @@ class _FileOpsMixin(ClientHost):
         entries = self.list_dir_checked(repo_id, parent or "/", fresh=True) or []
         entry = next((e for e in entries if e.get("name") == leaf), None)
         if entry is None:
-            return False
+            return
         if entry.get("type") == "dir":
             raise NotAFileError(f"{clean_path} is a folder, not a file: it is left alone")
-        return self.delete_entry(repo_id, clean_path)
+        self.delete_entry(repo_id, clean_path)
 
-    def batch_delete_files(self, repo_id: str, parent_dir: str, names: "list[str]") -> bool:
+    def batch_delete_files(self, repo_id: str, parent_dir: str, names: "list[str]") -> None:
         """Delete many named **files** of one folder in **one request** (``DELETE /api/v2.1/repos/batch-delete-item/``; one library commit for all of them; measured on CE 13.0.29: 60 files in
         0.08 s against 2.6 s one by one, and the server's trash lists each under its own name).  A name that is not there is ignored and the answer is still 200, and a folder of that name
-        would go with its tree: the caller names only files it saw listed and lists the folder again to see which went (round 28).  ``True`` when the server answered 200."""
+        would go with its tree: the caller names only files it saw listed and lists the folder again to see which went (round 28).  Raises when the server did not answer 200."""
         url = f"{self.server_url}/api/v2.1/repos/batch-delete-item/"
         body = {"repo_id": repo_id, "parent_dir": "/" + parent_dir.strip("/"), "dirents": list(names)}
         resp = self._send_waiting_out_a_throttle(lambda: self.session.delete(url, json=body, timeout=self.timeout))
-        return resp.status_code == 200
+        if resp.status_code != 200:
+            raise self._not_done(f"delete {len(names)} file(s) of {parent_dir}", resp)
 
     # ---- zip tasks (PROTOCOL F30, F32): many small files of one folder in one transfer ------------------------------------------------------
     def zip_task(self, repo_id: str, parent_dir: str, names: "list[str]") -> "tuple[str, str]":

@@ -452,10 +452,10 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     try:
         helper.client.upload_file(helper.repo_id, helper.repo_path, probe, PROBE_BYTES, replace=True)
         landed = helper.client.get_file_bytes(helper.repo_id, f"{helper.repo_path}/{probe}")
-        removed = helper.client.delete_entry(helper.repo_id, f"{helper.repo_path}/{probe}")
+        helper.client.delete_entry(helper.repo_id, f"{helper.repo_path}/{probe}")
     except Exception as ex:
         return fail(f"cannot write to {helper.repo_path}: {ex}")
-    if landed != PROBE_BYTES or not removed:
+    if landed != PROBE_BYTES:
         return fail(f"write probe did not round-trip cleanly in {helper.repo_path}")
     ok(f"can write and delete in {helper.repo_path}")
     try:

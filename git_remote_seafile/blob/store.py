@@ -593,7 +593,7 @@ class Store:
     def _drop(self, directory: str, temp: str) -> None:
         try:
             if any(e.get("name") == temp for e in self._list(directory)):
-                self.client.delete_entry(self.repo_id, f"{directory}/{temp}")
+                self.client.remove_leftover(self.repo_id, f"{directory}/{temp}")
         except Exception:
             pass          # a leftover temporary is harmless: payload's collector and the grace period remove it
 

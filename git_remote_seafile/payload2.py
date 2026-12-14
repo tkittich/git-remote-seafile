@@ -160,7 +160,7 @@ def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_
             else:
                 skipped += 1
     if candidates and not client.list_dir(repo_id, stage, fresh=True):
-        client.delete_entry(repo_id, stage)          # the folder this run made, empty
+        client.remove_leftover(repo_id, stage)          # the folder this run made, empty
     return adopted, skipped
 
 

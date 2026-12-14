@@ -280,8 +280,8 @@ def _delete_batches(client: SeafileClient, repo_id: str, batches: "dict[str, lis
         for start in range(0, len(wanted), DELETE_BATCH):
             chunk = wanted[start:start + DELETE_BATCH]
             try:
-                if client.batch_delete_files(repo_id, folder, chunk):
-                    sent += len(chunk)
+                client.batch_delete_files(repo_id, folder, chunk)
+                sent += len(chunk)
             except (SeafileAPIError, OSError) as exc:
                 report.note(f"{len(chunk)} file(s) of {folder} could not be deleted in one request ({exc}); the next gc tries again")
     return sent
@@ -289,17 +289,12 @@ def _delete_batches(client: SeafileClient, repo_id: str, batches: "dict[str, lis
 
 def _delete(client: SeafileClient, repo_id: str, path: str, report: "Report") -> bool:
     """Delete one file, or one ``refs.pre2-`` folder; ``True`` when it is gone (a name that was already gone counts).  A delete that fails is said in *report*, once."""
-    why = "the server did not accept it"
     try:
         if path.endswith("/"):
-            if client.delete_entry(repo_id, path.rstrip("/")):
-                return True
-        elif client.delete_file_checked(repo_id, path):
-            return True
-        else:          # "no" is also the answer for a name that was already gone: a listing says which
-            parent, _, leaf = path.rpartition("/")
-            if not any(e.get("name") == leaf for e in client.list_dir_checked(repo_id, parent or "/", fresh=True) or []):
-                return True
+            client.delete_entry(repo_id, path.rstrip("/"))
+        else:
+            client.delete_file_checked(repo_id, path)
+        return True
     except NotAFileError:
         why = "it is a folder, which a person has to look at"
     except Exception as exc:          # noqa: BLE001 - said, and the next gc tries again

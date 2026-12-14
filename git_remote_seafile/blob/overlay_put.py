@@ -416,10 +416,7 @@ class OverlayWriter:
             else:
                 cut.append(f"{folder}/{e['name']}")
         for c in cut:                                   # our own record, cut by a proxy: it is invalid for every reader and it stops freeing
-            try:
-                self.client.delete_file_checked(self.repo, self._folder(c))
-            except Exception:                           # noqa: BLE001 - best effort: the next read counts it
-                pass
+            self.client.remove_leftover(self.repo, self._folder(c), file_only=True)          # one that stays is counted by the next read
         if not copies:
             if error is not None:
                 raise StoreError(f"could not write {path}: {error}") from None
@@ -472,10 +469,7 @@ class OverlayWriter:
         if w is None:
             return
         for c in w.copies:
-            try:
-                self.client.delete_file_checked(self.repo, self._folder(c))
-            except SeafileAPIError:
-                pass
+            self.client.remove_leftover(self.repo, self._folder(c), file_only=True)
         if written is not None:
             written[:] = [x for x in written if x is not w]
 

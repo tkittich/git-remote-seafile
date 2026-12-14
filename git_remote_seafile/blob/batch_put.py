@@ -101,10 +101,7 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
     except SeafileAPIError as exc:
         why = str(exc)                                             # the single path takes what is not there
     finally:
-        try:
-            client.delete_entry(repo, staging)
-        except Exception:                                          # noqa: BLE001 - best effort: the housekeeper removes it
-            pass
+        client.remove_leftover(repo, staging)          # the housekeeper removes one that stays
     if len(moved) < len(items):                                    # said, not silent: the rest goes one request a file
         writer.notes.append(f"Note: {len(items) - len(moved):,} of {len(items):,} small files could not be sent in batches" + (f" ({why[:120]})" if why else "") + "; they go one at a time, which is slower")
     return moved

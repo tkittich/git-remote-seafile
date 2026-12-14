@@ -188,10 +188,7 @@ def _revert_one(store: "Store", folder: str, sha: str, hit: dict) -> bool:
         return False
     if h.hexdigest() != sha:
         # Read whole (a short body raises) and wrong: left here, the next rescue would give it the object's name unread.  It goes back to the trash it came from.
-        try:
-            client.delete_file_checked(store.repo_id, f"{folder}/{name}")
-        except SeafileAPIError:          # best effort: ``status --verify --deep`` finds wrong bytes under a name
-            pass
+        client.remove_leftover(store.repo_id, f"{folder}/{name}", file_only=True)          # one that stays is found by ``status --verify --deep``
         return False
     report = Recovery()
     _rename_back(store, folder, name, sha, entry, report)

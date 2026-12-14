@@ -131,7 +131,7 @@ class LFSTransferAgent:
         try:
             entries = self.client.list_dir(self.repo_id, parent_dir)
             if any(isinstance(e, dict) and e.get("name") == temp for e in entries):
-                self.client.delete_entry(self.repo_id, f"{parent_dir}/{temp}")
+                self.client.remove_leftover(self.repo_id, f"{parent_dir}/{temp}")
         except Exception:
             pass
 
