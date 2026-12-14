@@ -2,17 +2,19 @@
 
 Releases before 0.12 read and write ``refs/`` and ``objects/pack/``.  A repository in format 2 keeps its state in the
 log, so an old client that finds nothing, or something stale, must *fail* and not report an empty repository (its
-``fetch --prune`` would then delete every tracking branch).  Three things make it fail, measured against v0.3.3 to
-v0.10.23 and 0.11.3 (``keep_probes/review_draft5``):
+``fetch --prune`` would then delete every tracking branch).  Four things make it fail, measured against v0.3.3 to
+v0.10.23 and 0.11.3 (``keep_probes/review_draft5``) and every release (``tools/upgrade_matrix.py``):
 
-* a lock ticket that never expires, which 0.4 and later helpers obey;
+* a lock ticket that never expires, which 0.4.3 and later helpers obey;
+* a lock *file* that never expires, the one lock of 0.1, 0.2 and 0.4.0 to 0.4.2 (their pushes and gc stop; 0.1 and 0.2 still read the repository as empty; 0.7 and 0.8 delete it as clutter, but the ticket stops them,
+  and the next push of this version writes it again);
 * an **empty** file under ``refs/heads`` whose name is a Seafile conflict copy: old clients skip it by name, so
   ``refs/`` reads as empty, and an old payload gc (which takes no lock) refuses to act on a ``refs/`` that holds a
   conflict copy.  A marker with text in it is listed as a ref by v0.3.3;
 * a **valid** pack of no objects in ``objects/pack/``: with no pack there, old clients report an empty repository.  A
   junk file instead breaks their ``gc`` and every later fetch.
 
-Nothing here deletes or overwrites.  Whoever writes the log puts back what is missing.
+Nothing here deletes, and only a lock file that nobody holds any more is overwritten.  Whoever writes the log puts back what is missing.
 """
 
 from __future__ import annotations
@@ -31,6 +33,15 @@ MARKER_NAME = "UPGRADED do not delete (SFConflict upgrade 2026-12-11-00-00-00)"
 PLACEHOLDER_STEM = "pack-da39a3ee5e6b4b0d3255bfef95601890afd80709"
 TICKET_NONCE = "0" * 32
 TICKET_FOLDER = ".git-lock.d"
+LOCK_FILE = ".git-lock.json"
+#: constant, so a listing tells it from any other lock without a download; the time it names is in the year 2286
+LOCK_BODY = json.dumps({"owner": "upgraded to format 2 (0.12): do not remove", "machine": "format-2", "nonce": TICKET_NONCE, "timestamp": 9999999999, "lease": 900}).encode("utf-8")
+#: a lock is never taken to be held longer than this past its time stamp
+_LEASE_CAP = 900.0
+
+
+class UnreadableLock(ValueError):
+    """The old lock file holds something that is not a lock, so it cannot be told whether somebody holds it."""
 
 
 def empty_pack() -> bytes:
@@ -58,6 +69,28 @@ def _names(client: SeafileClient, repo_id: str, folder: str) -> "set[str]":
     return {e["name"] for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
 
 
+def take_lock_file(client: SeafileClient, repo_id: str, repo_path: str) -> "bool | None":
+    """Make the old single lock file the fence's: ``True`` if it was written now, ``False`` if it already was, ``None`` while an old version holds it (nothing is written then).
+    A lock nobody holds any more is overwritten; what is written is read back before it is believed."""
+    base = repo_path.rstrip("/")
+    listed = {e["name"]: e.get("size") for e in client.list_dir(repo_id, base or "/", fresh=True) if isinstance(e, dict)}
+    path = f"{base}/{LOCK_FILE}"
+    there = LOCK_FILE in listed
+    if there:
+        if listed[LOCK_FILE] == len(LOCK_BODY):
+            return False
+        data = client.get_file_bytes(repo_id, path, max_bytes=65536)
+        try:
+            lock = json.loads(data or b"")
+            ends = float(lock["timestamp"]) + min(float(lock.get("lease", _LEASE_CAP)), _LEASE_CAP)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            raise UnreadableLock(f"{path} cannot be read as a lock ({type(exc).__name__})") from exc
+        if not client.server_time_measured or client.get_server_time() < ends:          # this machine's clock must not decide that an old push is over
+            return None
+    client.upload_file(repo_id, base or "/", LOCK_FILE, LOCK_BODY, replace=there)
+    return True if client.get_file_bytes(repo_id, path, max_bytes=65536) == LOCK_BODY else None
+
+
 def put_ticket(client: SeafileClient, repo_id: str, repo_path: str) -> bool:
     """Write the lock ticket if it is not there; ``True`` if it was written now."""
     base = repo_path.rstrip("/")
@@ -68,7 +101,7 @@ def put_ticket(client: SeafileClient, repo_id: str, repo_path: str) -> bool:
 
 
 def put_back(client: SeafileClient, repo_id: str, repo_path: str) -> list[str]:
-    """Write whatever of the three is missing (never over anything); return what was written."""
+    """Write whatever of the four is missing (over nothing but a dead lock file); return what was written."""
     base = repo_path.rstrip("/")
     written: list[str] = []
     heads = _names(client, repo_id, f"{base}/refs/heads")
@@ -84,6 +117,11 @@ def put_back(client: SeafileClient, repo_id: str, repo_path: str) -> list[str]:
     if f"{TICKET_NONCE}.json" not in tickets:
         client.upload_file(repo_id, f"{base}/{TICKET_FOLDER}", f"{TICKET_NONCE}.json", ticket_body(), replace=False)
         written.append("the lock ticket")
+    try:
+        if take_lock_file(client, repo_id, base):          # held by an old version (``None``): its write, if any, is found by ``strays``
+            written.append("the lock file older versions obey")
+    except UnreadableLock as exc:
+        written.append(f"nothing over {LOCK_FILE}: {exc}")
     return written
 
 

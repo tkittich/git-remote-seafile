@@ -493,6 +493,9 @@ def run_command(args: argparse.Namespace) -> int:
                         )
                         late_failure = True
 
+        if remote and not args.no_push and not remote_ops.push_kept_branches(git_dir, source, remote, branch, jobs=args.payload_jobs):
+            late_failure = True
+
         # Remember only a run that got all the way through, so the first
         # successful run leaves the next one with nothing to type -- and a typo'd
         # --remote that failed to push does not become the vault's remote for

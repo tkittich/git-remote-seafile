@@ -25,7 +25,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
   - `sfblob free` sets a numbered copy aside under a name of its own and deletes it only after the object under its own name is proved. `status --repair` also dismisses late layers left by killed puts, and never deletes a record of a later format.
   - `upgrade` shows broken branches, large files already gone and a too-small quota before it locks anything. `repair` takes missing objects back from retired packfiles. `gc` deletes a folder at a time; the vault index is split over several files.
   - A repository written by a later version is read where possible and never changed or cleaned by this one; every writing command refuses before its first upload.
-  - The tips the last large-file cleanup saw moved out of the log entry into a list file. A repository on which a release candidate ran `payload gc --payload-delete` cannot be read by 0.12.0, and a release candidate cannot read one after 0.12.0 ran it: upgrade every machine that used a candidate. Older versions 0.1.x and 0.2.x are **not** stopped by the upgrade: remove them first (UPGRADING.md).
+  - The tips the last large-file cleanup saw moved out of the log entry into a list file. A repository on which a release candidate ran `payload gc --payload-delete` cannot be read by 0.12.0, and a release candidate cannot read one after 0.12.0 ran it: upgrade every machine that used a candidate. Older versions 0.1.x and 0.2.x still read an upgraded repository as empty: remove them first (UPGRADING.md).
 - **Upgrading keeps a way back:** `upgrade` and `sfblob upgrade` first copy the folder inside the library (`<name>.pre-0.12`), checked file by file; `upgrade --dry-run` says whether it would go through; `--no-backup` skips the copy. `sfblob get NAME -o -` writes one file to standard output.
 - **After round 4:** a vault with a broken branch upgrades; a log with only a damaged entry is no longer a dead end; list files are split, so a repository of any size upgrades and cleans; `sfblob get` writes nothing in place when the server does not say which account is asking; `get` and `ls` say when records of a newer version are not shown.
 - Removed: `lfs-setup --all-remotes` (set `lfs.standalonetransferagent` with `git config` if you mean it) and the `sfblob migrate` alias (the verb is `sfblob upgrade`).
@@ -57,6 +57,9 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 
 ### Upgrading
 - **`upgrade <library> --all`** finds every repository of a library, shows them (`--dry-run`) and converts the old ones; `sfblob` stores are listed. `upgrade` also says when something was pushed in the last hour and, for a snapshot vault, which machines take snapshots there and with which version; `doctor` names a backup copy that still takes quota.
+- **Versions 0.1, 0.2 and 0.4.0 to 0.4.2 can no longer push into an upgraded repository** (`upgrade` also takes their lock file, and waits for one that is held).
+- **One damaged download of the newest log entry no longer counts:** an entry is damaged only when two reads agree, so a good change cannot be passed over.
+- **Snapshots:** what a run sets aside because another machine got there first is now pushed to its own branch, with its large files, instead of advising a command that could not work.
 - **A branch that needs what an older cleanup had set aside (`objects/aside/`) is whole after `upgrade`,** not recorded as broken. Without a server `Date` header nothing is deleted by age, and `payload gc --payload-delete` says again when it has no record of an earlier run.
 
 ## [0.12.0rc8] - 2026-12-04

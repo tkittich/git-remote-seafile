@@ -537,6 +537,18 @@ def _upload_all(
     return sorted(set(changed_paths))
 
 
+def manifest_of(git_dir: Path, source: Path, commit: str) -> "dict[str, Any] | None":
+    """The large files *commit* names, in the shape a run's own manifest has; ``None`` when it names none."""
+    held = gitrun.git(git_dir, source, ["cat-file", "blob", f"{commit}:{PAYLOAD_MANIFEST}"], cwd=source, check=False)
+    if held.returncode != 0:
+        return None
+    try:
+        data = json.loads(held.stdout)
+    except (ValueError, RecursionError):
+        raise common.SnapshotError(f"the payload manifest of {commit[:12]} is unreadable") from None
+    return {"files": payload_manifest.check_manifest_shape(data)}
+
+
 def verify_payload_before_push(
     git_dir: Path,
     source: Path,
@@ -671,6 +683,15 @@ def end_of_push() -> None:
     payload2.reset()
 
 
+def _unlisted_paths(client: Any, rid: str, base: str, sha: str) -> "list[str]":
+    """Uploads of this object that no index lists: what a push that failed, or a run that was killed, left behind.  Trusted, like any copy, only once its bytes hash right."""
+    from git_remote_seafile import payload2
+    repo = repo_of(base)
+    entries = _api(lambda: client.list_dir(rid, f"{repo}/payload2/{sha[:2]}", fresh=True), "looking for an unlisted copy")
+    names = sorted(str(e.get("name")) for e in entries if e.get("type") != "dir")
+    return [payload2.object_path(repo, n) for n in names if (payload2.parse_name(n) or ("", 0))[0] == sha]
+
+
 def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str, wanted: dict[str, int], jobs: "int | None") -> set[str]:
     """Large files only a retired copy still holds: download each (checked against its hash and size) and upload it as a new object.
 
@@ -687,7 +708,7 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
     scratch = Path(tempfile.mkdtemp(prefix="grs-recover-"))
     try:
         for sha, size in wanted.items():
-            paths = [p for p in payload_restore.candidate_paths(client, rid, base, sha)]
+            paths = [p for p in payload_restore.candidate_paths(client, rid, base, sha)] + _unlisted_paths(client, rid, base, sha)
             if not paths:
                 continue
             dest = scratch / sha
@@ -696,7 +717,7 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
                 todo[sha] = {"path": sha, "size": size, "mtime_ns": payload_mtime(os.lstat(payload_restore.extended_path(dest)).st_mtime_ns), "sha256": sha}
         if not todo:
             return set()
-        print(f"bringing back {len(todo)} payload object(s) that a cleanup took out of use but that are still on the server", flush=True)
+        print(f"bringing back {len(todo)} payload object(s) that are still on the server but listed nowhere now", flush=True)
         _upload_all(client, rid, server_url, base, scratch, todo, jobs)
         after = _remote_objects(client, rid, base, {sha: item["size"] for sha, item in todo.items()})
         return {sha for sha, item in todo.items() if after.get(sha) == item["size"]}

@@ -664,7 +664,7 @@ reconciliation:
 | Local absent, or equal | Build on the remote tip. |
 | Local is an **ancestor** (behind) | Fast-forward, then build on the remote tip. |
 | Remote tip is an **ancestor** (ahead, snapshots taken offline) | Keep the local chain; the push fast-forwards. |
-| **Diverged** (both have new snapshots) | Keep this machine's on a branch of their own, `<branch>-kept-<id>`, and build on the remote tip. If the two share no snapshot at all, stop and change nothing. |
+| **Diverged** (both have new snapshots) | Keep this machine's on a branch of their own, `<branch>-kept-<id>`, build on the remote tip, and (in a run that pushes) push that branch too with its large files. If the two share no snapshot at all, stop and change nothing. |
 
 Two machines can also land between one run's fetch and its push. The loser sees
 a non-fast-forward rejection; because a snapshot is just a tree, it is

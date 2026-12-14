@@ -2,7 +2,26 @@
 
 What may change for you from one release to the next, newest first. Apart from the one `upgrade` step of 0.12 (below), there is no migration step and no state stored outside your libraries and the small local caches of `sfblob`: reinstall (see [User Guide section 5](USER_GUIDE.md#upgrading--version-compatibility)) and run `git-remote-seafile doctor`. Every entry says the same two things, what is stored and what is renamed, and then the behaviours that may surface on a workflow that already works. The full list of changes is in [CHANGELOG.md](CHANGELOG.md); running a mixed fleet of versions is covered in the [User Guide](USER_GUIDE.md#upgrading--version-compatibility).
 
-**Start here if you are moving to 0.12:** [Coming from 0.10](#coming-from-010) or [Coming from 0.11](#coming-from-011). The release-by-release notes are [further down](#release-by-release).
+**Start here if you are moving to 0.12:** [Coming from 0.10](#coming-from-010) or [Coming from 0.11](#coming-from-011). **Several repositories in one library?** Read [Upgrading a whole library](#upgrading-a-whole-library) first: one command does them all. The release-by-release notes are [further down](#release-by-release).
+
+## Upgrading a whole library
+
+One command looks through a library, shows every repository and snapshot vault in it, and converts the old ones after one question:
+
+```bash
+git-remote-seafile upgrade seafile://<library> --all --dry-run
+```
+
+```bash
+git-remote-seafile upgrade seafile://<library> --all
+```
+
+- **The dry run changes nothing.** It says which are old or already converted, what would stop one, how much quota the backup copies need in all, and which machines take snapshots into each vault.
+- **One that cannot be converted does not stop the others.** They are named at the end; run the same command again when that is put right.
+- **A repository is a folder with `objects/pack` and `refs/` or `log/`.** Other folders are not touched, backup copies are left alone, and nothing inside a repository or store is searched.
+- **`sfblob` stores are listed, not converted:** run `sfblob upgrade` for each on the machine that used it.
+- **Name a folder** (`seafile://<library>/<folder>`) to do only what is under it.
+- There is no command for all your libraries at once: a shared library may be in use by someone who has not updated.
 
 ## Coming from 0.10
 
@@ -119,25 +138,6 @@ The snapshot commands are the ones you have. For `git-remote-seafile`: `check-au
 
 The points under "What else behaves differently" above apply to you too.
 
-## Upgrading a whole library
-
-One command looks through a library, shows every repository and snapshot vault in it, and converts the old ones after one question:
-
-```bash
-git-remote-seafile upgrade seafile://<library> --all --dry-run
-```
-
-```bash
-git-remote-seafile upgrade seafile://<library> --all
-```
-
-- **The dry run changes nothing.** It says which are old or already converted, what would stop one, how much quota the backup copies need in all, and which machines take snapshots into each vault.
-- **One that cannot be converted does not stop the others.** They are named at the end; run the same command again when that is put right.
-- **A repository is a folder with `objects/pack` and `refs/` or `log/`.** Other folders are not touched, backup copies are left alone, and nothing inside a repository or store is searched.
-- **`sfblob` stores are listed, not converted:** run `sfblob upgrade` for each on the machine that used it.
-- **Name a folder** (`seafile://<library>/<folder>`) to do only what is under it.
-- There is no command for all your libraries at once: a shared library may be in use by someone who has not updated.
-
 ## Taking an upgrade back
 
 Before it changes anything, `upgrade` (and `sfblob upgrade`) copies the folder beside itself inside the library, checks every file and size, and says where: `proj` is also at `proj.pre-0.12`. No data is sent. The copy is a repository (or store) of the old version, as it was at the moment old versions were locked out. Tried on Seafile CE and Pro 13.0: 0.10.23 clones and pushes to the copy, and 0.11 uses a copied store.
@@ -162,7 +162,7 @@ A repository that is the whole library (`seafile://library`) is copied into the 
 - **A new repository format: run `git-remote-seafile upgrade <url>` once for each repository.** 0.12 keeps a repository's state in a log of write-once files instead of ref files and a lock, so two machines pushing at once cannot overwrite each other, and a delete can no longer remove something newer. **0.12 only reads a repository made by an earlier version; it refuses to push to one until it is upgraded**, and an upgraded repository stops working with every older version (they say so; none of them can damage it). So: update every machine that uses the repository first, then run the upgrade once, on any of them. It takes a few minutes, moves nothing by hand, can be run again if it stops, and cannot be undone; the old files stay for a month and then `gc` removes them (until then the repository counts twice against the library's quota). A snapshot vault's large files are copied inside the library too (next point). New repositories are made in the new format. There is no lock any more: `lock-status`, `unlock` and the `seafile.lock*` settings are gone.
 - **`upgrade` says which branches are already broken before it locks anything.** After it has read every packfile and before the lock and the rename that cannot be undone, it names the branches and tags that are already missing objects and asks whether to go on (`--yes` goes on). A large file an old snapshot named and nobody holds is still recorded as lost after the lock, and said then.
 - **Two names are gone:** `lfs-setup --all-remotes` (set `lfs.standalonetransferagent` with `git config`) and `sfblob migrate` (it is `sfblob upgrade`).
-- **Remove 0.1.x and 0.2.x first.** Those two cannot be stopped: they see an upgraded repository as empty and can push into it (they only add files; 0.12 refuses to push until `upgrade` takes them in, and their `fetch --prune` drops that clone's tracking branches). Measured against every tag from 0.1.0 to 0.7.2.
+- **Remove 0.1.x and 0.2.x first.** Their pushes and `gc` are refused after the upgrade (they obey a lock file it leaves), but they still see an upgraded repository as empty, so their `fetch --prune` drops that clone's tracking branches. Versions 0.7.0 to 0.8.7 delete that lock file when they try to push (they are refused all the same); until the next 0.12 push writes it again, a machine on 0.1, 0.2 or 0.4.0 to 0.4.2 could write. Such a write only adds files, 0.12 refuses to push until `upgrade` takes it in, and nothing is lost.
 - **How a machine that was not updated shows it.** Versions 0.3 to 0.11 cannot read an upgraded repository and none of them can damage it, but they do not name the cause: `ls-remote`, `clone`, `fetch` and `push` print that the repository "contains packfiles but no refs could be listed" and that this is "usually a transient server error", with a request to retry. Only their `gc` names the 0.12 ticket. If you see that message on one machine while the server is fine, that machine still runs an older version: update it.
 - **Large files of the snapshot tool move too.** `upgrade` copies a vault's large files inside the library (no data is sent), lists them in an index and keeps the old copies for a month. An older version cannot use the repository afterwards, including its `payload gc`. `payload gc --payload-delete` no longer sets objects aside and deletes them later: it takes them out of use at once (restore still finds them for a month), and `gc` deletes the files. `--payload-grace-days` is gone.
 - **`--exclude /name` (snapshot tool) means the top folder only in a new vault.** A vault that already remembers such a pattern keeps the old meaning until you run the command it prints; look at `--dry-run` first, because folders of that name below the top start to be uploaded.

@@ -206,7 +206,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 - Only format version 1 is written; a store written by a newer version is read-only.
 
 **What is stored**
-- Whole files, by content hash. A one-byte change in a 10 GiB file stores another 10 GiB; there is no chunk-level deduplication.
+- Whole files, by content hash. A changed file is uploaded whole again and counts in full against the quota. The server's disk grows by less: it stores files in blocks (8 MiB by default) and keeps one copy of equal blocks, so a byte changed in place or appended adds one block or less, while a byte inserted near the start shifts every block and adds the whole file (measured on Seafile CE 13.0).
 - No `mv`: a rename is a delete and a put of the same bytes, which uploads nothing.
 - Only the modification time and the executable bit are kept: no permissions, owners, ACLs or extended attributes. Symlinks and special files are skipped.
 - Windows-hostile names (`CON`, `a:b`) are stored but cannot be restored on Windows.

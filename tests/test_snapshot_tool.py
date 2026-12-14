@@ -1167,7 +1167,8 @@ class MultiMachineTests(_SnapshotFixture):
         self.assertEqual(rc, 0, out + err)
         kept = f"{BRANCH}-kept-{offline[:12]}"
         self.assertIn(f"are kept in the vault as branch '{kept}'", out)
-        self.assertIn(f"only in this vault, on branch '{kept}': they are not on the remote", out + err)
+        self.assertIn(f"are on branch '{kept}'", out + err)
+        self.assertEqual(_git(self.remote, "rev-parse", kept).stdout.strip(), offline, "the run pushes what it set aside")
         self.assertEqual(_git(vault_b, "rev-parse", kept).stdout.strip(), offline)
         self.assertEqual(_git(self.remote, "rev-parse", f"{BRANCH}^").stdout.strip(), a_tip)
 

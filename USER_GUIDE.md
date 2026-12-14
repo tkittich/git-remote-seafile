@@ -290,7 +290,7 @@ What may change for you in each release (newest first) is in **[UPGRADING.md](UP
 
 Two compatibility facts are worth knowing before upgrading a fleet:
 
-- **Older lock protocols are gone.** Since 0.12 there is no lock at all (section 12); a leftover `.git-lock.json` or `.git-lock.d/` folder from an old version is harmless clutter. After `upgrade` the one ticket left there is the fence that keeps old versions out. Do not run a v0.1–v0.3 helper against a repository that a newer one wrote.
+- **Older lock protocols are gone.** Since 0.12 there is no lock at all (section 12). After `upgrade` two files are left for older versions only, a ticket in `.git-lock.d/` and a `.git-lock.json`: they are what keeps those versions out, so do not delete them. A push of this version writes them again if they go missing.
 
 After `upgrade`, an older version refuses the repository (the fence: a marker file and a ticket it cannot get past) and none of them can damage it; update every machine first, then upgrade once.
 

@@ -4139,3 +4139,56 @@ class PayloadTuningTests(_PayloadFixture):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class KeptBranchTests(_PayloadFixture):
+    """What a run sets aside because another machine got there first goes to the remote with its large files (round 7, W82): the advice to push it by hand could not work."""
+
+    def diverge(self, source_still_has_it: bool, leftover_gone: bool = False) -> "tuple[bytes, str]":
+        """Machine B's push fails after its upload, machine A goes on, and B runs again."""
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        src_b, self.vault_b = self.case / "src-b", self.case / "vault-b"
+        shutil.copytree(self.src, src_b)
+        big3 = os.urandom(6000)
+        (src_b / "big3.bin").write_bytes(big3)
+        args = ("--vault", self.vault_b, "--remote", self.remote, "--payload-min-size", "1000")
+        self.stub.faults["upload_fail_path"] = "/pvault/log/"
+        rc, out, err = self.run_tool(src_b, *args)
+        self.assertNotEqual(rc, 0, "the push fails after the upload")
+        self.stub.faults.pop("upload_fail_path")
+        discarded = [line.split()[0] for line in _git(self.vault_b, "reflog", "--format=%H", "refs/heads/snapshot").splitlines()][1]
+        _git(self.vault_b, "update-ref", "refs/heads/snapshot", discarded)          # as if the run was killed before it rolled back
+        (self.src / "a2.txt").write_bytes(b"a2\n")
+        self.assertEqual(self.snapshot()[0], 0)
+        if not source_still_has_it:
+            (src_b / "big3.bin").unlink()
+        (src_b / "b2.txt").write_bytes(b"b2\n")
+        if leftover_gone:
+            files = self.stub.files[next(iter(self.stub.files))]
+            for path in [p for p in files if p.startswith(f"{self.objects}/{_sha(big3)[:2]}/{_sha(big3)}")]:
+                del files[path]
+        rc, out, err = self.run_tool(src_b, *args)
+        if leftover_gone:          # the set-aside branch cannot be sent: said, the run is not a success, and it stays in the vault
+            self.assertEqual(rc, 1, out + err)
+            self.assertIn("Warning: the set-aside branch snapshot-kept-", err)
+            self.assertEqual(self.remote_ref("refs/heads/snapshot"), _git(self.vault_b, "rev-parse", "snapshot").strip(), "the run's own snapshot went")
+            return big3, f"snapshot-kept-{discarded[:12]}"
+        self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("push origin", out + err)
+        return big3, f"snapshot-kept-{discarded[:12]}"
+
+    def check_restores(self, big3: bytes, kept: str) -> None:
+        rc, out, err, into = self.restore("kept", "--branch", kept)
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "big3.bin").read_bytes(), big3)
+
+    def test_it_is_pushed_with_its_large_files_from_the_source(self):
+        self.check_restores(*self.diverge(source_still_has_it=True))
+
+    def test_one_that_cannot_be_sent_is_said_and_stays(self):
+        _big3, kept = self.diverge(source_still_has_it=False, leftover_gone=True)
+        self.assertTrue(_git(self.vault_b, "rev-parse", kept).strip())
+
+    def test_a_large_file_the_source_lost_comes_from_the_upload_the_failed_push_left(self):
+        self.check_restores(*self.diverge(source_still_has_it=False))

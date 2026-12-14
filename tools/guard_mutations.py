@@ -136,6 +136,12 @@ M = [
     ("git_remote_seafile/upgrade2.py", "        try:\n            not_overtaken()\n        except _AlreadyUpgraded:\n            return", "        try:\n            pass\n        except _AlreadyUpgraded:\n            return", "tests.test_upgrade_unhappy.ASecondMachine.test_it_makes_no_copy_of_what_the_first_already_converted"),
     ("git_remote_seafile/upgrade_all.py", "                if folder != start.rstrip(\"/\"):", "                if True:", "tests.test_upgrade_unhappy.TheLibraryItselfAsARepository"),
     ("git_remote_seafile/blob/cli_setup.py", "            if store.locked_now():", "            if False:", "tests.test_upgrade_unhappy.TwoMachinesAtAStore", "error_ok"),
+    ("git_remote_seafile/repolog.py", "            if again == data:\n                raise\n", "            if True:\n                raise\n", "tests.test_repolog.OneBadDownloadTests"),
+    ("git_remote_seafile/repolog.py", "        if stored is not None and stored != data:", "        if False:", "tests.test_repolog.OneBadDownloadTests.test_a_read_back_damaged_once_is_still_our_own_entry"),
+    ("git_remote_seafile/repolog.py", "        except TooLarge as exc:", "        except ZeroDivisionError as exc:", "tests.test_repolog.OneBadDownloadTests.test_an_entry_too_large_once_inflated_is_a_newer_one_and_never_passed_over"),
+    ("git_remote_seafile/upgrade2.py", "                if fence2.take_lock_file(client, repo_id, base) is not None:\n                    return", "                if True:\n                    return", "tests.test_upgrade_unhappy.TheSingleLockFile.test_a_live_one_is_waited_for"),
+    ("git_remote_seafile/fence2.py", "        if not client.server_time_measured or client.get_server_time() < ends:", "        if False:", "tests.test_fence2.SingleLockFileTests.test_a_live_lock_of_an_old_version_is_left_alone_by_a_push"),
+    ("git_remote_seafile/upgrade2.py", "skip=(fence2.TICKET_FOLDER, fence2.LOCK_FILE), say=say", "skip=(fence2.TICKET_FOLDER,), say=say", "tests.test_upgrade_unhappy.TheSingleLockFile.test_it_is_taken_and_the_copy_from_before_has_none", "error_ok"),
 ]
 
 only = sys.argv[1:]

@@ -239,3 +239,43 @@ class TheRepositoryIsStillThere(Unhappy):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TheSingleLockFile(Unhappy):
+    """Versions 0.1, 0.2 and 0.4.0 to 0.4.2 lock with ``.git-lock.json``: the upgrade takes it, and never from somebody who holds it."""
+
+    lock = f"{REPO}/.git-lock.json"
+
+    def held(self, age: float = 0.0, lease: int = 60) -> bytes:
+        import json
+        import time
+        return json.dumps({"owner": "x", "machine": "m", "timestamp": time.time() - age, "lease": lease}).encode()
+
+    def test_it_is_taken_and_the_copy_from_before_has_none(self):
+        self.go()
+        self.assertEqual(self.files[self.lock], fence2.LOCK_BODY)
+        self.assertNotIn(f"{REPO}.pre-0.12/.git-lock.json", self.files, "the way back must not be locked")
+
+    def test_a_dead_one_left_behind_is_replaced(self):
+        self.files[self.lock] = self.held(age=3600)
+        self.go()
+        self.assertEqual(self.files[self.lock], fence2.LOCK_BODY)
+
+    def test_a_live_one_is_waited_for(self):
+        self.files[self.lock] = self.held()
+        waited: "list[float]" = []
+
+        def sleep(seconds):
+            waited.append(seconds)
+            self.assertNotEqual(self.files[self.lock], fence2.LOCK_BODY, "not taken while it is held")
+            del self.files[self.lock]          # the old push ends and releases it
+
+        upgrade2.upgrade(self.client, self.rid, REPO, say=self.said.append, sleep=sleep)
+        self.assertTrue(waited)
+        self.assertEqual(self.files[self.lock], fence2.LOCK_BODY)
+
+    def test_one_that_cannot_be_read_stops_the_upgrade_before_anything_is_changed(self):
+        self.files[self.lock] = b"not json"
+        with self.assertRaisesRegex(upgrade2.UpgradeError, r"\.git-lock\.json"):
+            self.go()
+        self.assertIn(f"{REPO}/refs/heads/main", self.files, "nothing was moved")

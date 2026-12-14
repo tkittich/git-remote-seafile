@@ -193,7 +193,7 @@ def _merge_sources(sources: "list[dict[str, str]]", walk: _Walk) -> "tuple[dict[
 
 def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: Callable[[str], None],
                           sleep: Callable[[float], None] = time.sleep) -> None:
-    """Wait until no other ticket holds the lock within its lease: an old push or gc in flight must end before the refs are moved."""
+    """Wait until no older version holds the lock (a ticket, or the single lock file, within its lease): an old push or gc in flight must end before the refs are moved."""
     folder = f"{base}/{fence2.TICKET_FOLDER}"
     deadline = time.time() + LEASE_CAP + 60
     said = False
@@ -216,8 +216,16 @@ def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: C
                                    "delete that ticket file in the library's web interface, then upgrade again")
             if holding and ends > now:
                 wait = max(wait, ends - now)
-        if wait <= 0:
-            return
+        if wait <= 0:          # no ticket is held: take the one lock file of 0.1 to 0.4.2 too, unless one of those holds it now
+            try:
+                if fence2.take_lock_file(client, repo_id, base) is not None:
+                    return
+            except fence2.UnreadableLock as exc:
+                raise UpgradeError(f"{exc}, so it cannot be told whether an older version is pushing now; if none is, delete that file in the library's web interface, then upgrade again") from exc
+            if not client.server_time_measured:
+                raise UpgradeError(f"the server sends no Date header, so it cannot be told whether {base}/{fence2.LOCK_FILE} is still held; if no older version is running, "
+                                   "delete that file in the library's web interface, then upgrade again")
+            wait = 5.0
         if time.time() > deadline:
             raise UpgradeError(f"an older version has held the repository's lock for longer than a lease can last; the ticket files are in {folder}: delete the stale ones in the library's web interface, then upgrade again")
         if not said:
@@ -347,7 +355,7 @@ def room_needed(client: SeafileClient, repo_id: str, base: str, no_backup: bool)
     if "payload" in root:
         needed += sum(_old_payload_sizes(client, repo_id, base).values())
     if not no_backup and not any(n.startswith("refs.pre2-") for n in root):
-        needed += backup.total(backup.tree(client, repo_id, base, (fence2.TICKET_FOLDER,)))
+        needed += backup.total(backup.tree(client, repo_id, base, (fence2.TICKET_FOLDER, fence2.LOCK_FILE)))
     return needed
 
 
@@ -563,7 +571,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             refusal, history_warning = way_back(client.get_history_limit(repo_id))
             warnings.append("no copy is made (--no-backup): " + (refusal or history_warning or "only the library's history could take this upgrade back"))
         elif not pre2:          # a stopped run that moved the folders has its copy already, or cannot have one
-            backup_bytes = backup.total(backup.tree(client, repo_id, base, (fence2.TICKET_FOLDER,)))
+            backup_bytes = backup.total(backup.tree(client, repo_id, base, (fence2.TICKET_FOLDER, fence2.LOCK_FILE)))
         if missing:
             shown = ", ".join(missing[:5]) + (f" and {len(missing) - 5} more" if len(missing) > 5 else "")
             warnings.append(f"{len(missing)} branch(es) or tag(s) are already missing objects ({shown}); they will be recorded as broken, and nothing can bring the objects back")
@@ -612,7 +620,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
                     say("Warning: a stopped upgrade left no complete backup copy, and the folder is partly converted now; only the library's history could take it back.")
             else:
                 try:
-                    copied = backup.copy(client, repo_id, base, skip=(fence2.TICKET_FOLDER,), say=say, confirm=not_overtaken)
+                    copied = backup.copy(client, repo_id, base, skip=(fence2.TICKET_FOLDER, fence2.LOCK_FILE), say=say, confirm=not_overtaken)
                 except _AlreadyUpgraded:
                     return "Another machine finished the upgrade first: nothing more to do here. An unfinished copy may be beside the repository; delete it."
                 except SeafileAPIError as exc:

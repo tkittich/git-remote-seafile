@@ -252,6 +252,68 @@ class UnreliableServerTests(Base):
                 self.head()
 
 
+class OneBadDownloadTests(Base):
+    """An entry is damaged only when two reads of it give the same damaged bytes (round 7, W81): one bad download must not drop a change or wedge the log."""
+
+    def flip_once(self, seq: int, client=None):
+        client = client or self.client
+        real = client.get_file_bytes
+        state = {"done": False}
+
+        def once(rid, path, **kw):
+            data = real(rid, path, **kw)
+            if not state["done"] and path == self.path(seq) and data:
+                state["done"] = True
+                return data[:10] + bytes([data[10] ^ 1]) + data[11:]          # the same length, one bit
+            return data
+
+        return patch.object(client, "get_file_bytes", once)
+
+    def test_a_writer_whose_read_of_the_head_was_damaged_once_keeps_the_change_in_it(self):
+        self.commit("refs/heads/main", A)
+        self.commit("refs/heads/feature", B)
+        with self.flip_once(1):
+            self.commit("refs/heads/other", C)
+        self.assertEqual(sorted(self.head().state.refs), ["refs/heads/feature", "refs/heads/main", "refs/heads/other"])
+
+    def test_a_reader_with_one_damaged_download_does_not_go_back_to_the_older_state(self):
+        self.commit("refs/heads/main", A)
+        self.commit("refs/heads/main", B)
+        with self.flip_once(1):
+            self.assertEqual(self.head().state.refs["refs/heads/main"], B)
+
+    def test_two_damaged_reads_that_differ_stop_and_void_nothing(self):
+        self.commit("refs/heads/main", A)
+        self.commit("refs/heads/main", B)
+        real = self.client.get_file_bytes
+        bit = [0]
+
+        def always_differently(rid, path, **kw):
+            data = real(rid, path, **kw)
+            if path == self.path(1):
+                bit[0] += 1
+                return data[:10] + bytes([data[10] ^ bit[0]]) + data[11:]
+            return data
+
+        with patch.object(self.client, "get_file_bytes", always_differently):
+            with self.assertRaisesRegex(SeafileAPIError, "two downloads"):
+                self.head()
+
+    def test_a_read_back_damaged_once_is_still_our_own_entry(self):
+        self.commit("refs/heads/main", A)
+        with self.flip_once(1):
+            won = self.commit("refs/heads/main", B)
+        self.assertEqual(won.seq, 1)
+        self.assertEqual(self.log_names(), [self.path(0), self.path(1)], "the change was not written a second time")
+
+    def test_an_entry_too_large_once_inflated_is_a_newer_one_and_never_passed_over(self):
+        import gzip
+        self.commit("refs/heads/main", A)
+        self.files[self.path(1)] = gzip.compress(b"x" * (repolog.MAX_ENTRY_BYTES + 10))
+        with self.assertRaisesRegex(repolog.NewerFormat, "larger than"):
+            self.head()
+
+
 class DamagedLogTests(Base):
     def fill(self, n: int) -> None:
         for i in range(n):

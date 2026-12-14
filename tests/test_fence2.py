@@ -93,6 +93,44 @@ class CreationTests(FenceCase):
         self.assertIn(f"{REPO}/.git-lock.d/{fence2.TICKET_NONCE}.json", self.files)
 
 
+class SingleLockFileTests(FenceCase):
+    """Versions 0.1, 0.2 and 0.4.0 to 0.4.2 lock with one file and never see the ticket (round 7 and the release sweep, W83)."""
+
+    lock = f"{REPO}/{fence2.LOCK_FILE}"
+
+    def test_a_new_repository_has_it_and_it_does_not_run_out(self):
+        import json
+        self.push()
+        self.assertEqual(self.files[self.lock], fence2.LOCK_BODY)
+        body = json.loads(fence2.LOCK_BODY)
+        self.assertGreater(body["timestamp"], 7e9)
+
+    def test_a_push_writes_it_again_and_says_so(self):
+        self.push()
+        del self.files[self.lock]
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        done = self.push()
+        self.assertIn("has been written again", done.stderr)
+        self.assertEqual(self.files[self.lock], fence2.LOCK_BODY)
+
+    def test_a_dead_lock_an_old_version_left_is_replaced(self):
+        self.push()
+        self.files[self.lock] = b'{"owner": "x", "machine": "m", "timestamp": 1000.0, "lease": 60}'
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.push()
+        self.assertEqual(self.files[self.lock], fence2.LOCK_BODY)
+
+    def test_a_live_lock_of_an_old_version_is_left_alone_by_a_push(self):
+        import json
+        import time
+        self.push()
+        held = json.dumps({"owner": "x", "machine": "m", "timestamp": time.time(), "lease": 60}).encode()
+        self.files[self.lock] = held
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.push()
+        self.assertEqual(self.files[self.lock], held, "an old push in flight keeps its lock")
+
+
 class StrayTests(FenceCase):
     def refused(self, why: str):
         commit_file(self.src, "b.txt", "two\n", "second", self.env)
@@ -145,7 +183,11 @@ def _export(tag: str, into: pathlib.Path) -> bool:
 class OldClientTests(unittest.TestCase):
     """Every operation of a released version fails and changes nothing in a repository that holds the fence."""
 
-    def old_tag(self, tag: str) -> None:
+    def old_writer(self, tag: str) -> None:
+        """The oldest releases read a fenced repository as empty, so only what writes is asked of them: push and gc fail and change nothing."""
+        self.old_tag(tag, writes_only=True)
+
+    def old_tag(self, tag: str, writes_only: bool = False) -> None:
         work = pathlib.Path(tempfile.mkdtemp(prefix=f"grs-old-{tag}-"))
         self.addCleanup(remove_tree, work)
         code = work / "code"
@@ -170,6 +212,12 @@ class OldClientTests(unittest.TestCase):
         before = dict(files)
         tracking = run_git(["for-each-ref", "refs/remotes"], work / "oldclone", env).stdout
 
+        if writes_only:
+            commit_file(src, "z.txt", "z\n", "three", env)
+            self.assertNotEqual(run_git(["push", "origin", "main"], src, env, check=False).returncode, 0, "push")
+            subprocess.run([sys.executable, str(work / "bin" / "_grs_launcher.py"), "gc", url], cwd=work, env=env, capture_output=True, text=True, timeout=180)
+            self.assertEqual({k: (before.get(k, b"")[:80], files.get(k, b"")[:80]) for k in set(files) | set(before) if files.get(k) != before.get(k)}, {}, "an old client changed the repository")
+            return
         self.assertNotEqual(run_git(["ls-remote", url], work, env, check=False).returncode, 0, "ls-remote")
         self.assertNotEqual(run_git(["clone", url, str(work / "fresh")], work, env, check=False).returncode, 0, "a fresh clone")
         self.assertNotEqual(run_git(["fetch", "--prune", "origin"], work / "oldclone", env, check=False).returncode, 0, "fetch --prune")
@@ -179,7 +227,9 @@ class OldClientTests(unittest.TestCase):
         launcher = work / "bin" / "_grs_launcher.py"
         gc = subprocess.run([sys.executable, str(launcher), "gc", url], cwd=work, env=env, capture_output=True, text=True, timeout=120)
         self.assertNotEqual(gc.returncode, 0, "gc")
-        self.assertEqual(files, before, "an old client changed the repository")
+        if tag.startswith(("v0.7.", "v0.8.")):          # they delete the single lock file as clutter when they try to push; the ticket still stops them, and the next 0.12 push writes it again
+            files.setdefault("/repo/.git-lock.json", before["/repo/.git-lock.json"])
+        self.assertEqual({k: (before.get(k, b"")[:80], files.get(k, b"")[:80]) for k in set(files) | set(before) if files.get(k) != before.get(k)}, {}, "an old client changed the repository")
 
     def test_v0_10_23(self):
         self.old_tag("v0.10.23")
@@ -189,6 +239,15 @@ class OldClientTests(unittest.TestCase):
 
     def test_v0_8_0(self):
         self.old_tag("v0.8.0")
+
+    def test_v0_4_0(self):
+        self.old_writer("v0.4.0")
+
+    def test_v0_2_1(self):
+        self.old_writer("v0.2.1")
+
+    def test_v0_1_0(self):
+        self.old_writer("v0.1.0")
 
 
 if __name__ == "__main__":

@@ -183,14 +183,20 @@ _FIELDS = {"format", "read", "write", "at", "seq", "parent", "nonce", "refs", "h
            "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in", "log_base"}
 
 
+class TooLarge(ValueError):
+    """A gzip stream that inflates past the limit."""
+
+
 def inflate(data: bytes, limit: int) -> bytes:
     """The bytes of a gzip file, never more than *limit* (a bomb is not read); ``ValueError`` for anything that is not one whole gzip member."""
     import zlib
     try:
         inflater = zlib.decompressobj(31)
         out = inflater.decompress(data, limit + 1)
-        if len(out) > limit or not inflater.eof or inflater.unused_data:
-            raise ValueError("not one whole gzip member within the limit")
+        if len(out) > limit:
+            raise TooLarge(f"larger than {limit} bytes once inflated")
+        if not inflater.eof or inflater.unused_data:
+            raise ValueError("not one whole gzip member")
     except zlib.error as exc:
         raise ValueError(str(exc)) from None
     return out
@@ -201,6 +207,8 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
     if data[:2] == b"\x1f\x8b":
         try:
             data = inflate(data, MAX_ENTRY_BYTES)
+        except TooLarge as exc:          # a whole prefix of a gzip entry beyond what this version reads is somebody's newer entry, never a damaged one to pass over
+            raise NewerFormat(f"log entry {seq} is {exc}: upgrade git-remote-seafile to use this repository") from exc
         except ValueError:
             raise _Void() from None
     lines = data.split(b"\n")
@@ -333,11 +341,25 @@ class _Reader:
         size = self.sizes(seq // SHARD_SIZE).get(seq)
         if size is None:
             raise LogDamaged(f"log entry {seq} is missing from {self.repo_path}")
+        data = self._download(seq, size)
+        try:
+            return _decode(data, seq)
+        except _Void:
+            # One download that came back damaged must not decide it: a writer that passed a good entry over would drop its change, and every later reader would stop.
+            again = self._download(seq, size)
+            if again == data:
+                raise
+            try:
+                return _decode(again, seq)
+            except _Void:
+                raise SeafileAPIError(f"two downloads of log entry {seq} differ and neither is a whole entry: run the command again") from None
+
+    def _download(self, seq: int, size: int) -> bytes:
         data = self.client.get_file_bytes(self.repo_id, entry_path(self.repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
         if data is None or len(data) != size:
             got = "nothing" if data is None else f"{len(data)} bytes"
             raise SeafileAPIError(f"log entry {seq} is listed at {size} bytes and the download gave {got}")
-        return _decode(data, seq)
+        return data
 
     def newest_at_or_below(self, seq: int) -> "tuple[int, str, str, State] | None":
         """The newest entry that is not void, looking down from *seq*."""
@@ -451,6 +473,8 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
         sent_error = str(exc)                        # it may have landed all the same: the read-back says
     try:
         stored = client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
+        if stored is not None and stored != data:          # ours read back damaged once, or somebody else's: the second read says which
+            stored = client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
     except (SeafileAPIError, OSError) as exc:
         raise OutcomeUnknown(_unknown(seq, str(exc))) from exc
     if stored == data:

@@ -196,6 +196,40 @@ def recorded_pushed_tip(git_dir: Path, work_tree: Path, branch: str, remote: str
     return tip if name == branch and tip else None
 
 
+_KEPT_KEY = "seafilesnapshot.keptpushed"
+
+
+def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str, jobs: "int | None" = None) -> bool:
+    """Push the branches this vault set aside (``<branch>-kept-<id>``) that have not gone to *remote* yet, each with its large files listed, so that no machine's cleanup takes them.
+    ``False`` when one could not be sent: it stays in the vault and the next run tries again."""
+    refs = gitrun.git(git_dir, work_tree, ["for-each-ref", "--format=%(refname:strip=2) %(objectname)", f"refs/heads/{branch}-kept-*"], cwd=work_tree).stdout
+    sent = set(gitrun.git(git_dir, work_tree, ["config", "--get-all", _KEPT_KEY], cwd=work_tree, check=False).stdout.splitlines())
+    ok = True
+    for line in refs.splitlines():
+        name, _sep, tip = line.partition(" ")
+        record = f"{name} {tip} {remote}"
+        if record in sent:          # sent once: if somebody deleted it on the remote since, that was meant
+            continue
+        print(f"pushing the set-aside branch {name} to {remote} ...")
+        try:
+            on_remote = branches.current_tip(git_dir, work_tree, branch)
+            payload_upload.verify_payload_before_push(git_dir, work_tree, remote, on_remote, tip, payload_upload.manifest_of(git_dir, work_tree, tip), jobs=jobs)
+            try:
+                proc = gitrun.git(git_dir, work_tree, ["push", *payload_upload.push_options(), remote, f"refs/heads/{name}:refs/heads/{name}"],
+                                  cwd=work_tree, check=False, status=f"pushing {name}", live_stderr=True, stall_limit=None)
+            finally:
+                payload_upload.end_of_push()
+            if proc.returncode != 0:
+                sys.stdout.write(proc.stdout or "")
+                raise common.SnapshotError(f"git push exited {proc.returncode}")
+        except common.SnapshotError as exc:
+            print(f"Warning: the set-aside branch {name} was not sent ({exc}); it is only in this vault, and the next run tries again", file=sys.stderr, flush=True)
+            ok = False
+            continue
+        gitrun.git(git_dir, work_tree, ["config", "--add", _KEPT_KEY, record], cwd=work_tree, check=False)
+    return ok
+
+
 def push_snapshot(
     git_dir: Path,
     work_tree: Path,
