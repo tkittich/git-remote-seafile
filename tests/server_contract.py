@@ -32,7 +32,7 @@ class ServerContract:
 
     def _put(self, sub: str, name: str, data: bytes, replace: bool = True) -> None:
         self.client.mkdir_p(self.rid, f"{self.folder}/{sub}")  # type: ignore[attr-defined]
-        self.assertTrue(self.client.upload_file(self.rid, f"{self.folder}/{sub}", name, data, replace=replace))  # type: ignore[attr-defined]
+        self.client.upload_file(self.rid, f"{self.folder}/{sub}", name, data, replace=replace)  # type: ignore[attr-defined]
 
     def _read(self, sub: str, name: str) -> str:
         return self.client.get_file_text(self.rid, f"{self.folder}/{sub}/{name}")  # type: ignore[attr-defined,no-any-return]
@@ -92,15 +92,15 @@ class ServerContract:
     def test_contract_a_delete_removes_a_file_and_a_folder_with_its_contents(self):
         self._put("delete/inner", "f", b"x")
         self._put("delete", "g", b"y")
-        self.assertTrue(self.client.delete_entry(self.rid, f"{self.folder}/delete/g"))  # type: ignore[attr-defined]
+        self.client.delete_entry(self.rid, f"{self.folder}/delete/g")  # type: ignore[attr-defined]
         self.assertEqual(self._names("delete"), ["inner"])
-        self.assertTrue(self.client.delete_entry(self.rid, f"{self.folder}/delete/inner"))  # type: ignore[attr-defined]
+        self.client.delete_entry(self.rid, f"{self.folder}/delete/inner")  # type: ignore[attr-defined]
         self.assertEqual(self._names("delete"), [])
 
     def test_contract_a_delete_of_a_name_that_is_not_there_still_answers_success(self):
         """Why a ref is read before it is deleted: the answer cannot tell a delete from a no-op."""
         self.client.mkdir_p(self.rid, f"{self.folder}/delete-missing")  # type: ignore[attr-defined]
-        self.assertTrue(self.client.delete_entry(self.rid, f"{self.folder}/delete-missing/never-was"))  # type: ignore[attr-defined]
+        self.client.delete_entry(self.rid, f"{self.folder}/delete-missing/never-was")  # type: ignore[attr-defined]
 
     # -- conditional update (what a ref update rests on) -------------------------------
     def test_contract_an_update_of_a_file_changed_since_the_head_keeps_the_other_value(self):
@@ -140,7 +140,7 @@ class ServerContract:
         """Why every ``replace=1`` onto a name that may be a folder is checked first (``refuse_folder``, the
         repair's listing).  If a server release changes this, this test says so."""
         self._put("onto-folder/name", "precious", b"keep me")
-        self.assertTrue(self.client.upload_file(self.rid, f"{self.folder}/onto-folder", "name", b"file", replace=True))  # type: ignore[attr-defined]
+        self.client.upload_file(self.rid, f"{self.folder}/onto-folder", "name", b"file", replace=True)  # type: ignore[attr-defined]
         entries = self.client.list_dir(self.rid, f"{self.folder}/onto-folder")  # type: ignore[attr-defined]
         self.assertEqual([(e["name"], e["type"]) for e in entries], [("name", "file")])
 

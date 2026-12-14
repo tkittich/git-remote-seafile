@@ -1850,7 +1850,8 @@ class TestSeafileClientOperations(unittest.TestCase):
         # Mock failure on both
         client.session.delete.side_effect = None
         client.session.delete.return_value = MagicMock(status_code=500)
-        self.assertFalse(client.delete_entry("repo1", "/refs/heads/feature"))
+        with self.assertRaises(SeafileAPIError):
+            client.delete_entry("repo1", "/refs/heads/feature")
 
     def test_dir_exists_and_duplicate_prevention(self):
         client = SeafileClient(server_url="https://seafile.example.com", token="fake_token", timeout=10)
