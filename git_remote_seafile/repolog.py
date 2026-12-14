@@ -501,7 +501,9 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
     try:
         stored = client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
         if stored is not None and stored != data:          # ours read back damaged once, or somebody else's: the second read says which
-            stored = client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
+            first, stored = stored, client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
+            if stored != data and stored != first:
+                raise OutcomeUnknown(_unknown(seq, "two reads of it differ"))
     except (SeafileAPIError, OSError) as exc:
         raise OutcomeUnknown(_unknown(seq, str(exc))) from exc
     if stored == data:

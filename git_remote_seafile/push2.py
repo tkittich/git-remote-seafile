@@ -519,6 +519,10 @@ def _fence_holds(helper: Any, head: "repolog.Head | None", specs: list[str], rep
                  proto_error: Callable[[str, object], None]) -> bool:
     """Keep older versions out (fence2): write back what is missing, and stop when one of them has written into the repository."""
     client, rid, path = helper.client, helper.repo_id, helper.repo_path
+    for what in fence2.put_back(client, rid, path):          # before any refusal: an old version that got in may go on deleting until the fence is whole
+        if head is not None:
+            sys.stderr.write(f"Note: {what} was missing from this repository and has been written again.\n")
+            sys.stderr.flush()
     if head is not None:
         found = fence2.strays(client, rid, path, head.state.taken_in)
         if found:
@@ -529,10 +533,6 @@ def _fence_holds(helper: Any, head: "repolog.Head | None", specs: list[str], rep
                 proto_error(dst, reason)
                 reported.add(dst)
             return False
-    for what in fence2.put_back(client, rid, path):
-        if head is not None:
-            sys.stderr.write(f"Note: {what} was missing from this repository and has been written again.\n")
-            sys.stderr.flush()
     return True
 
 

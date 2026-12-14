@@ -279,3 +279,10 @@ class TheSingleLockFile(Unhappy):
         with self.assertRaisesRegex(upgrade2.UpgradeError, r"\.git-lock\.json"):
             self.go()
         self.assertIn(f"{REPO}/refs/heads/main", self.files, "nothing was moved")
+
+    def test_a_dry_run_says_what_the_run_would_stop_on(self):
+        self.files[self.lock] = b"not json"
+        for options in ({"check_only": True}, {}):
+            with self.assertRaisesRegex(upgrade2.UpgradeError, r"not started: .*\.git-lock\.json"):
+                self.go(**options)
+            self.assertNotIn(f"{REPO}/.git-lock.d/{fence2.TICKET_NONCE}.json", self.files, "nobody is locked out by a run that did not start")

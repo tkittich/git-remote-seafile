@@ -4169,11 +4169,16 @@ class KeptBranchTests(_PayloadFixture):
             for path in [p for p in files if p.startswith(f"{self.objects}/{_sha(big3)[:2]}/{_sha(big3)}")]:
                 del files[path]
         rc, out, err = self.run_tool(src_b, *args)
-        if leftover_gone:          # the set-aside branch cannot be sent: said, the run is not a success, and it stays in the vault
+        if leftover_gone:          # the file is nowhere: the branch goes all the same with it recorded as lost, and the run says so once
+            kept = f"snapshot-kept-{discarded[:12]}"
             self.assertEqual(rc, 1, out + err)
-            self.assertIn("Warning: the set-aside branch snapshot-kept-", err)
-            self.assertEqual(self.remote_ref("refs/heads/snapshot"), _git(self.vault_b, "rev-parse", "snapshot").strip(), "the run's own snapshot went")
-            return big3, f"snapshot-kept-{discarded[:12]}"
+            self.assertIn("big3.bin", err)
+            self.assertIn("Warning: on the set-aside branch", err)
+            self.assertEqual(self.remote_ref(f"refs/heads/{kept}"), discarded)
+            (src_b / "b3.txt").write_bytes(b"b3\n")
+            rc, out, err = self.run_tool(src_b, *args)
+            self.assertEqual(rc, 0, "a lost file does not fail every run after it: " + out + err)
+            return big3, kept
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn("push origin", out + err)
         return big3, f"snapshot-kept-{discarded[:12]}"
@@ -4187,8 +4192,21 @@ class KeptBranchTests(_PayloadFixture):
         self.check_restores(*self.diverge(source_still_has_it=True))
 
     def test_one_that_cannot_be_sent_is_said_and_stays(self):
-        _big3, kept = self.diverge(source_still_has_it=False, leftover_gone=True)
-        self.assertTrue(_git(self.vault_b, "rev-parse", kept).strip())
+        _big3, kept = self.diverge(source_still_has_it=True)
+        work = self.vault_b
+        git_dir = work / ".git" if (work / ".git").is_dir() else work
+        err = io.StringIO()
+        with unittest.mock.patch.dict(os.environ, self.env), contextlib.redirect_stderr(err), contextlib.redirect_stdout(io.StringIO()):
+            sent = snap.remote_ops.push_kept_branches(git_dir, work, "seafile://no-such-library/x", "snapshot")
+        self.assertFalse(sent)
+        self.assertIn(f"Warning: the set-aside branch {kept} was not sent", err.getvalue())
+        self.assertTrue(_git(work, "rev-parse", kept).strip(), "it stays in the vault")
+
+    def test_a_large_file_that_is_nowhere_is_recorded_lost_and_the_branch_still_goes(self):
+        self.diverge(source_still_has_it=False, leftover_gone=True)
 
     def test_a_large_file_the_source_lost_comes_from_the_upload_the_failed_push_left(self):
-        self.check_restores(*self.diverge(source_still_has_it=False))
+        big3, kept = self.diverge(source_still_has_it=False)
+        self.check_restores(big3, kept)
+        copies = [p for p in self.stub.files[next(iter(self.stub.files))] if p.startswith(f"{self.objects}/{_sha(big3)[:2]}/{_sha(big3)}")]
+        self.assertEqual(len(copies), 1, "the upload that was there is listed, not sent a second time")

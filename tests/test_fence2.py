@@ -131,6 +131,59 @@ class SingleLockFileTests(FenceCase):
         self.assertEqual(self.files[self.lock], held, "an old push in flight keeps its lock")
 
 
+class TheFenceIsWrittenBackBeforeAnyRefusal(FenceCase):
+    """An old version's ``gc`` deletes the placeholder pack once the lock file is gone (bug hunt on the fixes, 2026-12-14)."""
+
+    parts = (f"{REPO}/{fence2.LOCK_FILE}", f"{REPO}/objects/pack/{fence2.PLACEHOLDER_STEM}.pack", f"{REPO}/objects/pack/{fence2.PLACEHOLDER_STEM}.idx")
+
+    def lose_them(self):
+        self.push()
+        for path in self.parts:
+            del self.files[path]
+
+    def check_back(self):
+        for path in self.parts:
+            self.assertIn(path, self.files)
+
+    def test_a_push_refused_for_an_old_write_still_writes_them(self):
+        self.lose_them()
+        self.files[f"{REPO}/refs/heads/main"] = b"a" * 40 + b"\n"
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.assertNotEqual(self.push(check=False).returncode, 0)
+        self.check_back()
+
+    def test_gc_writes_them(self):
+        self.lose_them()
+        run_helper(["gc", f"seafile://testlib{REPO}"], self.src, self.env)
+        self.check_back()
+
+    def test_doctor_writes_them_and_says_so(self):
+        self.lose_them()
+        done = run_helper(["doctor", f"seafile://testlib{REPO}"], self.src, self.env, check=False)
+        self.assertIn("was missing and has been written again", done.stdout)
+        self.check_back()
+
+    def test_a_lock_of_the_same_length_as_the_fence_is_not_taken_for_it(self):
+        import json
+        import time
+        self.push()
+        held = {"owner": "x", "machine": "m", "timestamp": int(time.time()), "lease": 60}
+        held["machine"] = "m" * (1 + len(fence2.LOCK_BODY) - len(json.dumps(held).encode()))
+        body = json.dumps(held).encode()
+        self.assertEqual(len(body), len(fence2.LOCK_BODY))
+        self.files[f"{REPO}/{fence2.LOCK_FILE}"] = body
+        self.assertIsNone(fence2.take_lock_file(self.client, self.rid, REPO))
+
+    def test_an_unreadable_one_is_said_as_it_is_not_as_written_again(self):
+        self.push()
+        self.files[f"{REPO}/{fence2.LOCK_FILE}"] = b"not json"
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        done = self.push()
+        self.assertIn("cannot be read as a lock (JSONDecodeError), so it was left as it is", done.stderr)
+        self.assertIn("versions 0.1 to 0.4.2 are not held off by it", done.stderr)
+        self.assertNotIn("has been written again", done.stderr)
+
+
 class StrayTests(FenceCase):
     def refused(self, why: str):
         commit_file(self.src, "b.txt", "two\n", "second", self.env)

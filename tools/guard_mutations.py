@@ -142,6 +142,12 @@ M = [
     ("git_remote_seafile/upgrade2.py", "                if fence2.take_lock_file(client, repo_id, base) is not None:\n                    return", "                if True:\n                    return", "tests.test_upgrade_unhappy.TheSingleLockFile.test_a_live_one_is_waited_for"),
     ("git_remote_seafile/fence2.py", "        if not client.server_time_measured or client.get_server_time() < ends:", "        if False:", "tests.test_fence2.SingleLockFileTests.test_a_live_lock_of_an_old_version_is_left_alone_by_a_push"),
     ("git_remote_seafile/upgrade2.py", "skip=(fence2.TICKET_FOLDER, fence2.LOCK_FILE), say=say", "skip=(fence2.TICKET_FOLDER,), say=say", "tests.test_upgrade_unhappy.TheSingleLockFile.test_it_is_taken_and_the_copy_from_before_has_none", "error_ok"),
+    ("git_remote_seafile/push2.py", "    for what in fence2.put_back(client, rid, path):          # before any refusal", "    for what in (fence2.put_back(client, rid, path) if head is None else []):          # before any refusal", "tests.test_fence2.TheFenceIsWrittenBackBeforeAnyRefusal.test_a_push_refused_for_an_old_write_still_writes_them"),
+    ("git_remote_seafile/upgrade2.py", "        if stuck:\n            raise", "        if False:\n            raise", "tests.test_upgrade_unhappy.TheSingleLockFile.test_a_dry_run_says_what_the_run_would_stop_on"),
+    ("git_remote_seafile/fence2.py", "        if data == LOCK_BODY:\n            return False", "        if len(data or b\"\") == len(LOCK_BODY):\n            return False", "tests.test_fence2.TheFenceIsWrittenBackBeforeAnyRefusal.test_a_lock_of_the_same_length_as_the_fence_is_not_taken_for_it"),
+    ("git_remote_seafile/snapshot/remote_ops.py", "if payload_upload._unchanged(work_tree, i[\"path\"], i[\"size\"], i[\"mtime_ns\"])]}", "]}", "tests.test_snapshot_payload.KeptBranchTests.test_a_large_file_that_is_nowhere_is_recorded_lost_and_the_branch_still_goes"),
+    ("git_remote_seafile/snapshot/payload_upload.py", "            if _list_where_it_is(client, rid, base, sha, size, scratch):", "            if False:", "tests.test_snapshot_payload.KeptBranchTests.test_a_large_file_the_source_lost_comes_from_the_upload_the_failed_push_left"),
+    ("git_remote_seafile/repolog.py", "            if stored != data and stored != first:", "            if False:", "tests.test_repolog.OurOwnEntryReadBackTests", "error_ok"),
 ]
 
 only = sys.argv[1:]

@@ -207,7 +207,7 @@ def reconcile_with_remote(
         # Said again at the end, where a long run's reader looks, and in the --json document.
         payload_cli.END_OF_RUN_NOTES.append(
             f"Notice: {how_many} snapshot(s) that only this machine had are on branch '{kept}'. A run that pushes sends that branch too, with its large files "
-            f"(a warning above says if it could not). When you no longer need it: git push <remote> --delete {kept}."
+            f"(a warning above says if it could not). When you no longer need it: git push <remote> --delete {kept} (the next cleanup that deletes then asks for --payload-accept-rewrite)."
         )
         runreport.RUN_FACTS["kept_branch"] = kept
     return tip

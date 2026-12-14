@@ -314,6 +314,24 @@ class OneBadDownloadTests(Base):
             self.head()
 
 
+class OurOwnEntryReadBackTests(Base):
+    def test_two_read_backs_that_differ_are_an_unknown_outcome_not_a_lost_race(self):
+        self.commit("refs/heads/main", A)
+        real = self.client.get_file_bytes
+        bit = [0]
+
+        def differently(rid, path, **kw):
+            data = real(rid, path, **kw)
+            if path == self.path(1) and data:
+                bit[0] += 1
+                return data[:10] + bytes([data[10] ^ bit[0]]) + data[11:]
+            return data
+
+        with patch.object(self.client, "get_file_bytes", differently):
+            with self.assertRaises(repolog.OutcomeUnknown):
+                self.commit("refs/heads/main", B)
+
+
 class WriterRecordTests(Base):
     """Each entry says which version on which machine wrote it, so that a later upgrade can name who has to move (the format freezes at release)."""
 

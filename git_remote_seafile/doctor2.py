@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from .upgrade2 import listed_size
 from . import fence2, lists2, remote2, repolog
-from .client import SeafileClient
+from .client import SeafileAPIError, SeafileClient
 
 
 def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[str, str]] | None":
@@ -24,6 +24,12 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
             return [("FAIL", f"the log has no entry that can be read, and {aside} is there: an upgrade stopped half way; run 'git-remote-seafile upgrade <url>' again")]
         return [("warn", "the log has no readable entry yet (the first write was damaged); the next push goes on")]
     out.append(("ok", f"the log is at entry {head.seq}: {len(state.refs)} branch(es) and tag(s), {len(state.packs)} packfile(s)"))
+    if state.write <= repolog.WRITE_SUPPORTED:
+        try:
+            for what in fence2.put_back(client, repo_id, base):
+                out.append(("warn", f"{what}, which keeps older versions out, was missing and has been written again"))
+        except SeafileAPIError as exc:
+            out.append(("warn", f"what keeps older versions out could not be checked or written back ({exc})"))
     writers = repolog.recent_writers(client, repo_id, base)
     if writers:
         out.append(("ok", f"written lately by: {', '.join(writers)}"))

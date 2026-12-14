@@ -692,6 +692,26 @@ def _unlisted_paths(client: Any, rid: str, base: str, sha: str) -> "list[str]":
     return [payload2.object_path(repo, n) for n in names if (payload2.parse_name(n) or ("", 0))[0] == sha]
 
 
+def _list_where_it_is(client: Any, rid: str, base: str, sha: str, size: int, scratch: Path) -> bool:
+    """Put an upload nothing lists into this run's index under the name it has, once its bytes hash right: no second copy, no second quota.  Not one that started below the
+    log's floor, which the sweep may be deleting."""
+    from git_remote_seafile import payload2, repolog
+    from . import payload_restore
+    head = repolog.read_head(client, rid, repo_of(base))
+    floor = 0 if head is None else head.state.floor
+    for path in _unlisted_paths(client, rid, base, sha):
+        name = path.rsplit("/", 1)[-1]
+        if (payload2.parse_name(name) or ("", -1))[1] < floor:
+            continue
+        dest = scratch / f"{sha}.check"
+        why = payload_restore._download_verified(client, rid, [path], dest, {"size": size, "sha256": sha}, scratch)
+        if why is None:
+            _session(client, rid, base).note_uploaded(sha, name)
+            print(f"payload object {sha[:12]} is on the server already from a run that did not finish; it is listed where it is", flush=True)
+            return True
+    return False
+
+
 def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str, wanted: dict[str, int], jobs: "int | None") -> set[str]:
     """Large files only a retired copy still holds: download each (checked against its hash and size) and upload it as a new object.
 
@@ -707,7 +727,11 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
         raise common.SnapshotError(f"large files of retired copies cannot be brought back yet: {short}")
     scratch = Path(tempfile.mkdtemp(prefix="grs-recover-"))
     try:
+        listed_in_place: set[str] = set()
         for sha, size in wanted.items():
+            if _list_where_it_is(client, rid, base, sha, size, scratch):
+                listed_in_place.add(sha)
+                continue
             paths = [p for p in payload_restore.candidate_paths(client, rid, base, sha)] + _unlisted_paths(client, rid, base, sha)
             if not paths:
                 continue
@@ -716,11 +740,11 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
             if why is None:
                 todo[sha] = {"path": sha, "size": size, "mtime_ns": payload_mtime(os.lstat(payload_restore.extended_path(dest)).st_mtime_ns), "sha256": sha}
         if not todo:
-            return set()
+            return listed_in_place
         print(f"bringing back {len(todo)} payload object(s) that are still on the server but listed nowhere now", flush=True)
         _upload_all(client, rid, server_url, base, scratch, todo, jobs)
         after = _remote_objects(client, rid, base, {sha: item["size"] for sha, item in todo.items()})
-        return {sha for sha, item in todo.items() if after.get(sha) == item["size"]}
+        return listed_in_place | {sha for sha, item in todo.items() if after.get(sha) == item["size"]}
     finally:
         shutil.rmtree(scratch, ignore_errors=True)
 

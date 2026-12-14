@@ -14,7 +14,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Callable
 
-from . import lists2, payload2, push2, remote2, repolog
+from . import fence2, lists2, payload2, push2, remote2, repolog
 from .client import SeafileAPIError, SeafileClient
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
 from .upgrade2 import UpgradeError, Walk, listed_size
@@ -203,6 +203,9 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
     head = repolog.writer_head(client, repo_id, base)
     if head is None or head.seq < 0:
         raise UpgradeError("this repository has no log: it is not in format 2 (run 'git-remote-seafile upgrade <url>' first)")
+    if not dry_run:
+        for what in fence2.put_back(client, repo_id, repo_path):
+            say(f"{what} was missing from this repository and has been written again")
     state = head.state
     index_note = ""
     broken_indexes = _unreadable(client, repo_id, base, state.indexes)

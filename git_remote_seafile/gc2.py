@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from . import lists2, payload2, repolog
+from . import fence2, lists2, payload2, repolog
 from .client import SeafileClient
 from .client_base import NotAFileError, SeafileAPIError
 
@@ -610,6 +610,10 @@ def gc(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[st
        max_pack_bytes: "int | None" = None, full_run: bool = False, folders: bool = True) -> Report:
     """One ``gc`` of a repository in format 2: forget, sweep, merge small packs; with *full_run* also move unreachable objects aside."""
     report = Report()
+    head = repolog.writer_head(client, repo_id, repo_path.rstrip("/"))
+    if head is not None and head.seq >= 0:
+        for what in fence2.put_back(client, repo_id, repo_path):
+            say(f"{what} was missing from this repository and has been written again")
     forget(client, repo_id, repo_path, report, now=now, say=say, folders=folders)
     sweep(client, repo_id, repo_path, report, now=now, folders=folders)
     if full_run:

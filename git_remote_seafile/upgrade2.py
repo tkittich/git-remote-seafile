@@ -227,9 +227,10 @@ def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: C
                                    "delete that file in the library's web interface, then upgrade again")
             wait = 5.0
         if time.time() > deadline:
-            raise UpgradeError(f"an older version has held the repository's lock for longer than a lease can last; the ticket files are in {folder}: delete the stale ones in the library's web interface, then upgrade again")
+            raise UpgradeError(f"an older version has held the repository's lock for longer than a lease can last: stop it on every machine, then upgrade again (its lock is {base}/{fence2.LOCK_FILE} "
+                               f"or a ticket in {folder} other than {fence2.TICKET_NONCE}.json, which is this tool's own)")
         if not said:
-            say(f"Waiting for an older version that is using the repository ({int(wait)} s at most)...")
+            say(f"Waiting for an older version that is using the repository (at most {LEASE_CAP // 60:.0f} minutes)...")
             said = True
         sleep(min(5.0, wait))
 
@@ -586,6 +587,9 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         short_quota = quota_short(client, backup_bytes + sum(s for n, s in {**packs, **idx, **aside, **aside_idx}.items() if copied_before.get(n) != s) + sum(old_payload.values()))
         if short_quota:          # before the lock: a copy refused half way leaves the repository half converted
             raise UpgradeError(f"not started: {short_quota}. Free space first" + ("" if no_backup or pre2 else ", or add --no-backup (no backup copy is made then)"))
+        stuck = fence2.lock_file_problem(client, repo_id, base)          # before the ticket, which does not run out: and `--dry-run` must say it too
+        if stuck:
+            raise UpgradeError(f"not started: {stuck}")
         if check_only:
             for warning in warnings:
                 say(f"Warning: {warning}.")
