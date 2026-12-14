@@ -172,6 +172,11 @@ M = [
     ('git_remote_seafile/blob/names.py', '        except (OSError, ValueError) as exc:\n            raise NamesError(f"the list of roots', '        except (OSError, ValueError) as exc:\n            return {}\n            raise NamesError(f"the list of roots', 'tests.test_quiet_failures.StateFilesThatCannotBeReadAreNotEmpty.test_a_damaged_list_of_roots'),
     ('git_remote_seafile/blob/overlay_session.py', '    except (OSError, ValueError) as exc:\n        raise Refusal("config"', '    except (OSError, ValueError) as exc:\n        return {"v": 1, "stores": {}}\n        raise Refusal("config"', 'tests.test_quiet_failures.StateFilesThatCannotBeReadAreNotEmpty.test_a_damaged_list_of_stores'),
     ('git_remote_seafile/blob/names.py', '        raise NamesError(f"{path} cannot be read ({exc.strerror}), so the root', '        return None\n        raise NamesError(f"{path} cannot be read ({exc.strerror}), so the root', 'tests.test_quiet_failures.StateFilesThatCannotBeReadAreNotEmpty.test_a_root_marker_that_cannot_be_read'),
+    ('git_remote_seafile/blob/overlay_session.py', 'if not getattr(store, "marker", None):', 'if getattr(store, "marker", None) is None:', 'tests.test_overlay_cli.NothingAskedForIsDropped.test_every_verb_keys_the_record_cache_by_the_stores_own_id'),
+    ('git_remote_seafile/blob/cli_put.py', 'if _excluded(patterns, os.path.basename(real), top):', 'if False:', 'tests.test_overlay_cli.NothingAskedForIsDropped.test_exclude_also_covers_a_file_named_on_the_command_line'),
+    ('git_remote_seafile/blob/cli_put.py', 'for w in (*writer.notes, *result.notes):', 'for w in writer.notes:', 'tests.test_overlay_cli.NothingAskedForIsDropped.test_what_a_put_collected_about_itself_is_said'),
+    ('git_remote_seafile/blob/cli_common.py', 'self.notes.append(text)', 'pass', 'tests.test_overlay_cli.NothingAskedForIsDropped.test_the_json_document_holds_what_a_person_would_be_told'),
+    ('git_remote_seafile/blob/cli_setup.py', 'if not all(_really_gone(store, r) for r in gone.values()):', 'if False:', 'tests.test_overlay_migrate.TheWayFrom011.test_a_pin_is_kept_when_the_listing_did_not_show_what_it_names'),
 ]
 
 only = sys.argv[1:]

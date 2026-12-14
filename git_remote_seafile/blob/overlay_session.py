@@ -153,7 +153,7 @@ def _meta_cache(m: Machine, store: Store, entry: "dict[str, Any] | None" = None)
         return None
     try:
         m.cache_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
-        if getattr(store, "marker", None) is None:
+        if not getattr(store, "marker", None):          # it starts empty
             try:
                 store.check_root(create=False)                          # every verb keys the cache by the store's marker id: status read it first and put did not, and the two never met
             except (StoreError, SeafileAPIError):

@@ -690,6 +690,10 @@ Found by the independent review of the payload move (2026-12-12; class letters f
 | W117 | `repair` that leaves a branch unreadable said "Not repaired" and exited 0 (I). Silent-failure scan, 2026-12-14 | FIXED (0.12) | `test_repair2::Repair2Tests::test_a_clone_that_lacks_the_objects_says_which_refs_stay_broken` |
 | W118 | An upload answered 200 with a reply that names no stored file (a proxy or sign-in page) counted as stored (D). Silent-failure scan, 2026-12-14 | FIXED (0.12) | `test_upload_body_length::AgainstTheServersRuleTests::test_a_200_that_names_no_stored_file_is_not_a_success` |
 | W119 | `sfblob` read a damaged or unreadable list of stores, list of roots or root marker as "none": the next save dropped the others, or a file was stored under another name (D). Silent-failure scan, 2026-12-14 | FIXED (0.12) | `test_quiet_failures::StateFilesThatCannotBeReadAreNotEmpty` |
+| W120 | `upgrade --forget-pins` forgot a pin on a listing that did not show what it names, so the object lost its only name (A, D). Silent-failure scan, 2026-12-14 | FIXED (0.12) | `test_overlay_migrate::TheWayFrom011::test_a_pin_is_kept_when_the_listing_did_not_show_what_it_names` |
+| W121 | `sfblob put` and `status` kept two record caches for one store ("is None" of a marker that starts empty): a revert was refused for ever (N). Silent-failure scan, 2026-12-14 | FIXED (0.12) | `test_overlay_cli::NothingAskedForIsDropped::test_every_verb_keys_the_record_cache_by_the_stores_own_id` |
+| W122 | `sfblob put --exclude` uploaded a file that was named on the command line (I). Silent-failure scan, 2026-12-14 | FIXED (0.12) | `test_overlay_cli::NothingAskedForIsDropped::test_exclude_also_covers_a_file_named_on_the_command_line` |
+| W123 | `sfblob --json` and a finished `put` dropped warnings (I). Silent-failure scan, 2026-12-14 | FIXED (0.12) | `test_overlay_cli::NothingAskedForIsDropped::test_the_json_document_holds_what_a_person_would_be_told` |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

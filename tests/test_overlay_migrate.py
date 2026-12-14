@@ -312,6 +312,25 @@ class TheWayFrom011(_Old):
         self.assertEqual(self.pin_files(), [])
         self.assertIn("x.txt" if "x.txt" in self.ok("ls", "migrated/keep") else f"sha256-{x[:12]}", self.ok("ls", "migrated/keep"))
 
+    def test_a_pin_is_kept_when_the_listing_did_not_show_what_it_names(self):
+        x = self.old_put("x.txt", b"pinned bytes")
+        pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])
+        self.ok("upgrade")
+        unnamed = mock.Mock(view_entries=lambda: {})
+        with mock.patch("git_remote_seafile.blob.gcreport.scan", return_value=mock.Mock(objects={})), \
+                mock.patch("git_remote_seafile.blob.overlay_ops.proved_read", return_value=unnamed):
+            _code, out, err = self.sf("upgrade", "--forget-pins")
+        self.assertIn("the pin keep is kept: the store's listing did not show all it names", out + err)
+        self.assertEqual(len(self.pin_files()), 1)
+
+    def test_a_pin_of_an_object_that_is_really_gone_is_forgotten_and_said_so(self):
+        x = self.old_put("x.txt", b"pinned bytes")
+        pins.write(self.store, "keep", [refs.full(f"sha256:{x}"), refs.full("sha256:" + "0" * 64)])
+        self.ok("upgrade")
+        out = self.ok("upgrade", "--forget-pins")
+        self.assertIn("forgot the 0.11 pin keep: 1 object it named are not in the store", out)
+        self.assertEqual(self.pin_files(), [])
+
     def test_a_pin_with_an_object_no_name_holds_is_kept(self):
         x = self.old_put("x.txt", b"pinned bytes")
         pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])

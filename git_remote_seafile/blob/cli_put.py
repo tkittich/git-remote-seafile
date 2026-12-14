@@ -264,6 +264,9 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
             st = os.stat(real)
             if not stat.S_ISREG(st.st_mode):
                 raise Refusal("not-a-file", f"{t} is not a regular file or a folder", "name a file or a folder")
+            if _excluded(patterns, os.path.basename(real), top):          # named and excluded: the exclude wins, and is said
+                plan.excluded.append(top)
+                continue
             plan.bytes += st.st_size
             plan.specs.append(FileSpec(top, Path(real), st.st_mtime_ns, bool(exec_bits and st.st_mode & stat.S_IXUSR)))
             plan.lines.append(f"{t}: {top}")
@@ -353,7 +356,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             raise Refusal("unknown", result.why or "it is not known whether the put was stored", "run the same command again: it says `already there` if it was", EXIT_TRANSPORT)
         raise Refusal("put", result.why or "the put was not stored", "run it again")
     total = plan.bytes
-    for w in writer.notes:
+    for w in (*writer.notes, *result.notes):
         p.note(w)
     new_bytes = sum(writer.new_objects.values())
     p.line(f"store {name}: {_n(len(plan.specs), 'file')}, {_size(total)}" + (f" ({_size(new_bytes)} new)" if new_bytes < total else ""))

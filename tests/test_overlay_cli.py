@@ -9,6 +9,7 @@ import os
 import pathlib
 import sys
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -16,7 +17,7 @@ from test_overlay_hk import _WithAStore  # noqa: E402
 
 from git_remote_seafile.blob import names, overlay_cli  # noqa: E402
 from git_remote_seafile.blob import cli_common, cli_put  # noqa: E402
-from git_remote_seafile.blob import overlay_session
+from git_remote_seafile.blob import overlay_put, overlay_session
 
 ADDRESS = "seafile://lib/store"
 
@@ -208,6 +209,51 @@ class ThePutAndGet(_Cli):
         before = set(self.stub.files.get(self.rid, {}))
         self.assertIn("would put 1 file", self.ok("put", "a.txt", "--dry-run"))
         self.assertEqual(set(self.stub.files.get(self.rid, {})), before)
+
+
+class NothingAskedForIsDropped(_Cli):
+    """The silent-failure scan of 2026-12-14."""
+
+    def test_exclude_also_covers_a_file_named_on_the_command_line(self):
+        self.ok("init", ADDRESS)
+        self.write("keep.txt", b"k")
+        self.write("secret.env", b"s")
+        out = self.ok("put", "keep.txt", "secret.env", "--exclude", "*.env")
+        self.assertIn("keep.txt", out)
+        self.assertNotIn("secret.env", self.ok("ls"))
+
+    def test_the_json_document_holds_what_a_person_would_be_told(self):
+        self.ok("init", ADDRESS)
+        self.write("keep.txt", b"k")
+        self.write("secret.env", b"s")
+        doc = json.loads(self.ok("put", "keep.txt", "secret.env", "--exclude", "*.env", "--json"))
+        self.assertTrue(any("left out by --exclude" in line for line in doc.get("messages", [])), doc)
+
+    def test_what_a_put_collected_about_itself_is_said(self):
+        self.ok("init", ADDRESS)
+        self.write("keep.txt", b"k")
+        real = overlay_put.OverlayWriter.put
+
+        def put_and_remark(writer, *args, **kwargs):
+            result = real(writer, *args, **kwargs)
+            result.notes.append("could not check whether a delete made during the put hides it")
+            return result
+
+        with mock.patch.object(overlay_put.OverlayWriter, "put", put_and_remark):
+            code, out, err = self.sf("put", "keep.txt")
+        self.assertIn("could not check whether a delete", out + err)
+
+    def test_every_verb_keys_the_record_cache_by_the_stores_own_id(self):
+        """The marker starts as ``{}``: asked "is None", it was never read first, and ``put`` and ``status`` kept two memories."""
+        asked = []
+        store = mock.Mock(marker={}, repo_id="r", root="/s")
+        store.client.server_url = "https://x"
+        store.check_root.side_effect = lambda create: asked.append(create)
+        machine = mock.Mock(cache_dir=self.home / "cache", open_caches=[])
+        overlay_session._meta_cache(machine, store)
+        self.assertEqual(asked, [False])
+        for cache in machine.open_caches:
+            cache.close()
 
 
 class OutsideHome(_Cli):

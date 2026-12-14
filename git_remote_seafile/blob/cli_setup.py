@@ -15,7 +15,7 @@ from . import record as record_mod
 from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
-from .store import StoreError
+from .store import Store, StoreError
 from .cli_common import (Machine, Printer, STORE_SETTINGS, _quote, _save, _setting_now, _show_wait, _size, _store_made_by_011, parse_duration)
 
 
@@ -87,8 +87,23 @@ def _forget_pins(p: Printer, sess: Session) -> None:
         if unnamed:
             p.note(f"Note: the pin {pin} is kept, because it holds {_n(len(unnamed), 'object')} with no name yet; run `sfblob upgrade` again")
             continue
+        gone = {r.hex: r for wanted in files.values() for r in wanted if r.hex not in present and r.hex not in named}
+        if not all(_really_gone(store, r) for r in gone.values()):
+            p.note(f"Note: the pin {pin} is kept: the store's listing did not show all it names, and that could not be confirmed; run `sfblob upgrade` again")
+            continue
         pins.remove(store, pin, only=set(files))          # one a 0.11 machine added meanwhile stays
-        p.line(f"forgot the 0.11 pin {pin}: every file it kept has a name")
+        p.line(f"forgot the 0.11 pin {pin}: every file it kept has a name" if not gone
+               else f"forgot the 0.11 pin {pin}: {_n(len(gone), 'object')} it named are not in the store, and every other has a name")
+
+
+def _really_gone(store: Store, ref: Any) -> bool:
+    """A second, direct look at one object: its folder listed again, and a folder that will not list counts only when its parent does not show it either."""
+    folder = store.blob_dir(ref.hex)
+    listed = store.client.list_dir_checked(store.repo_id, folder, fresh=True)
+    if listed is not None:
+        return not any(entry.get("name") == ref.hex for entry in listed)
+    above = store.client.list_dir_checked(store.repo_id, folder.rsplit("/", 1)[0], fresh=True)
+    return above is not None and not any(entry.get("name") == ref.hex[:2] for entry in above)
 
 
 def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Any) -> None:

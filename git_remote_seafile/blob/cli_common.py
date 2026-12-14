@@ -42,6 +42,7 @@ class Printer:
     def __init__(self, as_json: bool, out: TextIO, err: TextIO) -> None:
         self.json, self.out, self.err = as_json, out, err
         self.lines: "list[str]" = []
+        self.notes: "list[str]" = []
         self._noted: "set[str]" = set()
         self._lock = threading.Lock()                # the progress thread writes notes while the command writes
 
@@ -52,13 +53,17 @@ class Printer:
 
     def note(self, text: str) -> None:
         with self._lock:
-            if not self.json and text not in self._noted:                # the same sentence twice in one command is said once (a non-owner's status said it three times)
-                self._noted.add(text)
+            if text in self._noted:                                       # the same sentence twice in one command is said once (a non-owner's status said it three times)
+                return
+            self._noted.add(text)
+            if self.json:
+                self.notes.append(text)                                   # into the document: a script is told what a person is told
+            else:
                 self.err.write(_shown(text) + "\n")
 
     def progress(self, text: str) -> None:
         """A "still working" line: for a person at a terminal only, never into a pipe or a log."""
-        if getattr(self.err, "isatty", lambda: False)():
+        if not self.json and getattr(self.err, "isatty", lambda: False)():
             self.note(text)
 
     def result(self, payload: "dict[str, Any]") -> None:
@@ -70,12 +75,14 @@ class Printer:
         failed ``undo`` said ``"ok": true`` beside a non-zero exit)."""
         doc = getattr(self, "_doc", None)
         if self.json and doc is not None:
-            self.out.write(json.dumps({"schema": 1, "ok": code == 0, **doc}, sort_keys=True) + "\n")
+            said = {"messages": self.notes} if self.notes else {}
+            self.out.write(json.dumps({"schema": 1, "ok": code == 0, **doc, **said}, sort_keys=True) + "\n")
             self._doc = None
 
     def refusal(self, r: Refusal) -> None:
         if self.json:
-            self.out.write(json.dumps({"schema": 1, "ok": False, "code": r.code, "reason": r.reason, "hint": r.hint}, sort_keys=True) + "\n")
+            said = {"messages": self.notes} if self.notes else {}
+            self.out.write(json.dumps({"schema": 1, "ok": False, "code": r.code, "reason": r.reason, "hint": r.hint, **said}, sort_keys=True) + "\n")
         else:
             self.err.write(f"Error: {_shown(r.reason)}\n" + (f"Hint: {_shown(r.hint)}\n" if r.hint else ""))
 
