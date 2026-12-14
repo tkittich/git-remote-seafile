@@ -15,6 +15,13 @@ from git_remote_seafile.lock import RepositoryLockedError
 from git_remote_seafile.safety import SafetyError
 
 
+
+def _assume_a_repository(test):
+    patcher = patch("git_remote_seafile.cli._no_repository", return_value=None)
+    patcher.start()
+    test.addCleanup(patcher.stop)
+
+
 class TestDoctor(unittest.TestCase):
     def _run(self, url=None, landed=b"git-seafile doctor", listing=(), **overrides):
         client = MagicMock()
@@ -168,6 +175,9 @@ class TestTerminationUnwinds(unittest.TestCase):
 
 
 class TestGcTail(unittest.TestCase):
+    def setUp(self):
+        _assume_a_repository(self)          # these drive mocked clients, which list nothing; the check itself is in test_left_out
+
     def _run(self, result):
         helper = MagicMock(repo_id="rid", repo_path="/r")
         out, err = io.StringIO(), io.StringIO()
@@ -285,6 +295,9 @@ class TestCLIFlagPlacement(unittest.TestCase):
     '--force'", and `gc --min-packs 3 seafile://host/lib` reported
     "library not found: '--min-packs'".
     """
+    def setUp(self):
+        _assume_a_repository(self)          # these drive mocked clients, which list nothing; the check itself is in test_left_out
+
 
     @patch("git_remote_seafile.cli.RemoteHelper")
     @patch("git_remote_seafile.gc.compact_repository")
@@ -475,6 +488,9 @@ class TestCLICheckSafety(unittest.TestCase):
 
 
 class TestCLITestsAndGC(unittest.TestCase):
+    def setUp(self):
+        _assume_a_repository(self)          # these drive mocked clients, which list nothing; the check itself is in test_left_out
+
     @patch("git_remote_seafile.cli.RemoteHelper")
     @patch("git_remote_seafile.cli.check_preflight_safety")
     def test_cli_test_command(self, mock_check, mock_helper_cls):
@@ -646,6 +662,9 @@ class TestCLITestsAndGC(unittest.TestCase):
 
 
 class TestCLISetHeadAndLFSTransfer(unittest.TestCase):
+    def setUp(self):
+        _assume_a_repository(self)          # these drive mocked clients, which list nothing; the check itself is in test_left_out
+
     @patch("git_remote_seafile.cli.RemoteHelper")
     def test_cli_set_head(self, mock_helper_cls):
         mock_helper = MagicMock()
@@ -1053,6 +1072,9 @@ class TestCLIDesktopUrl(unittest.TestCase):
 
 
 class TestCLILockManagement(unittest.TestCase):
+    def setUp(self):
+        _assume_a_repository(self)          # these drive mocked clients, which list nothing; the check itself is in test_left_out
+
     def test_lock_status_missing_args(self):
         with patch.object(sys, "argv", ["git-remote-seafile", "lock-status"]):
             with patch("sys.stderr", new_callable=io.StringIO) as mock_out:

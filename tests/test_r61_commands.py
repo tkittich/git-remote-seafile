@@ -32,7 +32,7 @@ class TestWhatTheCommandsSay(_SnapshotFixture):
 
         with patch.object(snap, "destination_name_problem", refuses_one):
             rc, out, err = self.run_tool("--restore-drill", "--remote", self.remote)
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # something is not on the disk
         self.assertIn("NOT every file or name", out)
 
     def test_reset_to_remote_names_what_it_leaves_behind(self):

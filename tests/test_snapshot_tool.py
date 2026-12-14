@@ -2433,7 +2433,7 @@ class RestoreVerificationTests(_SnapshotFixture):
         names are listed, and relaxing core.protectNTFS is not how."""
         self._vault_with_odd_names()
         rc, out, err = self.restore_to(self.restored)
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # something is not on the disk
         self.assertEqual((self.restored / "ok.txt").read_bytes(), b"one\n")
         self.assertEqual((self.restored / "sub" / "fine.txt").read_bytes(), b"four\n")
         self.assertFalse((self.restored / "aux.js").exists())
@@ -2450,7 +2450,7 @@ class RestoreVerificationTests(_SnapshotFixture):
     def test_a_restore_of_an_older_snapshot_on_windows_goes_around_them_too(self):
         self._vault_with_odd_names()
         rc, out, err = self.restore_to(self.restored, "--ref", BRANCH)
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # something is not on the disk
         self.assertTrue((self.restored / "ok.txt").is_file())
         self.assertIn("have names Windows cannot hold", out)
 
@@ -2731,7 +2731,7 @@ class RestoreNameLimitTests(_SnapshotFixture):
                  else unittest.mock.patch.object(snap, "_volume_keeps_name", self._fat32_like()))
         with patch:
             rc, out, err = self.restore_to(self.restored)
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # something is not on the disk
         self.assertEqual((self.restored / "ok.txt").read_bytes(), b"content of ok.txt" + bytes([10]))
         self.assertIn("trail ", out)
         self.assertIn("cannot hold", out)
@@ -2884,7 +2884,7 @@ class RestoreNameLimitTests(_SnapshotFixture):
             self.assertNotIn("share a name with another file", out)
             return
         rc, out, err = self.restore_to(self.restored)
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # something is not on the disk
         self.assertIn("share a name with another file", out)
         self.assertNotIn("defect in the checkout", out + err)
         self.assertEqual((self.restored / "plain.txt").read_bytes(), b"content of plain.txt\n")
@@ -2898,7 +2898,7 @@ class RestoreNameLimitTests(_SnapshotFixture):
         if not self._folds_case():
             self.skipTest("this destination keeps both names: nothing is left out")
         rc, out, err = self.restore_to(self.restored)
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # something is not on the disk
         self.assertIn("share a name with another file", out)
         self.assertIn("verified byte-exact for the files written", out)
         self.assertNotIn("verified byte-exact against", out)

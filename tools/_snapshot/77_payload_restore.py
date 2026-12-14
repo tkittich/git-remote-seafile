@@ -154,6 +154,8 @@ def pending_restore(into: Path) -> "str | None":
 #: What the first run could not restore, kept with the mark so that a continued run does not
 #: end by claiming more than the first one would have.
 _LEFT_OUT_MARK = "seafilesnapshot.restoreleftout"
+#: set beside it when something is not on the disk at all (a link written as its text is)
+_NOT_ON_DISK_MARK = "seafilesnapshot.restorenotondisk"
 
 
 class RestoreRefused(SnapshotError):
@@ -172,6 +174,8 @@ def mark_restore_pending(into: Path, rev: str, unholdable: int = 0, as_text: int
     ) if count]
     if sha and left_out:
         _in_restored(into, "config", _LEFT_OUT_MARK, "; ".join(left_out))
+    if sha and (unholdable or names_differ):
+        _in_restored(into, "config", _NOT_ON_DISK_MARK, "true")
     if not sha or _in_restored(into, "config", _PENDING_MARK, sha) is None:
         print("Warning: could not mark this restore as resumable; if it stops while fetching large "
               "files, delete the folder and restore again.", flush=True)
@@ -183,6 +187,7 @@ def clear_restore_pending(into: Path) -> None:
     if not pending_restore(into):
         return
     _in_restored(into, "config", "--unset", _LEFT_OUT_MARK)       # absent unless something was left out
+    _in_restored(into, "config", "--unset", _NOT_ON_DISK_MARK)
     if _in_restored(into, "config", "--unset", _PENDING_MARK) is None:
         print(f"Warning: could not clear {_PENDING_MARK} in {into}; running this restore again "
               "would check the large files once more.", flush=True)
@@ -229,6 +234,8 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
             raise SnapshotError(f"git fsck failed in {into} (rc={proc.returncode})\n{proc.stdout.strip()}")
         print("git fsck: object store intact")
     skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, rev=sha)
+    if skipped or _in_restored(into, "config", "--local", "--get", _NOT_ON_DISK_MARK):          # read before the marks are cleared below
+        RUN_FACTS["left_out"] = True
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
     diff = _in_restored(into, "--work-tree", str(into), "-c", "core.quotePath=false",

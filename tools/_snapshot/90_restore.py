@@ -391,6 +391,7 @@ def restore(
     deleted for the user: a restore that failed its byte check is the evidence
     worth looking at.
     """
+    RUN_FACTS.pop("left_out", None)          # of this restore, not of an earlier one in the same process
     if into.exists() and not into.is_dir():
         raise SnapshotError(f"restore destination is not a directory: {into}")
     again = "Once the cause is fixed, run the same command again to continue; what was restored is kept."
@@ -626,6 +627,8 @@ def _restore(
     # After a renamed, collided or excluded name the proof covers the files that were
     # written, not the whole snapshot (AA14); the exit status is unchanged.
     partial = bool(unholdable or as_text or names_differ or skipped)
+    if unholdable or names_differ or skipped:          # something is not on the disk; a link written as its text is
+        RUN_FACTS["left_out"] = True
     print(
         ("verified byte-exact for the files written, against " if partial
          else "verified byte-exact against ") + (
@@ -672,7 +675,7 @@ def restore_drill(
     _remove_tree(scratch)
     verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial
                else "the snapshot restores byte-exact")
-    print(f"restore drill {'finished but NOT complete' if partial else 'passed'} in {_fmt_elapsed(seconds)}: {verdict}, "
+    print(f"restore drill {'finished but NOT complete' if RUN_FACTS.get('left_out') else 'passed'} in {_fmt_elapsed(seconds)}: {verdict}, "
           f"git fsck is clean and every {'downloaded' if partial else 'sampled'} payload file matches its SHA-256", flush=True)
     RUN_FACTS.update(drill_seconds=round(seconds, 1), sample=sample)
     return partial
@@ -690,9 +693,9 @@ def drill_sample(text: str) -> int:
 def restore_drill_command(args: argparse.Namespace) -> int:
     if not args.remote:
         raise SnapshotError("--restore-drill requires --remote <url>")
-    partial = restore_drill(
+    restore_drill(
         args.remote, args.branch or DEFAULT_BRANCH, args.ref, drill_sample(args.restore_drill),
         branch_explicit=bool(args.branch), allow_low_disk=args.allow_low_disk,
         allow_synced=args.allow_synced,
     )
-    return EXIT_WARNINGS if partial else 0
+    return EXIT_WARNINGS if RUN_FACTS.get("left_out") else 0

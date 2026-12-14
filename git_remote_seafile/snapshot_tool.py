@@ -7667,6 +7667,8 @@ def pending_restore(into: Path) -> "str | None":
 #: What the first run could not restore, kept with the mark so that a continued run does not
 #: end by claiming more than the first one would have.
 _LEFT_OUT_MARK = "seafilesnapshot.restoreleftout"
+#: set beside it when something is not on the disk at all (a link written as its text is)
+_NOT_ON_DISK_MARK = "seafilesnapshot.restorenotondisk"
 
 
 class RestoreRefused(SnapshotError):
@@ -7685,6 +7687,8 @@ def mark_restore_pending(into: Path, rev: str, unholdable: int = 0, as_text: int
     ) if count]
     if sha and left_out:
         _in_restored(into, "config", _LEFT_OUT_MARK, "; ".join(left_out))
+    if sha and (unholdable or names_differ):
+        _in_restored(into, "config", _NOT_ON_DISK_MARK, "true")
     if not sha or _in_restored(into, "config", _PENDING_MARK, sha) is None:
         print("Warning: could not mark this restore as resumable; if it stops while fetching large "
               "files, delete the folder and restore again.", flush=True)
@@ -7696,6 +7700,7 @@ def clear_restore_pending(into: Path) -> None:
     if not pending_restore(into):
         return
     _in_restored(into, "config", "--unset", _LEFT_OUT_MARK)       # absent unless something was left out
+    _in_restored(into, "config", "--unset", _NOT_ON_DISK_MARK)
     if _in_restored(into, "config", "--unset", _PENDING_MARK) is None:
         print(f"Warning: could not clear {_PENDING_MARK} in {into}; running this restore again "
               "would check the large files once more.", flush=True)
@@ -7742,6 +7747,8 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
             raise SnapshotError(f"git fsck failed in {into} (rc={proc.returncode})\n{proc.stdout.strip()}")
         print("git fsck: object store intact")
     skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, rev=sha)
+    if skipped or _in_restored(into, "config", "--local", "--get", _NOT_ON_DISK_MARK):          # read before the marks are cleared below
+        RUN_FACTS["left_out"] = True
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
     diff = _in_restored(into, "--work-tree", str(into), "-c", "core.quotePath=false",
@@ -10510,6 +10517,7 @@ def restore(
     deleted for the user: a restore that failed its byte check is the evidence
     worth looking at.
     """
+    RUN_FACTS.pop("left_out", None)          # of this restore, not of an earlier one in the same process
     if into.exists() and not into.is_dir():
         raise SnapshotError(f"restore destination is not a directory: {into}")
     again = "Once the cause is fixed, run the same command again to continue; what was restored is kept."
@@ -10745,6 +10753,8 @@ def _restore(
     # After a renamed, collided or excluded name the proof covers the files that were
     # written, not the whole snapshot (AA14); the exit status is unchanged.
     partial = bool(unholdable or as_text or names_differ or skipped)
+    if unholdable or names_differ or skipped:          # something is not on the disk; a link written as its text is
+        RUN_FACTS["left_out"] = True
     print(
         ("verified byte-exact for the files written, against " if partial
          else "verified byte-exact against ") + (
@@ -10791,7 +10801,7 @@ def restore_drill(
     _remove_tree(scratch)
     verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial
                else "the snapshot restores byte-exact")
-    print(f"restore drill {'finished but NOT complete' if partial else 'passed'} in {_fmt_elapsed(seconds)}: {verdict}, "
+    print(f"restore drill {'finished but NOT complete' if RUN_FACTS.get('left_out') else 'passed'} in {_fmt_elapsed(seconds)}: {verdict}, "
           f"git fsck is clean and every {'downloaded' if partial else 'sampled'} payload file matches its SHA-256", flush=True)
     RUN_FACTS.update(drill_seconds=round(seconds, 1), sample=sample)
     return partial
@@ -10809,12 +10819,12 @@ def drill_sample(text: str) -> int:
 def restore_drill_command(args: argparse.Namespace) -> int:
     if not args.remote:
         raise SnapshotError("--restore-drill requires --remote <url>")
-    partial = restore_drill(
+    restore_drill(
         args.remote, args.branch or DEFAULT_BRANCH, args.ref, drill_sample(args.restore_drill),
         branch_explicit=bool(args.branch), allow_low_disk=args.allow_low_disk,
         allow_synced=args.allow_synced,
     )
-    return EXIT_WARNINGS if partial else 0
+    return EXIT_WARNINGS if RUN_FACTS.get("left_out") else 0
 def link_text_equal(blob: bytes, actual: bytes, *, windows: "bool | None" = None) -> bool:
     """Whether a restored link's target is the one the snapshot holds.
 
@@ -12910,7 +12920,7 @@ def run_command(args: argparse.Namespace) -> int:
             check_paths_are_unsynced(
                 ("restore destination", into), allow_synced=args.allow_synced
             )
-            partial = restore(
+            restore(
                 args.remote,
                 into,
                 args.branch or DEFAULT_BRANCH,
@@ -12920,7 +12930,7 @@ def run_command(args: argparse.Namespace) -> int:
                 allow_low_disk=args.allow_low_disk,
             )
             RUN_FACTS.update(into=str(into), ref=args.ref or args.branch or DEFAULT_BRANCH)
-            return EXIT_WARNINGS if partial else 0          # something was left out: not a success, and not a failed restore
+            return EXIT_WARNINGS if RUN_FACTS.get("left_out") else 0          # something was left out: not a success, and not a failed restore
 
         if args.maintain and args.vault and not (args.source or args.source_positional):
             # Housekeeping works on the vault alone ("never touches the source tree"), so naming the vault is
