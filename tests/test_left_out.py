@@ -17,6 +17,7 @@ from e2e_harness import SeafileStub  # noqa: E402
 
 from git_remote_seafile import cli, git_util  # noqa: E402
 from git_remote_seafile import snapshot_tool as snap  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 
 class AMistypedPathIsNotAHealthyRepository(unittest.TestCase):
@@ -34,6 +35,12 @@ class AMistypedPathIsNotAHealthyRepository(unittest.TestCase):
                 code = cli.main()
         return code, out.getvalue() + err.getvalue()
 
+    def test_a_repository_that_holds_only_large_files_is_not_refused(self):
+        client = SeafileClient()
+        client.upload_file(client.get_repo_id("testlib"), "/only/lfs/objects/ab", "x", b"x", replace=False)
+        code, text = self.command("lock-status", "seafile://testlib/only")
+        self.assertEqual(code, 0, text)
+
     def test_the_commands_that_act_on_a_repository_refuse(self):
         for args in (["gc"], ["gc", "--tail"], ["lock-status"], ["unlock"]):
             with self.subTest(command=args):
@@ -44,7 +51,7 @@ class AMistypedPathIsNotAHealthyRepository(unittest.TestCase):
 
 class APruneGuardThatCannotAnswerDoesNotAnswerNo(unittest.TestCase):
     def test_git_that_cannot_list_tracking_branches_raises(self):
-        with patch.object(git_util, "_repo_git", return_value=(b"", b"fatal: broken", 128)), patch.object(git_util, "_fetch_destinations", return_value=["refs/remotes/o/"]):
+        with patch.object(git_util, "_repo_git", side_effect=lambda *args: (b"", b"", 0) if args[0] == "rev-parse" else (b"", b"fatal: broken", 128)), patch.object(git_util, "_fetch_destinations", return_value=["refs/remotes/o/"]):
             with self.assertRaisesRegex(git_util.GitError, "could not list this clone's tracking branches"):
                 git_util.remote_tracking_refs("o")
 
@@ -65,6 +72,12 @@ class APruneGuardThatCannotAnswerDoesNotAnswerNo(unittest.TestCase):
             with patch.object(git_util, "advertised_record_path", return_value=blocker / "o"), contextlib.redirect_stderr(err):
                 git_util.write_advertised_refs("o", "seafile://x", ["refs/heads/main"])
             self.assertIn("could not be recorded", err.getvalue())
+
+
+class OutsideACloneThereIsNothingToPrune(unittest.TestCase):
+    def test_a_remote_named_on_the_command_line_has_no_tracking_refs(self):
+        with patch.object(git_util, "_repo_git", return_value=(b"", b"fatal: not a git repository", 128)), patch.object(git_util, "_fetch_destinations", return_value=["refs/remotes/o/"]):
+            self.assertEqual(git_util.remote_tracking_refs("o"), [])
 
 
 class ABrokenRecordOfFileTimesIsSaid(unittest.TestCase):

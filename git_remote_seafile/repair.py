@@ -362,12 +362,12 @@ def repair_remote(
             broken += _incomplete_histories(
                 bare_repo, [(n, s) for n, s in tips if s in covered], scratch_env, maybe_renew
             )
-            if unusable and (dry_run or not broken):
-                return {"status": "partial", "repaired": [], "unrepaired": unusable + [(n, "its objects are not on the server") for n, _ in broken]}
+            if unusable and not broken:
+                return {"status": "partial", "repaired": [], "unrepaired": unusable}
             if not broken:
                 return {"status": "clean", "refs": len(tips), "packs": len(pack_sizes)}
             if dry_run:
-                return {"status": "broken", "broken_refs": broken, "packs": len(pack_sizes)}
+                return {"status": "broken", "broken_refs": broken, "unrepaired": unusable, "packs": len(pack_sizes)}
 
             local_env = clean_git_env()
             work_tree = local_repo if local_repo is not None else Path.cwd()

@@ -342,9 +342,9 @@ def _ensure_library(helper: Any, create: bool) -> str | None:
 
 
 def _no_repository(helper: Any) -> "str | None":
-    """Why there is no repository here, or ``None``: a mistyped path used to read as a healthy, empty one."""
-    names = {str(entry.get("name")) for entry in helper.client.list_dir(helper.repo_id, helper.repo_path)}
-    if names & {"HEAD", "refs", "objects", "info", ".git-lock.d", ".git-lock.json"}:
+    """Why there is no repository here, or ``None``: a mistyped path used to read as a healthy, empty one.  Only a folder that is missing or
+    empty counts: what a repository holds is not a list to keep here (only LFS objects, only large files of a first backup)."""
+    if helper.client.list_dir(helper.repo_id, helper.repo_path):
         return None
     return "there is no repository at this URL. Check the library name and the path"
 
@@ -896,6 +896,8 @@ def _cmd_repair(rest: list[str]) -> int:
         print(f"{len(res['broken_refs'])} ref(s) name objects no remote packfile carries:")
         for name, sha in res["broken_refs"]:
             print(f"  {name} ({sha[:12]})")
+        for name, why in res.get("unrepaired", []):
+            print(f"  {name} cannot be repaired: {why}")
         print("Re-run without --dry-run to upload them from this clone.")
         print("(A dry run takes no lock: if a push or gc was running, run it again first.)")
         return 1

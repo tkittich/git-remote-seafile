@@ -608,6 +608,7 @@ def payload_gc(
     if missing:
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
               f"the snapshots that need them cannot be restored")
+    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False).hashes)
     print(verification_note(client, rid, base))
 
     if not delete:
@@ -624,7 +625,7 @@ def payload_gc(
         if unused or aside:
             print("\nnothing changed (report only); --payload-delete sets unused objects aside now "
                   "and deletes them once they have stayed aside and unused for the grace period")
-        return EXIT_WARNINGS if missing else 0          # a snapshot that cannot be restored is not a clean report
+        return EXIT_WARNINGS if needed_now else 0          # the newest backup cannot be restored whole
     if manifests == 0:
         raise SnapshotError(
             "found no payload manifest anywhere in the history, so every object would look "
@@ -696,4 +697,4 @@ def payload_gc(
     print(f"set aside {set_aside} unused object(s); deleted {deleted} object(s), "
           f"{human_bytes(freed)}; quota is released at once, disk after the library's history "
           f"expires and the server's GC runs")
-    return EXIT_WARNINGS if missing else 0
+    return EXIT_WARNINGS if needed_now else 0

@@ -1731,11 +1731,9 @@ class RemoteHelper:
         # won (the server keeps theirs and stores ours as a conflict copy), so an update is
         # ``ok`` only once the ref is read and holds our commit.
         #
-        # For a new ref, only a *string* that differs proves a lost write.  A read that cannot
-        # settle the question -- None (the ref is not there), an exception, or a
-        # client that returns something that is not a string at all -- is a
-        # warning, never an error: the upload already returned success, and
-        # telling the user a good push failed is its own bug.  The same
+        # For a new ref a read that cannot settle the question (not there, an exception) is a
+        # warning only when the folder lists the ref; a ref that is neither readable nor listed
+        # is "may or may not have been written": an upload answered "yes" can have stored nothing.  The same
         # tri-state reasoning as the lock's LEASE_HELD / LOST / UNKNOWN.
         try:
             landed = self.client.get_file_text(self.repo_id, self._full_path(dst))

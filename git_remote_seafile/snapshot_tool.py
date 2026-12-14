@@ -775,15 +775,30 @@ def pinned_git_environment() -> "Iterator[None]":
             os.environ.update(saved)
 
 
+def _is_git_folder(folder: Path) -> bool:
+    return (folder / "HEAD").is_file() and (folder / "objects").is_dir() and (folder / "refs").is_dir()
+
+
 def repository_at(path: Path) -> bool:
-    """Is there a repository at *path* or above it?  Asked of the folders, so that git's refusal to read one is not taken for there being none."""
-    for folder in (path, *path.parents):
-        if (folder / ".git").is_file() or (folder / ".git" / "HEAD").is_file() or ((folder / "HEAD").is_file() and (folder / "objects").is_dir()):
-            return True
+    """Would git find a repository at *path* or above it?  Asked of the folders, so that git's refusal to read one is not taken for there being none.
+    As git looks: a ``.git`` pointer ends the search (a stale one is none), and so does a filesystem boundary; what cannot be looked at is there."""
+    try:
+        device = path.stat().st_dev
+        for folder in (path, *path.parents):
+            if folder.stat().st_dev != device and not os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"):
+                return False
+            dot = folder / ".git"
+            if dot.is_file():
+                text = dot.read_text(encoding="utf-8", errors="surrogateescape").strip()
+                return text.startswith("gitdir:") and (folder / text[len("gitdir:"):].strip() / "HEAD").is_file()
+            if (dot / "HEAD").is_file() or _is_git_folder(folder):
+                return True
+    except OSError:
+        return True
     return False
 
 
-def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = ()) -> "str | None":
+def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = (), of_the_work_tree: bool = False) -> "str | None":
     """Ask the repository at (or above) *path*.  Its answer; ``None`` when there is no repository, or git gives its own "no" (an exit code in *no*).
 
     Anything else is "could not tell" and stops the run: an empty answer here once let a vault be pushed to the code remote of a source git
@@ -796,6 +811,10 @@ def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = ()) -
         return str(proc.stdout)
     if proc.returncode in no:
         return None
+    if of_the_work_tree:          # a bare repository, or a folder inside one, was read fine: it has no work tree to ask about
+        inside = _run(["git", "-C", str(path), "rev-parse", "--is-inside-work-tree"], text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if inside.returncode == 0 and str(inside.stdout).strip() == "false":
+            return None
     said = " ".join((proc.stderr or "").split())[:600]
     raise SnapshotError(f"git could not read the repository at {path}: {said or f'exit {proc.returncode}'}. What it says decides what may be pushed and what is left out, "
                         "so the run stops; make `git -C <that folder> status` work, then run again")
@@ -4042,7 +4061,7 @@ def source_tracked_paths(source: Path) -> list[str]:
     """
     if not (source / ".git").exists():
         return embedded_tracked_paths_walk(source)
-    said = ask_repository(source, ["ls-files", "-z"]) or ""
+    said = ask_repository(source, ["ls-files", "-z"], of_the_work_tree=True) or ""
     return [p for p in said.split("\0") if p] + embedded_tracked_paths(source)
 
 
@@ -4515,7 +4534,7 @@ def embedded_tracked_paths(source: Path) -> list[str]:
     had committed (the sibling of review c305b0a fable-S4-1).  Only a nested repository that git reports as
     a directory of its own is read, one level deep.
     """
-    said = ask_repository(source, ["ls-files", "-z", "-o", "--exclude-standard", "--directory"]) or ""
+    said = ask_repository(source, ["ls-files", "-z", "-o", "--exclude-standard", "--directory"], of_the_work_tree=True) or ""
     found: list[str] = []
     for entry in said.split("\0"):
         rel = entry.rstrip("/")
@@ -4528,7 +4547,7 @@ def embedded_tracked_paths(source: Path) -> list[str]:
 def _tracked_of_nested(folder: Path, rel: str) -> list[str]:
     """What a repository inside the source tracks.  One git cannot read is said, not fatal: a stale worktree link must not stop every backup."""
     try:
-        said = ask_repository(folder, ["ls-files", "-z"]) or ""
+        said = ask_repository(folder, ["ls-files", "-z"], of_the_work_tree=True) or ""
     except SnapshotError as exc:
         print(f"Warning: git cannot list what {rel} tracks, so a recommended exclude may leave out files it has committed. {exc}", file=sys.stderr, flush=True)
         return []
@@ -7422,6 +7441,7 @@ def payload_gc(
     if missing:
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
               f"the snapshots that need them cannot be restored")
+    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False).hashes)
     print(verification_note(client, rid, base))
 
     if not delete:
@@ -7438,7 +7458,7 @@ def payload_gc(
         if unused or aside:
             print("\nnothing changed (report only); --payload-delete sets unused objects aside now "
                   "and deletes them once they have stayed aside and unused for the grace period")
-        return EXIT_WARNINGS if missing else 0          # a snapshot that cannot be restored is not a clean report
+        return EXIT_WARNINGS if needed_now else 0          # the newest backup cannot be restored whole
     if manifests == 0:
         raise SnapshotError(
             "found no payload manifest anywhere in the history, so every object would look "
@@ -7510,7 +7530,7 @@ def payload_gc(
     print(f"set aside {set_aside} unused object(s); deleted {deleted} object(s), "
           f"{human_bytes(freed)}; quota is released at once, disk after the library's history "
           f"expires and the server's GC runs")
-    return EXIT_WARNINGS if missing else 0
+    return EXIT_WARNINGS if needed_now else 0
 
 
 # -- Payload restore (see 75_payload.py) -------------------------------------------
@@ -12684,7 +12704,7 @@ def repo_toplevel(path: Path) -> Path | None:
     """
     if ".git" in path.parts:          # inside a repository's own folder there is no work tree to name
         return None
-    top = (ask_repository(path, ["rev-parse", "--show-toplevel"]) or "").strip()
+    top = (ask_repository(path, ["rev-parse", "--show-toplevel"], of_the_work_tree=True) or "").strip()
     if not top:
         return None
     return Path(top).resolve()

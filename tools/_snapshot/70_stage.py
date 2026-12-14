@@ -579,7 +579,7 @@ def source_tracked_paths(source: Path) -> list[str]:
     """
     if not (source / ".git").exists():
         return embedded_tracked_paths_walk(source)
-    said = ask_repository(source, ["ls-files", "-z"]) or ""
+    said = ask_repository(source, ["ls-files", "-z"], of_the_work_tree=True) or ""
     return [p for p in said.split("\0") if p] + embedded_tracked_paths(source)
 
 
