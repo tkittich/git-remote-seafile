@@ -92,6 +92,7 @@ import argparse
 import json
 import os
 import signal
+import site
 import subprocess
 import sys
 import tempfile
@@ -292,6 +293,18 @@ def _worker(target: str, out_path: str) -> int:
     return 0 if ok else 1
 
 
+def _like_a_fresh_machine(env: "dict[str, str]", home: Path) -> "dict[str, str]":
+    """*env* without what a developer's machine has and a CI runner does not: an empty home folder and no ``SEAFILE_*`` login (the server
+    suite's ``SEAFILE_TEST_*`` stay).  Tests that used the account of the Seafile client installed here passed, and every CI leg failed them."""
+    for name in [n for n in env if n.startswith("SEAFILE_") and not n.startswith("SEAFILE_TEST_")]:
+        del env[name]
+    env.setdefault("PYTHONUSERBASE", site.getuserbase())          # packages installed for this user stay importable
+    home.mkdir(parents=True, exist_ok=True)
+    for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"):
+        env[name] = str(home)
+    return env
+
+
 def _start_worker(target: str, log_dir: Path, job_index: int) -> tuple:
     """Spawn a worker for *target*.
 
@@ -310,7 +323,7 @@ def _start_worker(target: str, log_dir: Path, job_index: int) -> tuple:
     # cannot import `git_remote_seafile` from a checkout that was never
     # installed.  Prepend rather than replace: anything the caller already had
     # on PYTHONPATH (a sandbox hook, a virtualenv helper) must survive.
-    env = dict(os.environ)
+    env = _like_a_fresh_machine(dict(os.environ), log_dir / "home")
     existing = env.get("PYTHONPATH", "")
     entries = [str(_TESTS), str(_ROOT)]
     if existing:

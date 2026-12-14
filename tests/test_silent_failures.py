@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import contextlib
 import io
+import os
 import pathlib
 import sys
 import unittest
@@ -26,6 +27,9 @@ class Stubbed(unittest.TestCase):
         stub = SeafileStub().start()
         self.addCleanup(stub.stop)
         self.stub = stub
+        login = patch.dict(os.environ, {"SEAFILE_SERVER": stub.base_url, "SEAFILE_TOKEN": "t"})          # never this machine's own login
+        login.start()
+        self.addCleanup(login.stop)
         self.client = SeafileClient(server_url=stub.base_url, token="t")
         self.addCleanup(self.client.close)
         self.rid = self.client.get_repo_id("testlib")
