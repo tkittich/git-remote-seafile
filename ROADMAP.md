@@ -487,6 +487,8 @@ The pre-release round on the prepared 0.9.25: four reports, 24 consolidated item
 
 One line per capability — see [CHANGELOG.md](CHANGELOG.md) for the full detail and `archive/` for the reviews behind each cycle.
 
+**v0.10.24 — failures that said nothing.** A repository git refuses to read stops a snapshot; restore reads the large-file list from the commit; a new ref that is nowhere is not `ok`.
+
 **v0.10.23 — say what is missing.** A restore that skips a large file for its name no longer ends "complete"; a numbered branch copy stops payload gc.
 
 **v0.10.22 — pick up where it stopped.** A restore that failed downloading large files continues; non-ASCII branch names under a non-UTF-8 locale; the check after a push covers every snapshot it carried.

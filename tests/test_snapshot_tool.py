@@ -5890,7 +5890,7 @@ class ConfigPlumbingTests(_SnapshotFixture):
         real_run = snap.subprocess.run
 
         def failing_write(cmd, *args, **kwargs):
-            if "config" in cmd and "--local" in cmd and "--list" not in cmd:
+            if "config" in cmd and "--local" in cmd and "--list" not in cmd and "--get-regexp" not in cmd:          # writes only
                 return subprocess.CompletedProcess(cmd, 128, "", "cannot lock")
             return real_run(cmd, *args, **kwargs)
 

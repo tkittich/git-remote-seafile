@@ -775,6 +775,32 @@ def pinned_git_environment() -> "Iterator[None]":
             os.environ.update(saved)
 
 
+def repository_at(path: Path) -> bool:
+    """Is there a repository at *path* or above it?  Asked of the folders, so that git's refusal to read one is not taken for there being none."""
+    for folder in (path, *path.parents):
+        if (folder / ".git").is_file() or (folder / ".git" / "HEAD").is_file() or ((folder / "HEAD").is_file() and (folder / "objects").is_dir()):
+            return True
+    return False
+
+
+def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = ()) -> "str | None":
+    """Ask the repository at (or above) *path*.  Its answer; ``None`` when there is no repository, or git gives its own "no" (an exit code in *no*).
+
+    Anything else is "could not tell" and stops the run: an empty answer here once let a vault be pushed to the code remote of a source git
+    refused to read (another account's folder, a disk that records no owner).
+    """
+    if not path.is_dir() or not repository_at(path):
+        return None
+    proc = _run(["git", "-C", str(path), *args], text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if proc.returncode == 0:
+        return str(proc.stdout)
+    if proc.returncode in no:
+        return None
+    said = " ".join((proc.stderr or "").split())[:600]
+    raise SnapshotError(f"git could not read the repository at {path}: {said or f'exit {proc.returncode}'}. What it says decides what may be pushed and what is left out, "
+                        "so the run stops; make `git -C <that folder> status` work, then run again")
+
+
 def git(
     git_dir: Path,
     work_tree: Path | None,
@@ -4016,17 +4042,8 @@ def source_tracked_paths(source: Path) -> list[str]:
     """
     if not (source / ".git").exists():
         return embedded_tracked_paths_walk(source)
-    proc = _run(
-        ["git", "-C", str(source), "ls-files", "-z"],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    if proc.returncode != 0:
-        return []
-    return [p for p in proc.stdout.split("\0") if p] + embedded_tracked_paths(source)
+    said = ask_repository(source, ["ls-files", "-z"]) or ""
+    return [p for p in said.split("\0") if p] + embedded_tracked_paths(source)
 
 
 def find_virtualenvs(source: Path, excludes: list[str]) -> list[str]:
@@ -4498,24 +4515,24 @@ def embedded_tracked_paths(source: Path) -> list[str]:
     had committed (the sibling of review c305b0a fable-S4-1).  Only a nested repository that git reports as
     a directory of its own is read, one level deep.
     """
-    proc = _run(
-        ["git", "-C", str(source), "ls-files", "-z", "-o", "--exclude-standard", "--directory"],
-        text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    )
-    if proc.returncode != 0:
-        return []
+    said = ask_repository(source, ["ls-files", "-z", "-o", "--exclude-standard", "--directory"]) or ""
     found: list[str] = []
-    for entry in proc.stdout.split("\0"):
+    for entry in said.split("\0"):
         rel = entry.rstrip("/")
         if not rel or not entry.endswith("/") or not extended_path(source / rel / ".git").exists():
             continue
-        inner = _run(
-            ["git", "-C", str(source / rel), "ls-files", "-z"],
-            text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        )
-        if inner.returncode == 0:
-            found.extend(f"{rel}/{path}" for path in inner.stdout.split("\0") if path)
+        found.extend(f"{rel}/{path}" for path in _tracked_of_nested(source / rel, rel))
     return found
+
+
+def _tracked_of_nested(folder: Path, rel: str) -> list[str]:
+    """What a repository inside the source tracks.  One git cannot read is said, not fatal: a stale worktree link must not stop every backup."""
+    try:
+        said = ask_repository(folder, ["ls-files", "-z"]) or ""
+    except SnapshotError as exc:
+        print(f"Warning: git cannot list what {rel} tracks, so a recommended exclude may leave out files it has committed. {exc}", file=sys.stderr, flush=True)
+        return []
+    return [p for p in said.split("\0") if p]
 
 
 def embedded_tracked_paths_walk(source: Path) -> list[str]:
@@ -4532,12 +4549,7 @@ def embedded_tracked_paths_walk(source: Path) -> list[str]:
         if dirpath != root and extended_path(Path(dirpath) / ".git").exists():
             dirnames[:] = []
             rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
-            inner = _run(
-                ["git", "-C", dirpath, "ls-files", "-z"],
-                text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            )
-            if inner.returncode == 0:
-                found.extend(f"{rel}/{path}" for path in inner.stdout.split("\0") if path)
+            found.extend(f"{rel}/{path}" for path in _tracked_of_nested(Path(dirpath), rel))
             continue
         dirnames[:] = [name for name in dirnames if name not in (".git", "node_modules")]
     return found
@@ -7726,7 +7738,7 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
         if proc.returncode != 0:
             raise SnapshotError(f"git fsck failed in {into} (rc={proc.returncode})\n{proc.stdout.strip()}")
         print("git fsck: object store intact")
-    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk)
+    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, rev=sha)
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
     diff = _in_restored(into, "--work-tree", str(into), "-c", "core.quotePath=false",
@@ -7749,8 +7761,17 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
     return bool(left_out or skipped)
 
 
+def _committed_bytes(repo: Path, rev: str, path: str) -> "bytes | None":
+    """The bytes of *path* in *rev*; ``None`` when the snapshot has no such file, an error when git cannot say."""
+    listed = _run(["git", "-C", str(repo), "ls-tree", "-z", rev, "--", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    shown = _run(["git", "-C", str(repo), "show", f"{rev}:{path}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) if listed.returncode == 0 and listed.stdout else listed
+    if shown.returncode != 0:
+        raise SnapshotError(f"could not read {path} of '{rev}' in {repo} (rc={shown.returncode})\n{shown.stderr.decode('utf-8', errors='replace').strip()}")
+    return bytes(shown.stdout) if listed.stdout else None
+
+
 def restore_payload(
-    remote: str, into: Path, *, allow_low_disk: bool = False, sample: int | None = None
+    remote: str, into: Path, *, allow_low_disk: bool = False, sample: int | None = None, rev: "str | None" = None
 ) -> int:
     """Download and verify the payload a restored snapshot's manifest names.
 
@@ -7763,11 +7784,14 @@ def restore_payload(
 
     Returns how many files were left out for their names.
     """
-    manifest_path = into / PAYLOAD_MANIFEST
-    if not manifest_path.is_file():
+    if rev is not None:          # from the commit: a manifest the folder does not show is not a snapshot without large files
+        raw = _committed_bytes(into, rev, PAYLOAD_MANIFEST)
+    else:
+        raw = (into / PAYLOAD_MANIFEST).read_bytes() if (into / PAYLOAD_MANIFEST).is_file() else None
+    if raw is None:
         return 0
     try:
-        manifest = json.loads(manifest_path.read_bytes())
+        manifest = json.loads(raw)
     except (ValueError, RecursionError) as exc:
         raise SnapshotError(f"the snapshot's payload manifest is unreadable: {exc}") from None
     files = validate_manifest(manifest, into)
@@ -9023,24 +9047,9 @@ def source_remote_urls(source: Path) -> list[tuple[str, str]]:
     what the user means by "my code remote", and a repository that is not a git
     repository at all simply has no remotes.
     """
-    proc = _run(
-        [
-            "git",
-            "-C",
-            str(source),
-            "config",
-            "--local",
-            "--get-regexp",
-            r"^remote\..*\.(url|pushurl)$",
-        ],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
+    said = ask_repository(source, ["config", "--local", "--get-regexp", r"^remote\..*\.(url|pushurl)$"], no=(1,)) or ""
     found: list[tuple[str, str]] = []
-    for line in proc.stdout.splitlines():
+    for line in said.splitlines():
         key, _, value = line.partition(" ")
         value = value.strip()
         if not value or not key.startswith("remote."):
@@ -10721,7 +10730,7 @@ def _restore(
 
     if payload_sample is None:
         mark_restore_pending(into, verified_rev, len(unholdable), len(as_text), bool(names_said))
-    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, sample=payload_sample)
+    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, sample=payload_sample, rev=verified_rev)
     clear_restore_pending(into)
 
     files = 0
@@ -12350,18 +12359,11 @@ def _read_local_config_map(repo: Path) -> dict[str, list[str]]:
     kept = _CONFIG_READS.get(("local", str(repo)))
     if kept is not None and signature is not None and kept[0] == signature:
         return {k: list(v) for k, v in kept[1].items()}
-    proc = _run(
-        ["git", "-C", str(repo), "config", "--local", "--null", "--list"],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    if proc.returncode != 0:
+    said = ask_repository(repo, ["config", "--local", "--null", "--list"])
+    if said is None:
         return {}
     found: dict[str, list[str]] = {}
-    for entry in proc.stdout.split("\0"):
+    for entry in said.split("\0"):
         if not entry:
             continue
         key, sep, value = entry.partition("\n")
@@ -12667,15 +12669,9 @@ def repo_toplevel(path: Path) -> Path | None:
     linked worktree and a submodule keep ``.git`` as a file, and for a submodule
     the answer must be the submodule's own root, not the outer repository's.
     """
-    proc = _run(
-        ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    top = proc.stdout.strip() if proc.returncode == 0 else ""
+    if ".git" in path.parts:          # inside a repository's own folder there is no work tree to name
+        return None
+    top = (ask_repository(path, ["rev-parse", "--show-toplevel"]) or "").strip()
     if not top:
         return None
     return Path(top).resolve()

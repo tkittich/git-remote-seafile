@@ -54,18 +54,11 @@ def _read_local_config_map(repo: Path) -> dict[str, list[str]]:
     kept = _CONFIG_READS.get(("local", str(repo)))
     if kept is not None and signature is not None and kept[0] == signature:
         return {k: list(v) for k, v in kept[1].items()}
-    proc = _run(
-        ["git", "-C", str(repo), "config", "--local", "--null", "--list"],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    if proc.returncode != 0:
+    said = ask_repository(repo, ["config", "--local", "--null", "--list"])
+    if said is None:
         return {}
     found: dict[str, list[str]] = {}
-    for entry in proc.stdout.split("\0"):
+    for entry in said.split("\0"):
         if not entry:
             continue
         key, sep, value = entry.partition("\n")
@@ -371,15 +364,9 @@ def repo_toplevel(path: Path) -> Path | None:
     linked worktree and a submodule keep ``.git`` as a file, and for a submodule
     the answer must be the submodule's own root, not the outer repository's.
     """
-    proc = _run(
-        ["git", "-C", str(path), "rev-parse", "--show-toplevel"],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    top = proc.stdout.strip() if proc.returncode == 0 else ""
+    if ".git" in path.parts:          # inside a repository's own folder there is no work tree to name
+        return None
+    top = (ask_repository(path, ["rev-parse", "--show-toplevel"]) or "").strip()
     if not top:
         return None
     return Path(top).resolve()

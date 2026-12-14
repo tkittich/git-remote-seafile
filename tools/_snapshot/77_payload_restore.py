@@ -228,7 +228,7 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
         if proc.returncode != 0:
             raise SnapshotError(f"git fsck failed in {into} (rc={proc.returncode})\n{proc.stdout.strip()}")
         print("git fsck: object store intact")
-    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk)
+    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, rev=sha)
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
     diff = _in_restored(into, "--work-tree", str(into), "-c", "core.quotePath=false",
@@ -251,8 +251,17 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
     return bool(left_out or skipped)
 
 
+def _committed_bytes(repo: Path, rev: str, path: str) -> "bytes | None":
+    """The bytes of *path* in *rev*; ``None`` when the snapshot has no such file, an error when git cannot say."""
+    listed = _run(["git", "-C", str(repo), "ls-tree", "-z", rev, "--", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    shown = _run(["git", "-C", str(repo), "show", f"{rev}:{path}"], stdout=subprocess.PIPE, stderr=subprocess.PIPE) if listed.returncode == 0 and listed.stdout else listed
+    if shown.returncode != 0:
+        raise SnapshotError(f"could not read {path} of '{rev}' in {repo} (rc={shown.returncode})\n{shown.stderr.decode('utf-8', errors='replace').strip()}")
+    return bytes(shown.stdout) if listed.stdout else None
+
+
 def restore_payload(
-    remote: str, into: Path, *, allow_low_disk: bool = False, sample: int | None = None
+    remote: str, into: Path, *, allow_low_disk: bool = False, sample: int | None = None, rev: "str | None" = None
 ) -> int:
     """Download and verify the payload a restored snapshot's manifest names.
 
@@ -265,11 +274,14 @@ def restore_payload(
 
     Returns how many files were left out for their names.
     """
-    manifest_path = into / PAYLOAD_MANIFEST
-    if not manifest_path.is_file():
+    if rev is not None:          # from the commit: a manifest the folder does not show is not a snapshot without large files
+        raw = _committed_bytes(into, rev, PAYLOAD_MANIFEST)
+    else:
+        raw = (into / PAYLOAD_MANIFEST).read_bytes() if (into / PAYLOAD_MANIFEST).is_file() else None
+    if raw is None:
         return 0
     try:
-        manifest = json.loads(manifest_path.read_bytes())
+        manifest = json.loads(raw)
     except (ValueError, RecursionError) as exc:
         raise SnapshotError(f"the snapshot's payload manifest is unreadable: {exc}") from None
     files = validate_manifest(manifest, into)

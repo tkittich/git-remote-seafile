@@ -90,6 +90,24 @@ def _pack_dir_shows_uploads(client):
     return listing
 
 
+
+def _holds_what_is_uploaded(client):
+    """A server keeps what it is given: a fake that answers an upload "yes" and then holds nothing is a broken server, not a good push."""
+    held = {}
+
+    def upload(repo_id, folder, name, content, *args, **kwargs):
+        if isinstance(content, (bytes, bytearray)):
+            held[f"{folder.rstrip('/')}/{name}"] = bytes(content).decode("utf-8", "replace").strip()
+        return True
+
+    def delete(repo_id, path, *args, **kwargs):
+        return held.pop(path, None) is not None
+
+    client.upload_file.side_effect = upload
+    client.delete_entry.side_effect = delete
+    client.get_file_text.side_effect = lambda repo_id, path, *args, **kwargs: held.get(path)
+
+
 class TestRemoteHelper(unittest.TestCase):
     def test_capabilities(self):
         h = make_helper()
@@ -603,7 +621,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_path = "/git-repo"
         h._refs_cache = {}
         h._full_path = lambda p: f"/git-repo/{p.lstrip('/')}"
-        h.client.get_file_text.return_value = None
+        _holds_what_is_uploaded(h.client)
 
         # Ref 1 succeeds, Ref 2 fails
         call_count = [0]
@@ -1000,7 +1018,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_path = "/git-repo"
         h._refs_cache = {"refs/heads/main": "commit0sha"}
         h.client.list_dir.side_effect = _pack_dir_shows_uploads(h.client)
-        h.client.get_file_text.return_value = None
+        _holds_what_is_uploaded(h.client)
 
         out = io.StringIO()
         with patch("sys.stdout", out), patch("git_remote_seafile.helper.RemoteLock"):
@@ -1042,7 +1060,7 @@ class TestRemoteHelper(unittest.TestCase):
     def test_cmd_push_multiple_branches(self, mock_objs, mock_ancestor, mock_rev):
         h = make_helper()
         h.client = MagicMock()
-        h.client.get_file_text.return_value = None
+        _holds_what_is_uploaded(h.client)
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -1068,7 +1086,7 @@ class TestRemoteHelper(unittest.TestCase):
     def test_cmd_push_multiple_branches_batches_single_pack(self, mock_objs, mock_pack, mock_ancestor, mock_rev):
         h = make_helper()
         h.client = MagicMock()
-        h.client.get_file_text.return_value = None
+        _holds_what_is_uploaded(h.client)
         h.client.list_dir.side_effect = _pack_dir_shows_uploads(h.client)
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
@@ -1180,7 +1198,7 @@ class TestRemoteHelper(unittest.TestCase):
         h.repo_path = "/git-repo"
         h._refs_cache = {}
         h.client.list_dir.side_effect = lambda rid, path: listing(h.client) if "objects/pack" in path else []
-        h.client.get_file_text.return_value = None
+        _holds_what_is_uploaded(h.client)
         for key, value in kw.items():
             setattr(h.client, key, value)
         out, err = io.StringIO(), io.StringIO()
@@ -1224,7 +1242,7 @@ class TestRemoteHelper(unittest.TestCase):
     def test_the_lease_is_re_checked_before_each_ref(self, mock_objs, mock_ancestor, mock_rev):
         h = make_helper()
         h.client = MagicMock()
-        h.client.get_file_text.return_value = None
+        _holds_what_is_uploaded(h.client)
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -1252,7 +1270,7 @@ class TestRemoteHelper(unittest.TestCase):
         what tells that from an ordinary write (REVIEW.be01e37 sonnet A1)."""
         h = make_helper()
         h.client = MagicMock()
-        h.client.get_file_text.return_value = None
+        _holds_what_is_uploaded(h.client)
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -1618,22 +1636,8 @@ class TestRemoteHelper(unittest.TestCase):
     def test_cmd_push_tag_creation_and_deletion(self, mock_objs, mock_rev):
         h = make_helper()
         h.client = MagicMock()
-        # The deletion path reads the ref before removing it, and that read is
-        # load-bearing: it is what proves the target is a *file* rather than the
-        # refs/tags directory `delete_entry` would otherwise happily remove, and
-        # what turns deleting a ref that is not there into git's "remote ref
-        # does not exist" instead of an `ok` for a no-op.  So the mock has to
-        # model the ref the push just created -- a blanket None describes a
-        # repository where the tag was never pushed, and the delete then
-        # reported `ok` for removing something that did not exist.
-        created = {"tag": False}
-
-        def fake_get_file_text(repo_id, path):
-            if path.endswith("refs/tags/v1.0.0") and created["tag"]:
-                return "tag_sha_123"
-            return None
-
-        h.client.get_file_text.side_effect = fake_get_file_text
+        # The deletion path reads the ref before removing it: the fake has to hold what the push uploaded.
+        _holds_what_is_uploaded(h.client)
         h.repo_id = "repo1"
         h.repo_path = "/git-repo"
         h._refs_cache = {}
@@ -1647,14 +1651,7 @@ class TestRemoteHelper(unittest.TestCase):
         uploaded = [c.args[2] for c in h.client.upload_file.call_args_list]
         self.assertIn("v1.0.0", uploaded)
 
-        # Now delete the tag -- which the push above has just created.
-        created["tag"] = True
-        # ...and it is gone once the delete is acknowledged (the helper reads
-        # the ref back, so a double that keeps serving it models a server that
-        # lied).
-        h.client.delete_entry.side_effect = lambda repo, path: (
-            created.__setitem__("tag", False) or True
-        )
+        # Now delete the tag the push above created: the fake forgets it.
         out_del = io.StringIO()
         with patch("sys.stdout", out_del), patch("git_remote_seafile.helper.RemoteLock"):
             h.cmd_push([":refs/tags/v1.0.0"])
@@ -3270,6 +3267,7 @@ class TestPushRefReadBack(unittest.TestCase):
             return remote.files.get(path)
 
         remote.get_file_text = explode
+        remote.list_dir = lambda repo_id, path: [{"name": "main", "type": "file"}] if "/git-repo/refs/heads/main" in remote.files else []          # the folder shows it
         out, err = io.StringIO(), io.StringIO()
         self._push(remote, out, err)
 
@@ -3286,12 +3284,29 @@ class TestPushRefReadBack(unittest.TestCase):
             return remote.files.get(path)
 
         remote.get_file_text = vanish
+        remote.list_dir = lambda repo_id, path: [{"name": "main", "type": "file"}] if "/git-repo/refs/heads/main" in remote.files else []          # listed: it is there, only not readable yet
         out, err = io.StringIO(), io.StringIO()
         self._push(remote, out, err)
 
         self.assertIn("ok refs/heads/main", out.getvalue())
         self.assertNotIn("error", out.getvalue())
         self.assertIn("was not visible immediately after", err.getvalue())
+
+    def test_a_new_ref_that_is_nowhere_is_not_reported_ok(self):
+        """A proxy can answer the upload "yes" and store nothing: neither readable nor listed is not "ok"."""
+        remote = _FakeRemote()
+
+        def vanish(repo_id, path):
+            if path.endswith("refs/heads/main") and path in remote.files:
+                return None
+            return remote.files.get(path)
+
+        remote.get_file_text = vanish
+        out, err = io.StringIO(), io.StringIO()
+        self._push(remote, out, err)
+
+        self.assertNotIn("ok refs/heads/main", out.getvalue())
+        self.assertIn("may or may not have been written", out.getvalue())
 
 
 class TestAnAbsentLookingRefWhoseFolderCannotBeListed(unittest.TestCase):

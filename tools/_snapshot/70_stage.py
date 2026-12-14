@@ -579,17 +579,8 @@ def source_tracked_paths(source: Path) -> list[str]:
     """
     if not (source / ".git").exists():
         return embedded_tracked_paths_walk(source)
-    proc = _run(
-        ["git", "-C", str(source), "ls-files", "-z"],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    if proc.returncode != 0:
-        return []
-    return [p for p in proc.stdout.split("\0") if p] + embedded_tracked_paths(source)
+    said = ask_repository(source, ["ls-files", "-z"]) or ""
+    return [p for p in said.split("\0") if p] + embedded_tracked_paths(source)
 
 
 def find_virtualenvs(source: Path, excludes: list[str]) -> list[str]:

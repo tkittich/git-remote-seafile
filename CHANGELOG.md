@@ -7,6 +7,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.10.24] - 2026-12-14
+
+Failures that said nothing, or said the wrong thing.
+
+- Snapshot: a source folder git refuses to read (another account's, or on a drive that records no owner) stops the run. It was read as a folder with no remotes, so the check that keeps the vault off your code remote was skipped; a remembered `--exclude` could be forgotten, and `--default-excludes` could leave committed files out.
+- Snapshot restore: the list of large files is read from the snapshot itself, so a list the folder does not show cannot end in "verified" with no large files restored.
+- Push: a new branch or tag that can neither be read back nor found in its folder is no longer answered `ok`.
+- A branch delete that cannot remove its empty folder says so (a fetch stops at that folder). A failed automatic merge says why.
+- `repair` no longer says "nothing to repair" over a ref that holds no commit id, and a deleted ref that cannot be read back is called unverified, not gone.
+
 ## [0.10.23] - 2026-12-11
 
 Two things that said or did the wrong thing.
@@ -2499,6 +2509,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.10.24]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.23...v0.10.24
 [0.10.23]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.22...v0.10.23
 [0.10.22]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.21...v0.10.22
 [0.10.21]: https://github.com/tkittich/git-remote-seafile/compare/v0.10.20...v0.10.21

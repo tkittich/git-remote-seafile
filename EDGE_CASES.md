@@ -216,6 +216,16 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | E6 | A branch or tag with non-ASCII characters where Python's file system encoding is ASCII (the C locale with UTF-8 mode and locale coercion off) | The helper starts itself again in Python's UTF-8 mode, so the name can be handed to git. Before 0.10.22 the push was rejected with an encoding error | FIXED (0.10.22) | `test_e2e::TestLeaseOptionsAsGitSendsThem::test_force_with_lease_on_a_non_ascii_branch` (run in that locale by CI); `test_quiet_failures::FailuresThatUsedToBeSilentTests::test_a_restart_into_utf8_mode_that_fails_is_said` |
 | E7 | A restored executable | Gets the execute bit for user, group and others, whatever the umask | LIMIT | none |
 
+**Failures that said nothing (found by scan, 2026-12-14; fixed in 0.10.24)**
+
+| # | Case | What happens | Test |
+|---|---|---|---|
+| SF0 | git refuses the source repository (another account's folder, a volume with no owner) | The run stops with git's reason; before 0.10.24 it read as "no remotes" and the code-remote check was skipped | `test_snapshot_git_questions::ARepositoryGitRefusesToRead::test_is_not_pushed_to_the_code_remote_with_its_ignored_files` |
+| SF1 | A restored folder does not show the list of large files the snapshot has | Read from the commit, so they are restored | `test_snapshot_git_questions::ARestoreReadsTheCommit::test_a_manifest_the_folder_does_not_show_is_not_a_snapshot_without_large_files` |
+| SF2 | A new branch whose upload is answered "yes" and is neither readable nor listed | `may or may not have been written`, never `ok` | `test_helper::TestPushRefReadBack::test_a_new_ref_that_is_nowhere_is_not_reported_ok` |
+| SF3 | A branch delete whose empty folder cannot be removed | Said, naming the folder: a fetch stops at it | `test_silent_failures::AnEmptyFolderThatStaysIsSaid::test_a_refused_delete_names_the_folder` |
+| SF4 | A ref file that holds no commit id | `repair` names it and does not say clean | `test_silent_failures::ARefThatHoldsNoCommitIsNotHealthy::test_repair_names_it_and_does_not_say_clean` |
+
 ## 9. What is not covered, and why
 
 - A real wide-area network, two physical machines on separate networks, a proxy that retries or buffers, a cluster: none is reproduced. The drills use separate home directories, separate working folders and an injected slow or lossy link on one machine.

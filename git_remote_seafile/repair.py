@@ -187,7 +187,8 @@ def _list_packs(
 
 
 def _read_tips(
-    client: SeafileClient, repo_id: str, repo_path: str, renew: Callable[[], None] | None = None
+    client: SeafileClient, repo_id: str, repo_path: str, renew: Callable[[], None] | None = None,
+    unusable: "list[tuple[str, str]] | None" = None,
 ) -> list[tuple[str, str]]:
     """Every ref tip the remote holds.
 
@@ -208,6 +209,8 @@ def _read_tips(
             if not HEX_SHA_RE.fullmatch(sha):
                 sys.stderr.write(f"Warning: ignoring invalid SHA '{sha}' for ref '{ref_name}'\n")
                 sys.stderr.flush()
+                if unusable is not None:          # a ref that holds no commit id is broken: it must not end in "nothing to repair"
+                    unusable.append((ref_name, f"its file does not hold a commit id ({sha[:40]!r}); delete it or push the branch again"))
                 continue
             tips.append((ref_name, sha))
     return tips
@@ -290,7 +293,8 @@ def repair_remote(
         # before it can be reshaped by a compaction that finishes while we wait.
         # Reading the refs is minutes on a repository with thousands of tags, so
         # the lease is renewed from inside the walk.
-        tips = _read_tips(client, repo_id, repo_path, renew=maybe_renew)
+        unusable: list[tuple[str, str]] = []
+        tips = _read_tips(client, repo_id, repo_path, renew=maybe_renew, unusable=unusable)
         pack_sizes, idx_sizes = _list_packs(client, repo_id, pack_dir, has_refs=bool(tips))
 
         def on_upload_progress(transferred: int, total: int) -> None:
@@ -358,6 +362,8 @@ def repair_remote(
             broken += _incomplete_histories(
                 bare_repo, [(n, s) for n, s in tips if s in covered], scratch_env, maybe_renew
             )
+            if unusable and (dry_run or not broken):
+                return {"status": "partial", "repaired": [], "unrepaired": unusable + [(n, "its objects are not on the server") for n, _ in broken]}
             if not broken:
                 return {"status": "clean", "refs": len(tips), "packs": len(pack_sizes)}
             if dry_run:
@@ -471,6 +477,7 @@ def repair_remote(
                     uploaded_names.extend(p.name for p in new_packs)
                     uploaded_bytes += sum(p.stat().st_size for p in new_packs)
 
+                unrepaired += unusable
                 if not unrepaired:
                     status = "ok"
                 elif repaired:

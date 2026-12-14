@@ -192,6 +192,12 @@ def _destination_error(dst: str) -> str | None:
 MAX_PACK_SPLITS = 6
 
 
+
+def _say_folder_left(folder: str, why: str) -> None:
+    """An empty folder under refs/ that could not be removed: a fetch of the whole repository stops at it, so it is never left silently."""
+    sys.stderr.write(f"Warning: the empty folder {folder} could not be removed ({why}). A fetch of this repository stops at it; delete it in the Seafile web interface.\n")
+    sys.stderr.flush()
+
 class _PackListingFailed(Exception):
     """The listing that verifies an upload could not be read: that proves nothing."""
 
@@ -423,14 +429,17 @@ class RemoteHelper:
                         )
                         sys.stderr.flush()
                         return
-                    self.client.delete_entry(self.repo_id, full_parent)
+                    if not self.client.delete_entry(self.repo_id, full_parent):
+                        _say_folder_left(parent, "the server refused to delete it")
+                        return
                     # The directory cache must forget this path or it will
                     # never be recreated (a future D/F ref conflict).
                     self.client.evict_known_dir(self.repo_id, full_parent)
                     parent = os.path.dirname(parent).replace("\\", "/")
                 else:
                     break
-            except Exception:
+            except Exception as ex:          # noqa: BLE001 - said
+                _say_folder_left(parent, _flatten(ex))
                 break
 
     def _repository_has_objects(self) -> bool:
@@ -940,6 +949,15 @@ class RemoteHelper:
         except Exception:
             return True
 
+    def _listed_a_file_for_sure(self, dst: str) -> bool:
+        """True only when a listing that answered shows *dst* as a file."""
+        try:
+            return bool(is_listed_file(self.client, self.repo_id, self._full_path(dst)))
+        except Exception as ex:          # noqa: BLE001 - said; the caller answers "may or may not"
+            sys.stderr.write(f"Warning: the folder of {dst} could not be listed ({_flatten(ex)}).\n")
+            sys.stderr.flush()
+            return False
+
     def _say_ignored(self, opt: str) -> None:
         """Note once that a requested option has no effect here."""
         if opt in self._said_ignored:
@@ -1103,7 +1121,7 @@ class RemoteHelper:
         delete itself was acknowledged), but it is said.
         """
         try:
-            after = self.client.get_file_text(self.repo_id, ref_file)
+            after = read_listed_text(self.client, self.repo_id, ref_file)
         except Exception as ex:
             sys.stderr.write(
                 f"Warning: {ref_file} could not be read back after deleting it ({_flatten(ex)}); "
@@ -1571,8 +1589,10 @@ class RemoteHelper:
                 if self.client.list_dir(self.repo_id, path) != []:
                     return
                 if not self.client.delete_entry(self.repo_id, path):
+                    _say_folder_left(path, "the server refused to delete it")
                     return
-            except Exception:
+            except Exception as ex:          # noqa: BLE001 - said
+                _say_folder_left(path, _flatten(ex))
                 return
 
     def _listed_as_folder(self, parent: str, name: str) -> bool:
@@ -1724,6 +1744,9 @@ class RemoteHelper:
                 _proto_error(dst, f"the ref may or may not have been updated: it could not be read back "
                                   f"({_flatten(ex)}). Fetch, check the remote, and push again")
                 return False
+            if not self._listed_a_file_for_sure(dst):
+                _proto_error(dst, f"the ref may or may not have been written: it could not be read back or found in its folder ({_flatten(ex)}). Fetch, check the remote, and push again")
+                return False
             sys.stderr.write(
                 f"Warning: could not re-read {dst} after writing it "
                 f"({ex}); the write is unverified.\n"
@@ -1755,6 +1778,9 @@ class RemoteHelper:
                     return False
                 if creating and self._warn_numbered_copies(dst, dst_parent, dst_filename):
                     _proto_error(dst, "the ref was not written: something else holds that name")
+                    return False
+                if creating and not self._listed_a_file_for_sure(dst):          # the server answered yes and nothing shows the ref: not "ok"
+                    _proto_error(dst, "the ref may or may not have been written: it is not there to read or to list afterwards. Fetch, check the remote, and push again")
                     return False
                 sys.stderr.write(
                     f"Warning: {dst} was not visible immediately after "
@@ -1935,7 +1961,7 @@ class RemoteHelper:
             # growth between this decision and the merge is covered.
             # The push is already done, so an optional merge does not queue for long: with the
             # session's wait it could hold ``git push`` open behind another's large upload.
-            tail_merge(
+            merged = tail_merge(
                 self.client,
                 self.repo_id,
                 self.repo_path,
@@ -1943,6 +1969,9 @@ class RemoteHelper:
                 verbose=True,
                 link_mibs=self._push_link_mibs,
             )
+            if merged.get("status") != "ok" and merged.get("message"):
+                sys.stderr.write(f"Auto tail-merge did not merge: {_flatten(merged['message'])}\n")
+                sys.stderr.flush()
         except Exception as ex:
             sys.stderr.write(f"Auto tail-merge skipped: {_flatten(ex)}\n")
             sys.stderr.flush()

@@ -7,24 +7,9 @@ def source_remote_urls(source: Path) -> list[tuple[str, str]]:
     what the user means by "my code remote", and a repository that is not a git
     repository at all simply has no remotes.
     """
-    proc = _run(
-        [
-            "git",
-            "-C",
-            str(source),
-            "config",
-            "--local",
-            "--get-regexp",
-            r"^remote\..*\.(url|pushurl)$",
-        ],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
+    said = ask_repository(source, ["config", "--local", "--get-regexp", r"^remote\..*\.(url|pushurl)$"], no=(1,)) or ""
     found: list[tuple[str, str]] = []
-    for line in proc.stdout.splitlines():
+    for line in said.splitlines():
         key, _, value = line.partition(" ")
         value = value.strip()
         if not value or not key.startswith("remote."):

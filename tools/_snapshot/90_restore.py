@@ -614,7 +614,7 @@ def _restore(
 
     if payload_sample is None:
         mark_restore_pending(into, verified_rev, len(unholdable), len(as_text), bool(names_said))
-    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, sample=payload_sample)
+    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, sample=payload_sample, rev=verified_rev)
     clear_restore_pending(into)
 
     files = 0
