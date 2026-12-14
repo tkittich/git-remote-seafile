@@ -34,8 +34,10 @@ import requests  # noqa: E402
 import realserver_ci as ci  # noqa: E402
 import upgrade_drill as drill  # noqa: E402
 
-#: versions that do not know of any lock or marker of 0.12 and can still write into an upgraded repository (UPGRADING.md)
-UNSTOPPABLE = ("v0.1.", "v0.2.")
+#: releases that read an upgraded repository as empty: their write gets through once something removed the lock file (0.7 and 0.8 delete it when they try to push)
+LOCK_FILE_ONLY = ("v0.1.", "v0.2.")
+#: releases that delete the lock file as clutter when they try to push; the ticket still refuses them
+DELETES_LOCK_FILE = ("v0.7.", "v0.8.")
 WORKERS = 4
 #: releases that were published without a tag
 UNTAGGED = {"0.11.0": "7899121", "0.11.1": "544e562", "0.11.2": "9e93bab"}
@@ -232,11 +234,19 @@ class Case(drill.Drill):
         listing = self.everything(path)
         expected = self.clean(self.refs(self.new, url))
         late = self.old_push(self.work / f"before-{label}", url, "refs/heads/main:refs/heads/from-old")
-        if not self.line.startswith(UNSTOPPABLE):
-            self.check(f"{label}: the old version's push is refused", late.returncode != 0, late.stdout + late.stderr)
-            self.check(f"{label}: and it changed nothing", self.everything(path) == listing, str(set(self.everything(path).items()) ^ set(listing.items())))
+        self.check(f"{label}: the old version's push is refused", late.returncode != 0, late.stdout + late.stderr)
+        now = self.everything(path)
+        if self.line.startswith(DELETES_LOCK_FILE):
+            listing.pop(f"{path}/.git-lock.json", None)
+            now.pop(f"{path}/.git-lock.json", None)
+        changed = {name for name, _size in set(now.items()) ^ set(listing.items())}
+        # 0.4.3 and 0.4.4 leave the ticket of the attempt behind; it is nobody's lock once its lease ran out
+        self.check(f"{label}: and it changed nothing", all("/.git-lock.d/" in name for name in changed), str(changed))
+        if not self.line.startswith(LOCK_FILE_ONLY):
             return
-        self.check(f"{label}: 0.1 and 0.2 are not stopped, as documented", late.returncode == 0, late.stderr)
+        self.client.delete_entry(self.repo_id, f"{path}/.git-lock.json")          # as after a 0.7 or 0.8 machine tried to push
+        late = self.old_push(self.work / f"before-{label}", url, "refs/heads/main:refs/heads/from-old")
+        self.check(f"{label}: without the lock file 0.1 and 0.2 write, as documented", late.returncode == 0, late.stderr)
         work = self.work / f"daily-{label}"
         self.commit(self.new, work, "again.txt", b"again\n", "while the old write waits")
         waiting = self.new.git(work, "push", "-q", "origin", "after-upgrade", check=False)
