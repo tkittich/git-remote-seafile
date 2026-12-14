@@ -9,6 +9,7 @@ import os
 import pathlib
 import sys
 import unittest
+from unittest.mock import patch
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -254,6 +255,17 @@ class NothingAskedForIsDropped(_Cli):
         self.assertEqual(asked, [False])
         for cache in machine.open_caches:
             cache.close()
+
+
+class ARefusedDeleteIsNotNothingDue(_Cli):
+    def test_free_says_so_and_exits_one(self):
+        from git_remote_seafile.blob import overlay_hk
+        self.ok("init", ADDRESS)
+        report = overlay_hk.Report(run="r1", mode="auto", refused_deletes=1, notes=["a delete was refused and its files stay for the next run: HTTP 403"])
+        with patch.object(overlay_hk.Housekeeper, "report", return_value=report):
+            code, out, err = self.sf("free")
+        self.assertEqual(code, 1, (out, err))
+        self.assertIn("a delete was refused, so something that was to go is still there", out + err)
 
 
 class OutsideHome(_Cli):

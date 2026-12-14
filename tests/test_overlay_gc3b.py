@@ -6,6 +6,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -16,6 +17,7 @@ from git_remote_seafile.blob import overlay_gc as gc  # noqa: E402
 from git_remote_seafile.blob import overlay_hk as hk  # noqa: E402
 from git_remote_seafile.blob import overlay_put as op  # noqa: E402
 from git_remote_seafile.blob import runs  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError  # noqa: E402
 
 
 class TheRunFiles(_Auto):
@@ -105,6 +107,16 @@ class TheRunFiles(_Auto):
         self.hk.report()
         mine = [n for n in order if n.startswith(first.run)]
         self.assertEqual(mine, [f"{first.run}.json", f"{first.run}.done"], "a run file alone looks dead; a done file alone does not")
+
+
+class ARefusedDeleteInFree(_Auto):
+    def test_it_is_counted_and_said(self):
+        h, first = self.first_run()
+        with unittest.mock.patch.object(self.hk.client, "delete_file_checked", side_effect=SeafileAPIError("HTTP 403")):
+            report = self.hk.report()
+        self.assertEqual(report.removed_runs, [])
+        self.assertGreaterEqual(report.refused_deletes, 1, report.notes)
+        self.assertIn("a closed run's files were not removed", "\n".join(report.notes))
 
 
 class TheExpiredPendingFiles(_Auto):

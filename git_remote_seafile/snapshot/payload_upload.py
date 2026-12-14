@@ -736,10 +736,11 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
                 listed_in_place.add(sha)
                 continue
             paths = [p for p in payload_restore.candidate_paths(client, rid, base, sha)] + _unlisted_paths(client, rid, base, sha)
-            if not paths:
-                continue
+            unread = _session(client, rid, base).unread
             dest = scratch / sha
-            why = payload_restore._download_verified(client, rid, paths, dest, {"size": size, "sha256": sha}, scratch)
+            why = payload_restore._download_verified(client, rid, paths, dest, {"size": size, "sha256": sha}, scratch) if paths else "no copy is named"
+            if why is not None and unread:          # a list that may name the only copy was not read
+                why = payload_restore.NotFetched(f"a retired list could not be read: {next(iter(unread.values()))}")
             if isinstance(why, payload_restore.NotFetched):          # "lost" would be for good, and the copy a cleanup holds is deleted a month later
                 raise common.SnapshotError(f"a copy of a large file a snapshot needs could not be fetched ({why}); nothing was pushed or recorded as lost: run again")
             if why is None:

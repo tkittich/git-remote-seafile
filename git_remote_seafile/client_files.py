@@ -232,7 +232,8 @@ class _FileOpsMixin(ClientHost):
         if resp_dir.status_code == 200:
             self._forget_dirs_under(repo_id, clean_path)
             return
-        raise self._not_done(f"delete {clean_path}", resp_dir)
+        # "no folder of that name" is not why the file stayed: the first answer is, then
+        raise self._not_done(f"delete {clean_path}", resp if resp_dir.status_code == 404 and resp.status_code != 404 else resp_dir)
 
     def remove_leftover(self, repo_id: str, path: str, *, file_only: bool = False) -> bool:
         """Delete a leftover of this program's own, which nothing depends on: never raises.  ``False`` when it stays, which is said once a process."""

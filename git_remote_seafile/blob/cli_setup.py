@@ -202,6 +202,7 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     runs: "list[dict[str, Any]]" = []
     total_objects = total_bytes = 0
     why = "nothing is due"
+    refused = 0
     try:
         while True:
             report = hk_mod.Housekeeper(store, m.label, local_now=clock, writer=writer, mode="auto").report()
@@ -213,6 +214,7 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.line(f"run {len(runs)}: freed {_n(deleted, 'object')} ({_size(report.freed_bytes)}); {left} still due" + (f"; {report.refused}" if report.refused else ""))
             for note in report.notes:
                 p.note(f"Note: {note}")
+            refused += report.refused_deletes
             if report.refused or report.blocked:
                 why = report.refused or report.blocked_why or "a guard refused"
                 break
@@ -227,6 +229,8 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 break
     except KeyboardInterrupt:
         why = "interrupted: what a run left is adopted by the next one"
+    if refused and why == "nothing is due":
+        why = "a delete was refused, so something that was to go is still there: see the notes above"
     p.line(f"store {sess.name}: freed {_n(total_objects, 'object')} ({_size(total_bytes)}) in {_n(len(runs), 'run')}; {why}")
     p.result({"store": sess.name, "runs": runs, "objects": total_objects, "bytes": total_bytes, "stopped": why})
     if why.startswith("interrupted"):

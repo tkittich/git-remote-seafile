@@ -34,11 +34,15 @@ def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, s
     return name, digest
 
 
+class DamagedList(SeafileAPIError):
+    """The server answered, and what it holds under that name is not the list the log records: asking again gives the same."""
+
+
 def read_list(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> list[str]:
     """The names in a list file, checked against the hash the log records for it."""
     names = read_body(client, repo_id, repo_path, name, sha256)["names"]
     if not all(isinstance(n, str) for n in names):
-        raise SeafileAPIError(f"the list file {name} holds a name that is not text")
+        raise DamagedList(f"the list file {name} holds a name that is not text")
     return list(names)
 
 
@@ -79,13 +83,13 @@ def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
     """The whole content of a list file, checked against the hash the log records for it."""
     data = client.get_file_bytes(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{name}", max_bytes=MAX_LIST_BYTES)
     if data is None or hashlib.sha256(data).hexdigest() != sha256:
-        raise SeafileAPIError(f"the list file {name} is missing or is not the one the log records")
+        raise DamagedList(f"the list file {name} is missing or is not the one the log records")
     try:
         if data[:2] == b"\x1f\x8b":                 # a later version may compress a list: the hash the log records is of the stored bytes, checked above
             data = repolog.inflate(data, MAX_LIST_BYTES)
         body = json.loads(data)
     except (ValueError, RecursionError):
-        raise SeafileAPIError(f"the list file {name} is not valid JSON") from None
+        raise DamagedList(f"the list file {name} is not valid JSON") from None
     if not isinstance(body, dict) or body.get("format") != 2 or not isinstance(body.get("names"), list):
-        raise SeafileAPIError(f"the list file {name} is not in a format this version reads")
+        raise DamagedList(f"the list file {name} is not in a format this version reads")
     return body

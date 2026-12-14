@@ -594,7 +594,9 @@ def source_tracked_paths(source: Path) -> list[str]:
     if not gitrun.repository_at(source):
         return embedded.embedded_tracked_paths_walk(source)
     said = gitrun.ask_repository(source, ["ls-files", "-z"], of_the_work_tree=True) or ""
-    return [p for p in said.split("\0") if p] + embedded.embedded_tracked_paths(source)
+    # The walk too: the outer repository lists neither what it ignores nor what is below an untracked folder, and a repository there has
+    # committed files of its own (a source that is a subfolder of a repository was asked through git alone, and they were excluded).
+    return list(dict.fromkeys([p for p in said.split("\0") if p] + embedded.embedded_tracked_paths(source) + embedded.embedded_tracked_paths_walk(source)))
 
 
 def find_virtualenvs(source: Path, excludes: list[str]) -> list[str]:

@@ -4156,6 +4156,51 @@ class PayloadTuningTests(_PayloadFixture):
         self.assertNotIn("tuned:", out)
 
 
+
+class ARetiredListThatIsNotThere(_PayloadFixture):
+    """A retired list is a second chance to find a copy: without it a restore goes on, and nothing is called lost on its word (review of 2026-12-15)."""
+
+    def test_a_missing_list_does_not_stop_the_restore_of_files_that_are_all_there(self):
+        from git_remote_seafile import payload2
+        self.assertEqual(self.snapshot()[0], 0)
+        self.orphan()
+        self.assertEqual(self.gc("--payload-delete")[0], 0)
+        lists = [r.name for r in self.head().state.retired]
+        self.assertTrue(lists)
+        prefix = self.base[: -len("/payload")]
+        for name in lists:
+            self.stub.files[REPO_ID].pop(f"{prefix}/lists2/{name}")
+        payload2.reset()
+        rc, out, err, into = self.restore("after")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("a retired list is damaged", err)
+        self.assertTrue((into / "big1.bin").is_file())
+
+    def test_a_list_that_cannot_be_asked_for_records_nothing_as_lost(self):
+        from git_remote_seafile import lists2
+        from git_remote_seafile.client import SeafileAPIError
+        self.assertEqual(self.snapshot()[0], 0)
+        reuse = os.urandom(2500)
+        self.orphan(reuse)
+        (self.src / "reuse.bin").write_bytes(reuse)
+        with unittest.mock.patch.object(snap.remote_ops, "push_snapshot", side_effect=snap.SnapshotError("net down")):
+            self.assertNotEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.gc("--payload-delete")[0], 0)
+        (self.src / "reuse.bin").write_bytes(os.urandom(2600))
+        real = lists2.read_list
+
+        def down(client, rid, path, name, sha256):
+            if name.startswith(("removed-", "replaced-")):
+                raise SeafileAPIError("HTTP 503")
+            return real(client, rid, path, name, sha256)
+
+        # without the folder listing that would find the copy by itself: only the list names it then
+        with unittest.mock.patch.object(lists2, "read_list", down), unittest.mock.patch.object(snap.payload_upload, "_unlisted_paths", return_value=[]):
+            rc, out, err = self.snapshot()
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("nothing was pushed or recorded as lost", out + err)
+        self.assertEqual(self.head().state.lost, ())
+
 if __name__ == "__main__":
     unittest.main()
 

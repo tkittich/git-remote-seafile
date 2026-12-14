@@ -275,6 +275,8 @@ class Session:
         #: even when the run has no commit to push (EDGE_CASES W13).
         self.replaced: set[str] = set()
         self._retired_cache: "dict[str, list[str]]" = {}
+        #: retired lists that could not be asked for (``{name: why}``): while there is one, "no copy was found" is not an answer
+        self.unread: "dict[str, str]" = {}
 
     def names_for(self, sha: str) -> "list[str]":
         """Every name that may hold the object: this run's copy first, then the live ones."""
@@ -284,19 +286,25 @@ class Session:
     def retired_names_for(self, sha: str) -> "list[str]":
         """Names of the object that a cleanup took out of use and that are still on the server (a month for large files).
 
-        Read from the retired lists the head names; one that cannot be read or does not match its hash is skipped (this is a search for a second
-        chance, never a judgment that something is absent)."""
+        Read from the retired lists the head names.  This is a search for a second chance, so it never raises: a list that is damaged is said and
+        skipped, and one that could not be asked for is said and kept in ``unread``, so that a caller does not take "not found" for an answer."""
         if self.head is None:
             return []
         found: list[str] = []
         prefix = f"{FOLDER}/{sha[:2]}/{sha}"
         for item in self.head.state.retired:
+            if item.name in self.unread:
+                continue
             if item.name not in self._retired_cache:          # one download per list for the whole run, not one per missing object
                 try:
                     self._retired_cache[item.name] = lists2.read_list(self.client, self.repo_id, self.repo_path, item.name, item.sha256)
-                except ValueError:          # damaged for good: said, and it cannot hold the run up for ever
-                    sys.stderr.write(f"Warning: the retired list {item.name} is damaged, so copies it names are not looked at\n")
+                except lists2.DamagedList as exc:          # damaged for good: said, and it cannot hold the run up for ever
+                    sys.stderr.write(f"Warning: a retired list is damaged ({exc}), so copies it names are not looked at\n")
                     self._retired_cache[item.name] = []
+                except (SeafileAPIError, OSError) as exc:
+                    sys.stderr.write(f"Warning: the retired list {item.name} could not be read ({exc}), so copies it names are not looked at\n")
+                    self.unread[item.name] = str(exc)
+                    continue
             for path in self._retired_cache[item.name]:
                 if path.startswith(prefix) and parse_name(path.rsplit("/", 1)[-1]) is not None:
                     found.append(path.rsplit("/", 1)[-1])

@@ -70,6 +70,7 @@ class Report:
     duplicates_deleted: "list[str]" = field(default_factory=list)   # slice 3c: tombstones deleted because the object itself is listed beside them (a proved listing, the same file id)
     root: Any = None                                        # the proved root listing the decision was made through (slice 3c lists a fan-out folder through it)
     pending_deleted: "list[str]" = field(default_factory=list)   # slice 3b: expired pending files this run deleted
+    refused_deletes: int = 0                 # deletes the server refused (each is in ``notes``): ``free`` must not end in "nothing is due" and exit 0
     keep: "frozenset[str]" = frozenset()                    # the objects the proved keep set holds (the audit of slice 3a drops a tombstone whose object is in it)
     tombstoned: "list[str]" = field(default_factory=list)   # slice 2: objects renamed to ``<sha>.gc-<run>`` this run (before the rescue)
     rescued: "list[str]" = field(default_factory=list)      # ... and renamed back because a reading names them
@@ -304,13 +305,14 @@ class Housekeeper:
     def _remove_closed(self, report: Report, closed: "list[str]") -> None:
         """After this run's ``.done`` is written: the files of the dead runs it adopted to their last tombstone (their tombstones carry this run's suffix and this run's body lists them; if this
         run had died before its done file the files would stay and the next run would adopt again).  Nothing removed a dead run's file."""
-        try:
-            for name in closed:
+        for name in closed:          # one that is refused does not keep the others
+            try:
                 for leaf in runs_mod.files_of(self.store, name):
                     self.client.delete_file_checked(self.repo, self.writer._folder(f"gc/runs/{leaf}"))
                 report.removed_runs.append(name)
-        except (StoreError, SeafileAPIError) as exc:
-            report.notes.append(f"a closed run's files were not removed: {exc}")
+            except (StoreError, SeafileAPIError) as exc:
+                report.refused_deletes += 1
+                report.notes.append(f"a closed run's files were not removed: {exc}")
 
     def _quarantine(self, st: ov.Store, report: Report, now: int) -> "tuple[dict[str, list[str]], list[str]]":
         out = overlay_gc.quarantine(self, report, st, report.sizes, now)
@@ -318,6 +320,7 @@ class Housekeeper:
         report.deleted, report.freed_bytes = out.deleted, out.freed_bytes
         report.dropped = bool(out.dropped)
         report.pending_deleted = out.pending_deleted
+        report.refused_deletes += out.refused_deletes
         report.duplicates_deleted = out.duplicates
         report.orphans_adopted = out.orphans
         self.swept = out.swept
@@ -346,10 +349,14 @@ class Housekeeper:
                     info = None
                 if not (isinstance(info, dict) and info.get("due") == [] and self._left_nothing(name)):             # the run file's mode is the mode at its start; the done body is what the run left
                     continue
-                for leaf in runs_mod.files_of(self.store, name):
-                    self.client.delete_file_checked(self.repo, self.writer._folder(f"gc/runs/{leaf}"))
+                try:
+                    for leaf in runs_mod.files_of(self.store, name):
+                        self.client.delete_file_checked(self.repo, self.writer._folder(f"gc/runs/{leaf}"))
+                except (StoreError, SeafileAPIError) as exc:
+                    report.refused_deletes += 1
+                    report.notes.append(f"old run files were not removed: {exc}")
         except (StoreError, SeafileAPIError) as exc:
-            report.notes.append(f"old run files were not removed: {exc}")
+            report.notes.append(f"old run files were not looked at: {exc}")
 
     def _decide(self, st: ov.Store, report: Report, run_file: Any, now: int) -> None:
         """Everything decided from the server, through **one root that shows the run file** (the run file is the housekeeper's witness, as the pending file is a put's).  When another

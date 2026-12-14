@@ -65,7 +65,7 @@ class ADeleteTheServerDidNotMake(AgainstTheStub):
         self.refuse_the_next_write()
         with self.assertRaises(SeafileAPIError) as caught:
             self.client.delete_entry(self.rid, "/repo/d/x")
-        self.assertEqual(caught.exception.http_status, 404)
+        self.assertEqual(caught.exception.http_status, 500)          # why the file stayed, not the folder request's "not found"
         self.assertTrue(self.held("/repo/d/x"))
 
     def test_of_a_batch_raises_with_the_status(self):

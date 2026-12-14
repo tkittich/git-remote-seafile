@@ -82,6 +82,7 @@ class Outcome:
     adopted_from: "list[tuple[str, str]]" = field(default_factory=list)   # (sha, dead run) of every adoption rename this run sent: a rename that did not land keeps its run open
     notes: "list[str]" = field(default_factory=list)
     sends: "dict[str, int]" = field(default_factory=dict)      # renames sent per object (``recover.tombstone_name``)
+    refused_deletes: int = 0
 
 
 def _tombs(names: "dict[str, dict[str, Any]]", sha: str, run: "str | None" = None) -> "list[str]":
@@ -365,8 +366,7 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settle
             plan.setdefault(h[:2], []).append((h, tomb, size, dup))
             mine += 1
             freed += size
-    # **Batch delete**: the tombstones of one fan-out folder go in one request per DELETE_BATCH (one library commit: 60 in 0.08 s against 2.6 s one by one on CE 13.0.29), and a fresh listing of the
-    # folder says which are gone.  The names are files the proved settle listing showed; a name already gone is ignored by the server, so what the listing shows decides, never the answer.
+    # **Batch delete**: the tombstones of one fan-out folder go in one request per DELETE_BATCH (one library commit: 60 in 0.08 s against 2.6 s one by one on CE 13.0.29), and a fresh listing of the folder says which are gone.  The names are files the proved settle listing showed; a name already gone is ignored by the server, so what the listing shows decides, never the answer.
     for xx, items in sorted(plan.items()):
         parent = f"{hk.store.root}/blobs/{xx}"
         names = [tomb for _h, tomb, _s, _d in items]
@@ -378,6 +378,7 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settle
                 hk.client.batch_delete_files(hk.store.repo_id, parent, names[k:k + DELETE_BATCH])
                 sent = True
             except SeafileAPIError as exc:
+                out.refused_deletes += 1
                 out.notes.append(f"a delete was refused and its files stay for the next run: {exc}")
                 break
         still: "set[str] | None" = None
@@ -459,6 +460,7 @@ def _delete_expired_pending(hk: "Housekeeper", st: "Any", out: Outcome, now: int
         try:
             hk.client.delete_file_checked(store.repo_id, f"{store.root}/{pf.path}")
         except SeafileAPIError as exc:
+            out.refused_deletes += 1
             out.notes.append(f"a finished put's record was not removed: {exc}")
             continue
         out.pending_deleted.append(pf.path)
@@ -663,6 +665,7 @@ def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[],
                 try:
                     hk.client.delete_entry(store.repo_id, folder)
                 except SeafileAPIError as exc:
+                    out.refused_deletes += 1
                     out.notes.append(f"a staging folder was not removed: {exc}")
                     continue
                 removed, held = removed + 1, held + size

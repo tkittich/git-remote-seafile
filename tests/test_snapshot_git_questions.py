@@ -115,6 +115,19 @@ class ARepositoryGitRefusesToRead(Folders):
         self.assertIn("build/keep.py", snap.stage.source_tracked_paths(src / "sub"))
 
 
+    def test_a_subfolder_source_protects_what_a_repository_deeper_inside_committed(self):
+        src = self.source()
+        sub = src / "projects"
+        lib = sub / "vendor" / "lib"
+        lib.mkdir(parents=True)
+        self.git("init", "-q", cwd=lib)
+        (lib / "build").mkdir()
+        (lib / "build" / "keep.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
+        self.git("add", "-f", "build/keep.py", cwd=lib)
+        (src / ".gitignore").write_text("*\n", encoding="utf-8", newline="\n")          # the outer repository lists nothing of it
+        self.assertIn("vendor/lib/build/keep.py", snap.stage.source_tracked_paths(sub))
+
+
 class LookingForARepository(Folders):
     def test_a_folder_that_cannot_be_looked_at_counts_as_one(self):
         """``Path.is_file`` answers False for a permission error on Python 3.14."""
