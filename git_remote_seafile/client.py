@@ -1417,7 +1417,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         replace: bool,
         attempts: int | None = None,
         read_timeout: float | None = None,
-    ) -> bool:
+    ) -> None:
         """Upload file content to a parent directory.
 
         ``attempts`` and ``read_timeout`` override the defaults (three attempts
@@ -1444,12 +1444,13 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             options["read_timeout"] = read_timeout
         if isinstance(content, os.PathLike):
             with open(content, "rb") as fh:
-                return self._upload(
+                self._upload(
                     repo_id, parent_dir, filename, fh, replace, progress_callback, **options
                 )
+            return
         if isinstance(content, str):
             content = content.encode("utf-8")
-        return self._upload(
+        self._upload(
             repo_id, parent_dir, filename, content, replace, progress_callback, **options
         )
 
@@ -1464,7 +1465,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         *,
         attempts: int | None = None,
         read_timeout: float | None = None,
-    ) -> bool:
+    ) -> None:
         clean_parent = ("/" + parent_dir.strip("/")).rstrip("/") or "/"
         self.mkdir_p(repo_id, clean_parent)
 
@@ -1505,10 +1506,11 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             payload.seek(cur)
 
             if file_size >= CHUNKED_UPLOAD_MIN_BYTES:
-                return self._upload_chunked(
+                self._upload_chunked(
                     repo_id, clean_parent, filename, payload, file_size, replace,
                     upload_url, progress_callback, refresh_url=lambda: _get_upload_url(True),
                 )
+                return
 
         is_rewindable = (hasattr(payload, "read") and hasattr(payload, "seek")) or isinstance(
             payload, (bytes, bytearray)
@@ -1619,7 +1621,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                         continue
                     if begin_attempt is not None:
                         payload.accept()    # every attempt that read the whole file must have read the same bytes
-                    return True
+                    return
                 last_error = (
                     f"HTTP {up_resp.status_code} "
                     f"(POST {self._error_origin(upload_url)}) "
@@ -1660,7 +1662,6 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 f"Failed to upload {filename} to {clean_parent}: {last_error} "
                 f"(POST {self._error_origin(upload_url)})"
             )
-        return True
 
     @staticmethod
     def _wrong_stored_size(resp: Any, expected: "int | None") -> "tuple[str, int] | None":
@@ -1701,7 +1702,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         upload_url: str,
         progress_callback: Any = None,
         refresh_url: "Callable[[], str] | None" = None,
-    ) -> bool:
+    ) -> None:
         """Upload *fh* as ``Content-Range`` chunks and prove the result is whole.
 
         An upload link **expires an hour after it was issued, mid-upload included** (the server looks the token up on
@@ -1863,7 +1864,6 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 f"Chunked upload of {filename} to {parent_dir} finished but the server holds "
                 f"{got} bytes instead of {file_size}; the server may not support Content-Range."
             )
-        return True
 
     def _chunk_verdict(
         self, repo_id: str, parent_dir: str, filename: str, offset: int, length: int, total: int,

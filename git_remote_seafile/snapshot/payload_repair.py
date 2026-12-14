@@ -98,8 +98,7 @@ def repair_object(
         if entry.get("size") == size:
             return "present"
         with open(scratch, "rb") as fh:
-            if not client.upload_file(rid, directory, sha, payload_upload._HashingFile(fh, size, meter), replace=True):
-                return "failed:the server did not accept the repair"
+            client.upload_file(rid, directory, sha, payload_upload._HashingFile(fh, size, meter), replace=True)          # raises when it is not stored
     finally:
         shutil.rmtree(scratch.parent, ignore_errors=True)
     if _holds_object(client.list_dir(rid, directory), sha, size):

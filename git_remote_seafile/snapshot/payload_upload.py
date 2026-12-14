@@ -447,7 +447,7 @@ def _upload_all(
                     fh.seek(0)
                     reader = _HashingFile(fh, size, meter)
                     try:
-                        ok = worker.upload_file(rid, directory, name, reader, replace=False)
+                        worker.upload_file(rid, directory, name, reader, replace=False)
                         break
                     except UploadSourceChangedError:
                         # The bytes sent were not the same on every attempt of a chunk: the file changed while it
@@ -469,9 +469,6 @@ def _upload_all(
                         if restart == UPLOAD_RESTARTS:
                             raise
                         name = payload2.object_name(sha, run.start)          # a new name, used once
-            if not ok:
-                failed.append(f"{rel}: the server did not accept the upload")
-                return None
             # A retried chunk means the digest describes the first attempt, not the
             # bytes the server kept: only a fresh read of the whole file, equal to the
             # name and with an unchanged stat, vouches for the object then.

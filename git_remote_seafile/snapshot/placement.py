@@ -226,23 +226,20 @@ def probe_link(remote: str, *, force: bool = False) -> dict[str, Any] | None:
         data = os.urandom(_PROBE_BYTES)
         nonce = os.urandom(4).hex()
 
-        def push(index: int, worker: Any) -> bool:
+        def push(index: int, worker: Any) -> None:
             name = f"probe-{nonce}-{index}{payload_upload._PART_SUFFIX}{nonce}"
             names.append(name)
-            return bool(worker.upload_file(rid, directory, name, data, replace=True))
+            worker.upload_file(rid, directory, name, data, replace=True)          # a failed one raises, and nothing is tuned from it
 
         started = time.perf_counter()
-        if not push(0, client):
-            return None
+        push(0, client)
         single = mib / (time.perf_counter() - started)
         workers = [payload_upload._open_client(server_url) for _ in range(_PROBE_STREAMS)]
         for worker in workers:
             worker.list_dir(rid, directory)  # connect now, so setup is not timed as upload
         started = time.perf_counter()
         with ThreadPoolExecutor(max_workers=_PROBE_STREAMS) as pool:
-            done = list(pool.map(lambda i: push(i + 1, workers[i]), range(_PROBE_STREAMS)))
-        if not all(done):
-            return None
+            list(pool.map(lambda i: push(i + 1, workers[i]), range(_PROBE_STREAMS)))
         # Never below one stream: if the server serialises uploads, one is what we get.
         upload = max(single, _PROBE_STREAMS * mib / (time.perf_counter() - started))
         return {"single": single, "upload": upload, "in_use": in_use}

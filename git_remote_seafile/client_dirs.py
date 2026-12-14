@@ -219,11 +219,11 @@ class _DirectoryMixin(ClientHost):
             if copies:
                 self._drop_mkdir_copies(repo_id, parent, name, copies, True)
 
-    def mkdir_p(self, repo_id: str, dir_path: str) -> bool:
+    def mkdir_p(self, repo_id: str, dir_path: str) -> None:
         """Recursively ensure a directory path exists without duplicate creation."""
         clean_dir = ("/" + dir_path.strip("/")).rstrip("/")
         if not clean_dir or clean_dir == "/":
-            return True
+            return
 
         parts = [p for p in clean_dir.strip("/").split("/") if p]
         current = ""
@@ -305,4 +305,3 @@ class _DirectoryMixin(ClientHost):
                 f"Failed to create directory {current}: HTTP {resp.status_code} {self._said(resp.text)}"
                 + _denied_hint(resp, "write")
             )
-        return True
