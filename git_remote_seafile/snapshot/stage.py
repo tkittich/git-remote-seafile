@@ -3,7 +3,6 @@ from __future__ import annotations
 import fnmatch
 import os
 import re
-import subprocess
 import sys
 import unicodedata
 from pathlib import Path
@@ -594,17 +593,8 @@ def source_tracked_paths(source: Path) -> list[str]:
     from . import embedded
     if not (source / ".git").exists():
         return embedded.embedded_tracked_paths_walk(source)
-    proc = gitrun._run(
-        ["git", "-C", str(source), "ls-files", "-z"],
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        stdout=subprocess.PIPE,
-        stderr=subprocess.DEVNULL,
-    )
-    if proc.returncode != 0:
-        return []
-    return [p for p in proc.stdout.split("\0") if p] + embedded.embedded_tracked_paths(source)
+    said = gitrun.ask_repository(source, ["ls-files", "-z"]) or ""
+    return [p for p in said.split("\0") if p] + embedded.embedded_tracked_paths(source)
 
 
 def find_virtualenvs(source: Path, excludes: list[str]) -> list[str]:

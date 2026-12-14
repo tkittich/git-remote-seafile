@@ -3,11 +3,12 @@ from __future__ import annotations
 import fnmatch
 import os
 import stat
-import subprocess
+import sys
 import unicodedata
 from pathlib import Path
 from typing import Any
 
+from . import common
 from . import gitrun
 from . import prewrite
 from . import stage
@@ -343,24 +344,24 @@ def embedded_tracked_paths(source: Path) -> list[str]:
     a directory of its own is read, one level deep.
     """
     from . import payload_restore
-    proc = gitrun._run(
-        ["git", "-C", str(source), "ls-files", "-z", "-o", "--exclude-standard", "--directory"],
-        text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-    )
-    if proc.returncode != 0:
-        return []
+    said = gitrun.ask_repository(source, ["ls-files", "-z", "-o", "--exclude-standard", "--directory"]) or ""
     found: list[str] = []
-    for entry in proc.stdout.split("\0"):
+    for entry in said.split("\0"):
         rel = entry.rstrip("/")
         if not rel or not entry.endswith("/") or not payload_restore.extended_path(source / rel / ".git").exists():
             continue
-        inner = gitrun._run(
-            ["git", "-C", str(source / rel), "ls-files", "-z"],
-            text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-        )
-        if inner.returncode == 0:
-            found.extend(f"{rel}/{path}" for path in inner.stdout.split("\0") if path)
+        found.extend(f"{rel}/{path}" for path in _tracked_of_nested(source / rel, rel))
     return found
+
+
+def _tracked_of_nested(folder: Path, rel: str) -> list[str]:
+    """What a repository inside the source tracks.  One git cannot read is said, not fatal: a stale worktree link must not stop every backup."""
+    try:
+        said = gitrun.ask_repository(folder, ["ls-files", "-z"]) or ""
+    except common.SnapshotError as exc:
+        print(f"Warning: git cannot list what {rel} tracks, so a recommended exclude may leave out files it has committed. {exc}", file=sys.stderr, flush=True)
+        return []
+    return [p for p in said.split("\0") if p]
 
 
 def embedded_tracked_paths_walk(source: Path) -> list[str]:
@@ -378,12 +379,7 @@ def embedded_tracked_paths_walk(source: Path) -> list[str]:
         if dirpath != root and payload_restore.extended_path(Path(dirpath) / ".git").exists():
             dirnames[:] = []
             rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
-            inner = gitrun._run(
-                ["git", "-C", dirpath, "ls-files", "-z"],
-                text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
-            )
-            if inner.returncode == 0:
-                found.extend(f"{rel}/{path}" for path in inner.stdout.split("\0") if path)
+            found.extend(f"{rel}/{path}" for path in _tracked_of_nested(Path(dirpath), rel))
             continue
         dirnames[:] = [name for name in dirnames if name not in (".git", "node_modules")]
     return found

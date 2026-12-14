@@ -1,0 +1,124 @@
+"""A question git could not answer is not an empty answer.
+
+git refuses a repository that another account owns, or one on a volume that records no owner.  Read as "no remotes", that refusal let a vault
+be pushed to the source's own code remote with the files ``.gitignore`` keeps out of it (found 2026-12-14, in 0.10.23 too).
+"""
+
+from __future__ import annotations
+
+import ast
+import contextlib
+import io
+import os
+import pathlib
+import subprocess
+import sys
+import tempfile
+import unittest
+from unittest.mock import patch
+
+ROOT = pathlib.Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from git_remote_seafile import snapshot as snap  # noqa: E402
+
+SNAPSHOT = ROOT / "git_remote_seafile" / "snapshot"
+#: direct git calls of each module: each reads its own exit code, so each is a place to get it wrong.  Only fewer: ask through
+#: ``gitrun.git`` or ``gitrun.ask_repository``.
+DIRECT_GIT_CALLS = {"cli.py": 1, "first_run.py": 1, "mtimes.py": 1, "payload_cli.py": 3, "payload_history.py": 2, "remote_ops.py": 1, "restore_names.py": 3,
+                    "restore_only.py": 3, "restore_run.py": 17, "run_settings.py": 4, "vault_store.py": 5}
+
+
+class Folders(unittest.TestCase):
+    def setUp(self) -> None:
+        self.dir = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        self.addCleanup(self.dir.cleanup)
+        self.root = pathlib.Path(self.dir.name)
+        config = self.root / "gitconfig"
+        config.write_text("[user]\n\tname = t\n\temail = t@example.invalid\n[init]\n\tdefaultBranch = main\n", encoding="utf-8", newline="\n")
+        env = patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1", "HOME": str(self.root), "USERPROFILE": str(self.root)})
+        env.start()
+        self.addCleanup(env.stop)
+        self.config = config
+
+    def git(self, *args: str, cwd: "pathlib.Path | None" = None) -> str:
+        return subprocess.run(["git", *args], cwd=cwd, capture_output=True, text=True, check=True).stdout
+
+    def source(self) -> pathlib.Path:
+        src = self.root / "src"
+        self.git("init", "-q", str(src))
+        (src / "a.txt").write_text("a\n", encoding="utf-8")
+        self.git("add", "a.txt", cwd=src)
+        self.git("commit", "-qm", "c", cwd=src)
+        return src
+
+    def refused(self):
+        """git refuses every repository that is not listed as safe, as it does another account's."""
+        return patch.dict(os.environ, {"GIT_TEST_ASSUME_DIFFERENT_OWNER": "1"})
+
+
+class ARepositoryGitRefusesToRead(Folders):
+    def test_is_not_one_without_remotes(self):
+        src = self.source()
+        with self.refused(), self.assertRaisesRegex(snap.SnapshotError, "git could not read the repository"):
+            snap.remote_ops.source_remote_urls(src)
+
+    def test_is_not_one_that_tracks_nothing(self):
+        src = self.source()
+        (src / ".git" / "index").write_bytes(b"not an index")
+        with self.assertRaisesRegex(snap.SnapshotError, "git could not read the repository"):
+            snap.stage.source_tracked_paths(src)
+
+    def test_is_not_one_that_remembers_nothing(self):
+        src = self.source()
+        with self.refused(), self.assertRaisesRegex(snap.SnapshotError, "git could not read the repository"):
+            snap.run_settings._read_local_config_map(src)
+
+    def test_is_not_pushed_to_the_code_remote_with_its_ignored_files(self):
+        src, code, vault = self.source(), self.root / "code.git", self.root / "vault.git"
+        self.git("init", "-q", "--bare", str(code))
+        self.git("remote", "add", "origin", code.as_posix(), cwd=src)
+        self.git("push", "-q", "origin", "main", cwd=src)
+        (src / ".env").write_text("SECRET=1\n", encoding="utf-8")
+        (src / ".gitignore").write_text(".env\n", encoding="utf-8")
+        with self.config.open("a", encoding="utf-8") as fh:
+            fh.write(f"[safe]\n\tdirectory = {vault.as_posix()}\n\tdirectory = {code.as_posix()}\n")
+        with self.refused():
+            done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), "--source", str(src), "--vault", str(vault), "--remote", code.as_posix()],
+                                  capture_output=True, text=True, timeout=300)
+        self.assertNotEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn("git could not read the repository", done.stderr)
+        self.assertNotIn(".env", self.git("-C", str(code), "log", "--all", "--name-only", "--format="))
+
+    def test_a_folder_with_no_repository_is_still_one_without_remotes(self):
+        plain = self.root / "plain"
+        plain.mkdir()
+        self.assertEqual(snap.remote_ops.source_remote_urls(plain), [])
+        self.assertIsNone(snap.run_settings.repo_toplevel(plain))
+
+    def test_a_nested_one_is_said_and_does_not_stop_the_run(self):
+        src = self.source()
+        nested = src / "lib"
+        self.git("init", "-q", str(nested))
+        (nested / ".git" / "index").write_bytes(b"not an index")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertEqual(snap.embedded.embedded_tracked_paths(src), [])
+        self.assertIn("git cannot list what lib tracks", err.getvalue())
+
+
+class FewerDirectCalls(unittest.TestCase):
+    def test_no_module_gains_a_git_call_that_reads_its_own_exit_code(self):
+        found = {}
+        for module in sorted(SNAPSHOT.glob("*.py")):
+            if module.name == "gitrun.py":
+                continue
+            count = sum(isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "_run"
+                        for node in ast.walk(ast.parse(module.read_text(encoding="utf-8"))))
+            if count:
+                found[module.name] = count
+        self.assertEqual(found, DIRECT_GIT_CALLS, "ask through gitrun.git or gitrun.ask_repository; after removing a call, lower its number here")
+
+
+if __name__ == "__main__":
+    unittest.main()

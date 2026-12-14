@@ -570,6 +570,32 @@ def pinned_git_environment() -> "Iterator[None]":
             os.environ.update(saved)
 
 
+def repository_at(path: Path) -> bool:
+    """Is there a repository at *path* or above it?  Asked of the folders, so that git's refusal to read one is not taken for there being none."""
+    for folder in (path, *path.parents):
+        if (folder / ".git").is_file() or (folder / ".git" / "HEAD").is_file() or ((folder / "HEAD").is_file() and (folder / "objects").is_dir()):
+            return True
+    return False
+
+
+def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = ()) -> "str | None":
+    """Ask the repository at (or above) *path*.  Its answer; ``None`` when there is no repository, or git gives its own "no" (an exit code in *no*).
+
+    Anything else is "could not tell" and stops the run: an empty answer here once let a vault be pushed to the code remote of a source git
+    refused to read (another account's folder, a disk that records no owner), with the files ``.gitignore`` keeps out of it.
+    """
+    if not path.is_dir() or not repository_at(path):
+        return None
+    proc = _run(["git", "-C", str(path), *args], text=True, encoding="utf-8", errors="replace", stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    if proc.returncode == 0:
+        return str(proc.stdout)
+    if proc.returncode in no:
+        return None
+    said = " ".join((proc.stderr or "").split())[:600]
+    raise common.SnapshotError(f"git could not read the repository at {path}: {said or f'exit {proc.returncode}'}. What it says decides what may be pushed and what is left out, "
+                               "so the run stops; make `git -C <that folder> status` work, then run again")
+
+
 def git(
     git_dir: Path,
     work_tree: Path | None,
