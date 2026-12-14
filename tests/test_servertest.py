@@ -55,7 +55,7 @@ class AServerThatOverwrites(unittest.TestCase):
         def list_dir(self, rid, folder, **kw):
             return [{"name": p.rsplit("/", 1)[1], "type": "file"} for p in self.files if p.rsplit("/", 1)[0] == folder]
 
-        def delete_entry(self, rid, path):
+        def remove_leftover(self, rid, path, **kw):
             self.files.pop(path, None)
             return True
 

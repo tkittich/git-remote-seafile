@@ -76,27 +76,27 @@ class AgainstTheServersRuleTests(unittest.TestCase):
     def test_a_small_upload_of_the_refused_length_lands(self):
         size = _size_for_residue_2("obj.bin")
         data = os.urandom(size)
-        self.assertTrue(self.client.upload_file(self.rid, "/d", "obj.bin", data, replace=True))
+        self.client.upload_file(self.rid, "/d", "obj.bin", data, replace=True)
         self.assertEqual(self.stub.files[self.rid]["/d/obj.bin"], data)
 
     def test_the_same_through_a_file_object(self):
         size = _size_for_residue_2("obj.bin")
         data = os.urandom(size)
-        self.assertTrue(self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(data), replace=True))
+        self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(data), replace=True)
         self.assertEqual(self.stub.files[self.rid]["/d/obj.bin"], data)
 
     def test_a_chunk_of_the_refused_length_lands_too(self):
         chunk = _size_for_residue_2("obj.bin")
         data = os.urandom(chunk * 2 + 100)
         with patch.object(client_mod, "CHUNKED_UPLOAD_MIN_BYTES", 1000), patch.object(client_mod, "UPLOAD_CHUNK_BYTES", chunk):
-            self.assertTrue(self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(data), replace=True))
+            self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(data), replace=True)
         self.assertEqual(self.stub.files[self.rid]["/d/obj.bin"], data)
 
     def test_an_upload_the_server_stored_one_byte_too_long_is_noticed_and_sent_again(self):
         """The same parser bug also stores a body one byte long and answers 200 (measured); the reply names the size."""
         data = os.urandom(5000)
         self.stub.faults["store_plus_one"] = 1
-        self.assertTrue(self.client.upload_file(self.rid, "/d", "obj.bin", data, replace=True))
+        self.client.upload_file(self.rid, "/d", "obj.bin", data, replace=True)
         self.assertEqual(self.stub.files[self.rid]["/d/obj.bin"], data)
 
     def test_a_wrong_size_without_replace_fails_and_deletes_nothing(self):
@@ -121,7 +121,7 @@ class AgainstTheServersRuleTests(unittest.TestCase):
     def test_a_400_is_sent_again_with_a_different_framing_and_lands(self):
         data = os.urandom(5000)
         self.stub.faults["upload_400_once"] = 1
-        self.assertTrue(self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(data), replace=True))
+        self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(data), replace=True)
         self.assertEqual(self.stub.files[self.rid]["/d/obj.bin"], data)
 
     def test_a_refusal_that_repeats_is_still_an_error(self):

@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -111,23 +112,15 @@ class Repair2Tests(unittest.TestCase):
         self.assertFalse([p for p in self.files if "payload2-adopt-" in p], "the run's staging folder holds nothing")
         self.assertTrue([r for r in state.retired if r.kind == "damaged"])
 
-    def test_an_object_that_cannot_be_copied_is_left_out_and_said(self):
-        import contextlib
-        import io
-        from git_remote_seafile import payload2
+    def test_an_object_that_cannot_be_copied_stops_the_rebuild(self):
+        from git_remote_seafile import repair2
+        from git_remote_seafile.upgrade2 import UpgradeError
         a = "ab" * 32
         self.damaged_index_over((f"{a}-1-deadbeef", b"aaaa"))
-        real = SeafileClient.copy_entries
-        SeafileClient.copy_entries = lambda *args, **kw: False                      # type: ignore[method-assign]
-        err = io.StringIO()
-        try:
-            with contextlib.redirect_stderr(err):
-                from git_remote_seafile import repair2
-                repair2.repair(self.client, self.rid, REPO)
-        finally:
-            SeafileClient.copy_entries = real                                         # type: ignore[method-assign]
-        self.assertIn("could not be copied to a new name and are not in the rebuilt index", err.getvalue())
-        self.assertEqual(payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names, {})
+        before = self.head().state.indexes
+        with patch.object(SeafileClient, "copy_entries", lambda *args, **kw: False), self.assertRaisesRegex(UpgradeError, "the index was not rebuilt"):
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.head().state.indexes, before)
 
     def test_a_name_a_retired_list_still_names_is_not_copied(self):
         from git_remote_seafile import payload2

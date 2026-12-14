@@ -1047,7 +1047,7 @@ class TestClientAPI(unittest.TestCase):
         with patch("requests.post") as bare_post:
             # Upload post success
             self.client.session.post = MagicMock(return_value=MagicMock(status_code=200))
-            self.assertTrue(self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True))
+            self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True)
             bare_post.assert_not_called()
 
             # Post upload failure
@@ -1072,7 +1072,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.post = MagicMock(side_effect=[resp_fail, resp_ok])
 
         bio = io.BytesIO(b"hello rewindable")
-        self.assertTrue(self.client.upload_file("repo1", "/test", "file.txt", bio, replace=True))
+        self.client.upload_file("repo1", "/test", "file.txt", bio, replace=True)
         self.assertEqual(self.client.session.post.call_count, 2)
 
     def test_a_caller_can_ask_for_one_attempt_and_a_short_wait(self):
@@ -1099,7 +1099,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.post = MagicMock(
             side_effect=[MagicMock(status_code=502, text="Bad Gateway"), MagicMock(status_code=200)]
         )
-        self.assertTrue(self.client.upload_file("repo1", "/test", "f", b"x", replace=True))
+        self.client.upload_file("repo1", "/test", "f", b"x", replace=True)
         self.assertEqual(self.client.session.post.call_count, 2)
         self.assertGreaterEqual(self.client.session.post.call_args.kwargs["timeout"][1], 600)
 
@@ -1116,7 +1116,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.post = MagicMock(side_effect=[resp_fail, resp_ok])
 
         bio = io.BytesIO(b"payload")
-        self.assertTrue(self.client.upload_file("repo1", "/test", "file.txt", bio, replace=True))
+        self.client.upload_file("repo1", "/test", "file.txt", bio, replace=True)
         self.assertEqual(self.client.session.post.call_count, 2)
         second_post_url = self.client.session.post.call_args_list[1][0][0]
         self.assertIn("link2", second_post_url)
@@ -1125,8 +1125,7 @@ class TestClientAPI(unittest.TestCase):
         self.client.session.get = MagicMock(return_value=MagicMock(status_code=200, text='"https://seafile.example.com/seafhttp/upload-api/123"'))
         with patch.object(self.client, "_upload") as mock_upload:
             mock_upload.return_value = True
-            res = self.client.upload_file("repo1", "/seafile", "ref.txt", "ref: refs/heads/main\n", replace=True)
-            self.assertTrue(res)
+            self.client.upload_file("repo1", "/seafile", "ref.txt", "ref: refs/heads/main\n", replace=True)
             mock_upload.assert_called_once_with(
                 "repo1", "/seafile", "ref.txt", b"ref: refs/heads/main\n", True, None
             )
@@ -1136,8 +1135,7 @@ class TestClientAPI(unittest.TestCase):
             mock_upload.return_value = True
             # Even if a file named 'pyproject.toml' exists in CWD, passing it as a string
             # must upload the string literal bytes rather than reading the file (N-16)
-            res = self.client.upload_file("repo1", "/seafile", "ref.txt", "pyproject.toml", replace=True)
-            self.assertTrue(res)
+            self.client.upload_file("repo1", "/seafile", "ref.txt", "pyproject.toml", replace=True)
             mock_upload.assert_called_once_with(
                 "repo1", "/seafile", "ref.txt", b"pyproject.toml", True, None
             )
@@ -1228,7 +1226,7 @@ class TestStreamingTransfers(unittest.TestCase):
             tf.write(b"LARGE-LFS-PAYLOAD")
             path = Path(tf.name)
         try:
-            self.assertTrue(self.client.upload_file("repo1", "/lfs", "oid", path, replace=True))
+            self.client.upload_file("repo1", "/lfs", "oid", path, replace=True)
         finally:
             path.unlink(missing_ok=True)
 
@@ -1242,7 +1240,7 @@ class TestStreamingTransfers(unittest.TestCase):
     def test_upload_still_accepts_bytes(self):
         """Small payloads (packfiles, refs) keep working unchanged."""
         captured = self._capture_upload()
-        self.assertTrue(self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True))
+        self.client.upload_file("repo1", "/seafile", "test.txt", b"content", replace=True)
         # The bytes are framed like every other upload (one multipart framing, one length rule), so the transfer layer
         # sees a reader over them: what matters is what is sent.
         self.assertEqual(captured["content"], b"content")
@@ -1284,11 +1282,9 @@ class TestStreamingTransfers(unittest.TestCase):
             calls.append((transferred, total))
 
         captured = self._capture_upload()
-        self.assertTrue(
-            self.client.upload_file(
+        self.client.upload_file(
                 "repo1", "/test", "file.txt", b"12345", progress_callback=on_progress, replace=True
             )
-        )
         self.assertEqual(captured.get("content"), b"12345")
         self.assertEqual(calls, [(5, 5)])
 
@@ -1506,7 +1502,7 @@ class TestStreamingTransfers(unittest.TestCase):
                 tf.write(b"STREAMED-PAYLOAD-BYTES")
                 path = Path(tf.name)
             try:
-                self.assertTrue(client.upload_file("repo1", "/lfs", "oid.bin", path, replace=True))
+                client.upload_file("repo1", "/lfs", "oid.bin", path, replace=True)
             finally:
                 path.unlink(missing_ok=True)
         finally:
@@ -1841,15 +1837,15 @@ class TestSeafileClientOperations(unittest.TestCase):
         # raises), so a mocked GET has to say 404 rather than fall through to an
         # unset MagicMock status_code.
         client.session.get.return_value = MagicMock(status_code=404)
-        self.assertTrue(client.mkdir_p("repo1", "/a/b/c"))
+        client.mkdir_p("repo1", "/a/b/c")
 
         # Mock delete response: 200 on /file/
         client.session.delete.return_value = MagicMock(status_code=200)
-        self.assertTrue(client.delete_entry("repo1", "/refs/heads/feature"))
+        client.delete_entry("repo1", "/refs/heads/feature")
 
         # Mock fallback: 404 on /file/, 200 on /dir/
         client.session.delete.side_effect = [MagicMock(status_code=404), MagicMock(status_code=200)]
-        self.assertTrue(client.delete_entry("repo1", "/somedir"))
+        client.delete_entry("repo1", "/somedir")
 
         # Mock failure on both
         client.session.delete.side_effect = None
@@ -1880,7 +1876,7 @@ class TestSeafileClientOperations(unittest.TestCase):
 
         # mkdir_p on already existing directory does NOT call POST mkdir
         client.session.post.reset_mock()
-        self.assertTrue(client.mkdir_p("repo1", "/existing-folder"))
+        client.mkdir_p("repo1", "/existing-folder")
         self.assertEqual(client.session.post.call_count, 0)
 
     def test_mkdir_p_fails_loudly_when_the_directory_was_not_created(self):
@@ -1917,7 +1913,7 @@ class TestSeafileClientOperations(unittest.TestCase):
         ]
         client.session.post.return_value = MagicMock(status_code=500, text="boom")
 
-        self.assertTrue(client.mkdir_p("repo1", "/a"))
+        client.mkdir_p("repo1", "/a")
         self.assertIn(("repo1", "/a"), client._known_dirs)
 
     def test_repo_listing_with_non_object_elements_is_survivable(self):
@@ -2394,7 +2390,7 @@ class TestDeleteForgetsDirectories(unittest.TestCase):
         client._known_dirs = {("r1", "/a"), ("r1", "/a/b"), ("r1", "/ab"), ("r2", "/a/b")}
         client.session = MagicMock()
         client.session.delete.return_value = MagicMock(status_code=200)
-        self.assertTrue(client.delete_entry("r1", "/a"))
+        client.delete_entry("r1", "/a")
         self.assertEqual(client._known_dirs, {("r1", "/ab"), ("r2", "/a/b")})
 
     def test_a_refused_delete_keeps_what_it_knew(self):
@@ -2402,7 +2398,8 @@ class TestDeleteForgetsDirectories(unittest.TestCase):
         client._known_dirs = {("r1", "/a")}
         client.session = MagicMock()
         client.session.delete.return_value = MagicMock(status_code=500)
-        self.assertFalse(client.delete_entry("r1", "/a"))
+        with self.assertRaises(SeafileAPIError):
+            client.delete_entry("r1", "/a")
         self.assertEqual(client._known_dirs, {("r1", "/a")})
 
 

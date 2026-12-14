@@ -1,0 +1,181 @@
+"""Every request a command makes, failing in turn: the command must fail loudly or leave the result of a clean run, and a rerun must get there.
+
+A command is run once cleanly to count its requests and to learn the result.  Then, for each request and each way of failing (a 500, a "yes" that did
+nothing, a dropped connection), the server and the local folder are put back and it is run again.  Nothing here knows which request is which, so a
+new one is covered when it is written.
+
+* **silent**: exit 0 and the result is not the clean one -- the worst.
+* **broken**: the result is neither the old one nor the new one.
+* **wedged**: a rerun without the fault does not reach the clean result.
+
+``python tests/failure_sweep.py [scenario ...]`` runs them in full (minutes each); ``test_failure_sweep.py`` runs a small part of them.
+"""
+
+from __future__ import annotations
+
+import copy
+import os
+import pathlib
+import shutil
+import sys
+import tempfile
+from typing import Any, Callable
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
+
+#: the tree whose helper is swept: this one, or another checkout (a released version, to see that the sweep finds what was wrong with it)
+ROOT = pathlib.Path(os.environ.get("SWEEP_ROOT") or pathlib.Path(__file__).resolve().parent.parent)
+URL = "seafile://testlib/sweep"
+MODES = ("error", "lie", "drop")
+_SERVER_STATE = ("files", "dirs", "mtimes", "birth", "heads")
+
+
+class World:
+    """One stub server and one local folder that can both be put back as they were."""
+
+    def __init__(self) -> None:
+        self.stub = SeafileStub().start()
+        self.base = pathlib.Path(tempfile.mkdtemp(prefix="grs-sweep-"))
+        self.work = self.base / "work"
+        self.work.mkdir()
+        self.env = make_helper_env(self.base / "bin", self.stub.base_url, ROOT)
+        self.env["GIT_REMOTE_SEAFILE_HOME"] = str(self.work / "home")
+        self._kept: "dict[str, Any]" = {}
+
+    def keep(self) -> None:
+        self._kept = {name: copy.deepcopy(getattr(self.stub, name)) for name in _SERVER_STATE}
+        shutil.copytree(self.work, self.base / "kept", symlinks=True)
+
+    def put_back(self) -> None:
+        for name, value in self._kept.items():
+            held = getattr(self.stub, name)
+            held.clear()
+            held.update(copy.deepcopy(value))
+        self.stub.listing_cache.clear()
+        _remove(self.work)
+        shutil.copytree(self.base / "kept", self.work, symlinks=True)
+
+    def close(self) -> None:
+        self.stub.stop()
+        _remove(self.base)
+
+
+def _remove(folder: pathlib.Path) -> None:
+    def writable(function: Any, name: str, _exc: Any) -> None:
+        os.chmod(name, 0o700)
+        function(name)
+
+    shutil.rmtree(folder, onerror=writable)
+
+
+def _refs(world: World) -> str:
+    """What a new clone would get: every ref, and that its history is whole."""
+    into = world.base / "look"
+    if into.exists():
+        _remove(into)
+    done = run_git(["clone", "-q", "--mirror", URL, str(into)], world.base, world.env, check=False)
+    if done.returncode != 0:
+        return "cannot clone"
+    listed = run_git(["for-each-ref", "--format=%(refname) %(objectname)"], into, world.env, check=False)
+    whole = run_git(["fsck", "--full", "--no-dangling"], into, world.env, check=False)
+    return listed.stdout + ("" if whole.returncode == 0 else "NOT WHOLE")
+
+
+def _repo_with_one_push(world: World) -> pathlib.Path:
+    src = init_repo(world.work / "src", world.env)
+    commit_file(src, "a.txt", "one\n", "first", world.env)
+    run_git(["remote", "add", "origin", URL], src, world.env)
+    run_git(["push", "-q", "origin", "main"], src, world.env)
+    return src
+
+
+def push(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    src = _repo_with_one_push(world)
+    commit_file(src, "b.txt", "two\n", "second", world.env)
+    return lambda: run_git(["push", "-q", "origin", "main"], src, world.env, check=False).returncode, lambda: _refs(world)
+
+
+def new_branch(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    src = _repo_with_one_push(world)
+    return lambda: run_git(["push", "-q", "origin", "main:topic"], src, world.env, check=False).returncode, lambda: _refs(world)
+
+
+def delete_branch(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    src = _repo_with_one_push(world)
+    run_git(["push", "-q", "origin", "main:feature/x"], src, world.env)
+    return lambda: run_git(["push", "-q", "origin", ":feature/x"], src, world.env, check=False).returncode, lambda: _refs(world)
+
+
+def clone(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    _repo_with_one_push(world)
+    into = world.work / "into"
+
+    def act() -> int:
+        if into.exists():
+            _remove(into)
+        return run_git(["clone", "-q", URL, str(into)], world.work, world.env, check=False).returncode
+
+    def result() -> str:
+        if not (into / ".git").exists():
+            return "no clone"
+        return run_git(["rev-parse", "HEAD"], into, world.env, check=False).stdout + ((into / "a.txt").read_text(encoding="utf-8") if (into / "a.txt").exists() else "no file")
+
+    return act, result
+
+
+def gc(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    src = _repo_with_one_push(world)
+    for n in range(3):
+        commit_file(src, f"f{n}.txt", f"{n}\n", f"c{n}", world.env)
+        run_git(["push", "-q", "origin", "main"], src, world.env)
+    return lambda: run_helper(["gc", URL], world.work, world.env, check=False).returncode, lambda: _refs(world)
+
+
+SCENARIOS = {"push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc}
+
+
+def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Callable[[str], None] = lambda text: None) -> "list[str]":
+    """Run scenario *name*; the list of violations.  *every*: fail only each n-th request (for the quick test)."""
+    world = World()
+    try:
+        act, result = SCENARIOS[name](world)
+        old = result()
+        world.keep()
+        world.stub.requests = 0
+        if act() != 0:
+            return [f"{name}: the clean run failed"]
+        count = world.stub.requests
+        new = result()
+        say(f"{name}: {count} requests")
+        found: "list[str]" = []
+        for mode in modes:
+            for n in range(1, count + 1, every):
+                world.put_back()
+                world.stub.requests, world.stub.sweep_at, world.stub.sweep_mode, world.stub.swept = 0, n, mode, ""
+                code = act()
+                world.stub.sweep_at = 0
+                if not world.stub.swept:
+                    continue          # this run made fewer requests
+                got = result()
+                where = f"{name} [{mode} #{n} {world.stub.swept}]"
+                if code == 0 and got != new:
+                    found.append(f"{where}: SILENT -- exit 0 and not the result of a clean run")
+                elif got not in (old, new):
+                    found.append(f"{where}: BROKEN -- neither the old nor the new state (exit {code}): {got[:80]!r}")
+                if got != new and (act() != 0 or result() != new):
+                    found.append(f"{where}: WEDGED -- a rerun does not get there")
+                if found and found[-1].startswith(where):
+                    say(found[-1])
+        return found
+    finally:
+        world.close()
+
+
+if __name__ == "__main__":
+    total: "list[str]" = []
+    for scenario in sys.argv[1:] or list(SCENARIOS):
+        total += sweep(scenario, say=lambda text: print(text, flush=True))
+    print(f"{len(total)} violation(s)")
+    sys.exit(1 if total else 0)

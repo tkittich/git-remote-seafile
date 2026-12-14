@@ -61,7 +61,8 @@ class AnUpgradedRepository(unittest.TestCase):
         (other / ".seafile-payload").mkdir()
         manifest = {"format": 2, "files": [{"path": "f.bin", "sha256": sha, "size": len(data), "mode": "100644", "mtime_ns": 1}]}
         commit_file(other, ".seafile-payload/manifest.json", json.dumps(manifest), "snapshot", self.env)
-        format1.push(self.client, self.rid, "/r", other, self.env, ["refs/heads/main:refs/heads/old"])
+        run_git(["branch", "old"], other, self.env)
+        format1.push(self.client, self.rid, "/r", other, self.env, ["refs/heads/old"])
         self.client.upload_file(self.rid, f"/r/payload/objects/{sha[:2]}", sha, data, replace=False)
         before = self.head().seq
         real = SeafileClient.copy_entries

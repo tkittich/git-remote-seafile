@@ -139,6 +139,25 @@ class _Handler(BaseHTTPRequestHandler):
             return None
         return self._send(200, self._landing_reply(landed))
 
+    def _swept(self) -> bool:
+        """The failure sweep (``failure_sweep.py``): request number ``sweep_at`` of the measured run fails ("error"), answers success with a sign-in page and does nothing ("lie"), or
+        drops the connection ("drop")."""
+        stub = self.stub
+        with stub.dir_lock:
+            stub.requests += 1
+            hit = stub.requests == stub.sweep_at
+        if not hit:
+            return False
+        stub.swept = f"{self.command} {self.path.split('?')[0]}"
+        if stub.sweep_mode == "error":
+            self._send(500, b"injected failure")
+        elif stub.sweep_mode == "lie":
+            self._send(200, b"<html>please sign in</html>", "text/html")
+        else:
+            self.close_connection = True
+            self.connection.close()
+        return True
+
     def _send(self, code: int, body: bytes = b"", ctype: str = "application/json", headers: "dict[str, str] | None" = None):
         self.send_response(code)
         for name, value in (headers or {}).items():
@@ -186,6 +205,8 @@ class _Handler(BaseHTTPRequestHandler):
         ``pause``) run **before** the replica is picked, so a lag installed while a request is held applies to it (round 21, Gemini S3)."""
         stub = self.stub
         self._drain()
+        if self._swept():
+            return
         for pred, fn in list(getattr(stub, "get_hooks", [])):
             if pred(self.path):
                 fn()
@@ -531,6 +552,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         body = self._read_body()
+        if self._swept():
+            return
         if self._captured("POST", body):
             return
         self._run_hooks("POST")
@@ -799,6 +822,8 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_DELETE(self):
         body = self._read_body()
+        if self._swept():
+            return
         if self._captured("DELETE", body):
             return
         self._run_hooks("DELETE")
@@ -937,6 +962,12 @@ def _viewed(name: str):
     return property(get, put)
 
 
+class _Server(ThreadingHTTPServer):
+    def handle_error(self, request, client_address):          # a connection the sweep dropped on purpose is not news
+        if not issubclass(sys.exc_info()[0] or Exception, ConnectionError):
+            super().handle_error(request, client_address)
+
+
 class SeafileStub:
     """In-memory Seafile Web API v2.1 stand-in."""
 
@@ -959,6 +990,7 @@ class SeafileStub:
         self.recent_stamp: dict = {}
         self.recent_mstamp: dict = {}
         self.faults: dict[str, int] = {}
+        self.requests, self.sweep_at, self.sweep_mode, self.swept = 0, 0, "error", ""          # the failure sweep
         #: Listings a caching proxy would hold (``listing_cache`` fault); cleared by ``reset``.
         self.listing_cache: dict = {}
         #: Stored modification times a test sets (``(repo_id, path) -> seconds``); a file without one lists the current time.
@@ -1018,7 +1050,7 @@ class SeafileStub:
 
     # -- lifecycle --------------------------------------------------------
     def start(self) -> "SeafileStub":
-        self._httpd = ThreadingHTTPServer(("127.0.0.1", 0), _Handler)
+        self._httpd = _Server(("127.0.0.1", 0), _Handler)
         self._httpd.stub = self  # type: ignore[attr-defined]
         self.port = self._httpd.server_address[1]
         self._thread = threading.Thread(target=self._httpd.serve_forever, daemon=True)
@@ -1042,6 +1074,7 @@ class SeafileStub:
         self.lag.clear()
         self.files.clear()
         self.faults.clear()
+        self.requests, self.sweep_at, self.swept = 0, 0, ""
         self.listing_cache.clear()
         self.mtimes.clear()
         self.heads.clear()

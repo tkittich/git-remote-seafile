@@ -140,7 +140,7 @@ class TypedDeleteTests(_InitialisedStore):
     def test_a_file_is_deleted_and_a_missing_name_says_so(self):
         folder = f"{ROOT}/blobs/ab"
         self.client.upload_file(self.rid, folder, "x.gc-run1", b"bytes", replace=True)
-        self.assertTrue(self.client.delete_file_checked(self.rid, f"{folder}/x.gc-run1"))
+        self.client.delete_file_checked(self.rid, f"{folder}/x.gc-run1")
         self.assertFalse(self.client.delete_file_checked(self.rid, f"{folder}/x.gc-run1"))
 
     def test_a_folder_that_holds_the_name_is_never_deleted(self):

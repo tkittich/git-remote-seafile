@@ -30,7 +30,7 @@ class TestWhatTheCommandsSay(_SnapshotFixture):
 
         with patch.object(snap.restore_names, "destination_name_problem", refuses_one):
             rc, out, err = self.run_tool("drill", "--remote", self.remote)
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # something is not on the disk
         self.assertIn("NOT every file or name", out)
 
     def test_the_repack_and_prune_hold_the_vault_lock(self):

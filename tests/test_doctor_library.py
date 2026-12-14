@@ -181,11 +181,11 @@ class TestHistory(unittest.TestCase):
         helper.client.set_history_limit.assert_called_once_with("rid", 7)
         self.assertIn("the library now keeps 7 days of history", out)
 
-    def test_a_history_the_server_will_not_change_is_a_warning(self):
+    def test_a_history_the_server_will_not_change_is_said_and_fails(self):
         helper = _Helper(exists=True)
         helper.client.set_history_limit.return_value = False
         code, out, _ = run_doctor(helper, "--set-history", "7")
-        self.assertEqual(code, 0, out)
+        self.assertEqual(code, 1, out)
         self.assertIn("the server did not accept a history of 7 days", out)
 
     def test_set_history_rejects_a_silly_number(self):

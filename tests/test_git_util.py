@@ -1276,8 +1276,8 @@ class AdvertisedRecordTests(unittest.TestCase):
             path = advertised_record_path("origin")
         self.assertEqual(path.parent, self.git_dir.resolve() / "seafile-advertised")
 
-    def test_an_unchanged_record_is_not_rewritten_and_a_broken_one_reads_as_none(self):
-        from git_remote_seafile.git_util import advertised_record_path, read_advertised_refs, write_advertised_refs
+    def test_an_unchanged_record_is_not_rewritten_and_an_unreadable_one_is_an_error(self):
+        from git_remote_seafile.git_util import GitError, advertised_record_path, read_advertised_refs, write_advertised_refs
 
         write_advertised_refs("origin", "u", ["refs/heads/main"])
         path = advertised_record_path("origin")
@@ -1285,7 +1285,8 @@ class AdvertisedRecordTests(unittest.TestCase):
         write_advertised_refs("origin", "u", ["refs/heads/main"])
         self.assertEqual(path.stat().st_mtime_ns, first)
         path.write_bytes(b"\xff\xfe not text")
-        self.assertEqual(read_advertised_refs("origin", "u"), [])
+        with self.assertRaisesRegex(GitError, "cannot be read"):          # not "nothing was advertised": it guards a fetch --prune
+            read_advertised_refs("origin", "u")
         path.write_bytes(b"")
         self.assertEqual(read_advertised_refs("origin", "u"), [])
 

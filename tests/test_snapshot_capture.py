@@ -211,7 +211,7 @@ class ResumedRestoreTests(_Fixture):
                                            side_effect=lambda into, rev, skip, bad, said, **kw: said.append("x") or bad):
             self.assertNotEqual(self.restore("left-out")[0], 0)
         rc, out, err, _ = self.restore("left-out")
-        self.assertEqual(rc, 0, "as the first run would: the exit status is not what says it")
+        self.assertEqual(rc, 3, "as the first run would: what is left out is in the exit status")
         self.assertIn("could not restore everything", out)
         self.assertNotIn("is complete", out)
 

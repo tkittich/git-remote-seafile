@@ -101,7 +101,7 @@ def run_command(args: argparse.Namespace) -> int:
             guards.check_paths_are_unsynced(
                 ("restore destination", into), allow_synced=args.allow_synced
             )
-            partial = restore_run.restore(
+            restore_run.restore(
                 args.remote,
                 into,
                 args.branch or common.DEFAULT_BRANCH,
@@ -112,7 +112,7 @@ def run_command(args: argparse.Namespace) -> int:
                 only=args.only,
             )
             runreport.RUN_FACTS.update(into=str(into), ref=args.ref or args.branch or common.DEFAULT_BRANCH)
-            return runreport.EXIT_WARNINGS if partial else 0          # something was left out: not a success, and not a failed restore
+            return runreport.EXIT_WARNINGS if runreport.RUN_FACTS.get("left_out") else 0          # something was left out: not a success, and not a failed restore
 
         if args.maintain and args.vault and not (args.source or args.source_positional):
             # Housekeeping works on the vault alone ("never touches the source tree"), so naming the vault is

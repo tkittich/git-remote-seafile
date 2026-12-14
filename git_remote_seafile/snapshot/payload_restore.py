@@ -195,6 +195,8 @@ _PENDING_MARK = "seafilesnapshot.restorepending"
 #: What the first run could not restore, kept with the mark so that a continued run does not
 #: end by claiming more than the first one would have.
 _LEFT_OUT_MARK = "seafilesnapshot.restoreleftout"
+#: set beside it when something is not on the disk at all (a link written as its text is): the continued run's exit status says so too
+_NOT_ON_DISK_MARK = "seafilesnapshot.restorenotondisk"
 
 
 class RestoreRefused(common.SnapshotError):
@@ -226,6 +228,8 @@ def mark_restore_pending(into: Path, rev: str, unholdable: int = 0, as_text: int
     ) if count]
     if sha and left_out:
         in_restored(into, "config", _LEFT_OUT_MARK, "; ".join(left_out))
+    if sha and (unholdable or names_differ):
+        in_restored(into, "config", _NOT_ON_DISK_MARK, "true")
     if not sha or in_restored(into, "config", _PENDING_MARK, sha) is None:
         print("Warning: could not mark this restore as resumable; if it stops while fetching large "
               "files, delete the folder and restore again.", flush=True)
@@ -237,6 +241,7 @@ def clear_restore_pending(into: Path) -> None:
     if not pending_restore(into):
         return
     in_restored(into, "config", "--unset", _LEFT_OUT_MARK)       # absent unless something was left out
+    in_restored(into, "config", "--unset", _NOT_ON_DISK_MARK)
     if in_restored(into, "config", "--unset", _PENDING_MARK) is None:
         print(f"Warning: could not clear {_PENDING_MARK} in {into}; running this restore again "
               "would check the large files once more.", flush=True)
@@ -264,6 +269,9 @@ def _require_same_restore(remote: str, into: Path, sha: str, wanted: "str | None
 def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
     """Say what is not as the snapshot has it; True when something was left out."""
     left_out = in_restored(into, "config", "--local", "--get", _LEFT_OUT_MARK)
+    if skipped or in_restored(into, "config", "--local", "--get", _NOT_ON_DISK_MARK):
+        from . import runreport
+        runreport.RUN_FACTS["left_out"] = True
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
     diff = in_restored(into, "-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", sha)

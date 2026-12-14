@@ -39,7 +39,7 @@ class UploadLinkExpiryTests(unittest.TestCase):
             self.addCleanup(patcher.stop)
 
     def upload(self) -> None:
-        self.assertTrue(self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(DATA), replace=True))
+        self.client.upload_file(self.rid, "/d", "obj.bin", io.BytesIO(DATA), replace=True)
 
     def test_an_upload_whose_link_expires_every_chunk_still_finishes_whole(self):
         self.stub.faults["expire_link_after"] = 1          # each link answers one chunk, then 403

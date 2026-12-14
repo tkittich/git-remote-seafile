@@ -2008,7 +2008,7 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual(len(before), 2)
         with unittest.mock.patch.object(SeafileClient, "list_dir", short):
             rc, out, err = self.gc("--payload-delete")
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # the short listing makes referenced objects look missing, which is said
         self.assertEqual(names(), before)
         self.assertEqual(self.forget(31).deleted >= 0, True)
         self.assertEqual(self.object_count(), 2)
@@ -2176,7 +2176,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def get_server_time(self):
                 return now
 
-            def delete_entry(self, rid, path):
+            def remove_leftover(self, rid, path, **kw):
                 self.deleted.append(path.rsplit("/", 1)[-1])
                 return True
 
@@ -2740,7 +2740,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def list_dir(self, rid, directory, fresh=False):
                 return [{"name": "h" * 64, "size": 10}]
 
-            def delete_entry(self, rid, path):
+            def remove_leftover(self, rid, path, **kw):
                 self.deleted.append(path)
                 return True
 
@@ -2771,7 +2771,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def list_dir(self, rid, directory, fresh=False):
                 return [{"name": name, "size": len(body)} for name, body in self.files.items()]
 
-            def delete_entry(self, rid, path):
+            def remove_leftover(self, rid, path, **kw):
                 self.deleted.append(path.rsplit("/", 1)[-1])
                 return True
 
@@ -2808,7 +2808,7 @@ class PayloadRetentionTests(_PayloadFixture):
                     return [{"name": sha, "size": 3}, {"name": f"{sha} (1)", "size": 15}]
                 return [{"name": sha, "size": 15}, {"name": f"{sha} (1)", "size": 15}]
 
-            def delete_entry(self, rid, path):
+            def remove_leftover(self, rid, path, **kw):
                 self.deleted.append(path.rsplit("/", 1)[-1])
                 return True
 

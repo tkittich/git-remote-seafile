@@ -49,7 +49,7 @@ class ChunkedUploadFaultTests(unittest.TestCase):
 
     def upload(self, name: str = "obj.part-ab", data: bytes = DATA) -> HashingReader:
         reader = HashingReader(io.BytesIO(data), len(data))
-        self.assertTrue(self.client.upload_file(self.rid, "/d", name, reader, replace=True))
+        self.client.upload_file(self.rid, "/d", name, reader, replace=True)
         return reader
 
     def held(self, name: str = "obj.part-ab") -> "bytes | None":

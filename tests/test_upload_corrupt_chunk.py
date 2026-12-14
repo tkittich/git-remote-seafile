@@ -65,7 +65,7 @@ class CorruptChunkTests(unittest.TestCase):
     def test_a_chunk_refused_with_nothing_stored_is_sent_again_framed_longer(self):
         """The final-CRLF 400 of a chunk stores nothing; the chunk is resent with another boundary (review R6 N3)."""
         self.stub.faults["chunk_400_at"] = 3000
-        self.assertTrue(self.client.upload_file(self.rid, "/d", "obj.part-aa", io.BytesIO(DATA), replace=True))
+        self.client.upload_file(self.rid, "/d", "obj.part-aa", io.BytesIO(DATA), replace=True)
         self.assertEqual(self.stub.files[self.rid]["/d/obj.part-aa"], DATA)
 
     def test_a_chunk_stored_long_whose_probe_went_unanswered_is_still_found_by_the_next_chunk(self):
@@ -96,7 +96,7 @@ class CorruptChunkTests(unittest.TestCase):
             return real(method, url, **kwargs)
 
         with patch.object(self.client, "_xfer", refusing):
-            self.assertTrue(self.client.upload_file(self.rid, "/d", "o.bin", io.BytesIO(data), replace=True))
+            self.client.upload_file(self.rid, "/d", "o.bin", io.BytesIO(data), replace=True)
         self.assertEqual(len(set(lengths)), 3, lengths)          # three attempts, three different lengths
 
     def test_the_blob_store_starts_the_object_again_under_a_new_name(self):

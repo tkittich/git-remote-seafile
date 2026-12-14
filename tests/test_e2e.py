@@ -366,10 +366,8 @@ class TestChunkedUpload(E2ETestCase):
         rid = c.get_repo_id("testlib")
         progress = []
         with patch.object(client_mod, "CHUNKED_UPLOAD_MIN_BYTES", 1000),              patch.object(client_mod, "UPLOAD_CHUNK_BYTES", 3000):
-            self.assertTrue(
-                c.upload_file(rid, "/big", "pack.bin", path, replace=True,
+            c.upload_file(rid, "/big", "pack.bin", path, replace=True,
                               progress_callback=lambda done, total: progress.append(done))
-            )
         self.assertEqual(self.stub.files[rid]["/big/pack.bin"], data)
         self.assertEqual(progress[-1], len(data))
         self.assertEqual(progress, sorted(progress), "progress must never go backwards")

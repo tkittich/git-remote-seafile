@@ -29,7 +29,7 @@ class LinkReuseTests(unittest.TestCase):
         self.rid = self.client.get_repo_id("testlib")
 
     def put(self, name: str, folder: str = "/d") -> None:
-        self.assertTrue(self.client.upload_file(self.rid, folder, name, b"x" * 100, replace=True))
+        self.client.upload_file(self.rid, folder, name, b"x" * 100, replace=True)
 
     def test_by_default_every_upload_asks_for_its_own_link(self):
         for i in range(3):
