@@ -18,7 +18,7 @@ failures, and warnings. Exit codes:
 | `0` | Done, or nothing to do. A `Warning:` may still have been printed. |
 | `1` | The command ran and the answer is "no", or it failed. |
 | `2` | The command line was wrong. |
-| `3` | Only `git seafile-snapshot` with `--exit-warnings`: the run completed but printed a `Warning:`. Off by default, so a job that works today does not start failing tomorrow. |
+| `3` | `git seafile-snapshot`, by default: a `restore` or `drill` that left a file or name out, or a `payload gc` that finds objects the newest snapshot needs missing. With `--exit-warnings`, also any run that completed but printed a `Warning:`. (`sfblob` has its own table, below.) |
 
 Every message opens with a level word, and the level is the instruction:
 

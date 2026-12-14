@@ -7,13 +7,20 @@ import io
 import os
 import pathlib
 import subprocess
+import sys
 import tempfile
 import types
 import unittest
 from unittest.mock import patch
 
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+from e2e_harness import SeafileStub  # noqa: E402
+
 from git_remote_seafile import git_util  # noqa: E402
 from git_remote_seafile import snapshot as snap  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
+from git_remote_seafile.helper import RemoteHelper  # noqa: E402
 
 
 class APruneGuardThatCannotAnswerDoesNotAnswerNo(unittest.TestCase):
@@ -74,6 +81,29 @@ class OutsideACloneThereIsNothingToPrune(unittest.TestCase):
             with patch.dict(os.environ, {"GIT_DIR": str(repo / ".git")}):
                 with self.assertRaisesRegex(git_util.GitError, "could not list this clone's tracking branches"):
                     git_util.remote_tracking_refs("origin")
+
+
+class AVanishedHeadsFolderWithTagsFailsBeforeWritingStdout(unittest.TestCase):
+    """A format 1 repository is still fetched from: nothing may be advertised before the check that stops the fetch."""
+
+    def test_list_writes_nothing_when_heads_vanished(self):
+        stub = SeafileStub().start()
+        self.addCleanup(stub.stop)
+        login = patch.dict(os.environ, {"SEAFILE_SERVER": stub.base_url, "SEAFILE_TOKEN": "t"})          # never this machine's own login
+        login.start()
+        self.addCleanup(login.stop)
+        client = SeafileClient(server_url=stub.base_url, token="t")
+        self.addCleanup(client.close)
+        rid = client.get_repo_id("testlib")
+        client.mkdir_p(rid, "/r/refs/tags")
+        client.upload_file(rid, "/r/refs/tags", "v1", b"a" * 40, replace=False)
+        h = RemoteHelper("origin", "seafile://testlib/r")
+        h.client, h.repo_id, h.repo_path = client, rid, "/r"
+        out = io.StringIO()
+        with patch("git_remote_seafile.helper.read_advertised_refs", return_value=["refs/heads/main"]), contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaisesRegex(SeafileAPIError, "lists no branch"):
+                h.cmd_list(for_push=False)
+        self.assertEqual(out.getvalue(), "")
 
 
 class ABrokenRecordOfFileTimesIsSaid(unittest.TestCase):

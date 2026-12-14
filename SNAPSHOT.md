@@ -315,7 +315,7 @@ A nested repository is always captured as its files; there is no option to recor
 | `0` | Done (a warning may have been printed), or there was nothing to do. |
 | `1` | The run failed; `Error:` on stderr names why. |
 | `2` | The command line was wrong: an unknown flag, or flags that cannot be combined (`--no-push` with `--remote`). Under `--json` stdout is still one document. |
-| `3` | The run completed but printed a `Warning:`. **Only with `--exit-warnings`**: without it the same run exits `0`, as it always did. |
+| `3` | By default: a `restore` or `drill` that left a file or name out, or a `payload gc` that finds objects the newest snapshot needs missing. **Only with `--exit-warnings`**: any other run that completed but printed a `Warning:`. |
 
 A scheduled job that must alert on anything unusual runs with `--json
 --exit-warnings`: stdout is then exactly one JSON line, so `jq -e '.status == "ok"'`
