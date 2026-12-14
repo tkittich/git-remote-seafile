@@ -95,7 +95,7 @@ _ALWAYS = ["test_message_style", "test_message_coverage", "test_suite_shape",
            # these read the sources as text and import nothing of them, so no import chain would ever choose them
            "test_delete_inventory", "test_write_sites", "test_commit_callers", "test_quiet_failures", "test_cli_commands_say_how_they_write",
            "test_newer_is_read_only", "test_guard_mutation_rows", "test_ratchets", "test_round3_format", "test_edge_cases", "test_proof_boundary",
-           "test_root_classes", "test_client_contract", "test_git_failures", "test_snapshot_git_questions"]
+           "test_root_classes", "test_client_contract", "test_git_failures", "test_snapshot_git_questions", "test_failure_sweep"]
 #: Package modules that everything imports: a change that reaches one of them, through
 #: any chain of imports, runs the whole suite.
 _SHARED_STEMS = {"client", "git_util", "url"}
