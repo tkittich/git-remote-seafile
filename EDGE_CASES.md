@@ -670,6 +670,13 @@ Found by the independent review of the payload move (2026-12-12; class letters f
 | W97 | Server-side copies, moves and deletes did not share the wait after a 429 (S) | FIXED (0.12) | `test_round7_review::BigMovesAndThrottles::test_a_429_on_a_copy_makes_every_thread_wait` |
 | W98 | A move of many large files went in one request (S, O) | FIXED (0.12): fifty names a request, in the client | `test_round7_review::BigMovesAndThrottles::test_a_move_or_copy_of_many_names_goes_in_requests_of_fifty` |
 | W99 | The short gate run never chose the guards that read sources as text, and the specs checker skipped class AA (Z) | FIXED (0.12) | `test_round7_review::TheChecksThatReadSourcesAlwaysRun::test_the_short_gate_run_holds_every_structural_guard` |
+| W100 | `gc` counted a delete the server refused as done: the checked delete answers no without raising (I). Bug hunt, 2026-12-14 | FIXED (0.12) | `test_round7_review::TheHuntOnTheseFixes::test_a_refused_delete_is_said_though_nothing_was_raised` |
+| W101 | Every ref value of the log went on the command line of a push: about 780 branches and tags failed every push on Windows (H, O; the sibling of W72 and W93) | FIXED (0.12): on stdin | `test_round7_review::TheHuntOnTheseFixes::test_a_push_puts_no_ref_value_on_a_command_line` |
+| W102 | The trimmed-log refusal came before the look at the entry, refusing clones whose entry is still there (N) | FIXED (0.12) | `test_round7_review::TheHuntOnTheseFixes::test_a_remembered_entry_that_is_still_there_is_checked_whatever_the_base_says` |
+| W103 | The server test read a refusal from the error's words: a full quota, a 404 or a folder named like a status passed it (D, Q) | FIXED (0.12): only 403, 409 and 412 | `test_round7_review::TheHuntOnTheseFixes::test_only_a_refusal_status_is_a_refusal` |
+| W104 | A new backup copy took the first free number, so the newest could be numbered below an older one and the old one named as the way back (C, T) | FIXED (0.12) | `test_round7_review::TheHuntOnTheseFixes::test_a_copy_takes_the_number_after_the_highest_and_only_its_own_names_count` |
+| W105 | A batched move stopped at the first failed batch and reported nothing arrived (B, I) | FIXED (0.12): every batch is tried, and the listing says what arrived | `test_round7_review::TheHuntOnTheseFixes::test_every_batch_of_a_move_is_tried_though_one_fails` |
+| W106 | An upload nothing lists was about to be listed where it is even when a cleanup had retired it, so it could be deleted while listed (A). Full run, 2026-12-14 | FIXED (0.12) | `test_snapshot_payload::PayloadRetentionTests::test_a_push_after_a_cleanup_took_an_unpushed_snapshots_object_out_of_use_loses_nothing` |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

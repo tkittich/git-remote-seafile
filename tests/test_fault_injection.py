@@ -25,7 +25,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 from e2e_harness import REPO_ID, commit_file, init_repo, run_git  # noqa: E402
 from test_e2e import E2ETestCase  # noqa: E402
 
-MAX_WRITES = 20
+MAX_WRITES = 21          # the first push writes the old lock file too
 
 
 class TestAWriteThatFailsOnceLosesNothing(E2ETestCase):

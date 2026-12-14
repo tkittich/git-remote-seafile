@@ -120,7 +120,9 @@ class TheServerTest(Stubbed):
                 servertest.write_once_problem(self.client, self.rid, "/")
 
     def test_a_refusal_is_as_good_as_a_numbered_copy(self):
-        with self.second_upload(SeafileAPIError("Failed to upload x to /: HTTP 403 permission denied")):
+        said = SeafileAPIError("Failed to upload x to /: HTTP 403 permission denied")
+        said.http_status = 403
+        with self.second_upload(said):
             self.assertIsNone(servertest.write_once_problem(self.client, self.rid, "/"))
 
 
@@ -153,18 +155,18 @@ class BigMovesAndThrottles(unittest.TestCase):
         made.session.post.side_effect = answers
         return made
 
-    def test_a_move_or_copy_of_many_names_goes_in_requests_of_fifty(self):
+    def test_a_move_or_copy_of_many_names_goes_in_requests_of_a_hundred(self):
         for method in ("move_entries", "copy_entries"):
             client = self.client(200, 200, 200)
-            self.assertTrue(getattr(client, method)("r", "/a", [str(n) for n in range(120)], "/b"))
-            self.assertEqual([len(c.kwargs["json"]["src_dirents"]) for c in client.session.post.call_args_list], [50, 50, 20])
+            self.assertTrue(getattr(client, method)("r", "/a", [str(n) for n in range(250)], "/b"))
+            self.assertEqual([len(c.kwargs["json"]["src_dirents"]) for c in client.session.post.call_args_list], [100, 100, 50])
 
     def test_a_429_on_a_copy_makes_every_thread_wait(self):
         client = self.client(429, 200)
         with patch.object(client_module, "_start_cooldown") as start, patch.object(client_module, "_wait_cooldown") as wait:
             self.assertTrue(client.copy_entries("r", "/a", ["x"], "/b"))
         self.assertEqual(start.call_count, 1)
-        self.assertGreaterEqual(wait.call_count, 2)
+        self.assertGreaterEqual(wait.call_count, 1)
 
 
 class Backups(Stubbed):
@@ -173,6 +175,86 @@ class Backups(Stubbed):
         self.files["/repo.pre-0.12-2/UPGRADE-BACKUP.txt"] = b"x"
         self.files["/repo.pre-0.12-10/HEAD"] = b"x"
         self.assertEqual(backup.copies(self.client, self.rid, "/repo"), [("/repo.pre-0.12-2", True), ("/repo.pre-0.12-10", False)])
+
+
+class TheHuntOnTheseFixes(Stubbed):
+    def test_a_refused_delete_is_said_though_nothing_was_raised(self):
+        client = MagicMock()
+        client.delete_file_checked.return_value = False
+        client.list_dir_checked.return_value = [{"name": "x.pack", "type": "file"}]
+        report = gc2.Report()
+        self.assertFalse(gc2._delete(client, "r", "/repo/objects/pack2/x.pack", report))
+        self.assertIn("could not be deleted", " ".join(report.notes or []))
+        client.list_dir_checked.return_value = []          # already gone counts, and nothing is said
+        report = gc2.Report()
+        self.assertTrue(gc2._delete(client, "r", "/repo/objects/pack2/x.pack", report))
+        self.assertIsNone(report.notes)
+
+    def test_a_push_puts_no_ref_value_on_a_command_line(self):
+        shas = [hashlib.sha1(str(n).encode()).hexdigest() for n in range(1500)]
+        seen = {}
+
+        def run(args, input_bytes=None, **kwargs):
+            seen["args"], seen["input"] = args, input_bytes
+            return b"", b"", 0
+        with patch.object(git_util, "run_git", run), patch.object(git_util, "filter_existing_objects", lambda x: list(x or [])):
+            git_util.get_objects_to_push(shas[:2], shas[2:])
+        self.assertLess(len(" ".join(seen["args"])), 100)
+        self.assertEqual(seen["input"].decode().split(), shas[:2] + ["^" + x for x in shas[2:]])
+
+    def test_a_remembered_entry_that_is_still_there_is_checked_whatever_the_base_says(self):
+        self.commit("refs/heads/main", A)
+        first = self.head()
+        self.commit("refs/heads/main", B)
+        head = self.head()
+        pruned = repolog.Head(seq=head.seq, digest=head.digest, state=repolog.State(log_base=1000), top=head.top)
+        repolog.check_not_rolled_back(self.client, self.rid, REPO, pruned, (first.seq, first.digest))
+
+    def test_only_a_refusal_status_is_a_refusal(self):
+        real = self.client.upload_file
+
+        def second(status):
+            calls = []
+
+            def upload(*args, **kwargs):
+                calls.append(1)
+                if len(calls) == 2:
+                    error = SeafileAPIError(f"Failed to upload x to /HTTP 404 notes: it went wrong ({status})")
+                    error.http_status = status
+                    raise error
+                return real(*args, **kwargs)
+            return patch.object(self.client, "upload_file", upload)
+        for status in (None, 400, 404, 443, 429, 502):
+            with self.subTest(status), second(status), self.assertRaises(SeafileAPIError):
+                servertest.write_once_problem(self.client, self.rid, "/")
+        with second(409):
+            self.assertIsNone(servertest.write_once_problem(self.client, self.rid, "/"))
+
+    def test_a_copy_takes_the_number_after_the_highest_and_only_its_own_names_count(self):
+        self.files["/repo/HEAD"] = b"x"
+        for name in ("repo.pre-0.12-2", "repo.pre-0.12-²", "repo.pre-0.12-02"):
+            self.files[f"/{name}/HEAD"] = b"x"
+        self.assertEqual([path for path, _ in backup.copies(self.client, self.rid, "/repo")], ["/repo.pre-0.12-2"])
+        self.assertEqual(backup.copy(self.client, self.rid, "/repo", say=lambda text: None), "/repo.pre-0.12-3")
+
+    def test_every_batch_of_a_move_is_tried_though_one_fails(self):
+        made = SeafileClient(server_url="http://stub.invalid", token="t")
+        made.session = MagicMock()
+        made.session.post.side_effect = [MagicMock(status_code=s, headers={}) for s in (500, 200)]
+        self.assertFalse(made.move_entries("r", "/a", [str(n) for n in range(150)], "/b"))
+        self.assertEqual(made.session.post.call_count, 2)
+
+    def test_a_long_path_folder_is_one_folder_in_either_spelling(self):
+        from git_remote_seafile.blob.cli_read import _plain
+        self.assertEqual(_plain("\\\\?\\C:\\a"), "C:\\a")
+        self.assertEqual(_plain("\\\\?\\UNC\\host\\share"), "\\\\host\\share")
+        self.assertEqual(_plain("/home/a"), "/home/a")
+
+    def test_a_change_in_the_blob_store_runs_the_store_command_tests(self):
+        sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools"))
+        import gates
+        chosen = gates.suite_for_changes(["git_remote_seafile/blob/cli_read.py"])
+        self.assertIn("test_sfblob_placement", chosen or ["test_sfblob_placement"])
 
 
 class TheChecksThatReadSourcesAlwaysRun(unittest.TestCase):

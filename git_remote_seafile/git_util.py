@@ -855,11 +855,9 @@ def get_objects_to_push(local_sha: list[str] | str, exclude_shas: list[str] | st
     if not unique_shas:
         return []
 
-    args = ["rev-list", "--objects"] + unique_shas
-    for ex in filter_existing_objects(exclude_shas):
-        args.append(f"^{ex}")
-
-    out, err, code = run_git(args)
+    # on stdin: every ref the log holds is an exclusion, too many for a command line
+    wanted = unique_shas + [f"^{ex}" for ex in filter_existing_objects(exclude_shas)]
+    out, err, code = run_git(["rev-list", "--objects", "--stdin"], input_bytes=("\n".join(wanted) + "\n").encode("utf-8"))
     if code != 0:
         raise GitError(f"Failed to list objects to push: {err.decode('utf-8', errors='replace')}")
 

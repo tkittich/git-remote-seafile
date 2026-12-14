@@ -13,7 +13,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, UploadCorruptedError, UploadSourceChangedError
+from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError
 
 from . import common
 from . import gitrun
@@ -697,11 +697,21 @@ def _list_where_it_is(client: Any, rid: str, base: str, sha: str, size: int, scr
     log's floor, which the sweep may be deleting."""
     from git_remote_seafile import payload2, repolog
     from . import payload_restore
-    head = repolog.read_head(client, rid, repo_of(base))
+    repo = repo_of(base)
+    head = repolog.read_head(client, rid, repo)
     floor = 0 if head is None else head.state.floor
+    # never a name an index lists or a cleanup retired: a retired one is on its way to being deleted
+    taken: set[str] = set(_session(client, rid, base).names_for(sha))
+    if head is not None:
+        from git_remote_seafile import lists2
+        for item in head.state.retired:          # one that cannot be read: it cannot be told what is retired, so nothing is listed where it is
+            try:
+                taken.update(line.rsplit("/", 1)[-1] for line in lists2.read_list(client, rid, repo, item.name, item.sha256))
+            except (SeafileAPIError, ValueError):
+                return False
     for path in _unlisted_paths(client, rid, base, sha):
         name = path.rsplit("/", 1)[-1]
-        if (payload2.parse_name(name) or ("", -1))[1] < floor:
+        if name in taken or (payload2.parse_name(name) or ("", -1))[1] < floor:
             continue
         dest = scratch / f"{sha}.check"
         why = payload_restore._download_verified(client, rid, [path], dest, {"size": size, "sha256": sha}, scratch)
@@ -741,7 +751,7 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
                 todo[sha] = {"path": sha, "size": size, "mtime_ns": payload_mtime(os.lstat(payload_restore.extended_path(dest)).st_mtime_ns), "sha256": sha}
         if not todo:
             return listed_in_place
-        print(f"bringing back {len(todo)} payload object(s) that are still on the server but listed nowhere now", flush=True)
+        print(f"bringing back {len(todo)} payload object(s) that a cleanup took out of use but that are still on the server", flush=True)
         _upload_all(client, rid, server_url, base, scratch, todo, jobs)
         after = _remote_objects(client, rid, base, {sha: item["size"] for sha, item in todo.items()})
         return listed_in_place | {sha for sha, item in todo.items() if after.get(sha) == item["size"]}

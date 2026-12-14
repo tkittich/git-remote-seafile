@@ -215,7 +215,7 @@ def _with_test_importers(modules: set[str], root: Path) -> set[str]:
 
 
 def _blob_tests(root: Path) -> list[str]:
-    return sorted(p.stem for p in (root / "tests").glob("test_blob*.py"))
+    return sorted(p.stem for pattern in ("test_blob*.py", "test_sfblob*.py", "test_overlay*.py") for p in (root / "tests").glob(pattern))
 
 
 _BLOB_UP_IMPORT = re.compile(r"^[ \t]*from \.\.(\w*) import (?:\(([^)]*)\)|([\w ,]+))", re.MULTILINE)

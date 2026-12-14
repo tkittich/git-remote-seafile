@@ -151,9 +151,8 @@ def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_
                 fresh[new] = size
             else:
                 skipped += 1
-        if fresh and not client.move_entries(repo_id, stage, sorted(fresh), target):
-            skipped += len(fresh)
-            continue
+        if fresh:
+            client.move_entries(repo_id, stage, sorted(fresh), target)          # the listing below says what arrived, whatever was answered
         there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, target, fresh=True) if isinstance(e, dict)}
         for new, size in fresh.items():
             if there.get(new) == size:

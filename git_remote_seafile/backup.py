@@ -5,6 +5,7 @@ The server copies the files without sending any data.  The copy is a working rep
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable
 
 from .client import SeafileAPIError
@@ -66,8 +67,9 @@ def copies(client: Any, repo_id: str, folder: str) -> "list[tuple[str, bool]]":
     parent = _places(folder, 1)[0]
     names = {str(e["name"]) for e in _listing(client, repo_id, parent) if e.get("type") == "dir"}
     first = _places(folder, 1)[1]
-    numbers = sorted({1 if name == first else int(name[len(first) + 1:]) for name in names
-                      if name == first or (name.startswith(first + "-") and name[len(first) + 1:].isdigit() and int(name[len(first) + 1:]) > 1)})          # any one may have been deleted
+    later = re.compile(re.escape(first) + "-([2-9]|[1-9][0-9]+)")          # only the spellings this module writes; any one may have been deleted
+    matches = [later.fullmatch(name) for name in names]
+    numbers = sorted({int(match.group(1)) for match in matches if match} | ({1} if first in names else set()))
     found = []
     for n in numbers:
         path = f"{parent}/{_places(folder, n)[1]}"
@@ -87,7 +89,10 @@ def copy(client: Any, repo_id: str, folder: str, *, skip: "tuple[str, ...]" = ()
     before = tree(client, repo_id, folder, skip)
     parent = _places(folder, 1)[0]
     taken = {str(e["name"]) for e in _listing(client, repo_id, parent)}
-    n = 1
+    # after the highest there is, so that the newest copy always has the highest number
+    there = [path.rsplit("/", 1)[-1] for path, _ in copies(client, repo_id, folder)]
+    first = _places(folder, 1)[1]
+    n = 1 + max((1 if name == first else int(name[len(first) + 1:]) for name in there), default=0)
     while _places(folder, n)[1] in taken:
         n += 1
     target = f"{parent}/{_places(folder, n)[1]}"

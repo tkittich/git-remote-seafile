@@ -480,14 +480,14 @@ def check_not_rolled_back(
     if head is not None and head.seq == seq and head.digest == digest:
         return
     if head is not None and head.seq > seq:
-        if head.state.log_base > seq:          # a newer version pruned the log: refused as before (it cannot be checked), and called what it is
-            raise LogRolledBack(f"the log entries before {head.state.log_base} were pruned by a newer version, so this clone cannot check what it saw at entry {seq}. "
-                                "If nobody restored the library, run `git-remote-seafile doctor <url> --accept-rollback` in this clone")
         try:
             if _Reader(client, repo_id, repo_path).entry(seq)[0] == digest:
                 return
         except (_Void, LogDamaged):          # an entry that is gone (a later version pruned it) cannot show that the log still holds what this clone saw
             pass
+        if head.state.log_base > seq:          # a newer version pruned it: refused all the same (it cannot be checked), and called what it is
+            raise LogRolledBack(f"the log entries before {head.state.log_base} were pruned by a newer version, so this clone cannot check what it saw at entry {seq}. "
+                                "If nobody restored the library, run `git-remote-seafile doctor <url> --accept-rollback` in this clone (it also starts the month of the retired files again)")
     now = "has no log" if head is None else f"is at entry {head.seq}"
     raise LogRolledBack(
         f"the repository {now}, and this clone has seen entry {seq}: "

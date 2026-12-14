@@ -199,7 +199,8 @@ class SeafileAuthError(Exception):
 
 
 class SeafileAPIError(Exception):
-    pass
+    #: the HTTP status the server answered with, where there was an answer
+    http_status: "int | None" = None
 
 
 class NotAFileError(SeafileAPIError):

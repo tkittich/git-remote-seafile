@@ -294,11 +294,14 @@ def _delete(client: SeafileClient, repo_id: str, path: str, report: "Report") ->
         if path.endswith("/"):
             if client.delete_entry(repo_id, path.rstrip("/")):
                 return True
-        else:
-            client.delete_file_checked(repo_id, path)
+        elif client.delete_file_checked(repo_id, path):
             return True
+        else:          # "no" is also the answer for a name that was already gone: a listing says which
+            parent, _, leaf = path.rpartition("/")
+            if not any(e.get("name") == leaf for e in client.list_dir_checked(repo_id, parent or "/", fresh=True) or []):
+                return True
     except NotAFileError:
-        why = "it is a folder"
+        why = "it is a folder, which a person has to look at"
     except Exception as exc:          # noqa: BLE001 - said, and the next gc tries again
         why = str(exc)
     if not any("could not be deleted and stays" in n for n in report.notes or []):

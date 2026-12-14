@@ -21,7 +21,7 @@ def _client():
     return client
 
 #: names one server-side copy or move takes
-_ENTRIES_A_REQUEST = 50
+_ENTRIES_A_REQUEST = 100
 
 
 class _FileOpsMixin(ClientHost):
@@ -120,7 +120,9 @@ class _FileOpsMixin(ClientHost):
         destination directory must already exist and keeps the source names.
         """
         if len(names) > _ENTRIES_A_REQUEST:          # here, so that no caller can forget
-            return all(self.copy_entries(repo_id, src_parent, list(names)[i:i + _ENTRIES_A_REQUEST], dst_parent) for i in range(0, len(names), _ENTRIES_A_REQUEST))
+            # every batch is tried: a caller that lists afterwards counts what did arrive
+            done = [self.copy_entries(repo_id, src_parent, list(names)[i:i + _ENTRIES_A_REQUEST], dst_parent) for i in range(0, len(names), _ENTRIES_A_REQUEST)]
+            return all(done)
         url = f"{self.server_url}/api/v2.1/repos/sync-batch-copy-item/"
         body = {
             "src_repo_id": repo_id,
@@ -163,7 +165,9 @@ class _FileOpsMixin(ClientHost):
         """Move named files of one folder into another folder of the same library in one commit (``sync-batch-move-item``; F9, F36).  A taken destination name is numbered, and a 200 does not say
         that anything moved: the caller proves by listing."""
         if len(names) > _ENTRIES_A_REQUEST:          # here, so that no caller can forget
-            return all(self.move_entries(repo_id, src_parent, list(names)[i:i + _ENTRIES_A_REQUEST], dst_parent) for i in range(0, len(names), _ENTRIES_A_REQUEST))
+            # every batch is tried: a caller that lists afterwards counts what did arrive
+            done = [self.move_entries(repo_id, src_parent, list(names)[i:i + _ENTRIES_A_REQUEST], dst_parent) for i in range(0, len(names), _ENTRIES_A_REQUEST)]
+            return all(done)
         url = f"{self.server_url}/api/v2.1/repos/sync-batch-move-item/"
         body = {"src_repo_id": repo_id, "src_parent_dir": "/" + src_parent.strip("/"), "src_dirents": list(names), "dst_repo_id": repo_id, "dst_parent_dir": "/" + dst_parent.strip("/")}
         resp = self._send_waiting_out_a_throttle(lambda: self.session.post(url, json=body, timeout=self.timeout))
@@ -199,7 +203,6 @@ class _FileOpsMixin(ClientHost):
                 wait = 1.0
             _client()._start_cooldown(wait)
             time.sleep(min(max(wait, 0.0), _client().RETRY_AFTER_CAP_SECONDS))
-            _client()._wait_cooldown()
             resp = send()
         return resp
 

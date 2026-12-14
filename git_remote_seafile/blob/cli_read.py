@@ -137,6 +137,13 @@ def _prefetch_small(m: Machine, entry: "dict[str, Any]", store: Store, tgt: "_Ta
         pass
 
 
+def _plain(path: str) -> str:
+    """A Windows path without the long-path prefix, so that one folder has one spelling."""
+    if path.startswith("\\\\?\\UNC\\"):
+        return "\\\\" + path[8:]
+    return path[4:] if path.startswith("\\\\?\\") else path
+
+
 class _FolderTimes:
     """The folder times a ``get`` restores: only on folders it made or wrote into, below the destination, after everything else."""
 
@@ -149,12 +156,13 @@ class _FolderTimes:
         """Before ``make_dirs_under``: what does not exist yet is changed, and so is the folder the first of them goes into."""
         at = Path(folder)
         while not at.exists() and at != at.parent:
-            self.changed.update((str(at), str(at.parent)))
+            self.changed.update((_plain(str(at)), _plain(str(at.parent))))
             at = at.parent
 
     def wanted(self, root: str, target: Path, stored: str, mtime_ns: int) -> None:
-        if os.path.normcase(str(target)) == os.path.normcase(str(Path(root))):
+        if os.path.normcase(_plain(str(target))) == os.path.normcase(_plain(str(Path(root)))):
             return
+        target, root = Path(_plain(str(target))), _plain(str(root))
         key = str(target).casefold()
         if self._root.setdefault(key, stored) != stored:          # two stored folders, one target on this volume: neither time
             mtime_ns = 0
@@ -370,7 +378,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 failed += 1
                 results.append({"path": stored, "to": str(tpath), "status": "failed"})
                 continue
-            times.changed.add(str(tpath.parent))
+            times.changed.add(_plain(str(tpath.parent)))
             p.line(line)
             restored += 1
             total += size
@@ -380,7 +388,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         for stored in inside:
             if stored == tgt.name and (tgt.contents or tgt.top):          # asked for what is in it: the folder itself is the destination, not ours to set
                 continue
-            if place is not None and place.foreign and not args.output and placement.risky(stored):          # a folder carries no writer: in a shared store no risky one is made by itself
+            if place is not None and place.foreign and not args.output and placement.risky(stored) and not any(p.startswith(stored + "/") for p in view):          # a folder carries no writer: in a shared store no risky one is made by itself
                 p.note(f"Note: the empty folder {stored}/ is not made: the store is shared, and a folder like this is not made without knowing whose it is")
                 continue
             try:

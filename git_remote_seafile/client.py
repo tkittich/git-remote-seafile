@@ -1641,12 +1641,14 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 # here is the difference between a working push and an opaque
                 # "HTTP 400", and the origin is enough to see it -- the path is
                 # deliberately omitted because it carries the upload token.
-                raise SeafileAPIError(
+                refused = SeafileAPIError(
                     f"Failed to upload {filename} to {clean_parent}: "
                     f"HTTP {up_resp.status_code} "
                     f"(POST {self._error_origin(upload_url)}) "
                     f"{self._said(up_resp.text, *self._link_secrets(upload_url))}"
                 )
+                refused.http_status = up_resp.status_code
+                raise refused
             if wrong_last:
                 # Not a transport failure: the server answered 200 and holds other bytes under the name.  A caller that
                 # uploaded straight onto a final name must remove it; one that chose a temporary name starts again.
