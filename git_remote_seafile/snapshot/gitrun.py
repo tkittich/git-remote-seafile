@@ -599,14 +599,17 @@ def repository_at(path: Path) -> bool:
     as there: git is asked, and what git cannot read stops the run.
     """
     try:
+        path = Path(os.path.abspath(path))
         device = path.stat().st_dev
+        cross = os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM", "").strip().lower() not in ("", "0", "false", "no", "off")
         for folder in (path, *path.parents):
-            if os.name != "nt" and folder.stat().st_dev != device and not os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"):
+            if os.name != "nt" and folder.stat().st_dev != device and not cross:
                 return False
             dot = folder / ".git"
             if stat.S_ISREG(_mode_at(dot)):
                 text = dot.read_text(encoding="utf-8", errors="surrogateescape").strip()
-                if text.startswith("gitdir:") and stat.S_ISREG(_mode_at(folder / text[len("gitdir:"):].strip() / "HEAD")):
+                target = text[len("gitdir:"):].strip() if text.startswith("gitdir:") else ""
+                if target and stat.S_ISREG(_mode_at(folder / target / "HEAD")):
                     return True
                 if str(dot) not in _STALE_POINTERS_SAID:
                     _STALE_POINTERS_SAID.add(str(dot))

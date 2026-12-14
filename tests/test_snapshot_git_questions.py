@@ -25,7 +25,7 @@ from git_remote_seafile import snapshot as snap  # noqa: E402
 SNAPSHOT = ROOT / "git_remote_seafile" / "snapshot"
 #: direct git calls of each module: each reads its own exit code, so each is a place to get it wrong.  Only fewer: ask through
 #: ``gitrun.git`` or ``gitrun.ask_repository``.
-DIRECT_GIT_CALLS = {"cli.py": 1, "first_run.py": 1, "mtimes.py": 1, "payload_cli.py": 3, "payload_history.py": 2, "remote_ops.py": 1, "restore_names.py": 3,
+DIRECT_GIT_CALLS = {"cli.py": 1, "first_run.py": 1, "payload_cli.py": 3, "payload_history.py": 2, "remote_ops.py": 1, "restore_names.py": 3,
                     "restore_only.py": 3, "restore_run.py": 17, "run_settings.py": 4, "vault_store.py": 5}
 
 
@@ -106,6 +106,14 @@ class ARepositoryGitRefusesToRead(Folders):
             self.assertEqual(snap.embedded.embedded_tracked_paths(src), [])
         self.assertIn("git cannot list what lib tracks", err.getvalue())
 
+    def test_a_subdir_of_a_git_repo_protects_its_committed_files(self):
+        src = self.source()
+        sub = src / "sub" / "build"
+        sub.mkdir(parents=True)
+        (sub / "keep.py").write_text("x = 1\n", encoding="utf-8", newline="\n")
+        self.git("add", "sub/build/keep.py", cwd=src)
+        self.assertIn("build/keep.py", snap.stage.source_tracked_paths(src / "sub"))
+
 
 class LookingForARepository(Folders):
     def test_a_folder_that_cannot_be_looked_at_counts_as_one(self):
@@ -146,6 +154,40 @@ class LookingForARepository(Folders):
             self.assertFalse(snap.gitrun.repository_at(stale))
             self.assertFalse(snap.gitrun.repository_at(stale))
         self.assertEqual(err.getvalue().count("names no repository that is there"), 1, err.getvalue())
+
+    def test_a_relative_path_inside_a_repo_subdir_finds_the_repo(self):
+        src = self.source()
+        sub = src / "sub"
+        sub.mkdir()
+        old = os.getcwd()
+        try:
+            os.chdir(sub)
+            self.assertTrue(snap.gitrun.repository_at(pathlib.Path(".")))
+        finally:
+            os.chdir(old)
+
+    def test_an_empty_gitdir_pointer_beside_a_head_file_is_not_a_repo(self):
+        odd = self.root / "odd"
+        odd.mkdir()
+        (odd / ".git").write_text("gitdir:   \n", encoding="utf-8", newline="\n")
+        (odd / "HEAD").write_text("not a git head\n", encoding="utf-8", newline="\n")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertFalse(snap.gitrun.repository_at(odd))
+        self.assertIn("names no repository that is there", err.getvalue())
+
+    def test_git_discovery_across_filesystem_zero_still_stops(self):
+        src = self.source()
+        below = src / "mounted"
+        below.mkdir()
+        real = pathlib.Path.stat
+
+        def other_disk(path, *args, **kwargs):
+            seen = real(path, *args, **kwargs)
+            return os.stat_result((*seen[:2], seen.st_dev + 1, *seen[3:10])) if path == below else seen
+
+        with patch.object(pathlib.Path, "stat", other_disk), patch.dict(os.environ, {"GIT_DISCOVERY_ACROSS_FILESYSTEM": "0"}):
+            self.assertEqual(snap.gitrun.repository_at(below), os.name == "nt")
 
 
 class FewerDirectCalls(unittest.TestCase):
