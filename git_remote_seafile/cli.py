@@ -269,19 +269,22 @@ def _ensure_library(helper: Any, create: bool) -> str | None:
         return str(ex)
 
 
-def _doctor_history(helper: Any, set_history: int | None) -> None:
-    """Report (and with ``--set-history`` change) how long the library keeps history."""
+def _doctor_history(helper: Any, set_history: int | None) -> bool:
+    """Report (and with ``--set-history`` change) how long the library keeps history; ``False`` when a change that was asked for was not made."""
+    done = True
     if set_history is not None:
         if helper.client.set_history_limit(helper.repo_id, set_history):
             print(f"[ ok ] the library now keeps {set_history} days of history")
         else:
             print(f"Warning: the server did not accept a history of {set_history} days; "
                   "set it in the web UI (Library settings -> History Setting)")
+            done = False
     level, text = history_finding(helper.client.get_history_limit(helper.repo_id))
     if level == "ok":
         print(f"[ ok ] {text}")
     elif level == "warn":
         print(f"Warning: {text}")
+    return done
 
 
 def _doctor_lfs() -> None:
@@ -466,7 +469,7 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     if problem:
         return fail(problem)
     ok("the server keeps the first file under a name when told not to overwrite it (the repository log's rule)")
-    _doctor_history(helper, set_history)
+    history_done = _doctor_history(helper, set_history)
     _doctor_lfs()
 
     try:
@@ -496,7 +499,7 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
         ok(f"no Seafile conflict copies under {helper.repo_path}")
 
     print(_next_step(helper, url))
-    return 0
+    return 0 if history_done else 1
 
 
 def _next_step(helper: "RemoteHelper", url: str) -> str:

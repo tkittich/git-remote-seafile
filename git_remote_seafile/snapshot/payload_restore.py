@@ -92,6 +92,10 @@ def candidate_paths(client: Any, rid: str, base: str, sha: str) -> "list[str]":
 _DOWNLOAD_WAITS = (0.0, 2.0, 10.0, 30.0)
 
 
+class NotFetched(str):
+    """Why a file was not fetched, when that was a failure and not an answer: it says nothing about whether the bytes are there."""
+
+
 def _download_verified(
     client: Any, rid: str, source_paths: "list[str]", dest: Path, item: dict[str, Any], scratch: Path
 ) -> str | None:
@@ -107,6 +111,7 @@ def _download_verified(
     verified = False
     part.unlink(missing_ok=True)      # a first attempt starts from nothing; only a retry resumes (RESUME.md D2)
     failed_transfer = False
+    failed: "NotFetched | None" = None          # some copy could not be asked: then "not found" is not an answer
     for wait_seconds in _DOWNLOAD_WAITS:
         if failed_transfer:
             time.sleep(wait_seconds)
@@ -122,6 +127,7 @@ def _download_verified(
                 except Exception as exc:  # noqa: BLE001 - a refused copy is not the end while another copy is named; a dropped transfer is retried and resumed by the loop below
                     if position == len(source_paths) - 1 or isinstance(exc, (OSError, common.SnapshotError)) or re.search(r"HTTP (429|5\d\d)\b", str(exc)):
                         raise
+                    failed = NotFetched(f"{type(exc).__name__}: {exc}")
                     part.unlink(missing_ok=True)
                     held = 0
                     continue
@@ -142,14 +148,16 @@ def _download_verified(
             if verified:
                 break
             if not found:
-                return "object not found on the server"
+                return failed or "object not found on the server"
         except common.SnapshotError as exc:
             last = str(exc)
+            failed = NotFetched(last)
         except Exception as exc:  # transient network or API error: wait, then continue from where it stopped
             if getattr(exc, "errno", None) == errno.ENOSPC:
                 part.unlink(missing_ok=True)
                 raise common.SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
             last = f"{type(exc).__name__}: {exc}"
+            failed = NotFetched(last)
             # A dropped or busy link; a refused token or a missing right answers the same for ever.
             failed_transfer = isinstance(exc, OSError) or re.search(r"HTTP (429|5\d\d)\b", last) is not None
             if not failed_transfer:
@@ -172,12 +180,12 @@ def _download_verified(
             except OSError as exc:
                 last = f"could not place the downloaded file: {type(exc).__name__}: {exc}"
                 break
-        return last
+        return NotFetched(last)          # fetched and right, but not placed here
     try:
         part.unlink(missing_ok=True)
     except OSError:
         pass          # a held handle: this one file fails, the restore goes on
-    return last
+    return failed or last
 
 
 #: Set in a restored repository once its git part is verified and its payload is still to come;
@@ -301,7 +309,7 @@ def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", br
             raise common.SnapshotError(
                 f"git fsck failed in {into} (rc={proc.returncode})\n{(proc.stdout + proc.stderr).strip()}")
         print("git fsck: object store intact")
-    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk)
+    skipped = restore_payload(remote, into, allow_low_disk=allow_low_disk, rev=sha)
     return _end_continued_restore(into, sha, skipped)
 
 
@@ -322,8 +330,8 @@ def restore_payload(
     ``restore_only.Selection``) the manifest is read from *rev* of the clone -- a partial restore
     does not write it -- validated whole, and then cut to the selection.
     """
-    if only is not None:
-        from . import restore_only
+    if only is not None or rev is not None:
+        from . import restore_only          # from the commit: a manifest the folder does not show is not a snapshot without large files
         manifest = restore_only.read_manifest(into, rev or "HEAD")
         if manifest is None:
             return 0

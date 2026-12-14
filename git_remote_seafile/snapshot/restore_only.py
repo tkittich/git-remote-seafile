@@ -113,8 +113,10 @@ def _list_tree(repo: Path, rev: str) -> "dict[str, str]":
 def read_blob(repo: Path, rev: str, path: str) -> "bytes | None":
     """The bytes of *path* in *rev*; ``None`` when the snapshot has no such file, an error when git cannot read it."""
     spec = f"{rev}:{path}"
-    if gitrun._run(["git", "-C", str(repo), "cat-file", "-e", spec],
-                   stdout=subprocess.PIPE, stderr=subprocess.PIPE).returncode != 0:
+    listed = gitrun._run(["git", "-C", str(repo), "ls-tree", "-z", rev, "--", path], stdout=subprocess.PIPE, stderr=subprocess.PIPE)          # empty means no such file; a failure is not that
+    if listed.returncode != 0:
+        raise common.SnapshotError(f"could not list '{rev}' in {repo} (rc={listed.returncode})\n{listed.stderr.decode('utf-8', errors='replace').strip()}")
+    if not listed.stdout:
         return None
     shown = gitrun._run(["git", "-C", str(repo), "show", spec], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
     if shown.returncode != 0:

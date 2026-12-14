@@ -142,7 +142,7 @@ class TestAFolderCreateAndACopyAreSentAgainAfterAThrottle(unittest.TestCase):
                 patch.object(client, "list_dir", return_value=[]), \
                 patch.object(client.session, "post", side_effect=self._answers(429, 429, 201)) as post, \
                 patch.object(client_module.time, "sleep"):
-            self.assertTrue(client.mkdir_p("rid", "/r"))
+            client.mkdir_p("rid", "/r")          # raises when the folder was not made
         self.assertEqual(post.call_count, 3)
 
     def test_a_folder_create_that_keeps_being_throttled_is_not_reported_made(self):
@@ -185,8 +185,13 @@ class TestADeleteIsSentAgainAfterAThrottle(unittest.TestCase):
     def test_a_429_is_waited_out_and_the_delete_goes_through(self):
         client = self._client([429, 429, 200])
         slept: list[float] = []
-        with patch.object(client_module.time, "sleep", side_effect=slept.append):
-            self.assertTrue(client.delete_entry("rid", "/r/objects/ab/cd"))
+
+        def sleep(seconds: float) -> None:          # a faked sleep must still let the shared wait run out, or the next request spins on it
+            slept.append(seconds)
+            client_module._COOLDOWN_UNTIL -= seconds
+
+        with patch.object(client_module.time, "sleep", side_effect=sleep):
+            client.delete_entry("rid", "/r/objects/ab/cd")          # raises when it was not deleted
         self.assertEqual(_DeleteThrottle.hits, 3)
         self.assertEqual(len(slept), 2)
         self.assertTrue(all(0.0 <= s <= client_module.RETRY_AFTER_CAP_SECONDS for s in slept), slept)
@@ -194,7 +199,9 @@ class TestADeleteIsSentAgainAfterAThrottle(unittest.TestCase):
     def test_a_server_that_keeps_throttling_ends_as_a_refusal_after_four_tries_per_endpoint(self):
         client = self._client([429] * 20)
         with patch.object(client_module.time, "sleep"):
-            self.assertFalse(client.delete_entry("rid", "/r/objects/ab/cd"))
+            with self.assertRaises(SeafileAPIError) as caught:
+                client.delete_entry("rid", "/r/objects/ab/cd")
+        self.assertEqual(caught.exception.http_status, 429)
         self.assertEqual(_DeleteThrottle.hits, 8)      # /file/ then /dir/, each 1 + 3 tries
 
 

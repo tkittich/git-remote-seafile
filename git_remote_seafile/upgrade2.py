@@ -843,9 +843,8 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "
     if pick:
         say(f"Copying {sum(len(v) for v in pick.values())} large file(s) the older version wrote inside the library (no data is sent)...")
         adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, old_root, pick, head.top + 1)
-        if skipped:
-            sys.stderr.write(f"Note: {skipped} large file(s) could not be copied and are recorded as lost; run 'git seafile-snapshot payload verify' after the next snapshot\n")
-            sys.stderr.flush()
+        if skipped:          # they are on the server: recorded as lost they would never be tried again
+            raise UpgradeError(f"{skipped} large file(s) could not be copied, so nothing was taken in and nothing was recorded as lost; run the command again")
     indexes = tuple(payload2.write_indexes(client, repo_id, base, head.top + 1, sorted(adopted)))
     copied = {n[:64] for n in adopted}
     old_paths = sorted(f"payload/objects/{prefix}/{n}" for prefix, names in pick.items() for n in names if n[:64] in copied)

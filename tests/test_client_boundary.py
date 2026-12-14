@@ -121,6 +121,7 @@ CALLS = {
     "upload_parts": lambda c: c.upload_parts(REPO, "/a", [("f", b"data")]),
     "move_entries": lambda c: c.move_entries(REPO, "/a", ["f"], "/b"),
     "delete_entry": lambda c: c.delete_entry(REPO, "/a/f"),
+    "remove_leftover": lambda c: c.remove_leftover(REPO, "/a/f"),
     "delete_file_checked": lambda c: c.delete_file_checked(REPO, "/a/f"),
     "batch_delete_files": lambda c: c.batch_delete_files(REPO, "/a", ["f", "g"]),
     "zip_task": lambda c: c.zip_task(REPO, "/a", ["f"]),

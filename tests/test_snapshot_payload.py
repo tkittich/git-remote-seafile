@@ -2459,6 +2459,25 @@ class PayloadRetentionTests(_PayloadFixture):
         sha = _sha(reuse)
         self.assertTrue([k for k in self.server_files() if f"/{sha}-" in k], "the bytes the earlier snapshot needs are still held")
 
+    def test_a_copy_that_cannot_be_fetched_is_not_recorded_as_lost(self):
+        """W112: the same state, and the download of the retired copy fails: nothing may be called lost."""
+        self.assertEqual(self.snapshot()[0], 0)
+        reuse = os.urandom(2500)
+        key = self.orphan(reuse)
+        (self.src / "reuse.bin").write_bytes(reuse)
+        with unittest.mock.patch.object(snap.remote_ops, "push_snapshot", side_effect=snap.SnapshotError("net down")):
+            self.assertNotEqual(self.snapshot()[0], 0)
+        self.assertEqual(self.gc("--payload-delete")[0], 0)
+        self.assertEqual(len(self.aside(key)), 1)
+        (self.src / "reuse.bin").write_bytes(os.urandom(2600))
+        from git_remote_seafile.client import SeafileClient
+        with unittest.mock.patch.object(SeafileClient, "download_file_to", side_effect=ConnectionError("dropped")), \
+                unittest.mock.patch.object(snap.payload_restore, "_DOWNLOAD_WAITS", (0.0,)):
+            rc, out, err = self.snapshot()
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("could not be fetched", out + err)
+        self.assertEqual(self.head().state.lost, ())
+
     def test_a_cleanup_whose_entry_may_not_have_landed_deletes_nothing(self):
         """The one entry is the only thing a cleanup writes; when its outcome is unknown nothing is deleted
         until a later `gc` reads which way it went (class B)."""

@@ -15,6 +15,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -293,8 +294,9 @@ class Session:
             if item.name not in self._retired_cache:          # one download per list for the whole run, not one per missing object
                 try:
                     self._retired_cache[item.name] = lists2.read_list(self.client, self.repo_id, self.repo_path, item.name, item.sha256)
-                except (SeafileAPIError, ValueError):
-                    continue
+                except ValueError:          # damaged for good: said, and it cannot hold the run up for ever
+                    sys.stderr.write(f"Warning: the retired list {item.name} is damaged, so copies it names are not looked at\n")
+                    self._retired_cache[item.name] = []
             for path in self._retired_cache[item.name]:
                 if path.startswith(prefix) and parse_name(path.rsplit("/", 1)[-1]) is not None:
                     found.append(path.rsplit("/", 1)[-1])

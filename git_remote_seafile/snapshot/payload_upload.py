@@ -310,8 +310,10 @@ def _unchanged(source: Path, rel: str, size: int, mtime_ns: int) -> bool:
     from . import payload_restore
     try:
         st = os.lstat(payload_restore.extended_path(source / rel))
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
+    except OSError as exc:          # cannot be looked at is not "gone": a file of a set-aside branch was recorded lost that way
+        raise common.SnapshotError(f"{rel} cannot be looked at ({exc}); run again") from None
     return st.st_size == size and payload_mtime(st.st_mtime_ns) == mtime_ns
 
 
@@ -738,6 +740,8 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
                 continue
             dest = scratch / sha
             why = payload_restore._download_verified(client, rid, paths, dest, {"size": size, "sha256": sha}, scratch)
+            if isinstance(why, payload_restore.NotFetched):          # "lost" would be for good, and the copy a cleanup holds is deleted a month later
+                raise common.SnapshotError(f"a copy of a large file a snapshot needs could not be fetched ({why}); nothing was pushed or recorded as lost: run again")
             if why is None:
                 todo[sha] = {"path": sha, "size": size, "mtime_ns": payload_mtime(os.lstat(payload_restore.extended_path(dest)).st_mtime_ns), "sha256": sha}
         if not todo:

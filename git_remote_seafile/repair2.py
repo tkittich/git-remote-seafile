@@ -106,8 +106,8 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
                 candidates.setdefault(prefix, {})[name] = entry["size"]
     start = head.top + 1
     adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/{payload2.FOLDER}", candidates, start)
-    if skipped:
-        sys.stderr.write(f"Note: {skipped} large-file object(s) could not be copied to a new name and are not in the rebuilt index; run repair again\n")
+    if skipped:          # an index rebuilt without them would be readable, so no later run would look again, and `gc` would delete them as named by nothing
+        raise UpgradeError(f"{skipped} large-file object(s) could not be copied to a new name, so the index was not rebuilt and nothing was changed; run repair again")
         sys.stderr.flush()
     new_indexes = payload2.write_indexes(client, repo_id, base, start, sorted(adopted))
     gone = {item.name for item in bad}
