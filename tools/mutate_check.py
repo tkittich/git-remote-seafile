@@ -38,7 +38,7 @@ def main(argv: "list[str] | None" = None) -> int:
     parser.add_argument("--new", help="what replaces it (may be empty)")
     parser.add_argument("--edit", nargs=3, action="append", default=[], metavar=("FILE", "OLD", "NEW"), help="one edit of a several-edit mutation (repeatable)")
     parser.add_argument("tests", nargs="*", help="unittest targets, e.g. tests.test_x.Class.test_y")
-    args = parser.parse_args(argv)
+    args = parser.parse_intermixed_args(argv)          # before 3.13, parse_args refuses a test name that follows --old/--new
 
     edits: "list[tuple[str, str, str]]" = [(e[0], e[1], e[2]) for e in args.edit]
     tests = list(args.tests)

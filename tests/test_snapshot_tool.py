@@ -2626,7 +2626,7 @@ class RestoreNameLimitTests(_SnapshotFixture):
         self._vault_with_twin_names("ok.txt", "a:b.txt", "trail ")
         with unittest.mock.patch.object(snap.restore_names, "_volume_keeps_name", self._fat32_like()):
             rc, out, err = self.restore_to(self.restored)
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # two files are not on the disk
         self.assertIn("have names this volume cannot hold", out)
         self.assertIn("a:b.txt", out)
         self.assertEqual((self.restored / "ok.txt").read_bytes(), b"content of ok.txt\n")
@@ -2841,7 +2841,7 @@ class RestoreNameLimitTests(_SnapshotFixture):
         """fable-S4-8, reproduced on macOS CI (the restore ended in "defect in the checkout" with rc 1)."""
         self._vault_with_twin_names("café", "café")
         rc, out, err = self.restore_to(self.restored)
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3 if "share a name with another file" in out else 0, out + err)          # merged: one of the two is not on the disk
         self.assertNotIn("defect in the checkout", out + err)
         listing = [n for n in os.listdir(self.restored) if n.startswith("caf")]
         if len(listing) == 1:                       # APFS: one file for the pair
