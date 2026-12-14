@@ -81,6 +81,28 @@ class TestIncompleteHistory(unittest.TestCase):
             snap._hashes_in_history(str(remote), self.vault)
         self.assertIn("the history to read is incomplete", str(ctx.exception))
 
+    def test_a_vault_that_is_only_behind_the_remote_does_not_say_what_the_newest_snapshot_needs(self):
+        """Review of 0.10.24 (R5): retention on another machine may have removed what an old tip needed."""
+        remote, ahead = self.tmp / "remote.git", self.tmp / "other"
+        git(self.tmp, "clone", "-q", "--bare", str(self.vault), str(remote))
+        git(self.tmp, "clone", "-q", str(remote), str(ahead))
+        git(ahead, "config", "user.email", "a@b")
+        git(ahead, "config", "user.name", "n")
+        manifest = {"format": 2, "files": [{"path": "big.bin", "size": 6, "sha256": "b" * 64, "mode": "100644", "mtime_ns": 2}]}
+        (ahead / ".seafile-payload" / "manifest.json").write_text(json.dumps(manifest))
+        git(ahead, "commit", "-qam", "a newer snapshot from elsewhere")
+        git(ahead, "push", "-q", "origin", "snapshot")
+        self.assertEqual(list(snap._hashes_in_history(str(remote), self.vault, 1, newest=True).hashes), ["b" * 64])
+        self.assertEqual(sorted(snap._hashes_in_history(str(remote), self.vault, 1).hashes), [SHA, "b" * 64], "what is kept does not change")
+
+    def test_an_unpushed_snapshot_counts_as_the_newest(self):
+        remote = self.tmp / "remote.git"
+        git(self.tmp, "clone", "-q", "--bare", str(self.vault), str(remote))
+        manifest = {"format": 2, "files": [{"path": "big.bin", "size": 6, "sha256": "b" * 64, "mode": "100644", "mtime_ns": 2}]}
+        (self.vault / ".seafile-payload" / "manifest.json").write_text(json.dumps(manifest))
+        git(self.vault, "commit", "-qam", "not pushed yet")
+        self.assertEqual(sorted(snap._hashes_in_history(str(remote), self.vault, 1, newest=True).hashes), [SHA, "b" * 64])
+
     def test_a_shallow_vault_is_refused(self):
         shallow = self.tmp / "shallow"
         git(self.tmp, "clone", "-q", "--depth", "1", self.vault.as_uri(), str(shallow))

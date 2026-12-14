@@ -157,5 +157,46 @@ class WhatGitReadsButHasNoWorkTreeOrIsNoRepositoryStillBacksUp(Folders):
         self.runs(odd)
 
 
+class LookingForARepository(Folders):
+    def test_a_folder_that_cannot_be_looked_at_counts_as_one(self):
+        """``Path.is_file`` answers False for a permission error on Python 3.14."""
+        plain = self.root / "plain"
+        plain.mkdir()
+        real = os.stat
+
+        def denied(path, *args, **kwargs):
+            if pathlib.Path(path).name == "HEAD":
+                raise PermissionError(13, "denied", str(path))
+            return real(path, *args, **kwargs)
+
+        self.assertFalse(snap.repository_at(plain))
+        with patch("os.stat", denied):
+            self.assertTrue(snap.repository_at(plain))
+
+    def test_a_disk_boundary_ends_the_search_where_git_sees_one(self):
+        """Git for Windows reports no device numbers and crosses a mounted volume; elsewhere git stops there."""
+        src = self.source()
+        below = src / "mounted"
+        below.mkdir()
+        real = pathlib.Path.stat
+
+        def other_disk(path, *args, **kwargs):
+            seen = real(path, *args, **kwargs)
+            return os.stat_result((*seen[:2], seen.st_dev + 1, *seen[3:10])) if path == below else seen
+
+        with patch.object(pathlib.Path, "stat", other_disk):
+            self.assertEqual(snap.repository_at(below), os.name == "nt")
+
+    def test_a_stale_pointer_is_said_once(self):
+        stale = self.root / "stale"
+        stale.mkdir()
+        (stale / ".git").write_text("gitdir: /no/such/place\n", encoding="utf-8")
+        err = io.StringIO()
+        with contextlib.redirect_stderr(err):
+            self.assertFalse(snap.repository_at(stale))
+            self.assertFalse(snap.repository_at(stale))
+        self.assertEqual(err.getvalue().count("names no repository that is there"), 1, err.getvalue())
+
+
 if __name__ == "__main__":
     unittest.main()

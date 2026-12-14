@@ -225,6 +225,8 @@ This page lists the odd, rare and racy cases the tool has met or reasoned about,
 | SF2 | A new branch whose upload is answered "yes" and is neither readable nor listed | `may or may not have been written`, never `ok` | `test_helper::TestPushRefReadBack::test_a_new_ref_that_is_nowhere_is_not_reported_ok` |
 | SF3 | A branch delete whose empty folder cannot be removed | Said, naming the folder: a fetch stops at it | `test_silent_failures::AnEmptyFolderThatStaysIsSaid::test_a_refused_delete_names_the_folder` |
 | SF4 | A ref file that holds no commit id | `repair` names it and does not say clean | `test_silent_failures::ARefThatHoldsNoCommitIsNotHealthy::test_repair_names_it_and_does_not_say_clean` |
+| SF5 | The check for a repository at the source could answer "none" without saying so: a folder that cannot be looked at (Python 3.14), a volume mounted on Windows, a stale `.git` pointer (D, I). Review of 0.10.24 | FIXED (0.10.24) | `test_snapshot_git_questions::LookingForARepository` |
+| SF6 | `--payload-gc` exits 3 for a vault that is only behind the remote (L). Review of 0.10.24 | FIXED (0.10.24) | `test_snapshot_history_guard::TestIncompleteHistory::test_a_vault_that_is_only_behind_the_remote_does_not_say_what_the_newest_snapshot_needs` |
 
 ## 9. What is not covered, and why
 

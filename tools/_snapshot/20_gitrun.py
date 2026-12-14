@@ -526,29 +526,6 @@ def pinned_git_environment() -> "Iterator[None]":
             os.environ.update(saved)
 
 
-def _is_git_folder(folder: Path) -> bool:
-    return (folder / "HEAD").is_file() and (folder / "objects").is_dir() and (folder / "refs").is_dir()
-
-
-def repository_at(path: Path) -> bool:
-    """Would git find a repository at *path* or above it?  Asked of the folders, so that git's refusal to read one is not taken for there being none.
-    As git looks: a ``.git`` pointer ends the search (a stale one is none), and so does a filesystem boundary; what cannot be looked at is there."""
-    try:
-        device = path.stat().st_dev
-        for folder in (path, *path.parents):
-            if folder.stat().st_dev != device and not os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"):
-                return False
-            dot = folder / ".git"
-            if dot.is_file():
-                text = dot.read_text(encoding="utf-8", errors="surrogateescape").strip()
-                return text.startswith("gitdir:") and (folder / text[len("gitdir:"):].strip() / "HEAD").is_file()
-            if (dot / "HEAD").is_file() or _is_git_folder(folder):
-                return True
-    except OSError:
-        return True
-    return False
-
-
 def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = (), of_the_work_tree: bool = False) -> "str | None":
     """Ask the repository at (or above) *path*.  Its answer; ``None`` when there is no repository, or git gives its own "no" (an exit code in *no*).
 

@@ -89,3 +89,14 @@ def drop_changed_files(
         every_left_out += left_out
         if not left_out:
             return every_left_out, by_sha
+
+
+def _not_only_behind(repo: Path, td: str, tips: dict[str, str], refs: list[str]) -> list[str]:
+    """*refs* without the vault branches that are only behind the remote's: retention there may rightly have removed what an old tip needed."""
+    if not tips:
+        return refs
+    mine = git(repo, None, ["for-each-ref", "--format=%(objectname)", "refs/remotes/local/"], cwd=Path(td)).stdout.split()
+    theirs = set(tips.values())
+    on_remote = set(git(repo, None, ["rev-list", "--stdin"], cwd=Path(td), stdin="".join(f"{oid}\n" for oid in sorted(theirs))).stdout.split())
+    behind = {oid for oid in mine if oid in on_remote and oid not in theirs}
+    return [ref for ref in refs if ref not in behind]

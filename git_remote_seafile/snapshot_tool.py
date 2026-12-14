@@ -775,29 +775,6 @@ def pinned_git_environment() -> "Iterator[None]":
             os.environ.update(saved)
 
 
-def _is_git_folder(folder: Path) -> bool:
-    return (folder / "HEAD").is_file() and (folder / "objects").is_dir() and (folder / "refs").is_dir()
-
-
-def repository_at(path: Path) -> bool:
-    """Would git find a repository at *path* or above it?  Asked of the folders, so that git's refusal to read one is not taken for there being none.
-    As git looks: a ``.git`` pointer ends the search (a stale one is none), and so does a filesystem boundary; what cannot be looked at is there."""
-    try:
-        device = path.stat().st_dev
-        for folder in (path, *path.parents):
-            if folder.stat().st_dev != device and not os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"):
-                return False
-            dot = folder / ".git"
-            if dot.is_file():
-                text = dot.read_text(encoding="utf-8", errors="surrogateescape").strip()
-                return text.startswith("gitdir:") and (folder / text[len("gitdir:"):].strip() / "HEAD").is_file()
-            if (dot / "HEAD").is_file() or _is_git_folder(folder):
-                return True
-    except OSError:
-        return True
-    return False
-
-
 def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = (), of_the_work_tree: bool = False) -> "str | None":
     """Ask the repository at (or above) *path*.  Its answer; ``None`` when there is no repository, or git gives its own "no" (an exit code in *no*).
 
@@ -7107,7 +7084,7 @@ class _History(NamedTuple):
 
 def _hashes_in_history(
     remote: str | None, vault: Path | None, keep: int | None = None,
-    seen: dict[str, str] | None = None, want_lost: bool = True,
+    seen: dict[str, str] | None = None, want_lost: bool = True, newest: bool = False,
 ) -> _History:
     """Every payload object referenced from every ref of *remote* and, when given, of
     the local *vault* (which must be one).  *seen* is the ref tips the last
@@ -7189,8 +7166,8 @@ def _hashes_in_history(
         if keep is None:
             commits = [c for c in git(repo, None, ["rev-list", "--all"], cwd=Path(td)).stdout.split() if c]
         else:
-            # Ids, not names: a name Python cannot encode (the C locale) never goes on a command line.
-            refs = git(repo, None, ["for-each-ref", "--format=%(objectname)"], cwd=Path(td)).stdout.split()
+            refs = git(repo, None, ["for-each-ref", "--format=%(objectname)"], cwd=Path(td)).stdout.split()      # ids: a name may not fit a command line
+            refs = _not_only_behind(repo, td, tips, refs) if newest and remote and vault else refs          # what is needed, not what to keep
             kept: set[str] = set()
             for ref in sorted(set(refs)):
                 kept.update(git(repo, None, ["rev-list", f"--max-count={keep}", ref],
@@ -7257,7 +7234,7 @@ def payload_verify(
     client = _api(lambda: _open_client(server_url), "opening the Seafile client")
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     _require_room_for_history(client, rid, base[: -len("/payload")], allow_low_disk)
-    history = _hashes_in_history(remote, vault, 1, want_lost=False)
+    history = _hashes_in_history(remote, vault, 1, want_lost=False, newest=True)
     sizes, manifests = history.hashes, history.manifests
     if manifests == 0:
         raise SnapshotError("found no payload manifest in the newest snapshot of the remote")
@@ -7441,7 +7418,7 @@ def payload_gc(
     if missing:
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
               f"the snapshots that need them cannot be restored")
-    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False).hashes)
+    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False, newest=True).hashes)
     print(verification_note(client, rid, base))
 
     if not delete:
@@ -11269,6 +11246,17 @@ def drop_changed_files(
             return every_left_out, by_sha
 
 
+def _not_only_behind(repo: Path, td: str, tips: dict[str, str], refs: list[str]) -> list[str]:
+    """*refs* without the vault branches that are only behind the remote's: retention there may rightly have removed what an old tip needed."""
+    if not tips:
+        return refs
+    mine = git(repo, None, ["for-each-ref", "--format=%(objectname)", "refs/remotes/local/"], cwd=Path(td)).stdout.split()
+    theirs = set(tips.values())
+    on_remote = set(git(repo, None, ["rev-list", "--stdin"], cwd=Path(td), stdin="".join(f"{oid}\n" for oid in sorted(theirs))).stdout.split())
+    behind = {oid for oid in mine if oid in on_remote and oid not in theirs}
+    return [ref for ref in refs if ref not in behind]
+
+
 def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="git-seafile-snapshot",
@@ -11867,6 +11855,53 @@ def check_paths_are_unsynced(*paths: tuple[str, Path], allow_synced: bool = Fals
             f"sync that library with 'auto sync' disabled; pass --allow-synced "
             f"to take responsibility for the risk instead."
         )
+
+
+#: stale ``.git`` pointers already warned about, so that one is said once a run
+_STALE_POINTERS_SAID: set[str] = set()
+
+
+def _mode_at(path: Path) -> int:
+    """``st_mode`` of *path*, 0 when nothing is there.  Anything else raises: ``Path.is_file`` answers False for it on Python 3.14,
+    and "cannot look" is not "nothing there"."""
+    try:
+        if os.name == "nt":          # the long-path form takes ".." literally, so it goes first
+            path = extended_path(Path(os.path.abspath(path)))
+        return os.stat(extended_path(path)).st_mode
+    except (FileNotFoundError, NotADirectoryError):
+        return 0
+
+
+def _is_git_folder(folder: Path) -> bool:
+    return stat.S_ISREG(_mode_at(folder / "HEAD")) and stat.S_ISDIR(_mode_at(folder / "objects")) and stat.S_ISDIR(_mode_at(folder / "refs"))
+
+
+def repository_at(path: Path) -> bool:
+    """Would git find a repository at *path* or above it?  Asked of the folders, so that git's refusal to read one is not taken for there being none.
+
+    As git looks: a ``.git`` pointer file ends the search (at a repository only if what it names is one: a stale pointer is none, and is said),
+    and so does a filesystem boundary (not on Windows, where git reports no device numbers and so crosses it).  What cannot be looked at counts
+    as there: git is asked, and what git cannot read stops the run.
+    """
+    try:
+        device = path.stat().st_dev
+        for folder in (path, *path.parents):
+            if os.name != "nt" and folder.stat().st_dev != device and not os.environ.get("GIT_DISCOVERY_ACROSS_FILESYSTEM"):
+                return False
+            dot = folder / ".git"
+            if stat.S_ISREG(_mode_at(dot)):
+                text = dot.read_text(encoding="utf-8", errors="surrogateescape").strip()
+                if text.startswith("gitdir:") and stat.S_ISREG(_mode_at(folder / text[len("gitdir:"):].strip() / "HEAD")):
+                    return True
+                if str(dot) not in _STALE_POINTERS_SAID:
+                    _STALE_POINTERS_SAID.add(str(dot))
+                    print(f"Warning: {dot} names no repository that is there, so what it tracked and its remotes are not known to this run", file=sys.stderr)
+                return False
+            if stat.S_ISREG(_mode_at(dot / "HEAD")) or _is_git_folder(folder):
+                return True
+    except OSError:
+        return True
+    return False
 def drill_conflicts(args: argparse.Namespace) -> list[str]:
     """What cannot go with ``--restore-drill``: it restores, into a directory it picks."""
     if args.restore_drill is None:

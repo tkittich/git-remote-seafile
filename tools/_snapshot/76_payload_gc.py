@@ -274,7 +274,7 @@ class _History(NamedTuple):
 
 def _hashes_in_history(
     remote: str | None, vault: Path | None, keep: int | None = None,
-    seen: dict[str, str] | None = None, want_lost: bool = True,
+    seen: dict[str, str] | None = None, want_lost: bool = True, newest: bool = False,
 ) -> _History:
     """Every payload object referenced from every ref of *remote* and, when given, of
     the local *vault* (which must be one).  *seen* is the ref tips the last
@@ -356,8 +356,8 @@ def _hashes_in_history(
         if keep is None:
             commits = [c for c in git(repo, None, ["rev-list", "--all"], cwd=Path(td)).stdout.split() if c]
         else:
-            # Ids, not names: a name Python cannot encode (the C locale) never goes on a command line.
-            refs = git(repo, None, ["for-each-ref", "--format=%(objectname)"], cwd=Path(td)).stdout.split()
+            refs = git(repo, None, ["for-each-ref", "--format=%(objectname)"], cwd=Path(td)).stdout.split()      # ids: a name may not fit a command line
+            refs = _not_only_behind(repo, td, tips, refs) if newest and remote and vault else refs          # what is needed, not what to keep
             kept: set[str] = set()
             for ref in sorted(set(refs)):
                 kept.update(git(repo, None, ["rev-list", f"--max-count={keep}", ref],
@@ -424,7 +424,7 @@ def payload_verify(
     client = _api(lambda: _open_client(server_url), "opening the Seafile client")
     rid = _api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     _require_room_for_history(client, rid, base[: -len("/payload")], allow_low_disk)
-    history = _hashes_in_history(remote, vault, 1, want_lost=False)
+    history = _hashes_in_history(remote, vault, 1, want_lost=False, newest=True)
     sizes, manifests = history.hashes, history.manifests
     if manifests == 0:
         raise SnapshotError("found no payload manifest in the newest snapshot of the remote")
@@ -608,7 +608,7 @@ def payload_gc(
     if missing:
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
               f"the snapshots that need them cannot be restored")
-    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False).hashes)
+    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False, newest=True).hashes)
     print(verification_note(client, rid, base))
 
     if not delete:
