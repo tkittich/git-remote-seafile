@@ -120,5 +120,49 @@ class FewerDirectCalls(unittest.TestCase):
         self.assertEqual(found, DIRECT_GIT_CALLS, "ask through gitrun.git or gitrun.ask_repository; after removing a call, lower its number here")
 
 
+class WhatGitReadsButHasNoWorkTreeOrIsNoRepositoryStillBacksUp(Folders):
+    """The 0.10.24 review: the first version of the check stopped every backup of these."""
+
+    def runs(self, source: pathlib.Path) -> None:
+        done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), "--source", str(source), "--vault", str(self.root / f"{source.name}-v.git"),
+                               "--no-push", "--default-excludes"], capture_output=True, text=True, timeout=300, stdin=subprocess.DEVNULL)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def test_a_bare_repository_and_a_folder_inside_it(self):
+        bare = self.root / "bare.git"
+        self.git("clone", "-q", "--bare", str(self.source()), str(bare))
+        self.runs(bare)
+        self.runs(bare / "hooks")
+
+    def test_a_pointer_to_a_bare_repository_beside_its_worktrees(self):
+        holder = self.root / "holder"
+        holder.mkdir()
+        self.git("clone", "-q", "--bare", str(self.source()), str(holder / ".bare"))
+        (holder / ".git").write_text("gitdir: ./.bare\n", encoding="utf-8")
+        (holder / "note.txt").write_text("n\n", encoding="utf-8")
+        self.runs(holder)
+
+    def test_a_repository_set_to_bare(self):
+        src = self.source()
+        self.git("config", "core.bare", "true", cwd=src)
+        self.runs(src)
+
+    def test_a_stale_pointer_in_the_source_and_above_it(self):
+        stale = self.root / "stale"
+        (stale / "inner").mkdir(parents=True)
+        (stale / ".git").write_text("gitdir: /no/such/place\n", encoding="utf-8")
+        (stale / "a.txt").write_text("a\n", encoding="utf-8")
+        (stale / "inner" / "b.txt").write_text("b\n", encoding="utf-8")
+        self.runs(stale)
+        self.runs(stale / "inner")
+
+    def test_a_folder_that_only_looks_like_one(self):
+        odd = self.root / "odd"
+        (odd / "objects").mkdir(parents=True)
+        (odd / "HEAD").write_text("not a ref\n", encoding="utf-8")
+        (odd / "objects" / "o.txt").write_text("o\n", encoding="utf-8")
+        self.runs(odd)
+
+
 if __name__ == "__main__":
     unittest.main()

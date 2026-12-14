@@ -15,7 +15,7 @@ from git_remote_seafile import snapshot as snap  # noqa: E402
 
 class APruneGuardThatCannotAnswerDoesNotAnswerNo(unittest.TestCase):
     def test_git_that_cannot_list_tracking_branches_raises(self):
-        with patch.object(git_util, "_repo_git", return_value=(b"", b"fatal: broken", 128)), patch.object(git_util, "_fetch_destinations", return_value=["refs/remotes/o/"]):
+        with patch.object(git_util, "_repo_git", side_effect=lambda *args: (b"", b"", 0) if args[0] == "rev-parse" else (b"", b"fatal: broken", 128)), patch.object(git_util, "_fetch_destinations", return_value=["refs/remotes/o/"]):
             with self.assertRaisesRegex(git_util.GitError, "could not list this clone's tracking branches"):
                 git_util.remote_tracking_refs("o")
 

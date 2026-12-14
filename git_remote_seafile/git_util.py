@@ -614,6 +614,8 @@ def remote_tracking_refs(remote: str) -> list[str]:
         "for-each-ref", "--count=8", "--format=%(refname)", *_fetch_destinations(remote)
     )
     if code != 0:          # "could not list" is not "tracks nothing": the caller uses that to let a `fetch --prune` delete branches
+        if _repo_git("rev-parse", "--git-dir")[2] != 0:          # no clone here at all (`ls-remote` outside one): nothing to prune
+            return []
         raise GitError(f"git could not list this clone's tracking branches of '{remote}', so it cannot be told whether a prune would delete them: "
                        f"{err.decode('utf-8', errors='replace').strip()}")
     return [line for line in out.decode("utf-8", errors="replace").splitlines() if line.strip()]

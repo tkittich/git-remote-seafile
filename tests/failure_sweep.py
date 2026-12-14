@@ -14,18 +14,23 @@ new one is covered when it is written.
 from __future__ import annotations
 
 import copy
+import hashlib
 import os
 import pathlib
 import shutil
+import subprocess
 import sys
 import tempfile
 from typing import Any, Callable
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 #: the tree whose helper is swept: this one, or another checkout (a released version, to see that the sweep finds what was wrong with it)
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
 ROOT = pathlib.Path(os.environ.get("SWEEP_ROOT") or pathlib.Path(__file__).resolve().parent.parent)
 URL = "seafile://testlib/sweep"
 MODES = ("error", "lie", "drop")
@@ -133,7 +138,80 @@ def gc(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
     return lambda: run_helper(["gc", URL], world.work, world.env, check=False).returncode, lambda: _refs(world)
 
 
-SCENARIOS = {"push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc}
+def _client(world: World) -> "tuple[Any, str]":
+    client = SeafileClient(server_url=world.stub.base_url, token="e2e-token")
+    return client, client.get_repo_id("testlib")
+
+
+def upgrade(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    client, rid = _client(world)
+    src = init_repo(world.work / "src", world.env)
+    commit_file(src, "a.txt", "one\n", "first", world.env)
+    run_git(["remote", "add", "origin", URL], src, world.env)
+    format1.push(client, rid, "/sweep", src, world.env, ["refs/heads/main"])
+    return lambda: run_helper(["upgrade", URL, "--yes"], world.work, world.env, check=False).returncode, lambda: _refs(world)
+
+
+def repair(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    src = _repo_with_one_push(world)
+    commit_file(src, "b.txt", "two\n", "second", world.env)
+    run_git(["push", "-q", "origin", "main"], src, world.env)
+    files = world.stub.files[_client(world)[1]]
+    lost = sorted((name for name in files if name.endswith(".pack") and "/pack2/" in name), key=lambda name: len(files[name]))[0]
+    del files[lost]          # a packfile the log names is gone; this clone still has its objects
+    return lambda: run_helper(["repair", URL], src, world.env, check=False).returncode, lambda: _refs(world)
+
+
+def _tree(folder: pathlib.Path) -> str:
+    if not folder.is_dir():
+        return "nothing"
+    found = []
+    for path in sorted(folder.rglob("*")):
+        rel = path.relative_to(folder).as_posix()
+        if path.is_file() and not rel.startswith((".git/", ".seafile-payload/")):
+            found.append(f"{rel} {hashlib.sha256(path.read_bytes()).hexdigest()[:12]}")
+    return "\n".join(found)
+
+
+def _snapshot_tool(world: World, *args: str) -> int:
+    done = subprocess.run([sys.executable, str(ROOT / "tools" / "seafile_snapshot.py"), *args], cwd=str(world.work), env=world.env, capture_output=True, stdin=subprocess.DEVNULL, timeout=600)
+    return done.returncode
+
+
+def _a_snapshot(world: World) -> "tuple[list[str], pathlib.Path]":
+    source = world.work / "tree"
+    source.mkdir()
+    (source / "note.txt").write_text("a small file\n", encoding="utf-8")
+    (source / "big.bin").write_bytes(b"first " * 60_000)
+    args = ["--source", str(source), "--vault", str(world.work / "vault.git"), "--remote", URL, "--payload-min-size", "100K"]
+    assert _snapshot_tool(world, *args) == 0, "the first snapshot failed"
+    return args, source
+
+
+def _restored(world: World) -> str:
+    """What a restore into an empty folder gives now."""
+    into = world.base / "restored"
+    if into.exists():
+        _remove(into)
+    return _tree(into) if _snapshot_tool(world, "restore", "--remote", URL, "--into", str(into)) == 0 else "cannot restore"
+
+
+def snapshot(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    args, source = _a_snapshot(world)
+    (source / "big.bin").write_bytes(b"second " * 60_000)
+    (source / "new.txt").write_text("new\n", encoding="utf-8")
+    return lambda: _snapshot_tool(world, *args), lambda: _restored(world)
+
+
+def restore(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    _a_snapshot(world)
+    into = world.work / "into"          # not emptied between a failed run and its rerun: the same command again continues
+    return lambda: _snapshot_tool(world, "restore", "--remote", URL, "--into", str(into)), lambda: _tree(into)
+
+
+#: scenarios where a failed run may leave part of the result in place, to be continued
+MAY_BE_PARTIAL = {"restore"}
+SCENARIOS = {"upgrade": upgrade, "repair": repair, "snapshot": snapshot, "restore": restore, "push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc}
 
 
 def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Callable[[str], None] = lambda text: None) -> "list[str]":
@@ -162,7 +240,7 @@ def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Call
                 where = f"{name} [{mode} #{n} {world.stub.swept}]"
                 if code == 0 and got != new:
                     found.append(f"{where}: SILENT -- exit 0 and not the result of a clean run")
-                elif got not in (old, new):
+                elif got not in (old, new) and name not in MAY_BE_PARTIAL:
                     found.append(f"{where}: BROKEN -- neither the old nor the new state (exit {code}): {got[:80]!r}")
                 if got != new and (act() != 0 or result() != new):
                     found.append(f"{where}: WEDGED -- a rerun does not get there")

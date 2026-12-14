@@ -561,6 +561,9 @@ def payload_gc(
     if missing:
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
               f"the snapshots that need them cannot be restored")
+    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False).hashes)
+    if needed_now:
+        print(f"Warning: the newest snapshot of a branch needs {len(needed_now)} of them")
     print(payload_guards.verification_note(client, rid, base))
     note = payload_guards.lost_note(client, rid, base)
     if note:
@@ -570,7 +573,7 @@ def payload_gc(
         if unused:
             print("\nnothing changed (report only); --payload-delete takes unused objects out of use now "
                   "and `gc` deletes them a month later")
-        return runreport.EXIT_WARNINGS if missing else 0          # a snapshot that cannot be restored is not a clean report
+        return runreport.EXIT_WARNINGS if needed_now else 0          # the newest backup cannot be restored whole
     if manifests == 0:
         raise common.SnapshotError(
             "found no payload manifest anywhere in the history, so every object would look "
@@ -586,7 +589,7 @@ def payload_gc(
         print(f"removed {debris} file(s) a killed link probe left")
     if not unused and not gone_unused and recorded == history.tips:
         print("nothing to take out of use")
-        return runreport.EXIT_WARNINGS if missing else 0          # a snapshot that cannot be restored is not a clean report
+        return runreport.EXIT_WARNINGS if needed_now else 0          # the newest backup cannot be restored whole
     start = head.top + 1
     keep_names = sorted(named - unused - gone_unused)
     retire_paths = sorted(f"{payload2.FOLDER}/{n[:2]}/{n}" for n in unused)
@@ -624,7 +627,7 @@ def payload_gc(
           f"(quota is released then, disk after the library's history expires and the server's GC runs)")
     print("Note: --vault protects only the snapshots of this machine that were not pushed; another machine's unpushed snapshots are not seen here "
           "(their large files stay for those 30 days, and a later push uploads again what is gone)")
-    return runreport.EXIT_WARNINGS if missing else 0
+    return runreport.EXIT_WARNINGS if needed_now else 0
 
 
 class _Changed(Exception):

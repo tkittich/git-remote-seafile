@@ -382,7 +382,7 @@ def repo_toplevel(path: Path) -> Path | None:
     """
     if ".git" in path.parts:          # inside a repository's own folder there is no work tree to name
         return None
-    top = (gitrun.ask_repository(path, ["rev-parse", "--show-toplevel"]) or "").strip()
+    top = (gitrun.ask_repository(path, ["rev-parse", "--show-toplevel"], of_the_work_tree=True) or "").strip()
     if not top:
         return None
     return Path(top).resolve()

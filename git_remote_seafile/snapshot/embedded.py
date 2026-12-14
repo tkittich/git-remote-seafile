@@ -344,7 +344,7 @@ def embedded_tracked_paths(source: Path) -> list[str]:
     a directory of its own is read, one level deep.
     """
     from . import payload_restore
-    said = gitrun.ask_repository(source, ["ls-files", "-z", "-o", "--exclude-standard", "--directory"]) or ""
+    said = gitrun.ask_repository(source, ["ls-files", "-z", "-o", "--exclude-standard", "--directory"], of_the_work_tree=True) or ""
     found: list[str] = []
     for entry in said.split("\0"):
         rel = entry.rstrip("/")
@@ -357,7 +357,7 @@ def embedded_tracked_paths(source: Path) -> list[str]:
 def _tracked_of_nested(folder: Path, rel: str) -> list[str]:
     """What a repository inside the source tracks.  One git cannot read is said, not fatal: a stale worktree link must not stop every backup."""
     try:
-        said = gitrun.ask_repository(folder, ["ls-files", "-z"]) or ""
+        said = gitrun.ask_repository(folder, ["ls-files", "-z"], of_the_work_tree=True) or ""
     except common.SnapshotError as exc:
         print(f"Warning: git cannot list what {rel} tracks, so a recommended exclude may leave out files it has committed. {exc}", file=sys.stderr, flush=True)
         return []

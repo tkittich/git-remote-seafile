@@ -593,7 +593,7 @@ def source_tracked_paths(source: Path) -> list[str]:
     from . import embedded
     if not (source / ".git").exists():
         return embedded.embedded_tracked_paths_walk(source)
-    said = gitrun.ask_repository(source, ["ls-files", "-z"]) or ""
+    said = gitrun.ask_repository(source, ["ls-files", "-z"], of_the_work_tree=True) or ""
     return [p for p in said.split("\0") if p] + embedded.embedded_tracked_paths(source)
 
 
