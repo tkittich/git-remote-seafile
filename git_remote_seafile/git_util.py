@@ -299,7 +299,7 @@ def run_git_checked(
 
     Unlike :func:`run_git` this takes an explicit *env* (use
     :func:`clean_git_env`) and the usual ``subprocess.run`` keywords, and with
-    ``check=True`` turns a failure into a RuntimeError carrying git's own words.
+    a failure is a RuntimeError carrying git's own words; ``check=False`` is for a caller that reads the exit code itself.
     ``renew`` (see :func:`_communicate`) runs between wait slices, so gc's
     ``repack`` and ``pack-objects`` can keep the remote lease alive through a
     phase that outlasts it.
@@ -311,7 +311,7 @@ def run_git_checked(
         kwargs.setdefault("encoding", "utf-8")
         kwargs.setdefault("errors", "surrogateescape")
     limit = get_git_timeout()
-    check = kwargs.pop("check", False)
+    check = kwargs.pop("check", True)          # a failed git is an error unless the caller says it reads the exit code itself
     renew: "Callable[[], None] | None" = kwargs.pop("renew", None)
     try:
         if renew is not None:

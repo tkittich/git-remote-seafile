@@ -1,4 +1,5 @@
-"""Limits that only get stricter, over ``git_remote_seafile/blob``: how many long functions, uses of another module's private names and catch-all handlers there are.  A count above its
+"""Limits that only get stricter.  Over ``git_remote_seafile/blob``: how many long functions, uses of another module's private names and catch-all handlers there are.
+Over the whole package and the tests: the counts of ``PACKAGE_LIMITS``.  A count above its
 limit fails; a count below it fails too, and says which number to lower: so the gain is kept."""
 from __future__ import annotations
 
@@ -9,7 +10,7 @@ import unittest
 BLOB = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile" / "blob"
 LONG = 60       # lines of one function
 
-LIMITS = {"long functions": 12, "private names of another module": 205, "catch-all handlers": 18}
+LIMITS = {"long functions": 12, "private names of another module": 205, "catch-all handlers": 16}
 
 
 def count(source: str) -> "dict[str, int]":
@@ -43,6 +44,64 @@ class Ratchets(unittest.TestCase):
     def test_the_counter_counts(self):
         got = count("from .a import _x\ndef f():\n    store._list(1)\n    self._mine()\n    try:\n        pass\n    except Exception:\n        pass\n" + "def g():\n" + "    pass\n" * 61)
         self.assertEqual(got, {"long functions": 1, "private names of another module": 2, "catch-all handlers": 1})
+
+
+ROOT = BLOB.parent.parent
+#: the writes of the server client: a test double that defines or fakes one of these stands in for it
+WRITES = {"upload_file", "mkdir_p", "delete_entry", "delete_file_checked", "batch_delete_files", "remove_leftover", "move_entries", "copy_entries", "rename_entry", "rename_dir"}
+#: the whole package, and the tests' stand-ins for the client.  Only down.
+PACKAGE_LIMITS = {"catch-all handlers": 140, "client typed as Any": 47, "functions over 80 lines": 54, "hand-made fake writes in tests": 28, "MagicMock clients in tests": 244}
+
+
+def count_package(source: str) -> "dict[str, int]":
+    got = {"catch-all handlers": 0, "client typed as Any": 0, "functions over 80 lines": 0}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ExceptHandler):
+            names = ast.dump(node.type) if node.type is not None else ""
+            if node.type is None or "id='Exception'" in names or "id='BaseException'" in names:
+                got["catch-all handlers"] += 1
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            if (node.end_lineno or 0) - node.lineno + 1 > 80:
+                got["functions over 80 lines"] += 1
+            for arg in [*node.args.posonlyargs, *node.args.args, *node.args.kwonlyargs]:
+                if arg.arg == "client" or arg.arg.endswith("_client"):
+                    if arg.annotation is not None and "Any" in ast.unparse(arg.annotation):
+                        got["client typed as Any"] += 1
+    return got
+
+
+def count_fakes(source: str) -> "dict[str, int]":
+    got = {"hand-made fake writes in tests": 0, "MagicMock clients in tests": 0}
+    for node in ast.walk(ast.parse(source)):
+        if isinstance(node, ast.ClassDef):
+            got["hand-made fake writes in tests"] += sum(isinstance(item, ast.FunctionDef) and item.name in WRITES for item in node.body)
+        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Call) and getattr(node.value.func, "id", getattr(node.value.func, "attr", "")) in ("MagicMock", "Mock"):
+            got["MagicMock clients in tests"] += sum("client" in ast.unparse(target).lower() for target in node.targets)
+    return got
+
+
+class PackageRatchets(unittest.TestCase):
+    """A catch-all handler hides a mistake, ``Any`` hides it from the type checker, and a hand-made client answers what its author expected
+    (a refused delete passed for a done one that way, 2026-12-14): drive the real client against ``e2e_harness.SeafileStub`` instead."""
+
+    def total(self) -> "dict[str, int]":
+        total = dict.fromkeys(PACKAGE_LIMITS, 0)
+        for path in sorted((ROOT / "git_remote_seafile").rglob("*.py")):
+            for name, n in count_package(path.read_text(encoding="utf-8")).items():
+                total[name] += n
+        for path in sorted((ROOT / "tests").glob("*.py")):
+            for name, n in count_fakes(path.read_text(encoding="utf-8")).items():
+                total[name] += n
+        return total
+
+    def test_no_count_rises_and_a_fallen_one_is_written_down(self):
+        self.assertEqual(self.total(), PACKAGE_LIMITS, "above a limit: do not add; below it: lower the number in tests/test_ratchets.py")
+
+    def test_the_counters_count(self):
+        got = count_package("def f(client: Any):\n    try:\n        pass\n    except Exception:\n        pass\n" + "def g():\n" + "    pass\n" * 81)
+        self.assertEqual(got, {"catch-all handlers": 1, "client typed as Any": 1, "functions over 80 lines": 1})
+        got = count_fakes("class F:\n    def delete_entry(self):\n        return True\nclient = MagicMock()\n")
+        self.assertEqual(got, {"hand-made fake writes in tests": 1, "MagicMock clients in tests": 1})
 
 
 if __name__ == "__main__":

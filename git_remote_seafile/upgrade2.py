@@ -132,7 +132,7 @@ class _Walk:
 
         def walks(shas: list[str]) -> bool:
             done = run_git_checked(["-C", str(self.bare), "rev-list", "--objects", "--quiet", "--stdin"], self.env,
-                                   input="\n".join(shas) + "\n", text=True, capture_output=True)
+                                   input="\n".join(shas) + "\n", text=True, capture_output=True, check=False)
             return done.returncode == 0
 
         if walks(sorted(set(refs.values()))):
@@ -142,7 +142,7 @@ class _Walk:
     def is_ancestor(self, older: str, newer: str) -> bool:
         if self.bare is None:
             return False
-        done = run_git_checked(["-C", str(self.bare), "merge-base", "--is-ancestor", older, newer], self.env, capture_output=True)
+        done = run_git_checked(["-C", str(self.bare), "merge-base", "--is-ancestor", older, newer], self.env, capture_output=True, check=False)
         return done.returncode == 0
 
 

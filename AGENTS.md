@@ -121,6 +121,11 @@ identity and the first CI failures of a release have always been environmental.
 
 ## Rules that are enforced by tests (so you will hit them)
 
+- **What stops each root class** is in `tests/test_root_classes.py`: a new check is entered there, and the count of classes left to review only goes down.
+- **No hand-made fake client for a write or a delete**: drive the real client against `e2e_harness.SeafileStub` (`tests/test_ratchets.py` counts the fakes; only down).
+- **A git command that fails raises.** `run_git_checked(..., check=False)` and a direct git call in the snapshot tool are listed and only become fewer.
+- **The pre-commit hook** (source `tools/hooks/pre-commit` in the specs tree) runs ruff and mypy on a code commit.
+
 - **Deletes are listed and designed first.** Every server delete, rename and overwrite outside the blob store is a row of
   `tests/test_delete_inventory.py` with its pattern and verdict. A new one, small repairs included, needs a design review before the code.
 - **The snapshot tool is a package** (`git_remote_seafile/snapshot/`, ordinary modules; until 0.11 it was one

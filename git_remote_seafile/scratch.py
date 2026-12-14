@@ -169,6 +169,7 @@ def fetch_and_verify_pack_pair(
             ["-C", str(bare_repo), "verify-pack", str(idx_file)],
             scratch_env,
             capture_output=True,
+            check=False,
         )
         verified = (res.returncode == 0)
 

@@ -343,8 +343,7 @@ def _delete_own(hk: "Housekeeper", report: "Report", out: Outcome, state: Settle
     the object is listed under its own name with another file id, or when it is not a file.  **A duplicate** (the object listed under its own name beside the tombstone with the same file id, in the proved settle listing) goes at once, whatever the keep set says: the bytes stay under the own name.  Returns what is left, for the done body."""
     kept: "set[str]" = set()
     plan: "dict[str, list[tuple[str, str, int, bool]]]" = {}              # fan-out folder -> (object, tombstone, size, is a duplicate) to delete
-    mine = 0
-    freed = 0
+    mine, freed = 0, 0
     for h in left:
         if not state[h].tombs:
             kept.add(h)

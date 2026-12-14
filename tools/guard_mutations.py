@@ -162,6 +162,7 @@ M = [
     ("git_remote_seafile/servertest.py", "            if exc.http_status not in (403, 409, 412):", "            if False:", "tests.test_round7_review.TheHuntOnTheseFixes.test_only_a_refusal_status_is_a_refusal"),
     ("git_remote_seafile/backup.py", "    n = 1 + max((", "    n = 1 + 0 * max((", "tests.test_round7_review.TheHuntOnTheseFixes.test_a_copy_takes_the_number_after_the_highest_and_only_its_own_names_count"),
     ("git_remote_seafile/client_files.py", "            done = [self.move_entries(repo_id, src_parent, list(names)[i:i + _ENTRIES_A_REQUEST], dst_parent) for i in range(0, len(names), _ENTRIES_A_REQUEST)]", "            done = (self.move_entries(repo_id, src_parent, list(names)[i:i + _ENTRIES_A_REQUEST], dst_parent) for i in range(0, len(names), _ENTRIES_A_REQUEST))", "tests.test_round7_review.TheHuntOnTheseFixes.test_every_batch_of_a_move_is_tried_though_one_fails"),
+    ("git_remote_seafile/git_util.py", 'check = kwargs.pop("check", True)', 'check = kwargs.pop("check", False)', "tests.test_git_failures.AFailedListingInGc.test_does_not_replace_the_packs"),
 ]
 
 only = sys.argv[1:]
