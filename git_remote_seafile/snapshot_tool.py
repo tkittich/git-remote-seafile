@@ -10753,8 +10753,7 @@ def _restore(
     # After a renamed, collided or excluded name the proof covers the files that were
     # written, not the whole snapshot (AA14); the exit status is unchanged.
     partial = bool(unholdable or as_text or names_differ or skipped)
-    if unholdable or names_differ or skipped:          # something is not on the disk; a link written as its text is
-        RUN_FACTS["left_out"] = True
+    RUN_FACTS.update({"left_out": True} if unholdable or names_differ or skipped else {})          # not on the disk; a link written as its text is
     print(
         ("verified byte-exact for the files written, against " if partial
          else "verified byte-exact against ") + (
