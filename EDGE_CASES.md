@@ -717,6 +717,7 @@ Found by the independent review of the payload move (2026-12-12; class letters f
 | W144 | `doctor --accept-rollback` could not restart the retired lists' month and exited 0: a later `gc` deletes what the restored library needs (I, N). Scan V12 | FIXED (0.12) | `test_helper_log::RefusalTests::test_a_month_that_could_not_be_restarted_fails_the_command` |
 | W145 | A repository git refused to read counted as "not inside a clone", which switches the rollback check off (D). Scan of 2026-12-14 | FIXED (0.12) | `test_helper_log::RefusalTests::test_a_repository_git_will_not_read_does_not_switch_the_rollback_check_off` |
 | W146 | `sfblob` accepted and ignored: paths with `undo --at`, filters with `ls --deleted`, everything with `status --paths`, `--at`/`--overwrite` with a `sha256:` reference, `init --store` of a store already set up; `root NAME --remove` of an unknown name said "is forgotten"; `status --verify` over newer-version records exited 0 (I). Scan G3, G6 | FIXED (0.12) | `test_overlay_cli::WhatCannotTakeEffectIsRefused` |
+| W147 | `upgrade --all` counted a repository with no log after its upgrade as converted and checked (`doctor2.check(...) or []`), which the single `upgrade` calls an error (D, S). Scan of 2026-12-14 | FIXED (0.12) | `test_upgrade_all::WhatGoesWrongInTheMiddle::test_a_converted_repository_with_no_log_is_not_checked_and_fine` |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

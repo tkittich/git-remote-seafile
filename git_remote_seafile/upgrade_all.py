@@ -127,7 +127,8 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
         say(f"[{number}/{len(old)}] {url}{folder}")
         try:
             say(upgrade2.upgrade(client, repo_id, folder, say=say, confirm=confirm, no_backup=no_backup))
-            bad = [text for level, text in (doctor2.check(client, repo_id, folder) or []) if level == "FAIL"]
+            checked = doctor2.check(client, repo_id, folder)          # ``None``: there is no log, so nothing was converted (the single ``upgrade`` calls that an error)
+            bad = ["it has no log after the upgrade"] if checked is None else [text for level, text in checked if level == "FAIL"]
             if bad:
                 failed.append(url + folder)
                 say(f"Error: {url}{folder} was converted and then did not check: {bad[0]}")

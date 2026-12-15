@@ -216,6 +216,7 @@ M = [
     ('git_remote_seafile/blob/cli_setup.py', '        if args.name not in m.roots.load():', '        if False:', 'tests.test_overlay_cli.WhatCannotTakeEffectIsRefused'),
     ('git_remote_seafile/blob/cli_setup.py', '            if args.store and args.store != n:', '            if False:', 'tests.test_overlay_cli.WhatCannotTakeEffectIsRefused'),
     ('git_remote_seafile/blob/cli_status.py', '            if doc["too_new"]:          # "verified N objects"', '            if False:          # "verified N objects"', 'tests.test_overlay_cli.WhatCannotTakeEffectIsRefused'),
+    ('git_remote_seafile/upgrade_all.py', 'bad = ["it has no log after the upgrade"] if checked is None else', 'bad = [] if checked is None else', 'tests.test_upgrade_all.WhatGoesWrongInTheMiddle.test_a_converted_repository_with_no_log_is_not_checked_and_fine'),
 ]
 
 only = sys.argv[1:]

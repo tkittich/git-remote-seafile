@@ -136,6 +136,12 @@ class WhatGoesWrongInTheMiddle(TwoRepositories):
         self.assertEqual(failed, 2)
         self.assertIn("was converted and then did not check: a packfile the log names is missing", said)
 
+    def test_a_converted_repository_with_no_log_is_not_checked_and_fine(self):
+        with patch.object(doctor2, "check", return_value=None):
+            failed, said = self.run_all()
+        self.assertEqual(failed, 2)
+        self.assertIn("was converted and then did not check: it has no log after the upgrade", said)
+
 
 if __name__ == "__main__":
     unittest.main()
