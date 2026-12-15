@@ -73,6 +73,20 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - **A branch that needs what an older cleanup had set aside (`objects/aside/`) is whole after `upgrade`,** not recorded as broken. Without a server `Date` header nothing is deleted by age, and `payload gc --payload-delete` says again when it has no record of an earlier run.
 - **Failures that looked like success:** `repair` exits 1 when a branch is still unreadable; an upload counts only when the server's reply names what it stored; `sfblob` stops on a list of stores, list of roots or root marker it cannot read, instead of reading it as empty; the snapshot tool warns about a `.git` pointer that names nothing, and its large-file report no longer fails over a vault that is only behind the remote. In `sfblob`: `--exclude` covers a file named on the command line; warnings are in the `--json` document (`messages`); a put says what it could not check; `upgrade --forget-pins` keeps a pin unless what it names has a name or is confirmed gone.
 
+## [0.12.0rc9] - 2026-12-16
+
+After the round-8 reviews of rc8:
+
+- **Format:** a log entry or list file may carry one reserved key `x` (an object, carried forward unread by this version); a retired record may carry `at`; the canonical spelling is now required inside gzip entries too; names starting `tmp-` are reserved for temporaries (`FORMAT_2_BYTES.md`).
+- **Writes are checked:** `repolog.commit` lists the pack folder for every pack an entry adds and refuses an entry naming a pack the server does not hold; a write that raises is no longer read as success anywhere.
+- **`upgrade`:** old clients' tickets and the lock file are judged in one place (before the ticket, by `--dry-run` and by the wait); a corrupt old ticket is named; a stopped upgrade says how its lock-out is lifted.
+- **`gc` and `repair`:** a sweep never deletes below a floor it could not read; a retired list that cannot be aged is said; adopt folders and temporaries below the floor are swept.
+- **Snapshot tool:** the default excludes never drop a file git holds (property-tested); the embedded-repository walk has a time budget and says when it cannot tell; a standing job hears the build-output advice once; a lock file that is not UTF-8 no longer stops a run; `status` names a damaged branch; an anchored and an unanchored exclude of one name are kept apart.
+- **`sfblob`:** `upgrade --name-all`; a numbered copy counts as present when deciding that an object is gone; `put --exclude` that matched nothing is a Note; the put log and the revert paths say what they could not do.
+- **Git environment:** the repository-selecting variables (`GIT_DIR`, `GIT_WORK_TREE` and the others) are scrubbed for the tool's own git calls; the tool still pins its own config.
+- **Payload:** a failed adopt copy keeps what arrived and says what did not; payload parents skip broken refs; `lfs-setup` keeps a hand-set direction.
+- New tests that fail when a rule is forgotten later: every refusal after the upgrade ticket, every writer of the log, every advised command, every listing that reads a missing folder as empty, every write result that is ignored.
+
 ## [0.12.0rc8] - 2026-12-04
 
 - Overlay housekeeping could delete an object a layer names when a rename request landed very late and two housekeepers ran (round 36): every rename now makes a quarantine name of its own (`<sha>.gc-<run><nn>`), and the weekly sweep adopts a run only if a run list newer than what it saw does not know it. Do not run `housekeeping auto` with `0.12.0rc4` to `rc7`, and do not mix them with newer builds.
@@ -2754,6 +2768,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0rc9]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc8...0.12.0rc9
 [0.12.0rc8]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc7...0.12.0rc8
 [0.12.0rc7]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc6...0.12.0rc7
 [0.12.0rc6]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc5...0.12.0rc6
