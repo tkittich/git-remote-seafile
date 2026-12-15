@@ -87,7 +87,6 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("blob/cli_status.py", "_store_status"): (1, ADVICE),
     ("blob/hashcache.py", "hash_all"): (1, FALLBACK),
     ("blob/overlay_cli.py", "_libraries_here"): (1, ADVICE),
-    ("blob/recover.py", "_revert_one"): (2, REPORTED),
     ("blob/store.py", "_drop"): (1, CLEANUP),
 }
 

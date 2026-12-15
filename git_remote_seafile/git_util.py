@@ -272,10 +272,11 @@ _GIT_REPO_ENV_VARS = (
     "GIT_NAMESPACE",
     "GIT_PREFIX",
     "GIT_CEILING_DIRECTORIES",
-    "GIT_CONFIG_PARAMETERS",          # what a parent git passes down: it can change what this child does (round 8, W167 row 10)
-    "GIT_CONFIG_COUNT",
     "GIT_IMPLICIT_WORK_TREE",
 )
+#: What a parent git (or a person) injects as configuration for every git below it.  Scratch repositories that decide what is reachable do not inherit it (round 8, W167 row 10); the snapshot tool
+#: **does**, on purpose: it pins its own settings through ``GIT_CONFIG_PARAMETERS`` after the caller's, so that the caller's ``git -c`` still applies and ours win (``gitrun.pinned_git_environment``).
+_GIT_CONFIG_INJECTION = ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT")
 
 
 def clean_git_env() -> dict[str, str]:
@@ -285,7 +286,7 @@ def clean_git_env() -> dict[str, str]:
     one this process was launched in.
     """
     env = dict(os.environ)
-    for var in _GIT_REPO_ENV_VARS:
+    for var in (*_GIT_REPO_ENV_VARS, *_GIT_CONFIG_INJECTION):
         env.pop(var, None)
     # What narrows or rewrites the history git reads must not reach a scratch repository that decides what is reachable (gc --full, repair,
     # upgrade): a graft file, a shallow file or replace refs would make objects look unreachable or complete.
@@ -1138,6 +1139,21 @@ def _trusted_config_value(key: str) -> str | None:
     return None
 
 
+def _git_bool(scopes: "tuple[str, ...]", key: str, default: bool) -> bool:
+    """*key* as git itself reads a boolean (``--type=bool``): ``yes``, ``on``, ``1`` and a key with no value at all are true, ``no``, ``off``, ``0`` and ``key =`` are false.  The one reader of both
+    :func:`get_git_config_bool` and :func:`get_trusted_git_config_bool`: a hand-rolled list of true words read a valueless key as unset (round 8, W167).  A value that is not a boolean is said and
+    ignored.  *scopes* are tried in order (``("--global", "--system")``) or ``("",)`` for every scope."""
+    for scope in scopes:
+        out, _, code = run_git(["config", *([scope] if scope else []), "--type=bool", "--get", key])
+        if code == 0:
+            return out.decode("utf-8").strip() == "true"
+        if code != 1:          # 1 is "unset" in this scope; anything else is a value git cannot read as a boolean
+            sys.stderr.write(f"Warning: {key} is not a boolean; using {default}.\n")
+            sys.stderr.flush()
+            return default
+    return default
+
+
 def get_trusted_git_config_bool(key: str, default: bool = False) -> bool:
     """Read a boolean *security-relevant* git config value, ignoring repo-local config.
 
@@ -1153,10 +1169,7 @@ def get_trusted_git_config_bool(key: str, default: bool = False) -> bool:
     cloned or pushed to never gets a vote.  DESIGN section 4.8 records the
     full split and its reasoning.
     """
-    raw_value = _trusted_config_value(key)
-    if raw_value is None:
-        return default
-    return raw_value.lower() in ("true", "1", "yes", "on")
+    return _git_bool(("--global", "--system"), key, default)
 
 
 def get_trusted_git_config_int(key: str, default: int) -> int:
@@ -1182,10 +1195,7 @@ def get_trusted_git_config_int(key: str, default: int) -> int:
 
 def get_git_config_bool(key: str, default: bool = False) -> bool:
     """Read a boolean git configuration value."""
-    val = get_git_config(key)
-    if val is None:
-        return default
-    return val.lower() in ("true", "1", "yes", "on")
+    return _git_bool(("",), key, default)
 
 
 def get_git_config_int(key: str, default: int) -> int:

@@ -80,7 +80,7 @@ class TestConfigModule(unittest.TestCase):
         with patch("git_remote_seafile.git_util.run_git", return_value=(b"hello\n", b"", 0)):
             self.assertEqual(get_git_config("test.str"), "hello")
 
-        with patch("git_remote_seafile.git_util.run_git", return_value=(b"yes\n", b"", 0)):
+        with patch("git_remote_seafile.git_util.run_git", return_value=(b"true\n", b"", 0)):
             self.assertTrue(get_git_config_bool("test.bool"))
 
         with patch("git_remote_seafile.git_util.run_git", return_value=(b"42\n", b"", 0)):

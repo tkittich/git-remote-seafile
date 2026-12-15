@@ -48,7 +48,7 @@ class Plan:
 def _names_from(records: "list[Path]", store: Store, notes: "list[str]") -> "dict[str, str]":
     """hash -> a store path, from the record files given and then this machine's put log (a record file wins; later rows of the log win over earlier ones)."""
     names: "dict[str, str]" = {}
-    for log_row in putlog.search(store.cache, None):
+    for log_row in putlog.search(store.cache, None, notes):
         ref, where = log_row.get("ref"), log_row.get("path")
         if not isinstance(ref, str) or not isinstance(where, str):
             continue

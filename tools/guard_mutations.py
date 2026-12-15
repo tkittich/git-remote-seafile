@@ -262,6 +262,10 @@ M = [
     ('git_remote_seafile/payload2.py', '            client.copy_entries(repo_id, source, names_here, stage)          # in batches, every one tried', '            raise SeafileAPIError("x")', 'tests.test_round3_format.AnAdoptCopyThatFailsPartlyKeepsWhatArrived'),
     ('git_remote_seafile/lfs_setup.py', '_set(f"{AGENT}.direction", own_direction or "both"),', '_set(f"{AGENT}.direction", "both"),', 'tests.test_lfs_setup.TestLfsSetup.test_a_direction_set_by_hand_is_kept_as_the_path_is'),
     ('git_remote_seafile/blob/cli_setup.py', '    if len(failed) > before:', '    if False:', 'tests.test_overlay_migrate.TheMigration.test_a_naming_pass_after_the_lock_that_failed_is_said_and_name_all_finishes_it'),
+    ('git_remote_seafile/snapshot/stage.py', '    return str(pattern), isinstance(pattern, prewrite.AnchoredExclude)', '    return str(pattern), False', 'tests.test_snapshot_tool.AnExcludeThatDidNothingTests.test_an_anchored_pattern_that_matched_does_not_hide_the_plain_one_that_did_not'),
+    ('git_remote_seafile/git_util.py', '["config", *([scope] if scope else []), "--type=bool", "--get", key]', '["config", *([scope] if scope else []), "--get", key]', 'tests.test_git_util.TestGitUtilWithRealGit.test_git_config_helpers'),
+    ('git_remote_seafile/snapshot/status.py', '    if tip is None and _ref_is_there(git_dir, branch):', '    if False:', 'tests.test_snapshot_tool.AStatusOfADamagedBranch'),
+    ('git_remote_seafile/blob/putlog.py', '        if problems is not None:\n            problems.append', '        if False:\n            problems.append', 'tests.test_overlay_migrate.TheMigration.test_a_put_log_that_cannot_be_read_is_said_not_taken_for_no_names'),
 ]
 
 only = sys.argv[1:]

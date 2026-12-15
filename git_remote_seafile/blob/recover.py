@@ -186,7 +186,9 @@ def _revert_one(store: "Store", folder: str, sha: str, hit: dict) -> bool:
     h = hashlib.sha256()
     try:
         ok = client.download_file_to(store.repo_id, f"{folder}/{name}", os.devnull, hasher=h)         # hashed as it arrives, written nowhere
-    except Exception:  # noqa: BLE001 - not proved: the tombstone stays where it is
+    except Exception as exc:  # noqa: BLE001 - not proved: the tombstone stays where it is, and the reason is said
+        sys.stderr.write(f"Note: {name}, restored from the library's trash, could not be read back to be checked ({type(exc).__name__}); it stays where it is: run it again\n")
+        sys.stderr.flush()
         return False
     if not ok:
         return False

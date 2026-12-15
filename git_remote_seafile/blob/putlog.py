@@ -44,8 +44,8 @@ def append(cache: "cache_mod.Cache", store_url: str, rows: "list[tuple[str, int,
         pass
 
 
-def search(cache: "cache_mod.Cache", pattern: "str | None") -> "list[dict[str, object]]":
-    """Logged puts whose path matches *pattern* (shell-style, or a plain substring), newest last."""
+def search(cache: "cache_mod.Cache", pattern: "str | None", problems: "list[str] | None" = None) -> "list[dict[str, object]]":
+    """Logged puts whose path matches *pattern* (shell-style, or a plain substring), newest last.  A log that exists and cannot be read is no list of names: it is said in *problems* when the caller gives one (round 8, W167)."""
     path = log_path(cache)
     if path is None or not path.is_file():
         return []
@@ -54,7 +54,9 @@ def search(cache: "cache_mod.Cache", pattern: "str | None") -> "list[dict[str, o
     found: "list[dict[str, object]]" = []
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").split("\n")          # not splitlines: U+2028 is legal in a path
-    except OSError:
+    except OSError as exc:
+        if problems is not None:
+            problems.append(f"the put log {path} could not be read ({exc}), so its names were not used")
         return []
     for line in lines:
         try:

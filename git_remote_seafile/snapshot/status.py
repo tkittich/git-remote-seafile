@@ -143,6 +143,16 @@ def _status_pushed(
     return False, None
 
 
+def _ref_is_there(git_dir: Path, branch: str) -> bool:
+    """Whether ``refs/heads/<branch>`` exists as a file (loose or packed) although git could not read a commit from it."""
+    if (git_dir / "refs" / "heads" / branch).is_file():
+        return True
+    try:
+        return any(line.rstrip().endswith(f" refs/heads/{branch}") for line in (git_dir / "packed-refs").read_text(encoding="utf-8").split("\n"))
+    except OSError:
+        return False
+
+
 def _status_unknown(tip: str | None, **extra: Any) -> dict[str, Any]:
     """The ``--json`` result when nothing can be compared: every key present, the counts null.
 
@@ -221,6 +231,11 @@ def status_command(
         _status_inventory(git_dir, source, exclude)
         stage.warn_unmatched([(spelled, pattern, False) for spelled, pattern, _new in args.typed_excludes])          # status remembers nothing, so it only notes: a standing `status --exclude ... --exit-warnings` is not a failed job (round 8, R5-5b)
     tip = branches.current_tip(git_dir, source, branch)
+    if tip is None and _ref_is_there(git_dir, branch):          # a branch file that exists and names nothing git can read is damage, not "no snapshots yet" (round 8, W167 row 7)
+        print(f"last snapshot : unknown -- branch {branch} exists but names no commit this repository holds (damaged); the next run will not build on it")
+        print("Warning: the branch of this vault is damaged, so it cannot be said what was last snapshotted", file=sys.stderr)
+        runreport.RUN_FACTS.update(status=_status_unknown(None, snapshots=0))
+        return 3 if getattr(args, "exit_warnings", False) else 0
     if tip is None:
         print(f"last snapshot : none -- branch {branch} has no commits yet")
         runreport.RUN_FACTS.update(status=_status_unknown(None, snapshots=0))

@@ -89,13 +89,18 @@ def exclude_matches(path: str, pattern: str) -> bool:
 
 
 #: every pattern that matched something in this run, so that one a person typed which did nothing can be named (``warn_unmatched``).  Cleared by the run.
-MATCHED: "set[str]" = set()
+MATCHED: "set[tuple[str, bool]]" = set()
+
+
+def matched_key(pattern: str) -> "tuple[str, bool]":
+    """What *MATCHED* holds for a pattern: its text and whether the tool found it (anchored to one folder), because ``build`` typed and ``/build`` found are two patterns (round 8, Opus F8)."""
+    return str(pattern), isinstance(pattern, prewrite.AnchoredExclude)
 
 
 def is_left_out(path: str, patterns: "list[str] | tuple[str, ...]") -> bool:
     """Whether any of ``patterns`` leaves ``path`` out.  All are tried, not only up to the first hit: a pattern is judged by whether it did anything."""
     hits = [pattern for pattern in patterns if exclude_matches(path, pattern)]
-    MATCHED.update(hits)
+    MATCHED.update(matched_key(h) for h in hits)
     return bool(hits)
 
 
@@ -112,7 +117,7 @@ def noted_unmatched(vault: Path) -> "list[str]":
 
 def note_unmatched(vault: Path, typed: "list[tuple[str, str, bool]]") -> None:
     """After a completed run: remember which typed excludes matched nothing this time (one that matches again is news when it next does not)."""
-    now = "\n".join(spelled for spelled, pattern, _new in typed if pattern not in MATCHED)
+    now = "\n".join(spelled for spelled, pattern, _new in typed if matched_key(pattern) not in MATCHED)
     if now == "\n".join(noted_unmatched(vault)) or not (vault / ".git").is_dir():
         return
     try:
@@ -127,7 +132,7 @@ def warn_unmatched(typed: "list[tuple[str, str, bool]]") -> None:
     standing command with a defensive exclude is not a failed job for ever."""
     beside = " (a folder another --exclude leaves out is not looked into)" if len(typed) > 1 else ""
     for spelled, pattern, new in typed:
-        if pattern not in MATCHED:
+        if matched_key(pattern) not in MATCHED:
             print(f"{'Warning' if new else 'Note'}: --exclude {spelled!r} matched nothing, so it left nothing out; check the spelling{beside}")
 
 

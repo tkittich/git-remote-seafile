@@ -55,7 +55,8 @@ else:
         print(f"acting as the second account ({AS} library {rid[:8]}); its history limit reads", client.get_history_limit(rid))
 OLD_HISTORY = client.get_history_limit(rid) if REAL else None
 if REAL and os.environ.get("GRS_AUTO_HISTORY"):
-    print("history", OLD_HISTORY, "->", os.environ["GRS_AUTO_HISTORY"], client.set_history_limit(rid, int(os.environ["GRS_AUTO_HISTORY"])))
+    client.set_history_limit(rid, int(os.environ["GRS_AUTO_HISTORY"]))
+    print("history", OLD_HISTORY, "->", os.environ["GRS_AUTO_HISTORY"])
 work = pathlib.Path(tempfile.mkdtemp(prefix="grs-auto-"))
 ROOT = f"/grs-auto-{int(time.time())}" if REAL else "/grs-auto"
 _fates = ov.Store.fates
@@ -173,7 +174,8 @@ if freed:
 if REAL:
     client.delete_entry(rid, ROOT)
     if os.environ.get("GRS_AUTO_HISTORY"):
-        print("history restored to", OLD_HISTORY, client.set_history_limit(rid, OLD_HISTORY if OLD_HISTORY is not None else 0))
+        client.set_history_limit(rid, OLD_HISTORY if OLD_HISTORY is not None else 0)
+        print("history restored to", OLD_HISTORY)
 else:
     requests.delete(f"{ci._server()}/api2/repos/{rid}/", headers=ci._headers(token), timeout=30)
 print("scratch folder deleted;" if REAL else "scratch library deleted;", "ALL OK" if not bad else f"{bad} FAILED")

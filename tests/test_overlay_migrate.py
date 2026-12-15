@@ -165,6 +165,17 @@ class TheMigration(_Old):
         again = self.ok("upgrade", "--name-all")
         self.assertTrue(any(c[:12] in line for line in self.ok("ls", "migrated/_unpinned").splitlines()), again)
 
+    def test_a_put_log_that_cannot_be_read_is_said_not_taken_for_no_names(self):
+        """Round 8 (W167 row 6)."""
+        from unittest import mock
+        from git_remote_seafile.blob import overlay_migrate
+        a = self.old_put("a.txt", b"alpha")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        notes: "list[str]" = []
+        with mock.patch("pathlib.Path.read_text", side_effect=PermissionError("denied")), mock.patch("pathlib.Path.is_file", return_value=True):
+            overlay_migrate._names_from([], self.store, notes)
+        self.assertTrue(any("put log" in n and "could not be read" in n for n in notes), notes)
+
     def test_a_second_run_writes_nothing(self):
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])

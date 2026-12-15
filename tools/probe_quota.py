@@ -41,7 +41,8 @@ def settle() -> None:
 
 def one(history: int) -> "dict[str, int]":
     rid = ci.create_library(session, second_token, f"grs-quota-h{history}-{int(time.time())}")
-    set_ok = client.set_history_limit(rid, history)
+    client.set_history_limit(rid, history)          # raises when refused
+    set_ok = True
     out = {"before": usage()[0]}
     data = os.urandom(8 * MIB)
     client.upload_file(rid, "/", "big.bin", data, replace=False)

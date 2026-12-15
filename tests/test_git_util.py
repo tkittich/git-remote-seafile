@@ -320,6 +320,15 @@ class TestGitUtilWithRealGit(unittest.TestCase):
         self.assertFalse(get_git_config_bool("test.boolfalse"))
         self.assertTrue(get_git_config_bool("test.missing", default=True))
 
+        # git's own reading of a boolean, every spelling of it, and a key with no value at all (which git reads as true; round 8, W167)
+        for spelling, wanted in (("on", True), ("yes", True), ("1", True), ("2", True), ("off", False), ("no", False), ("0", False)):
+            subprocess.run(["git", "config", "test.spelled", spelling], check=True)
+            self.assertEqual(get_git_config_bool("test.spelled"), wanted, spelling)
+        with open(".git/config", "a", encoding="utf-8") as config:
+            config.write("[test]\n\tvalueless\n\tblank =\n")
+        self.assertTrue(get_git_config_bool("test.valueless"))
+        self.assertFalse(get_git_config_bool("test.blank", default=True))
+
         self.assertEqual(get_git_config_int("test.intval", default=0), 42)
         self.assertEqual(get_git_config_int("test.badint", default=10), 10)
         self.assertEqual(get_git_config_int("test.missing", default=99), 99)
@@ -635,28 +644,20 @@ class TestHexShaValidation(unittest.TestCase):
 
 class TestGitConfig(unittest.TestCase):
     def test_config_readers(self):
-        with patch("git_remote_seafile.git_util.get_git_config", return_value="true"):
+        with patch("git_remote_seafile.git_util.run_git", return_value=(b"true\n", b"", 0)):
             self.assertTrue(get_git_config_bool("seafile.autogc"))
 
-        with patch("git_remote_seafile.git_util.get_git_config", return_value="false"):
+        with patch("git_remote_seafile.git_util.run_git", return_value=(b"false\n", b"", 0)):
             self.assertFalse(get_git_config_bool("seafile.autogc"))
 
-        with patch("git_remote_seafile.git_util.get_git_config", return_value=None):
+        with patch("git_remote_seafile.git_util.run_git", return_value=(b"", b"", 1)):          # unset: the default
+            self.assertTrue(get_git_config_bool("seafile.autogc", default=True))
             self.assertFalse(get_git_config_bool("seafile.autogc", default=False))
+        with patch("git_remote_seafile.git_util.get_git_config", return_value=None):
             self.assertEqual(get_git_config_int("seafile.gcthreshold", default=25), 25)
 
         with patch("git_remote_seafile.git_util.get_git_config", return_value="35"):
             self.assertEqual(get_git_config_int("seafile.gcthreshold", default=20), 35)
-
-        # the documented truthy and falsy spellings, both ways
-        with patch("git_remote_seafile.git_util.get_git_config", return_value="on"):
-            self.assertTrue(get_git_config_bool("seafile.autogc"))
-        with patch("git_remote_seafile.git_util.get_git_config", return_value="no"):
-            self.assertFalse(get_git_config_bool("seafile.autogc"))
-        with patch("git_remote_seafile.git_util.get_git_config", return_value="0"):
-            self.assertFalse(get_git_config_bool("seafile.autogc"))
-        with patch("git_remote_seafile.git_util.get_git_config", return_value="yes"):
-            self.assertTrue(get_git_config_bool("seafile.autogc"))
 
         with patch("git_remote_seafile.git_util.get_git_config", return_value="abc"):
             # A non-numeric value must not silently read as the default --
@@ -964,6 +965,31 @@ class TestGitTimeoutCeiling(unittest.TestCase):
             get_git_timeout()
             get_git_timeout()
         self.assertEqual(reader.call_count, 1)
+
+
+class TheConfigInjectionIsScrubbedForScratchGitOnly(unittest.TestCase):
+    """Round 8: ``GIT_CONFIG_PARAMETERS`` and ``GIT_CONFIG_COUNT`` do not reach the library's scratch repositories, and DO reach the snapshot tool's git (it pins its own settings through them)."""
+
+    def test_the_two_lists(self):
+        from unittest import mock
+        from git_remote_seafile import snapshot as module
+        from git_remote_seafile.git_util import clean_git_env
+        with mock.patch.dict("os.environ", {"GIT_CONFIG_PARAMETERS": "'a=b'", "GIT_CONFIG_COUNT": "1"}):
+            env = clean_git_env()
+        self.assertNotIn("GIT_CONFIG_PARAMETERS", env)
+        self.assertNotIn("GIT_CONFIG_COUNT", env)
+        self.assertNotIn("GIT_CONFIG_PARAMETERS", module._REPO_ENV_VARS)
+        self.assertNotIn("GIT_CONFIG_COUNT", module._REPO_ENV_VARS)
+
+    def test_a_value_that_is_not_a_boolean_is_said_and_the_default_used(self):
+        import contextlib
+        import io
+        from unittest import mock
+        with mock.patch("git_remote_seafile.git_util.run_git", return_value=(b"", b"fatal: bad boolean config value 'maybe'", 128)):
+            err = io.StringIO()
+            with contextlib.redirect_stderr(err):
+                self.assertTrue(get_git_config_bool("seafile.x", default=True))
+        self.assertIn("is not a boolean; using True", err.getvalue())
 
 
 class SnapshotEnvScrubListTests(unittest.TestCase):

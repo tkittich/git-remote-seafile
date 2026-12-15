@@ -56,13 +56,18 @@ def measure(client: SeafileClient, rid: str) -> None:
     # 2. folder rename
     for n in range(3):
         client.upload_file(rid, "/probe/old-refs/heads", f"b{n}", f"{'a' * 40}\n".encode(), replace=False)
-    ok = client.rename_dir(rid, "/probe/old-refs", "old-refs.pre2-test")
+    client.rename_dir(rid, "/probe/old-refs", "old-refs.pre2-test")          # raises when the server refuses
+    ok = True
     after = sorted(e["name"] for e in client.list_dir(rid, "/probe", fresh=True))
     expect("a folder is renamed in place", ok and "old-refs.pre2-test" in after and "old-refs" not in after, after)
     inner = sorted(e["name"] for e in client.list_dir(rid, "/probe/old-refs.pre2-test/heads", fresh=True))
     expect("its files came with it", inner == ["b0", "b1", "b2"], inner)
     client.upload_file(rid, "/probe/other/heads", "x", b"x", replace=False)
-    taken = client.rename_dir(rid, "/probe/other", "old-refs.pre2-test")
+    try:
+        client.rename_dir(rid, "/probe/other", "old-refs.pre2-test")
+        taken = "accepted"
+    except Exception as exc:  # noqa: BLE001 - what the server answers is the measurement
+        taken = f"refused ({exc})"
     say("a rename onto a taken folder name answers", taken)
     say("the folders now", sorted(e["name"] for e in client.list_dir(rid, "/probe", fresh=True)))
     # 3. server-side copy of many files
@@ -71,7 +76,9 @@ def measure(client: SeafileClient, rid: str) -> None:
     names = sorted(e["name"] for e in client.list_dir(rid, "/probe/packs", fresh=True))
     client.mkdir_p(rid, "/probe/packs2")
     started = time.time()
-    done = [client.copy_entries(rid, "/probe/packs", names[i:i + 50], "/probe/packs2") for i in range(0, len(names), 50)]
+    for i in range(0, len(names), 50):
+        client.copy_entries(rid, "/probe/packs", names[i:i + 50], "/probe/packs2")          # raises when refused
+    done = [True]
     copied = {e["name"]: e["size"] for e in client.list_dir(rid, "/probe/packs2", fresh=True)}
     sources = {e["name"]: e["size"] for e in client.list_dir(rid, "/probe/packs", fresh=True)}
     expect("120 files copy in three calls, each at its size", all(done) and copied == sources, f"{time.time() - started:.1f}s")

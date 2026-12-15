@@ -3071,6 +3071,28 @@ class AnExcludeThatDidNothingTests(_SnapshotFixture):
         rc, out, err = self.snapshot("--exclude", "app.log", "--no-push", "--exit-warnings")
         self.assertIn("Note: --exclude 'app.log' matched nothing", out + err)
 
+    def test_an_anchored_pattern_that_matched_does_not_hide_the_plain_one_that_did_not(self):
+        """Round 8 (Opus F8): ``/build`` and ``build`` are two patterns; only the first matched."""
+        import io
+        import contextlib
+        from git_remote_seafile.snapshot import prewrite, stage
+        stage.MATCHED.clear()
+        found = prewrite.AnchoredExclude("build")
+        self.assertTrue(stage.is_left_out("build/x.js", [found]))
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            stage.warn_unmatched([("build", "build", True), ("/build", found, True)])
+        self.assertIn("--exclude 'build' matched nothing", said.getvalue())
+        self.assertNotIn("--exclude '/build'", said.getvalue())
+        stage.MATCHED.clear()
+
+    def test_a_memory_that_cannot_be_written_is_said(self):
+        from unittest import mock
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
+        with mock.patch("pathlib.Path.write_text", side_effect=PermissionError("denied")):
+            rc, out, err = self.snapshot("--exclude", "nothing-here", "--no-push")
+        self.assertIn("what was said about unmatched excludes could not be remembered", out + err)
+
     def test_a_no_push_run_writes_no_setting(self):
         """Round 8 (R5-5a): the memory of what was said lived in ``.git/config``, which ``--no-push`` must never touch."""
         self.assertEqual(self.snapshot("--no-push")[0], 0)
@@ -3534,6 +3556,14 @@ class BareRunTests(_SnapshotFixture):
             (folder / name.replace("__", "/")).write_bytes(text.encode())
         _git(folder, "add", ".")
         _git(folder, "commit", "-qm", "files")
+
+    def test_a_walk_that_ran_out_of_time_says_why_it_keeps_the_names(self):
+        from unittest import mock
+        from git_remote_seafile.snapshot import embedded
+        with mock.patch.object(embedded, "embedded_tracked_paths_walk", return_value=[embedded.CANNOT_TELL]):
+            rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes", "--no-push")
+        self.assertIn("Note: --default-excludes keeps 'node_modules' for this run: the tree could not be looked through for repositories in time, so it cannot be told what they track", out + err)
+        self.assertIn("node_modules/pkg/a.js", self.tree())
 
     def test_default_excludes_keep_what_a_repository_two_levels_down_committed(self):
         """Round 8 (R5-4b): the walk stopped at the first repository, which does not list the ones inside it."""
@@ -6519,11 +6549,29 @@ class DefaultExcludesNeverDropWhatGitHolds(_SnapshotFixture):
                 root = self.tmp / f"gen{seed}"
                 held = self._make(random.Random(seed), root, seed)
                 vault = self.tmp / f"vault{seed}"
+                if not (root / ".git").exists():          # a folder that is no repository has no identity to take: the vault is given one, as a person sets it
+                    vault.mkdir()
+                    _git(vault, "init", "-q", "-b", BRANCH, ".")
+                    _git(vault, "config", "user.name", "t")
+                    _git(vault, "config", "user.email", "t@example.invalid")
                 rc, out, err = self.run_tool("--source", root, "--vault", vault, "--default-excludes", "--no-push")
                 tree = set(_git(vault, "ls-tree", "-r", "--name-only", BRANCH).stdout.split()) if (vault / ".git").exists() else set()
                 missing = sorted(held - tree)
                 self.assertEqual(rc, 0, out + err)
                 self.assertEqual(missing, [], f"seed {seed}: git holds files that the snapshot lacks (a recommended exclude is a guess, and a committed file is not output)\n{out}{err}")
+
+
+class AStatusOfADamagedBranch(_SnapshotFixture):
+    """Round 8 (W167 row 7): a branch file with nothing in it was shown as "no snapshots yet"."""
+
+    def test_it_is_said_to_be_damaged(self):
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
+        (self.vault / ".git" / "refs" / "heads" / BRANCH).write_bytes(b"")          # a ref file cut to nothing by a crash or a sync client
+        from git_remote_seafile.snapshot import gitrun
+        gitrun._TIP_READS.clear()          # what an earlier run in this process saw: a new process reads the ref again
+        rc, out, err = self.run_tool("status", "--source", self.code, "--vault", self.vault)
+        self.assertNotIn("has no commits yet", out)
+        self.assertIn("Warning: the branch of this vault is damaged, so it cannot be said what was last snapshotted", out + err)
 
 
 class ALockFileThatIsNotUtf8(_SnapshotFixture):
