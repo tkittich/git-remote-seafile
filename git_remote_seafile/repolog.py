@@ -114,6 +114,9 @@ class Retired:
     sha256: str
     kind: str
     since: int
+    #: The writer's clock when the entry that added this record was written; ``0`` when not recorded (a record from an earlier 0.12 build).  Read and carried forward, never acted on in 0.12: it
+    #: is there so that a later version that prunes the log can age a list without the entry (FORMAT_2_BYTES.md, 4), which then needs no new key and no ``write`` bump.
+    at: int = 0
 
 
 @dataclass(frozen=True)
@@ -200,13 +203,14 @@ def parse_canonical(data: bytes) -> Any:
 
 def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     """One line of JSON with sorted keys, then the SHA-256 of that line.  The second line is the entry's id."""
+    now = int(time.time())
     body = json.dumps(
         {
-            "format": FORMAT, "read": READ_SUPPORTED, "write": WRITE_SUPPORTED, "at": int(time.time()), "seq": seq, "parent": parent, "nonce": nonce,
+            "format": FORMAT, "read": READ_SUPPORTED, "write": WRITE_SUPPORTED, "at": now, "seq": seq, "parent": parent, "nonce": nonce,
             "refs": state.refs, "head": state.head, "object_format": state.object_format,
             "packs": [{"name": p.name, "size": p.size, "sha256": p.sha256} for p in state.packs],
             "indexes": [{"name": i.name, "sha256": i.sha256} for i in state.indexes],
-            "retired": [{"name": r.name, "sha256": r.sha256, "kind": r.kind, "since": r.since} for r in state.retired],
+            "retired": [{"name": r.name, "sha256": r.sha256, "kind": r.kind, "since": r.since, **({"at": r.at or now} if r.at or r.since == seq else {})} for r in state.retired],          # a record this entry adds is stamped with this entry's time
             "floor": state.floor, "lost": list(state.lost), "broken": list(state.broken),
             "seen": {} if state.seen is None else {"name": state.seen.name, "sha256": state.seen.sha256}, "taken_in": list(state.taken_in),
             **({"log_base": state.log_base} if state.log_base else {}), "by": writer_name(),
@@ -216,11 +220,16 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     return body + b"\n" + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n"
 
 
+#: The keys a record must have, and the ones it may have.  ``x`` is reserved in every object of the format (an entry, a record, a list file): an object of keys that **no reader acts on**, so a later
+#: patch release can add information without raising ``write`` (which would lock this version out of writing).  A key a reader must act on is never put in ``x``: that is a new key, and raises ``write``.
+EXTENSION = "x"
 _PACK_KEYS = {"name", "size", "sha256"}
 _LISTED_KEYS = {"name", "sha256"}
 _RETIRED_KEYS = {"name", "sha256", "kind", "since"}
+_OPTIONAL_KEYS = {"x"}
+_RETIRED_OPTIONAL = {"x", "at"}
 _FIELDS = {"format", "read", "write", "at", "seq", "parent", "nonce", "refs", "head", "object_format", "packs",
-           "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in", "log_base", "by"}
+           "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in", "log_base", "by", "x"}
 
 
 class TooLarge(ValueError):
@@ -267,8 +276,8 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
         wrote = body.get("write", 1)
         if not compressed and isinstance(wrote, int) and not isinstance(wrote, bool) and wrote <= WRITE_SUPPORTED:
             parse_canonical(lines[0])          # an entry this version could have written is written as this version writes it
-            for items, keys in ((body["packs"], _PACK_KEYS), (body["indexes"], _LISTED_KEYS), (body["retired"], _RETIRED_KEYS)):
-                if any(set(item) != keys for item in items):          # a key inside a record is as much a newer shape as one at the top: this version would drop it on its next write (round 8, R5-2c)
+            for items, keys, optional in ((body["packs"], _PACK_KEYS, _OPTIONAL_KEYS), (body["indexes"], _LISTED_KEYS, _OPTIONAL_KEYS), (body["retired"], _RETIRED_KEYS, _RETIRED_OPTIONAL)):
+                if any(not keys <= set(item) <= keys | optional for item in items):          # a key inside a record is as much a newer shape as one at the top: this version would drop it on its next write (round 8, R5-2c)
                     raise NewerFormat(f"log entry {seq} has a record with fields this version does not know: upgrade git-remote-seafile to use this repository")
         if body["seq"] != seq:
             raise LogDamaged(f"log entry {seq} says it is entry {body['seq']!r}")
@@ -280,6 +289,12 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             raise LogDamaged(f"log entry {seq} has a read or write version this tool cannot understand ({read!r}, {write!r})")
         if read > READ_SUPPORTED:
             raise NewerFormat(f"log entry {seq} needs a newer git-remote-seafile to be read (it asks for version {read}): upgrade it to use this repository")
+        for holder in (body, *body["packs"], *body["indexes"], *body["retired"]):
+            if EXTENSION in holder and not isinstance(holder[EXTENSION], dict):
+                raise LogDamaged(f"log entry {seq} has an extension (x) that is not an object")
+        for item in body["retired"]:
+            if "at" in item and (not isinstance(item["at"], int) or isinstance(item["at"], bool) or item["at"] < 0):
+                raise LogDamaged(f"log entry {seq} has a retired record with a time this tool cannot understand ({item['at']!r})")
         extra = set(body) - _FIELDS
         if extra and write <= WRITE_SUPPORTED:
             # A field this version does not know, in an entry that says an older writer may write it: not something any writer produces.
@@ -299,7 +314,7 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             refs=dict(body["refs"]), head=body["head"], object_format=body["object_format"],
             packs=tuple(Pack(p["name"], p["size"], p["sha256"]) for p in body["packs"]),
             indexes=tuple(Listed(i["name"], i["sha256"]) for i in body["indexes"]),
-            retired=of_writers(lambda: tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"]) for r in body["retired"]), ()),
+            retired=of_writers(lambda: tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"], r.get("at", 0)) for r in body["retired"]), ()),
             floor=of_writers(lambda: body["floor"], 0), lost=of_writers(lambda: tuple(body["lost"]), ()), broken=of_writers(lambda: tuple(body["broken"]), ()),
             seen=of_writers(lambda: _seen_list(body["seen"], newer=newer), None), taken_in=of_writers(lambda: tuple(body["taken_in"]), ()), log_base=body.get("log_base", 0), write=write, at=at,
             by=body["by"][:200] if isinstance(body.get("by"), str) else "",

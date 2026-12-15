@@ -176,6 +176,94 @@ class RepairDeletesOnlyWhatIsNotARecord(unittest.TestCase):
         self.assertTrue(cli_status._is_garbage(b'{"v":1,"kind":"layer"}'), "of this format and not valid in it: damage, or planted (round 4, F8)")
 
 
+class TheCanonicalGrammarOnThePage(unittest.TestCase):
+    """Round 8 (Opus F3): ``FORMAT_2_BYTES.md`` states the spelling; this holds the writer to the sentence, character by character."""
+
+    def test_the_escapes_the_page_names(self):
+        from git_remote_seafile import repolog
+        self.assertEqual(repolog.canonical_json("\x7f/\u00e9\U0001F600\b\x01\"\\\t"), '"\\u007f/\\u00e9\\ud83d\\ude00\\b\\u0001\\"\\\\\\t"')
+
+    def test_keys_are_in_code_point_order_not_utf16_order(self):
+        from git_remote_seafile import repolog
+        text = repolog.canonical_json({"\U0001F600": 1, "\uffff": 2})          # U+1F600 > U+FFFF: last by code point (JavaScript's UTF-16 order puts it first)
+        self.assertLess(text.index("uffff"), text.index("ud83d"))
+
+    def test_the_forms_the_page_forbids_are_refused_by_the_reader(self):
+        from git_remote_seafile import repolog
+        for bad in (b'{"a":"\\u00E9"}', b'{"a":"\\u000a"}', b'{"a":"\x7f"}', b'{"a":"\\/"}', b'{"a": 1}', b'{"a":-0}', b'{"a":1.0}'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                repolog.parse_canonical(bad)
+
+
+class TheTemporaryPrefixIsReserved(_Log):
+    """Round 8 (Opus 8.9): a later version's temporaries are ``tmp-<start>-<anything>``, swept by 0.12 below the floor, file or folder; nothing else is."""
+
+    def test_a_tmp_file_and_folder_below_the_floor_go_and_nothing_else(self):
+        self.client.upload_file(self.rid, REPO, "tmp-2-a.b_c", b"y", replace=False)
+        self.client.upload_file(self.rid, REPO, "tmp-9-later", b"y", replace=False)
+        self.client.upload_file(self.rid, REPO, "tmp-notanumber", b"y", replace=False)
+        self.client.upload_file(self.rid, REPO, "payload2-adopt-1-abcd0123", b"y", replace=False)          # a FILE of the adopt shape is not a staging folder: left
+        self.client.mkdir_p(self.rid, f"{REPO}/tmp-3-folder")
+        self.client.upload_file(self.rid, f"{REPO}/tmp-3-folder", "x", b"y", replace=False)
+        report = gc2.Report()
+        gc2._sweep_adopt_folders(self.client, self.rid, REPO, 5, report)
+        left = sorted(str(e["name"]) for e in self.client.list_dir(self.rid, REPO, fresh=True))
+        self.assertEqual(left, ["payload2-adopt-1-abcd0123", "tmp-9-later", "tmp-notanumber"])
+        self.assertEqual(report.swept, 2)
+
+
+class TheExtensionKeyAndTheRetiredTime(unittest.TestCase):
+    """Round 8 (Opus 8.1, 8.3): ``x`` is ignored wherever it stands, and a retired record carries the time it was added."""
+
+    @staticmethod
+    def entry(mutate=lambda body: None, retired=()):
+        import hashlib
+        import json
+        from git_remote_seafile import repolog
+        state = repolog.State(packs=(repolog.Pack("pack-aa-0-aaaaaaaa.pack", 1, "a" * 64),), retired=retired)
+        body = json.loads(repolog.encode(5, "0" * 64, state, "n" * 16).split(b"\n")[0])
+        mutate(body)
+        raw = repolog.canonical_json(body).encode("ascii")
+        return raw + b"\n" + hashlib.sha256(raw).hexdigest().encode("ascii") + b"\n"
+
+    def test_x_is_read_and_ignored_in_the_entry_and_in_every_record(self):
+        from git_remote_seafile import repolog
+
+        def add(body):
+            body["x"] = {"note": [1]}
+            body["packs"][0]["x"] = {"a": 1}
+            body["retired"][0]["x"] = {}
+        keep = (repolog.Retired("replaced-1-aaaaaaaa", "b" * 64, "replaced", 4),)
+        _digest, _parent, state = repolog._decode(self.entry(add, keep), 5)
+        self.assertEqual(state.packs[0].name, "pack-aa-0-aaaaaaaa.pack")
+        self.assertEqual(state.retired[0].name, "replaced-1-aaaaaaaa")
+
+    def test_x_that_is_not_an_object_is_damage_and_an_unknown_key_is_still_newer(self):
+        from git_remote_seafile import repolog
+        with self.assertRaises(repolog.LogDamaged):
+            repolog._decode(self.entry(lambda body: body.__setitem__("x", 1)), 5)
+        with self.assertRaises(repolog.LogDamaged):
+            repolog._decode(self.entry(lambda body: body["packs"][0].__setitem__("x", [])), 5)
+        with self.assertRaises(repolog.NewerFormat):
+            repolog._decode(self.entry(lambda body: body["packs"][0].__setitem__("y", {})), 5)
+
+    def test_a_retired_record_is_stamped_when_added_and_keeps_its_time_after(self):
+        import json
+        from git_remote_seafile import repolog
+        added = repolog.Retired("replaced-1-aaaaaaaa", "b" * 64, "replaced", 5)
+        older = repolog.Retired("replaced-0-bbbbbbbb", "c" * 64, "removed", 2)
+        body = json.loads(repolog.encode(5, "0" * 64, repolog.State(retired=(added, older)), "n" * 16).split(b"\n")[0])
+        self.assertGreater(body["retired"][0]["at"], 0)
+        self.assertNotIn("at", body["retired"][1], "a record with no recorded time does not get this entry's")
+        stamped = repolog.Retired("replaced-2-cccccccc", "d" * 64, "replaced", 2, 1234)
+        body = json.loads(repolog.encode(6, "0" * 64, repolog.State(retired=(stamped,)), "n" * 16).split(b"\n")[0])
+        self.assertEqual(body["retired"][0]["at"], 1234)
+        state = repolog._decode(self.entry(retired=(stamped,)), 5)[2]
+        self.assertEqual(state.retired[0].at, 1234)
+        with self.assertRaises(repolog.LogDamaged):
+            repolog._decode(self.entry(lambda b: b["retired"][0].__setitem__("at", -1), (stamped,)), 5)
+
+
 class AnUnfinishedCopyFolderIsSweptBelowTheFloor(_Log):
     def test_only_a_staging_folder_that_started_below_the_floor_goes(self):
         for start in (3, 9):

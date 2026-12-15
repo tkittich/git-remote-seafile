@@ -379,7 +379,9 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         _sweep_adopt_folders(client, repo_id, base, head.state.floor, report)
 
 
-_ADOPT = re.compile(r"payload2-adopt-(\d+)-[0-9a-f]{8}")
+#: A temporary a writer leaves in the repository's own folder when it dies: ``payload2-adopt-<start>-<8 hex>`` (0.12.0) and, reserved for every later temporary, ``tmp-<start>-<anything>``.  ``<start>`` is the
+#: log number the writer had seen: below the floor no entry can name anything in it, so a file or folder of this shape is swept like an unnamed upload (FORMAT_2_BYTES.md, 3).
+_ADOPT = re.compile(r"(?:payload2-adopt-(\d+)-[0-9a-f]{8}|tmp-(\d+)-[0-9a-zA-Z._-]+)")
 
 
 def _sweep_adopt_folders(client: SeafileClient, repo_id: str, base: str, floor: int, report: Report) -> None:
@@ -392,7 +394,11 @@ def _sweep_adopt_folders(client: SeafileClient, repo_id: str, base: str, floor: 
     for entry in top:
         name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
         match = _ADOPT.fullmatch(name)
-        if match and entry.get("type") == "dir" and int(match.group(1)) < floor and _delete(client, repo_id, f"{base}/{name}/", report):
+        if not match:
+            continue
+        start = int(match.group(1) or match.group(2))
+        folder = entry.get("type") == "dir"
+        if start < floor and (folder or name.startswith("tmp-")) and _delete(client, repo_id, f"{base}/{name}" + ("/" if folder else ""), report):          # a ``payload2-adopt`` file is not ours: never swept
             report.swept += 1
 
 

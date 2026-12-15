@@ -335,13 +335,23 @@ class TheWayFrom011(_Old):
         """Round 8 (W167 row 2): a copy the server numbered is still the object; its pin must not be forgotten on the exact name alone."""
         from git_remote_seafile.blob import cli_setup
         ref = refs.full("sha256:" + "ab" * 32)
-        client = mock.Mock()
-        client.list_dir_checked.return_value = [{"name": ref.hex + " (1)", "type": "file"}]
-        store = mock.Mock(client=client, repo_id="r")
-        store.blob_dir.return_value = "/s/blobs/ab"
-        self.assertFalse(cli_setup._really_gone(store, ref))
-        client.list_dir_checked.return_value = [{"name": "other", "type": "file"}]
-        self.assertTrue(cli_setup._really_gone(store, ref))
+        class _Client:
+            names: "list[str]" = []
+
+            def list_dir_checked(self, repo_id, folder, fresh=False):
+                return [{"name": n, "type": "file"} for n in self.names]
+
+        class _Store:
+            client, repo_id = _Client(), "r"
+
+            @staticmethod
+            def blob_dir(hex_):
+                return "/s/blobs/ab"
+
+        _Client.names = [ref.hex + " (1)"]
+        self.assertFalse(cli_setup._really_gone(_Store(), ref))
+        _Client.names = ["other"]
+        self.assertTrue(cli_setup._really_gone(_Store(), ref))
 
     def test_a_pin_with_an_object_no_name_holds_is_kept(self):
         x = self.old_put("x.txt", b"pinned bytes")
