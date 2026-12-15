@@ -140,7 +140,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
                 rescued += 1
                 present[h] = size
                 continue
-            problems.append(f"an object a layer names is gone: {where[h]} ({h[:12]})")
+            problems.append(f"an object a layer names is not under its name and could not be brought back: {where[h]} ({h[:12]}); it may still be in the library's trash (a Note above says when that could not be searched): look there before treating it as lost")
         elif present[h] != size:
             problems.append(f"{where[h]} is stored with {present[h]} bytes and the layer says {size}")
     if deep:

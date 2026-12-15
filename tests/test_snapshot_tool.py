@@ -6430,6 +6430,19 @@ class AnUnreadableLockIsNotAnEmptyOne(_SnapshotFixture):
         self.assertTrue(lock.exists())
 
 
+class ALockFileThatIsNotUtf8(_SnapshotFixture):
+    """Round 8 (R5-11): a lock file holding bytes that are not UTF-8 raised ``UnicodeDecodeError`` out of the run instead of being read as a lock nobody can name."""
+
+    def test_the_next_run_does_not_crash_on_it(self):
+        self.assertEqual(self.snapshot("--dry-run")[0], 0)
+        lock = self.vault / ".git" / "seafile-snapshot.lock"
+        lock.write_bytes(b"\xff\xfe\x80 not text")
+        from git_remote_seafile.snapshot import lock as lock_mod
+        held = lock_mod.VaultLock(self.vault / ".git")
+        self.assertIsNone(held.holder())
+        held._reclaim_if_stale()          # decides, does not raise
+
+
 class RecycledPidLockTests(_SnapshotFixture):
     """A crashed run's pid, later held by something else, must not block every later run."""
 

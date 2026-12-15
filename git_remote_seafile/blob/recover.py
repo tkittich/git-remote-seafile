@@ -171,7 +171,9 @@ def _revert_one(store: "Store", folder: str, sha: str, hit: dict) -> bool:
     try:
         resp = client.session.put(f"{client.server_url}/api2/repos/{store.repo_id}/file/revert/", params={"p": f"{folder}/{name}"},
                                   data={"commit_id": hit["commit_id"], "p": f"{folder}/{name}"}, timeout=client.timeout)
-    except Exception:  # noqa: BLE001 - a second chance only: the caller reports "bytes gone"
+    except Exception as exc:  # noqa: BLE001 - a second chance only; said, so the caller's "could not be brought back" is not read as "lost"
+        sys.stderr.write(f"Note: restoring {name} from the library's trash failed ({type(exc).__name__}); it may still be there: run it again\n")
+        sys.stderr.flush()
         return False
     if resp.status_code != 200:
         return False

@@ -197,7 +197,7 @@ class TheClocks(_Cli):
         self.machine.now = lambda: 4_000_000_000                                         # this machine's clock is 30 years fast
         code, out, err = self.sf("status", "--verify")
         self.assertNotEqual(code, 0, out + err)
-        self.assertIn("an object a layer names is gone", out + err)
+        self.assertIn("an object a layer names is not under its name and could not be brought back", out + err)
 
 
 class TheUndoAnswer(_Cli):

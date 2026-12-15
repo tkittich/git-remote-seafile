@@ -8,7 +8,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-
+from .. import numbering
 from ..client import SeafileAPIError
 from . import freshness, names, overlay_hk as hk_mod, overlay_ops, settings as settings_mod
 from . import record as record_mod
@@ -102,8 +102,8 @@ def _really_gone(store: Store, ref: Any) -> bool:
     """A second, direct look at one object: its folder listed again, and a folder that will not list counts only when its parent does not show it either."""
     folder = store.blob_dir(ref.hex)
     listed = store.client.list_dir_checked(store.repo_id, folder, fresh=True)
-    if listed is not None:
-        return not any(entry.get("name") == ref.hex for entry in listed)
+    if listed is not None:          # a tombstone or a numbered copy is still the object (round 8, W167 row 2)
+        return not any(entry.get("name") == ref.hex or numbering.original_of(str(entry.get("name", ""))) == ref.hex for entry in listed)
     above = store.client.list_dir_checked(store.repo_id, folder.rsplit("/", 1)[0], fresh=True)
     return above is not None and not any(entry.get("name") == ref.hex[:2] for entry in above)
 

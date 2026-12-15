@@ -272,6 +272,9 @@ _GIT_REPO_ENV_VARS = (
     "GIT_NAMESPACE",
     "GIT_PREFIX",
     "GIT_CEILING_DIRECTORIES",
+    "GIT_CONFIG_PARAMETERS",          # what a parent git passes down: it can change what this child does (round 8, W167 row 10)
+    "GIT_CONFIG_COUNT",
+    "GIT_IMPLICIT_WORK_TREE",
 )
 
 

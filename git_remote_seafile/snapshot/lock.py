@@ -73,7 +73,7 @@ def process_start_token(pid: int) -> str | None:
             started = _run_text(["ps", "-o", "lstart=", "-p", str(pid)])          # macOS has no /proc: the start time ps prints tells a recycled pid
             # one word: the lock record is split on spaces, and a date in it moved the month into the machine's place, so no lock was ever reclaimed
             return "_".join(started.split()) or None
-        stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8", errors="replace")
         # the command name is in parentheses and may hold spaces: split after it
         fields = stat_line.rpartition(")")[2].split()
         return fields[19]  # field 22 of proc(5): start time in clock ticks since boot
@@ -251,7 +251,7 @@ class VaultLock:
 
     def _holder(self) -> tuple[str, int, str | None] | None:
         try:
-            text = self.path.read_text(encoding="utf-8").strip()
+            text = self.path.read_text(encoding="utf-8", errors="replace").strip()
         except OSError:
             return None
         parts = text.split()
@@ -265,7 +265,7 @@ class VaultLock:
     def _from_elsewhere(self) -> bool:
         """The lock names a machine, and it is not this one.  An older version's lock names none."""
         try:
-            parts = self.path.read_text(encoding="utf-8").split()
+            parts = self.path.read_text(encoding="utf-8", errors="replace").split()
         except OSError:
             return False
         mine = machine_token()
@@ -286,7 +286,7 @@ class VaultLock:
         except OSError:
             return False
         try:
-            text = aside.read_text(encoding="utf-8").strip().split()
+            text = aside.read_text(encoding="utf-8", errors="replace").strip().split()
             same = len(text) >= 2 and (text[0], int(text[1]), text[2] if len(text) > 2 else None) == holder
         except (OSError, ValueError):
             same = False
@@ -309,7 +309,7 @@ class VaultLock:
             # written immediately after creation, so a fresh unparseable lock
             # may be a run mid-write -- require some age before reclaiming.
             try:
-                self.path.read_text(encoding="utf-8")
+                self.path.read_text(encoding="utf-8", errors="replace")
             except OSError:          # a file that exists and cannot be read may be a live run's (another account, a private umask): never judged empty and taken
                 return False
             try:

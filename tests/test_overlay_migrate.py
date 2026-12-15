@@ -331,6 +331,18 @@ class TheWayFrom011(_Old):
         self.assertIn("forgot the 0.11 pin keep: 1 object it named are not in the store", out)
         self.assertEqual(self.pin_files(), [])
 
+    def test_an_object_held_as_a_numbered_copy_is_not_really_gone(self):
+        """Round 8 (W167 row 2): a copy the server numbered is still the object; its pin must not be forgotten on the exact name alone."""
+        from git_remote_seafile.blob import cli_setup
+        ref = refs.full("sha256:" + "ab" * 32)
+        client = mock.Mock()
+        client.list_dir_checked.return_value = [{"name": ref.hex + " (1)", "type": "file"}]
+        store = mock.Mock(client=client, repo_id="r")
+        store.blob_dir.return_value = "/s/blobs/ab"
+        self.assertFalse(cli_setup._really_gone(store, ref))
+        client.list_dir_checked.return_value = [{"name": "other", "type": "file"}]
+        self.assertTrue(cli_setup._really_gone(store, ref))
+
     def test_a_pin_with_an_object_no_name_holds_is_kept(self):
         x = self.old_put("x.txt", b"pinned bytes")
         pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])

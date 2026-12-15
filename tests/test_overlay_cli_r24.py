@@ -312,7 +312,7 @@ class TheStatusIsHonest(_R24):
         del self.stub.files[self.rid][f"{self.store.root}/blobs/{old[:2]}/{old}"]
         code, out, _e = self.sf("status", "--verify")
         self.assertEqual(code, 1)
-        self.assertIn("an object a layer names is gone: a.txt", out)
+        self.assertIn("an object a layer names is not under its name and could not be brought back: a.txt", out)
 
     def test_repair_with_dry_run_deletes_nothing(self):                                                      # A8, C12
         self.write("a.txt")
