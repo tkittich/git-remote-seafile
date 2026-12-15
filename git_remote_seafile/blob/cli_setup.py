@@ -40,6 +40,8 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     stores = data["stores"]
     for n, e in stores.items():
         if e["address"] == args.address:
+            if args.store and args.store != n:
+                raise Refusal("already", f"{args.address} is already set up here as store {n}, not {args.store}", f"sfblob status --store {n}")
             p.line(f"store {n} is already set up here ({args.address})")
             p.result({"store": n, "created": False})
             return 0
@@ -241,6 +243,8 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 # ---- root ---------------------------------------------------------------------------------------------------------------------------------------------
 def cmd_root(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if args.remove:
+        if args.name not in m.roots.load():          # "is forgotten", exit 0, of a mistyped name (scan G3)
+            raise Refusal("missing", f"this machine has no root named {args.name}", "sfblob status lists the roots")
         if args.dry_run:
             p.line(f"would forget {args.name} on this machine; nothing is changed")
             p.result({"root": args.name, "removed": False, "dry_run": True})

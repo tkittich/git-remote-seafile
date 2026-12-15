@@ -169,10 +169,13 @@ class Roots:
         roots[name] = os.path.realpath(folder)
         self._save(roots)
 
-    def remove(self, name: str) -> None:
+    def remove(self, name: str) -> bool:
+        """Forget a root; ``False`` when this machine has none of that name."""
         roots = self.load()
-        if roots.pop(name, None) is not None:
-            self._save(roots)
+        if roots.pop(name, None) is None:
+            return False
+        self._save(roots)
+        return True
 
     def _save(self, roots: "dict[str, str]") -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)

@@ -716,6 +716,7 @@ Found by the independent review of the payload move (2026-12-12; class letters f
 | W143 | `repair` judged a list file that was listed and would not download as damaged, and rebuilt the index; an unreadable retired list was passed over unsaid, so "this clone does not have their objects either" (D). Scan of 2026-12-14 | FIXED (0.12) | `test_repair2::Repair2Tests::test_a_list_that_is_listed_and_does_not_download_is_not_damage`, `test_repair2::Repair2Tests::test_a_retired_list_that_cannot_be_read_is_said` |
 | W144 | `doctor --accept-rollback` could not restart the retired lists' month and exited 0: a later `gc` deletes what the restored library needs (I, N). Scan V12 | FIXED (0.12) | `test_helper_log::RefusalTests::test_a_month_that_could_not_be_restarted_fails_the_command` |
 | W145 | A repository git refused to read counted as "not inside a clone", which switches the rollback check off (D). Scan of 2026-12-14 | FIXED (0.12) | `test_helper_log::RefusalTests::test_a_repository_git_will_not_read_does_not_switch_the_rollback_check_off` |
+| W146 | `sfblob` accepted and ignored: paths with `undo --at`, filters with `ls --deleted`, everything with `status --paths`, `--at`/`--overwrite` with a `sha256:` reference, `init --store` of a store already set up; `root NAME --remove` of an unknown name said "is forgotten"; `status --verify` over newer-version records exited 0 (I). Scan G3, G6 | FIXED (0.12) | `test_overlay_cli::WhatCannotTakeEffectIsRefused` |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

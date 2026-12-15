@@ -16,7 +16,7 @@ import sys
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 import requests
 
@@ -131,6 +131,30 @@ REMOVED_VERBS = {
 }
 
 
+def _hashes(args: argparse.Namespace) -> bool:
+    return any(x.startswith("sha256:") for x in args.paths)
+
+
+#: ``(verb, when, the options that then do nothing, what to say)``: a typed option that cannot take effect is refused, in one place (scan G6: each was accepted and dropped).
+NOT_WITH: "tuple[tuple[str, Callable[[argparse.Namespace], Any], tuple[str, ...], str], ...]" = (
+    ("undo", lambda a: a.at, ("paths",), "--at ID undoes that delete, so it takes no {}: give one or the other"),
+    ("ls", lambda a: a.deleted, ("path", "history", "at", "long"), "--deleted lists what can still be undone, and takes no {}"),
+    ("status", lambda a: a.paths, ("store", "verify", "deep", "subset", "repair", "accept_revert"), "--paths only says where this machine keeps its files, and takes no {}"),
+    ("get", _hashes, ("at", "overwrite"), "a sha256: reference names the bytes themselves, and takes no {}"),
+    ("cat", _hashes, ("at",), "a sha256: reference names the bytes themselves, and takes no {}"),
+)
+
+
+def _refuse_what_would_be_ignored(args: argparse.Namespace) -> None:
+    for verb, when, options, words in NOT_WITH:
+        if args.verb != verb or not when(args):
+            continue
+        typed = [name for name in options if getattr(args, name, None) not in (None, False, "", [])]
+        if typed:
+            named = ", ".join(name if name in ("path", "paths") else "--" + name.replace("_", "-") for name in typed)
+            raise Refusal("usage", words.format(named), f"sfblob {verb} --help", EXIT_USAGE)
+
+
 def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO | None" = None) -> int:
     out, err = out or sys.stdout, err or sys.stderr
     if argv and argv[0] in REMOVED_VERBS:
@@ -145,6 +169,7 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
         command = COMMANDS[args.verb]
         if args.dry_run and not command.dry_run:
             raise Refusal("no-dry-run", f"`{args.verb}` has no --dry-run: nothing was done", "`sfblob status` shows what is due to be freed", EXIT_USAGE)
+        _refuse_what_would_be_ignored(args)
         m.dry_run = bool(args.dry_run)
         code = command.run(m, p, args)
         p.finish(code)

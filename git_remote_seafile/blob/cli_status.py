@@ -377,6 +377,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             raise Refusal("usage", "--subset goes with --verify or --deep", "sfblob status --verify --subset 3/30")
         if args.verify or args.deep:
             problems = _verify(m, p, doc, bool(args.deep), _subset_of(args.subset), bool(args.dry_run))
+            if doc["too_new"]:          # "verified N objects", exit 0, while ``get`` exits 4: what the newer records name was not looked at (scan G3)
+                problems.append("records written by a newer version were not checked: upgrade git-remote-seafile to verify this store")
             for pr in problems:
                 p.line(f"  PROBLEM: {pr}")
             wrong = wrong or bool(problems)

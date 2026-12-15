@@ -352,6 +352,52 @@ class WhatCannotBeReadIsNotEmpty(_Cli):
         self.assertIn("space last freed: unknown (the freeing runs cannot be listed)", out)
 
 
+class WhatCannotTakeEffectIsRefused(_Cli):
+    """Scan of 2026-12-14, blob G3 and G6 (W146): accepted, ignored, exit 0."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.write("keep.txt", b"k")
+        self.ok("put", "keep.txt")
+
+    def test_each_combination_in_the_table_is_refused_with_its_options_named(self):
+        for argv, named in ((("undo", "keep.txt", "--at", "abc123"), "paths"), (("ls", "keep.txt", "--deleted", "--long"), "path, --long"),
+                            (("status", "--paths", "--verify"), "--verify"), (("get", "sha256:abcdef12", "-o", "x", "--overwrite"), "--overwrite"),
+                            (("cat", "sha256:abcdef12", "--at", "1d"), "--at")):
+            with self.subTest(argv=argv):
+                code, out, err = self.sf(*argv)
+                self.assertNotEqual(code, 0, (out, err))
+                self.assertIn(named, out + err)
+                self.assertNotIn("Traceback", out + err)
+
+    def test_every_verb_in_the_table_exists_and_has_those_options(self):
+        parser = overlay_cli._parser()
+        verbs = next(a for a in parser._actions if a.dest == "verb").choices
+        for verb, _when, options, words in overlay_cli.NOT_WITH:
+            dests = {a.dest for a in verbs[verb]._actions}
+            self.assertEqual(sorted(set(options) - dests), [], verb)
+            self.assertIn("{}", words)
+
+    def test_a_root_this_machine_does_not_have_is_not_forgotten(self):
+        code, out, err = self.sf("root", "wrok", "--remove")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("this machine has no root named wrok", out + err)
+
+    def test_init_with_another_name_for_a_store_already_set_up_is_refused(self):
+        code, out, err = self.sf("init", ADDRESS, "--store", "other")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("already set up here as store lib, not other", out + err)
+
+    def test_verify_of_a_store_with_records_it_cannot_read_is_not_a_clean_bill(self):
+        from git_remote_seafile.blob import format_v1
+
+        with mock.patch.object(format_v1, "decode", side_effect=format_v1.TooNew("newer")):
+            code, out, err = self.sf("status", "--verify")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("were not checked", out + err)
+
+
 class ARefusedDeleteIsNotNothingDue(_Cli):
     def test_free_says_so_and_exits_one(self):
         from git_remote_seafile.blob import overlay_hk

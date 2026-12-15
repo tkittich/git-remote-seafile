@@ -212,6 +212,10 @@ M = [
     ('git_remote_seafile/repair2.py', '            say(f"a retired list could not be read ({exc})', '            str(f"a retired list could not be read ({exc})', 'tests.test_repair2.Repair2Tests.test_a_retired_list_that_cannot_be_read_is_said'),
     ('git_remote_seafile/remote2.py', '            raise repolog.PartlyDone(', '            return text\n            raise repolog.PartlyDone(', 'tests.test_helper_log.RefusalTests.test_a_month_that_could_not_be_restarted_fails_the_command'),
     ('git_remote_seafile/remote2.py', '        if repository_at(Path.cwd()):', '        if False:', 'tests.test_helper_log.RefusalTests.test_a_repository_git_will_not_read_does_not_switch_the_rollback_check_off'),
+    ('git_remote_seafile/blob/overlay_cli.py', '        _refuse_what_would_be_ignored(args)\n', '', 'tests.test_overlay_cli.WhatCannotTakeEffectIsRefused'),
+    ('git_remote_seafile/blob/cli_setup.py', '        if args.name not in m.roots.load():', '        if False:', 'tests.test_overlay_cli.WhatCannotTakeEffectIsRefused'),
+    ('git_remote_seafile/blob/cli_setup.py', '            if args.store and args.store != n:', '            if False:', 'tests.test_overlay_cli.WhatCannotTakeEffectIsRefused'),
+    ('git_remote_seafile/blob/cli_status.py', '            if doc["too_new"]:          # "verified N objects"', '            if False:          # "verified N objects"', 'tests.test_overlay_cli.WhatCannotTakeEffectIsRefused'),
 ]
 
 only = sys.argv[1:]
