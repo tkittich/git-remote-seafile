@@ -521,11 +521,11 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     """Do it.  Returns a sentence for the person; raises :class:`UpgradeError` when it cannot go on.  *confirm* is asked, before the lock and the rename that cannot be undone, whether to
     go on when branches are already missing objects (the walk has read every pack by then); ``None`` goes on after saying so."""
     base = repo_path.rstrip("/")
-    require_folder(client, repo_id, base)
     state, lines = describe(client, repo_id, base)
     if state == "upgraded":
         return lines[0]
     if state == "empty":
+        require_folder(client, repo_id, base)          # "nothing there" is also what a folder that does not exist looks like
         return lines[0]
     if state == "strays":
         if check_only:

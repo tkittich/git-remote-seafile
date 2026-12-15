@@ -653,8 +653,9 @@ def _cmd_upgrade(rest: list[str]) -> int:
         return _upgrade_all(positional[0], rest)
     try:
         helper = RemoteHelper("upgrade", positional[0])
-        upgrade2.require_folder(helper.client, helper.repo_id, helper.repo_path.rstrip("/"))
         state, lines = upgrade2.describe(helper.client, helper.repo_id, helper.repo_path)
+        if state == "empty":
+            upgrade2.require_folder(helper.client, helper.repo_id, helper.repo_path.rstrip("/"))
     except Exception as ex:
         return _error(f"Could not look at {mask_url(positional[0])}: {ex}")
     print("\n".join(lines))
