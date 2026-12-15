@@ -26,6 +26,7 @@ import hashlib
 import io
 import json
 import os
+import random
 import pathlib
 import re
 import shutil
@@ -6428,6 +6429,97 @@ class AnUnreadableLockIsNotAnEmptyOne(_SnapshotFixture):
             held = lock_mod.VaultLock(self.vault / ".git")
             self.assertFalse(held._reclaim_if_stale())
         self.assertTrue(lock.exists())
+
+
+class DefaultExcludesNeverDropWhatGitHolds(_SnapshotFixture):
+    """Round 8 (Opus 6.2; class K): ``--default-excludes`` is a guess about reproducible output, and a committed file is never output.
+
+    Sources are generated from a seed: committed files and nested repositories (committed files in them) under every recommended name, at depths 0 to 3, inside one another, in a source that is
+    a repository or only a folder.  Whatever git holds in any of them must be in the snapshot: saying that a file was left out does not make it saved.  Four earlier finds (W161, W162,
+    W172 and the one before) were this one property, found one shape at a time.
+    """
+
+    NAMES = ("node_modules", "venv", ".venv", "__pycache__", "dist", "build")
+
+    KINDS = ("committed", "nested", "nested-in-nested", "in-package", "ignored")
+
+    def _make(self, rng: "random.Random", root: pathlib.Path, seed: int) -> "set[str]":
+        """Build a source in *root*; return what git holds in it (outer repository and every nested one), as paths below *root*."""
+        def repo(folder: pathlib.Path) -> None:
+            folder.mkdir(parents=True, exist_ok=True)
+            _git(folder, "init", "-q", "-b", "main", ".")
+            _git(folder, "config", "user.email", "dev@example.com")
+            _git(folder, "config", "user.name", "Dev")
+
+        def put(folder: pathlib.Path, name: str) -> pathlib.Path:
+            folder.mkdir(parents=True, exist_ok=True)
+            (folder / name).write_bytes(f"{rng.random()}\n".encode())
+            return folder / name
+
+        outer_is_repo = (seed // len(self.KINDS)) % 2 == 0          # seeds 0 to 9 give every recommended name every kind of site, in a source that is a repository and in one that is not
+        if outer_is_repo:
+            repo(root)
+        else:
+            root.mkdir(parents=True, exist_ok=True)
+        put(root, "README.md")
+        repos = [root] if outer_is_repo else []
+        for i, name in enumerate(self.NAMES + ("x.pyc",)):
+            where = root / "/".join(rng.choice("abc") for _ in range(rng.randint(0, 2)))
+            site = where / name
+            kind = self.KINDS[(i + seed) % len(self.KINDS)]
+            if name == "x.pyc":
+                put(where, name)
+                kind = "committed"
+            elif kind == "committed":
+                put(site / rng.choice(("m", "m/n")), "keep.py")
+            elif kind == "nested":
+                repo(site)
+                put(site / "src", "app.py")
+                repos.append(site)
+            elif kind == "in-package":          # a checkout inside the folder the recommended name stands for (a fork cloned into ``node_modules``)
+                repo(site / "pkg")
+                put(site / "pkg", "index.js")
+                repos.append(site / "pkg")
+            elif kind == "nested-in-nested":
+                repo(site)
+                put(site, "lib.py")
+                repos.append(site)
+                inner = site / "vendor" / "inner"
+                repo(inner)
+                put(inner / "node_modules" / "pkg", "i.js")
+                repos.append(inner)
+            else:
+                put(site, "junk.js")
+                (where / ".gitignore").write_bytes(f"{name}/\n".encode())
+        # what each repository holds: its own files that are not inside a nested repository of it (that one commits them)
+        held: "set[str]" = set()
+        for folder in sorted(repos, key=lambda p: len(p.parts), reverse=True):
+            inside = [r for r in repos if r != folder and folder in r.parents]
+            skip = {str(r.relative_to(folder)).replace(os.sep, "/") for r in inside}
+            names = [p.relative_to(folder).as_posix() for p in folder.rglob("*") if p.is_file() and ".git" not in p.relative_to(folder).parts]
+            for n in names:
+                if any(n == k or n.startswith(k + "/") for k in skip):
+                    continue
+                if _git(folder, "check-ignore", "-q", n).returncode == 0:
+                    continue
+                _git(folder, "add", "-f", n) if "node_modules" in n or "build" in n or "dist" in n or "venv" in n or n.endswith(".pyc") or "__pycache__" in n else _git(folder, "add", n)
+            _git(folder, "commit", "-qm", "files", "--allow-empty")
+            for tracked in _git(folder, "ls-files").stdout.split("\n"):
+                if tracked:
+                    held.add((folder / tracked).relative_to(root).as_posix())
+        return held
+
+    def test_what_git_holds_is_in_the_snapshot(self):
+        for seed in range(int(os.environ.get("GRS_PROPERTY_SEEDS", "10"))):          # more with the variable set: a longer search, run when the rules change
+            with self.subTest(seed=seed):
+                root = self.tmp / f"gen{seed}"
+                held = self._make(random.Random(seed), root, seed)
+                vault = self.tmp / f"vault{seed}"
+                rc, out, err = self.run_tool("--source", root, "--vault", vault, "--default-excludes", "--no-push")
+                tree = set(_git(vault, "ls-tree", "-r", "--name-only", BRANCH).stdout.split()) if (vault / ".git").exists() else set()
+                missing = sorted(held - tree)
+                self.assertEqual(rc, 0, out + err)
+                self.assertEqual(missing, [], f"seed {seed}: git holds files that the snapshot lacks (a recommended exclude is a guess, and a committed file is not output)\n{out}{err}")
 
 
 class ALockFileThatIsNotUtf8(_SnapshotFixture):

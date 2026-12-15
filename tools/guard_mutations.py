@@ -256,6 +256,8 @@ M = [
     ('git_remote_seafile/repolog.py', '        if isinstance(wrote, int) and not isinstance(wrote, bool) and wrote <= WRITE_SUPPORTED:', '        if not compressed and isinstance(wrote, int) and not isinstance(wrote, bool) and wrote <= WRITE_SUPPORTED:', 'tests.test_round3_format.TheExtensionKeyAndTheRetiredTime.test_an_entry_stored_gzip_compressed_must_be_in_the_canonical_spelling_too'),
     ('git_remote_seafile/lists2.py', '                body = repolog.parse_canonical(repolog.inflate(data, MAX_LIST_BYTES))', '                body = __import__("json").loads(repolog.inflate(data, MAX_LIST_BYTES))', 'tests.test_round3_format.AGzipEntryAndListAreReadByThisVersion.test_a_gzipped_list_is_read_against_the_hash_of_its_stored_bytes_and_a_non_text_name_is_refused'),
     ('git_remote_seafile/repolog.py', 'packs=tuple(Pack(p["name"], p["size"], p["sha256"], _kept(p)) for p in body["packs"]),', 'packs=tuple(Pack(p["name"], p["size"], p["sha256"]) for p in body["packs"]),', 'tests.test_round3_format.TheExtensionKeyAndTheRetiredTime.test_x_is_read_and_ignored_in_the_entry_and_in_every_record'),
+    ('git_remote_seafile/snapshot/cli_checks.py', '            held = next((path for path in tracked if stage.exclude_matches(path, pattern)), None)', '            held = None', 'tests.test_snapshot_tool.DefaultExcludesNeverDropWhatGitHolds'),
+    ('git_remote_seafile/snapshot/embedded.py', '            found.extend(f"{rel}/{path}" for path in _tracked_of_nested(Path(dirpath), rel))', '            pass', 'tests.test_snapshot_tool.DefaultExcludesNeverDropWhatGitHolds'),
 ]
 
 only = sys.argv[1:]
