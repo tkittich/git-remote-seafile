@@ -73,10 +73,11 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
         due = {h: size for h, size in due.items() if h in present}
     except (StoreError, SeafileAPIError):
         pass                                                            # not listable now: the records' answer stands
+    runs_unread = False
     try:
         runs = runs_mod.runs(store)
     except (StoreError, SeafileAPIError):
-        runs = {}
+        runs, runs_unread = {}, True          # said as unknown, never as "never"
     last = max((r.finished for r in runs.values() if r.finished is not None), default=None)
     dead = sum(1 for r in runs.values() if r.finished is None)
     expired = sum(1 for pf in st.pending if now > pf.mtime + pf.obj["ttl"] + ov.DRIFT)
@@ -93,7 +94,7 @@ def _store_status(m: Machine, name: str, entry: "dict[str, Any]") -> "dict[str, 
         reverted = None                                                 # old news: only a restore inside RESTORE_QUIET (a week) is said
     return {"store": name, "address": entry["address"], "staging": _staging(store), "files": len(view), "objects": len(unique), "bytes": sum(unique.values()),
             "quota": quota, "reverted": reverted, "due": {"objects": len(due), "bytes": sum(due.values())}, "largest": sorted(by_top.items(), key=lambda kv: -kv[1])[:3], "layers": len(st.valid_layers()), "late": len(st.late_layers()), "late_kept": len([x for x in st.late_layers() if x.id not in st.replaced_layers()]) + len(st.late_undos()), "deleted": rows,
-            "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
+            "runs_unread": runs_unread, "wait": wait, "history_days": days, "history_ok": ok, "history_note": "" if ok else why, "last_run": last, "dead_runs": dead, "pending": len(st.pending), "pending_expired": expired,
             "invalid": [{"path": pth, "size": size, "listed": t, "ours": fmt.parse_path(pth) is not None} for pth, size, t in st.invalid_files], "too_new": st.too_new, "_st": st, "_store": store, "_writer": writer, "_sess": sess}
 
 
@@ -334,7 +335,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.line(f"  quota: {_size(doc['quota'][0])} of {_size(doc['quota'][1])} used")
         if doc["reverted"] is not None:
             p.note(f"Note: the library was restored to an older state on {overlay_ops.iso(doc['reverted'])}: nothing can be freed for a week after that")
-        last = overlay_ops.iso(doc["last_run"]) if doc["last_run"] else "never"
+        last = overlay_ops.iso(doc["last_run"]) if doc["last_run"] else "unknown (the freeing runs cannot be listed)" if doc["runs_unread"] else "never"
         p.line(f"  space last freed: {last}; wait {_show_wait(doc['wait'])}; the library keeps history for "
                + ("all time" if doc["history_days"] == -1 else ("an unknown time" if doc["history_days"] is None else f"{doc['history_days']} days")))
         if doc["history_note"]:

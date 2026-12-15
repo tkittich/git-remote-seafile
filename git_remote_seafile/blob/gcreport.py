@@ -65,7 +65,7 @@ def scan(store: "Store") -> Report:
         if entry.get("type") != "dir":
             report.foreign.append(f"pins/{name}")
         else:
-            for inner in store._list(f"{store.root}/pins/{name}"):
+            for inner in store._list_listed(f"{store.root}/pins/{name}"):
                 if inner.get("type") == "dir":
                     report.foreign.append(f"pins/{name}/{inner.get('name', '')}")
     for fan in sorted(store._list(f"{store.root}/blobs"), key=lambda e: str(e.get("name", ""))):
@@ -73,7 +73,7 @@ def scan(store: "Store") -> Report:
         if fan.get("type") != "dir" or not _FANOUT.fullmatch(fan_name):
             report.foreign.append(f"blobs/{fan_name}")
             continue
-        for entry in store._list(f"{store.root}/blobs/{fan_name}"):
+        for entry in store._list_listed(f"{store.root}/blobs/{fan_name}"):
             name, size = str(entry.get("name", "")), entry.get("size")
             size = size if isinstance(size, int) and not isinstance(size, bool) else 0
             if entry.get("type") == "dir":

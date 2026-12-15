@@ -509,12 +509,19 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
     return "old", lines
 
 
+def require_folder(client: SeafileClient, repo_id: str, base: str) -> None:
+    """A path that was typed must be there: a missing folder lists as empty, and a mistyped one was "nothing here to upgrade", exit 0 (scan V8)."""
+    if base and client.list_dir_checked(repo_id, base, fresh=True) is None:
+        raise UpgradeError(f"there is no folder {base} in this library, so there is nothing to upgrade: check the path")
+
+
 def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None],
             sleep: Callable[[float], None] = time.sleep, allow_low_disk: bool = False, confirm: "Callable[[str], bool] | None" = None,
             no_backup: bool = False, check_only: bool = False) -> str:
     """Do it.  Returns a sentence for the person; raises :class:`UpgradeError` when it cannot go on.  *confirm* is asked, before the lock and the rename that cannot be undone, whether to
     go on when branches are already missing objects (the walk has read every pack by then); ``None`` goes on after saying so."""
     base = repo_path.rstrip("/")
+    require_folder(client, repo_id, base)
     state, lines = describe(client, repo_id, base)
     if state == "upgraded":
         return lines[0]

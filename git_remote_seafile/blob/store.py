@@ -233,6 +233,14 @@ class Store:
             raise _failure(f"could not list {path or '/'} in the library: {exc}", exc) from None
         return [e for e in entries if isinstance(e, dict)] if isinstance(entries, list) else []
 
+    def _list_listed(self, path: str, *, fresh: bool = False) -> "list[dict[str, Any]]":
+        """``_list`` for a folder **its parent listed**: that it is not there now is not "it is empty" (a removed folder, a lagging replica, a permission)."""
+        entries = self._list_or_none(path, fresh=fresh)
+        if entries is None:
+            from .freshness import NotFresh
+            raise NotFresh(f"{path} was listed a moment ago and is gone; nothing is decided from it (run it again)")
+        return entries
+
     def list_folder(self, path: str, *, fresh: bool = True) -> "Listing | None":
         """The listing of a folder of the store (``None`` when it is not there): the public name of ``_listing`` for modules outside this one."""
         return self._listing(path, fresh=fresh)
@@ -372,8 +380,13 @@ class Store:
     def _read_marker(self) -> None:
         try:
             raw = self.client.get_file_bytes(self.repo_id, f"{self.root}/{MARKER}", max_bytes=MARKER_MAX_BYTES)
+        except SeafileAPIError as exc:          # not read: nothing is known about what is in it, so no advice to remove it
+            raise _failure(f"{self.root}/{MARKER} could not be read: {exc}; run it again", exc) from None
+        if raw is None:
+            raise StoreError(f"{self.root}/{MARKER} is listed and could not be downloaded; run it again")
+        try:
             data = json.loads(raw.decode("utf-8")) if raw else {}
-        except (SeafileAPIError, ValueError, AttributeError, UnicodeDecodeError):
+        except (ValueError, AttributeError, UnicodeDecodeError):
             raise StoreError(f"{self.root}/{MARKER} cannot be read as a store marker (if this folder holds nothing else of "
                              f"value, remove {self.root}/{MARKER} and run `put` again to make it a store afresh)") from None
         if not isinstance(data, dict) or data.get("format") != FORMAT:
@@ -429,7 +442,7 @@ class Store:
         for fan in sorted(str(e.get("name", "")) for e in self._list(f"{self.root}/{self.OBJECTS}") if e.get("type") == "dir"):
             if len(fan) != 2:
                 continue
-            for entry in self._list(f"{self.root}/{self.OBJECTS}/{fan}"):
+            for entry in self._list_listed(f"{self.root}/{self.OBJECTS}/{fan}"):
                 name, size = str(entry.get("name", "")), entry.get("size")
                 if (entry.get("type") != "dir" and len(name) == 64 and name.startswith(fan)
                         and isinstance(size, int) and not isinstance(size, bool)):

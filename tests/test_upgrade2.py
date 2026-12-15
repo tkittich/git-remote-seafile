@@ -159,8 +159,16 @@ class UpgradeTests(UpgradeCase):
         self.assertEqual(self.files, before)
 
     def test_a_repository_with_nothing_in_it_has_nothing_to_upgrade(self):
+        self.addCleanup(setattr, self.stub, "explicit_dirs", self.stub.explicit_dirs)
+        self.stub.explicit_dirs = True          # as Seafile: a folder that was made stays, empty
+        self.client.mkdir_p(self.rid, "/empty")
         done = run_helper(["upgrade", "seafile://testlib/empty", "--yes"], self.src, self.env)
         self.assertIn("nothing to upgrade", done.stdout)
+
+    def test_a_folder_that_is_not_there_is_an_error_not_an_empty_repository(self):
+        done = run_helper(["upgrade", "seafile://testlib/emtpy", "--yes"], self.src, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("there is no folder /emtpy in this library", done.stderr)
 
     def test_conflict_copies_stop_it_before_anything_is_written(self):
         self.files[f"{REPO}/refs/heads/main (SFConflict a@b 2026-12-01-00-00-00)"] = b"a" * 40 + b"\n"

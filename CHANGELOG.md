@@ -31,6 +31,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - Removed: `lfs-setup --all-remotes` (set `lfs.standalonetransferagent` with `git config` if you mean it) and the `sfblob migrate` alias (the verb is `sfblob upgrade`).
 - A merge of packs, `gc --full` and `upgrade` no longer leave their temporary packs behind on Windows; a temporary folder that cannot be deleted is named.
 - An option that does nothing says so: an `--exclude` that matched nothing (snapshot, `status`, `sfblob put`) and a `--payload-*` option on a run with large-file mode off are warnings (exit 3 with `--exit-warnings`); a command given a word it does not take is refused (exit 2).
+- What cannot be read is no longer "nothing there": `sfblob` stops on a folder or a store that was listed and is gone, and says when the trash or the freeing runs could not be read; `upgrade` of a folder that does not exist is an error.
 - See [UPGRADING.md](UPGRADING.md), [USER_GUIDE.md](USER_GUIDE.md) sections 10 and 12 and [RUNBOOK.md](RUNBOOK.md).
 
 - `gc` gives its output packs a name of their own run: a delete from an earlier run that arrived late could remove a later pack of the same bytes.

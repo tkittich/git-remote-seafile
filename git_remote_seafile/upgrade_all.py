@@ -39,6 +39,7 @@ def _is_copy(name: str) -> bool:
 def find(client: Any, repo_id: str, start: str = "") -> Found:
     """The repositories and stores under *start*; neither is looked into, and backup copies are left out."""
     found = Found([], [], [])
+    upgrade2.require_folder(client, repo_id, start.rstrip("/"))
     queue, looked = [start.rstrip("/")], 0
     while queue:
         folder = queue.pop(0)

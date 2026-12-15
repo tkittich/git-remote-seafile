@@ -110,6 +110,22 @@ class CommandTests(unittest.TestCase):
         self.assertEqual(repolog.read_head(self.client, self.rid, "/cmd").state.head, "refs/heads/main")
 
 
+class AMistypedPathIsNotNothingToUpgrade(unittest.TestCase):
+    """Scan V8 (W138): ``upgrade`` of a folder that is not there said there was nothing to upgrade and exited 0."""
+
+    def test_upgrade_and_upgrade_all_refuse_it(self):
+        from git_remote_seafile import upgrade2, upgrade_all
+
+        class NotThere:
+            def list_dir_checked(self, repo_id, path="/", fresh=False):
+                return None
+
+        for call in (lambda: upgrade2.require_folder(NotThere(), "r", "/no/such"), lambda: upgrade_all.find(NotThere(), "r", "/no/such")):
+            with self.assertRaises(upgrade2.UpgradeError) as caught:
+                call()
+            self.assertIn("there is no folder /no/such in this library", str(caught.exception))
+
+
 if __name__ == "__main__":
     unittest.main()
 

@@ -239,7 +239,7 @@ class OverlayWriter:
             self._risk = bool(self.client.hidden_history_risk(self.repo, "objects", lost_raises=True)) if hasattr(self.client, "hidden_history_risk") else False
         return self._risk
 
-    def _folder_entries(self, rel: str, wanted: "str | None", ids: "dict[str, str | None]", use_cache: bool) -> "list[dict[str, Any]]":
+    def _folder_entries(self, rel: str, wanted: "str | None", ids: "dict[str, str | None]", use_cache: bool, listed: bool = False) -> "list[dict[str, Any]]":
         """The entries of ``<root>/<rel>`` and, in *ids*, the id they carry.  With the cache: the id the **parent's entry gave** (*wanted*) finds a stored listing and costs no request; a
         listing fetched is stored only when its own ``oid`` header equals *wanted* (the chain proved it).  A folder the cache may not hold (``blobs/``, ``gc/``) is always fetched."""
         if use_cache and self.cache is not None and wanted:
@@ -248,6 +248,8 @@ class OverlayWriter:
                 ids[rel] = wanted
                 return hit
         listing = self._listing(rel)
+        if listing is None and listed:          # the parent listed it: not an empty folder (scan G1: "verified 0 objects", exit 0)
+            raise freshness.NotFresh(f"{rel} was listed a moment ago and is gone; nothing is decided from it (run it again)")
         ids[rel] = listing.oid if listing is not None else None
         entries = [] if listing is None else list(listing.entries)
         if use_cache and self.cache is not None and listing is not None and wanted and listing.oid == wanted:
@@ -270,10 +272,10 @@ class OverlayWriter:
             if use_cache and top not in root_entries:
                 ids[top] = None                                          # the root does not list it: no request for a folder that is not there
                 continue
-            top_entries = self._folder_entries(top, (root_entries.get(top) or {}).get("id"), ids, use_cache)
+            top_entries = self._folder_entries(top, (root_entries.get(top) or {}).get("id"), ids, use_cache, listed=use_cache)
             for e in top_entries:
                 if e.get("type") == "dir":
-                    inner_entries = self._folder_entries(f"{top}/{e['name']}", e.get("id"), ids, use_cache)
+                    inner_entries = self._folder_entries(f"{top}/{e['name']}", e.get("id"), ids, use_cache, listed=True)
                     self._prefetch(f"{top}/{e['name']}", inner_entries)
                     if ids.get(f"{top}/{e['name']}") != e.get("id"):
                         ids[top] = None                                  # the shard's listing is not the folder its parent named (a replica that lags, or a write between the two requests): the parent's id proves nothing about it
@@ -290,6 +292,8 @@ class OverlayWriter:
                     if got is not None:
                         files.append(got)
             self._admit_held(top, ids.get(top))
+        if not files:          # nothing at all: a store with nothing in it, or a store that is not there (removed, renamed), which is not "empty"
+            self.store.check_root(create=False)
         st = ov.load(files)
         st.files, st.folder_ids, st.layers_seen = files, ids, seen_before
         if self.cache is not None:

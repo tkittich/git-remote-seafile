@@ -266,6 +266,92 @@ class NothingAskedForIsDropped(_Cli):
             cache.close()
 
 
+class WhatCannotBeReadIsNotEmpty(_Cli):
+    """Scan of 2026-12-14, blob G1 (W137): a failed or vanished read came out as "nothing there", with exit 0."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.write("keep.txt", b"k")
+        self.ok("put", "keep.txt")
+
+    def _as_a_new_run(self) -> None:
+        """A real run has a new store object: the fixture keeps one, which has already seen the marker."""
+        self.store._marker_checked, self.store.marker = False, {}
+
+    def _gone(self, part: str):
+        real = self.store.client.list_dir_listing
+
+        def listing(repo_id, path="/", **k):
+            return None if part in path.rstrip("/") + "/" else real(repo_id, path, **k)
+
+        return mock.patch.object(self.store.client, "list_dir_listing", listing)
+
+    def test_a_record_folder_that_was_listed_and_is_gone_stops_status_and_ls(self):
+        shard = next(p for p in self.stub.files[self.store.repo_id] if "/layers/" in p).rpartition("/")[0]
+        for argv in (("status", "--verify"), ("ls",)):
+            with self._gone(shard + "/"):
+                code, out, err = self.sf(*argv)
+            self.assertNotEqual(code, 0, (argv, out, err))
+            self.assertIn("was listed a moment ago and is gone", out + err)
+
+    def test_a_store_that_was_removed_is_not_an_empty_store(self):
+        files = self.stub.files[self.store.repo_id]
+        for path in [p for p in files if p.startswith(self.store.root + "/")]:
+            del files[path]
+        with self._gone(self.store.root + "/"):
+            for argv in (("ls",), ("get", "keep.txt")):
+                self._as_a_new_run()
+                code, out, err = self.sf(*argv)
+                self.assertNotEqual(code, 0, (argv, out, err))
+                self.assertNotIn("is empty", out + err)
+
+    def test_a_marker_that_cannot_be_read_is_not_to_be_removed(self):
+        from git_remote_seafile.client import SeafileAPIError
+
+        real = self.store.client.get_file_bytes
+
+        def read(repo_id, path, **k):
+            if path.endswith("/.seafile-store"):
+                raise SeafileAPIError("HTTP 500")
+            return real(repo_id, path, **k)
+
+        self._as_a_new_run()
+        with mock.patch.object(self.store.client, "get_file_bytes", read):
+            code, out, err = self.sf("status")
+        self.assertNotEqual(code, 0)
+        self.assertIn("could not be read", out + err)
+        self.assertNotIn("remove", out + err)
+
+    def test_a_fan_out_folder_that_was_listed_and_is_gone_is_not_a_store_with_fewer_objects(self):
+        from git_remote_seafile.blob import freshness
+
+        real = self.store._list_or_none
+        with mock.patch.object(self.store, "_list_or_none", lambda path, **k: None if "/blobs/" in path else real(path, **k)):
+            with self.assertRaises(freshness.NotFresh) as caught:
+                self.store.objects()
+        self.assertIn("was listed a moment ago and is gone", str(caught.exception))
+
+    def test_a_trash_that_does_not_answer_is_said(self):
+        import io
+        from contextlib import redirect_stderr
+
+        from git_remote_seafile.blob import recover
+
+        said = io.StringIO()
+        with mock.patch.object(self.store.client, "_json_or_none", return_value=None), mock.patch.object(recover, "_trash_is_readable", return_value=True, create=True), redirect_stderr(said):
+            self.assertFalse(recover.restore_from_trash(self.store, "a" * 64))
+        self.assertIn("could not be searched", said.getvalue())
+
+    def test_runs_that_cannot_be_listed_are_unknown_not_never(self):
+        from git_remote_seafile.blob import runs as runs_mod
+        from git_remote_seafile.blob.store import StoreError
+
+        with mock.patch.object(runs_mod, "runs", side_effect=StoreError("no")):
+            out = self.ok("status")
+        self.assertIn("space last freed: unknown (the freeing runs cannot be listed)", out)
+
+
 class ARefusedDeleteIsNotNothingDue(_Cli):
     def test_free_says_so_and_exits_one(self):
         from git_remote_seafile.blob import overlay_hk

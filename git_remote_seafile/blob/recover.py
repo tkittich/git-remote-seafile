@@ -71,8 +71,8 @@ def recover(store: "Store", witness: "str | None" = None) -> Recovery:
     for fan in _fanout_folders(store):
         folder = f"{store.root}/blobs/{fan}"
         listing = store._listing(folder, fresh=True)
-        if listing is None:
-            continue
+        if listing is None:          # ``blobs/`` listed it a moment ago: passing over it would report a recovery that looked at less than all
+            raise StoreError(f"{folder} was listed a moment ago and is gone; nothing more is decided (run it again)")
         by_name = {str(e.get("name")): e for e in listing.entries}
         for name, entry in sorted(by_name.items()):
             match = TOMBSTONE.match(name)
@@ -146,8 +146,10 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
         # a few commits could not be read past its first answer).  A chunk may hold more than ``per_page`` items: one commit's items come whole.
         data = ask(f"/api/v2.1/repos/{store.repo_id}/trash/?path={quote(folder)}&per_page=100" + (f"&scan_stat={quote(str(scan_stat))}" if scan_stat else ""))
         items = data.get("data") if isinstance(data, dict) else None
-        if not isinstance(items, list):
-            break                                                        # no answer is not "nothing there": the caller says the bytes are gone only for lack of one
+        if not isinstance(items, list):          # no answer is not "nothing there": said, so that what the caller reports as gone is not read as proof
+            sys.stderr.write(f"Note: the library's trash could not be searched for {sha[:12]} (no answer, or this account may not read it): it may still be there; run it again\n")
+            sys.stderr.flush()
+            break
         for i in items:
             m = TOMBSTONE.match(str(i.get("obj_name", ""))) if isinstance(i, dict) else None
             if m and m.group(1) == sha and not i.get("is_dir") and i.get("commit_id"):

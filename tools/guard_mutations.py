@@ -196,6 +196,13 @@ M = [
     ("git_remote_seafile/snapshot/cli.py", "        payload_cli.warn_payload_options_without_payload(args, payload_min)\n", "", "tests.test_snapshot_tool.APayloadOptionThatDidNothingTests"),
     ("git_remote_seafile/cli.py", "            if extra is not None:", "            if False:", "tests.test_cli.TestAWordTheCommandDoesNotTakeIsRefused"),
     ("git_remote_seafile/gc2.py", "        remove_tree(tmp)\n\n\ndef full(", "        pass\n\n\ndef full(", "tests.test_gc2.MergeTests.test_a_merge_leaves_no_downloaded_pack_in_the_temporary_folder"),
+    ('git_remote_seafile/blob/overlay_put.py', '        if listing is None and listed:', '        if False:', 'tests.test_overlay_cli.WhatCannotBeReadIsNotEmpty'),
+    ('git_remote_seafile/blob/overlay_put.py', '        if not files:          # nothing at all', '        if False:          # nothing at all', 'tests.test_overlay_cli.WhatCannotBeReadIsNotEmpty'),
+    ('git_remote_seafile/blob/store.py', '            raise NotFresh(f"{path} was listed a moment ago', '            return []\n            raise NotFresh(f"{path} was listed a moment ago', 'tests.test_overlay_cli.WhatCannotBeReadIsNotEmpty'),
+    ('git_remote_seafile/blob/store.py', 'raise _failure(f"{self.root}/{MARKER} could not be read: {exc}; run it again", exc) from None', 'raise StoreError("remove the marker") from None', 'tests.test_overlay_cli.WhatCannotBeReadIsNotEmpty'),
+    ('git_remote_seafile/blob/recover.py', '            sys.stderr.write(f"Note: the library\'s trash could not be searched', '            str(f"Note: the library\'s trash could not be searched', 'tests.test_overlay_cli.WhatCannotBeReadIsNotEmpty'),
+    ('git_remote_seafile/blob/cli_status.py', '"runs_unread": runs_unread,', '"runs_unread": False,', 'tests.test_overlay_cli.WhatCannotBeReadIsNotEmpty'),
+    ('git_remote_seafile/upgrade2.py', '    if base and client.list_dir_checked(repo_id, base, fresh=True) is None:', '    if False:', 'tests.test_cli_format2.AMistypedPathIsNotNothingToUpgrade'),
 ]
 
 only = sys.argv[1:]
