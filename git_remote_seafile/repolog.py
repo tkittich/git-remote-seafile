@@ -58,6 +58,10 @@ class LogError(RuntimeError):
     """The log cannot be used as it is.  Nothing is guessed from it."""
 
 
+class PartlyDone(LogError):
+    """What was asked for was done, but not all that goes with it: the message says both, and the command fails."""
+
+
 class LogDamaged(LogError):
     """An entry is missing, or one does not follow the entry before it."""
 

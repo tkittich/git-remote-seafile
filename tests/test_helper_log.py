@@ -7,6 +7,7 @@ and a log entry that lists them and holds the refs.
 from __future__ import annotations
 
 import hashlib
+import os
 import pathlib
 import subprocess
 import sys
@@ -210,6 +211,32 @@ class RefusalTests(Format2Case):
         self.assertIn("starts again", done.stdout)
         self.assertEqual([r.since for r in head.state.retired], [head.seq, head.seq])
         self.assertEqual([r.kind for r in head.state.retired], ["removed", "removed"], "a list that was being deleted waits its month again")
+
+    def test_a_month_that_could_not_be_restarted_fails_the_command(self):
+        """Scan V12: it was a warning with exit 0, and a later ``gc`` deletes what the restored library needs."""
+        from dataclasses import replace
+        self.first_repository()
+        dst = self.clone("partly")
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        repolog.commit(client, rid, REPO, lambda state: replace(state, retired=state.retired + (repolog.Retired("removed-0-deadbeef", "0" * 64, "removed", 0),)))
+        run_git(["fetch", "origin"], dst, self.env)
+        self.stub.faults["fail_write_n"] = self.stub.write_calls + 1
+        done = run_helper(["doctor", self.url(), "--accept-rollback"], dst, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0, done.stdout)
+        self.assertIn("month of the retired lists could not be restarted", done.stderr)
+
+    def test_a_repository_git_will_not_read_does_not_switch_the_rollback_check_off(self):
+        from unittest.mock import patch
+
+        from git_remote_seafile import remote2
+        from git_remote_seafile.git_util import GitError
+
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.src)
+        with patch.object(remote2, "get_git_dir", side_effect=GitError("dubious ownership")):
+            with self.assertRaisesRegex(repolog.LogError, "whether the log went back cannot be checked"):
+                remote2._clone_dir()
 
     def test_accepting_in_a_clone_that_has_seen_nothing_says_there_is_nothing_to_accept(self):
         self.first_repository()

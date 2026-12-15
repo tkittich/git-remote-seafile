@@ -692,6 +692,8 @@ def _accept_rollback(url: "str | None") -> int:
     assert url is not None
     try:
         print(remote2.accept_rollback(RemoteHelper("doctor", url)))
+    except repolog.PartlyDone as ex:
+        return _error(str(ex))
     except Exception as ex:
         return _error(f"Could not accept the log: {ex}")
     return 0

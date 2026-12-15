@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 
 from . import repolog
+from .client import SeafileAPIError
 from .git_util import GitError, get_git_dir
 from .refs import is_valid_ref_name
 
@@ -27,8 +28,12 @@ def _clone_dir() -> "Path | None":
     """This clone's ``.git``, or ``None`` outside one (``git ls-remote <url>`` has no clone to remember in)."""
     try:
         return get_git_dir()
-    except GitError:          # no repository: nothing to remember, and nothing to compare with
-        return None
+    except GitError as exc:
+        from .snapshot.gitrun import repository_at
+
+        if repository_at(Path.cwd()):          # there is one and git will not read it: going on would drop the rollback check without a word
+            raise repolog.LogError(f"git cannot read the repository here, so whether the log went back cannot be checked: {exc}") from exc
+        return None          # no repository: nothing to remember, and nothing to compare with
 
 
 def _key(repo_id: str, repo_path: str) -> str:
@@ -140,9 +145,9 @@ def accept_rollback(helper: Any) -> str:
         try:
             won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, restart, started_from=repolog.start_of(head))
             text += f" The month of {len(head.state.retired)} retired list(s) starts again at entry {won.seq}."
-        except (repolog.LogError, OSError) as exc:
-            text += (f" Warning: the month of the retired lists could not be restarted ({exc}); an account that can write should run this command too, "
-                     "or a gc may delete old files that the restored library still needs")
+        except (repolog.LogError, SeafileAPIError, OSError) as exc:          # scan V12: a warning with exit 0, and a later gc deletes what the restored library needs
+            raise repolog.PartlyDone(f"{text} The month of the retired lists could not be restarted ({exc}); an account that can write should run this command too, "
+                                     "or a gc may delete old files that the restored library still needs") from exc
     return text
 
 

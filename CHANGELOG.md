@@ -33,6 +33,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - An option that does nothing says so: an `--exclude` that matched nothing (snapshot, `status`, `sfblob put`) and a `--payload-*` option on a run with large-file mode off are warnings (exit 3 with `--exit-warnings`); a command given a word it does not take is refused (exit 2).
 - What cannot be read is no longer "nothing there": `sfblob` stops on a folder or a store that was listed and is gone, and says when the trash or the freeing runs could not be read; `upgrade` of a folder that does not exist is an error.
 - `git push --dry-run` refuses what the push would refuse (an old version's write, a newer writer, `--atomic` with one ref refused).
+- `repair` no longer takes a list that failed to download for a damaged one; `doctor --accept-rollback` fails when it could not restart the retired lists' month.
 - `doctor` no longer lists the lock settings as in force: one still set is named as unused since 0.12.
 - See [UPGRADING.md](UPGRADING.md), [USER_GUIDE.md](USER_GUIDE.md) sections 10 and 12 and [RUNBOOK.md](RUNBOOK.md).
 

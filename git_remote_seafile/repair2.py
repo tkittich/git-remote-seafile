@@ -15,7 +15,7 @@ from pathlib import Path
 from typing import Callable
 
 from . import fence2, lists2, payload2, push2, remote2, repolog
-from .client import SeafileAPIError, SeafileClient
+from .client import SeafileAPIError, SeafileClient, is_listed_file
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
 from .upgrade2 import UpgradeError, Walk, listed_size
 
@@ -77,6 +77,8 @@ def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "tuple[re
                 data = client.get_file_bytes(repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}/{listed.name}", max_bytes=lists2.MAX_LIST_BYTES)
             except SeafileAPIError as exc:
                 raise CannotTell(f"{listed.name} could not be read ({exc}); nothing was changed: run repair again") from exc
+            if data is None and is_listed_file(client, repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}/{listed.name}"):          # as for a pack: listed and not downloadable proves nothing
+                raise CannotTell(f"{listed.name} is listed but could not be downloaded; nothing was changed: run repair again")
             if data is not None and hashlib.sha256(data).hexdigest() == listed.sha256:
                 break
         else:
@@ -159,7 +161,8 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
             continue
         try:
             names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
-        except SeafileAPIError:
+        except SeafileAPIError as exc:          # it only loses a source: said, so that "not in this clone" is not read as "nowhere"
+            say(f"a retired list could not be read ({exc}), so the packfiles it names are not looked through")
             continue
         for name in names:
             leaf = name.rsplit("/", 1)[-1]

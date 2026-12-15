@@ -123,6 +123,28 @@ class Repair2Tests(unittest.TestCase):
             repair2.repair(self.client, self.rid, REPO)
         self.assertEqual(self.head().state.indexes, before)
 
+    def test_a_list_that_is_listed_and_does_not_download_is_not_damage(self):
+        from git_remote_seafile import payload2, repair2
+        listed = payload2.write_index(self.client, self.rid, REPO, self.head().top + 1, [f"{'ab' * 32}-1-deadbeef"])
+        from dataclasses import replace
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (listed,)))
+        self.stub.faults["raw_404_on"] = listed.name
+        with self.assertRaisesRegex(repair2.CannotTell, "is listed but could not be downloaded"):
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.head().state.indexes[-1].name, listed.name, "nothing was rebuilt")
+
+    def test_a_retired_list_that_cannot_be_read_is_said(self):
+        from git_remote_seafile import repair2
+        self._merged()
+        self.lose_the_newest_pack()
+        for item in self.head().state.retired:
+            del self.files[f"{REPO}/lists2/{item.name}"]
+        said: "list[str]" = []
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.src)
+        repair2.repair(self.client, self.rid, REPO, say=said.append)
+        self.assertTrue(any("a retired list could not be read" in line for line in said), said)
+
     def test_a_name_a_retired_list_still_names_is_not_copied(self):
         from git_remote_seafile import payload2
         a = "ab" * 32

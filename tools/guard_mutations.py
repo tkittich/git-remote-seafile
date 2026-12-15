@@ -208,6 +208,10 @@ M = [
     ('git_remote_seafile/settings_report.py', '        if raw is not None:\n            rows.append', '        if False:\n            rows.append', 'tests.test_settings_report'),
     ('git_remote_seafile/push2.py', '    elif head is not None:\n        found = fence2.strays', '    elif False:\n        found = fence2.strays', 'tests.test_fence2.StrayTests.test_a_dry_run_refuses_what_the_push_would_and_writes_nothing'),
     ('git_remote_seafile/push2.py', '    if bool(getattr(helper, "atomic", False)) and refused:\n        _fail_all', '    if False:\n        _fail_all', 'tests.test_push2.CreateAndUpdateTests.test_an_atomic_dry_run_with_one_ref_refused_answers_no_ok', 'error_ok'),
+    ('git_remote_seafile/repair2.py', '            if data is None and is_listed_file(', '            if False and is_listed_file(', 'tests.test_repair2.Repair2Tests.test_a_list_that_is_listed_and_does_not_download_is_not_damage'),
+    ('git_remote_seafile/repair2.py', '            say(f"a retired list could not be read ({exc})', '            str(f"a retired list could not be read ({exc})', 'tests.test_repair2.Repair2Tests.test_a_retired_list_that_cannot_be_read_is_said'),
+    ('git_remote_seafile/remote2.py', '            raise repolog.PartlyDone(', '            return text\n            raise repolog.PartlyDone(', 'tests.test_helper_log.RefusalTests.test_a_month_that_could_not_be_restarted_fails_the_command'),
+    ('git_remote_seafile/remote2.py', '        if repository_at(Path.cwd()):', '        if False:', 'tests.test_helper_log.RefusalTests.test_a_repository_git_will_not_read_does_not_switch_the_rollback_check_off'),
 ]
 
 only = sys.argv[1:]
