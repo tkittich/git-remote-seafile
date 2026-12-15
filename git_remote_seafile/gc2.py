@@ -104,6 +104,20 @@ def _entry_times(client: SeafileClient, repo_id: str, base: str, numbers: "set[i
     return found
 
 
+def _unread_before(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> int:
+    """The entry number below which an upload may have been named by a retired list that could not be read and was set aside by ``repair``: nothing that started below it is swept.
+
+    A damaged list says so (``unread_before``).  Without this a set-aside list's files, still inside their hold of a day or a month, were swept at once whenever the floor was past them
+    (round 8, R5-1).  The cost is that an orphan upload below it is never swept: a leak, never a loss."""
+    guard = 0
+    for item in state.retired:
+        if item.kind == "damaged":
+            for value in lists2.read_body(client, repo_id, base, item.name, item.sha256).get("unread_before", []):
+                if isinstance(value, str) and value.isdigit():
+                    guard = max(guard, int(value))
+    return guard
+
+
 def _listed_names(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "dict[str, list[str]] | None":
     """``{list file: its names}`` of every retired list, or ``None`` when one cannot be read and hash-checked."""
     out: dict[str, list[str]] = {}
@@ -134,6 +148,9 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         return
     clocks = _Clocks.read(client, now)
     times = _entry_times(client, repo_id, base, {r.since for r in head.state.retired})
+    for r in head.state.retired:
+        if r.kind in KEEP_SECONDS and r.since not in times:          # aged by the entry that added it, and that entry is not listed (a later version pruned the log, or it cannot be listed now): said, never silent (round 8)
+            report.note(f"the {r.kind} list {r.name} cannot be aged: log entry {r.since} is not listed, so it is kept for now")
     due = [r for r in head.state.retired
            if r.kind in KEEP_SECONDS and r.since in times
            and _old_enough(client, repo_id, base, report, clocks, r.since, times[r.since], KEEP_SECONDS[r.kind], f"the {r.kind} list {r.name}")]
@@ -344,6 +361,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     named |= {n[:-5] + ".idx" for n in named}
     retired_names: set[str] = set()
     lists = _listed_names(client, repo_id, base, head.state)
+    guard = _unread_before(client, repo_id, base, head.state) if lists is not None else 0
     if lists is None:          # the head changed when the floor rose, and a list of the new one could not be read: that proves nothing (review C2 of the second reviewer)
         report.note("a retired list could not be read after the floor was raised, so nothing was swept in this run")
         return
@@ -354,9 +372,9 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         match = _START.search(numbering.original_of(name) or name)          # ``<pack> (1).idx``: what a retried upload leaves; judged by the upload it copies
         if not match or name in named or name in retired_names or entry.get("type") == "dir":
             continue
-        if int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}", report):
+        if guard <= int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}", report):
             report.swept += 1
-    _sweep_large_files(client, repo_id, base, head.state, retired_names, report)
+    _sweep_large_files(client, repo_id, base, head.state, retired_names, report, guard)
     if folders:          # a folder is deleted whole: not by an account that may not see all of the library (W15; round 4, F3)
         _sweep_adopt_folders(client, repo_id, base, head.state.floor, report)
 
@@ -378,7 +396,7 @@ def _sweep_adopt_folders(client: SeafileClient, repo_id: str, base: str, floor: 
             report.swept += 1
 
 
-def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report) -> None:
+def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report, guard: int = 0) -> None:
     """Delete large-file uploads and index files that no entry names and that started below the floor (3.6.6)."""
     try:
         named = {n for names in payload2.read_listing(client, repo_id, base, state.indexes).names.values() for n in names}
@@ -395,13 +413,13 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
             parsed = payload2.parse_name(numbering.original_of(name) or name)
             if parsed is None or name in named or name in retired_names or entry.get("type") == "dir":
                 continue
-            if parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}", report):
+            if guard <= parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}", report):
                 report.swept += 1
     live_lists = {i.name for i in state.indexes} | {r.name for r in state.retired} | ({state.seen.name} if state.seen else set())          # a list file the head names (an index, any retired list) is never swept
     for entry in client.list_dir(repo_id, f"{base}/{lists2.FOLDER}", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
         match = re.fullmatch(r"(?:index|removed|replaced|retired|damaged|deleting|seen)-(\d+)-[0-9a-f]{8}", numbering.original_of(name) or name)
-        if match and name not in live_lists and name not in retired_names and int(match.group(1)) < state.floor \
+        if match and name not in live_lists and name not in retired_names and guard <= int(match.group(1)) < state.floor \
                 and _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{name}", report):
             report.swept += 1
 

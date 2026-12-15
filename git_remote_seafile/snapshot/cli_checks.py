@@ -9,6 +9,7 @@ from typing import Any
 
 from . import common
 from . import vault_store
+from . import embedded
 from . import stage
 from . import mtimes
 from . import payload_gc_run
@@ -276,11 +277,14 @@ def resolve_snapshot_settings(
             if tracked is None:
                 tracked = stage.source_tracked_paths(source)
             held = next((path for path in tracked if stage.exclude_matches(path, pattern)), None)
+            if held is None and embedded.CANNOT_TELL in tracked:
+                held = embedded.CANNOT_TELL
             if held is not None:
                 print(
-                    f"Note: --default-excludes keeps '{pattern}' for this run: the source's own "
-                    f"git repository tracks {held!r}, and a backup that drops committed source "
-                    f"is not a backup. Pass --exclude '{pattern}' to leave it out anyway.",
+                    f"Note: --default-excludes keeps '{pattern}' for this run: "
+                    + ("the tree could not be looked through for repositories in time, so it cannot be told what they track" if held == embedded.CANNOT_TELL
+                       else f"the source's own git repository tracks {held!r}")
+                    + f", and a backup that drops committed source is not a backup. Pass --exclude '{pattern}' to leave it out anyway.",
                     flush=True,
                 )
                 continue
@@ -302,7 +306,7 @@ def resolve_snapshot_settings(
         for venv in stage.find_virtualenvs(source, [*exclude, *derived]):
             if tracked is None:
                 tracked = stage.source_tracked_paths(source)
-            held = next((path for path in tracked if path.startswith(venv + "/")), None)
+            held = next((path for path in tracked if stage.exclude_matches(path, literal_exclude(venv))), None)          # the matcher that will exclude it: case and Unicode form included (round 8, R5-4d)
             if held is not None:          # as for the recommended names: committed files are not "reproducible output" (review of the classes K)
                 print(f"Note: --default-excludes keeps '{venv}' for this run: the source's own git repository tracks {held!r}, and a backup that drops committed "
                       f"source is not a backup. Pass --exclude '{venv}' to leave it out anyway.", flush=True)

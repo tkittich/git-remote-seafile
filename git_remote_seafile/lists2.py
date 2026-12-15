@@ -86,7 +86,10 @@ def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
         raise DamagedList(f"the list file {name} is missing or is not the one the log records")
     try:
         if data[:2] == b"\x1f\x8b":                 # a later version may compress a list: the hash the log records is of the stored bytes, checked above; its spelling is its writer's
-            body = json.loads(repolog.inflate(data, MAX_LIST_BYTES))
+            try:
+                body = json.loads(repolog.inflate(data, MAX_LIST_BYTES))
+            except repolog.TooLarge as exc:          # a later version's bigger list: newer, not damaged (and ``repair`` sets a damaged one aside) (round 8, R5-2b)
+                raise repolog.NewerFormat(f"the list file {name} is {exc}: upgrade git-remote-seafile to use this repository") from exc
         else:
             body = repolog.parse_canonical(data)
     except (ValueError, RecursionError):

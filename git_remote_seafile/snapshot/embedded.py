@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import time
 import stat
 import sys
 import unicodedata
@@ -370,24 +371,32 @@ def _tracked_of_nested(folder: Path, rel: str) -> list[str]:
     return [p for p in said.split("\0") if p]
 
 
-def embedded_tracked_paths_walk(source: Path) -> list[str]:
+#: Put in the list of tracked paths when the walk for repositories ran out of its time: nothing can then be said to be untracked, and a recommended exclude is not applied (cannot tell means keep).
+CANNOT_TELL = "<the tree could not be looked through for repositories in time>"
+
+
+def embedded_tracked_paths_walk(source: Path, budget: float = 8.0) -> list[str]:
     """Paths tracked by the repositories found under a source that is not itself a repository.
 
     The same question as ``embedded_tracked_paths``, asked of a plain folder: there is no outer repository
-    to list the nested ones, so the folder is walked (not into ``.git``, ``node_modules`` or a repository
-    already found: that one lists its own).  Without it the fixed excludes were held against nothing and
-    dropped what a nested repository had committed (AA73, the non-repository variant of fable-S4-1).
+    to list the nested ones, so the folder is walked (not into ``.git``).  A repository found lists what it
+    tracks, and the walk goes on below it: it does not list the repositories inside *it*, and a repository
+    inside ``node_modules`` is as much the person's as any other (round 8, R5-4b and R5-4c).  Without it the
+    fixed excludes were held against nothing and dropped what a nested repository had committed (AA73, the
+    non-repository variant of fable-S4-1).  The walk has *budget* seconds; past it :data:`CANNOT_TELL` is added.
     """
     from . import payload_restore
     root = str(source)
     found: list[str] = []
+    deadline = time.monotonic() + budget
     for dirpath, dirnames, _files in payload_restore.walk_long(root):
+        if time.monotonic() > deadline:
+            found.append(CANNOT_TELL)
+            break
         if dirpath != root and payload_restore.extended_path(Path(dirpath) / ".git").exists():
-            dirnames[:] = []
             rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
             found.extend(f"{rel}/{path}" for path in _tracked_of_nested(Path(dirpath), rel))
-            continue
-        dirnames[:] = [name for name in dirnames if name not in (".git", "node_modules")]
+        dirnames[:] = [name for name in dirnames if name != ".git"]
     return found
 
 

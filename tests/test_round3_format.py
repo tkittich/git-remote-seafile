@@ -286,6 +286,48 @@ class TheFormatsAreReadInTheOneSpellingTheyAreWritten(unittest.TestCase):
             repolog._decode(forged, 0)
 
 
+class TheFreezeOfTheReaders(unittest.TestCase):
+    """Round 8 (R5-2a, R5-2b, R5-2c): what a later version writes is newer, never damaged, however it is spelled or sized."""
+
+    @staticmethod
+    def framed(body: bytes) -> bytes:
+        import hashlib
+        return body + b"\n" + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n"
+
+    def test_an_entry_of_another_format_is_newer_whatever_its_spelling(self):
+        from git_remote_seafile import repolog
+
+        for body in (b'{"format": 3, "seq": 0}', b'{"format":3,"seq":0,"x":0.5}', '{"format":3,"name":"\u00e9"}'.encode("utf-8")):
+            with self.subTest(body=body), self.assertRaises(repolog.NewerFormat):
+                repolog._decode(self.framed(body), 0)
+
+    def test_a_key_inside_a_record_is_as_new_as_one_at_the_top(self):
+        import json
+        from git_remote_seafile import repolog
+
+        entry = repolog.encode(0, "", repolog.State(packs=(repolog.Pack("pack-aa-0-aaaaaaaa.pack", 1, "a" * 64),)), "n" * 16).split(b"\n")[0]
+        body = json.loads(entry)
+        body["packs"][0]["extra"] = 1
+        spelled = repolog.canonical_json(body).encode("ascii")
+        with self.assertRaises(repolog.NewerFormat):
+            repolog._decode(self.framed(spelled), 0)
+
+    def test_a_compressed_list_larger_than_this_version_reads_is_newer_not_damaged(self):
+        import gzip
+        from unittest import mock
+        from git_remote_seafile import lists2, repolog
+
+        data = gzip.compress(repolog.canonical_json({"format": 2, "names": ["a" * 40] * 50}).encode("ascii"), mtime=0)
+
+        class Client:
+            def get_file_bytes(self, *args, **kwargs):
+                return data
+
+        import hashlib
+        with mock.patch.object(lists2, "MAX_LIST_BYTES", 100), self.assertRaises(repolog.NewerFormat):
+            lists2.read_body(Client(), "r", "/x", "index-1-abcd0123", hashlib.sha256(data).hexdigest())
+
+
 class AnUndoMayLeaveExpiresOut(unittest.TestCase):
     def test_a_record_without_the_writers_expires_is_valid_and_a_wrong_one_is_not(self):
         from git_remote_seafile.blob import format_v1 as fmt

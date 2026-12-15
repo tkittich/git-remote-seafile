@@ -216,6 +216,9 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     return body + b"\n" + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n"
 
 
+_PACK_KEYS = {"name", "size", "sha256"}
+_LISTED_KEYS = {"name", "sha256"}
+_RETIRED_KEYS = {"name", "sha256", "kind", "since"}
 _FIELDS = {"format", "read", "write", "at", "seq", "parent", "nonce", "refs", "head", "object_format", "packs",
            "indexes", "retired", "floor", "lost", "broken", "seen", "taken_in", "log_base", "by"}
 
@@ -259,11 +262,14 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
     try:
         body = json.loads(lines[0])
         found = body["format"]
+        if found != FORMAT:          # first: another format may be spelled any way, and is a newer repository, never a damaged one (round 8, R5-2a)
+            raise NewerFormat(f"log entry {seq} is in format {found!r}: upgrade git-remote-seafile to use this repository")
         wrote = body.get("write", 1)
         if not compressed and isinstance(wrote, int) and not isinstance(wrote, bool) and wrote <= WRITE_SUPPORTED:
             parse_canonical(lines[0])          # an entry this version could have written is written as this version writes it
-        if found != FORMAT:
-            raise NewerFormat(f"log entry {seq} is in format {found!r}: upgrade git-remote-seafile to use this repository")
+            for items, keys in ((body["packs"], _PACK_KEYS), (body["indexes"], _LISTED_KEYS), (body["retired"], _RETIRED_KEYS)):
+                if any(set(item) != keys for item in items):          # a key inside a record is as much a newer shape as one at the top: this version would drop it on its next write (round 8, R5-2c)
+                    raise NewerFormat(f"log entry {seq} has a record with fields this version does not know: upgrade git-remote-seafile to use this repository")
         if body["seq"] != seq:
             raise LogDamaged(f"log entry {seq} says it is entry {body['seq']!r}")
         at = body.get("at", 0)

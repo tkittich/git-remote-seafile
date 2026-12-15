@@ -536,6 +536,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         return lines[0]
     if state == "strays":
         if check_only:
+            _take_in_preflight(client, repo_id, base, allow_low_disk)          # everything the take-in refuses before its ticket, said by the dry run too (round 8, R5-3b)
             return lines[0] + " Run the upgrade again to take it in."
         return _take_in(client, repo_id, base, say=say, sleep=sleep, allow_low_disk=allow_low_disk)
     if not check_only:          # the test writes and removes a file: a check writes nothing
@@ -601,7 +602,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         short_quota = quota_short(client, backup_bytes + sum(s for n, s in {**packs, **idx, **aside, **aside_idx}.items() if copied_before.get(n) != s) + sum(old_payload.values()))
         if short_quota:          # before the lock: a copy refused half way leaves the repository half converted
             raise UpgradeError(f"not started: {short_quota}. Free space first" + ("" if no_backup or pre2 else ", or add --no-backup (no backup copy is made then)"))
-        stuck = fence2.lock_file_problem(client, repo_id, base)          # before the ticket, which does not run out: and `--dry-run` must say it too
+        stuck = fence2.lock_file_problem(client, repo_id, base) or fence2.tickets_problem(client, repo_id, base)          # before the ticket, which does not run out: and `--dry-run` must say it too
         if stuck:
             raise UpgradeError(f"not started: {stuck}")
         if packs and not (seen_refs or seen_side):          # the same refusal as after the rename, said before the ticket: it locked everyone out, made a backup copy each run, and then stopped (review of the classes A, B, C, S, X)
@@ -717,9 +718,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         remove_tree(tmp)
 
 
-def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[str], None], sleep: Callable[[float], None],
-             allow_low_disk: bool) -> str:
-    """Take in what an older version wrote into a repository in format 2: its refs become ``<name>-from-old-client``."""
+def _take_in_preflight(client: SeafileClient, repo_id: str, base: str, allow_low_disk: bool) -> repolog.Head:
+    """Everything the take-in refuses, asked before its ticket and before ``--dry-run`` answers: the log it works on, the refs it will read, the disk it will fill, the old locks it must wait for."""
     head = repolog.writer_head(client, repo_id, base)
     if head is None:
         raise UpgradeError("this repository has no log yet: run `git-remote-seafile upgrade <url>` first")
@@ -733,6 +733,16 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
                                                  + sum(s for n, s in coming_idx.items() if held.get(n) != s)))
         if short:
             raise UpgradeError(f"not started: {short}")
+    stuck = fence2.lock_file_problem(client, repo_id, base) or fence2.tickets_problem(client, repo_id, base)
+    if stuck:
+        raise UpgradeError(f"not started: {stuck}")
+    return head
+
+
+def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[str], None], sleep: Callable[[float], None],
+             allow_low_disk: bool) -> str:
+    """Take in what an older version wrote into a repository in format 2: its refs become ``<name>-from-old-client``."""
+    head = _take_in_preflight(client, repo_id, base, allow_low_disk)
     say("Locking out older versions...")
     fence2.put_ticket(client, repo_id, base)
     _wait_for_old_clients(client, repo_id, base, say, sleep)

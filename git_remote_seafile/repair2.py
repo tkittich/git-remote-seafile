@@ -147,7 +147,8 @@ def _set_aside_retired(client: SeafileClient, repo_id: str, base: str, head: rep
     """Take retired lists that cannot be read out of the log: a *damaged* list names them, so they are kept and never read again.  What they named stays where it is (a later sweep
     may take a retired file that nothing names; nothing is deleted by this).  Without it one such list stopped every ``gc`` for good (review of the classes D, I, N, T)."""
     names = {r.name for r in gone}
-    damaged = lists2.write_list(client, repo_id, base, "damaged", head.top + 1, [f"{lists2.FOLDER}/{n}" for n in sorted(names)])
+    damaged = lists2.write_list(client, repo_id, base, "damaged", head.top + 1, [f"{lists2.FOLDER}/{n}" for n in sorted(names)],
+                                extra={"unread_before": [str(max(r.since for r in gone))]})          # gc never sweeps an upload that started below this: what the lists named is unknown
 
     def change(parent: "repolog.State | None", seq: int) -> repolog.State:
         assert parent is not None
@@ -232,7 +233,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             say(f"{what} was missing from this repository and has been written again")
     state = head.state
     index_note = ""
-    broken_retired = _unreadable(client, repo_id, base, [r for r in state.retired if r.kind != "damaged"])
+    broken_retired = _unreadable(client, repo_id, base, list(state.retired))          # every kind: a damaged list that is gone stopped gc for good as well (round 8, R5-8)
     if broken_retired:          # first: the rebuild below, and every gc, read the retired lists
         if dry_run:
             index_note = f"{len(broken_retired)} retired list(s) cannot be read ({broken_retired[0].name}); repair would set them aside so that gc can go on. "

@@ -3070,6 +3070,15 @@ class AnExcludeThatDidNothingTests(_SnapshotFixture):
         rc, out, err = self.snapshot("--exclude", "app.log", "--no-push", "--exit-warnings")
         self.assertIn("Note: --exclude 'app.log' matched nothing", out + err)
 
+    def test_a_no_push_run_writes_no_setting(self):
+        """Round 8 (R5-5a): the memory of what was said lived in ``.git/config``, which ``--no-push`` must never touch."""
+        self.assertEqual(self.snapshot("--no-push")[0], 0)
+        config = self.vault / ".git" / "config"
+        before = config.read_bytes()
+        rc, out, err = self.snapshot("--exclude", "nothing-here", "--no-push")
+        self.assertIn("matched nothing", out + err)
+        self.assertEqual(config.read_bytes(), before)
+
     def test_a_standing_command_line_warns_once_and_then_only_notes(self):
         """A scheduled run repeats its flags: a defensive exclude with nothing to match must not fail the job every night."""
         (self.code / ".env").unlink()          # no other warning in this tree, so the exit code is the exclude's
@@ -3513,6 +3522,50 @@ class BareRunTests(_SnapshotFixture):
         self.assertNotIn("sub/data/precious.txt", self.tree())
         self.assertIn("inside a nested repository are Windows junctions and were not captured", out)
         self.assertIn("sub/data", out)
+
+    def _repo_with(self, folder: pathlib.Path, **files: str) -> None:
+        folder.mkdir(parents=True, exist_ok=True)
+        _git(folder, "init", "-q", "-b", "main", ".")
+        _git(folder, "config", "user.email", "dev@example.com")
+        _git(folder, "config", "user.name", "Dev")
+        for name, text in files.items():
+            (folder / name.replace("__", "/")).parent.mkdir(parents=True, exist_ok=True)
+            (folder / name.replace("__", "/")).write_bytes(text.encode())
+        _git(folder, "add", ".")
+        _git(folder, "commit", "-qm", "files")
+
+    def test_default_excludes_keep_what_a_repository_two_levels_down_committed(self):
+        """Round 8 (R5-4b): the walk stopped at the first repository, which does not list the ones inside it."""
+        self._repo_with(self.code / "proj" / "vendor" / "sub", node_modules__keep_js="x\n", build__app_py="y\n")
+        self._repo_with(self.code / "proj", readme_txt="r\n")
+        (self.code / "proj" / ".gitignore").write_bytes(b"vendor/\n")
+        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
+        self.assertEqual(rc, 0, err)
+        tree = self.tree()
+        self.assertIn("proj/vendor/sub/node_modules/keep_js", tree)
+        self.assertIn("proj/vendor/sub/build/app_py", tree)
+
+    def test_default_excludes_keep_a_repository_that_lives_inside_node_modules(self):
+        """Round 8 (R5-4c): ``node_modules`` was skipped by the walk, and a checkout in it was dropped with the rest."""
+        self._repo_with(self.code / "node_modules" / "my-pkg", index_js="module.exports = 1\n")
+        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("node_modules/my-pkg/index_js", self.tree())
+        self.assertIn("keeps 'node_modules' for this run", out)
+
+    def test_a_walk_that_runs_out_of_time_keeps_what_it_could_have_dropped(self):
+        from unittest import mock
+        from git_remote_seafile.snapshot import embedded
+        with mock.patch.object(embedded.time, "monotonic", side_effect=[0.0, 1000.0, 1000.0, 1000.0]):
+            self.assertIn(embedded.CANNOT_TELL, embedded.embedded_tracked_paths_walk(self.code, budget=1.0))
+
+    def test_a_source_that_is_a_folder_of_a_repository_keeps_its_build_folder(self):
+        """Round 8 (R5-4a): ``(source / ".git").exists()`` is false for a folder of a repository, so a ``Makefile`` made ``build/`` "reproducible"."""
+        self._repo_with(self.code / "monorepo", apps__web__Makefile="all:\n", apps__web__build__app_py="z\n")
+        (self.code / "monorepo" / ".gitignore").write_bytes(b"node_modules/\n")
+        source = self.code / "monorepo" / "apps" / "web"
+        from git_remote_seafile.snapshot import first_run
+        self.assertFalse(first_run.is_reproducible_directory(source, "build"))
 
     def test_a_nested_repository_an_exclude_covers_is_named(self):
         inner = self.code / "vendor"

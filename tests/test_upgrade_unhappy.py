@@ -47,6 +47,33 @@ class PacksAndNoRefs(Unhappy):
         self.assertEqual(self.files, before, "no ticket, no backup copy, nothing")
 
 
+class ACorruptOldTicket(Unhappy):
+    """Round 8 (R5-3a, R5-3b): the upgrade wrote its permanent ticket, locking older clients out, and only then found it could not wait for a ticket it could not read."""
+
+    def corrupt(self) -> None:
+        self.files[f"{REPO}/{fence2.TICKET_FOLDER}/oldclient.json"] = b"not a ticket"
+
+    def test_the_dry_run_and_the_real_run_refuse_before_the_ticket(self):
+        self.corrupt()
+        before = dict(self.files)
+        for options in ({"check_only": True}, {}):
+            with self.assertRaises(upgrade2.UpgradeError) as caught:
+                self.go(**options)
+            self.assertIn("not started: the lock ticket", str(caught.exception))
+        self.assertEqual(self.files, before, "no ticket of ours, no copy")
+
+    def test_the_take_in_of_an_older_write_is_refused_by_its_dry_run_too(self):
+        self.go()
+        self.files[f"{REPO}/refs/heads/old-branch"] = b"a" * 40 + b"\n"          # an older client wrote after the upgrade
+        self.corrupt()
+        before = dict(self.files)
+        for options in ({"check_only": True}, {}):
+            with self.assertRaises(upgrade2.UpgradeError) as caught:
+                self.go(**options)
+            self.assertIn("not started: the lock ticket", str(caught.exception))
+        self.assertEqual(self.files, before)
+
+
 class AGitFolderCopiedIntoTheLibrary(Unhappy):
     """A synced working copy's ``.git`` and a bare repository look like the old layout; converting one would ruin it."""
 

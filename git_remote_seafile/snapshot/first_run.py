@@ -67,7 +67,7 @@ def is_reproducible_directory(source: Path, rel: str) -> bool:
         return False    # inside an embedded repository the outer one is silent: cannot tell (c305b0a fable-S4-1)
     if _holds_a_repository(source / rel, time.monotonic() + _MEASURE_SECONDS):
         return False    # a repository at or below it: git ignoring the folder says nothing about what that repository holds, and cannot tell means no
-    if (source / ".git").exists():
+    if gitrun.repository_at(source):          # not ``(source / ".git").exists()``: a source that is a folder of a repository is in one too (round 8, R5-4a)
         proc = gitrun._run(
             ["git", "--literal-pathspecs", "-C", str(source), "ls-files", "-z", "-c", "-o",
              "--exclude-standard", "--", rel],

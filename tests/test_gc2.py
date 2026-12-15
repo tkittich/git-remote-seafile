@@ -465,6 +465,31 @@ class MergeTests(unittest.TestCase):
         self.assertEqual(report.merged, 5)
         self.assertEqual([p.name for p in scratch.iterdir()], [])
 
+    def test_what_a_set_aside_retired_list_may_have_named_is_not_swept_at_once(self):
+        """Round 8, R5-1 and R5-8: ``repair`` set a lost list aside, and the next ``gc`` deleted the packs it had named, though they were still inside their hold; and a lost *damaged* list stopped gc."""
+        from git_remote_seafile import repair2
+        gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
+        retired = self.head().state.retired
+        olds = [n for n in self.files if n.startswith(f"{REPO}/objects/pack2/")]
+        for item in retired:
+            del self.files[f"{REPO}/lists2/{item.name}"]
+        repair2.repair(self.client, self.rid, REPO)
+        late = gc2._entry_times(self.client, self.rid, REPO, {self.head().seq}); later = max(late.values()) + 100 * DAY
+        for stub_key in list(self.stub.mtimes):
+            if stub_key[0] == self.rid and "/log/" in stub_key[1]:
+                self.stub.mtimes[stub_key] = later - 100 * DAY
+        gc2.gc(self.client, self.rid, REPO, now=later)
+        self.assertEqual(sorted(n for n in self.files if n.startswith(f"{REPO}/objects/pack2/")), sorted(olds), "nothing the lost list may have named was swept")
+        damaged = [r for r in self.head().state.retired if r.kind == "damaged"]
+        self.assertEqual(len(damaged), 1)
+        del self.files[f"{REPO}/lists2/{damaged[0].name}"]          # the set-aside record itself is lost
+        stopped = gc2.gc(self.client, self.rid, REPO, now=later)
+        self.assertTrue(any("could not be read" in note for note in (stopped.notes or [])), stopped.notes)
+        repair2.repair(self.client, self.rid, REPO)
+        after = gc2.gc(self.client, self.rid, REPO, now=later)
+        self.assertFalse(any("could not be read" in note for note in (after.notes or [])), after.notes)
+        self.assertEqual(sorted(n for n in self.files if n.startswith(f"{REPO}/objects/pack2/")), sorted(olds))
+
     def test_fewer_packs_than_the_threshold_are_left_alone(self):
         before = dict(self.files)
         report = gc2.gc(self.client, self.rid, REPO, threshold=20, freeze_bytes=10 ** 9)

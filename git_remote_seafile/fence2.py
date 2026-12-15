@@ -112,6 +112,27 @@ def lock_file_problem(client: SeafileClient, repo_id: str, repo_path: str) -> "s
     return None
 
 
+def tickets_problem(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
+    """Why waiting for an older version's lock ticket (``upgrade2._wait_for_old_clients``) could never succeed, without writing anything: asked before the upgrade's own ticket locks anybody
+    out, and by its dry run (round 8, R5-3a).  The same two refusals as the wait."""
+    base = repo_path.rstrip("/")
+    folder = f"{base}/{TICKET_FOLDER}"
+    for name in sorted(_names(client, repo_id, folder)):
+        if name == f"{TICKET_NONCE}.json" or numbering.is_numbered_copy(f"{TICKET_NONCE}.json", name):
+            continue
+        try:
+            ticket = json.loads(client.get_file_text(repo_id, f"{folder}/{name}") or "")
+            holding = bool(ticket.get("holding"))
+            float(ticket["timestamp"])
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            return (f"the lock ticket {folder}/{name} cannot be read ({type(exc).__name__}), so it cannot be told whether an older version is pushing now; if it is stale "
+                    "(an older push that died), delete that ticket file in the library's web interface, then upgrade again")
+        if holding and not client.server_time_measured:
+            return (f"the server sends no Date header, so it cannot be told whether the lock ticket {folder}/{name} is still held; if no older version is running, "
+                    "delete that ticket file in the library's web interface, then upgrade again")
+    return None
+
+
 def put_ticket(client: SeafileClient, repo_id: str, repo_path: str) -> bool:
     """Write the lock ticket if it is not there; ``True`` if it was written now."""
     base = repo_path.rstrip("/")

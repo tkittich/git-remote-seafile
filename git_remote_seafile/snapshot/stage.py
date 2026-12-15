@@ -99,23 +99,26 @@ def is_left_out(path: str, patterns: "list[str] | tuple[str, ...]") -> bool:
     return bool(hits)
 
 
-#: what a completed run already warned of, so the next one only notes it.  Kept apart from the remembered excludes: a ``--no-push`` run remembers none.
-_NOTED = "snapshot.excludeunmatched"
+#: what a completed run already warned of, so the next one only notes it.  A file of its own in the vault's ``.git``, not a setting: a ``--no-push`` run writes no setting (round 8, R5-5a).
+_NOTED = "seafile-unmatched-excludes"
 
 
 def noted_unmatched(vault: Path) -> "list[str]":
-    from . import vault_store
-
-    return (vault_store._config(vault, _NOTED) or "").split("\n") if (vault / ".git").is_dir() else []
+    try:
+        return (vault / ".git" / _NOTED).read_text(encoding="utf-8").split("\n")
+    except OSError:
+        return []          # nothing noted yet (or it cannot be read: the pattern is then warned about once more, which is the safe side)
 
 
 def note_unmatched(vault: Path, typed: "list[tuple[str, str, bool]]") -> None:
     """After a completed run: remember which typed excludes matched nothing this time (one that matches again is news when it next does not)."""
-    from . import run_settings
-
     now = "\n".join(spelled for spelled, pattern, _new in typed if pattern not in MATCHED)
-    if now != "\n".join(noted_unmatched(vault)):
-        run_settings.write_vault_setting(vault, _NOTED, now)
+    if now == "\n".join(noted_unmatched(vault)) or not (vault / ".git").is_dir():
+        return
+    try:
+        (vault / ".git" / _NOTED).write_text(now, encoding="utf-8")
+    except OSError as exc:
+        print(f"Note: what was said about unmatched excludes could not be remembered ({exc}); the next run says it again")
 
 
 def warn_unmatched(typed: "list[tuple[str, str, bool]]") -> None:

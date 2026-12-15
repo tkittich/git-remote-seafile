@@ -219,7 +219,7 @@ def status_command(
 
     if getattr(args, "typed_excludes", []):          # before the early answers below: they walk nothing, and a typo would pass in silence
         _status_inventory(git_dir, source, exclude)
-        stage.warn_unmatched(args.typed_excludes)
+        stage.warn_unmatched([(spelled, pattern, False) for spelled, pattern, _new in args.typed_excludes])          # status remembers nothing, so it only notes: a standing `status --exclude ... --exit-warnings` is not a failed job (round 8, R5-5b)
     tip = branches.current_tip(git_dir, source, branch)
     if tip is None:
         print(f"last snapshot : none -- branch {branch} has no commits yet")
