@@ -4,6 +4,7 @@ from __future__ import annotations
 from . import climb
 from . import common
 from . import payload_upload
+from ..git_util import remove_tree
 
 import hashlib
 import shutil
@@ -53,11 +54,11 @@ def _scratch_copy(source: Path, rel: str, sha: str, size: int) -> "Path | None":
                 out.write(block)
                 copied += len(block)
         if copied != size or digest.hexdigest() != sha:
-            shutil.rmtree(folder, ignore_errors=True)
+            remove_tree(folder)
             return None
         return target
     except BaseException:
-        shutil.rmtree(folder, ignore_errors=True)
+        remove_tree(folder)
         raise
 
 
@@ -100,7 +101,7 @@ def repair_object(
         with open(scratch, "rb") as fh:
             client.upload_file(rid, directory, sha, payload_upload._HashingFile(fh, size, meter), replace=True)          # raises when it is not stored
     finally:
-        shutil.rmtree(scratch.parent, ignore_errors=True)
+        remove_tree(scratch.parent)
     if _holds_object(client.list_dir(rid, directory), sha, size):
         return "stored"
     return "failed:the server accepted the repair but does not list the object at its size"

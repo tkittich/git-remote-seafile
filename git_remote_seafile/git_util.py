@@ -419,7 +419,10 @@ def remove_tree(path: Path | str) -> bool:
             shutil.rmtree(path, onerror=_retry)
     except OSError:
         pass
-    return not Path(path).exists()
+    if not Path(path).exists():
+        return True
+    print(f"Warning: could not delete the folder {path}; delete it by hand (it may hold downloaded packs)", file=sys.stderr)
+    return False
 
 
 def sweep_stale_scratch(max_age_seconds: float = 24 * 3600, now: float | None = None) -> int:

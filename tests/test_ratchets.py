@@ -33,6 +33,20 @@ def count(source: str) -> "dict[str, int]":
     return got
 
 
+class TreesAreRemovedInOnePlace(unittest.TestCase):
+    """``rmtree(ignore_errors=True)`` over a folder holding git's read-only packs leaves them on Windows and says nothing.  ``git_util.remove_tree``
+    deletes them and says what stays.  ``restore_run`` removes its own scratch with an error that is raised."""
+
+    def test_no_other_module_removes_a_tree_itself(self):
+        package = BLOB.parent
+        found = sorted(
+            path.relative_to(package).as_posix()
+            for path in package.rglob("*.py")
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+            if (isinstance(node, ast.Attribute) and node.attr == "rmtree") or (isinstance(node, ast.keyword) and node.arg == "ignore_errors"))
+        self.assertEqual(sorted(set(found)), ["git_util.py", "snapshot/restore_run.py"])
+
+
 class Ratchets(unittest.TestCase):
     def test_no_count_rises_and_a_fallen_one_is_written_down(self):
         total = dict.fromkeys(LIMITS, 0)

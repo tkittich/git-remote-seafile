@@ -413,12 +413,11 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
     The new pack is read back and compared by SHA-256, and holds as many objects as the union; one entry lists it and puts the old ones in a retired list of
     the *replaced* kind.  The old packs are deleted only by a later ``forget``.
     """
-    import shutil
     import tempfile
     from pathlib import Path
 
     from . import push2, remote2
-    from .git_util import run_git_checked
+    from .git_util import remove_tree, run_git_checked
     from .upgrade2 import UpgradeError, Walk
 
     base = repo_path.rstrip("/")
@@ -492,7 +491,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
         report.merged = len(movable)
         say(f"Merged {len(movable)} packfiles into {len(new)}.")
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        remove_tree(tmp)
 
 
 def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, max_pack_bytes: "int | None" = None,
@@ -508,7 +507,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
     from pathlib import Path
 
     from . import push2, remote2
-    from .git_util import run_git_checked
+    from .git_util import remove_tree, run_git_checked
     from .upgrade2 import UpgradeError, Walk
 
     base = repo_path.rstrip("/")
@@ -606,7 +605,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
         report.moved = len(unreachable)
         say(f"Moved {len(unreachable)} object(s) that no branch or tag reaches into a pack that is kept for a month.")
     finally:
-        shutil.rmtree(tmp, ignore_errors=True)
+        remove_tree(tmp)
 
 
 def gc(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callable[[str], None] = lambda text: None,

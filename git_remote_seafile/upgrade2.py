@@ -24,7 +24,7 @@ from . import backup, fence2, numbering, lists2, payload2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
-from .git_util import HEX_SHA_RE, clean_git_env, run_git_checked
+from .git_util import HEX_SHA_RE, clean_git_env, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
 from .refs import is_valid_ref_name
 
@@ -698,7 +698,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
         return text
     finally:
-        _remove(tmp)
+        remove_tree(tmp)
 
 
 def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[str], None], sleep: Callable[[float], None],
@@ -795,7 +795,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             text += f" Warning: {len(lost)} large file(s) they need were not found and are recorded as lost."
         return text + f" The log is at entry {won.seq}."
     finally:
-        _remove(tmp)
+        remove_tree(tmp)
 
 
 class _AlreadyTakenIn(Exception):
@@ -849,12 +849,6 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "
     copied = {n[:64] for n in adopted}
     old_paths = sorted(f"payload/objects/{prefix}/{n}" for prefix, names in pick.items() for n in names if n[:64] in copied)
     return indexes, tuple(sorted(wanted - copied)), adopted, old_paths
-
-
-def _remove(path: Path) -> None:
-    import shutil
-
-    shutil.rmtree(path, ignore_errors=True)
 
 
 def main_say(text: str) -> None:

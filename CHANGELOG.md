@@ -29,6 +29,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - **Upgrading keeps a way back:** `upgrade` and `sfblob upgrade` first copy the folder inside the library (`<name>.pre-0.12`), checked file by file; `upgrade --dry-run` says whether it would go through; `--no-backup` skips the copy. `sfblob get NAME -o -` writes one file to standard output.
 - **After round 4:** a vault with a broken branch upgrades; a log with only a damaged entry is no longer a dead end; list files are split, so a repository of any size upgrades and cleans; `sfblob get` writes nothing in place when the server does not say which account is asking; `get` and `ls` say when records of a newer version are not shown.
 - Removed: `lfs-setup --all-remotes` (set `lfs.standalonetransferagent` with `git config` if you mean it) and the `sfblob migrate` alias (the verb is `sfblob upgrade`).
+- A merge of packs, `gc --full` and `upgrade` no longer leave their temporary packs behind on Windows; a temporary folder that cannot be deleted is named.
 - See [UPGRADING.md](UPGRADING.md), [USER_GUIDE.md](USER_GUIDE.md) sections 10 and 12 and [RUNBOOK.md](RUNBOOK.md).
 
 - `gc` gives its output packs a name of their own run: a delete from an earlier run that arrived late could remove a later pack of the same bytes.

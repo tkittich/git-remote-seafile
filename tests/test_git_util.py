@@ -1071,6 +1071,18 @@ class TestRemoveTree(unittest.TestCase):
             self.assertTrue(remove_tree(tree))
             self.assertFalse(tree.exists())
 
+    def test_a_folder_that_cannot_be_deleted_is_named(self):
+        import io
+        from contextlib import redirect_stderr
+
+        from git_remote_seafile.git_util import remove_tree
+
+        with tempfile.TemporaryDirectory() as td:
+            said = io.StringIO()
+            with patch("shutil.rmtree", side_effect=OSError("in use")), redirect_stderr(said):
+                self.assertFalse(remove_tree(td))
+            self.assertIn(f"could not delete the folder {td}", said.getvalue())
+
     def test_a_missing_tree_is_already_gone(self):
         from git_remote_seafile.git_util import remove_tree
 

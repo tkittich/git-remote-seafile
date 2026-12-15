@@ -7,7 +7,6 @@ from .. import git_util
 import json
 import os
 import random
-import shutil
 import time
 import unicodedata
 from pathlib import Path
@@ -371,7 +370,7 @@ def restore_payload(
     try:
         return _restore_payload_files(client, rid, base, files, into, scratch)
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        git_util.remove_tree(scratch)
 
 
 def _claim(owners: dict[tuple[int, int], str], dest: Path, rel: str) -> str | None:

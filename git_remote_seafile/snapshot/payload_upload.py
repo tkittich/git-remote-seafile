@@ -719,10 +719,10 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
     """Large files only a retired copy still holds: download each (checked against its hash and size) and upload it as a new object.
 
     Returns the hashes that are stored again.  Nothing here deletes anything; a copy that does not check out is left where it is."""
-    import shutil
     import tempfile
 
     from . import payload_restore
+    from ..git_util import remove_tree
     from ..scratch import scratch_needed, scratch_shortfall
     todo: dict[str, dict[str, Any]] = {}
     short = scratch_shortfall(scratch_needed(sum(wanted.values()), max(wanted.values(), default=0)))          # every one is on this disk before the first is uploaded
@@ -752,7 +752,7 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
         after = _remote_objects(client, rid, base, {sha: item["size"] for sha, item in todo.items()})
         return listed_in_place | {sha for sha, item in todo.items() if after.get(sha) == item["size"]}
     finally:
-        shutil.rmtree(scratch, ignore_errors=True)
+        remove_tree(scratch)
 
 
 def _hand_over_index(client: Any, rid: str, base: str) -> None:

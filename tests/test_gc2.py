@@ -443,6 +443,17 @@ class MergeTests(unittest.TestCase):
         run_git(["clone", URL, str(dst)], self.work, self.env)
         self.assertEqual(run_git(["rev-list", "--count", "HEAD"], dst, self.env).stdout.strip(), "5")
 
+    def test_a_merge_leaves_no_downloaded_pack_in_the_temporary_folder(self):
+        """git writes packs read-only, and Windows does not delete a read-only file: gigabytes stayed behind after every merge."""
+        import tempfile as temp
+        from unittest.mock import patch
+        scratch = self.work / f"scratch-{self.id().rsplit('.', 1)[-1]}"
+        scratch.mkdir()
+        with patch.object(temp, "tempdir", str(scratch)):
+            report = gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
+        self.assertEqual(report.merged, 5)
+        self.assertEqual([p.name for p in scratch.iterdir()], [])
+
     def test_fewer_packs_than_the_threshold_are_left_alone(self):
         before = dict(self.files)
         report = gc2.gc(self.client, self.rid, REPO, threshold=20, freeze_bytes=10 ** 9)

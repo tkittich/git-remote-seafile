@@ -703,6 +703,7 @@ Found by the independent review of the payload move (2026-12-12; class letters f
 | W130 | A retired list that could not be asked for must not end in a large file recorded lost (D). Review of 2026-12-15 | FIXED (0.12) | `test_snapshot_payload::ARetiredListThatIsNotThere::test_a_list_that_cannot_be_asked_for_records_nothing_as_lost` |
 | W131 | `sfblob free` exited 0 ("nothing is due") after the server refused a delete, and one refusal skipped the remaining dead runs' files (I; a sibling of W109). Review of 2026-12-15 | FIXED (0.12) | `test_overlay_cli::ARefusedDeleteIsNotNothingDue::test_free_says_so_and_exits_one` |
 | W132 | A refused delete of a file was reported with the folder request's "404", without the permission hint (I). Review of 2026-12-15 | FIXED (0.12) | `test_client_contract::ADeleteTheServerDidNotMake::test_of_a_name_raises_with_the_status` |
+| W133 | A merge, `gc --full` and `upgrade` left their downloaded and merged packs in the temporary folder on Windows (gigabytes), saying nothing: `rmtree(ignore_errors=True)` cannot delete git's read-only files. Every tree is now removed by `remove_tree`, which names what stays (I, O). Scan of 2026-12-14, V5 | FIXED (0.12) | `test_gc2::MergeTests::test_a_merge_leaves_no_downloaded_pack_in_the_temporary_folder`, `test_git_util::TestRemoveTree::test_a_folder_that_cannot_be_deleted_is_named`, `test_ratchets::TreesAreRemovedInOnePlace` |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 
