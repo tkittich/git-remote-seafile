@@ -647,6 +647,20 @@ def _new_names_below_floor(parent: "State", wanted: "State") -> "list[str]":
     return bad
 
 
+def _new_packs_not_there(client: SeafileClient, repo_id: str, repo_path: str, parent: "State | None", wanted: "State") -> "str | None":
+    """A pack *wanted* names and *parent* does not, that the pack folder does not list now at its size (with its index): the one gate for every writer that names packs (class S, round 8,
+    Opus 6.5).  Asked of the server on every attempt, because what the writer saw when it uploaded may be gone by now."""
+    old = set() if parent is None else {p.name for p in parent.packs}
+    new = [p for p in wanted.packs if p.name not in old]
+    if not new:
+        return None
+    present = {e["name"]: e.get("size") for e in client.list_dir(repo_id, f"{repo_path.rstrip('/')}/objects/pack2", fresh=True) if isinstance(e, dict)}          # a failed listing is an error, not "gone"
+    for pack in new:
+        if present.get(pack.name) != pack.size or f"{pack.name[:-5]}.idx" not in present:
+            return pack.name
+    return None
+
+
 def _new_nested_ref(parent: "State | None", wanted: "State") -> "str | None":
     """A ref *wanted* adds that sits inside another or contains one: git cannot hold both, so no writer may make such an entry (the one gate for every writer, class S)."""
     old = set() if parent is None else set(parent.refs)
@@ -689,6 +703,9 @@ def commit(
             below = _new_names_below_floor(seen, wanted)
             if below:
                 raise FloorPassed(f"{below[0]} started before the repository's floor, so a cleanup may already have deleted it; run the command again")
+        gone = _new_packs_not_there(client, repo_id, repo_path, seen, wanted)
+        if gone:
+            raise LogError(f"{gone} is a pack this entry names, and the server does not hold it at its size (a library restore, or a cleanup, took it); nothing was written; run the command again")
         nested = _new_nested_ref(seen, wanted)
         if nested:
             raise LogError(f"{nested} would sit inside another branch or tag, or contain one, which git cannot hold; nothing was written")

@@ -195,6 +195,21 @@ class TheCanonicalGrammarOnThePage(unittest.TestCase):
                 repolog.parse_canonical(bad)
 
 
+class ACommitNamesOnlyPacksTheServerHolds(_Log):
+    """Round 8 (Opus 6.5; class S): the one gate for every writer, so that none has to remember to list the packs again before its entry."""
+
+    def test_an_entry_naming_a_pack_that_is_not_there_is_refused_and_one_that_is_there_is_written(self):
+        pack = repolog.Pack("pack-aa-0-aaaaaaaa.pack", 3, "a" * 64)
+        with self.assertRaises(repolog.LogError) as caught:
+            repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State(refs={"refs/heads/main": "a" * 40}, packs=(pack,)))
+        self.assertIn("pack-aa-0-aaaaaaaa.pack", str(caught.exception))
+        self.client.mkdir_p(self.rid, f"{REPO}/objects/pack2")
+        for ext in (".pack", ".idx"):
+            self.client.upload_file(self.rid, f"{REPO}/objects/pack2", f"pack-aa-0-aaaaaaaa{ext}", b"abc", replace=False)
+        won = repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State(refs={"refs/heads/main": "a" * 40}, packs=(pack,)))
+        self.assertEqual(won.state.packs, (pack,))
+
+
 class AnAdoptCopyThatFailsPartlyKeepsWhatArrived(_Log):
     """Round 8 (R5-6a): one refused batch ended the whole folder's copy and counted every file skipped, though other batches had landed."""
 

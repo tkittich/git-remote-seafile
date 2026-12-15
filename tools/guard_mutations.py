@@ -266,6 +266,7 @@ M = [
     ('git_remote_seafile/git_util.py', '["config", *([scope] if scope else []), "--type=bool", "--get", key]', '["config", *([scope] if scope else []), "--get", key]', 'tests.test_git_util.TestGitUtilWithRealGit.test_git_config_helpers'),
     ('git_remote_seafile/snapshot/status.py', '    if tip is None and _ref_is_there(git_dir, branch):', '    if False:', 'tests.test_snapshot_tool.AStatusOfADamagedBranch'),
     ('git_remote_seafile/blob/putlog.py', '        if problems is not None:\n            problems.append', '        if False:\n            problems.append', 'tests.test_overlay_migrate.TheMigration.test_a_put_log_that_cannot_be_read_is_said_not_taken_for_no_names'),
+    ('git_remote_seafile/repolog.py', '        if gone:', '        if False:', 'tests.test_round3_format.ACommitNamesOnlyPacksTheServerHolds'),
 ]
 
 only = sys.argv[1:]
