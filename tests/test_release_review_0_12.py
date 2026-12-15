@@ -560,7 +560,7 @@ class UndoDeadlineTests(unittest.TestCase):
             return "{ sec = 1765000000, usec = 0 }"
 
         with mock.patch.object(lock, "_run_text", fake), mock.patch.object(lock.sys, "platform", "darwin"), mock.patch.object(lock.os, "name", "posix"):
-            self.assertEqual(lock.process_start_token(4242), "Sat Dec 12 10:00:00 2026")
+            self.assertEqual(lock.process_start_token(4242), "Sat_Dec_12_10:00:00_2026")          # one word (W149); this test once asked for the date with its spaces
             token = lock.machine_token()
         self.assertIsNotNone(token)
         self.assertEqual(len(token.split(".")), 3)
