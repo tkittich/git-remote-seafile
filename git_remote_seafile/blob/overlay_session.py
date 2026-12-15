@@ -163,7 +163,8 @@ def _meta_cache(m: Machine, store: Store, entry: "dict[str, Any] | None" = None)
         cache = MetaCache(str(m.cache_dir / f"meta-v{SCHEMA}.sqlite"), key)
         m.open_caches.append(cache)
         return cache
-    except (OSError, sqlite3.Error):
+    except (OSError, sqlite3.Error) as exc:
+        m.no_cache = f"its cache cannot be made ({exc})"
         return None
 
 

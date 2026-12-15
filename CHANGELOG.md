@@ -35,6 +35,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - `git push --dry-run` refuses what the push would refuse (an old version's write, a newer writer, `--atomic` with one ref refused).
 - `repair` no longer takes a list that failed to download for a damaged one; `doctor --accept-rollback` fails when it could not restart the retired lists' month.
 - `sfblob` refuses an option that could not take effect (`undo --at` with paths, `ls --deleted` with filters, `status --paths` with checks), fails `root --remove` of an unknown name, and `status --verify` no longer passes a store holding records it cannot read.
+- `sfblob` says when its local cache cannot do its one safety job (noticing a reverted library), and `status --accept-revert` fails when it could not forget.
 - `doctor` no longer lists the lock settings as in force: one still set is named as unused since 0.12.
 - See [UPGRADING.md](UPGRADING.md), [USER_GUIDE.md](USER_GUIDE.md) sections 10 and 12 and [RUNBOOK.md](RUNBOOK.md).
 

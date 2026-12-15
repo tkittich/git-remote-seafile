@@ -17,6 +17,7 @@ from . import format_v1 as fmt
 from . import overlay_hk as hk_mod, overlay_ops, refs, settings as settings_mod
 from . import overlay as ov
 from . import runs as runs_mod
+from .metacache import CacheUnusable
 from .overlay_put import OverlayWriter
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
@@ -371,7 +372,10 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.line("  would forget the layers this machine has seen; nothing is changed")        # round 27 (Gemini C5)
             else:
                 _ask(m, f"forget the layers this machine has seen of store {name}? (use it only when the library was reverted on purpose)", bool(args.yes))
-                cache.forget_layers()
+                try:
+                    cache.forget_layers()
+                except CacheUnusable as exc:
+                    raise Refusal("cache", str(exc)) from None
                 p.line("  this machine forgot the layers it has seen: the next put takes the library as it is")
         if args.subset and not (args.verify or args.deep):
             raise Refusal("usage", "--subset goes with --verify or --deep", "sfblob status --verify --subset 3/30")

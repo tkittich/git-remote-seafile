@@ -14,6 +14,7 @@ It is a convenience: a cache that is missing, locked, corrupt or wrong costs req
 **A locked database is skipped, never rebuilt**; a database that is
 not one is closed, deleted and made again.  A hit writes nothing (a read must not take a write lock).  ``seen_layers`` is **the ids of the valid layers the cache has seen** (never the files: a
 finished put deletes its pending file): the verdict refuses to free, and a put refuses, when one of them is no longer listed (a library reverted).
+**That one memory is not a convenience**: whenever it cannot be read, written or kept, ``blind`` says why, and the command says so (a guard that is off in silence reads as a guard that passed).
 """
 
 from __future__ import annotations
@@ -32,6 +33,13 @@ def _sha(text: "str | bytes") -> str:
     return hashlib.sha256(text.encode("utf-8") if isinstance(text, str) else text).hexdigest()
 
 
+class CacheUnusable(RuntimeError):
+    """What was asked needs the cache, and the cache cannot do it: never answered as done."""
+
+
+_DAMAGED = "its cache was damaged and has been made again, so what it had seen of this store is gone"
+
+
 def store_key(server: str, repo_id: str, root: str, marker_id: str, account: str) -> str:
     """The key of one store on one account: another store (or a store recreated at the same path, which has another marker id) never reads these rows."""
     return "\x1f".join((server.rstrip("/"), repo_id, root.rstrip("/"), marker_id or "", account or ""))
@@ -42,6 +50,7 @@ class MetaCache:
         """*path* is a file (``":memory:"`` for a test); *key* names the store (``store_key``)."""
         self.path, self.key = path, key
         self.db: "sqlite3.Connection | None" = None
+        self.blind = ""                         # why this machine cannot tell that layers it saw are gone; ``""`` while it can
         self._open()
 
     def __enter__(self) -> "MetaCache":
@@ -85,10 +94,12 @@ class MetaCache:
     def _open(self) -> None:
         try:
             self.db = self._connect()
-        except sqlite3.OperationalError:
+        except sqlite3.OperationalError as exc:
             self.db = None                                              # locked by another process: this run goes without the cache
+            self.blind = f"its cache is locked or cannot be opened ({exc})"
         except sqlite3.DatabaseError:
             self.db = None
+            self.blind = _DAMAGED
             self._rebuild()
 
     def _rebuild(self) -> None:
@@ -113,6 +124,7 @@ class MetaCache:
         except sqlite3.OperationalError:
             return []
         except sqlite3.DatabaseError:
+            self.blind = _DAMAGED
             self._rebuild()
             return []
 
@@ -171,16 +183,29 @@ class MetaCache:
         self._run("DELETE FROM dirs WHERE store=? AND written <= (SELECT COALESCE(MAX(written), 0) FROM dirs WHERE store=?) - ?", (self.key, self.key, MAX_DIRS))
 
     # ---- what the cache has seen of the layers ---------------------------------------------------------------------------------------------------------
+    def _layers(self) -> "set[str] | None":
+        """The layer ids remembered for this store, or ``None`` (``blind`` says why) when they cannot be read."""
+        if self.db is None:
+            self.blind = self.blind or "its cache cannot be opened"
+            return None
+        try:
+            return {str(r[0]) for r in self.db.execute("SELECT layer_id FROM layers_seen WHERE store=?", (self.key,))}
+        except sqlite3.Error as exc:
+            self.blind = f"what it has seen of this store cannot be read ({exc})"
+            return None
+
     def seen_layers(self) -> "tuple[int, set[str]]":
-        ids = {str(r[0]) for r in self._run("SELECT layer_id FROM layers_seen WHERE store=?", (self.key,))}
+        ids = self._layers() or set()
         return len(ids), ids
 
     def note_layers(self, valid_ids: "set[str]") -> None:
         """Remember the valid layers seen; the set only grows, and two processes cannot lose each other's ids (one row per layer: a finished put deletes its pending file and a late layer
         is removed: those are not layers)."""
-        if self.db is None or not valid_ids:
+        if not valid_ids:
             return
-        have = {str(r[0]) for r in self._run("SELECT layer_id FROM layers_seen WHERE store=?", (self.key,))}
+        have = self._layers()
+        if have is None or self.db is None:
+            return
         new = [(self.key, i) for i in sorted(valid_ids - have)]
         if not new:
             return
@@ -188,15 +213,21 @@ class MetaCache:
             self.db.execute("BEGIN")
             self.db.executemany("INSERT OR IGNORE INTO layers_seen VALUES (?,?)", new)
             self.db.execute("COMMIT")
-        except sqlite3.Error:
+        except sqlite3.Error as exc:
+            self.blind = f"what it sees of this store cannot be written down ({exc})"
             try:
                 self.db.execute("ROLLBACK")
             except sqlite3.Error:
                 pass
 
     def forget_layers(self) -> None:
-        """After a revert the person accepted: the layers this machine saw are forgotten; the bodies and listings stay (they are content-addressed)."""
-        self._run("DELETE FROM layers_seen WHERE store=?", (self.key,))
+        """After a revert the person accepted: the layers this machine saw are forgotten; the bodies and listings stay (they are content-addressed).  Raises when they are not."""
+        if self.db is None:
+            raise CacheUnusable(f"this machine could not forget the layers it has seen: {self.blind or 'its cache cannot be opened'}")
+        try:
+            self.db.execute("DELETE FROM layers_seen WHERE store=?", (self.key,))
+        except sqlite3.Error as exc:
+            raise CacheUnusable(f"this machine could not forget the layers it has seen ({exc}); close what holds its cache and run this again") from exc
 
     def forget(self) -> None:
         for table in ("bodies", "dirs", "layers_seen"):

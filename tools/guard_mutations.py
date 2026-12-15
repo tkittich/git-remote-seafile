@@ -222,6 +222,9 @@ M = [
     ('git_remote_seafile/snapshot/cli.py', '            stage.note_unmatched(vault, getattr(args, "typed_excludes", []))\n', '            pass\n', 'tests.test_snapshot_tool.AnExcludeThatDidNothingTests'),
     ('git_remote_seafile/snapshot/lock.py', '            return "_".join(started.split()) or None', '            return started or None', 'tests.test_snapshot_tool.TheStartTimeMacOsPrints', 'error_ok'),
     ('git_remote_seafile/snapshot/lock.py', ', env={**os.environ, "LC_ALL": "C", "TZ": "UTC0"})', ')', 'tests.test_snapshot_tool.TheStartTimeMacOsPrints', 'error_ok'),
+    ('git_remote_seafile/blob/overlay_cli.py', '            p.note(f"Warning: this machine cannot check whether the library was reverted: {why}")', '            pass', 'tests.test_overlay_cli.TheRevertGuardThatCannotWork'),
+    ('git_remote_seafile/blob/metacache.py', '            self.db = None\n            self.blind = _DAMAGED\n            self._rebuild()', '            self.db = None\n            self._rebuild()', 'tests.test_overlay_cli.TheRevertGuardThatCannotWork'),
+    ('git_remote_seafile/blob/metacache.py', '            raise CacheUnusable(f"this machine could not forget the layers it has seen: {self.blind', '            return\n            raise CacheUnusable(f"this machine could not forget the layers it has seen: {self.blind', 'tests.test_overlay_cli.TheRevertGuardThatCannotWork'),
 ]
 
 only = sys.argv[1:]

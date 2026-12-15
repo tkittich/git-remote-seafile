@@ -172,6 +172,8 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
         _refuse_what_would_be_ignored(args)
         m.dry_run = bool(args.dry_run)
         code = command.run(m, p, args)
+        for why in sorted({m.no_cache, *(c.blind for c in m.open_caches)} - {""}):
+            p.note(f"Warning: this machine cannot check whether the library was reverted: {why}")
         p.finish(code)
         return code
     except Refusal as r:

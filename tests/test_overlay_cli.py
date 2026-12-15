@@ -398,6 +398,48 @@ class WhatCannotTakeEffectIsRefused(_Cli):
         self.assertIn("were not checked", out + err)
 
 
+class TheRevertGuardThatCannotWork(_Cli):
+    """Scan of 2026-12-14, blob G4 2 and 3 (W150): the only memory behind "the library may have been reverted" was in a cache allowed to fail in silence."""
+
+    WARNING = "cannot check whether the library was reverted"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.machine.cache_dir = self.work / "meta"
+        self.ok("init", ADDRESS)
+        self.write("keep.txt", b"k")
+        self.ok("put", "keep.txt")
+        (self.database,) = (self.work / "meta").glob("*.sqlite")
+
+    def test_a_healthy_cache_says_nothing(self):
+        code, out, err = self.sf("status")
+        self.assertNotIn(self.WARNING, out + err)
+
+    def test_a_damaged_cache_says_its_memory_is_gone(self):
+        self.database.write_bytes(b"not a database" * 100)
+        for name in ("-wal", "-shm"):
+            pathlib.Path(str(self.database) + name).unlink(missing_ok=True)
+        self.write("more.txt", b"m")
+        code, out, err = self.sf("put", "more.txt")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn(self.WARNING + ": its cache was damaged and has been made again", out + err)
+
+    def test_a_locked_cache_says_so_and_never_that_it_forgot(self):
+        import sqlite3
+
+        holder = sqlite3.connect(str(self.database), isolation_level=None, timeout=0)
+        self.addCleanup(holder.close)
+        holder.execute("PRAGMA locking_mode=EXCLUSIVE")
+        holder.execute("BEGIN EXCLUSIVE")
+        real = sqlite3.connect
+        with mock.patch.object(sqlite3, "connect", lambda path, **kw: real(path, **{**kw, "timeout": 0.1})), \
+                mock.patch("git_remote_seafile.blob.metacache.MetaCache._connect", side_effect=sqlite3.OperationalError("database is locked")):
+            code, out, err = self.sf("status", "--accept-revert", "--yes")
+        self.assertNotEqual(code, 0, out + err)
+        self.assertIn("could not forget the layers it has seen", out + err)
+        self.assertNotIn("forgot the layers", out + err)
+
+
 class ARefusedDeleteIsNotNothingDue(_Cli):
     def test_free_says_so_and_exits_one(self):
         from git_remote_seafile.blob import overlay_hk

@@ -168,6 +168,7 @@ class Machine:
     git_config: "Callable[[str], str | None] | None" = None   # a key of this machine's git config (``machine_here`` sets it: a test never reads the real one)
     dry_run: bool = False                    # set by ``run`` from the command line; every store opened gets it
     open_caches: "list[MetaCache]" = field(default_factory=list)  # the record caches a command opened: closed when it ends (a locked file on Windows otherwise)
+    no_cache: str = ""                       # why a cache this machine should have could not be had at all
     confirm: "Callable[[str], bool] | None" = None                # asks one yes/no question; ``None``: no terminal, so ``--yes`` is required
     libraries: "Callable[[], list[str]] | None" = None            # the names of the libraries the login can see (``init`` with no address)
 
