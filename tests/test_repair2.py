@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import subprocess
 import sys
@@ -160,8 +161,10 @@ class Repair2Tests(unittest.TestCase):
         self.lose_the_newest_pack()
         answers = iter([None, "it needs more room"])
         said: "list[str]" = []
+        self.addCleanup(os.chdir, os.getcwd())          # in process, repair asks git about the current folder: this test's clone, never the checkout (shallow on one CI leg)
+        os.chdir(self.src)
         with patch.object(scratch, "scratch_shortfall", lambda needed, where=None: next(answers)):
-            repair2.repair(self.client, self.rid, REPO, say=said.append)          # outside a clone: with no retired source there is nothing to repair from
+            repair2.repair(self.client, self.rid, REPO, say=said.append)
         self.assertTrue(any("retired packfiles are not looked through" in line for line in said), said)
 
     def test_retired_packs_that_do_not_make_a_branch_whole_repair_nothing(self):

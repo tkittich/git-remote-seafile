@@ -113,8 +113,7 @@ class ReadTests(Format2Case):
 
     def test_a_repository_whose_log_holds_no_ref_clones_as_an_empty_one(self):
         repolog.commit(self.client, self.rid, REPO, lambda state: repolog.State())
-        dst = self.clone("empty")
-        self.assertIn("cloned an empty repository", self.cloned.stderr)
+        dst = self.clone("empty")          # git's own "empty repository" warning is in the user's language: not asserted (the CI Turkish leg)
         self.assertEqual(run_git(["for-each-ref"], dst, self.env).stdout, "")
 
     def test_a_later_entry_is_fetched_and_only_the_new_pack_is_downloaded(self):

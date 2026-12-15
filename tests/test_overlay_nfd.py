@@ -9,12 +9,14 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _helpers import requires_non_ascii_names  # noqa: E402
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
 NFC = unicodedata.normalize("NFC", "café.txt")
 NFD = unicodedata.normalize("NFD", "café.txt")
 
 
+@requires_non_ascii_names
 class TheNfdName(_Cli):
     def setUp(self) -> None:
         super().setUp()

@@ -11,6 +11,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _helpers import requires_non_ascii_names  # noqa: E402
 from test_blob_store import StoreCase  # noqa: E402
 
 from git_remote_seafile.blob import format_v1 as fmt  # noqa: E402
@@ -293,6 +294,7 @@ class TheCleanupAndThePlan(_WithAWriter):
         finally:
             fmt.MAX_COMPRESSED = old
 
+    @requires_non_ascii_names
     def test_a_name_is_written_in_nfc(self):
         nfd = self.second("café.txt", b"coffee")
         r = self.writer.put([nfd])

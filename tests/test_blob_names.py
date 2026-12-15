@@ -12,6 +12,8 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _helpers import requires_non_ascii_names  # noqa: E402
+
 from git_remote_seafile.blob import names  # noqa: E402
 from git_remote_seafile.blob.names import NamesError  # noqa: E402
 
@@ -361,6 +363,7 @@ if __name__ == "__main__":
 
 
 class TheRound27Edges(unittest.TestCase):
+    @requires_non_ascii_names
     def test_a_posix_file_called_like_a_drive_is_refused_and_a_non_ascii_folder_is_not(self):
         """Round 27 (Gemini C3): ``/e`` (a file) shared its stored name ``+abs/e`` with the drive E: and was accepted; ``/é/a.txt`` was refused as if it were a drive."""
         for bad in ("/e", "/e/a.txt", "/unc", "/unc/h/s/a"):
