@@ -107,7 +107,7 @@ _OPTIONAL_DRAFTS = ("PROPOSALS.md",)
 # still has one in their config learns what happened).  They are deliberately
 # not read as settings by the code, which is what the "documented but never
 # read" direction would otherwise reject.
-_RETIRED_KEYS = frozenset({"seafile.locksettle", "seafile.gcmaxmib", "seafile.autogc"})
+_RETIRED_KEYS = frozenset({"seafile.locklease", "seafile.locktimeout", "seafile.locksettle", "seafile.gcmaxmib", "seafile.autogc"})
 
 # Read by the code for the test suite's benefit only (the settlement window is
 # fixed at one second for users).  Documenting it would advertise a way to

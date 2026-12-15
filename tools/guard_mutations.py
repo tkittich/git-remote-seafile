@@ -203,6 +203,9 @@ M = [
     ('git_remote_seafile/blob/recover.py', '            sys.stderr.write(f"Note: the library\'s trash could not be searched', '            str(f"Note: the library\'s trash could not be searched', 'tests.test_overlay_cli.WhatCannotBeReadIsNotEmpty'),
     ('git_remote_seafile/blob/cli_status.py', '"runs_unread": runs_unread,', '"runs_unread": False,', 'tests.test_overlay_cli.WhatCannotBeReadIsNotEmpty'),
     ('git_remote_seafile/upgrade2.py', '    if base and client.list_dir_checked(repo_id, base, fresh=True) is None:', '    if False:', 'tests.test_cli_format2.AMistypedPathIsNotNothingToUpgrade'),
+    ('git_remote_seafile/client_dirs.py', '        refuse_a_file_in_the_way(held, base, wanted)', '        pass', 'tests.test_client_contract.AFileIsNotTheFolderOfItsName'),
+    ('git_remote_seafile/gitcred.py', '    if code is None:          # git did not answer', '    if False:          # git did not answer', 'tests.test_gitcred.RoundTripTests.test_a_check_that_timed_out_does_not_say_erased'),
+    ('git_remote_seafile/settings_report.py', '        if raw is not None:\n            rows.append', '        if False:\n            rows.append', 'tests.test_settings_report'),
 ]
 
 only = sys.argv[1:]

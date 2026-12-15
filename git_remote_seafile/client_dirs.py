@@ -21,6 +21,14 @@ def _client():
 
     return client
 
+def refuse_a_file_in_the_way(held: "list[dict[str, Any]]", base: str, names: "list[str]") -> None:
+    """mkdir onto a file's name answers success and makes "<name> (1)" (measured, CE and Pro 13.0.29): under refs/ that empty folder stopped every later listing."""
+    files = {str(e.get("name")) for e in held if e.get("type") == "file"}
+    for name in names:
+        if name in files:
+            raise RefusedWrite(f"cannot create the folder {base.rstrip('/')}/{name}: a file has that name (a branch 'a' and a branch 'a/b' cannot both exist)")
+
+
 class _DirectoryMixin(ClientHost):
     """Directories: listing, folder ids, making folders, and what the server does with a name that is taken."""
 
@@ -184,7 +192,9 @@ class _DirectoryMixin(ClientHost):
         if not wanted:
             return
         self.mkdir_p(repo_id, base or "/")
-        before = {str(e.get("name")) for e in self.list_dir(repo_id, base or "/", fresh=True)}
+        held = self.list_dir(repo_id, base or "/", fresh=True)
+        refuse_a_file_in_the_way(held, base, wanted)          # a file of the name is not the folder
+        before = {str(e.get("name")) for e in held}
         missing = [n for n in wanted if n not in before]
         for name in wanted:
             if name in before:
@@ -245,13 +255,7 @@ class _DirectoryMixin(ClientHost):
                 before: set[str] | None = {str(e.get("name")) for e in held}
             except (SeafileAPIError, requests.RequestException):
                 held, before = [], None
-            if any(e.get("name") == part and e.get("type") == "file" for e in held):
-                # mkdir onto a file's name answers success and makes "<name> (1)" (measured, CE
-                # and Pro 13.0.29): under refs/ that empty folder stopped every later listing.
-                raise RefusedWrite(
-                    f"cannot create the folder {current}: a file has that name (a branch 'a' "
-                    "and a branch 'a/b' cannot both exist)"
-                )
+            refuse_a_file_in_the_way(held, current.rpartition("/")[0], [part])
             url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(current, safe='/')}"
             # A 429 refuses before acting, so it is waited out and the create sent again; a
             # timeout may have landed and is not (AA23: the AA18 listing run died here).

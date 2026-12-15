@@ -147,6 +147,10 @@ class RoundTripTests(GitCredTestCase):
         self.assertTrue(gitcred.reject(self.URL, "seafile-token"))
         self.assertIsNone(gitcred.fill(self.URL).found)
 
+    def test_a_check_that_timed_out_does_not_say_erased(self) -> None:
+        with mock.patch.object(gitcred, "_run", return_value=(None, "")):
+            self.assertFalse(gitcred.reject(self.URL, "seafile-token"))
+
     def test_a_server_at_the_host_root_round_trips_too(self) -> None:
         gitcred.approve("https://sf.example", "seafile-token", "root")
         self.assertEqual(gitcred.fill("https://sf.example").found.token, "root")

@@ -258,6 +258,8 @@ def reject(server_url: str, username: str, timeout: float = TIMEOUT) -> bool:
     request = build_request(server_url, username)
     _run("reject", request, timeout)
     code, out = _run("fill", request, timeout)
+    if code is None:          # git did not answer (missing, or stopped at the limit): nothing says the entry is gone
+        return False
     if code != 0:
         return True
     answer = _parse(out)

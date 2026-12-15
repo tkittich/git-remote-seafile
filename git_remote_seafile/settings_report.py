@@ -34,10 +34,6 @@ SETTINGS: tuple[Setting, ...] = (
     Setting("seafile.gcmaxpackmib", None, "1024", False,
             "largest pack the helper writes, in MiB; lower it behind a proxy with a body limit "
             "(remote.<name>.seafilegcmaxpackmib sets it for one remote)"),
-    Setting("seafile.locktimeout", None, "60", False,
-            "seconds to wait for the remote lock"),
-    Setting("seafile.locklease", None, "60", False,
-            "seconds before an idle lock lease expires (at most 900; a longer value is lowered to 900)"),
     Setting("seafile.forcefilehost", "SEAFILE_FORCE_FILE_HOST", "false", False,
             "rewrite transfer links onto the configured server's host"),
     Setting("seafile.gittimeout", "SEAFILE_GIT_TIMEOUT", "300", True,
@@ -45,13 +41,15 @@ SETTINGS: tuple[Setting, ...] = (
 )
 
 
+#: settings earlier versions read and 0.12 does not: said when still set, so that nobody waits on one (there is no lock, and a push tidies nothing).
+UNUSED = ("seafile.locktimeout", "seafile.locklease", "seafile.locksettle", "seafile.autogc")
+
+
 def _effective(setting: Setting, cfg: RemoteConfig) -> str:
     """The value the helper acts on, for the keys ``RemoteConfig`` resolves."""
     attr = {
         "seafile.gcthreshold": "gc_threshold",
         "seafile.gcmaxpackmib": "gc_max_pack_mib",
-        "seafile.locktimeout": "lock_timeout",
-        "seafile.locklease": "lock_lease",
     }.get(setting.key)
     if attr is None:
         return ""
@@ -101,6 +99,10 @@ def effective_settings() -> list[tuple[Setting, str, str]]:
         if ignored is not None:
             source += f"; {setting.env} is set but {ignored}, so it is ignored"
         rows.append((setting, value, source))
+    for key in UNUSED:
+        raw = get_git_config(key)
+        if raw is not None:
+            rows.append((Setting(key, None, "", False, "not used since 0.12; remove it with 'git config --unset'"), raw, "git config"))
     return rows
 
 

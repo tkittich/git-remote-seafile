@@ -83,6 +83,16 @@ class ADeleteTheServerDidNotMake(AgainstTheStub):
         self.assertEqual(err.getvalue().count("a leftover file on the server could not be removed"), 1, err.getvalue())
 
 
+class AFileIsNotTheFolderOfItsName(AgainstTheStub):
+    """Scan V7: ``mkdir_many`` took a file named like a folder for the folder, and remembered it as one."""
+
+    def test_mkdir_many_and_mkdir_p_both_refuse(self):
+        for call in (lambda: self.client.mkdir_many(self.rid, "/repo/d", ["x"]), lambda: self.client.mkdir_p(self.rid, "/repo/d/x")):
+            with self.assertRaises(SeafileAPIError) as caught:
+                call()
+            self.assertIn("a file has that name", str(caught.exception))
+
+
 class NoWriteAnswersYesOrNo(unittest.TestCase):
     def test_every_write_returns_nothing(self):
         found = {}

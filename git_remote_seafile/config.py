@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import os
 import sys
 from dataclasses import dataclass
 from typing import Any
@@ -61,25 +60,6 @@ def remote_name_for_url(url: str) -> str | None:
 #: a full pack is always a little under it and would look movable forever.
 FREEZE_FRACTION = 0.5
 
-#: The settlement window in seconds.  Not a user setting: it is a race guard,
-#: and switching it off trades a correctness property for a second per push.
-#: The single exception is the test suite, which runs one in-process server with
-#: no concurrent writers and sets ``SEAFILE_TEST_LOCK_SETTLE=0`` so it does not
-#: pay the second 600 times.
-DEFAULT_LOCK_SETTLE = 1
-
-
-def default_lock_settle() -> int:
-    """The settlement window: :data:`DEFAULT_LOCK_SETTLE`, or the test override."""
-    raw = os.environ.get("SEAFILE_TEST_LOCK_SETTLE", "").strip()
-    if not raw:
-        return DEFAULT_LOCK_SETTLE
-    try:
-        return max(0, int(raw))
-    except ValueError:
-        return DEFAULT_LOCK_SETTLE
-
-
 __all__ = [
     "RemoteConfig",
     "get_git_config",
@@ -88,20 +68,10 @@ __all__ = [
 ]
 
 
-#: The longest lock lease honoured, in seconds, whoever wrote it.  A lease is only as good as the clocks
-#: that judge it (ROOT_CLASSES.md class E): a ticket that claims hours would hold every other client
-#: out for hours after its holder died.  The setting and a ticket read from another machine are both
-#: capped; a holder renews every third of its lease.  900 is the upload read timeout (600 s) plus the longest
-#: gap between renewals, so a holder stalled on one reply is not reaped.
-MAX_LEASE_SECONDS = 900
-
 @dataclass(frozen=True)
 class RemoteConfig:
     """Resolved configuration for a remote Seafile session."""
 
-    lock_timeout: int
-    lock_lease: int
-    lock_settle: int
     gc_threshold: int
     # Defaults at the dataclass level too, so constructing a config directly
     # (tests, embedded callers) never needs to know every knob.
@@ -131,27 +101,11 @@ class RemoteConfig:
         (:func:`remote_cap_key`) wins over ``seafile.gcmaxpackmib``.
 
         Values are used as the user sets them, except where they would defeat
-        the mechanism outright: a zero or negative lease expires every lock
-        immediately (permanent contention), a negative timeout never waits,
-        and a sub-1 gc threshold compacts on every push.  Those fall back to
-        the documented defaults with a warning instead of being honored --
-        the config is a way to tune the protocol, not to switch it off.
-
-        `seafile.locksettle` is the one setting where 0 is meaningful: it
-        switches off the settlement re-scan (see RemoteLock.acquire), which is
-        a race guard rather than the lock itself.  Only a negative value -- a
-        settlement window that would elapse before it started -- is refused.
+        the mechanism outright: a sub-1 gc threshold or pack size falls back to
+        the documented default with a warning instead of being honored -- the
+        config is a way to tune the tool, not to switch it off.
         """
-        # These read every scope, repository-local included, on purpose: the
-        # lease a contender honours travels in the holder's ticket (see
-        # RemoteLock._is_lock_active), so a repo-local value reaches only the
-        # checkout that set it. DESIGN section 4.8 records the reasoning, and
-        # why gittimeout/skipsafetychecks are different (the trusted readers
-        # in git_util).
         values: dict[str, Any] = {
-            "lock_timeout": get_git_config_int("seafile.locktimeout", 60),
-            "lock_lease": get_git_config_int("seafile.locklease", 60),
-            "lock_settle": default_lock_settle(),
             "gc_threshold": get_git_config_int("seafile.gcthreshold", 20),
             # Per-pack freeze threshold for the tail merge: packs at or above
             # this size are left where they stand, so each cycle moves only the
@@ -165,15 +119,6 @@ class RemoteConfig:
             values["gc_max_pack_mib"] = get_git_config_int(per_remote, values["gc_max_pack_mib"])
 
         fallbacks: list[str] = []
-        if values["lock_timeout"] < 0:
-            fallbacks.append(f"seafile.locktimeout={values['lock_timeout']} -> 60")
-            values["lock_timeout"] = 60
-        if values["lock_lease"] <= 0:
-            fallbacks.append(f"seafile.locklease={values['lock_lease']} -> 60")
-            values["lock_lease"] = 60
-        if values["lock_lease"] > MAX_LEASE_SECONDS:
-            fallbacks.append(f"seafile.locklease={values['lock_lease']} -> {MAX_LEASE_SECONDS}")
-            values["lock_lease"] = MAX_LEASE_SECONDS
         if values["gc_threshold"] < 1:
             fallbacks.append(f"seafile.gcthreshold={values['gc_threshold']} -> 20")
             values["gc_threshold"] = 20

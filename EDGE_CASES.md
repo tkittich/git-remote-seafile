@@ -709,6 +709,9 @@ Found by the independent review of the payload move (2026-12-12; class letters f
 | W136 | `doctor url1 url2` checked `url1` only and exited 0; `version`, `login` and `lfs-transfer` dropped extra words too. The dispatcher now refuses a word a command does not take, as it already did options (I). Scan V9 | FIXED (0.12) | `test_cli::TestAWordTheCommandDoesNotTakeIsRefused` |
 | W137 | The file store read a failed or vanished read as "nothing there", exit 0: a listed folder that answers 404 (`status --verify` "verified 0 objects", `ls` "empty"), a removed store ("is empty"), a marker that would not download (advice: remove it), a trash that did not answer ("gone"), unlisted freeing runs ("never") (D, I). Scan G1 5 to 8, 12 | FIXED (0.12) | `test_overlay_cli::WhatCannotBeReadIsNotEmpty` |
 | W138 | `upgrade` of a mistyped path said there was nothing to upgrade and exited 0; `upgrade --all` "No repository was found" (D). Scan V8 | FIXED (0.12) | `test_cli_format2::AMistypedPathIsNotNothingToUpgrade::test_upgrade_and_upgrade_all_refuse_it` |
+| W139 | `mkdir_many` took a file named like a folder for the folder, and remembered it as one (`mkdir_p` refused it) (C, S). Scan V7 | FIXED (0.12) | `test_client_contract::AFileIsNotTheFolderOfItsName::test_mkdir_many_and_mkdir_p_both_refuse` |
+| W140 | A credential erase whose check timed out was reported as done (D). Scan V11 | FIXED (0.12) | `test_gitcred::RoundTripTests::test_a_check_that_timed_out_does_not_say_erased` |
+| W141 | `doctor` reported `seafile.locktimeout` and `seafile.locklease` as settings in force; nothing has read them since the lock went. Removed; one still set is named as unused (I). Scan of 2026-12-14 | FIXED (0.12) | `test_settings_report::TestSettingsReport::test_a_setting_nothing_reads_any_more_is_said_to_be_unused` |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

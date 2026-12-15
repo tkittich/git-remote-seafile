@@ -21,17 +21,12 @@ class TestConfigModule(unittest.TestCase):
     def test_remote_config_load_defaults(self):
         with patch("git_remote_seafile.git_util.get_git_config", return_value=None):
             cfg = RemoteConfig.load()
-            self.assertEqual(cfg.lock_timeout, 60)
-            self.assertEqual(cfg.lock_lease, 60)
-            self.assertEqual(cfg.lock_settle, 1)
             self.assertEqual(cfg.gc_threshold, 20)
             self.assertEqual(cfg.gc_max_pack_mib, 1024)
 
     def test_remote_config_load_custom(self):
         def mock_get(key: str, default: str | None = None) -> str | None:
             mapping = {
-                "seafile.locktimeout": "30",
-                "seafile.locklease": "120",
                 "seafile.gcthreshold": "50",
                 "seafile.gcmaxpackmib": "256",
             }
@@ -39,72 +34,34 @@ class TestConfigModule(unittest.TestCase):
 
         with patch("git_remote_seafile.git_util.get_git_config", side_effect=mock_get):
             cfg = RemoteConfig.load()
-            self.assertEqual(cfg.lock_timeout, 30)
-            self.assertEqual(cfg.lock_lease, 120)
-            self.assertEqual(cfg.lock_settle, 1)
             self.assertEqual(cfg.gc_threshold, 50)
             self.assertEqual(cfg.gc_max_pack_mib, 256)
 
-    def test_the_settlement_window_is_not_a_git_config_setting(self):
-        """It is a race guard, fixed at one second; only the test suite moves it.
-
-        ``seafile.locksettle`` used to be a documented key whose only
-        legitimate use was ``0`` in tests, and a user setting it traded a
-        correctness property for a second.  A value still present is reported
-        and ignored.
-        """
-        def mock_get(key: str, default: str | None = None) -> str | None:
-            return {"seafile.locksettle": "0"}.get(key, default)
-
-        with patch.dict("os.environ", {}, clear=False):
-            os.environ.pop("SEAFILE_TEST_LOCK_SETTLE", None)
-            with patch("git_remote_seafile.git_util.get_git_config", side_effect=mock_get):
-                cfg = RemoteConfig.load()
-        self.assertEqual(cfg.lock_settle, 1)
-
-    def test_the_test_override_moves_the_window(self):
-        with patch.dict("os.environ", {"SEAFILE_TEST_LOCK_SETTLE": "0"}):
-            self.assertEqual(RemoteConfig.load().lock_settle, 0)
-        with patch.dict("os.environ", {"SEAFILE_TEST_LOCK_SETTLE": "not-a-number"}):
-            self.assertEqual(RemoteConfig.load().lock_settle, 1)
-
-    def test_retired_keys_are_neither_read_nor_reported(self):
-        """0.8.8 retired them with a warning; the warning cost a `git config`
-        call per operation and has had four releases to be read."""
+    def test_retired_keys_are_not_read_by_a_run(self):
+        """A run asks for none of them (``doctor`` says when one is still set: test_settings_report)."""
         asked: list[str] = []
 
         def mock_get(key: str, default: str | None = None) -> str | None:
             asked.append(key)
-            return {"seafile.locksettle": "0", "seafile.gcmaxmib": "4096"}.get(key, default)
+            return {"seafile.locksettle": "0", "seafile.locklease": "5", "seafile.gcmaxmib": "4096"}.get(key, default)
 
         with patch("git_remote_seafile.git_util.get_git_config", side_effect=mock_get):
             with patch("sys.stderr", new_callable=io.StringIO) as err:
                 cfg = RemoteConfig.load()
         self.assertNotIn("seafile.locksettle", asked)
         self.assertNotIn("seafile.gcmaxmib", asked)
+        self.assertNotIn("seafile.locklease", asked)
         self.assertNotIn("no longer a setting", err.getvalue())
-        self.assertEqual(cfg.lock_settle, 1)
-
-    def test_a_lease_above_the_cap_is_lowered_to_it_with_a_warning(self):
-        def mock_get(key: str, default: str | None = None) -> str | None:
-            return {"seafile.locklease": "86400"}.get(key, default)
-
-        with patch("git_remote_seafile.git_util.get_git_config", side_effect=mock_get):
-            with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
-                cfg = RemoteConfig.load()
-        self.assertEqual(cfg.lock_lease, 900)
-        self.assertIn("seafile.locklease=86400 -> 900", mock_err.getvalue())
+        self.assertEqual(cfg.gc_threshold, 20)
 
     def test_implausible_config_falls_back_to_documented_defaults(self):
-        """A zero lease would expire every lock immediately; refuse to honor it.
+        """A threshold of 0 would merge on every push; refuse to honor it.
 
         Values that defeat the mechanism outright fall back to the documented
         defaults with a warning instead of being used as-is.
         """
         def mock_get(key: str, default: str | None = None) -> str | None:
             mapping = {
-                "seafile.locktimeout": "-5",
-                "seafile.locklease": "0",
                 "seafile.gcthreshold": "0",
                 "seafile.gcmaxpackmib": "0",
             }
@@ -114,12 +71,8 @@ class TestConfigModule(unittest.TestCase):
             with patch("sys.stderr", new_callable=io.StringIO) as mock_err:
                 cfg = RemoteConfig.load()
 
-        self.assertEqual(cfg.lock_timeout, 60)
-        self.assertEqual(cfg.lock_lease, 60)
-        self.assertEqual(cfg.lock_settle, 1)
         self.assertEqual(cfg.gc_threshold, 20)
         self.assertEqual(cfg.gc_max_pack_mib, 1024)
-        self.assertIn("seafile.locklease=0 -> 60", mock_err.getvalue())
         self.assertIn("seafile.gcthreshold=0 -> 20", mock_err.getvalue())
         self.assertIn("seafile.gcmaxpackmib=0 -> 1024", mock_err.getvalue())
 

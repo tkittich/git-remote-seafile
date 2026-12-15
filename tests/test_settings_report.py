@@ -41,8 +41,6 @@ class TestSettingsReport(_IsolatedGit):
         used = {
             "seafile.gcthreshold": str(cfg.gc_threshold),
             "seafile.gcmaxpackmib": str(cfg.gc_max_pack_mib),
-            "seafile.locktimeout": str(cfg.lock_timeout),
-            "seafile.locklease": str(cfg.lock_lease),
         }
         for setting in SETTINGS:
             if setting.key in used:
@@ -75,10 +73,19 @@ class TestSettingsReport(_IsolatedGit):
         self.assertIn("not true or false", source)
 
     def test_an_implausible_value_shows_what_the_helper_falls_back_to(self):
-        self.global_cfg.write_text("[seafile]\n\tlocklease = -5\n", encoding="utf-8")
+        self.global_cfg.write_text("[seafile]\n\tgcthreshold = -5\n", encoding="utf-8")
         with patch("sys.stderr", io.StringIO()):
-            value, source = self.rows()["seafile.locklease"]
-        self.assertEqual((value, source), ("60", "git config"))
+            value, source = self.rows()["seafile.gcthreshold"]
+        self.assertEqual((value, source), ("20", "git config"))
+
+    def test_a_setting_nothing_reads_any_more_is_said_to_be_unused(self):
+        self.global_cfg.write_text("[seafile]\n\tlocklease = 300\n\tautogc = true\n", encoding="utf-8")
+        report = format_report(effective_settings())
+        self.assertIn("seafile.locklease", report)
+        self.assertIn("seafile.autogc", report)
+        self.assertIn("not used since 0.12", report)
+        self.assertNotIn("seafile.locktimeout", report)
+
 
     def test_the_report_tells_you_how_to_change_one(self):
         text = format_report(effective_settings())

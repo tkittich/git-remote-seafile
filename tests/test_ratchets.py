@@ -82,7 +82,7 @@ ROOT = BLOB.parent.parent
 #: the writes of the server client: a test double that defines or fakes one of these stands in for it
 WRITES = {"upload_file", "mkdir_p", "delete_entry", "delete_file_checked", "batch_delete_files", "remove_leftover", "move_entries", "copy_entries", "rename_entry", "rename_dir"}
 #: the whole package, and the tests' stand-ins for the client.  Only down.
-PACKAGE_LIMITS = {"listings that read a missing folder as empty": 93, "catch-all handlers": 140, "client typed as Any": 47, "functions over 80 lines": 54, "hand-made fake writes in tests": 28, "MagicMock clients in tests": 244}
+PACKAGE_LIMITS = {"listings that read a missing folder as empty": 93, "catch-all handlers": 140, "client typed as Any": 47, "functions over 80 lines": 53, "hand-made fake writes in tests": 28, "MagicMock clients in tests": 244}
 
 
 def count_package(source: str) -> "dict[str, int]":
