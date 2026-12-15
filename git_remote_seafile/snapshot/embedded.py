@@ -29,7 +29,7 @@ def embedded_repositories(git_dir: Path, work_tree: Path) -> list[str]:
 
 
 def _files_of_repository(
-    root: Path, prefix: str, unreadable: "list[str] | None" = None, excludes: "list[str] | None" = None
+    root: Path, prefix: str, unreadable: "list[str] | None" = None, excludes: "list[str] | None" = None, junctions: "list[str] | None" = None
 ) -> list[str]:
     """Index paths for everything under *root* except ``.git`` itself.
 
@@ -45,6 +45,8 @@ def _files_of_repository(
     covers the rest of the tree but is structurally blind here; without this,
     an unreadable directory inside an embedded repository left a hole in a
     "full" backup with exit 0 (REVIEW.iq3_s E1, reproduced on Linux).
+
+    ``junctions`` collects the Windows junctions that were not followed, which the caller says (as it does for those of the outer tree).
     """
     from . import payload_restore
     found: list[str] = []
@@ -85,6 +87,8 @@ def _files_of_repository(
                 found.append(f"{prefix}/{os.path.relpath(full, root)}".replace(os.sep, "/"))
             elif not is_reparse:
                 keep.append(name)
+            elif junctions is not None:
+                junctions.append(f"{prefix}/{os.path.relpath(full, root)}".replace(os.sep, "/"))          # not followed, and not silent either
         dirnames[:] = keep
         for name in filenames:
             if name == ".git":  # a submodule's or linked worktree's pointer file
@@ -154,11 +158,12 @@ def inline_embedded_repositories(
     skipped = payload_skip_matcher(work_tree, skip_paths)
     stage.drop_from_index(git_dir, work_tree, links)
     report: list[tuple[str, int]] = []
+    junctions: list[str] = []
     for link in links:
         root = work_tree / link
         # extended_path: a plain is_dir past 260 characters answers False on a Windows without
         # LongPathsEnabled and the repository vanished from the snapshot, exit 0 (fable-G0.1).
-        files = _files_of_repository(root, link, unreadable, excludes) if payload_restore.extended_path(root).is_dir() else []
+        files = _files_of_repository(root, link, unreadable, excludes, junctions) if payload_restore.extended_path(root).is_dir() else []
         files = [
             path for path in files
             if not stage.is_left_out(path, excludes)
@@ -178,6 +183,10 @@ def inline_embedded_repositories(
                 measure_dir=git_dir / "objects",
             )
         report.append((link, len(files)))
+    if junctions:
+        print(f"\nWarning: {len(junctions)} folder(s) inside a nested repository are Windows junctions and were not captured (their contents are somewhere else):\n  "
+              + "\n  ".join(junctions[:10]) + (f"\n  ... and {len(junctions) - 10} more" if len(junctions) > 10 else "")
+              + "\nMove what they point at inside the tree, or --exclude the junction.")
     return report
 
 

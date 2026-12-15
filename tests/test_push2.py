@@ -172,6 +172,27 @@ class CreateAndUpdateTests(PushCase):
         self.assertNotIn("[new branch]      feat -> feat", done.stderr)
 
 
+class GitFlagsTheHelperHasToAnswer(PushCase):
+    """Review of the classes J (W163): forms of ``git push`` that were never sent to the helper in a test."""
+
+    def test_a_mirror_push_is_repeatable_and_exits_0(self):
+        """The helper advertised ``HEAD`` for a push, git planned to delete it, and every ``git push --mirror`` after the first exited 1."""
+        tag = self.id().rsplit(".", 1)[-1]
+        plain = init_repo(self.work / f"plain-{tag}", self.env)          # no remote of its own: its mirror holds only branches and tags
+        commit_file(plain, "m.txt", "mirrored\n", "first", self.env)
+        mirror = self.work / f"mirror-{tag}"
+        run_git(["clone", "-q", "--mirror", str(plain), str(mirror)], self.work, self.env)
+        run_git(["remote", "add", "--mirror=push", "other", f"seafile://testlib{REPO}"], mirror, self.env)          # as a migration does: no tracking refs of its own to push
+        for _again in range(2):
+            run_git(["push", "--mirror", "other"], mirror, self.env)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main", plain))
+
+    def test_push_gpgsign_if_asked_is_answered(self):
+        """``push.gpgSign=if-asked`` is a documented value: git died with "helper seafile does not support --signed=if-asked"."""
+        run_git(["-c", "push.gpgSign=if-asked", "push", "origin", "main"], self.src, self.env)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
+
 class LargeFileWarningTests(PushCase):
     def test_a_very_large_file_committed_without_lfs_is_named_and_the_push_goes_on(self):
         commit_file(self.src, "disk image.bin", "\0" * (101 << 20), "large", self.env)          # zeros pack to almost nothing

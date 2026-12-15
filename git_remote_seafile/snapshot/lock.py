@@ -81,6 +81,14 @@ def process_start_token(pid: int) -> str | None:
         return None
 
 
+def _tool(name: str) -> str:
+    """*name* where it is searched for, or where macOS keeps it: ``ioreg`` and ``sysctl`` are in ``/usr/sbin``, which a cron or launchd job's PATH (``/usr/bin:/bin``) does not name,
+    so the machine part of the lock went missing for scheduled runs only (review of the classes H, W164)."""
+    import shutil
+
+    return shutil.which(name) or f"/usr/sbin/{name}"
+
+
 def _run_text(command: "list[str]") -> str:
     """The trimmed output of a short read-only command, or "" when it cannot be run or fails.  Run in one language and time zone: what it prints is compared
     between runs, and ``ps`` under cron and in a terminal print one start time two ways."""
@@ -188,10 +196,10 @@ def machine_token() -> str | None:
     if sys.platform == "darwin":
         # macOS: the platform UUID and the boot time stand for the machine id and the boot id; there is no pid namespace
         uuid = ""
-        for line in _run_text(["ioreg", "-rd1", "-c", "IOPlatformExpertDevice"]).splitlines():
+        for line in _run_text([_tool("ioreg"), "-rd1", "-c", "IOPlatformExpertDevice"]).splitlines():
             if "IOPlatformUUID" in line:
                 uuid = line.split("=", 1)[-1].strip().strip('"')
-        parts = [short(uuid), short(_run_text(["sysctl", "-n", "kern.boottime"])), short("")]
+        parts = [short(uuid), short(_run_text([_tool("sysctl"), "-n", "kern.boottime"])), short("")]
         return ".".join(parts) if any(p != "-" for p in parts) else None
     try:
         namespace = os.readlink("/proc/self/ns/pid")
@@ -300,6 +308,10 @@ class VaultLock:
             # creating it and writing its identity.  A *live* run's lock is
             # written immediately after creation, so a fresh unparseable lock
             # may be a run mid-write -- require some age before reclaiming.
+            try:
+                self.path.read_text(encoding="utf-8")
+            except OSError:          # a file that exists and cannot be read may be a live run's (another account, a private umask): never judged empty and taken
+                return False
             try:
                 age = time.time() - self.path.stat().st_mtime
             except OSError:

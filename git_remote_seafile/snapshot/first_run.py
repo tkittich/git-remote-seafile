@@ -65,6 +65,8 @@ def is_reproducible_directory(source: Path, rel: str) -> bool:
     parts = rel.split("/")[:-1]
     if any((source.joinpath(*parts[:i]) / ".git").exists() for i in range(1, len(parts) + 1)):
         return False    # inside an embedded repository the outer one is silent: cannot tell (c305b0a fable-S4-1)
+    if _holds_a_repository(source / rel, time.monotonic() + _MEASURE_SECONDS):
+        return False    # a repository at or below it: git ignoring the folder says nothing about what that repository holds, and cannot tell means no
     if (source / ".git").exists():
         proc = gitrun._run(
             ["git", "--literal-pathspecs", "-C", str(source), "ls-files", "-z", "-c", "-o",
@@ -78,6 +80,27 @@ def is_reproducible_directory(source: Path, rel: str) -> bool:
 
 #: Measuring the candidates must not make the prompt the slow part of a first run.
 _MEASURE_SECONDS = 5.0
+
+
+def _holds_a_repository(path: Path, deadline: float) -> bool:
+    """Whether a ``.git`` is at *path* or anywhere below it; ``True`` also when the walk ran out of time or could not look (cannot tell means yes)."""
+    stack = [str(path)]
+    while stack:
+        if time.monotonic() > deadline:
+            return True
+        try:
+            with os.scandir(stack.pop()) as entries:
+                for entry in entries:
+                    if entry.name == ".git":
+                        return True
+                    try:
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                    except OSError:
+                        return True
+        except OSError:
+            return True
+    return False
 
 
 def _directory_bytes(path: str, deadline: float) -> int | None:

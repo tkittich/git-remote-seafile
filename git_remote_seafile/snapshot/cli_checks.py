@@ -300,6 +300,13 @@ def resolve_snapshot_settings(
                 )
         # Named by what makes it one, not by what it is called (.venv-audit, env).
         for venv in stage.find_virtualenvs(source, [*exclude, *derived]):
+            if tracked is None:
+                tracked = stage.source_tracked_paths(source)
+            held = next((path for path in tracked if path.startswith(venv + "/")), None)
+            if held is not None:          # as for the recommended names: committed files are not "reproducible output" (review of the classes K)
+                print(f"Note: --default-excludes keeps '{venv}' for this run: the source's own git repository tracks {held!r}, and a backup that drops committed "
+                      f"source is not a backup. Pass --exclude '{venv}' to leave it out anyway.", flush=True)
+                continue
             pattern = literal_exclude(venv)
             if pattern not in exclude and pattern not in derived:
                 derived.append(pattern)

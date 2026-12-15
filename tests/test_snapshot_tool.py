@@ -3461,6 +3461,73 @@ class BareRunTests(_SnapshotFixture):
         self.assertNotIn("node_modules/pkg/a.js", tree)
         self.assertNotIn("dist/bundle.js", tree)
 
+    def test_default_excludes_keep_a_virtualenv_shaped_folder_that_holds_committed_files(self):
+        """Review of the classes K (W161): a committed test fixture with a ``pyvenv.cfg`` was dropped with no more than a count; the guide says committed files are kept."""
+        fixture = self.code / "tests" / "fixture_env"
+        fixture.mkdir(parents=True)
+        (fixture / "pyvenv.cfg").write_bytes(b"home = x\n")
+        (fixture / "fixture.py").write_bytes(b"x = 1\n")
+        _git(self.code, "add", "tests/fixture_env")
+        _git(self.code, "commit", "-qm", "a fixture that looks like a virtualenv")
+        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
+        self.assertEqual(rc, 0, err)
+        tree = self.tree()
+        self.assertIn("tests/fixture_env/pyvenv.cfg", tree)
+        self.assertIn("tests/fixture_env/fixture.py", tree)
+        self.assertIn("keeps 'tests/fixture_env' for this run", out)
+
+    def test_default_excludes_keep_a_build_folder_that_is_its_own_repository(self):
+        """Review of the classes K (W161): git ignores ``build/``, and a repository inside it holds a committed ``deploy.sh`` that only that repository knows."""
+        (self.code / ".gitignore").write_bytes(b"node_modules/\n*.log\n.env\ndist/\nbuild/\n")
+        inner = self.code / "build"
+        inner.mkdir()
+        _git(inner, "init", "-q", "-b", "main", ".")
+        _git(inner, "config", "user.email", "dev@example.com")
+        _git(inner, "config", "user.name", "Dev")
+        (inner / "deploy.sh").write_bytes(b"echo deploy\n")
+        _git(inner, "add", "deploy.sh")
+        _git(inner, "commit", "-qm", "deploy")
+        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
+        self.assertEqual(rc, 0, err)
+        self.assertIn("build/deploy.sh", self.tree())
+        self.assertIn("keeps 'build' for this run", out)
+
+    @unittest.skipUnless(os.name == "nt", "a junction is a Windows reparse point")
+    def test_a_junction_inside_a_nested_repository_is_said(self):
+        """Review of the classes K (W162): the outer tree's junctions were warned about, a nested repository's were dropped in silence."""
+        inner = self.code / "sub"
+        inner.mkdir()
+        _git(inner, "init", "-q", "-b", "main", ".")
+        _git(inner, "config", "user.email", "dev@example.com")
+        _git(inner, "config", "user.name", "Dev")
+        (inner / "s.txt").write_bytes(b"s\n")
+        elsewhere = self.tmp / "elsewhere"
+        elsewhere.mkdir()
+        (elsewhere / "precious.txt").write_bytes(b"p\n")
+        made = subprocess.run(["cmd", "/c", "mklink", "/J", str(inner / "data"), str(elsewhere)], capture_output=True, text=True)
+        if made.returncode != 0:
+            self.skipTest("no junction could be made here")
+        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault)
+        self.assertEqual(rc, 0, err)
+        self.assertIn("sub/s.txt", self.tree())
+        self.assertNotIn("sub/data/precious.txt", self.tree())
+        self.assertIn("inside a nested repository are Windows junctions and were not captured", out)
+        self.assertIn("sub/data", out)
+
+    def test_a_nested_repository_an_exclude_covers_is_named(self):
+        inner = self.code / "vendor"
+        inner.mkdir()
+        _git(inner, "init", "-q", "-b", "main", ".")
+        _git(inner, "config", "user.email", "dev@example.com")
+        _git(inner, "config", "user.name", "Dev")
+        (inner / "lib.c").write_bytes(b"int x;\n")
+        _git(inner, "add", "lib.c")
+        _git(inner, "commit", "-qm", "lib")
+        rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--exclude", "vendor")
+        self.assertEqual(rc, 0, err)
+        self.assertNotIn("vendor/lib.c", self.tree())
+        self.assertIn("1 nested repository left out by an exclude, files and all: vendor", out)
+
     def test_an_explicit_exclude_of_a_tracked_path_is_still_honoured(self):
         (self.code / "tools" / "build").mkdir(parents=True)
         (self.code / "tools" / "build" / "make.py").write_bytes(b"print('build')\n")
@@ -6263,6 +6330,51 @@ class TheStartTimeMacOsPrints(unittest.TestCase):
             token = lock_mod.process_start_token(1234)
         self.assertEqual(token, "Tue_Dec_15_02:30:43_2026")
         self.assertEqual((asked[0]["env"]["LC_ALL"], asked[0]["env"]["TZ"]), ("C", "UTC0"))
+
+
+class TheMacOsCommandsOfAScheduledRun(unittest.TestCase):
+    """Review of the classes H (W164): what a cron or launchd job's PATH does not name, and what was asked once for every folder."""
+
+    def test_ioreg_and_sysctl_are_found_where_macos_keeps_them(self):
+        from git_remote_seafile.snapshot import lock as lock_mod
+
+        with unittest.mock.patch("shutil.which", return_value=None):
+            self.assertEqual(lock_mod._tool("ioreg"), "/usr/sbin/ioreg")
+            self.assertEqual(lock_mod._tool("sysctl"), "/usr/sbin/sysctl")
+        with unittest.mock.patch("shutil.which", return_value="/opt/tools/ioreg"):
+            self.assertEqual(lock_mod._tool("ioreg"), "/opt/tools/ioreg")
+
+    def test_mount_is_asked_once_however_many_folders_are_looked_at(self):
+        from git_remote_seafile.snapshot import payload_manifest as manifest
+
+        manifest._darwin_mount_output.cache_clear()
+        asked: "list[list[str]]" = []
+
+        def mount(command, **kwargs):
+            asked.append(command)
+            return subprocess.CompletedProcess(command, 0, "//u@h/share on /Volumes/x (smbfs, nodev)\n/dev/disk1 on / (apfs, local)\n", "")
+
+        with unittest.mock.patch.object(manifest.subprocess, "run", mount):
+            answers = [manifest._darwin_mount_is_network(path) for path in ("/Volumes/x/a", "/Volumes/x/b", "/Users/me", "/Volumes/x/c/d")]
+        manifest._darwin_mount_output.cache_clear()
+        self.assertEqual(answers, [True, True, False, True])
+        self.assertEqual(len(asked), 1)
+
+
+class AnUnreadableLockIsNotAnEmptyOne(_SnapshotFixture):
+    """Review of the classes D (W165): a lock file that could not be read was "no holder", and after the grace period the next run deleted it."""
+
+    def test_it_is_left_alone(self):
+        self.assertEqual(self.snapshot("--dry-run")[0], 0)
+        lock = self.vault / ".git" / "seafile-snapshot.lock"
+        lock.write_text("", encoding="utf-8")
+        old = time.time() - 3600
+        os.utime(lock, (old, old))
+        with unittest.mock.patch.object(pathlib.Path, "read_text", side_effect=PermissionError("denied")):
+            from git_remote_seafile.snapshot import lock as lock_mod
+            held = lock_mod.VaultLock(self.vault / ".git")
+            self.assertFalse(held._reclaim_if_stale())
+        self.assertTrue(lock.exists())
 
 
 class RecycledPidLockTests(_SnapshotFixture):

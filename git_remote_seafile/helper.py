@@ -504,7 +504,7 @@ class RemoteHelper:
         self._refs_cache.clear()
         self._log, self._log_read = remote2.read_log(self), True
         if self._log is not None:          # format 2: everything is in the log's head
-            remote2.list_refs(self, self._log)
+            remote2.list_refs(self, self._log, for_push)
             return
 
         # 1. Discover branches and tags.  iter_refs walks recursively, so refs
@@ -1258,6 +1258,9 @@ class RemoteHelper:
                     # `git push -o seafile-payload-index=<index>:<sha256>`: what a snapshot run hands to its own push.  Any other push option is unsupported (git then
                     # stops: it is never silently ignored).
                     self.push_options.append(val)
+                    sys.stdout.write("ok\n")
+                elif opt == "pushcert" and val == "if-asked":
+                    # ``push.gpgSign=if-asked``: sign if the server asks.  This one never asks, so there is nothing to sign (git died with "does not support --signed=if-asked").
                     sys.stdout.write("ok\n")
                 elif opt == "atomic" and val in ("true", "false"):
                     self.atomic = val == "true"

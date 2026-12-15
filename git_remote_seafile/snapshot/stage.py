@@ -445,6 +445,10 @@ def build_snapshot(
             d for d in nested
             if not is_left_out(d, excludes)
         ]
+        left = [d for d in nested if d not in extra_dirs]
+        if left:          # a nested repository an exclude covers was filtered here and named nowhere (review of the classes K)
+            print(f"Note: {len(left)} nested repositor{'y' if len(left) == 1 else 'ies'} left out by an exclude, files and all: {', '.join(left[:5])}"
+                  + (f" and {len(left) - 5} more" if len(left) > 5 else ""))
     else:
         extra_dirs = []
         embedded.drop_twin_spellings(git_dir, work_tree)

@@ -154,7 +154,7 @@ def accept_rollback(helper: Any) -> str:
     return text
 
 
-def list_refs(helper: Any, head: repolog.Head) -> None:
+def list_refs(helper: Any, head: repolog.Head, for_push: bool = False) -> None:
     """Write the ref advertisement for *head* (what ``list`` answers), then remember the head as seen."""
     state = head.state
     refs = dict(sorted(state.refs.items()))
@@ -166,7 +166,8 @@ def list_refs(helper: Any, head: repolog.Head) -> None:
     for name, sha in refs.items():
         out.write(f"{sha} {name}\n")
     # Only a HEAD that names a ref the log holds: advertised alone, it made git write a half-made clone (measured with git on an empty log).
-    if is_valid_ref_name(state.head) and state.head in refs:
+    # Not for a push: git then sees a remote ref ``HEAD`` that its mirror has no local twin of, and plans to delete it, which the helper refuses (``git push --mirror`` exited 1 every time).
+    if not for_push and is_valid_ref_name(state.head) and state.head in refs:
         out.write(f"@{state.head} HEAD\n")
     out.write("\n")
     out.flush()

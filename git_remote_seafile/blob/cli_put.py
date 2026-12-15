@@ -371,6 +371,8 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(ln)
     for sk in plan.skipped[:5]:
         p.note(f"Note: {sk} is " + ("not a regular file (a pipe, device or socket)" if sk in plan.special else "a symlink") + " and was skipped")
+    if len(plan.skipped) > 5:
+        p.note(f"Note: and {len(plan.skipped) - 5} more were skipped, as symlinks or as things that are not regular files")
     if result.hidden_by:
         p.note(f"Warning: the layer is stored, but a delete made while this put ran hides {_n(len(result.hidden_by), 'record')} of it: sfblob undo brings it back")
     layer = result.layer.id if result.layer else ""

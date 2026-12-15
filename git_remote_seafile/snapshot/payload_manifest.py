@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from . import prewrite
 
+import functools
 import hashlib
 import json
 import os
@@ -344,7 +345,7 @@ def save_hash_cache(git_dir: Path, cache: dict[str, dict[str, int | str]]) -> No
 #: Filesystem types whose clock is another machine's.
 _NETWORK_FS_TYPES = frozenset(
     {"nfs", "nfs4", "cifs", "smb3", "smbfs", "afpfs", "webdav", "9p", "davfs", "fuse.sshfs",
-     "fuse.rclone"}
+     "fuse.rclone", "macfuse", "osxfuse"}
 )
 #: A share whose clock is *ahead* by less than this is treated as in step: its
 #: files then look newer than they are, which only costs a rehash.
@@ -358,6 +359,12 @@ _CLOCK_BEHIND_NOISE_NS = 250_000_000
 _DARWIN_MOUNT_LINE = re.compile(r"^(?P<src>.+?) on (?P<mp>/.*) \((?P<opts>[^)]*)\)\s*$")
 
 
+@functools.lru_cache(maxsize=1)
+def _darwin_mount_output() -> str:
+    """What ``mount`` prints, asked once per process: the hash cache asked for every folder, and each ask was a new process (a tree of thousands of folders on macOS)."""
+    return subprocess.run([shutil.which("mount") or "/sbin/mount"], capture_output=True, text=True, timeout=5, check=False).stdout
+
+
 def _darwin_mount_is_network(resolved: str, mount_output: str | None = None) -> bool:
     """Whether the longest mount point containing *resolved* is a network filesystem.
 
@@ -366,10 +373,7 @@ def _darwin_mount_is_network(resolved: str, mount_output: str | None = None) -> 
     """
     if mount_output is None:
         try:
-            mount_output = subprocess.run(
-                [shutil.which("mount") or "/sbin/mount"],
-                capture_output=True, text=True, timeout=5, check=False,
-            ).stdout
+            mount_output = _darwin_mount_output()
         except (OSError, subprocess.SubprocessError):
             return False
     best, kind = "", ""
