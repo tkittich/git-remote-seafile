@@ -237,6 +237,24 @@ class TheExtensionKeyAndTheRetiredTime(unittest.TestCase):
         _digest, _parent, state = repolog._decode(self.entry(add, keep), 5)
         self.assertEqual(state.packs[0].name, "pack-aa-0-aaaaaaaa.pack")
         self.assertEqual(state.retired[0].name, "replaced-1-aaaaaaaa")
+        self.assertEqual((state.x, state.packs[0].x, state.retired[0].x), ('{"note":[1]}', '{"a":1}', "{}"))
+        again = repolog._decode(repolog.encode(6, _digest, state, "m" * 16), 6)[2]          # a rewrite by this version carries every one of them forward
+        self.assertEqual((again.x, again.packs[0].x, again.retired[0].x), (state.x, state.packs[0].x, state.retired[0].x))
+
+    def test_an_entry_stored_gzip_compressed_must_be_in_the_canonical_spelling_too(self):
+        import gzip
+        import hashlib
+        from git_remote_seafile import repolog
+        good = self.entry()
+        body = good.split(b"\n")[0]
+        for line in (body, body.replace(b'"seq":5', b'"seq": 5')):
+            framed = line + b"\n" + hashlib.sha256(line).hexdigest().encode() + b"\n"
+            packed = gzip.compress(framed, mtime=0)
+            if line is body:
+                repolog._decode(packed, 5)
+            else:
+                with self.assertRaises(repolog.NewerFormat if False else repolog.LogDamaged):
+                    repolog._decode(packed, 5)
 
     def test_x_that_is_not_an_object_is_damage_and_an_unknown_key_is_still_newer(self):
         from git_remote_seafile import repolog
@@ -339,10 +357,14 @@ class AGzipEntryAndListAreReadByThisVersion(_Log):
         import gzip
         from git_remote_seafile import lists2
         from git_remote_seafile.client import SeafileAPIError
-        good = gzip.compress(json.dumps({"format": 2, "names": ["a-1-abcd0123"]}).encode(), mtime=0)
+        good = gzip.compress(repolog.canonical_json({"format": 2, "names": ["a-1-abcd0123"]}).encode(), mtime=0)
         self.client.mkdir_p(self.rid, f"{REPO}/lists2")
         self.client.upload_file(self.rid, f"{REPO}/lists2", "removed-1-abcd0123", good, replace=False)
         self.assertEqual(lists2.read_list(self.client, self.rid, REPO, "removed-1-abcd0123", hashlib.sha256(good).hexdigest()), ["a-1-abcd0123"])
+        spaced = gzip.compress(json.dumps({"format": 2, "names": ["a-1-abcd0123"]}).encode(), mtime=0)          # inside gzip too, one spelling only
+        self.client.upload_file(self.rid, f"{REPO}/lists2", "removed-3-abcd0123", spaced, replace=False)
+        with self.assertRaises(SeafileAPIError):
+            lists2.read_list(self.client, self.rid, REPO, "removed-3-abcd0123", hashlib.sha256(spaced).hexdigest())
         bad = json.dumps({"format": 2, "names": [1, 2]}).encode()
         self.client.upload_file(self.rid, f"{REPO}/lists2", "removed-2-abcd0123", bad, replace=False)
         with self.assertRaises(SeafileAPIError):

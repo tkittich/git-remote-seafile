@@ -193,38 +193,25 @@ def _merge_sources(sources: "list[dict[str, str]]", walk: _Walk) -> "tuple[dict[
 
 def _wait_for_old_clients(client: SeafileClient, repo_id: str, base: str, say: Callable[[str], None],
                           sleep: Callable[[float], None] = time.sleep) -> None:
-    """Wait until no older version holds the lock (a ticket, or the single lock file, within its lease): an old push or gc in flight must end before the refs are moved."""
+    """Wait until no older version holds the lock (a ticket, or the single lock file, within its lease): an old push or gc in flight must end before the refs are moved.
+
+    What the locks say is judged by ``fence2.old_locks``, the same judgement the upgrade asked before its ticket: a lock it could not judge then it cannot judge now, so the only refusals left
+    here are the ones another machine can cause meanwhile.
+    """
     folder = f"{base}/{fence2.TICKET_FOLDER}"
     deadline = time.time() + LEASE_CAP + 60
     said = False
     while True:
-        now = client.get_server_time()
-        wait = 0.0
-        for name in sorted(_names(client, repo_id, folder)):
-            if name == f"{fence2.TICKET_NONCE}.json" or numbering.is_numbered_copy(f"{fence2.TICKET_NONCE}.json", name):
-                continue          # the fence's own ticket, or a copy two first pushers left of it
-            text = client.get_file_text(repo_id, f"{folder}/{name}")
-            try:
-                ticket = json.loads(text or "")
-                holding = bool(ticket.get("holding"))
-                ends = float(ticket["timestamp"]) + min(float(ticket.get("lease", LEASE_CAP)), LEASE_CAP)
-            except (ValueError, KeyError, TypeError, AttributeError) as exc:
-                raise UpgradeError(f"the lock ticket {folder}/{name} cannot be read ({type(exc).__name__}), so it cannot be told whether an older version is "
-                                   "pushing now; if it is stale (an older push that died), delete that ticket file in the library's web interface, then upgrade again") from exc
-            if holding and not client.server_time_measured:          # this machine's clock must not decide that an older push is over
-                raise UpgradeError(f"the server sends no Date header, so it cannot be told whether the lock ticket {folder}/{name} is still held; if no older version is running, "
-                                   "delete that ticket file in the library's web interface, then upgrade again")
-            if holding and ends > now:
-                wait = max(wait, ends - now)
-        if wait <= 0:          # no ticket is held: take the one lock file of 0.1 to 0.4.2 too, unless one of those holds it now
+        locks = fence2.old_locks(client, repo_id, base)
+        if locks.problem:
+            raise UpgradeError(locks.problem)
+        wait = locks.wait
+        if wait <= 0:          # none is held: take the one lock file of 0.1 to 0.4.2 too, unless one of those holds it now
             try:
                 if fence2.take_lock_file(client, repo_id, base) is not None:
                     return
-            except fence2.UnreadableLock as exc:
+            except fence2.UnreadableLock as exc:          # written to between the judgement and now: another machine
                 raise UpgradeError(f"{exc}, so it cannot be told whether an older version is pushing now; if none is, delete that file in the library's web interface, then upgrade again") from exc
-            if not client.server_time_measured:
-                raise UpgradeError(f"the server sends no Date header, so it cannot be told whether {base}/{fence2.LOCK_FILE} is still held; if no older version is running, "
-                                   "delete that file in the library's web interface, then upgrade again")
             wait = 5.0
         if time.time() > deadline:
             raise UpgradeError(f"an older version has held the repository's lock for longer than a lease can last: stop it on every machine, then upgrade again (its lock is {base}/{fence2.LOCK_FILE} "
@@ -516,6 +503,14 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
     return "old", lines
 
 
+def _lockout_note(client: SeafileClient, repo_id: str, base: str) -> str:
+    """What to add to a refusal that leaves the repository as it is: when an earlier, stopped upgrade has locked older versions out, saying how that is lifted (round 8, Opus F4)."""
+    if f"{fence2.TICKET_NONCE}.json" not in fence2._names(client, repo_id, f"{base}/{fence2.TICKET_FOLDER}"):
+        return ""
+    return (f" An earlier upgrade that did not finish has locked older versions out of this repository: restore the branches (the backup copy beside the repository holds them), then run the upgrade again; "
+            f"to let older versions in without finishing, delete {base}/{fence2.TICKET_FOLDER}/{fence2.TICKET_NONCE}.json in the library's web interface")
+
+
 def require_folder(client: SeafileClient, repo_id: str, base: str) -> None:
     """A path that was typed must be there: a missing folder lists as empty, and a mistyped one was "nothing here to upgrade", exit 0 (scan V8)."""
     if base and client.list_dir_checked(repo_id, base, fresh=True) is None:
@@ -602,11 +597,11 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         short_quota = quota_short(client, backup_bytes + sum(s for n, s in {**packs, **idx, **aside, **aside_idx}.items() if copied_before.get(n) != s) + sum(old_payload.values()))
         if short_quota:          # before the lock: a copy refused half way leaves the repository half converted
             raise UpgradeError(f"not started: {short_quota}. Free space first" + ("" if no_backup or pre2 else ", or add --no-backup (no backup copy is made then)"))
-        stuck = fence2.lock_file_problem(client, repo_id, base) or fence2.tickets_problem(client, repo_id, base)          # before the ticket, which does not run out: and `--dry-run` must say it too
+        stuck = fence2.old_locks(client, repo_id, base).problem          # before the ticket, which does not run out: and `--dry-run` must say it too
         if stuck:
             raise UpgradeError(f"not started: {stuck}")
         if packs and not (seen_refs or seen_side):          # the same refusal as after the rename, said before the ticket: it locked everyone out, made a backup copy each run, and then stopped (review of the classes A, B, C, S, X)
-            raise UpgradeError("not started: the repository has packfiles and no branch or tag, which the upgrade cannot judge; run 'git-remote-seafile doctor <url>'. Nothing was changed")
+            raise UpgradeError("not started: the repository has packfiles and no branch or tag, which the upgrade cannot judge; run 'git-remote-seafile doctor <url>'. Nothing was changed." + _lockout_note(client, repo_id, base))
         if check_only:
             for warning in warnings:
                 say(f"Warning: {warning}.")
@@ -664,7 +659,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         sources = [_refs_of(_tree(client, repo_id, f"{base}/{f}")) for f in folders]
         if not sources or not any(sources):
             if packs:
-                raise UpgradeError("the repository has packfiles and no branch or tag: this is not an upgrade the helper can judge; run 'git-remote-seafile doctor <url>'")
+                raise UpgradeError("the repository has packfiles and no branch or tag: this is not an upgrade the helper can judge; run 'git-remote-seafile doctor <url>'." + _lockout_note(client, repo_id, base))
         say("Copying the packfiles inside the library (no data is sent)...")
         _copy_packs(client, repo_id, base, packs, idx)
         refs, side = _merge_sources(sources, walk)
@@ -733,7 +728,7 @@ def _take_in_preflight(client: SeafileClient, repo_id: str, base: str, allow_low
                                                  + sum(s for n, s in coming_idx.items() if held.get(n) != s)))
         if short:
             raise UpgradeError(f"not started: {short}")
-    stuck = fence2.lock_file_problem(client, repo_id, base) or fence2.tickets_problem(client, repo_id, base)
+    stuck = fence2.old_locks(client, repo_id, base).problem
     if stuck:
         raise UpgradeError(f"not started: {stuck}")
     return head

@@ -2757,7 +2757,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
             ("git_remote_seafile/repolog.py", "entry"): "an entry its listing shows that cannot be read is an error, never an older state",
             ("git_remote_seafile/upgrade2.py", "_wait_for_old_clients"): "a listed ticket read as None is not parsed and stops the upgrade",
             ("git_remote_seafile/fence2.py", "take_lock_file"): "a lock file its listing shows: None or garbage is 'cannot be read' and nothing is written; after a write, anything but our bytes means wait",
-            ("git_remote_seafile/fence2.py", "lock_file_problem"): "a listed lock file read as None is said to be unreadable and the upgrade does not start",
+            ("git_remote_seafile/fence2.py", "old_locks"): "a listed lock file or ticket read as None is said to be unreadable and the upgrade does not start",
             ("git_remote_seafile/repolog.py", "_download"): "a log entry its listing shows: None is an error, never an older state",
             ("git_remote_seafile/refs.py", "iter_refs"): "paired with its listing",
             ("git_remote_seafile/refs.py", "_fetch_ref"): "paired with its listing",
@@ -2786,7 +2786,7 @@ class TestAStateFileTheFolderListsIsNeverAbsent(unittest.TestCase):
         # reviewed one (review 9fe723f, fable-G2.1): the reasons above were written for these counts.
         reviewed_calls = {("git_remote_seafile/servertest.py", "write_once_problem"): 3, ("git_remote_seafile/helper.py", "_publish_ref"): 3,   # the CAS read, again after the head, the read-back
                           ("git_remote_seafile/cli.py", "_cmd_set_head"): 2,   # the old value, the read-back
-                          ("git_remote_seafile/fence2.py", "take_lock_file"): 2, ("git_remote_seafile/repolog.py", "append"): 2}   # the lock and its read-back; a read-back asked again when it differs
+                          ("git_remote_seafile/fence2.py", "take_lock_file"): 2, ("git_remote_seafile/fence2.py", "old_locks"): 2, ("git_remote_seafile/repolog.py", "append"): 2}   # the lock and its read-back; a read-back asked again when it differs
         more = {key: n for key, n in found.items() if n != reviewed_calls.get(key, 1)}
         self.assertEqual(more, {}, "a listed function gained (or lost) a raw read: classify it "
                                    "and update reviewed_calls")

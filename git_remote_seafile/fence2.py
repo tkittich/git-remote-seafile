@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+from dataclasses import dataclass
 import struct
 import sys
 import time
@@ -70,9 +71,65 @@ def _names(client: SeafileClient, repo_id: str, folder: str) -> "set[str]":
     return {e["name"] for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
 
 
+def _ends(lock: "dict[str, Any]") -> float:
+    """When a lock (a ticket or the lock file) stops holding, by the time stamp it carries: the one place this is read, so the check before the upgrade's ticket and the wait after it cannot differ."""
+    return float(lock["timestamp"]) + min(float(lock.get("lease", _LEASE_CAP)), _LEASE_CAP)
+
+
+@dataclass(frozen=True)
+class OldLocks:
+    """What older versions' locks say now: ``wait`` seconds until the last one runs out (0 when none is held), or the ``problem`` that makes it impossible to tell."""
+
+    wait: float = 0.0
+    problem: "str | None" = None
+
+
+def old_locks(client: SeafileClient, repo_id: str, repo_path: str, now: "float | None" = None) -> OldLocks:
+    """Read every older version's lock (the tickets in ``.git-lock.d`` and the single lock file) and judge them, writing nothing.
+
+    The one judgement asked before the upgrade's ticket locks anybody out, by ``upgrade --dry-run``, and by the wait that follows the ticket (``upgrade2._wait_for_old_clients``; round 8, Opus F1):
+    what it refuses before, the wait cannot refuse after.
+    """
+    base = repo_path.rstrip("/")
+    folder = f"{base}/{TICKET_FOLDER}"
+    now = client.get_server_time() if now is None else now
+    wait = 0.0
+    for name in sorted(_names(client, repo_id, folder)):
+        if name == f"{TICKET_NONCE}.json" or numbering.is_numbered_copy(f"{TICKET_NONCE}.json", name):
+            continue          # the fence's own ticket, or a copy two first pushers left of it
+        try:
+            ticket = json.loads(client.get_file_text(repo_id, f"{folder}/{name}") or "")
+            holding = bool(ticket.get("holding"))
+            ends = _ends(ticket)
+        except (ValueError, KeyError, TypeError, AttributeError) as exc:
+            return OldLocks(problem=f"the lock ticket {folder}/{name} cannot be read ({type(exc).__name__}), so it cannot be told whether an older version is pushing now; if it is stale "
+                                    "(an older push that died), delete that ticket file in the library's web interface, then upgrade again")
+        if holding and not client.server_time_measured:          # this machine's clock must not decide that an older push is over
+            return OldLocks(problem=f"the server sends no Date header, so it cannot be told whether the lock ticket {folder}/{name} is still held; if no older version is running, "
+                                    "delete that ticket file in the library's web interface, then upgrade again")
+        if holding and ends > now:
+            wait = max(wait, ends - now)
+    if wait > 0:
+        return OldLocks(wait=wait)
+    path = f"{base}/{LOCK_FILE}"
+    if LOCK_FILE not in _names(client, repo_id, base or "/"):
+        return OldLocks()
+    data = client.get_file_bytes(repo_id, path, max_bytes=65536)
+    if data == LOCK_BODY:
+        return OldLocks()
+    try:
+        ends = _ends(json.loads(data or b""))
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        return OldLocks(problem=f"{path} cannot be read as a lock ({type(exc).__name__}), so it cannot be told whether an older version is pushing now; if none is, delete that file in the library's "
+                                "web interface, then upgrade again")
+    if not client.server_time_measured:
+        return OldLocks(problem=f"the server sends no Date header, so it cannot be told whether {path} is still held; if no older version is running, delete that file in the library's web interface, then upgrade again")
+    return OldLocks(wait=max(0.0, ends - now))
+
+
 def take_lock_file(client: SeafileClient, repo_id: str, repo_path: str) -> "bool | None":
     """Make the old single lock file the fence's: ``True`` if it was written now, ``False`` if it already was, ``None`` while an old version holds it (nothing is written then).
-    A lock nobody holds any more is overwritten; what is written is read back before it is believed."""
+    A lock nobody holds any more is overwritten; what is written is read back before it is believed.  What the file says is judged by :func:`old_locks`, which is asked first."""
     base = repo_path.rstrip("/")
     listed = {e["name"]: e.get("size") for e in client.list_dir(repo_id, base or "/", fresh=True) if isinstance(e, dict)}
     path = f"{base}/{LOCK_FILE}"
@@ -82,55 +139,13 @@ def take_lock_file(client: SeafileClient, repo_id: str, repo_path: str) -> "bool
         if data == LOCK_BODY:
             return False
         try:
-            lock = json.loads(data or b"")
-            ends = float(lock["timestamp"]) + min(float(lock.get("lease", _LEASE_CAP)), _LEASE_CAP)
+            ends = _ends(json.loads(data or b""))
         except (ValueError, KeyError, TypeError, AttributeError) as exc:
             raise UnreadableLock(f"{path} cannot be read as a lock ({type(exc).__name__})") from exc
         if not client.server_time_measured or client.get_server_time() < ends:          # this machine's clock must not decide that an old push is over
             return None
     client.upload_file(repo_id, base or "/", LOCK_FILE, LOCK_BODY, replace=there)
     return True if client.get_file_bytes(repo_id, path, max_bytes=65536) == LOCK_BODY else None
-
-
-def lock_file_problem(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
-    """Why :func:`take_lock_file` could never succeed, without writing anything: asked before an upgrade locks anybody out, and by its dry run."""
-    base = repo_path.rstrip("/")
-    if LOCK_FILE not in _names(client, repo_id, base or "/"):
-        return None
-    path = f"{base}/{LOCK_FILE}"
-    data = client.get_file_bytes(repo_id, path, max_bytes=65536)
-    if data == LOCK_BODY:
-        return None
-    try:
-        lock = json.loads(data or b"")
-        float(lock["timestamp"])
-    except (ValueError, KeyError, TypeError, AttributeError) as exc:
-        return (f"{path} cannot be read as a lock ({type(exc).__name__}), so it cannot be told whether an older version is pushing now; if none is, delete that file in the library's "
-                "web interface, then upgrade again")
-    if not client.server_time_measured:
-        return f"the server sends no Date header, so it cannot be told whether {path} is still held; if no older version is running, delete that file in the library's web interface, then upgrade again"
-    return None
-
-
-def tickets_problem(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
-    """Why waiting for an older version's lock ticket (``upgrade2._wait_for_old_clients``) could never succeed, without writing anything: asked before the upgrade's own ticket locks anybody
-    out, and by its dry run (round 8, R5-3a).  The same two refusals as the wait."""
-    base = repo_path.rstrip("/")
-    folder = f"{base}/{TICKET_FOLDER}"
-    for name in sorted(_names(client, repo_id, folder)):
-        if name == f"{TICKET_NONCE}.json" or numbering.is_numbered_copy(f"{TICKET_NONCE}.json", name):
-            continue
-        try:
-            ticket = json.loads(client.get_file_text(repo_id, f"{folder}/{name}") or "")
-            holding = bool(ticket.get("holding"))
-            float(ticket["timestamp"])
-        except (ValueError, KeyError, TypeError, AttributeError) as exc:
-            return (f"the lock ticket {folder}/{name} cannot be read ({type(exc).__name__}), so it cannot be told whether an older version is pushing now; if it is stale "
-                    "(an older push that died), delete that ticket file in the library's web interface, then upgrade again")
-        if holding and not client.server_time_measured:
-            return (f"the server sends no Date header, so it cannot be told whether the lock ticket {folder}/{name} is still held; if no older version is running, "
-                    "delete that ticket file in the library's web interface, then upgrade again")
-    return None
 
 
 def put_ticket(client: SeafileClient, repo_id: str, repo_path: str) -> bool:

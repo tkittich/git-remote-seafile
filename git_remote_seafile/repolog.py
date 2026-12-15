@@ -91,6 +91,9 @@ class Pack:
     name: str
     size: int
     sha256: str
+    #: The record's reserved extension (``x``), as canonical JSON text, ``""`` when it has none.  Not acted on; carried forward when the record is, so a later patch release's information survives a
+    #: rewrite by this one (see ``EXTENSION``).
+    x: str = ""
 
 
 @dataclass(frozen=True)
@@ -99,6 +102,7 @@ class Listed:
 
     name: str
     sha256: str
+    x: str = ""          # as for ``Pack.x``
 
 
 #: What a retired list holds: files whose contents are also in a live file (kept a day), data that went out of use (kept a month),
@@ -117,6 +121,7 @@ class Retired:
     #: The writer's clock when the entry that added this record was written; ``0`` when not recorded (a record from an earlier 0.12 build).  Read and carried forward, never acted on in 0.12: it
     #: is there so that a later version that prunes the log can age a list without the entry (FORMAT_2_BYTES.md, 4), which then needs no new key and no ``write`` bump.
     at: int = 0
+    x: str = ""          # as for ``Pack.x``
 
 
 @dataclass(frozen=True)
@@ -149,6 +154,8 @@ class State:
     at: int = field(default=0, compare=False)
     #: Which version on which machine wrote the entry, for a person: nothing is decided from it.  ``encode`` always writes the writer's own.
     by: str = field(default="", compare=False)
+    #: The entry's reserved extension (``x``) as canonical JSON text, ``""`` when it has none: carried into the next entry, never acted on.
+    x: str = ""
 
 
 @dataclass(frozen=True)
@@ -201,6 +208,15 @@ def parse_canonical(data: bytes) -> Any:
     return value
 
 
+def _extension(text: str) -> "dict[str, Any]":
+    return {EXTENSION: json.loads(text)} if text else {}
+
+
+def _kept(holder: "dict[str, Any]") -> str:
+    """The reserved extension of an object read from an entry, as the canonical text it is carried forward in."""
+    return canonical_json(holder[EXTENSION]) if EXTENSION in holder else ""
+
+
 def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     """One line of JSON with sorted keys, then the SHA-256 of that line.  The second line is the entry's id."""
     now = int(time.time())
@@ -208,19 +224,19 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
         {
             "format": FORMAT, "read": READ_SUPPORTED, "write": WRITE_SUPPORTED, "at": now, "seq": seq, "parent": parent, "nonce": nonce,
             "refs": state.refs, "head": state.head, "object_format": state.object_format,
-            "packs": [{"name": p.name, "size": p.size, "sha256": p.sha256} for p in state.packs],
-            "indexes": [{"name": i.name, "sha256": i.sha256} for i in state.indexes],
-            "retired": [{"name": r.name, "sha256": r.sha256, "kind": r.kind, "since": r.since, **({"at": r.at or now} if r.at or r.since == seq else {})} for r in state.retired],          # a record this entry adds is stamped with this entry's time
+            "packs": [{"name": p.name, "size": p.size, "sha256": p.sha256, **_extension(p.x)} for p in state.packs],
+            "indexes": [{"name": i.name, "sha256": i.sha256, **_extension(i.x)} for i in state.indexes],
+            "retired": [{"name": r.name, "sha256": r.sha256, "kind": r.kind, "since": r.since, **({"at": r.at or now} if r.at or r.since == seq else {}), **_extension(r.x)} for r in state.retired],          # a record this entry adds is stamped with this entry's time
             "floor": state.floor, "lost": list(state.lost), "broken": list(state.broken),
             "seen": {} if state.seen is None else {"name": state.seen.name, "sha256": state.seen.sha256}, "taken_in": list(state.taken_in),
-            **({"log_base": state.log_base} if state.log_base else {}), "by": writer_name(),
+            **({"log_base": state.log_base} if state.log_base else {}), "by": writer_name(), **_extension(state.x),
         },
         sort_keys=True, separators=(",", ":"), ensure_ascii=True,
     ).encode("ascii")
     return body + b"\n" + hashlib.sha256(body).hexdigest().encode("ascii") + b"\n"
 
 
-#: The keys a record must have, and the ones it may have.  ``x`` is reserved in every object of the format (an entry, a record, a list file): an object of keys that **no reader acts on**, so a later
+#: The keys a record must have, and the ones it may have.  ``x`` is reserved in every object of the format (an entry, a record, a list file): an object of keys that **no reader acts on** and that every writer **carries forward** with the record or entry it belongs to (a record made new, a pack merged, starts without one), so a later
 #: patch release can add information without raising ``write`` (which would lock this version out of writing).  A key a reader must act on is never put in ``x``: that is a new key, and raises ``write``.
 EXTENSION = "x"
 _PACK_KEYS = {"name", "size", "sha256"}
@@ -274,8 +290,8 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
         if found != FORMAT:          # first: another format may be spelled any way, and is a newer repository, never a damaged one (round 8, R5-2a)
             raise NewerFormat(f"log entry {seq} is in format {found!r}: upgrade git-remote-seafile to use this repository")
         wrote = body.get("write", 1)
-        if not compressed and isinstance(wrote, int) and not isinstance(wrote, bool) and wrote <= WRITE_SUPPORTED:
-            parse_canonical(lines[0])          # an entry this version could have written is written as this version writes it
+        if isinstance(wrote, int) and not isinstance(wrote, bool) and wrote <= WRITE_SUPPORTED:
+            parse_canonical(lines[0])          # an entry this version could have written is written as this version writes it, compressed or not: a reader can be loosened later, never tightened (round 8, Opus F3)
             for items, keys, optional in ((body["packs"], _PACK_KEYS, _OPTIONAL_KEYS), (body["indexes"], _LISTED_KEYS, _OPTIONAL_KEYS), (body["retired"], _RETIRED_KEYS, _RETIRED_OPTIONAL)):
                 if any(not keys <= set(item) <= keys | optional for item in items):          # a key inside a record is as much a newer shape as one at the top: this version would drop it on its next write (round 8, R5-2c)
                     raise NewerFormat(f"log entry {seq} has a record with fields this version does not know: upgrade git-remote-seafile to use this repository")
@@ -312,12 +328,12 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
 
         state = State(
             refs=dict(body["refs"]), head=body["head"], object_format=body["object_format"],
-            packs=tuple(Pack(p["name"], p["size"], p["sha256"]) for p in body["packs"]),
-            indexes=tuple(Listed(i["name"], i["sha256"]) for i in body["indexes"]),
-            retired=of_writers(lambda: tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"], r.get("at", 0)) for r in body["retired"]), ()),
+            packs=tuple(Pack(p["name"], p["size"], p["sha256"], _kept(p)) for p in body["packs"]),
+            indexes=tuple(Listed(i["name"], i["sha256"], _kept(i)) for i in body["indexes"]),
+            retired=of_writers(lambda: tuple(Retired(r["name"], r["sha256"], r["kind"], r["since"], r.get("at", 0), _kept(r)) for r in body["retired"]), ()),
             floor=of_writers(lambda: body["floor"], 0), lost=of_writers(lambda: tuple(body["lost"]), ()), broken=of_writers(lambda: tuple(body["broken"]), ()),
             seen=of_writers(lambda: _seen_list(body["seen"], newer=newer), None), taken_in=of_writers(lambda: tuple(body["taken_in"]), ()), log_base=body.get("log_base", 0), write=write, at=at,
-            by=body["by"][:200] if isinstance(body.get("by"), str) else "",
+            by=body["by"][:200] if isinstance(body.get("by"), str) else "", x=_kept(body),
         )
         parent = body["parent"]
         try:

@@ -47,6 +47,18 @@ class PacksAndNoRefs(Unhappy):
         self.assertEqual(self.files, before, "no ticket, no backup copy, nothing")
 
 
+class AStoppedUpgradeSaysHowItsLockOutIsLifted(Unhappy):
+    """Round 8 (Opus F4): the refusal after our own ticket is in place names a way out that works with the ticket there."""
+
+    def test_the_refusal_names_the_ticket(self):
+        for name in [n for n in self.files if n.startswith(f"{REPO}/refs/")]:
+            del self.files[name]
+        self.files[f"{REPO}/{fence2.TICKET_FOLDER}/{fence2.TICKET_NONCE}.json"] = b"{}"
+        with self.assertRaises(upgrade2.UpgradeError) as caught:
+            self.go()
+        self.assertIn(f"{fence2.TICKET_NONCE}.json in the library's web interface", str(caught.exception))
+
+
 class ACorruptOldTicket(Unhappy):
     """Round 8 (R5-3a, R5-3b): the upgrade wrote its permanent ticket, locking older clients out, and only then found it could not wait for a ticket it could not read."""
 
@@ -61,6 +73,28 @@ class ACorruptOldTicket(Unhappy):
                 self.go(**options)
             self.assertIn("not started: the lock ticket", str(caught.exception))
         self.assertEqual(self.files, before, "no ticket of ours, no copy")
+
+    def test_a_lock_file_whose_lease_is_not_a_number_is_refused_before_the_ticket(self):
+        self.files[f"{REPO}/{fence2.LOCK_FILE}"] = b'{"timestamp": 1, "lease": "soon"}'
+        before = dict(self.files)
+        for options in ({"check_only": True}, {}):
+            with self.assertRaises(upgrade2.UpgradeError) as caught:
+                self.go(**options)
+            self.assertIn("not started:", str(caught.exception))
+            self.assertIn("cannot be read as a lock", str(caught.exception))
+        self.assertEqual(self.files, before)
+
+    def test_a_held_ticket_on_a_server_with_no_date_header_is_refused_before_the_ticket(self):
+        import json
+        from unittest import mock
+        self.files[f"{REPO}/{fence2.TICKET_FOLDER}/oldclient.json"] = json.dumps({"timestamp": 1.0, "lease": 900, "holding": True}).encode()
+        before = dict(self.files)
+        with mock.patch.object(type(self.client), "server_time_measured", new_callable=mock.PropertyMock, return_value=False):
+            for options in ({"check_only": True}, {}):
+                with self.assertRaises(upgrade2.UpgradeError) as caught:
+                    self.go(**options)
+                self.assertIn("sends no Date header", str(caught.exception))
+        self.assertEqual(self.files, before)
 
     def test_the_take_in_of_an_older_write_is_refused_by_its_dry_run_too(self):
         self.go()
