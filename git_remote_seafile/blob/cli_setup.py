@@ -141,7 +141,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             record_mod.parse(Path(given).read_text(encoding="utf-8"))
         except (OSError, UnicodeDecodeError, record_mod.RecordError) as exc:
             raise Refusal("bad-record", f"{given} is not a record file ({exc})", "name a record file 0.11 wrote (its `put -r DIR --record FILE`), or leave --record out") from None
-    plan = overlay_migrate.make_plan(store, st, [Path(x) for x in args.record])
+    plan = overlay_migrate.make_plan(store, st, [Path(x) for x in args.record], every=True if getattr(args, "name_all", False) else None)
     for note in plan.notes:
         p.note(f"Note: {note}")
     todo = [x for x in plan.layers if not x.already]
@@ -169,8 +169,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     write(plan)
     if not failed and not store.locked:
         # Everything is named: keep 0.11 writers out, then name once more what a 0.11 machine added while this ran (one already past its marker check can still be writing).
-        store.lock()
-        write(overlay_migrate.make_plan(store, sess.writer.read_store(), [Path(x) for x in args.record], every=True))
+        _stop_and_name_again(p, store, sess, args, write, failed)
         p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob upgrade` once more if one was)")
     if args.forget_pins and not failed:
         _forget_pins(p, sess)
@@ -188,6 +187,17 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     p.line("next: sfblob ls migrated")
     p.result({"store": name, "folders": written, "already": len(plan.layers) - len(todo), "files": plan.files, "holes": len(plan.holes), "failed": failed})
     return 1 if failed else 0
+
+
+def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Namespace, write: Any, failed: "list[str]") -> None:
+    """Stop 0.11 machines writing, then name once more what one added meanwhile; a pass that fails is said with the way to finish it, because the store is locked now and a plain rerun names nothing more
+    (round 8, W167 row 1)."""
+    from . import overlay_migrate
+    store.lock()
+    before = len(failed)
+    write(overlay_migrate.make_plan(store, sess.writer.read_store(), [Path(x) for x in args.record], every=True))
+    if len(failed) > before:
+        p.note("Note: the store is now stopped for 0.11 machines, but the last naming pass did not finish: run `sfblob upgrade --name-all` to name what is left")
 
 
 # ---- free ----------------------------------------------------------------------------------------------------------------------------------------------

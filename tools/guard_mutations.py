@@ -258,6 +258,10 @@ M = [
     ('git_remote_seafile/repolog.py', 'packs=tuple(Pack(p["name"], p["size"], p["sha256"], _kept(p)) for p in body["packs"]),', 'packs=tuple(Pack(p["name"], p["size"], p["sha256"]) for p in body["packs"]),', 'tests.test_round3_format.TheExtensionKeyAndTheRetiredTime.test_x_is_read_and_ignored_in_the_entry_and_in_every_record'),
     ('git_remote_seafile/snapshot/cli_checks.py', '            held = next((path for path in tracked if stage.exclude_matches(path, pattern)), None)', '            held = None', 'tests.test_snapshot_tool.DefaultExcludesNeverDropWhatGitHolds'),
     ('git_remote_seafile/snapshot/embedded.py', '            found.extend(f"{rel}/{path}" for path in _tracked_of_nested(Path(dirpath), rel))', '            pass', 'tests.test_snapshot_tool.DefaultExcludesNeverDropWhatGitHolds'),
+    ('git_remote_seafile/push2.py', "    return sorted({v for n, v in base.refs.items() if v and n not in base.broken})", "    return sorted({v for n, v in base.refs.items() if v})", 'tests.test_push2.ThePayloadParentsSkipBrokenRefs'),
+    ('git_remote_seafile/payload2.py', '            client.copy_entries(repo_id, source, names_here, stage)          # in batches, every one tried', '            raise SeafileAPIError("x")', 'tests.test_round3_format.AnAdoptCopyThatFailsPartlyKeepsWhatArrived'),
+    ('git_remote_seafile/lfs_setup.py', '_set(f"{AGENT}.direction", own_direction or "both"),', '_set(f"{AGENT}.direction", "both"),', 'tests.test_lfs_setup.TestLfsSetup.test_a_direction_set_by_hand_is_kept_as_the_path_is'),
+    ('git_remote_seafile/blob/cli_setup.py', '    if len(failed) > before:', '    if False:', 'tests.test_overlay_migrate.TheMigration.test_a_naming_pass_after_the_lock_that_failed_is_said_and_name_all_finishes_it'),
 ]
 
 only = sys.argv[1:]

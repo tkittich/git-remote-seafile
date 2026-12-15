@@ -141,11 +141,9 @@ def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_
         fresh: "dict[str, int]" = {}
         names_here = sorted(found)
         try:
-            for i in range(0, len(names_here), 50):          # 50 a request, as `upgrade` copies packs
-                client.copy_entries(repo_id, source, names_here[i:i + 50], stage)
-        except SeafileAPIError:          # counted: every caller stops when anything was skipped
-            skipped += len(found)
-            continue
+            client.copy_entries(repo_id, source, names_here, stage)          # in batches, every one tried
+        except SeafileAPIError as exc:          # what did arrive is renamed below, and what did not is counted there: every caller stops when anything was skipped
+            sys.stderr.write(f"Note: not every large file under {source} could be copied ({exc}); those that were are taken, the others are left\n")
         for old, size in sorted(found.items()):
             parsed = parse_name(old)
             assert parsed is not None

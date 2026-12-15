@@ -65,6 +65,15 @@ class TestLfsSetup(_Repo):
         self.assertIn("Note: keeping lfs.customtransfer.seafile.path", out)
         self.assertIn("Note: lfs.standalonetransferagent was other-agent", out)
 
+    def test_a_direction_set_by_hand_is_kept_as_the_path_is(self):
+        """Round 8 (W167 row 9): ``lfs-setup`` kept a hand-set path and overwrote a hand-set direction."""
+        git(self.repo, "remote", "add", "origin", "seafile://code/proj")
+        git(self.repo, "config", "lfs.customtransfer.seafile.direction", "download")
+        rc, out, err = self.setup_lfs()
+        self.assertEqual(rc, 0, err)
+        self.assertEqual(self.cfg("lfs.customtransfer.seafile.direction"), "download")
+        self.assertIn("Note: keeping lfs.customtransfer.seafile.direction = download", out)
+
     def test_a_library_name_with_a_space_is_quoted_so_git_lfs_keeps_it_whole(self):
         """Triage T24, measured with git-lfs 3.8.1: unquoted, ``seafile://My Library/proj``
         reached the agent as ``seafile://My`` and ``Library/proj``; quoted, as one argument."""

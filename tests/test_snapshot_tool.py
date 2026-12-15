@@ -6491,7 +6491,11 @@ class DefaultExcludesNeverDropWhatGitHolds(_SnapshotFixture):
             else:
                 put(site, "junk.js")
                 (where / ".gitignore").write_bytes(f"{name}/\n".encode())
-        # what each repository holds: its own files that are not inside a nested repository of it (that one commits them)
+        return self._commit_all(root, repos)
+
+    @staticmethod
+    def _commit_all(root: pathlib.Path, repos: "list[pathlib.Path]") -> "set[str]":
+        """Commit what each repository holds (its own files that are not inside a nested repository of it, which commits them) and return everything git then tracks, below *root*."""
         held: "set[str]" = set()
         for folder in sorted(repos, key=lambda p: len(p.parts), reverse=True):
             inside = [r for r in repos if r != folder and folder in r.parents]

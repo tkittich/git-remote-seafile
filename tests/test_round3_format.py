@@ -195,6 +195,28 @@ class TheCanonicalGrammarOnThePage(unittest.TestCase):
                 repolog.parse_canonical(bad)
 
 
+class AnAdoptCopyThatFailsPartlyKeepsWhatArrived(_Log):
+    """Round 8 (R5-6a): one refused batch ended the whole folder's copy and counted every file skipped, though other batches had landed."""
+
+    def test_the_files_that_arrived_are_taken_and_the_others_are_counted(self):
+        from unittest import mock
+        from git_remote_seafile import payload2
+        from git_remote_seafile.client import SeafileAPIError
+        old = f"{REPO}/payload/objects/ab"
+        self.client.mkdir_p(self.rid, old)
+        names = {f"{'ab' + '0' * 61}{i}": 3 for i in range(3)}
+        for n in names:
+            self.client.upload_file(self.rid, old, n, b"abc", replace=False)
+        real = self.client.copy_entries
+
+        def one_fails(repo_id, src, wanted, dst):
+            real(repo_id, src, [n for n in wanted if not n.endswith("2")], dst)
+            raise SeafileAPIError("refused")
+        with mock.patch.object(self.client, "copy_entries", side_effect=one_fails):
+            adopted, skipped = payload2.copy_under_new_names(self.client, self.rid, REPO, f"{REPO}/payload/objects", {"ab": names}, 5)
+        self.assertEqual((len(adopted), skipped), (2, 1))
+
+
 class TheTemporaryPrefixIsReserved(_Log):
     """Round 8 (Opus 8.9): a later version's temporaries are ``tmp-<start>-<anything>``, swept by 0.12 below the floor, file or folder; nothing else is."""
 

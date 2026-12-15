@@ -144,6 +144,27 @@ class TheMigration(_Old):
         self.assertIn("1 named from a record", out)
         self.assertIn("a.txt", self.ok("ls", "migrated/trip/photos/day1"))
 
+    def test_a_naming_pass_after_the_lock_that_failed_is_said_and_name_all_finishes_it(self):
+        """Round 8 (W167 row 1): the store was stopped for 0.11, the last naming pass failed, and a plain rerun (the store being locked) named nothing more."""
+        from unittest import mock
+        from git_remote_seafile.blob import overlay_migrate
+        a, c = self.old_put("a.txt", b"alpha"), self.old_put("c.txt", b"loose")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        real = overlay_migrate.write_plan
+        calls = []
+
+        def fail_the_second(writer, plan):
+            calls.append(1)
+            if len(calls) == 2:
+                return [(layer, mock.Mock(outcome="refused", why="no")) for layer in plan.layers]
+            return real(writer, plan)
+        with mock.patch.object(overlay_migrate, "write_plan", side_effect=fail_the_second):
+            code, out, err = self.sf("upgrade")
+        self.assertIn("run `sfblob upgrade --name-all`", out + err)
+        self.assertNotEqual(code, 0)
+        again = self.ok("upgrade", "--name-all")
+        self.assertTrue(any(c[:12] in line for line in self.ok("ls", "migrated/_unpinned").splitlines()), again)
+
     def test_a_second_run_writes_nothing(self):
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])

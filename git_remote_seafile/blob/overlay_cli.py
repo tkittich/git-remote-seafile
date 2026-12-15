@@ -54,6 +54,7 @@ def _parser() -> argparse.ArgumentParser:
         a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (put --record) that names files")
         a.add_argument("--no-backup", action="store_true", help="do not copy the store's folder first: then only the library's history can take this back")
         a.add_argument("--forget-pins", action="store_true", help="afterwards remove 0.11's pins whose files all have a name now (a pinned store is never freed)")
+        a.add_argument("--name-all", action="store_true", help="also name every object nothing names yet (for a store already stopped for 0.11 whose last naming pass did not finish)")
         a.add_argument("--yes", action="store_true")
     a = sub.add_parser("root", parents=[common], help="make a folder a root: one name on every machine")
     a.add_argument("name")

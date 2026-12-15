@@ -137,10 +137,13 @@ def run_lfs_setup(rest: list[str]) -> int:
         own_path, _ = _git("config", "--local", "--get", f"{AGENT}.path")
         if own_path and own_path != "git-remote-seafile":
             print(f"Note: keeping {AGENT}.path = {own_path}")
+        own_direction, _ = _git("config", "--local", "--get", f"{AGENT}.direction")          # a direction set by hand is kept, as the path is (round 8, W167 row 9)
+        if own_direction and own_direction != "both":
+            print(f"Note: keeping {AGENT}.direction = {own_direction}")
         changed = [
             _set(f"{AGENT}.path", own_path or "git-remote-seafile"),
             _set(f"{AGENT}.args", agent_args(url)),
-            _set(f"{AGENT}.direction", "both"),
+            _set(f"{AGENT}.direction", own_direction or "both"),
         ]
         others = sorted({f"{n} ({mask_url(u)})" for n, u in remotes if not u.lower().startswith("seafile://")})
         select = not others

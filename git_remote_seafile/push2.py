@@ -66,6 +66,12 @@ class _NothingToWrite(Exception):
     """Every ref this push meant to change has moved since it decided."""
 
 
+def payload_parents(base: "repolog.State") -> "list[str]":
+    """The tips whose large files a push may take as already there: the repository's refs **except the ones recorded as broken**, whose history is not known to be whole (round 8, R5-9b: a branch
+    started from a broken one's older commit must not have that commit's files taken on trust)."""
+    return sorted({v for n, v in base.refs.items() if v and n not in base.broken})
+
+
 def _clashing_ref(name: str, refs: "dict[str, str]") -> "str | None":
     """A ref that cannot exist beside *name*: git keeps refs as files, so ``refs/heads/a`` and ``refs/heads/a/b`` are never both there."""
     for other in refs:
@@ -381,7 +387,7 @@ class _Entry:
         tips = sorted({u.local for u in applied if u.local})
         if not tips or helper is None:
             return indexes
-        parents = filter_existing_objects(sorted({v for v in base.refs.values() if v}))
+        parents = filter_existing_objects(payload_parents(base))
         need = payload2.needed_by(run_git, tips, parents)
         if need:
             key = (indexes, frozenset(need), self.lost)

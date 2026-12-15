@@ -451,3 +451,12 @@ class UnreliableServerTests(PushCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class ThePayloadParentsSkipBrokenRefs(unittest.TestCase):
+    """Round 8 (R5-9b): a ref recorded as broken is not a parent whose large files a push may take on trust."""
+
+    def test_a_broken_ref_is_left_out_of_the_parents(self):
+        from git_remote_seafile import push2, repolog
+        state = repolog.State(refs={"refs/heads/main": "a" * 40, "refs/heads/old": "b" * 40, "refs/heads/empty": ""}, broken=("refs/heads/old",))
+        self.assertEqual(push2.payload_parents(state), ["a" * 40])
