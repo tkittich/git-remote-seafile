@@ -14,6 +14,7 @@ import os
 import sys
 import tempfile
 from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Callable
 
@@ -132,13 +133,45 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
     return updates, refused
 
 
-def dry_run(helper: Any, specs: list[str], proto_error: Callable[[str, object], None]) -> None:
-    """The ``ok`` and ``error`` lines a push would give, with nothing written."""
-    head = remote2.read_log(helper)
+def _judge(helper: Any, head: "repolog.Head | None", specs: list[str], reported: set[str], proto_error: Callable[[str, object], None],
+           prepare: "Callable[[], bool]" = lambda: True) -> "tuple[list[Update], dict[str, str]] | None":
+    """What a push of *specs* would be refused for, said; ``(what would be written, what was refused)``, or ``None`` when nothing of it goes ahead.
+
+    The **one** list of reasons, for a push and for ``push --dry-run``: a preview with its own list answered ``ok`` to a push that was then refused (scan V6).
+    It writes nothing; *prepare* is what only a real push does before the refs are judged.
+    """
+    refusal = None
+    if head is not None and head.state.write > repolog.WRITE_SUPPORTED:          # refused here, before anything is uploaded or written
+        refusal = (f"this repository was written by a newer git-remote-seafile (it asks writers for version {head.state.write}); this one can only read it: "
+                   "upgrade git-remote-seafile to push")
+    elif not prepare():
+        return None
+    elif head is not None:
+        found = fence2.strays(helper.client, helper.repo_id, helper.repo_path, head.state.taken_in)
+        if found:
+            refusal = (f"an older version of git-remote-seafile wrote into this repository ({', '.join(found[:3])}); "
+                       "it has to be taken in before anything else is pushed: run 'git-remote-seafile upgrade <url>'")
+    if refusal is not None:
+        for spec in specs:
+            dst = helper._spec_destination(spec)
+            proto_error(dst, refusal)
+            reported.add(dst)
+        return None
     updates, refused = _decide(helper, None if head is None else head.state, specs)
     for dst, why in refused.items():
-        proto_error(dst, why)
-    for upd in updates:
+        if dst not in reported:          # a rebuilt push judges the same specs again
+            proto_error(dst, why)
+            reported.add(dst)
+    if bool(getattr(helper, "atomic", False)) and refused:
+        _fail_all(specs, helper, refused, proto_error, reported)
+        return None
+    return updates, refused
+
+
+def dry_run(helper: Any, specs: list[str], proto_error: Callable[[str, object], None]) -> None:
+    """The ``ok`` and ``error`` lines a push would give, with nothing written."""
+    judged = _judge(helper, remote2.read_log(helper), specs, set(), proto_error)
+    for upd in judged[0] if judged else []:
         sys.stdout.write(f"ok {upd.dst}\n")
 
 
@@ -417,27 +450,12 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
         head = remote2.read_log(helper)
         helper._log, helper._log_read = head, True
         state = None if head is None else head.state
-        if head is not None and head.state.write > repolog.WRITE_SUPPORTED:          # refused here, before anything is uploaded or written
-            reason = (f"this repository was written by a newer git-remote-seafile (it asks writers for version {head.state.write}); this one can only read it: "
-                      "upgrade git-remote-seafile to push")
-            for spec in specs:
-                dst = helper._spec_destination(spec)
-                proto_error(dst, reason)
-                reported.add(dst)
+        judged = _judge(helper, head, specs, reported, proto_error,
+                        prepare=partial(_ready_to_write, helper, head, specs, reported, proto_error))
+        if judged is None:
             return
-        if not _fence_holds(helper, head, specs, reported, proto_error):
-            return
-        if head is None and not _server_tested(helper, specs, reported, proto_error):
-            return
-        updates, refused = _decide(helper, state, specs)
-        for dst, why in refused.items():
-            if dst not in reported:          # a rebuilt push judges the same specs again
-                proto_error(dst, why)
-                reported.add(dst)
+        updates, _refused = judged
         atomic = bool(getattr(helper, "atomic", False))
-        if atomic and refused:
-            _fail_all(specs, helper, refused, proto_error, reported)
-            return
         if not updates:
             return
         start = 0 if head is None else head.top + 1
@@ -515,25 +533,13 @@ def _fail_all(specs: list[str], helper: Any, why: "dict[str, str]", proto_error:
         reported.add(dst)
 
 
-def _fence_holds(helper: Any, head: "repolog.Head | None", specs: list[str], reported: set[str],
-                 proto_error: Callable[[str, object], None]) -> bool:
-    """Keep older versions out (fence2): write back what is missing, and stop when one of them has written into the repository."""
-    client, rid, path = helper.client, helper.repo_id, helper.repo_path
-    for what in fence2.put_back(client, rid, path):          # before any refusal: an old version that got in may go on deleting until the fence is whole
+def _ready_to_write(helper: Any, head: "repolog.Head | None", specs: list[str], reported: set[str], proto_error: Callable[[str, object], None]) -> bool:
+    """What only a real push does before the refs are judged: keep older versions out (fence2) by writing back what is missing, and try the server before a first push."""
+    for what in fence2.put_back(helper.client, helper.repo_id, helper.repo_path):          # before any refusal: an old version that got in may go on deleting until the fence is whole
         if head is not None:
             sys.stderr.write(f"Note: {what} was missing from this repository and has been written again.\n")
             sys.stderr.flush()
-    if head is not None:
-        found = fence2.strays(client, rid, path, head.state.taken_in)
-        if found:
-            reason = (f"an older version of git-remote-seafile wrote into this repository ({', '.join(found[:3])}); "
-                      "it has to be taken in before anything else is pushed: run 'git-remote-seafile upgrade <url>'")
-            for spec in specs:
-                dst = helper._spec_destination(spec)
-                proto_error(dst, reason)
-                reported.add(dst)
-            return False
-    return True
+    return head is not None or _server_tested(helper, specs, reported, proto_error)
 
 
 def _moved(now: "str | None") -> str:

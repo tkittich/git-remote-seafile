@@ -159,6 +159,19 @@ class CreateAndUpdateTests(PushCase):
         self.assertIn("main -> main", done.stderr)
 
 
+    def test_an_atomic_dry_run_with_one_ref_refused_answers_no_ok(self):
+        """Scan V6: the preview answered ``ok`` for the refs an atomic push would not have written."""
+        self.push("origin", "main")
+        other = self.clone("o")
+        commit_file(other, "a.txt", "x\n", "other", self.env)
+        run_git(["push", "origin", "main"], other, self.env)
+        commit_file(self.src, "b.txt", "y\n", "mine", self.env)
+        run_git(["branch", "feat"], self.src, self.env)
+        done = self.push("--dry-run", "--atomic", "origin", "main", "feat", check=False)
+        self.assertNotEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("[new branch]      feat -> feat", done.stderr)
+
+
 class LargeFileWarningTests(PushCase):
     def test_a_very_large_file_committed_without_lfs_is_named_and_the_push_goes_on(self):
         commit_file(self.src, "disk image.bin", "\0" * (101 << 20), "large", self.env)          # zeros pack to almost nothing

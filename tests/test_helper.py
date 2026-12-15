@@ -823,7 +823,7 @@ class TestPushDestinationValidation(unittest.TestCase):
         # An empty repository in format 2 (no log, no refs, no objects); the destination is judged before anything is read or written.
         with patch("sys.stdout", out), patch("git_remote_seafile.remote2.read_log", return_value=None), \
                 patch.object(type(h), "_repository_has_objects", return_value=False), \
-                patch("git_remote_seafile.push2._fence_holds", return_value=True):
+                patch("git_remote_seafile.push2._ready_to_write", return_value=True):
             h.cmd_push([spec])
         return out.getvalue()
 

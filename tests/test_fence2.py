@@ -198,6 +198,16 @@ class StrayTests(FenceCase):
         self.files[f"{REPO}/refs/heads/main"] = b"a" * 40 + b"\n"
         self.refused("ref")
 
+    def test_a_dry_run_refuses_what_the_push_would_and_writes_nothing(self):
+        self.push()
+        self.files[f"{REPO}/refs/heads/main"] = b"a" * 40 + b"\n"
+        commit_file(self.src, "after.txt", "new\n", "something to push", self.env)
+        before = dict(self.files)
+        done = run_git(["push", "--dry-run", "origin", "main"], self.src, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0, done.stderr)
+        self.assertIn("older version of git-remote-seafile wrote into this repository", done.stderr)
+        self.assertEqual(self.files, before)
+
     def test_a_tag_folder_stops_the_push_too(self):
         self.push()
         self.files[f"{REPO}/refs/tags/v1"] = b"a" * 40 + b"\n"

@@ -712,6 +712,7 @@ Found by the independent review of the payload move (2026-12-12; class letters f
 | W139 | `mkdir_many` took a file named like a folder for the folder, and remembered it as one (`mkdir_p` refused it) (C, S). Scan V7 | FIXED (0.12) | `test_client_contract::AFileIsNotTheFolderOfItsName::test_mkdir_many_and_mkdir_p_both_refuse` |
 | W140 | A credential erase whose check timed out was reported as done (D). Scan V11 | FIXED (0.12) | `test_gitcred::RoundTripTests::test_a_check_that_timed_out_does_not_say_erased` |
 | W141 | `doctor` reported `seafile.locktimeout` and `seafile.locklease` as settings in force; nothing has read them since the lock went. Removed; one still set is named as unused (I). Scan of 2026-12-14 | FIXED (0.12) | `test_settings_report::TestSettingsReport::test_a_setting_nothing_reads_any_more_is_said_to_be_unused` |
+| W142 | `git push --dry-run` answered `ok` to a push that would be refused: it ran only the ref decisions, not the newer-version, old-client-write and atomic checks. One function judges both (S). Scan V6 | FIXED (0.12) | `test_fence2::StrayTests::test_a_dry_run_refuses_what_the_push_would_and_writes_nothing`, `test_push2::CreateAndUpdateTests::test_an_atomic_dry_run_with_one_ref_refused_answers_no_ok` |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 
