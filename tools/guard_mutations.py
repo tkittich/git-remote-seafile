@@ -220,6 +220,8 @@ M = [
     ('git_remote_seafile/snapshot/stage.py', "{'Warning' if new else 'Note'}", "{'Warning'}", 'tests.test_snapshot_tool.AnExcludeThatDidNothingTests'),
     ('git_remote_seafile/remote2.py', '            if os.environ.get("GIT_DIR"):', '            if True:', 'tests.test_helper_log.RefusalTests.test_a_folder_git_will_not_trust_does_not_stop_a_command_that_is_not_about_it', 'error_ok'),
     ('git_remote_seafile/snapshot/cli.py', '            stage.note_unmatched(vault, getattr(args, "typed_excludes", []))\n', '            pass\n', 'tests.test_snapshot_tool.AnExcludeThatDidNothingTests'),
+    ('git_remote_seafile/snapshot/lock.py', '            return "_".join(started.split()) or None', '            return started or None', 'tests.test_snapshot_tool.TheStartTimeMacOsPrints', 'error_ok'),
+    ('git_remote_seafile/snapshot/lock.py', ', env={**os.environ, "LC_ALL": "C", "TZ": "UTC0"})', ')', 'tests.test_snapshot_tool.TheStartTimeMacOsPrints', 'error_ok'),
 ]
 
 only = sys.argv[1:]

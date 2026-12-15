@@ -66,6 +66,8 @@ class Paths(_Cli):
         self.ok("init", ADDRESS)
         self.write("docs/Doc.txt", b"one")
         self.write("docs/doc.txt", b"two")
+        if len(list((self.home / "docs").iterdir())) != 2:
+            self.skipTest("this volume folds case (macOS): the second name is the first file")
         self.ok("put", "docs")
         dest = self.elsewhere / "lower"
         code, out, err = self.sf("get", "docs", "-o", str(dest))

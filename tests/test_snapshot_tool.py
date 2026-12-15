@@ -6246,6 +6246,25 @@ class StatusLineTests(unittest.TestCase):
             self.assertEqual(captured["env"]["SEAFILE_GIT_TIMEOUT"], "42")
 
 
+class TheStartTimeMacOsPrints(unittest.TestCase):
+    """CI, the first macOS run of 0.12 (W149): ``ps`` prints a date, and the lock record is split on spaces."""
+
+    def test_it_is_one_word_and_asked_in_one_language_and_time_zone(self):
+        from git_remote_seafile.snapshot import lock as lock_mod
+
+        asked: "list[dict]" = []
+
+        def ps(command, **kwargs):
+            asked.append(kwargs)
+            return subprocess.CompletedProcess(command, 0, "Tue Dec 15 02:30:43 2026\n", "")
+
+        with unittest.mock.patch.object(subprocess, "run", ps), unittest.mock.patch.object(lock_mod.sys, "platform", "darwin"), \
+                unittest.mock.patch.object(lock_mod.os, "name", "posix"):
+            token = lock_mod.process_start_token(1234)
+        self.assertEqual(token, "Tue_Dec_15_02:30:43_2026")
+        self.assertEqual((asked[0]["env"]["LC_ALL"], asked[0]["env"]["TZ"]), ("C", "UTC0"))
+
+
 class RecycledPidLockTests(_SnapshotFixture):
     """A crashed run's pid, later held by something else, must not block every later run."""
 
@@ -6259,7 +6278,7 @@ class RecycledPidLockTests(_SnapshotFixture):
         token = snap.process_start_token(os.getpid())
         if token is None:
             self.skipTest("no process start time on this platform")
-        self._write_lock(f"{socket.gethostname()} {os.getpid()} {int(token) + 1}")
+        self._write_lock(f"{socket.gethostname()} {os.getpid()} {token}x")          # the token is opaque: a number on Linux and Windows, a date on macOS
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         self.assertIn("reclaiming a stale lock", out)

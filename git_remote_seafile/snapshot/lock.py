@@ -71,7 +71,8 @@ def process_start_token(pid: int) -> str | None:
                 kernel32.CloseHandle(handle)
         if sys.platform == "darwin":
             started = _run_text(["ps", "-o", "lstart=", "-p", str(pid)])          # macOS has no /proc: the start time ps prints tells a recycled pid
-            return started or None
+            # one word: the lock record is split on spaces, and a date in it moved the month into the machine's place, so no lock was ever reclaimed
+            return "_".join(started.split()) or None
         stat_line = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
         # the command name is in parentheses and may hold spaces: split after it
         fields = stat_line.rpartition(")")[2].split()
@@ -81,11 +82,12 @@ def process_start_token(pid: int) -> str | None:
 
 
 def _run_text(command: "list[str]") -> str:
-    """The trimmed output of a short read-only command, or "" when it cannot be run or fails."""
+    """The trimmed output of a short read-only command, or "" when it cannot be run or fails.  Run in one language and time zone: what it prints is compared
+    between runs, and ``ps`` under cron and in a terminal print one start time two ways."""
     import subprocess
 
     try:
-        done = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False)
+        done = subprocess.run(command, capture_output=True, text=True, timeout=10, check=False, env={**os.environ, "LC_ALL": "C", "TZ": "UTC0"})
     except (OSError, subprocess.SubprocessError):
         return ""
     return done.stdout.strip() if done.returncode == 0 else ""

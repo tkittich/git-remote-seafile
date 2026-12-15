@@ -39,7 +39,7 @@ class TheRamp(unittest.TestCase):
 
         def serial(item: int) -> int:
             with one:
-                time.sleep(0.01)
+                time.sleep(0.05)          # long beside a loaded runner's scheduling noise (10 ms ended at 4 on macOS)
             return item
 
         ramp_counts: "list[int]" = []

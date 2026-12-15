@@ -361,7 +361,9 @@ class TestLauncherThroughASymlink(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             link = pathlib.Path(tmp) / "git-remote-seafile"
             os.symlink(LAUNCHER, link)
-            proc = subprocess.run([bash, str(link), "--version"], capture_output=True, text=True, timeout=60)
+            # the launcher takes the first python3: give it this one, which has the tool's dependencies (a runner's other python3 has no requests)
+            env = {**os.environ, "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")}
+            proc = subprocess.run([bash, str(link), "--version"], capture_output=True, text=True, timeout=60, env=env)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("git-remote-seafile", proc.stdout + proc.stderr)
 
