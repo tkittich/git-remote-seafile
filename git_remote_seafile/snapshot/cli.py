@@ -357,7 +357,7 @@ def run_command(args: argparse.Namespace) -> int:
                 if note := embedded.deeper_exclude_note(excluded, exclude):
                     print(note)
 
-            stage.suggest_excludes(git_dir, source, excluded)
+            stage.suggest_excludes(git_dir, source, excluded, remember=not getattr(args, "dry_run", False))
 
             if embedded_report:
                 print(embedded.embedded_note(embedded_report))

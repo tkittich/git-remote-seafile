@@ -654,7 +654,8 @@ def _new_packs_not_there(client: SeafileClient, repo_id: str, repo_path: str, pa
     new = [p for p in wanted.packs if p.name not in old]
     if not new:
         return None
-    present = {e["name"]: e.get("size") for e in client.list_dir(repo_id, f"{repo_path.rstrip('/')}/objects/pack2", fresh=True) if isinstance(e, dict)}          # a failed listing is an error, not "gone"
+    listed = client.list_dir_checked(repo_id, f"{repo_path.rstrip('/')}/objects/pack2", fresh=True)          # a failed listing raises: it is not "gone"; a folder that is not there holds no pack
+    present = {e["name"]: e.get("size") for e in (listed or []) if isinstance(e, dict)}
     for pack in new:
         if present.get(pack.name) != pack.size or f"{pack.name[:-5]}.idx" not in present:
             return pack.name

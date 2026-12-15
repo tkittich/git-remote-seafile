@@ -6461,6 +6461,53 @@ class AnUnreadableLockIsNotAnEmptyOne(_SnapshotFixture):
         self.assertTrue(lock.exists())
 
 
+class AStandingJobIsQuietTheSecondTime(_SnapshotFixture):
+    """Round 8 (Opus/Gemini; the standing-job matrix): a command line a scheduler repeats every night, on a tree that did not change, must not become a failed job.
+
+    Each option set runs twice with ``--exit-warnings``; the second run must exit 0 and say no ``Warning:``.  The first may warn (a typo is news once); what repeats every night is not.  Four
+    of the round's own fixes (W148) broke exactly this, and a reviewer found it."""
+
+    OPTION_SETS = (
+        ("--no-push",),
+        ("--no-push", "--default-excludes"),
+        ("--no-push", "--exclude", "*.log"),
+        ("--no-push", "--exclude", "never-exists-anywhere"),
+        ("--no-push", "--default-excludes", "--exclude", "never-exists-anywhere", "--exclude", "app.log"),
+        ("--no-push", "--exclude", "/node_modules", "--exclude", "./dist"),
+    )
+
+    def test_the_first_run_warns_of_build_output_and_a_new_kind_warns_again(self):
+        rc, out, err = self.snapshot("--no-push")
+        self.assertIn("Warning: the snapshot includes reproducible build output", out + err)
+        rc, out, err = self.snapshot("--no-push")
+        self.assertIn("Note: the snapshot includes reproducible build output", out + err)
+        (self.code / "__pycache__").mkdir()
+        (self.code / "__pycache__" / "m.pyc").write_bytes(b"x")
+        rc, out, err = self.snapshot("--no-push")
+        self.assertIn("Warning: the snapshot includes reproducible build output", out + err)
+
+    def test_a_memory_of_the_advice_that_cannot_be_written_is_said(self):
+        from unittest import mock
+        real = pathlib.Path.write_text
+
+        def refuse_that_file(path, *args, **kwargs):
+            if path.name == "seafile-snapshot-advised-junk":
+                raise PermissionError("denied")
+            return real(path, *args, **kwargs)
+        with mock.patch("pathlib.Path.write_text", refuse_that_file):
+            rc, out, err = self.snapshot("--no-push")
+        self.assertIn("what was advised about build output could not be remembered", out + err)
+
+    def test_the_second_run_exits_0_and_warns_of_nothing(self):
+        for options in self.OPTION_SETS:
+            with self.subTest(options=options):
+                vault = self.tmp / ("vault-" + "-".join(o.strip("-*./") or "x" for o in options)[:60])
+                self.run_tool("--source", self.code, "--vault", vault, *options, "--exit-warnings")
+                rc, out, err = self.run_tool("--source", self.code, "--vault", vault, *options, "--exit-warnings")
+                self.assertEqual(rc, 0, out + err)
+                self.assertNotIn("Warning:", out + err)
+
+
 class DefaultExcludesNeverDropWhatGitHolds(_SnapshotFixture):
     """Round 8 (Opus 6.2; class K): ``--default-excludes`` is a guess about reproducible output, and a committed file is never output.
 

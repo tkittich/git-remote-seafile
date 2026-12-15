@@ -714,8 +714,12 @@ def excluded_summary(excluded: list[str], excludes: "list[str] | tuple[str, ...]
     return chr(10).join(lines)
 
 
+#: what this vault was already told about reproducible output it holds, so a standing job hears it once (a Warning) and then as a Note (round 8, the standing-job matrix)
+_ADVISED = "seafile-snapshot-advised-junk"
+
+
 def suggest_excludes(
-    git_dir: Path, work_tree: Path, excluded: list[str]
+    git_dir: Path, work_tree: Path, excluded: list[str], remember: bool = True
 ) -> list[str]:
     """Name reproducible junk that was captured, and how to leave it out.
 
@@ -748,8 +752,19 @@ def suggest_excludes(
     if not found:
         return []
     flags = " ".join(f"--exclude {p!r}" for p in found)
+    told = git_dir / _ADVISED
+    try:
+        before = set(told.read_text(encoding="utf-8").split("\n"))
+    except OSError:
+        before = set()
+    label = "Warning" if set(found) - before else "Note"          # said before, and chosen again by running on: not a failed job every night
+    if remember and git_dir.is_dir() and before != set(found):
+        try:
+            told.write_text("\n".join(found), encoding="utf-8")
+        except OSError as exc:
+            print(f"Note: what was advised about build output could not be remembered ({exc}); the next run says it again")
     print(
-        f"\nWarning: the snapshot includes reproducible build output that is "
+        f"\n{label}: the snapshot includes reproducible build output that is "
         f"usually not worth\nbacking up.  Leave it out next time with "
         f"--default-excludes, or explicitly:\n  {flags}"
     )
