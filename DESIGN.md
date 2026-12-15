@@ -247,6 +247,8 @@ Self-hosted instances on private CAs are the common case and are supported throu
 
 **Writing.** `commit(change)` reads the newest entry, builds the next state, writes the next number, reads the plain name back and compares. Equal bytes: the change counts. Other bytes: someone else wrote that number first; the writer starts again from the new state or reports the loss. Seafile answers both writers "stored" and keeps the loser as `<name> (1)`, so the answer to the upload says nothing; only the read-back does (measured, PROTOCOL F38).
 
+**The bytes.** An entry's JSON, and every list file's, is read only in the writers' one spelling (sorted keys, no spaces, ASCII, whole numbers, no key twice): an entry in another spelling is damaged even when its checksum holds, so that a second, strict reader reads the same repository. A retired list's age is the server's listed time of the entry named by its `since`, so a later version that prunes the log must first record a time in the retired record.
+
 **Rollback memory.** Each clone keeps the newest entry number and id it has seen (`.git/seafile-log-seen.json`). An entry that is older, or that does not descend from the remembered one, is "put back to an earlier state" and every command refuses until `doctor <url> --accept-rollback`. A damaged memory file is an error, never "seen nothing".
 
 **State.** `refs` and `head`; `packs` (name, size, SHA-256) and `indexes`; `retired` (a list's name, its hash, its kind — `replaced`, `removed`, `damaged` — and when); `floor` (the log number below which unnamed uploads may be swept); `lost` and `broken` (what `repair` found); `seen` (the list file holding what the last large-file cleanup saw) and `taken_in` (what `upgrade` took in).

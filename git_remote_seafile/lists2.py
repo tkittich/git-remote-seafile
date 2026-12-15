@@ -23,7 +23,7 @@ MAX_LIST_BYTES = 64 * 1024 * 1024            # about 600,000 names: a bigger fil
 def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, start: int, names: list[str],
                extra: "dict[str, list[str]] | None" = None) -> "tuple[str, str]":
     """Upload a list of *names* (and *extra* lists of strings under other keys), read it back, and return ``(file name, SHA-256 of its bytes)``."""
-    data = json.dumps({"format": 2, "names": sorted(names), **(extra or {})}, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    data = repolog.canonical_json({"format": 2, "names": sorted(names), **(extra or {})}).encode("ascii")
     digest = hashlib.sha256(data).hexdigest()
     name = f"{kind}-{start}-{os.urandom(4).hex()}"
     folder = f"{repo_path.rstrip('/')}/{FOLDER}"
@@ -85,11 +85,12 @@ def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
     if data is None or hashlib.sha256(data).hexdigest() != sha256:
         raise DamagedList(f"the list file {name} is missing or is not the one the log records")
     try:
-        if data[:2] == b"\x1f\x8b":                 # a later version may compress a list: the hash the log records is of the stored bytes, checked above
-            data = repolog.inflate(data, MAX_LIST_BYTES)
-        body = json.loads(data)
+        if data[:2] == b"\x1f\x8b":                 # a later version may compress a list: the hash the log records is of the stored bytes, checked above; its spelling is its writer's
+            body = json.loads(repolog.inflate(data, MAX_LIST_BYTES))
+        else:
+            body = repolog.parse_canonical(data)
     except (ValueError, RecursionError):
-        raise DamagedList(f"the list file {name} is not valid JSON") from None
+        raise DamagedList(f"the list file {name} is not valid JSON in the one spelling the writers use") from None
     if not isinstance(body, dict) or body.get("format") != 2 or not isinstance(body.get("names"), list):
         raise DamagedList(f"the list file {name} is not in a format this version reads")
     return body

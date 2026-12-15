@@ -241,6 +241,8 @@ M = [
     ('git_remote_seafile/snapshot/lock.py', '    return shutil.which(name) or f"/usr/sbin/{name}"', '    return shutil.which(name) or name', 'tests.test_snapshot_tool.TheMacOsCommandsOfAScheduledRun'),
     ('git_remote_seafile/snapshot/payload_manifest.py', '            mount_output = _darwin_mount_output()', '            mount_output = _darwin_mount_output.__wrapped__()', 'tests.test_snapshot_tool.TheMacOsCommandsOfAScheduledRun'),
     ('git_remote_seafile/snapshot/lock.py', '            except OSError:          # a file that exists and cannot be read may be', '            except FileNotFoundError:          # a file that exists and cannot be read may be', 'tests.test_snapshot_tool.AnUnreadableLockIsNotAnEmptyOne', 'error_ok'),
+    ('git_remote_seafile/repolog.py', '            parse_canonical(lines[0])          # an entry this version could have written', '            pass          # an entry this version could have written', 'tests.test_round3_format.TheFormatsAreReadInTheOneSpellingTheyAreWritten'),
+    ('git_remote_seafile/repolog.py', '    value = json.loads(text, object_pairs_hook=unique, parse_float=no_number, parse_constant=no_number)', '    value = json.loads(text, object_pairs_hook=unique)', 'tests.test_round3_format.TheFormatsAreReadInTheOneSpellingTheyAreWritten'),
 ]
 
 only = sys.argv[1:]

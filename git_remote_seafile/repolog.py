@@ -174,6 +174,30 @@ def writer_name() -> str:
     return f"{__version__} on {socket.gethostname()}"[:200]
 
 
+def canonical_json(value: Any) -> str:
+    """The one spelling of a JSON value in the formats: sorted keys, no spaces, ASCII only.  What every writer produces and every reader of this version insists on."""
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+
+
+def parse_canonical(data: bytes) -> Any:
+    """*data* as JSON, only if it is exactly the canonical spelling of what it says: a duplicate key (the last would win), ``0.0`` for ``0``, a space, a raw UTF-8 letter or another encoding of
+    the text is somebody's hand and not a writer's, and a second reader that is strict would read a different repository (second-reader review, 2026-12-15).  ``ValueError`` otherwise."""
+    def unique(pairs: "list[tuple[str, Any]]") -> "dict[str, Any]":
+        keys = [k for k, _v in pairs]
+        if len(set(keys)) != len(keys):
+            raise ValueError("a key twice")
+        return dict(pairs)
+
+    def no_number(text: str) -> "Any":
+        raise ValueError(f"a number that is not a whole number ({text})")          # none of the formats holds a fraction, and ``0.0 == 0`` made one a second spelling of the other
+
+    text = data.decode("ascii")
+    value = json.loads(text, object_pairs_hook=unique, parse_float=no_number, parse_constant=no_number)
+    if canonical_json(value) != text:
+        raise ValueError("not in the canonical spelling")
+    return value
+
+
 def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     """One line of JSON with sorted keys, then the SHA-256 of that line.  The second line is the entry's id."""
     body = json.dumps(
@@ -217,7 +241,8 @@ def inflate(data: bytes, limit: int) -> bytes:
 
 def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
     """``(id, parent id, state)`` of the bytes stored as entry *seq*.  A later version may store an entry gzip-compressed (a reader of this version inflates it, within ``MAX_ENTRY_BYTES``)."""
-    if data[:2] == b"\x1f\x8b":
+    compressed = data[:2] == b"\x1f\x8b"
+    if compressed:
         try:
             data = inflate(data, MAX_ENTRY_BYTES)
         except TooLarge as exc:          # a whole prefix of a gzip entry beyond what this version reads is somebody's newer entry, never a damaged one to pass over
@@ -234,6 +259,9 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
     try:
         body = json.loads(lines[0])
         found = body["format"]
+        wrote = body.get("write", 1)
+        if not compressed and isinstance(wrote, int) and not isinstance(wrote, bool) and wrote <= WRITE_SUPPORTED:
+            parse_canonical(lines[0])          # an entry this version could have written is written as this version writes it
         if found != FORMAT:
             raise NewerFormat(f"log entry {seq} is in format {found!r}: upgrade git-remote-seafile to use this repository")
         if body["seq"] != seq:

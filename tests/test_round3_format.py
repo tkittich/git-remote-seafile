@@ -261,6 +261,31 @@ class AGzipEntryAndListAreReadByThisVersion(_Log):
             lists2.read_list(self.client, self.rid, REPO, "removed-2-abcd0123", hashlib.sha256(bad).hexdigest())
 
 
+class TheFormatsAreReadInTheOneSpellingTheyAreWritten(unittest.TestCase):
+    """Second-reader review (W168): the implementation took a duplicate key, ``0.0`` for ``0``, spaces and raw UTF-8, so a strict second reader would have read a different repository."""
+
+    def test_only_the_writers_spelling_is_read(self):
+        from git_remote_seafile import repolog
+
+        good = repolog.canonical_json({"b": [1, 2], "a": {"x": "\u00e9"}}).encode("ascii")
+        self.assertEqual(repolog.parse_canonical(good), {"a": {"x": "\u00e9"}, "b": [1, 2]})
+        for bad in (b'{"a":1,"a":2}', b'{"a":0.0}', b'{"a":NaN}', b'{"a":1e0}', b'{"a": 1}', "{\"a\":\"\u00e9\"}".encode("utf-8"), b'{"b":1,"a":2}', b'{"a":1}\n', b'\xef\xbb\xbf{"a":1}'):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                repolog.parse_canonical(bad)
+
+    def test_an_entry_in_another_spelling_is_a_damaged_one_even_when_its_checksum_holds(self):
+        import hashlib
+        from git_remote_seafile import repolog
+
+        entry = repolog.encode(0, "", repolog.State(), "n" * 16)
+        body = entry.split(b"\n")[0]
+        spaced = json.dumps(json.loads(body), sort_keys=True).encode("ascii")          # same content, the default spacing
+        forged = spaced + b"\n" + hashlib.sha256(spaced).hexdigest().encode("ascii") + b"\n"
+        repolog._decode(entry, 0)
+        with self.assertRaises(repolog.LogDamaged):
+            repolog._decode(forged, 0)
+
+
 class AnUndoMayLeaveExpiresOut(unittest.TestCase):
     def test_a_record_without_the_writers_expires_is_valid_and_a_wrong_one_is_not(self):
         from git_remote_seafile.blob import format_v1 as fmt
