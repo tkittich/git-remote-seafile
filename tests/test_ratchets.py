@@ -34,7 +34,7 @@ def count(source: str) -> "dict[str, int]":
 
 
 class TreesAreRemovedInOnePlace(unittest.TestCase):
-    """``rmtree(ignore_errors=True)`` over a folder holding git's read-only packs leaves them on Windows and says nothing.  ``git_util.remove_tree``
+    """``rmtree`` told to ignore errors, over a folder holding git's read-only packs leaves them on Windows and says nothing.  ``git_util.remove_tree``
     deletes them and says what stays.  ``restore_run`` removes its own scratch with an error that is raised."""
 
     def test_no_other_module_removes_a_tree_itself(self):
@@ -45,6 +45,24 @@ class TreesAreRemovedInOnePlace(unittest.TestCase):
             for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
             if (isinstance(node, ast.Attribute) and node.attr == "rmtree") or (isinstance(node, ast.keyword) and node.arg == "ignore_errors"))
         self.assertEqual(sorted(set(found)), ["git_util.py", "snapshot/restore_run.py"])
+
+
+class EveryExcludePatternIsTried(unittest.TestCase):
+    """``any(exclude_matches(path, p) for p in excludes)`` stops at the first hit, so a pattern that did nothing cannot be told from one never tried.
+    ``stage.is_left_out`` tries all and records which did something (W134)."""
+
+    def test_no_module_asks_any_of_the_patterns(self):
+        found = []
+        for path in BLOB.parent.rglob("*.py"):
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not (isinstance(node, ast.Call) and getattr(node.func, "id", "") == "any" and node.args and isinstance(node.args[0], ast.GeneratorExp)):
+                    continue
+                looped = {getattr(loop.target, "id", "") for loop in node.args[0].generators}
+                for call in ast.walk(node.args[0].elt):
+                    name = getattr(getattr(call, "func", None), "attr", getattr(getattr(call, "func", None), "id", ""))
+                    if name == "exclude_matches" and getattr(call.args[1], "id", "") in looped:          # the loop runs over the patterns
+                        found.append(f"{path.name}:{node.lineno}")
+        self.assertEqual(found, [], "call stage.is_left_out")
 
 
 class Ratchets(unittest.TestCase):

@@ -82,7 +82,7 @@ class TheTwoToolsReadAnExcludeAlike(unittest.TestCase):
             (["build"], "BUILD/x", True), (["build"], "a/build/x", True), (["./build"], "build/x", True), (["a/b"], "a/b/c", True), (["a/b"], "x/a/b", False),
             (["/build"], "build/x", True), (["/build"], "a/build/x", False), (["*.TMP"], "a/x.tmp", True), (["café"], "café/x", True), (["build"], "rebuild/x", False),
         ):
-            self.assertEqual(cli_put._excluded(patterns, rel, "proj/" + rel), expected, (patterns, rel))
+            self.assertEqual(cli_put._excluded(patterns, rel, "proj/" + rel, set()), expected, (patterns, rel))
 
 
 class RetiredCopiesAreBroughtBackOnlyWithRoom(unittest.TestCase):

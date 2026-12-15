@@ -69,7 +69,7 @@ def _status_inventory(
     behind = _status_junction_filter(source)
     paths = [
         path for path in listed
-        if not any(stage.exclude_matches(path, pat) for pat in excludes)
+        if not stage.is_left_out(path, excludes)
         and path != payload_upload.PAYLOAD_RESERVED_DIR
         and not path.startswith(payload_upload.PAYLOAD_RESERVED_DIR + "/")
         and not payload_manifest.is_clock_probe_debris(path)
@@ -83,7 +83,7 @@ def _status_inventory(
         root = source / repo
         files = (embedded._files_of_repository(root, repo, unreadable_dirs)
                  if payload_restore.extended_path(root).is_dir() else [])
-        paths.extend(p for p in files if not any(stage.exclude_matches(p, pat) for pat in excludes))
+        paths.extend(p for p in files if not stage.is_left_out(p, excludes))
     return sorted(set(paths)), nested, unreadable_dirs
 
 
@@ -217,6 +217,9 @@ def status_command(
         alive = " (alive)" if host == socket.gethostname() and lock.pid_is_alive(pid) else ""
         print(f"lock          : held by {host}, pid {pid}{alive}")
 
+    if getattr(args, "typed_excludes", []):          # before the early answers below: they walk nothing, and a typo would pass in silence
+        _status_inventory(git_dir, source, exclude)
+        stage.warn_unmatched(args.typed_excludes)
     tip = branches.current_tip(git_dir, source, branch)
     if tip is None:
         print(f"last snapshot : none -- branch {branch} has no commits yet")

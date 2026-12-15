@@ -185,10 +185,17 @@ M = [
     ('git_remote_seafile/blob/overlay_session.py', '    except (OSError, ValueError) as exc:\n        raise Refusal("config"', '    except (OSError, ValueError) as exc:\n        return {"v": 1, "stores": {}}\n        raise Refusal("config"', 'tests.test_quiet_failures.StateFilesThatCannotBeReadAreNotEmpty.test_a_damaged_list_of_stores'),
     ('git_remote_seafile/blob/names.py', '        raise NamesError(f"{path} cannot be read ({exc.strerror}), so the root', '        return None\n        raise NamesError(f"{path} cannot be read ({exc.strerror}), so the root', 'tests.test_quiet_failures.StateFilesThatCannotBeReadAreNotEmpty.test_a_root_marker_that_cannot_be_read'),
     ('git_remote_seafile/blob/overlay_session.py', 'if not getattr(store, "marker", None):', 'if getattr(store, "marker", None) is None:', 'tests.test_overlay_cli.NothingAskedForIsDropped.test_every_verb_keys_the_record_cache_by_the_stores_own_id'),
-    ('git_remote_seafile/blob/cli_put.py', 'if _excluded(patterns, os.path.basename(real), top):', 'if False:', 'tests.test_overlay_cli.NothingAskedForIsDropped.test_exclude_also_covers_a_file_named_on_the_command_line'),
+    ('git_remote_seafile/blob/cli_put.py', 'if _excluded(patterns, os.path.basename(real), top, plan.matched):', 'if False:', 'tests.test_overlay_cli.NothingAskedForIsDropped.test_exclude_also_covers_a_file_named_on_the_command_line'),
     ('git_remote_seafile/blob/cli_put.py', 'for w in (*writer.notes, *result.notes):', 'for w in writer.notes:', 'tests.test_overlay_cli.NothingAskedForIsDropped.test_what_a_put_collected_about_itself_is_said'),
     ('git_remote_seafile/blob/cli_common.py', 'self.notes.append(text)', 'pass', 'tests.test_overlay_cli.NothingAskedForIsDropped.test_the_json_document_holds_what_a_person_would_be_told'),
     ('git_remote_seafile/blob/cli_setup.py', 'if not all(_really_gone(store, r) for r in gone.values()):', 'if False:', 'tests.test_overlay_migrate.TheWayFrom011.test_a_pin_is_kept_when_the_listing_did_not_show_what_it_names'),
+    ("git_remote_seafile/snapshot/stage.py", "    hits = [pattern for pattern in patterns if exclude_matches(path, pattern)]", "    hits = [next((p for p in patterns if exclude_matches(path, p)), None)]\n    hits = [p for p in hits if p is not None]", "tests.test_snapshot_tool.AnExcludeThatDidNothingTests"),
+    ("git_remote_seafile/snapshot/cli.py", "            stage.warn_unmatched(getattr(args, \"typed_excludes\", []))\n", "", "tests.test_snapshot_tool.AnExcludeThatDidNothingTests"),
+    ("git_remote_seafile/snapshot/cli.py", "    stage.MATCHED.clear()\n", "", "tests.test_snapshot_tool.AnExcludeThatDidNothingTests"),
+    ("git_remote_seafile/blob/cli_put.py", "        if pattern not in plan.matched:", "        if False:", "tests.test_overlay_cli.NothingAskedForIsDropped"),
+    ("git_remote_seafile/snapshot/cli.py", "        payload_cli.warn_payload_options_without_payload(args, payload_min)\n", "", "tests.test_snapshot_tool.APayloadOptionThatDidNothingTests"),
+    ("git_remote_seafile/cli.py", "            if extra is not None:", "            if False:", "tests.test_cli.TestAWordTheCommandDoesNotTakeIsRefused"),
+    ("git_remote_seafile/gc2.py", "        remove_tree(tmp)\n\n\ndef full(", "        pass\n\n\ndef full(", "tests.test_gc2.MergeTests.test_a_merge_leaves_no_downloaded_pack_in_the_temporary_folder"),
 ]
 
 only = sys.argv[1:]

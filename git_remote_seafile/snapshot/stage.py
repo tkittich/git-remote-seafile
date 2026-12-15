@@ -87,6 +87,24 @@ def exclude_matches(path: str, pattern: str) -> bool:
     return pattern_parts[0] in parts
 
 
+#: every pattern that matched something in this run, so that one a person typed which did nothing can be named (``warn_unmatched``).  Cleared by the run.
+MATCHED: "set[str]" = set()
+
+
+def is_left_out(path: str, patterns: "list[str] | tuple[str, ...]") -> bool:
+    """Whether any of ``patterns`` leaves ``path`` out.  All are tried, not only up to the first hit: a pattern is judged by whether it did anything."""
+    hits = [pattern for pattern in patterns if exclude_matches(path, pattern)]
+    MATCHED.update(hits)
+    return bool(hits)
+
+
+def warn_unmatched(typed: "list[tuple[str, str]]") -> None:
+    """Name each ``--exclude`` of this command line, ``(as typed, as applied)``, that matched nothing: a typo there uploads what was meant to stay."""
+    for spelled, pattern in typed:
+        if pattern not in MATCHED:
+            print(f"Warning: --exclude {spelled!r} matched nothing, so it left nothing out; check the spelling")
+
+
 def drop_from_index(git_dir: Path, work_tree: Path, paths: list[str]) -> None:
     """Remove *paths* from the vault index, in batches.
 
@@ -122,7 +140,7 @@ def apply_excludes(git_dir: Path, work_tree: Path, excludes: list[str]) -> list[
     dropped = [
         path
         for path in listing.split("\0")
-        if path and any(exclude_matches(path, pat) for pat in excludes)
+        if path and is_left_out(path, excludes)
     ]
     if dropped:
         drop_from_index(git_dir, work_tree, dropped)
@@ -305,11 +323,7 @@ def build_snapshot(
                 )
         if os.name == "nt":
             candidates, nested = embedded.leave_out_unaddressable(candidates, nested, unreadable)
-        excluded = [
-            path
-            for path in candidates
-            if any(exclude_matches(path, pat) for pat in excludes)
-        ]
+        excluded = [path for path in candidates if is_left_out(path, excludes)]
         excluded_set = set(excluded)
         # Payload files are not excluded in the user's sense -- they are
         # recorded in the manifest and live on the server -- so they are
@@ -406,7 +420,7 @@ def build_snapshot(
             excluded = sorted(set(excluded) | set(missed))
         extra_dirs = [
             d for d in nested
-            if not any(exclude_matches(d, pat) for pat in excludes)
+            if not is_left_out(d, excludes)
         ]
     else:
         extra_dirs = []
@@ -426,7 +440,7 @@ def build_snapshot(
 
     unreadable = [
         d for d in dict.fromkeys(unreadable)
-        if not any(exclude_matches(d, pat) for pat in excludes)
+        if not is_left_out(d, excludes)
     ]
     if unreadable:
         raise common.SnapshotError(
@@ -620,7 +634,7 @@ def find_virtualenvs(source: Path, excludes: list[str]) -> list[str]:
         keep = []
         for name in dirnames:
             child = name if rel == "." else f"{rel}/{name}"
-            if name == ".git" or any(exclude_matches(child, pat) for pat in excludes):
+            if name == ".git" or is_left_out(child, excludes):
                 continue
             try:
                 if getattr(os.lstat(payload_restore.extended_path(Path(dirpath, name))), "st_file_attributes", 0) & 0x400:
@@ -694,7 +708,7 @@ def suggest_excludes(
     for path in paths:
         if path.endswith("/pyvenv.cfg"):
             venv = path[: -len("/pyvenv.cfg")]
-            if not any(exclude_matches(venv, pat) for pat in [*excluded, *found]):
+            if not is_left_out(venv, [*excluded, *found]):
                 found.append(venv)
     if not found:
         return []

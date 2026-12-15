@@ -223,6 +223,15 @@ class NothingAskedForIsDropped(_Cli):
         self.assertIn("keep.txt", out)
         self.assertNotIn("secret.env", self.ok("ls"))
 
+    def test_an_exclude_that_matched_nothing_is_named(self):
+        self.ok("init", ADDRESS)
+        self.write("keep.txt", b"k")
+        self.write("secret.env", b"s")
+        code, out, err = self.sf("put", "keep.txt", "secret.env", "--exclude", "*.env", "--exclude", "secret.env", "--exclude", "privte")
+        self.assertEqual(code, 0, (out, err))
+        self.assertIn("Warning: --exclude 'privte' matched nothing, so it left nothing out", out + err)
+        self.assertEqual((out + err).count("matched nothing"), 1, "a pattern a second one also covers did something too")
+
     def test_the_json_document_holds_what_a_person_would_be_told(self):
         self.ok("init", ADDRESS)
         self.write("keep.txt", b"k")

@@ -26,7 +26,7 @@ ENFORCED: "dict[str, tuple[tuple[str, ...], str]]" = {
     "F": (("tests/server_contract.py",), "the listed behaviours only; a new assumption is review"),
     "G": (("tests/test_fence2.py", "tools/upgrade_matrix.py"), "old versions; the web interface and sync clients are review"),
     "H": (("tests/test_gates.py",), "CI legs run the platforms; a new platform rule is review"),
-    "I": (("tests/test_quiet_failures.py", "tests/test_client_contract.py", "tests/test_ratchets.py", "tests/test_failure_sweep.py"), "catch-all handlers, ignored writes and the swept requests; a quiet handler of one type elsewhere is review"),
+    "I": (("tests/test_quiet_failures.py", "tests/test_client_contract.py", "tests/test_ratchets.py", "tests/test_failure_sweep.py", "tests/test_snapshot_flag_coverage.py"), "catch-all handlers, ignored writes, the swept requests, excludes and payload options that do nothing; a quiet handler of one type elsewhere is review"),
     "J": ((), "what git sends: real-git tests per case"),
     "K": ((), "the backup holds less than thought: review"),
     "L": ((), "judged from file stats: review"),

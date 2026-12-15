@@ -70,6 +70,7 @@ def main(argv: list[str] | None = None) -> int:
 
 def run_command(args: argparse.Namespace) -> int:
     payload_cli.END_OF_RUN_NOTES.clear()
+    stage.MATCHED.clear()
     # Set when the push landed but a check *behind* it failed: the run exits
     # non-zero without unwinding past the remember block.
     late_failure = False
@@ -183,6 +184,7 @@ def run_command(args: argparse.Namespace) -> int:
                     ratio=payload_ratio, ratio_typed=args.payload_auto_ratio is not None,
                     survey=payload_survey, sampled=band, size_typed=size_typed,
                 )
+        payload_cli.warn_payload_options_without_payload(args, payload_min)
         payload_skip = frozenset(payload_candidates)
         git_dir = vault_store.ensure_vault(vault, branch)
         # One read of the vault's config serves identity, byte-exactness and
@@ -331,6 +333,7 @@ def run_command(args: argparse.Namespace) -> int:
                     parent_has_record=mtimes.parent_has_mtimes(git_dir, source, base),
                 ),
             )
+            stage.warn_unmatched(getattr(args, "typed_excludes", []))
             count, size = stage.describe_tree(git_dir, source, tree)
             print(f"source : {source}")
             print(f"vault  : {vault}")

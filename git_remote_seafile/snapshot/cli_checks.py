@@ -250,6 +250,8 @@ def resolve_snapshot_settings(
     # "excluded" file was committed with exit 0: review c305b0a, fable-S1-3).
     exclude = [exclude_relative_to(pattern, source) for pattern in exclude]
     exclude, args.exclude_anchor_on, anchor_note = anchor_leading_slash(exclude, vault, remembered)
+    # What this command line typed, beside what it became: each is checked after the walk to have left something out.
+    args.typed_excludes = list(zip(args.exclude, exclude, strict=True)) if args.exclude is not None else []
     if anchor_note:
         print(anchor_note, flush=True)
     # Typed on this command line, else what the vault remembered (a default is not a
@@ -282,7 +284,7 @@ def resolve_snapshot_settings(
             derived.append(pattern)
         # build, dist and venv are source in some projects: decided per directory.
         for rel in first_run.ambiguous_directories(source):
-            if any(stage.exclude_matches(rel, pat) for pat in [*exclude, *derived]):
+            if stage.is_left_out(rel, [*exclude, *derived]):
                 continue
             if first_run.is_reproducible_directory(source, rel):
                 derived.append(literal_exclude(rel))

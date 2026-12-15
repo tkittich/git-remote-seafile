@@ -136,6 +136,27 @@ class TestAnOptionTheCommandDoesNotHaveIsRefused(unittest.TestCase):
         self.assertEqual(_unknown_option("upgrade", ["seafile://lib/x", "--ues"]), "--ues")
 
 
+class TestAWordTheCommandDoesNotTakeIsRefused(unittest.TestCase):
+    """Scan V9: ``doctor url1 url2`` looked at url1 only and exited 0."""
+
+    def test_a_second_url_stops_before_anything_runs(self):
+        err = io.StringIO()
+        with patch.object(sys, "argv", ["git-remote-seafile", "doctor", "seafile://lib/a", "seafile://lib/b"]), patch("sys.stderr", err), \
+                patch.dict("git_remote_seafile.cli._HANDLERS", {"doctor": lambda rest: 0}, clear=False):
+            code = main()
+        self.assertEqual(code, 2)
+        self.assertIn("command takes no 'seafile://lib/b'", err.getvalue())
+
+    def test_every_command_says_how_many_words_it_takes(self):
+        from git_remote_seafile import cli
+
+        self.assertEqual(sorted(cli._MOST_WORDS), sorted(set(cli._HANDLERS) - {"snapshot"}))
+        self.assertIsNone(cli._extra_word("doctor", ["seafile://lib/a", "--set-history", "30"]))
+        self.assertIsNone(cli._extra_word("login", ["https://host", "--user", "me@example.com"]))
+        self.assertEqual(cli._extra_word("version", ["extra"]), "extra")
+        self.assertIsNone(cli._extra_word("set-head", ["seafile://lib/a", "main"]))
+
+
 class TestCtrlCIsNotATraceback(unittest.TestCase):
     """fable-B8 (review dfd2269): an interrupt left ``cli.main`` as a traceback."""
 

@@ -206,6 +206,17 @@ def _unknown_option(command: str, rest: list[str]) -> str | None:
 
 
 
+#: the most words (not options) each command takes, checked in one place: ``doctor url1 url2`` looked at url1 only and exited 0.  ``snapshot`` parses its own.
+_MOST_WORDS = {"doctor": 1, "login": 1, "gc": 1, "upgrade": 1, "repair": 1, "lfs-transfer": 1, "lfs-setup": 1, "set-head": 2, "desktop-url": 1, "version": 0}
+
+
+def _extra_word(command: str, rest: list[str]) -> str | None:
+    """The first word *rest* gives beyond what *command* takes, or ``None``."""
+    valued = tuple(flag.split()[0] for flag, _text in _COMMAND_TABLE[command][2] if len(flag.split()) > 1)
+    words = _positional_args(rest, value_options=valued)
+    return words[_MOST_WORDS[command]] if len(words) > _MOST_WORDS[command] else None
+
+
 def _account_email(resp: Any) -> str | None:
     """The account's email from an ``/api2/account/info/`` answer; ``None`` when the body is not an object.
 
@@ -1199,6 +1210,10 @@ def _main() -> int:
                     f"Error: no such option '{unknown}' for the {command} command; "
                     f"see: git-remote-seafile {command} --help\n"
                 )
+                return 2
+            extra = _extra_word(command, args[1:])
+            if extra is not None:
+                sys.stderr.write(f"Error: the {command} command takes no '{extra}'; see: git-remote-seafile {command} --help\n")
                 return 2
         return _HANDLERS[command](args[1:])
 

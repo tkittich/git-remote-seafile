@@ -67,10 +67,7 @@ def _files_of_repository(
             full = os.path.join(dirpath, name)
             if name == ".git":
                 continue
-            if excludes and any(
-                stage.exclude_matches(f"{prefix}/{os.path.relpath(full, root)}".replace(os.sep, "/"), pat)
-                for pat in excludes
-            ):
+            if excludes and stage.is_left_out(f"{prefix}/{os.path.relpath(full, root)}".replace(os.sep, "/"), excludes):
                 continue  # left out on purpose: do not open it, and do not fail on it (gemini-S1-2)
             try:
                 is_link = os.path.islink(payload_restore.extended_path(Path(full)))
@@ -164,7 +161,7 @@ def inline_embedded_repositories(
         files = _files_of_repository(root, link, unreadable, excludes) if payload_restore.extended_path(root).is_dir() else []
         files = [
             path for path in files
-            if not any(stage.exclude_matches(path, pat) for pat in excludes)
+            if not stage.is_left_out(path, excludes)
             and not skipped(path)
         ]
         for start in range(0, len(files), stage._INDEX_BATCH):

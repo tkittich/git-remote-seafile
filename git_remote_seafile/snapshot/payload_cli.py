@@ -247,6 +247,21 @@ def remember_payload_value(vault: Path, value: str | None, *, dry_run: bool) -> 
     run_settings.write_vault_setting(vault, "snapshot.payload", value)
 
 
+#: the options of a snapshot run that act only on large files: attribute -> spelling.  A new ``--payload-*`` option of a snapshot run goes here or says why not
+#: (tests/test_snapshot_flag_coverage.py).
+NEEDS_PAYLOAD = {"payload_rehash": "--payload-rehash", "payload_skip_changing": "--payload-skip-changing", "payload_jobs": "--payload-jobs",
+                 "payload_report_days": "--payload-report-days", "payload_auto_ratio": "--payload-auto-ratio"}
+
+
+def warn_payload_options_without_payload(args: Any, min_size: "int | None") -> None:
+    """With large-file mode off (a remembered ``0``, no seafile:// remote), name each typed option that therefore did nothing."""
+    if min_size:
+        return
+    for name, flag in NEEDS_PAYLOAD.items():
+        if getattr(args, name, None) not in (None, False):
+            print(f"Warning: {flag} did nothing: large-file (payload) mode is off for this run")
+
+
 def parse_ratio_argument(text: str) -> float | str:
     """``--payload-auto-ratio``: a ratio above 0 and at most 1, or ``measure``."""
     if text.strip().lower() == "measure":

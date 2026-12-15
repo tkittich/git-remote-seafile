@@ -3047,6 +3047,46 @@ class SymlinkSnapshotTests(_SnapshotFixture):
         self.assertEqual(snap.verify_restore(self.restored, BRANCH), [])
 
 
+class AnExcludeThatDidNothingTests(_SnapshotFixture):
+    """A typo in ``--exclude`` uploads what was meant to stay, and nothing said so (W134, scan H4)."""
+
+    def test_it_is_named_and_counts_as_a_warning(self):
+        rc, out, err = self.snapshot("--exclude", "*.log", "--exclude", "app.log", "--exclude", "privte", "--exclude", "./", "--no-push", "--exit-warnings")
+        said = out + err
+        self.assertEqual(rc, 3, said)
+        self.assertIn("--exclude 'privte' matched nothing", said)
+        self.assertIn("--exclude './' matched nothing, so it left nothing out", said)
+        self.assertIn("Warning: --exclude 'privte'", said)
+        self.assertEqual(said.count("matched nothing"), 2, "app.log is the only file either of the first two matches: both did something")
+
+    def test_a_remembered_one_stays_quiet_and_an_earlier_run_does_not_count_for_this_one(self):
+        rc, out, err = self.snapshot("--exclude", "app.log", "--no-push")
+        self.assertEqual(rc, 0, out + err)
+        (self.code / "app.log").unlink()
+        rc, out, err = self.snapshot("--no-push", "--exit-warnings")
+        self.assertNotIn("matched nothing", out + err)
+        rc, out, err = self.snapshot("--exclude", "app.log", "--no-push", "--exit-warnings")
+        self.assertIn("--exclude 'app.log' matched nothing", out + err)
+
+
+    def test_status_names_it_too(self):
+        rc, out, err = self.snapshot("--no-push", "--no-record-mtimes")          # no change records: status compares nothing, and still says it
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = self.run_tool("status", "--source", self.code, "--vault", self.vault, "--exclude", "privte", "--exit-warnings")
+        self.assertIn("--exclude 'privte' matched nothing", out + err)
+
+
+class APayloadOptionThatDidNothingTests(_SnapshotFixture):
+    """The command line refuses the options that contradict it; a remote or a vault that turns the mode off was not looked at (scan G4)."""
+
+    def test_it_is_named_when_the_remote_leaves_large_file_mode_off(self):
+        rc, out, err = self.snapshot("--remote", self.remote, "--payload-rehash", "--payload-jobs", "4", "--payload-skip-changing", "--exit-warnings")
+        said = out + err
+        self.assertEqual(rc, 3, said)
+        for flag in ("--payload-rehash", "--payload-jobs", "--payload-skip-changing"):
+            self.assertIn(f"{flag} did nothing", said)
+
+
 class ExcludeMatchingTests(unittest.TestCase):
     """The matcher behind --exclude, independent of git and of a filesystem."""
 

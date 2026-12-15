@@ -395,7 +395,7 @@ def folder_with_case_pair(source: Path, excludes: "list[str] | tuple[str, ...]" 
         # Excludes are asked about folders (to leave them unentered) and about a pair that was found,
         # not about every file: matching each name against each pattern doubled the walk.
         def left_out(name: str, here: str = rel) -> bool:
-            return any(stage.exclude_matches(here + name, pat) for pat in excludes)
+            return stage.is_left_out(here + name, excludes)
 
         for name, is_dir in [(d, True) for d in dirnames] + [(f, False) for f in filenames]:
             if name == ".git" or (is_dir and left_out(name)):

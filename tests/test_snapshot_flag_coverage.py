@@ -110,6 +110,22 @@ class TestEveryModeDecidesEveryOption(unittest.TestCase):
             )
             self.assertLessEqual(accepted, snap.subcommands.ALLOWED[mode], f"{mode}: accepted but not in the table")
 
+    def test_every_payload_option_of_a_snapshot_run_says_when_it_did_nothing(self):
+        parser = snap.build_parser("snapshot")
+        accepted = set()                                                  # what a run with no mode word takes
+        for action in parser._actions:
+            option = action.option_strings[0] if action.option_strings else ""
+            if option.startswith("--payload-"):
+                try:
+                    with contextlib.redirect_stderr(io.StringIO()):
+                        snap.validate_args(snap.parse_args([option] + _value(action)))
+                except (SystemExit, snap.SnapshotError):
+                    continue
+                accepted.add(option)
+        self.assertGreater(len(accepted), 4)
+        said = set(snap.payload_cli.NEEDS_PAYLOAD.values()) | {"--payload-min-size"}          # the size turns the mode on and off
+        self.assertEqual(sorted(accepted - said), [], "add it to payload_cli.NEEDS_PAYLOAD")
+
 
 if __name__ == "__main__":
     unittest.main()

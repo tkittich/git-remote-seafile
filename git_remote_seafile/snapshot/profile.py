@@ -166,7 +166,7 @@ def _walk_sizes(
         for name in filenames:
             full = os.path.join(dirpath, name)
             rel = os.path.relpath(full, root).replace(os.sep, "/")
-            if excludes and any(stage.exclude_matches(rel, pat) for pat in excludes):
+            if excludes and stage.is_left_out(rel, excludes):
                 continue
             if skip and rel in skip:
                 continue

@@ -72,6 +72,7 @@ class _Plan:
     nested: "list[str]" = field(default_factory=list)
     bytes: int = 0
     excluded: "list[str]" = field(default_factory=list)
+    matched: "set[str]" = field(default_factory=set)                      # the --exclude patterns that left something out
     folders: "dict[str, int]" = field(default_factory=dict)               # every folder read whole, with its time (a place's own folder is not one)
 
 
@@ -93,20 +94,22 @@ def anchor_len(parts: "list[str]") -> int:
     return names.anchor_length(parts)
 
 
-def _excluded(patterns: "list[str]", rel: str, stored: str) -> bool:
+def _excluded(patterns: "list[str]", rel: str, stored: str, matched: "set[str]") -> bool:
     """``put --exclude PATTERN``, the same rules as ``git seafile-snapshot`` (round 3, C9): a bare name is a file or folder of that name at any depth, a path is a prefix, ``*`` and ``?`` match,
     case and Unicode form do not matter, and a leading ``/`` means the top of the folder being put.  Matched against the path below that folder and against the stored name."""
     from ..snapshot.stage import exclude_matches
-    for pattern in patterns:
+    hits = []
+    for pattern in patterns:                                             # every one is tried: a pattern is judged by whether it did anything
         forward = pattern.strip().replace("\\", "/")
         if forward.startswith("/"):
             top_only = unicodedata.normalize("NFC", forward.strip("/")).casefold()
             below = unicodedata.normalize("NFC", rel).casefold()
             if top_only and (below == top_only or below.startswith(top_only + "/")):
-                return True
+                hits.append(pattern)
         elif exclude_matches(rel, pattern) or exclude_matches(stored, pattern):
-            return True
-    return False
+            hits.append(pattern)
+    matched.update(hits)
+    return bool(hits)
 
 
 def _cannot_list(exc: OSError) -> None:
@@ -219,7 +222,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                 for d in sorted(dirnames):
                     full = os.path.join(dirpath, d)
                     sub = f"{here}/{d}" if here else d
-                    if _excluded(patterns, sub[len(top) + 1:] if top else sub, sub):
+                    if _excluded(patterns, sub[len(top) + 1:] if top else sub, sub, plan.matched):
                         plan.excluded.append(sub)
                         continue
                     _check_child(m, entry, here, d, full)
@@ -244,7 +247,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                     sub = f"{here}/{f}" if here else f
                     if f == names.MARKER:
                         continue                                        # a root's marker belongs to this machine's folder: restoring it elsewhere would make that folder a root
-                    if _excluded(patterns, sub[len(top) + 1:] if top else sub, sub):
+                    if _excluded(patterns, sub[len(top) + 1:] if top else sub, sub, plan.matched):
                         plan.excluded.append(sub)
                         continue
                     _check_child(m, entry, here, f, full)
@@ -264,7 +267,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
             st = os.stat(real)
             if not stat.S_ISREG(st.st_mode):
                 raise Refusal("not-a-file", f"{t} is not a regular file or a folder", "name a file or a folder")
-            if _excluded(patterns, os.path.basename(real), top):          # named and excluded: the exclude wins, and is said
+            if _excluded(patterns, os.path.basename(real), top, plan.matched):          # named and excluded: the exclude wins, and is said
                 plan.excluded.append(top)
                 continue
             plan.bytes += st.st_size
@@ -292,6 +295,9 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     plan = _plan_put(m, entry, args.paths, args.exclude)
     for n in plan.nested:
         p.note(f"Note: {n}")
+    for pattern in args.exclude or []:
+        if pattern not in plan.matched:
+            p.note(f"Warning: --exclude {pattern!r} matched nothing, so it left nothing out; check the spelling")
     if plan.excluded:
         p.note(f"Note: left out by --exclude: {', '.join(plan.excluded[:5])}" + (f" and {len(plan.excluded) - 5} more" if len(plan.excluded) > 5 else ""))
     outside = sorted({s.path.split("/")[1] if s.path.count("/") else s.path for s in plan.specs if s.path.startswith("+abs/")})
