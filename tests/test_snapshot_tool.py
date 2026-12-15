@@ -3066,7 +3066,20 @@ class AnExcludeThatDidNothingTests(_SnapshotFixture):
         rc, out, err = self.snapshot("--no-push", "--exit-warnings")
         self.assertNotIn("matched nothing", out + err)
         rc, out, err = self.snapshot("--exclude", "app.log", "--no-push", "--exit-warnings")
-        self.assertIn("--exclude 'app.log' matched nothing", out + err)
+        self.assertIn("Warning: --exclude 'app.log' matched nothing", out + err)          # it matched until now: news, once
+        rc, out, err = self.snapshot("--exclude", "app.log", "--no-push", "--exit-warnings")
+        self.assertIn("Note: --exclude 'app.log' matched nothing", out + err)
+
+    def test_a_standing_command_line_warns_once_and_then_only_notes(self):
+        """A scheduled run repeats its flags: a defensive exclude with nothing to match must not fail the job every night."""
+        (self.code / ".env").unlink()          # no other warning in this tree, so the exit code is the exclude's
+        line = ("--exclude", "nothing-here", "--exclude", "dist", "--exclude", "node_modules", "--no-push", "--exit-warnings")
+        rc, out, err = self.snapshot(*line)
+        self.assertEqual(rc, 3, out + err)
+        for _night in range(2):
+            rc, out, err = self.snapshot(*line)
+            self.assertEqual(rc, 0, out + err)
+            self.assertIn("Note: --exclude 'nothing-here' matched nothing", out + err)
 
 
     def test_status_names_it_too(self):
@@ -3082,7 +3095,7 @@ class APayloadOptionThatDidNothingTests(_SnapshotFixture):
     def test_it_is_named_when_the_remote_leaves_large_file_mode_off(self):
         rc, out, err = self.snapshot("--remote", self.remote, "--payload-rehash", "--payload-jobs", "4", "--payload-skip-changing", "--exit-warnings")
         said = out + err
-        self.assertEqual(rc, 3, said)
+        self.assertNotIn("Warning: --payload", said)          # a note: nothing is at risk, and a standing command line repeats it
         for flag in ("--payload-rehash", "--payload-jobs", "--payload-skip-changing"):
             self.assertIn(f"{flag} did nothing", said)
 

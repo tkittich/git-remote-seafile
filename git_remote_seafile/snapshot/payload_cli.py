@@ -259,7 +259,7 @@ def warn_payload_options_without_payload(args: Any, min_size: "int | None") -> N
         return
     for name, flag in NEEDS_PAYLOAD.items():
         if getattr(args, name, None) not in (None, False):
-            print(f"Warning: {flag} did nothing: large-file (payload) mode is off for this run")
+            print(f"Note: {flag} did nothing: large-file (payload) mode is off for this run")          # not a Warning: nothing is at risk, and a standing command would fail for ever
 
 
 def parse_ratio_argument(text: str) -> float | str:

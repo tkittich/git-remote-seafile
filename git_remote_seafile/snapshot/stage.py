@@ -98,11 +98,33 @@ def is_left_out(path: str, patterns: "list[str] | tuple[str, ...]") -> bool:
     return bool(hits)
 
 
-def warn_unmatched(typed: "list[tuple[str, str]]") -> None:
-    """Name each ``--exclude`` of this command line, ``(as typed, as applied)``, that matched nothing: a typo there uploads what was meant to stay."""
-    for spelled, pattern in typed:
+#: what a completed run already warned of, so the next one only notes it.  Kept apart from the remembered excludes: a ``--no-push`` run remembers none.
+_NOTED = "snapshot.excludeunmatched"
+
+
+def noted_unmatched(vault: Path) -> "list[str]":
+    from . import vault_store
+
+    return (vault_store._config(vault, _NOTED) or "").split("\n") if (vault / ".git").is_dir() else []
+
+
+def note_unmatched(vault: Path, typed: "list[tuple[str, str, bool]]") -> None:
+    """After a completed run: remember which typed excludes matched nothing this time (one that matches again is news when it next does not)."""
+    from . import run_settings
+
+    now = "\n".join(spelled for spelled, pattern, _new in typed if pattern not in MATCHED)
+    if now != "\n".join(noted_unmatched(vault)):
+        run_settings.write_vault_setting(vault, _NOTED, now)
+
+
+def warn_unmatched(typed: "list[tuple[str, str, bool]]") -> None:
+    """Name each ``--exclude`` of this command line, ``(as typed, as applied, new to this vault)``, that matched nothing: a typo there uploads what was
+    meant to stay.  A **Warning** the first time (it counts under ``--exit-warnings``); once the vault remembers the pattern a Note, so that a
+    standing command with a defensive exclude is not a failed job for ever."""
+    beside = " (a folder another --exclude leaves out is not looked into)" if len(typed) > 1 else ""
+    for spelled, pattern, new in typed:
         if pattern not in MATCHED:
-            print(f"Warning: --exclude {spelled!r} matched nothing, so it left nothing out; check the spelling")
+            print(f"{'Warning' if new else 'Note'}: --exclude {spelled!r} matched nothing, so it left nothing out; check the spelling{beside}")
 
 
 def drop_from_index(git_dir: Path, work_tree: Path, paths: list[str]) -> None:

@@ -251,7 +251,10 @@ def resolve_snapshot_settings(
     exclude = [exclude_relative_to(pattern, source) for pattern in exclude]
     exclude, args.exclude_anchor_on, anchor_note = anchor_leading_slash(exclude, vault, remembered)
     # What this command line typed, beside what it became: each is checked after the walk to have left something out.
-    args.typed_excludes = list(zip(args.exclude, exclude, strict=True)) if args.exclude is not None else []
+    # New to this vault or a standing one: a scheduled command line repeats its excludes on every run, and one that matches nothing today is not news.
+    known = {str(p) for p in remembered.get("exclude") or []} | set(stage.noted_unmatched(vault))
+    args.typed_excludes = [(spelled, pattern, not known & {spelled, str(pattern), getattr(pattern, "typed", spelled)})
+                           for spelled, pattern in zip(args.exclude or [], exclude, strict=False)]
     if anchor_note:
         print(anchor_note, flush=True)
     # Typed on this command line, else what the vault remembered (a default is not a

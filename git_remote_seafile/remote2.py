@@ -31,9 +31,12 @@ def _clone_dir() -> "Path | None":
     except GitError as exc:
         from .snapshot.gitrun import repository_at
 
-        if repository_at(Path.cwd()):          # there is one and git will not read it: going on would drop the rollback check without a word
-            raise repolog.LogError(f"git cannot read the repository here, so whether the log went back cannot be checked: {exc}") from exc
-        return None          # no repository: nothing to remember, and nothing to compare with
+        if repository_at(Path.cwd()):          # there is one and git will not read it
+            if os.environ.get("GIT_DIR"):          # git handed it to us: it is the clone this run is for, and going on would drop the rollback check without a word
+                raise repolog.LogError(f"git cannot read the repository here, so whether the log went back cannot be checked: {exc}") from exc
+            # otherwise it is only the folder the command was typed in (``git ls-remote <url>`` from another account's checkout): not a reason to stop
+            sys.stderr.write("Note: git will not read the repository in this folder, so nothing it has seen is compared with the log.\n")
+        return None          # no clone: nothing to remember, and nothing to compare with
 
 
 def _key(repo_id: str, repo_path: str) -> str:

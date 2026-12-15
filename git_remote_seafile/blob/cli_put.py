@@ -297,7 +297,8 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.note(f"Note: {n}")
     for pattern in args.exclude or []:
         if pattern not in plan.matched:
-            p.note(f"Warning: --exclude {pattern!r} matched nothing, so it left nothing out; check the spelling")
+            beside = " (a folder another --exclude leaves out is not looked into)" if len(args.exclude) > 1 else ""
+            p.note(f"Warning: --exclude {pattern!r} matched nothing, so it left nothing out; check the spelling{beside}")
     if plan.excluded:
         p.note(f"Note: left out by --exclude: {', '.join(plan.excluded[:5])}" + (f" and {len(plan.excluded) - 5} more" if len(plan.excluded) > 5 else ""))
     outside = sorted({s.path.split("/")[1] if s.path.count("/") else s.path for s in plan.specs if s.path.startswith("+abs/")})

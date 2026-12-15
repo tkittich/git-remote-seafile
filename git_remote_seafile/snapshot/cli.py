@@ -507,6 +507,8 @@ def run_command(args: argparse.Namespace) -> int:
         # used to write 0, and the next scheduled push staged the large files into git.
         # All of them: a --no-push --exclude narrowed the next scheduled run (glm-5.3 G1.1).
         frozen = args.dry_run or args.no_push
+        if not args.dry_run:          # changes no setting a later run acts on, so a --no-push run writes it too
+            stage.note_unmatched(vault, getattr(args, "typed_excludes", []))
         payload_cli.remember_payload_value(vault, args.payload_min_size, dry_run=frozen)
         payload_cli.remember_payload_ratio(vault, args.payload_auto_ratio, dry_run=frozen)
         placement.remember_tuning(vault, payload_tuning, dry_run=frozen)

@@ -147,10 +147,17 @@ class TestAWordTheCommandDoesNotTakeIsRefused(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("command takes no 'seafile://lib/b'", err.getvalue())
 
+    def test_a_url_git_lfs_split_at_a_space_still_gets_the_advice_that_fixes_it(self):
+        err = io.StringIO()
+        with patch.object(sys, "argv", ["git-remote-seafile", "lfs-transfer", "seafile://lib/My", "Docs"]), patch("sys.stderr", err):
+            code = main()
+        self.assertNotEqual(code, 0)
+        self.assertIn("more than one URL", err.getvalue())
+
     def test_every_command_says_how_many_words_it_takes(self):
         from git_remote_seafile import cli
 
-        self.assertEqual(sorted(cli._MOST_WORDS), sorted(set(cli._HANDLERS) - {"snapshot"}))
+        self.assertEqual(sorted(cli._MOST_WORDS), sorted(set(cli._HANDLERS) - {"snapshot", "lfs-transfer"}))
         self.assertIsNone(cli._extra_word("doctor", ["seafile://lib/a", "--set-history", "30"]))
         self.assertIsNone(cli._extra_word("login", ["https://host", "--user", "me@example.com"]))
         self.assertEqual(cli._extra_word("version", ["extra"]), "extra")

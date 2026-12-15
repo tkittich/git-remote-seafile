@@ -217,6 +217,9 @@ M = [
     ('git_remote_seafile/blob/cli_setup.py', '            if args.store and args.store != n:', '            if False:', 'tests.test_overlay_cli.WhatCannotTakeEffectIsRefused'),
     ('git_remote_seafile/blob/cli_status.py', '            if doc["too_new"]:          # "verified N objects"', '            if False:          # "verified N objects"', 'tests.test_overlay_cli.WhatCannotTakeEffectIsRefused'),
     ('git_remote_seafile/upgrade_all.py', 'bad = ["it has no log after the upgrade"] if checked is None else', 'bad = [] if checked is None else', 'tests.test_upgrade_all.WhatGoesWrongInTheMiddle.test_a_converted_repository_with_no_log_is_not_checked_and_fine'),
+    ('git_remote_seafile/snapshot/stage.py', "{'Warning' if new else 'Note'}", "{'Warning'}", 'tests.test_snapshot_tool.AnExcludeThatDidNothingTests'),
+    ('git_remote_seafile/remote2.py', '            if os.environ.get("GIT_DIR"):', '            if True:', 'tests.test_helper_log.RefusalTests.test_a_folder_git_will_not_trust_does_not_stop_a_command_that_is_not_about_it', 'error_ok'),
+    ('git_remote_seafile/snapshot/cli.py', '            stage.note_unmatched(vault, getattr(args, "typed_excludes", []))\n', '            pass\n', 'tests.test_snapshot_tool.AnExcludeThatDidNothingTests'),
 ]
 
 only = sys.argv[1:]

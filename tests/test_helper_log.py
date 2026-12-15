@@ -235,8 +235,25 @@ class RefusalTests(Format2Case):
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.src)
         with patch.object(remote2, "get_git_dir", side_effect=GitError("dubious ownership")):
-            with self.assertRaisesRegex(repolog.LogError, "whether the log went back cannot be checked"):
+            with patch.dict(os.environ, {"GIT_DIR": str(self.src / ".git")}), self.assertRaisesRegex(repolog.LogError, "whether the log went back cannot be checked"):
                 remote2._clone_dir()
+
+    def test_a_folder_git_will_not_trust_does_not_stop_a_command_that_is_not_about_it(self):
+        """Review of 2026-12-15: ``git ls-remote <url>`` typed inside another account's checkout failed."""
+        import io
+        from contextlib import redirect_stderr
+        from unittest.mock import patch
+
+        from git_remote_seafile import remote2
+        from git_remote_seafile.git_util import GitError
+
+        self.addCleanup(os.chdir, os.getcwd())
+        os.chdir(self.src)
+        said = io.StringIO()
+        without = {k: v for k, v in os.environ.items() if k != "GIT_DIR"}
+        with patch.object(remote2, "get_git_dir", side_effect=GitError("dubious ownership")), patch.dict(os.environ, without, clear=True), redirect_stderr(said):
+            self.assertIsNone(remote2._clone_dir())
+        self.assertIn("git will not read the repository in this folder", said.getvalue())
 
     def test_accepting_in_a_clone_that_has_seen_nothing_says_there_is_nothing_to_accept(self):
         self.first_repository()
