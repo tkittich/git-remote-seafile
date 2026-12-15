@@ -383,6 +383,22 @@ class TheExplicitFormKeepsWhatTheBareFormKeeps(unittest.TestCase):
                 parse_seafile_url(url)
             self.assertIn("%23", str(caught.exception))
 
+    def test_every_spelling_of_one_place_is_that_place_or_is_refused(self):
+        """The class P check: a typed place and the place written must agree, whichever form of the URL names it."""
+        for tail in ("project", "project/", "a/b", "a%20b", "a%23b", "a%3Fb", "a%2Fb", "p#2", "p?x", "p;y", "a//b", "./a", "a/./b", "caf\u00e9", "cafe\u0301"):
+            with self.subTest(tail=tail):
+                bare = explicit = None
+                try:
+                    bare = parse_seafile_url(f"seafile://code/{tail}")
+                except ValueError:
+                    pass
+                try:
+                    explicit = parse_seafile_url(f"seafile://https://h.example/code/{tail}")
+                except ValueError:
+                    pass
+                if bare is not None and explicit is not None:
+                    self.assertEqual((bare.library_name, bare.repo_path), (explicit.library_name, explicit.repo_path), tail)
+
     def test_written_as_an_escape_it_is_the_place_itself(self):
         self.assertEqual(parse_seafile_url("seafile://https://h.example/code/a%23b").repo_path, "/a#b")
 

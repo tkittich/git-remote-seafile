@@ -187,6 +187,36 @@ class GitFlagsTheHelperHasToAnswer(PushCase):
             run_git(["push", "--mirror", "other"], mirror, self.env)
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main", plain))
 
+    #: every flag of ``git push`` and ``git fetch`` a person can reasonably type, each of which must give git's own exit code on a plain bare remote (exit 0 here), never "unexpected
+    #: status", "does not support" or a death after the helper was asked something it had never been shown (the class J check: what git sends is not guessed from the manual)
+    PUSH_FLAGS = (("--atomic",), ("--follow-tags",), ("--force",), ("--force-with-lease",), ("--no-verify",), ("--thin",), ("--no-thin",), ("--progress",), ("--quiet",), ("--verbose",),
+                  ("--set-upstream",), ("--recurse-submodules=no",), ("--no-signed",), ("--signed=if-asked",), ("--porcelain",), ("--tags",), ("--prune",), ("--no-force-with-lease",))
+    FETCH_FLAGS = (("--prune",), ("--tags",), ("--no-tags",), ("--force",), ("--depth=1",), ("--update-shallow",), ("--quiet",), ("--verbose",), ("--progress",), ("--no-recurse-submodules",),
+                   ("--prune", "--prune-tags"), ("--atomic",), ("--dry-run",), ("--set-upstream",))
+
+    def test_every_flag_of_push_gives_what_a_plain_remote_gives(self):
+        bare = self.work / f"oracle-{self.id().rsplit('.', 1)[-1]}.git"
+        run_git(["init", "-q", "--bare", str(bare)], self.work, self.env)
+        run_git(["remote", "add", "oracle", str(bare)], self.src, self.env)          # a named remote: ``--force-with-lease`` needs its tracking refs, as ``origin`` has
+        run_git(["push", "-q", "oracle", "main"], self.src, self.env)
+        problems = []
+        for n, flags in enumerate(self.PUSH_FLAGS):
+            commit_file(self.src, f"flag{n}.txt", "x\n", f"flag {n}", self.env)
+            oracle = run_git(["push", *flags, "oracle", "main"], self.src, self.env, check=False)
+            ours = run_git(["push", *flags, "origin", "main"], self.src, self.env, check=False)
+            if ours.returncode != oracle.returncode or "unexpected status" in ours.stderr or ("does not support" in ours.stderr and "does not support" not in oracle.stderr):
+                problems.append(f"{' '.join(flags)}: a plain remote exits {oracle.returncode}, the helper {ours.returncode}: {ours.stderr.strip()[-200:]}")
+        self.assertEqual(problems, [])
+
+    def test_every_flag_of_fetch_gives_what_a_plain_remote_gives(self):
+        problems = []
+        for flags in self.FETCH_FLAGS:
+            done = run_git(["fetch", *flags, "origin"], self.src, self.env, check=False)
+            said = done.stderr
+            if done.returncode != 0 or "unexpected status" in said or "does not support" in said:
+                problems.append(f"fetch {' '.join(flags)}: exit {done.returncode}: {said.strip()[-160:]}")
+        self.assertEqual(problems, [])
+
     def test_push_gpgsign_if_asked_is_answered(self):
         """``push.gpgSign=if-asked`` is a documented value: git died with "helper seafile does not support --signed=if-asked"."""
         run_git(["-c", "push.gpgSign=if-asked", "push", "origin", "main"], self.src, self.env)

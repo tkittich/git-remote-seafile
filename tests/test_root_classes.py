@@ -25,15 +25,15 @@ ENFORCED: "dict[str, tuple[tuple[str, ...], str]]" = {
     "E": ((), "clocks: review"),
     "F": (("tests/server_contract.py",), "the listed behaviours only; a new assumption is review"),
     "G": (("tests/test_fence2.py", "tools/upgrade_matrix.py"), "old versions; the web interface and sync clients are review"),
-    "H": (("tests/test_gates.py",), "CI legs run the platforms; a new platform rule is review"),
+    "H": (("tests/test_gates.py", "tests/test_ratchets.py"), "CI legs run the platforms and `splitlines` on git's output is counted; a new platform rule is review"),
     "I": (("tests/test_quiet_failures.py", "tests/test_client_contract.py", "tests/test_ratchets.py", "tests/test_failure_sweep.py", "tests/test_snapshot_flag_coverage.py"), "catch-all handlers, ignored writes, the swept requests, excludes and payload options that do nothing; a quiet handler of one type elsewhere is review"),
-    "J": ((), "what git sends: real-git tests per case"),
+    "J": (("tests/test_push2.py", "tests/test_git_protocol_capture.py"), "every push and fetch flag is run against a plain remote and the helper; a flag nobody listed is review"),
     "K": ((), "the backup holds less than thought: review"),
     "L": ((), "judged from file stats: review"),
     "M": ((), "storage that only grows: review"),
     "N": ((), "a guard with no way out: review"),
     "O": ((), "the case instead of the cause: review"),
-    "P": ((), "two spellings: property tests for some names"),
+    "P": (("tests/test_url.py",), "every spelling of a place is that place or refused; other names (paths, refs) are tested per case"),
     "Q": ((), "outside input: review"),
     "R": ((), "overwrites what the person set: review"),
     "S": (("tests/test_commit_callers.py",), "writers of the log only"),
@@ -46,7 +46,7 @@ ENFORCED: "dict[str, tuple[tuple[str, ...], str]]" = {
     "AA": ((), "a list standing in for a boundary: review"),
 }
 #: classes a person is the only check of.  Only down.
-ONLY_REVIEW = 14
+ONLY_REVIEW = 12
 
 
 class EveryClassSaysWhatStopsIt(unittest.TestCase):
