@@ -107,7 +107,7 @@ class TheBatchedPutIsProved(_Cli):
 
         def refused(repo, src, names, dst):
             calls.append(dst)
-            return False
+            raise SeafileAPIError("the server refused to move")
 
         with unittest.mock.patch.object(self.store.client, "move_entries", refused):
             self.ok("put", "tree")

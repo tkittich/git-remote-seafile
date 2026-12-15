@@ -29,13 +29,33 @@ _ENTRIES_A_REQUEST = 100
 _LEFTOVER_SAID = False
 
 
+def _refused(message: str, status: int) -> SeafileAPIError:
+    error = SeafileAPIError(message)
+    error.http_status = status
+    return error
+
+
+def _every_batch(send: "Callable[[list[str]], None]", names: "list[str]") -> None:
+    """*send* each request's worth of *names*; every one is tried (a caller that lists afterwards counts what did arrive), then the first refusal is raised."""
+    first: "SeafileAPIError | None" = None
+    for i in range(0, len(names), _ENTRIES_A_REQUEST):
+        try:
+            send(names[i:i + _ENTRIES_A_REQUEST])
+        except SeafileAPIError as exc:
+            first = first or exc
+    if first is not None:
+        raise first
+
+
 class _FileOpsMixin(ClientHost):
     """Operations on files and libraries: rename, copy, move, delete, zip downloads, history limits."""
 
-    def rename_entry(self, repo_id: str, path: str, new_name: str) -> bool:
-        """Rename a file or directory in place (same parent).  False when refused.  A name already
+    def rename_entry(self, repo_id: str, path: str, new_name: str) -> None:
+        """Rename a file or directory in place (same parent); raises when refused.  A name already
         taken is NOT refused: the server answers success and stores ``name (1)``."""
-        return self.rename_entry_result(repo_id, path, new_name)[0] in (200, 201)
+        status = self.rename_entry_result(repo_id, path, new_name)[0]
+        if status not in (200, 201):
+            raise _refused(f"the server refused to rename {path} to {new_name}: HTTP {status}", status)
 
     def rename_entry_result(self, repo_id: str, path: str, new_name: str) -> "tuple[int, str | None]":
         """Rename, and say what the server answered: ``(status, landing name)``.
@@ -84,8 +104,8 @@ class _FileOpsMixin(ClientHost):
             leaf = ""
         return resp.status_code, (leaf or None)
 
-    def rename_dir(self, repo_id: str, path: str, new_name: str) -> bool:
-        """Rename a folder in place (same parent), through the folder endpoint.  ``False`` when the server refuses.
+    def rename_dir(self, repo_id: str, path: str, new_name: str) -> None:
+        """Rename a folder in place (same parent), through the folder endpoint; raises when the server refuses.
 
         A name already taken must be avoided by the caller (it picks a name nobody has used): what the server does with a taken folder name is not measured.
         """
@@ -93,10 +113,9 @@ class _FileOpsMixin(ClientHost):
         url = f"{self.server_url}/api2/repos/{repo_id}/dir/?p={quote(clean_path, safe='/')}"
         resp = self._send_waiting_out_a_throttle(lambda: self.session.post(
             url, data={"operation": "rename", "newname": new_name}, timeout=self.timeout, allow_redirects=False))
-        if resp.status_code in (200, 201):
-            self._forget_dirs_under(repo_id, clean_path)
-            return True
-        return False
+        if resp.status_code not in (200, 201):
+            raise _refused(f"the server refused to rename the folder {clean_path} to {new_name}: HTTP {resp.status_code} {self._said(resp.text)}", resp.status_code)
+        self._forget_dirs_under(repo_id, clean_path)
 
     def uploaded_bytes(self, repo_id: str, parent_dir: str, file_name: str) -> "int | None":
         """Bytes the server holds of a chunked upload in progress under *file_name*; ``None`` when unanswered.
@@ -117,17 +136,17 @@ class _FileOpsMixin(ClientHost):
             return None
         return held if isinstance(held, int) and not isinstance(held, bool) and held >= 0 else None
 
-    def copy_entries(self, repo_id: str, src_parent: str, names: list[str], dst_parent: str) -> bool:
+    def copy_entries(self, repo_id: str, src_parent: str, names: list[str], dst_parent: str) -> None:
         """Copy files or directories server-side, within one library.
 
         Moves metadata, not bytes: the copies share the originals' blocks (measured
         on CE 13.0: 20-30 ms for a 1,500-entry tree, 0 bytes added).  The
-        destination directory must already exist and keeps the source names.
+        destination directory must already exist and keeps the source names.  Raises when refused.
         """
         if len(names) > _ENTRIES_A_REQUEST:          # here, so that no caller can forget
             # every batch is tried: a caller that lists afterwards counts what did arrive
-            done = [self.copy_entries(repo_id, src_parent, list(names)[i:i + _ENTRIES_A_REQUEST], dst_parent) for i in range(0, len(names), _ENTRIES_A_REQUEST)]
-            return all(done)
+            _every_batch(lambda part: self.copy_entries(repo_id, src_parent, part, dst_parent), list(names))
+            return
         url = f"{self.server_url}/api/v2.1/repos/sync-batch-copy-item/"
         body = {
             "src_repo_id": repo_id,
@@ -139,7 +158,8 @@ class _FileOpsMixin(ClientHost):
         resp = self._send_waiting_out_a_throttle(
             lambda: self.session.post(url, json=body, timeout=self.timeout)
         )
-        return resp.status_code == 200
+        if resp.status_code != 200:
+            raise _refused(f"the server refused to copy {len(names)} item(s) from {src_parent} to {dst_parent}: HTTP {resp.status_code} {self._said(resp.text)}", resp.status_code)
 
     def upload_parts(self, repo_id: str, parent_dir: str, parts: "list[tuple[str, bytes]]") -> int:
         """Several small files into one folder in **one POST** (several ``file`` parts; one library commit whatever the number: PROTOCOL F36), ``replace=0``: a taken name is stored numbered.
@@ -166,17 +186,18 @@ class _FileOpsMixin(ClientHost):
             links.pop(key, None)
         return posted.status_code
 
-    def move_entries(self, repo_id: str, src_parent: str, names: "list[str]", dst_parent: str) -> bool:
+    def move_entries(self, repo_id: str, src_parent: str, names: "list[str]", dst_parent: str) -> None:
         """Move named files of one folder into another folder of the same library in one commit (``sync-batch-move-item``; F9, F36).  A taken destination name is numbered, and a 200 does not say
-        that anything moved: the caller proves by listing."""
+        that anything moved: the caller proves by listing.  Raises when refused."""
         if len(names) > _ENTRIES_A_REQUEST:          # here, so that no caller can forget
             # every batch is tried: a caller that lists afterwards counts what did arrive
-            done = [self.move_entries(repo_id, src_parent, list(names)[i:i + _ENTRIES_A_REQUEST], dst_parent) for i in range(0, len(names), _ENTRIES_A_REQUEST)]
-            return all(done)
+            _every_batch(lambda part: self.move_entries(repo_id, src_parent, part, dst_parent), list(names))
+            return
         url = f"{self.server_url}/api/v2.1/repos/sync-batch-move-item/"
         body = {"src_repo_id": repo_id, "src_parent_dir": "/" + src_parent.strip("/"), "src_dirents": list(names), "dst_repo_id": repo_id, "dst_parent_dir": "/" + dst_parent.strip("/")}
         resp = self._send_waiting_out_a_throttle(lambda: self.session.post(url, json=body, timeout=self.timeout))
-        return resp.status_code == 200
+        if resp.status_code != 200:
+            raise _refused(f"the server refused to move {len(names)} item(s) from {src_parent} to {dst_parent}: HTTP {resp.status_code} {self._said(resp.text)}", resp.status_code)
 
     def _delete_waiting_out_a_throttle(self, url: str) -> requests.Response:
         """One DELETE, again after a 429 (at most three times, each wait capped).
@@ -380,17 +401,15 @@ class _FileOpsMixin(ClientHost):
             return None
         return days if isinstance(days, int) and not isinstance(days, bool) else None
 
-    def set_history_limit(self, repo_id: str, days: int) -> bool:
-        """Keep *days* days of history (-1 all, 0 none); True when the server accepted it."""
-        try:
-            resp = self.session.put(
-                f"{self.server_url}/api2/repos/{repo_id}/history-limit/",
-                data={"keep_days": str(days)},
-                timeout=self.timeout,
-            )
-        except requests.RequestException:
-            return False
-        return resp.status_code == 200
+    def set_history_limit(self, repo_id: str, days: int) -> None:
+        """Keep *days* days of history (-1 all, 0 none); raises when the server did not accept it."""
+        resp = self.session.put(          # a dropped connection raises SeafileConnectionError itself: "run it again" hangs on that type
+            f"{self.server_url}/api2/repos/{repo_id}/history-limit/",
+            data={"keep_days": str(days)},
+            timeout=self.timeout,
+        )
+        if resp.status_code != 200:
+            raise _refused(f"the server did not accept a history of {days} days: HTTP {resp.status_code} {self._said(resp.text)}", resp.status_code)
 
     def _forget_dirs_under(self, repo_id: str, path: str) -> None:
         """Drop the "this directory exists" memory for *path* and everything below it.

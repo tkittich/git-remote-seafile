@@ -36,6 +36,7 @@ sys.path.insert(0, str(_ROOT / "tests"))
 
 import seafile_snapshot as snap  # noqa: E402
 from e2e_harness import REPO_ID, SeafileStub, make_helper_env  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 try:
@@ -2735,7 +2736,7 @@ class PayloadRetentionTests(_PayloadFixture):
                 self.deleted = []
 
             def rename_entry(self, rid, path, new):
-                return False  # the name is taken
+                raise SeafileAPIError("the name is taken")
 
             def list_dir(self, rid, directory, fresh=False):
                 return [{"name": "h" * 64, "size": 10}]
@@ -2761,7 +2762,7 @@ class PayloadRetentionTests(_PayloadFixture):
             def rename_entry(self, rid, path, new):
                 src = path.rsplit("/", 1)[-1]
                 if src not in self.files:
-                    return False
+                    raise SeafileAPIError("no such file")
                 if new in self.files:          # create-or-duplicate on leaf names, like the server's API
                     self.files[f"{new} (1)"] = self.files.pop(src)
                     return True

@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from typing import Any
 
+from .client import SeafileAPIError
+
 #: What a new library is given, and what the README recommends: long enough to
 #: undo a mistaken gc, short enough that removed packs do not accumulate.
 RECOMMENDED_HISTORY_DAYS = 30
@@ -25,7 +27,11 @@ def looks_like_library_id(name: str) -> bool:
 def create_library(client: Any, name: str) -> tuple[str, bool]:
     """Create *name* with the recommended history; return ``(repo_id, history_was_set)``."""
     rid = client.create_library(name)
-    return rid, client.set_history_limit(rid, RECOMMENDED_HISTORY_DAYS)
+    try:
+        client.set_history_limit(rid, RECOMMENDED_HISTORY_DAYS)
+    except SeafileAPIError:          # the library is made; the caller says the history was not set
+        return rid, False
+    return rid, True
 
 
 #: below this many days of history an upgrade warns: a problem found a week later could no longer be taken back

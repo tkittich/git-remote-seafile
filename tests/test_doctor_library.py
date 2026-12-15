@@ -138,7 +138,7 @@ class TestCreateLibrary(unittest.TestCase):
 
     def test_a_history_the_server_would_not_set_is_a_warning_not_a_failure(self):
         helper = _Helper(exists=False)
-        helper.client.set_history_limit.return_value = False
+        helper.client.set_history_limit.side_effect = SeafileAPIError("HTTP 500")
         code, out, _ = run_doctor(helper, "--create-library")
         self.assertEqual(code, 0, out)
         self.assertIn("the history of 'newlib' could not be set", out)
@@ -183,7 +183,7 @@ class TestHistory(unittest.TestCase):
 
     def test_a_history_the_server_will_not_change_is_said_and_fails(self):
         helper = _Helper(exists=True)
-        helper.client.set_history_limit.return_value = False
+        helper.client.set_history_limit.side_effect = SeafileAPIError("HTTP 500")
         code, out, _ = run_doctor(helper, "--set-history", "7")
         self.assertEqual(code, 1, out)
         self.assertIn("the server did not accept a history of 7 days", out)
@@ -281,10 +281,11 @@ class TestClientLibraryCalls(unittest.TestCase):
         self.client.session.get.return_value = MagicMock(status_code=200, json=lambda: {"keep_days": True})
         self.assertIsNone(self.client.get_history_limit("rid"))
         self.client.session.put.return_value = MagicMock(status_code=200)
-        self.assertTrue(self.client.set_history_limit("rid", 30))
+        self.client.set_history_limit("rid", 30)
         self.assertEqual(self.client.session.put.call_args.kwargs["data"], {"keep_days": "30"})
         self.client.session.put.return_value = MagicMock(status_code=403)
-        self.assertFalse(self.client.set_history_limit("rid", 30))
+        with self.assertRaises(SeafileAPIError):
+            self.client.set_history_limit("rid", 30)
 
 
 

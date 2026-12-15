@@ -34,16 +34,20 @@ while [ -L "$SELF" ]; do
 done
 DIR="$(cd "$(dirname "$SELF")/.." && pwd)"
 
-# The newest interpreter that is 3.10 or later: on macOS `python3` can be the 3.9 that Apple ships while a newer one is on the PATH under its version name.
+# The newest interpreter that is 3.10 or later and has `requests`: on macOS `python3` can be the 3.9 that Apple ships while a newer one is on the PATH under its version name,
+# and the newest one is often a package manager's, without the packages this one has (a CI run found `No module named 'requests'` from the wrong one).
 PY=""
 for candidate in python3.14 python3.13 python3.12 python3.11 python3.10 python3 python; do
-    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -c 'import sys; sys.exit(0 if sys.version_info >= (3, 10) else 1)' >/dev/null 2>&1; then
+    if command -v "$candidate" >/dev/null 2>&1 && "$candidate" -E -c 'import sys
+sys.path = [p for p in sys.path if p not in ("", ".")]
+if sys.version_info < (3, 10): sys.exit(1)
+import requests' >/dev/null 2>&1; then
         PY="$candidate"
         break
     fi
 done
 if [ -z "$PY" ]; then
-    echo "git-remote-seafile: needs Python 3.10 or newer, and none is on PATH (tried python3.14 ... python3.10, python3, python)" >&2
+    echo "git-remote-seafile: needs Python 3.10 or newer with the requests package, and none is on PATH (tried python3.14 ... python3.10, python3, python; pip install requests)" >&2
     exit 127
 fi
 

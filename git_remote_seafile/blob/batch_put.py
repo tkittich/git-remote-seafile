@@ -90,12 +90,14 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
             for i in range(0, len(digests), PARTS):
                 if failed[0] >= MOVE_FAILURES:
                     return                                          # a server that refuses every move is not asked 256 times
-                if client.move_entries(repo, staging, digests[i:i + PARTS], folder):
-                    moved.extend(digests[i:i + PARTS])
-                    writer.status(f"putting small files in place: {len(moved):,} of {len(landed):,}")
-                    failed[0] = 0
-                else:
+                try:
+                    client.move_entries(repo, staging, digests[i:i + PARTS], folder)
+                except SeafileAPIError:          # counted: the single path takes what is not moved, and it is said below
                     failed[0] += 1
+                    continue
+                moved.extend(digests[i:i + PARTS])
+                writer.status(f"putting small files in place: {len(moved):,} of {len(landed):,}")
+                failed[0] = 0
 
         _server_writes(sorted(groups.items()), move_folder)          # a few at a time, adaptively (BACKLOG 11l)
     except SeafileAPIError as exc:

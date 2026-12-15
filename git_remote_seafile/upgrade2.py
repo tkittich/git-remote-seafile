@@ -307,8 +307,10 @@ def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str
     wanted = {**packs, **{n: s for n, s in idx.items()}}
     todo = sorted(n for n, s in wanted.items() if have.get(n) != s)
     for i in range(0, len(todo), 50):
-        if not client.copy_entries(repo_id, f"{base}/{folder}", todo[i:i + 50], target):
-            raise UpgradeError("the server refused to copy the packs; nothing has been lost, run the upgrade again")
+        try:
+            client.copy_entries(repo_id, f"{base}/{folder}", todo[i:i + 50], target)
+        except SeafileAPIError as exc:
+            raise UpgradeError(f"the server refused to copy the packs ({exc}); nothing has been lost, run the upgrade again") from exc
     have = _names_with_sizes(client, repo_id, target)
     missing = [n for n, s in wanted.items() if have.get(n) != s]
     if missing:
@@ -419,8 +421,10 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
         have = _names_with_sizes(client, repo_id, target)
         todo = sorted(n for n, size in names.items() if have.get(n) != size)
         for i in range(0, len(todo), 50):
-            if not client.copy_entries(repo_id, f"{old_root}/{prefix}", todo[i:i + 50], target):
-                raise UpgradeError("the server refused to copy the large files; nothing has been lost, run the upgrade again")
+            try:
+                client.copy_entries(repo_id, f"{old_root}/{prefix}", todo[i:i + 50], target)
+            except SeafileAPIError as exc:
+                raise UpgradeError(f"the server refused to copy the large files ({exc}); nothing has been lost, run the upgrade again") from exc
         have = _names_with_sizes(client, repo_id, target)
         missing = [n for n, size in names.items() if have.get(n) != size]
         if missing:
@@ -465,9 +469,12 @@ def _rename_refs(client: SeafileClient, repo_id: str, base: str) -> "str | None"
     if not _tree(client, repo_id, f"{base}/refs"):
         return None
     new = f"refs.pre2-{os.urandom(4).hex()}"
-    renamed = client.rename_dir(repo_id, f"{base}/refs", new)
+    try:
+        client.rename_dir(repo_id, f"{base}/refs", new)
+    except SeafileAPIError as exc:
+        raise UpgradeError(f"the server did not move refs/ aside as asked ({exc}); run the upgrade again (nothing has been lost)") from exc
     after = _names(client, repo_id, base)
-    if not renamed or new not in after:
+    if new not in after:
         raise UpgradeError("the server did not move refs/ aside as asked; run the upgrade again (nothing has been lost)")
     if "refs" in after and _tree(client, repo_id, f"{base}/refs"):
         raise UpgradeError("an older version wrote refs/ again while it was being moved; run the upgrade again")

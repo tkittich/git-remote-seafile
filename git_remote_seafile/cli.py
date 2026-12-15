@@ -286,12 +286,14 @@ def _doctor_history(helper: Any, set_history: int | None) -> bool:
     """Report (and with ``--set-history`` change) how long the library keeps history; ``False`` when a change that was asked for was not made."""
     done = True
     if set_history is not None:
-        if helper.client.set_history_limit(helper.repo_id, set_history):
-            print(f"[ ok ] the library now keeps {set_history} days of history")
-        else:
-            print(f"Warning: the server did not accept a history of {set_history} days; "
+        try:
+            helper.client.set_history_limit(helper.repo_id, set_history)
+        except SeafileAPIError as exc:
+            print(f"Warning: the server did not accept a history of {set_history} days ({exc}); "
                   "set it in the web UI (Library settings -> History Setting)")
             done = False
+        else:
+            print(f"[ ok ] the library now keeps {set_history} days of history")
     level, text = history_finding(helper.client.get_history_limit(helper.repo_id))
     if level == "ok":
         print(f"[ ok ] {text}")

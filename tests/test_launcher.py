@@ -348,6 +348,30 @@ class TestSourceCheckoutLauncher(unittest.TestCase):
 
 
 
+class TestTheLauncherSkipsAnInterpreterWithoutRequests(unittest.TestCase):
+    """CI, macOS: the newest python3.NN on the PATH was a package manager's, with no `requests`, and the launcher took it."""
+
+    @unittest.skipIf(os.name == "nt", "a POSIX launcher")
+    def test_a_newer_interpreter_that_cannot_import_requests_is_passed_over(self):
+        import shutil
+        import tempfile
+        bash = shutil.which("bash")
+        if bash is None:
+            self.skipTest("no bash")
+        with tempfile.TemporaryDirectory() as tmp:
+            fake = pathlib.Path(tmp) / "python3.14"
+            fake.write_text('#!/bin/sh\ncase "$*" in *requests*) exit 1;; esac\nexit 0\n', encoding="utf-8")          # passes the version check, fails the import
+            fake.chmod(0o755)
+            real = pathlib.Path(sys.executable)
+            bin_dir = pathlib.Path(tmp) / "real"
+            bin_dir.mkdir()
+            (bin_dir / "python3").symlink_to(real)
+            env = {**os.environ, "PATH": f"{tmp}{os.pathsep}{bin_dir}{os.pathsep}/usr/bin{os.pathsep}/bin"}
+            proc = subprocess.run([bash, str(LAUNCHER), "--version"], capture_output=True, text=True, timeout=60, env=env)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("git-remote-seafile", proc.stdout + proc.stderr)
+
+
 class TestLauncherThroughASymlink(unittest.TestCase):
     """Second review round X5: `ln -s .../bin/git-remote-seafile /usr/local/bin/` must still find the checkout beside the real file."""
 
@@ -361,9 +385,7 @@ class TestLauncherThroughASymlink(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             link = pathlib.Path(tmp) / "git-remote-seafile"
             os.symlink(LAUNCHER, link)
-            # the launcher takes the first python3: give it this one, which has the tool's dependencies (a runner's other python3 has no requests)
-            env = {**os.environ, "PATH": os.path.dirname(sys.executable) + os.pathsep + os.environ.get("PATH", "")}
-            proc = subprocess.run([bash, str(link), "--version"], capture_output=True, text=True, timeout=60, env=env)
+            proc = subprocess.run([bash, str(link), "--version"], capture_output=True, text=True, timeout=60)
         self.assertEqual(proc.returncode, 0, proc.stderr)
         self.assertIn("git-remote-seafile", proc.stdout + proc.stderr)
 

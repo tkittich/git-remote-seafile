@@ -13,7 +13,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any, TypeGuard
 
-from .client import CHUNKED_UPLOAD_MIN_BYTES, UPLOAD_RESTARTS, HashingReader, SeafileClient, UploadCorruptedError
+from .client import CHUNKED_UPLOAD_MIN_BYTES, UPLOAD_RESTARTS, HashingReader, SeafileAPIError, SeafileClient, UploadCorruptedError
 
 #: An upload lands under ``<oid>.part-<token>`` and is renamed onto ``<oid>``.
 PART_SUFFIX = ".part-"
@@ -318,7 +318,11 @@ class LFSTransferAgent:
                         reader.complete and reader.hexdigest() == oid)
                     if not vouched:
                         raise RuntimeError("the file changed while it was being uploaded; nothing was stored, push again")
-                if self.client.rename_entry(self.repo_id, f"{parent_dir}/{temp}", filename):
+                try:
+                    self.client.rename_entry(self.repo_id, f"{parent_dir}/{temp}", filename)
+                except SeafileAPIError as exc:          # the listing below says whether the object is there; the part stays ours to remove
+                    sys.stderr.write(f"Note: {exc}\n")
+                else:
                     temp = None                      # the rename took it: no part file of ours is left
             # A 2xx is an acknowledgement, not a proof: a proxy that answers success for a
             # failed upload made git-lfs record the object as pushed, and `git lfs prune`

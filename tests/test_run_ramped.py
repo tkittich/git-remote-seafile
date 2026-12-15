@@ -34,18 +34,15 @@ class TheRamp(unittest.TestCase):
         self.assertEqual(g.seen[0], 1)                             # it starts with one
 
     def test_a_server_that_does_one_thing_at_a_time_is_left_at_a_low_count(self):
-        one = threading.Lock()
-        g = _Gauge()
-
-        def serial(item: int) -> int:
-            with one:
-                time.sleep(0.05)          # long beside a loaded runner's scheduling noise (10 ms ended at 4 on macOS)
-            return item
-
-        ramp_counts: "list[int]" = []
-        climb.run_ramped(list(range(60)), serial, ceiling=4, levels=ramp_counts)
-        self.assertEqual(ramp_counts[-1], 1, ramp_counts)
-        del g
+        """The rule, fed a server whose completions come 50 ms apart however many are in flight.  (Threads and a real or a fake clock ended at 4 on a loaded macOS
+        runner and 1 time in 20 here: what the ramp measures is the order its completions are seen in, which the test cannot fix.)"""
+        ramp = climb._Ramp(4, False, 0.0)
+        now = 0.0
+        for _ in range(60):
+            now += 0.05
+            ramp.finished(now - 0.05 * ramp.level, 1, now)
+        self.assertTrue(ramp.settled)
+        self.assertEqual(ramp.level, 1, ramp.rates)
 
     def test_a_few_items_or_a_ceiling_of_one_run_on_the_callers_thread(self):
         me = threading.current_thread()

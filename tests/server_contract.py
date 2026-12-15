@@ -42,14 +42,14 @@ class ServerContract:
         """Seafile renames onto ``name (1)`` and answers success: nothing says whose bytes landed where."""
         self._put("rename", "taken", b"first")
         self._put("rename", "moving", b"second")
-        self.assertTrue(self.client.rename_entry(self.rid, f"{self.folder}/rename/moving", "taken"))  # type: ignore[attr-defined]
+        self.client.rename_entry(self.rid, f"{self.folder}/rename/moving", "taken")  # type: ignore[attr-defined]
         self.assertEqual(self._names("rename"), ["taken", "taken (1)"])
         self.assertEqual(self._read("rename", "taken"), "first")
         self.assertEqual(self._read("rename", "taken (1)"), "second")
 
     def test_contract_a_rename_to_a_free_name_moves_the_file(self):
         self._put("rename-free", "moving", b"bytes")
-        self.assertTrue(self.client.rename_entry(self.rid, f"{self.folder}/rename-free/moving", "free"))  # type: ignore[attr-defined]
+        self.client.rename_entry(self.rid, f"{self.folder}/rename-free/moving", "free")  # type: ignore[attr-defined]
         self.assertEqual(self._names("rename-free"), ["free"])
 
     # -- M9 / M10: replace=1 overwrites in one operation ------------------------

@@ -37,7 +37,7 @@ class TestTheStubCopyCanNumberATakenName(E2ETestCase):
 
     def test_the_default_overwrites_as_before(self):
         files = self._seed()
-        self.assertTrue(self._client().copy_entries(REPO_ID, "/src", ["obj"], "/dst"))
+        self._client().copy_entries(REPO_ID, "/src", ["obj"], "/dst")
         self.assertEqual(files["/dst/obj"], b"one")
         self.assertNotIn("/dst/obj (1)", files)
 
@@ -45,9 +45,9 @@ class TestTheStubCopyCanNumberATakenName(E2ETestCase):
         files = self._seed()
         self.stub.faults["copy_duplicate"] = 1
         client = self._client()
-        self.assertTrue(client.copy_entries(REPO_ID, "/src", ["obj"], "/dst"))
+        client.copy_entries(REPO_ID, "/src", ["obj"], "/dst")
         self.assertEqual((files["/dst/obj"], files["/dst/obj (1)"]), (b"already here", b"one"))
-        self.assertTrue(client.copy_entries(REPO_ID, "/src", ["obj"], "/dst"))
+        client.copy_entries(REPO_ID, "/src", ["obj"], "/dst")
         self.assertEqual(files["/dst/obj (2)"], b"one")
 
 

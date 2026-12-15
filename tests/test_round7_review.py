@@ -158,13 +158,13 @@ class BigMovesAndThrottles(unittest.TestCase):
     def test_a_move_or_copy_of_many_names_goes_in_requests_of_a_hundred(self):
         for method in ("move_entries", "copy_entries"):
             client = self.client(200, 200, 200)
-            self.assertTrue(getattr(client, method)("r", "/a", [str(n) for n in range(250)], "/b"))
+            getattr(client, method)("r", "/a", [str(n) for n in range(250)], "/b")
             self.assertEqual([len(c.kwargs["json"]["src_dirents"]) for c in client.session.post.call_args_list], [100, 100, 50])
 
     def test_a_429_on_a_copy_makes_every_thread_wait(self):
         client = self.client(429, 200)
         with patch.object(client_module, "_start_cooldown") as start, patch.object(client_module, "_wait_cooldown") as wait:
-            self.assertTrue(client.copy_entries("r", "/a", ["x"], "/b"))
+            client.copy_entries("r", "/a", ["x"], "/b")
         self.assertEqual(start.call_count, 1)
         self.assertGreaterEqual(wait.call_count, 1)
 
@@ -242,7 +242,8 @@ class TheHuntOnTheseFixes(Stubbed):
         made = SeafileClient(server_url="http://stub.invalid", token="t")
         made.session = MagicMock()
         made.session.post.side_effect = [MagicMock(status_code=s, headers={}) for s in (500, 200)]
-        self.assertFalse(made.move_entries("r", "/a", [str(n) for n in range(150)], "/b"))
+        with self.assertRaises(SeafileAPIError):
+            made.move_entries("r", "/a", [str(n) for n in range(150)], "/b")
         self.assertEqual(made.session.post.call_count, 2)
 
     def test_a_long_path_folder_is_one_folder_in_either_spelling(self):

@@ -12,7 +12,7 @@ from unittest.mock import MagicMock, patch
 
 import sys
 
-from git_remote_seafile.client import SeafileClient
+from git_remote_seafile.client import SeafileAPIError, SeafileClient
 from git_remote_seafile.lfs import PART_SUFFIX, LFSTransferAgent
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -235,7 +235,7 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
             self.stub.files[REPO_ID][self.path] = self.DATA
 
         with patch.object(self.client, "upload_file", peer_wins), \
-                patch.object(self.client, "rename_entry", return_value=False):
+                patch.object(self.client, "rename_entry", side_effect=SeafileAPIError("the server refused to rename")):
             resp = self.upload()
         self.assertNotIn("error", resp)
         self.assertEqual(self.stored(), {self.path: self.DATA})        # no <oid>.part-xxxx left
@@ -252,7 +252,7 @@ class TestLFSUploadAgainstTheStub(unittest.TestCase):
         self.assertEqual(Path(resp["path"]).read_bytes(), b"")
 
     def test_a_rename_the_server_does_not_perform_is_an_error_and_leaves_no_part_file(self):
-        with patch.object(self.client, "rename_entry", return_value=False),                 patch.object(self.client, "rename_entry_result", return_value=(500, None)):
+        with patch.object(self.client, "rename_entry", side_effect=SeafileAPIError("the server refused to rename")),                 patch.object(self.client, "rename_entry_result", return_value=(500, None)):
             resp = self.upload()
         self.assertIn("the server accepted the upload but does not list", resp["error"]["message"])
         self.assertEqual(self.stored(), {})

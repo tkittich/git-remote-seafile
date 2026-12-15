@@ -333,8 +333,7 @@ class Case(drill.Drill):
                 for n in range(1, 200):
                     where = f"/killed/{label}-{when}-{n}"
                     self.client.mkdir_p(self.repo_id, where)
-                    if not self.client.copy_entries(self.repo_id, parent, [label], where):
-                        raise AssertionError("the server refused the copy")
+                    self.client.copy_entries(self.repo_id, parent, [label], where)
                     url = self.url(f"{where}/{label}")
                     env = dict(self.new.env, GRS_DIE_AT=str(n), GRS_DIE_WHEN=when)
                     died = subprocess.run([sys.executable, "-c", DIE, "upgrade", url, "--yes"], cwd=self.work, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
@@ -373,8 +372,7 @@ class Case(drill.Drill):
             for n in range(1, 200):
                 where = f"/killed/store-{when}-{n}"
                 self.client.mkdir_p(self.repo_id, where)
-                if not self.client.copy_entries(self.repo_id, "/team", ["store"], where):
-                    raise AssertionError("the server refused the copy")
+                self.client.copy_entries(self.repo_id, "/team", ["store"], where)
                 self.same_machine(self.work / f"home-{when}-{n}")          # one store known at a time, with what the machine that filled it remembers
                 self.new.module(drill.OVERLAY, self.work, "init", f"seafile://{self.repo_id}{where}/store")
                 env = dict(self.new.env, GRS_DIE_AT=str(n), GRS_DIE_WHEN=when, GRS_DIE_MODULE=drill.OVERLAY)

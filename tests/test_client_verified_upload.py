@@ -9,7 +9,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import MagicMock
 
-from git_remote_seafile.client import SeafileClient
+from git_remote_seafile.client import SeafileAPIError, SeafileClient
 
 
 def _client(post: "object | None" = None, get: "object | None" = None) -> SeafileClient:
@@ -72,9 +72,10 @@ class RenameLandingTests(unittest.TestCase):
 
     def test_the_boolean_form_still_answers_for_callers_that_only_need_that(self):
         client = _client(post=MagicMock(return_value=_reply(200, '"https://h/seafhttp/files/1/final"')))
-        self.assertTrue(client.rename_entry("rid", "/d/tmp", "final"))
+        client.rename_entry("rid", "/d/tmp", "final")
         client = _client(post=MagicMock(return_value=_reply(404, "x")))
-        self.assertFalse(client.rename_entry("rid", "/d/tmp", "final"))
+        with self.assertRaises(SeafileAPIError):
+            client.rename_entry("rid", "/d/tmp", "final")
 
 
 class UploadedBytesTests(unittest.TestCase):

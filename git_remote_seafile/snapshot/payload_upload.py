@@ -325,7 +325,11 @@ def _commit_object(client: Any, rid: str, directory: str, temp: str, name: str, 
     """
     from . import payload_repair
     temp_path = f"{directory}/{temp}"
-    renamed = bool(client.rename_entry(rid, temp_path, name))
+    try:
+        client.rename_entry(rid, temp_path, name)
+        renamed = True
+    except SeafileAPIError:          # the listing decides
+        renamed = False
     stored = payload_repair._holds_object(client.list_dir(rid, directory, fresh=True), name, size)
     if stored and not renamed:
         client.remove_leftover(rid, temp_path)

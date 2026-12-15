@@ -22,7 +22,7 @@ from git_remote_seafile import client_files  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 #: every write of the client that answers by raising
-WRITES = ("upload_file", "mkdir_p", "delete_entry", "delete_file_checked", "batch_delete_files")
+WRITES = ("upload_file", "mkdir_p", "delete_entry", "delete_file_checked", "batch_delete_files", "rename_entry", "rename_dir", "copy_entries", "move_entries", "set_history_limit")
 PACKAGE = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
 
 

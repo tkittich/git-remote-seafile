@@ -106,7 +106,7 @@ class TestARenameIsSentAgainAfterAThrottle(unittest.TestCase):
             answers.append(resp)
         slept: list[float] = []
         with patch.object(client.session, "post", side_effect=answers) as post,                 patch.object(client_module.time, "sleep", side_effect=slept.append):
-            self.assertTrue(client.rename_entry("rid", "/r/objects/ab/cd.part", "cd"))
+            client.rename_entry("rid", "/r/objects/ab/cd.part", "cd")
         self.assertEqual(post.call_count, 3)
         self.assertEqual(slept, [2.0, 2.0])
 
@@ -115,7 +115,8 @@ class TestARenameIsSentAgainAfterAThrottle(unittest.TestCase):
         self.addCleanup(client.close)
         resp = type("R", (), {"status_code": 429, "headers": {}})()
         with patch.object(client.session, "post", return_value=resp) as post,                 patch.object(client_module.time, "sleep"):
-            self.assertFalse(client.rename_entry("rid", "/r/x", "y"))
+            with self.assertRaises(SeafileAPIError):
+                client.rename_entry("rid", "/r/x", "y")
         self.assertEqual(post.call_count, 4)
 
 
@@ -160,7 +161,7 @@ class TestAFolderCreateAndACopyAreSentAgainAfterAThrottle(unittest.TestCase):
         client = self._client()
         with patch.object(client.session, "post", side_effect=self._answers(429, 200)) as post, \
                 patch.object(client_module.time, "sleep"):
-            self.assertTrue(client.copy_entries("rid", "/a", ["x"], "/b"))
+            client.copy_entries("rid", "/a", ["x"], "/b")
         self.assertEqual(post.call_count, 2)
 
 

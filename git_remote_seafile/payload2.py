@@ -140,7 +140,10 @@ def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_
         client.mkdir_p(repo_id, target)
         fresh: "dict[str, int]" = {}
         names_here = sorted(found)
-        if not all(client.copy_entries(repo_id, source, names_here[i:i + 50], stage) for i in range(0, len(names_here), 50)):          # 50 a request, as `upgrade` copies packs
+        try:
+            for i in range(0, len(names_here), 50):          # 50 a request, as `upgrade` copies packs
+                client.copy_entries(repo_id, source, names_here[i:i + 50], stage)
+        except SeafileAPIError:          # counted: every caller stops when anything was skipped
             skipped += len(found)
             continue
         for old, size in sorted(found.items()):
@@ -153,7 +156,10 @@ def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_
             else:
                 skipped += 1
         if fresh:
-            client.move_entries(repo_id, stage, sorted(fresh), target)          # the listing below says what arrived, whatever was answered
+            try:
+                client.move_entries(repo_id, stage, sorted(fresh), target)
+            except SeafileAPIError as exc:          # the listing below says what arrived, whatever was answered
+                sys.stderr.write(f"Note: {exc}\n")
         there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, target, fresh=True) if isinstance(e, dict)}
         for new, size in fresh.items():
             if there.get(new) == size:
