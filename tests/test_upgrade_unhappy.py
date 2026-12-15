@@ -33,6 +33,20 @@ class Unhappy(UpgradeCase):
         return failed, "\n".join(said)
 
 
+class PacksAndNoRefs(Unhappy):
+    """Review of the classes X (W155): the upgrade took the lock-out ticket and made a backup copy, and only then refused; every rerun did it again."""
+
+    def test_it_is_refused_before_anything_is_written_by_the_dry_run_and_the_real_run(self):
+        for name in [n for n in self.files if n.startswith(f"{REPO}/refs/")]:
+            del self.files[name]
+        before = dict(self.files)
+        for options in ({"check_only": True}, {}):
+            with self.assertRaises(upgrade2.UpgradeError) as caught:
+                self.go(**options)
+            self.assertIn("not started: the repository has packfiles and no branch or tag", str(caught.exception))
+        self.assertEqual(self.files, before, "no ticket, no backup copy, nothing")
+
+
 class AGitFolderCopiedIntoTheLibrary(Unhappy):
     """A synced working copy's ``.git`` and a bare repository look like the old layout; converting one would ruin it."""
 

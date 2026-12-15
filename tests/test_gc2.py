@@ -319,6 +319,17 @@ class SweepTests(Gc2Case):
         self.assertGreaterEqual(self.head().state.floor, 0)
         self.clone_ok()
 
+    def test_a_numbered_copy_a_retried_upload_left_is_swept_by_the_rule_of_the_upload_it_copies(self):
+        """Review of the classes B, C, M (W158): ``pack-...-0-deadbeef (1).idx`` stayed for ever, though the tool says a gc sweeps what nobody names."""
+        orphan = "pack-" + "ab" * 20 + "-0-deadbeef"
+        young = "pack-" + "cd" * 20 + "-9-deadbeef"
+        folder = f"{REPO}/objects/pack2"
+        for name in (f"{orphan}.pack", f"{orphan} (1).idx", f"{orphan} (2).idx", f"{young} (1).idx"):
+            self.client.upload_file(self.rid, folder, name, b"x", replace=False)
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 100 * DAY)
+        self.assertEqual(report.swept, 3)
+        self.assertEqual(sorted(n.rpartition("/")[2] for n in self.files if n.startswith(folder) and ("ab" * 20 in n or "cd" * 20 in n)), [f"{young} (1).idx"])
+
     def test_the_floor_rises_when_more_than_a_window_of_entries_were_written_in_90_days(self):
         # Review F9: the sweep read only the newest entries, so a busy repository never saw an old one and its floor stayed where it was.
         for _ in range(5):

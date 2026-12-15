@@ -225,6 +225,14 @@ M = [
     ('git_remote_seafile/blob/overlay_cli.py', '            p.note(f"Warning: this machine cannot check whether the library was reverted: {why}")', '            pass', 'tests.test_overlay_cli.TheRevertGuardThatCannotWork'),
     ('git_remote_seafile/blob/metacache.py', '            self.db = None\n            self.blind = _DAMAGED\n            self._rebuild()', '            self.db = None\n            self._rebuild()', 'tests.test_overlay_cli.TheRevertGuardThatCannotWork'),
     ('git_remote_seafile/blob/metacache.py', '            raise CacheUnusable(f"this machine could not forget the layers it has seen: {self.blind', '            return\n            raise CacheUnusable(f"this machine could not forget the layers it has seen: {self.blind', 'tests.test_overlay_cli.TheRevertGuardThatCannotWork'),
+    ('git_remote_seafile/helper.py', '        src, _colon, dst = clean_spec.rpartition(":")', '        src, _colon, dst = clean_spec.partition(":")', 'tests.test_git_protocol_capture.ASourceThatHoldsAColon'),
+    ('git_remote_seafile/url.py', '        if parsed.fragment or parsed.query or parsed.params:', '        if False:', 'tests.test_url.TheExplicitFormKeepsWhatTheBareFormKeeps'),
+    ('git_remote_seafile/upgrade2.py', '        if packs and not (seen_refs or seen_side):', '        if False:', 'tests.test_upgrade_unhappy.PacksAndNoRefs'),
+    ('git_remote_seafile/repair2.py', '    if broken_retired:          # first:', '    if False:          # first:', 'tests.test_repair2.Repair2Tests.test_a_retired_list_that_is_gone_stops_gc_until_repair_sets_it_aside'),
+    ('git_remote_seafile/git_util.py', '    return text.split("\\n")[:-1] if text.endswith("\\n") else text.split("\\n")', '    return text.splitlines()', 'tests.test_git_util.TestLinesOfGitOutput'),
+    ('git_remote_seafile/gc2.py', '        match = _START.search(numbering.original_of(name) or name)', '        match = _START.search(name)', 'tests.test_gc2.SweepTests.test_a_numbered_copy_a_retried_upload_left_is_swept_by_the_rule_of_the_upload_it_copies'),
+    ('git_remote_seafile/upgrade_all.py', 'folders & {"refs", "log"} or any(n.startswith("refs.pre2-") for n in folders)', 'folders & {"refs", "log"}', 'tests.test_upgrade_all.WholeLibrary.test_a_repository_whose_upgrade_stopped_after_the_refs_were_moved_is_found'),
+    ('git_remote_seafile/fence2.py', '        if name != "heads" and not (numbering.is_numbered_copy("heads", name) and not _names(client, repo_id, f"{base}/refs/{name}")):', '        if name != "heads":', 'tests.test_fence2.StrayTests.test_an_empty_numbered_copy_of_the_heads_folder_is_clutter_and_a_filled_one_is_not'),
 ]
 
 only = sys.argv[1:]

@@ -15,6 +15,7 @@ from typing import Any
 
 from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError
 
+from .. import git_util
 from . import common
 from . import gitrun
 from . import profile
@@ -584,7 +585,7 @@ def verify_payload_before_push(
     checked = gitrun.git(git_dir, source, ["cat-file", "--batch-check"], cwd=source, stdin=specs).stdout
     needed: dict[str, int] = {}
     owners: dict[str, str] = {}
-    for line in checked.splitlines():
+    for line in git_util.lines(checked):
         parts = line.split()
         if len(parts) != 3 or parts[1] != "blob":
             continue

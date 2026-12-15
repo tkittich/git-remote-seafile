@@ -51,7 +51,7 @@ def find(client: Any, repo_id: str, start: str = "") -> Found:
         if ".seafile-store" in names:
             found.stores.append(folder)
             continue
-        if "objects" in folders and folders & {"refs", "log"}:
+        if "objects" in folders and (folders & {"refs", "log"} or any(n.startswith("refs.pre2-") for n in folders)):          # refs moved aside, and the run stopped before the log: half upgraded, and the single upgrade finishes it
             inside = _folders([e for e in client.list_dir(repo_id, f"{folder}/objects", fresh=True) if isinstance(e, dict)])
             if inside & {"pack", "pack2"}:
                 reason = upgrade2.git_folder(client, repo_id, folder) if "log" not in folders else None

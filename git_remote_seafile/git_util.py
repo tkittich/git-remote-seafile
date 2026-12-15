@@ -238,6 +238,14 @@ def run_git(
         ) from None
 
 
+def lines(text: str) -> "list[str]":
+    """*text* as git printed it, one entry to a line: split on ``\\n`` only.  ``str.splitlines()`` also breaks at U+0085, U+2028, \\x0b, \\x0c and \\x1c to \\x1e, so a file named
+    ``a<U+2028>b`` became two "object ids" and ``gc --full`` and ``repair`` failed for good on that repository (review of the classes H, W157)."""
+    if not text:
+        return []          # as ``splitlines()``: no output is no lines, not one empty one
+    return text.split("\n")[:-1] if text.endswith("\n") else text.split("\n")
+
+
 def get_git_dir() -> Path:
     """Return the absolute path to the .git directory of the current repository."""
     out, err, code = run_git(["rev-parse", "--git-dir"])

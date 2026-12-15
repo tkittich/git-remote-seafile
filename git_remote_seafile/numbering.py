@@ -20,6 +20,12 @@ def copy_pattern(leaf: str, *, with_original: bool = True) -> "re.Pattern[str]":
     return re.compile(f"^{re.escape(stem)}{mark}{re.escape(dot + ext)}$" if dot else f"^{re.escape(leaf)}{mark}$")
 
 
+def original_of(name: str) -> "str | None":
+    """The name *name* was numbered from (``a (2).txt`` -> ``a.txt``), or ``None`` when it is not a numbered name."""
+    match = re.fullmatch(r"(.*) \([1-9][0-9]*\)((?:\.[^. ]*)?)", name)
+    return None if match is None else match.group(1) + match.group(2)
+
+
 def is_numbered_copy(leaf: str, candidate: str) -> bool:
     """*candidate* is *leaf* numbered by the server (not *leaf* itself)."""
     return copy_pattern(leaf, with_original=False).match(candidate) is not None

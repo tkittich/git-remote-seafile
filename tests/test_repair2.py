@@ -133,16 +133,38 @@ class Repair2Tests(unittest.TestCase):
             repair2.repair(self.client, self.rid, REPO)
         self.assertEqual(self.head().state.indexes[-1].name, listed.name, "nothing was rebuilt")
 
-    def test_a_retired_list_that_cannot_be_read_is_said(self):
-        from git_remote_seafile import repair2
+    def test_a_retired_list_that_is_gone_stops_gc_until_repair_sets_it_aside(self):
+        """Review of the classes D, I, N, T (W156): every ``gc`` refused for good, and ``repair`` said there was nothing to repair."""
+        from git_remote_seafile import gc2, repair2
         self._merged()
-        self.lose_the_newest_pack()
         for item in self.head().state.retired:
             del self.files[f"{REPO}/lists2/{item.name}"]
+        stopped = gc2.gc(self.client, self.rid, REPO)
+        self.assertTrue(any("a retired list could not be read" in note for note in stopped.notes), stopped.notes)
+        kept = dict(self.files)
+        said = repair2.repair(self.client, self.rid, REPO, dry_run=True)
+        self.assertIn("retired list(s) cannot be read", said)
+        self.assertEqual(self.files, kept, "a dry run changes nothing")
+        said = repair2.repair(self.client, self.rid, REPO)
+        self.assertIn("could not be read and were set aside", said)
+        self.assertEqual([r.kind for r in self.head().state.retired], ["damaged"])
+        after = gc2.gc(self.client, self.rid, REPO)
+        self.assertFalse(any("could not be read" in note for note in (after.notes or [])), after.notes)
+
+    def test_a_retired_list_that_cannot_be_read_is_said(self):
+        from git_remote_seafile import repair2
+        from git_remote_seafile.client import SeafileAPIError
+        self._merged()
+        self.lose_the_newest_pack()
         said: "list[str]" = []
         self.addCleanup(os.chdir, os.getcwd())
         os.chdir(self.src)
-        repair2.repair(self.client, self.rid, REPO, say=said.append)
+
+        def refuses(*args, **kwargs):
+            raise SeafileAPIError("HTTP 500")          # the files are fine (the set-aside check passes them); only this read fails
+
+        with patch.object(repair2.lists2, "read_list", refuses):
+            repair2.repair(self.client, self.rid, REPO, say=said.append)
         self.assertTrue(any("a retired list could not be read" in line for line in said), said)
 
     def test_a_name_a_retired_list_still_names_is_not_copied(self):

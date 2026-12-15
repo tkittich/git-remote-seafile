@@ -151,7 +151,7 @@ def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple
     base = repo_path.rstrip("/")
     found: list[str] = []
     for name in sorted(_names(client, repo_id, f"{base}/refs")):
-        if name != "heads":
+        if name != "heads" and not (numbering.is_numbered_copy("heads", name) and not _names(client, repo_id, f"{base}/refs/{name}")):          # an empty numbered copy is what two first pushers leave: nothing an older client wrote
             found.append(f"refs/{name}")
     for name in sorted(_names(client, repo_id, f"{base}/refs/heads")):
         if name != MARKER_NAME and not numbering.is_numbered_copy(MARKER_NAME, name):          # two first pushers at once leave a copy (F6 of the 0.12 review)

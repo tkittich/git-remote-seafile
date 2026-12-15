@@ -755,7 +755,7 @@ class RemoteHelper:
         """Best-effort destination of *spec*, for reporting a failure that
         happened before it was parsed."""
         clean = spec.lstrip("+")
-        return clean.split(":", 1)[1] if ":" in clean else clean
+        return clean.rpartition(":")[2] if ":" in clean else clean          # git splits at the last colon: a ref name has none, a source (``:/text``, ``@{<date 10:00>}``) may
 
     def _split_spec(self, spec: str) -> tuple[bool, str, str] | None:
         """Parse one push spec into ``(force, src, dst)``.
@@ -771,7 +771,7 @@ class RemoteHelper:
         if ":" not in clean_spec:
             _proto_error(clean_spec, "invalid refspec (missing ':')")
             return None
-        src, dst = clean_spec.split(":", 1)
+        src, _colon, dst = clean_spec.rpartition(":")          # as git does (see ``_spec_destination``): the source may hold colons
         problem = _destination_error(dst)
         if problem:
             _proto_error(dst, problem)

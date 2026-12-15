@@ -1055,6 +1055,19 @@ class TestRevParseOptionLookingRefs(unittest.TestCase):
 
 
 
+class TestLinesOfGitOutput(unittest.TestCase):
+    """Review of the classes H (W157): ``splitlines()`` broke a path at U+2028 and made the tail an object id."""
+
+    def test_only_a_newline_ends_a_line(self):
+        from git_remote_seafile.git_util import lines
+
+        text = "aaaa a\u2028b.txt\nbbbb x\u0085y\x0cz\n"
+        self.assertEqual(lines(text), ["aaaa a\u2028b.txt", "bbbb x\u0085y\x0cz"])
+        self.assertEqual(lines(""), [])
+        self.assertEqual(lines("one"), ["one"])
+        self.assertEqual([line.split()[0] for line in lines(text)], ["aaaa", "bbbb"])
+
+
 class TestRemoveTree(unittest.TestCase):
     def test_a_tree_of_read_only_files_is_actually_removed(self):
         import stat as stat_mod

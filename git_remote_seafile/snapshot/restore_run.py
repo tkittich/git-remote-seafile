@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .. import git_util
 from . import common
 from . import gitrun
 from . import vault_store
@@ -431,7 +432,7 @@ def _resolve_assumed_branch(clone: Path, assumed: str) -> str:
     prefix = "refs/remotes/origin/"
     names = [
         line[len(prefix):]
-        for line in proc.stdout.splitlines()
+        for line in git_util.lines(proc.stdout)
         if line.startswith(prefix) and line != prefix + "HEAD"
     ]
     if assumed in names or not names:

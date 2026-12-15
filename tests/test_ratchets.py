@@ -82,16 +82,18 @@ ROOT = BLOB.parent.parent
 #: the writes of the server client: a test double that defines or fakes one of these stands in for it
 WRITES = {"upload_file", "mkdir_p", "delete_entry", "delete_file_checked", "batch_delete_files", "remove_leftover", "move_entries", "copy_entries", "rename_entry", "rename_dir"}
 #: the whole package, and the tests' stand-ins for the client.  Only down.
-PACKAGE_LIMITS = {"listings that read a missing folder as empty": 93, "catch-all handlers": 140, "client typed as Any": 47, "functions over 80 lines": 53, "hand-made fake writes in tests": 28, "MagicMock clients in tests": 244}
+PACKAGE_LIMITS = {"splitlines on text": 33, "listings that read a missing folder as empty": 93, "catch-all handlers": 140, "client typed as Any": 47, "functions over 80 lines": 53, "hand-made fake writes in tests": 28, "MagicMock clients in tests": 244}
 
 
 def count_package(source: str) -> "dict[str, int]":
-    got = {"catch-all handlers": 0, "client typed as Any": 0, "functions over 80 lines": 0, "listings that read a missing folder as empty": 0}
+    got = {"catch-all handlers": 0, "client typed as Any": 0, "functions over 80 lines": 0, "listings that read a missing folder as empty": 0, "splitlines on text": 0}
     for node in ast.walk(ast.parse(source)):
         if isinstance(node, ast.ExceptHandler):
             names = ast.dump(node.type) if node.type is not None else ""
             if node.type is None or "id='Exception'" in names or "id='BaseException'" in names:
                 got["catch-all handlers"] += 1
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "splitlines":
+            got["splitlines on text"] += 1          # also breaks at U+2028, U+0085, \x0b, \x0c: git output with a path in it goes through git_util.lines
         elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr in ("list_dir", "_list"):
             got["listings that read a missing folder as empty"] += 1          # call list_dir_checked / _list_listed, and say what a missing one means
         elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -133,7 +135,7 @@ class PackageRatchets(unittest.TestCase):
 
     def test_the_counters_count(self):
         got = count_package("def f(client: Any):\n    try:\n        pass\n    except Exception:\n        pass\n" + "def g():\n" + "    pass\n" * 81)
-        self.assertEqual(got, {"catch-all handlers": 1, "client typed as Any": 1, "functions over 80 lines": 1, "listings that read a missing folder as empty": 0})
+        self.assertEqual(got, {"catch-all handlers": 1, "client typed as Any": 1, "functions over 80 lines": 1, "listings that read a missing folder as empty": 0, "splitlines on text": 0})
         self.assertEqual(count_package("client.list_dir(r, p)\nstore._list(p)\nclient.list_dir_checked(r, p)\n")["listings that read a missing folder as empty"], 2)
         got = count_fakes("class F:\n    def delete_entry(self):\n        return True\nclient = MagicMock()\n")
         self.assertEqual(got, {"hand-made fake writes in tests": 1, "MagicMock clients in tests": 1})

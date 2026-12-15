@@ -315,6 +315,9 @@ def parse_seafile_url(url: str) -> SeafileURL:
     # scheme to lowercase while leaving host/path casing untouched.
     if stripped.lower().startswith(("http://", "https://")):
         parsed = urlparse(stripped)
+        if parsed.fragment or parsed.query or parsed.params:
+            # urlparse cuts the path at '#', '?' and ';', so ``.../code/project#2`` named ``/project`` while the bare form names ``/project#2`` (review of classes P, W154)
+            raise ValueError(f"Invalid Seafile URL format: a '#', '?' or ';' in the path is not part of a place here; write it as %23, %3F or %3B: {url}")
         scheme = parsed.scheme
         host = (parsed.hostname or "").lower()
         if not host or host in (".", ".."):

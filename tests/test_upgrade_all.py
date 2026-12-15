@@ -54,6 +54,12 @@ class TwoRepositories(UpgradeCase):
         return run_helper(["upgrade", ALL, "--all", *options], self.src, self.env, check=check)
 
 class WholeLibrary(TwoRepositories):
+    def test_a_repository_whose_upgrade_stopped_after_the_refs_were_moved_is_found(self):
+        """Review of the classes D (W159): no ``refs/`` and no ``log/`` yet, and ``upgrade --all`` said "1 of 1 converted" without looking at it."""
+        for name in [n for n in self.files if n.startswith(f"{OTHER}/refs/")]:
+            self.files[name.replace(f"{OTHER}/refs/", f"{OTHER}/refs.pre2-1a2b3c4d/", 1)] = self.files.pop(name)
+        self.assertIn(OTHER, upgrade_all.find(self.client, self.rid).repositories)
+
     def test_the_search_finds_repositories_and_stores_and_nothing_else(self):
         found = upgrade_all.find(self.client, self.rid)
         self.assertEqual(sorted(found.repositories), sorted([REPO, OTHER]))

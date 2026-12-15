@@ -8,6 +8,7 @@ import unicodedata
 from pathlib import Path
 from typing import Any
 
+from .. import git_util
 from . import common
 from . import gitrun
 from . import branches
@@ -501,7 +502,7 @@ def describe_tree(git_dir: Path, work_tree: Path, tree: str) -> tuple[int, int]:
     ).stdout
     count = 0
     total = 0
-    for line in listing.splitlines():
+    for line in git_util.lines(listing):
         if not line.strip():
             continue
         count += 1

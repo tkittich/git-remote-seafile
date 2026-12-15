@@ -12,10 +12,11 @@ import sys
 import tempfile
 from dataclasses import replace
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable, Iterable
 
 from . import fence2, lists2, payload2, push2, remote2, repolog
 from .client import SeafileAPIError, SeafileClient, is_listed_file
+from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
 from .upgrade2 import UpgradeError, Walk, listed_size
 
@@ -68,7 +69,7 @@ def _judge_pack(client: SeafileClient, repo_id: str, base: str, pack: repolog.Pa
     return "absent" if pack.name not in _present(client, repo_id, base) else "damaged"
 
 
-def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "tuple[repolog.Listed, ...]") -> "list[repolog.Listed]":
+def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "Iterable[Any]") -> "list[Any]":          # anything with a ``name`` and a ``sha256``: a list file the head names, or a retired one
     """Those of the list files the head names that cannot be read and hash-checked.  A failed *read* of the server is an error, not damage."""
     bad: list[repolog.Listed] = []
     for listed in lists:
@@ -142,6 +143,23 @@ def _set_aside_seen(client: SeafileClient, repo_id: str, base: str, head: repolo
         raise UpgradeError(str(exc)) from exc
 
 
+def _set_aside_retired(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, gone: "list[repolog.Retired]") -> repolog.Head:
+    """Take retired lists that cannot be read out of the log: a *damaged* list names them, so they are kept and never read again.  What they named stays where it is (a later sweep
+    may take a retired file that nothing names; nothing is deleted by this).  Without it one such list stopped every ``gc`` for good (review of the classes D, I, N, T)."""
+    names = {r.name for r in gone}
+    damaged = lists2.write_list(client, repo_id, base, "damaged", head.top + 1, [f"{lists2.FOLDER}/{n}" for n in sorted(names)])
+
+    def change(parent: "repolog.State | None", seq: int) -> repolog.State:
+        assert parent is not None
+        kept = tuple(r for r in parent.retired if r.name not in names)
+        return replace(parent, retired=kept + (repolog.Retired(damaged[0], damaged[1], "damaged", seq),))
+
+    try:
+        return repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
+    except repolog.OutcomeUnknown as exc:
+        raise UpgradeError(str(exc)) from exc
+
+
 def _scratch_objects(walk: Walk) -> "set[str]":
     if walk.bare is None:
         return set()
@@ -190,7 +208,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
         if salvage.incomplete({name: state.refs[name]}):
             continue
         walked = run_git_checked(["-C", str(salvage.bare), "rev-list", "--objects", state.refs[name]], salvage.env, capture_output=True, text=True)
-        needed |= {line.split()[0] for line in walked.stdout.splitlines() if line.strip()}
+        needed |= {line.split()[0] for line in git_util.lines(walked.stdout) if line.strip()}
         fixed.append(name)
     if not fixed or not (needed - have):
         return [], []
@@ -214,6 +232,15 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             say(f"{what} was missing from this repository and has been written again")
     state = head.state
     index_note = ""
+    broken_retired = _unreadable(client, repo_id, base, [r for r in state.retired if r.kind != "damaged"])
+    if broken_retired:          # first: the rebuild below, and every gc, read the retired lists
+        if dry_run:
+            index_note = f"{len(broken_retired)} retired list(s) cannot be read ({broken_retired[0].name}); repair would set them aside so that gc can go on. "
+        else:
+            head = _set_aside_retired(client, repo_id, base, head, broken_retired)
+            state = head.state
+            index_note = (f"{len(broken_retired)} retired list(s) could not be read and were set aside (kept, never deleted): what they named stays where it is, "
+                          f"and gc goes on, at entry {head.seq}. ")
     broken_indexes = _unreadable(client, repo_id, base, state.indexes)
     if broken_indexes:
         if dry_run:
@@ -289,7 +316,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             if walked[2] != 0:
                 still.append(name)
                 continue
-            needed |= {line.split()[0] for line in walked[0].decode().splitlines() if line.strip()}
+            needed |= {line.split()[0] for line in git_util.lines(walked[0].decode()) if line.strip()}
             repaired.append(name)
         new_packs: list[repolog.Pack] = list(salvaged_packs)
         if needed - have:

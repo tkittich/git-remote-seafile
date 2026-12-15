@@ -12,7 +12,7 @@ import time
 from dataclasses import dataclass, replace
 from typing import Any, Callable
 
-from . import fence2, lists2, payload2, repolog
+from . import fence2, git_util, lists2, numbering, payload2, repolog
 from .client import SeafileClient
 from .client_base import NotAFileError, SeafileAPIError
 
@@ -351,7 +351,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         retired_names |= {n.rsplit("/", 1)[-1] for n in names}
     for entry in client.list_dir(repo_id, f"{base}/objects/pack2", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
-        match = _START.search(name)
+        match = _START.search(numbering.original_of(name) or name)          # ``<pack> (1).idx``: what a retried upload leaves; judged by the upload it copies
         if not match or name in named or name in retired_names or entry.get("type") == "dir":
             continue
         if int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}", report):
@@ -392,7 +392,7 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
             continue
         for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
             name = entry.get("name", "") if isinstance(entry, dict) else ""
-            parsed = payload2.parse_name(name)
+            parsed = payload2.parse_name(numbering.original_of(name) or name)
             if parsed is None or name in named or name in retired_names or entry.get("type") == "dir":
                 continue
             if parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}", report):
@@ -400,7 +400,7 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
     live_lists = {i.name for i in state.indexes} | {r.name for r in state.retired} | ({state.seen.name} if state.seen else set())          # a list file the head names (an index, any retired list) is never swept
     for entry in client.list_dir(repo_id, f"{base}/{lists2.FOLDER}", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
-        match = re.fullmatch(r"(?:index|removed|replaced|retired|damaged|deleting|seen)-(\d+)-[0-9a-f]{8}", name)
+        match = re.fullmatch(r"(?:index|removed|replaced|retired|damaged|deleting|seen)-(\d+)-[0-9a-f]{8}", numbering.original_of(name) or name)
         if match and name not in live_lists and name not in retired_names and int(match.group(1)) < state.floor \
                 and _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{name}", report):
             report.swept += 1
@@ -544,7 +544,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
         tips = sorted(t for t in set(state.refs.values()) if t in everything)
         reach = run_git_checked(["-C", str(walk.bare), "rev-list", "--objects", "--missing=allow-any", "--stdin"], walk.env,
                                 input="\n".join(tips) + "\n", capture_output=True, text=True)
-        live = {line.split()[0] for line in reach.stdout.splitlines() if line.strip()}
+        live = {line.split()[0] for line in git_util.lines(reach.stdout) if line.strip()}
         unreachable = everything - live
         if not unreachable:
             say("Every object in the repository is reached by a branch or tag: nothing to move.")

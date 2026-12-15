@@ -373,5 +373,18 @@ class TestBareHostIsAHost(unittest.TestCase):
                 parse_seafile_url(url)
 
 
+
+class TheExplicitFormKeepsWhatTheBareFormKeeps(unittest.TestCase):
+    """Review of the classes P (W154): ``seafile://https://h/code/project#2`` named ``/project`` and a push went there, the bare form named ``/project#2``."""
+
+    def test_a_suffix_is_refused_not_dropped(self):
+        for url in ("seafile://https://h.example/code/project#2", "seafile://https://h.example/code/c?d", "seafile://https://h.example/code/p;x", "seafile://https://h.example/lib#1/repo"):
+            with self.subTest(url=url), self.assertRaises(ValueError) as caught:
+                parse_seafile_url(url)
+            self.assertIn("%23", str(caught.exception))
+
+    def test_written_as_an_escape_it_is_the_place_itself(self):
+        self.assertEqual(parse_seafile_url("seafile://https://h.example/code/a%23b").repo_path, "/a#b")
+
 if __name__ == "__main__":
     unittest.main()

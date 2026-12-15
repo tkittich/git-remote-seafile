@@ -129,5 +129,19 @@ class RealGitSendsOnlyWhatIsClassified(unittest.TestCase):
         self.assertTrue({"capabilities", "list", "fetch", "push"} <= seen_commands, f"the capture saw too little: {sorted(seen_commands)}")
 
 
+class ASourceThatHoldsAColon(unittest.TestCase):
+    """Review of the classes J (W153): git splits a refspec at the last colon; the helper split at the first and answered an error for a ref git does not know,
+    so ``git push`` printed a warning, "Everything up-to-date", and exited 0 with nothing pushed."""
+
+    def test_the_source_is_everything_before_the_last_colon(self):
+        from git_remote_seafile.helper import RemoteHelper
+
+        for spec, expected in ((":/second:refs/heads/topic", (False, ":/second", "refs/heads/topic")),
+                               ("+HEAD@{2099-01-01 10:00}:refs/heads/topic3", (True, "HEAD@{2099-01-01 10:00}", "refs/heads/topic3")),
+                               ("main:refs/heads/main", (False, "main", "refs/heads/main"))):
+            self.assertEqual(RemoteHelper._split_spec(object(), spec), expected)       # type: ignore[arg-type]
+            self.assertEqual(RemoteHelper._spec_destination(spec), expected[2])
+
+
 if __name__ == "__main__":
     unittest.main()

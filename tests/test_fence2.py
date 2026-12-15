@@ -208,6 +208,16 @@ class StrayTests(FenceCase):
         self.assertIn("older version of git-remote-seafile wrote into this repository", done.stderr)
         self.assertEqual(self.files, before)
 
+    def test_an_empty_numbered_copy_of_the_heads_folder_is_clutter_and_a_filled_one_is_not(self):
+        """Review of the classes C, N (W160): two first pushers at once leave ``refs/heads (1)``; every push then refused, and the advised ``upgrade`` changed nothing."""
+        self.push()
+        self.stub.explicit_dirs = True
+        self.addCleanup(setattr, self.stub, "explicit_dirs", False)
+        self.client.mkdir_p(self.rid, f"{REPO}/refs/heads (1)")
+        self.assertEqual(fence2.strays(self.client, self.rid, REPO), [])
+        self.files[f"{REPO}/refs/heads (1)/main"] = b"a" * 40 + b"\n"
+        self.assertEqual(fence2.strays(self.client, self.rid, REPO), ["refs/heads (1)"])
+
     def test_a_tag_folder_stops_the_push_too(self):
         self.push()
         self.files[f"{REPO}/refs/tags/v1"] = b"a" * 40 + b"\n"

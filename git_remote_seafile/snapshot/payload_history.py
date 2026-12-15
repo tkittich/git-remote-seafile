@@ -5,6 +5,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from .. import git_util
 from . import common
 from . import gitrun
 from . import payload_manifest
@@ -40,7 +41,7 @@ def _manifest_paths(repo: Path, cwd: Path, commits: "set[str]") -> "set[str]":
     specs = "".join(f"{c}:{payload_upload.PAYLOAD_MANIFEST}\n" for c in sorted(commits))
     checked = gitrun.git(repo, None, ["cat-file", "--batch-check"], cwd=cwd, stdin=specs).stdout
     paths: set[str] = set()
-    for oid in sorted({line.split()[0] for line in checked.splitlines()
+    for oid in sorted({line.split()[0] for line in git_util.lines(checked)
                        if len(line.split()) == 3 and line.split()[1] == "blob"}):
         try:
             data = json.loads(gitrun.git(repo, None, ["cat-file", "blob", oid], cwd=cwd).stdout)

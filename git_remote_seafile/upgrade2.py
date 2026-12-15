@@ -604,6 +604,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         stuck = fence2.lock_file_problem(client, repo_id, base)          # before the ticket, which does not run out: and `--dry-run` must say it too
         if stuck:
             raise UpgradeError(f"not started: {stuck}")
+        if packs and not (seen_refs or seen_side):          # the same refusal as after the rename, said before the ticket: it locked everyone out, made a backup copy each run, and then stopped (review of the classes A, B, C, S, X)
+            raise UpgradeError("not started: the repository has packfiles and no branch or tag, which the upgrade cannot judge; run 'git-remote-seafile doctor <url>'. Nothing was changed")
         if check_only:
             for warning in warnings:
                 say(f"Warning: {warning}.")
