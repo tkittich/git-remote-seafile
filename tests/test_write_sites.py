@@ -53,7 +53,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str, str]] = {
     ("git_remote_seafile/blob/store.py", "lock"): (1, READ_BACK, "the marker is read back and must carry the lock"),
     ("git_remote_seafile/blob/store.py", "_write_marker"): (1, READ_BACK, "the marker is read back: a lost first-put race leaves the winner's marker under the name"),
     ("git_remote_seafile/blob/store.py", "_upload_temporary"): (1, LATER, "an upload under a temporary name that is hashed on the way out; the caller renames it and lists the object at its size, and a miss costs one upload"),
-    ("git_remote_seafile/blob/batch_put.py", "upload"): (1, LATER, "the staged files are listed (and hashed when verifying) before the move; a move that did not land leaves the digest absent for the presence proof every put runs before it records a layer"),
+    ("git_remote_seafile/blob/batch_put.py", "_move_into_place"): (1, LATER, "the staged files are listed (and hashed when verifying) before the move; a move that did not land leaves the digest absent for the presence proof every put runs before it records a layer"),
     ("git_remote_seafile/blob/batch_put.py", "move_folder"): (1, LATER, "the same call, seen again as the inner function"),
 }
 

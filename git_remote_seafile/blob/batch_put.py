@@ -79,31 +79,7 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
         if store.verify_by_download:
             got = transfer.Zip(client).fetch(repo, staging, [(d, sizes[d]) for d in landed])
             landed = [d for d in landed if d in got and hashlib.sha256(got[d]).hexdigest() == d]
-        groups: "dict[str, list[str]]" = {}
-        for digest in landed:
-            groups.setdefault(store.blob_dir(digest), []).append(digest)
-        failed = [0]
-        reasons: "list[str]" = []
-        client.mkdir_many(repo, f"{store.root}/{store.OBJECTS}", [folder.rpartition("/")[2] for folder in sorted(groups)])
-
-        def move_folder(item: "tuple[str, list[str]]") -> None:
-            folder, digests = item
-            for i in range(0, len(digests), PARTS):
-                if failed[0] >= MOVE_FAILURES:
-                    return                                          # a server that refuses every move is not asked 256 times
-                try:
-                    client.move_entries(repo, staging, digests[i:i + PARTS], folder)
-                except SeafileAPIError as exc:          # counted: the single path takes what is not moved, and it is said below
-                    reasons.append(str(exc))
-                    failed[0] += 1
-                    continue
-                moved.extend(digests[i:i + PARTS])
-                writer.status(f"putting small files in place: {len(moved):,} of {len(landed):,}")
-                failed[0] = 0
-
-        _server_writes(sorted(groups.items()), move_folder)          # a few at a time, adaptively (BACKLOG 11l)
-        if reasons:
-            why = why or reasons[0]
+        why = _move_into_place(writer, staging, landed, moved) or why
     except SeafileAPIError as exc:
         why = str(exc)                                             # the single path takes what is not there
     finally:
@@ -111,6 +87,35 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
     if len(moved) < len(items):                                    # said, not silent: the rest goes one request a file
         writer.notes.append(f"Note: {len(items) - len(moved):,} of {len(items):,} small files could not be sent in batches" + (f" ({why[:120]})" if why else "") + "; they go one at a time, which is slower")
     return moved
+
+
+def _move_into_place(writer: Any, staging: str, landed: "list[str]", moved: "list[str]") -> str:
+    """Move the *landed* digests from *staging* into their folders, adding to *moved* as they go; returns why the first refused move failed, or ``""``."""
+    store, client, repo = writer.store, writer.client, writer.repo
+    groups: "dict[str, list[str]]" = {}
+    for digest in landed:
+        groups.setdefault(store.blob_dir(digest), []).append(digest)
+    failed = [0]
+    reasons: "list[str]" = []
+    client.mkdir_many(repo, f"{store.root}/{store.OBJECTS}", [folder.rpartition("/")[2] for folder in sorted(groups)])
+
+    def move_folder(item: "tuple[str, list[str]]") -> None:
+        folder, digests = item
+        for i in range(0, len(digests), PARTS):
+            if failed[0] >= MOVE_FAILURES:
+                return                                          # a server that refuses every move is not asked 256 times
+            try:
+                client.move_entries(repo, staging, digests[i:i + PARTS], folder)
+            except SeafileAPIError as exc:          # counted: the single path takes what is not moved, and it is said below
+                reasons.append(str(exc))
+                failed[0] += 1
+                continue
+            moved.extend(digests[i:i + PARTS])
+            writer.status(f"putting small files in place: {len(moved):,} of {len(landed):,}")
+            failed[0] = 0
+
+    _server_writes(sorted(groups.items()), move_folder)          # a few at a time, adaptively (BACKLOG 11l)
+    return reasons[0] if reasons else ""
 
 
 def _batches(items: "list[tuple[Any, str, int]]", limit: int = 0) -> "list[list[tuple[Any, str, int]]]":

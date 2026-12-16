@@ -73,6 +73,15 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - **A branch that needs what an older cleanup had set aside (`objects/aside/`) is whole after `upgrade`,** not recorded as broken. Without a server `Date` header nothing is deleted by age, and `payload gc --payload-delete` says again when it has no record of an earlier run.
 - **Failures that looked like success:** `repair` exits 1 when a branch is still unreadable; an upload counts only when the server's reply names what it stored; `sfblob` stops on a list of stores, list of roots or root marker it cannot read, instead of reading it as empty; the snapshot tool warns about a `.git` pointer that names nothing, and its large-file report no longer fails over a vault that is only behind the remote. In `sfblob`: `--exclude` covers a file named on the command line; warnings are in the `--json` document (`messages`); a put says what it could not check; `upgrade --forget-pins` keeps a pin unless what it names has a name or is confirmed gone.
 
+## [0.12.0rc11] - 2026-12-17
+
+The open items of review round 8.
+
+- `upgrade` taking in an older version's late write no longer copies again the old packs that a `gc` had merged away, unless a taken-in branch needs one of them.
+- `doctor` says how large the repository's log is; nothing removes old entries yet.
+- `sfblob upgrade` asks the quota before its backup copy, and a dry run says so too, instead of failing part way through the copy.
+- A batched `sfblob put` that falls back to one request a file, because the server refused to move the files, says why.
+
 ## [0.12.0rc10] - 2026-12-16
 
 After the round-9 review of rc9 and the review of the report refactor:
@@ -2781,6 +2790,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0rc11]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc10...0.12.0rc11
 [0.12.0rc10]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc9...0.12.0rc10
 [0.12.0rc9]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc8...0.12.0rc9
 [0.12.0rc8]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc7...0.12.0rc8
