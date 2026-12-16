@@ -697,6 +697,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             return "Another machine finished the upgrade first: nothing more to do here."
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
+        except repolog.LogError as exc:          # after the ticket: the refusal says how the lock-out is lifted
+            raise UpgradeError(f"{exc}{_lockout_note(client, repo_id, base)}") from exc
         text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len({**packs, **aside})} packfile(s); older versions are locked out."
         if side:
             text += f" {len(side)} differing value(s) were kept as {', '.join(sorted(side))}."
@@ -808,6 +810,8 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             return "Already taken in: another machine did it first, nothing more to do here."
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
+        except repolog.LogError as exc:          # the lock-out ticket is already there: the refusal says how it is lifted
+            raise UpgradeError(f"{exc}{_lockout_note(client, repo_id, base)}") from exc
         broken_now = [n for n in placed if n in won.state.broken]
         text = f"Taken in: {len(placed)} value(s) an older version wrote, kept as {', '.join(sorted(placed)) or 'nothing new'}."
         if broken_now:

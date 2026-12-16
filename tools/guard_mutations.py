@@ -306,6 +306,7 @@ M = [
     ('git_remote_seafile/report.py', '            if self._open_error:', '            if False:', 'tests.test_snapshot_runreport.JsonTests.test_a_wrapped_error_keeps_its_paths_in_the_document'),
     ('git_remote_seafile/snapshot/runreport.py', '            self._report.observe(line)', '            pass', 'tests.test_snapshot_runreport.ExitCodeTests.test_exit_warnings_turns_a_completed_run_with_a_warning_into_three'),
     ('git_remote_seafile/gc2.py', 'folder_path = f"{base}/{payload2.TEMP_FOLDER}"', 'folder_path = base or "/"', 'tests.test_round3_format.TemporariesLiveInTheirOwnFolder.test_what_is_below_the_floor_in_the_folder_goes_and_nothing_else_anywhere'),
+    ('git_remote_seafile/repolog.py', '        if present.get(pack.name) != pack.size:', '        if present.get(pack.name) != pack.size or f"{pack.name[:-5]}.idx" not in present:', 'tests.test_upgrade_unhappy.APackWithoutItsIndex.test_it_upgrades_and_the_pack_is_read'),
 ]
 
 only = sys.argv[1:]

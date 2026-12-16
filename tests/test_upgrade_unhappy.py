@@ -33,6 +33,18 @@ class Unhappy(UpgradeCase):
         return failed, "\n".join(said)
 
 
+class APackWithoutItsIndex(Unhappy):
+    """Round 9 (Opus F2): the pack gate asked for the ``.idx``, which an upgrade does not copy when the old pack has none: refused after the ticket, on every rerun."""
+
+    def test_it_upgrades_and_the_pack_is_read(self):
+        for name in [n for n in self.files if n.startswith(f"{REPO}/objects/pack/") and n.endswith(".idx")]:
+            del self.files[name]
+        self.assertIn("Upgraded:", self.go())
+        head = repolog.read_head(self.client, self.rid, REPO)
+        assert head is not None
+        self.assertEqual((head.seq, len(head.state.packs) > 0, head.state.broken), (0, True, ()))
+
+
 class PacksAndNoRefs(Unhappy):
     """Review of the classes X (W155): the upgrade took the lock-out ticket and made a backup copy, and only then refused; every rerun did it again."""
 
