@@ -70,6 +70,7 @@ class _Plan:
     skipped: "list[str]" = field(default_factory=list)
     special: "set[str]" = field(default_factory=set)                      # of those skipped: not links but pipes, devices or sockets (the note says which)
     nested: "list[str]" = field(default_factory=list)
+    nested_at: "list[str]" = field(default_factory=list)                  # the stored names of those folders
     bytes: int = 0
     excluded: "list[str]" = field(default_factory=list)
     matched: "set[str]" = field(default_factory=set)                      # the --exclude patterns that left something out
@@ -169,6 +170,25 @@ def _hides(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> "lis
     return out
 
 
+def _left_out_hidden(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", fold: bool) -> "list[str]":
+    """A stored file a folder put hides because it *left it out*, not because it is gone: the person still has it, so it is said by name whatever share of the folder it is (W167)."""
+    def key(path: str) -> str:
+        return _nfc(path).casefold() if fold else _nfc(path)
+
+    mine = {key(sp.path) for sp in plan.specs}
+    complete = [key(c) for c in plan.complete]
+    gone = [(path, key(path)) for path in sorted(view) if key(path) not in mine and any(key(path) == c or key(path).startswith(c + "/") for c in complete)]
+    out: "list[str]" = []
+    for why, left in (("left out by --exclude", plan.excluded), ("a symlink or not a regular file", plan.skipped), ("under a folder that is its own root", plan.nested_at)):
+        tops = [key(x) for x in left]
+        hidden = [path for path, k in gone if any(k == top or k.startswith(top + "/") for top in tops)]
+        if hidden:
+            more = f" and {len(hidden) - 5} more" if len(hidden) > 5 else ""
+            out.append(f"{', '.join(hidden[:5])}{more}: stored before and now {why}, so this put hides {'it' if len(hidden) == 1 else 'them'} from the view; "
+                       "still stored: sfblob ls PATH --at 30d")
+    return out
+
+
 def _check_child(m: Machine, entry: "dict[str, Any]", here: str, component: str, full: str) -> None:
     """A walked entry is checked like the typed top: a stored name must be storable, and in a personal store nothing directly under home may start with ``+`` (that is the tool's: round 24, C1)."""
     try:
@@ -237,6 +257,7 @@ def _plan_put(m: Machine, entry: "dict[str, Any]", typed: "list[str]", exclude: 
                     if inner is not None:
                         if nested is not None and (own_root is None or nested != own_root[0] or os.path.realpath(full) != str(own_root[1])):
                             plan.nested.append(f"{sub} is its own root +{nested}: put it separately")
+                            plan.nested_at.append(sub)
                             continue
                     keep.append(d)
                     if _is_place(top) and here == top:
@@ -325,8 +346,10 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     with progress.Heartbeat(p.progress) as beat:
         try:
             st0 = writer.read_store()
-        except (StoreError, SeafileAPIError):
+        except (StoreError, SeafileAPIError) as exc:
             st0 = None
+            if plan.complete:                                               # what this put hides is judged against that read: not judged is said
+                p.note(f"Note: what the store holds could not be read first ({exc}), so files this put hides from the view are not named")
         if st0 is not None:
             view0 = st0.view_entries()
             beat.set(f"reading {_n(len(plan.specs), 'file')}, {_size(plan.bytes)}")
@@ -339,7 +362,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 old = _store_made_by_011(store)
                 if old:
                     p.note(f"Note: this store was made by 0.11 ({old}): its objects have no names here yet, and this put is the first name; `sfblob upgrade` names them (nothing of theirs is lost or changed)")
-            for w in _hides(view0, plan):
+            for w in (*_left_out_hidden(view0, plan, m.flavor == "windows"), *_hides(view0, plan)):
                 p.note(f"Warning: {w}")
             try:                                                            # say whose version this put replaces (told, not blocked): two machines of one account stay silent, another account is named
                 for w in replaced_versions(store, st0, plan.specs, _me(store), known=known):

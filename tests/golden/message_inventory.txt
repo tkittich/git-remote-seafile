@@ -8,6 +8,7 @@ blob/cli_put.py:cmd_put | Note | p.note | and {} more were skipped,
 blob/cli_put.py:cmd_put | Note | p.note | left out by --exclude: {}
 blob/cli_put.py:cmd_put | Note | p.note | some paths are in no
 blob/cli_put.py:cmd_put | Note | p.note | this store was made by
+blob/cli_put.py:cmd_put | Note | p.note | what the store holds could
 blob/cli_put.py:cmd_put | Note | p.note | {}
 blob/cli_put.py:cmd_put | Note | p.note | {} is
 blob/cli_put.py:cmd_put | Warning | p.note | the layer is stored, but

@@ -100,6 +100,43 @@ class TheRepeats(_Cli):
         self.assertEqual(code, 0, err)
         self.assertIn("this put hides 3 of 4", err)
 
+    def test_a_folder_put_says_which_stored_file_it_hides_because_it_left_it_out(self):
+        """W167: under half of the folder, so the "hides N of M" warning is silent; the file is still on disk, so the person has no reason to think it went."""
+        for i in range(4):
+            self.write(f"d/f{i}.txt", b"x" * (i + 1))
+        self.write("d/sub/deep.txt", b"deep")
+        self.write("d/other/o.txt", b"o")
+        self.write("d/gone.txt", b"g")
+        self.ok("put", "d")
+        (self.home / "d" / "gone.txt").unlink()                  # really gone: a folder put mirrors it, and that is not said file by file
+        code, _o, err = self.sf("put", "d", "--exclude", "f0.txt", "--exclude", "sub")
+        self.assertEqual(code, 0, err)
+        self.assertIn("Warning: d/f0.txt, d/sub/deep.txt: stored before and now left out by --exclude, so this put hides them from the view", err)
+        self.assertNotIn("gone.txt", err)
+        self.assertNotIn("d/other", err)
+        code, _o, err = self.sf("put", "d", "--exclude", "f0.txt", "--exclude", "sub")
+        self.assertNotIn("stored before", err)                   # already hidden: nothing new to say
+
+    def test_a_folder_put_says_a_stored_file_it_hides_because_it_is_now_a_link_or_another_root(self):
+        import os
+        self.write("d/keep.txt", b"k")
+        self.write("d/a.txt", b"a")
+        self.write("d/inner/b.txt", b"b")
+        self.ok("put", "d")
+        self.write("d/inner/.sfblob", b"# sfblob root v1\nroot: other\n")
+        linked = True
+        (self.home / "d" / "a.txt").unlink()
+        try:
+            os.symlink(self.home / "d" / "keep.txt", self.home / "d" / "a.txt")
+        except (OSError, NotImplementedError):
+            linked = False
+            (self.home / "d" / "a.txt").write_bytes(b"a")
+        code, _o, err = self.sf("put", "d")
+        self.assertEqual(code, 0, err)
+        self.assertIn("d/inner/b.txt: stored before and now under a folder that is its own root", err)
+        if linked:
+            self.assertIn("d/a.txt: stored before and now a symlink or not a regular file", err)
+
     def test_init_with_no_address_lists_the_libraries(self):
         m = overlay_cli.Machine(home=self.home, config_dir=self.home / "cfg", cache_dir=self.home / "c", libraries=lambda: ["Alpha", "Beta"])
         code, out, _e = self.sf("init", machine=m)

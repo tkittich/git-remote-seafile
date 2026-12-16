@@ -7,15 +7,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-Since 0.12.0rc9 (not yet in a release candidate):
-
-- **`gc` no longer touches the top of a library used as a repository:** temporaries live in the repository's `grs-tmp` folder, the only place swept by a name's shape (rc9 could delete a `tmp-<n>-*` folder of yours at a library's root).
-- **`upgrade`:** an old packfile without its index no longer stops it after locking older versions out; the lock file is judged even while a ticket is held; a refusal at the entry says how the lock-out is lifted.
-- **Format:** a retired record's `at` is stamped again when its clock restarts; a newer writer's form of it is not damage; `seen` follows the record rule; a list's `x` must be an object; `unread_before` is on the format page.
-- **Commands:** one report decides each command's exit code and words. A reader that closes the pipe (`gc ... | head`) no longer ends the command; each output stream keeps its own wrapped warnings in `--json`; a progress line is written at once, so a `>log 2>&1` file now shows lines in the order they happened.
-- Smaller: `--default-excludes` keeps a virtualenv too when it cannot tell; a log refusal stops `gc` rather than becoming a note; uploads that a set-aside list keeps from being swept are said.
-
-
 ### 0.12 (the new repository format; breaks compatibility with 0.11 and earlier)
 
 Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed here. Coming from 0.11: 0.11 lacks the fixes of 0.10.8 to 0.10.23, the branch-folder loss of 0.10.9 included, so read their entries too. Every fix of 0.10.8 to 0.10.23 applies to 0.12 too, or the code it fixed is gone (the lock, `gc --prune`, `--payload-view`, set-aside large files).
@@ -81,6 +72,17 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - **Before the format freezes:** a pruned log, a newer shape of a field and a damaged entry at the log's base are each said for what they are. Also fixed: the first-push server test on a dropped link, a fetch with very many branches, silent failed deletes in `gc`, another account's empty folders from `sfblob get`, backup copies hidden by a deleted first one, the shared wait after a 429, and unbatched large moves.
 - **A branch that needs what an older cleanup had set aside (`objects/aside/`) is whole after `upgrade`,** not recorded as broken. Without a server `Date` header nothing is deleted by age, and `payload gc --payload-delete` says again when it has no record of an earlier run.
 - **Failures that looked like success:** `repair` exits 1 when a branch is still unreadable; an upload counts only when the server's reply names what it stored; `sfblob` stops on a list of stores, list of roots or root marker it cannot read, instead of reading it as empty; the snapshot tool warns about a `.git` pointer that names nothing, and its large-file report no longer fails over a vault that is only behind the remote. In `sfblob`: `--exclude` covers a file named on the command line; warnings are in the `--json` document (`messages`); a put says what it could not check; `upgrade --forget-pins` keeps a pin unless what it names has a name or is confirmed gone.
+
+## [0.12.0rc10] - 2026-12-16
+
+After the round-9 review of rc9 and the review of the report refactor:
+
+- **`gc` no longer touches the top of a library used as a repository:** temporaries live in the repository's `grs-tmp` folder, the only place swept by a name's shape (rc9 could delete a `tmp-<n>-*` folder of yours at a library's root).
+- **`upgrade`:** an old packfile without its index no longer stops it after locking older versions out; the lock file is judged even while a ticket is held; a refusal at the entry says how the lock-out is lifted.
+- **Format:** a retired record's `at` is stamped again when its clock restarts; a newer writer's form of it is not damage; `seen` follows the record rule; a list's `x` must be an object; `unread_before` is on the format page.
+- **Commands:** one report decides each command's exit code and words. A reader that closes the pipe (`gc ... | head`) no longer ends the command; each output stream keeps its own wrapped warnings in `--json`; a progress line is written at once, so a `>log 2>&1` file now shows lines in the order they happened.
+- Smaller: `--default-excludes` keeps a virtualenv too when it cannot tell; a log refusal stops `gc` rather than becoming a note; uploads that a set-aside list keeps from being swept are said.
+- **`sfblob put FOLDER` names a stored file it hides because it left it out** (excluded, now a symlink or not a regular file, or under a folder that became its own root), and says when it could not look.
 
 ## [0.12.0rc9] - 2026-12-16
 
@@ -2778,6 +2780,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0rc10]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc9...0.12.0rc10
 [0.12.0rc9]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc8...0.12.0rc9
 [0.12.0rc8]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc7...0.12.0rc8
 [0.12.0rc7]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc6...0.12.0rc7
