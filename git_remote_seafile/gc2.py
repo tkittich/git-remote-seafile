@@ -362,6 +362,8 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     retired_names: set[str] = set()
     lists = _listed_names(client, repo_id, base, head.state)
     guard = _unread_before(client, repo_id, base, head.state) if lists is not None else 0
+    if guard:          # a leak, never a loss, but never silent: it stays for as long as the damaged list is kept (round 9, Opus)
+        report.wait(f"uploads that started before entry {guard} are never swept: lists that repair set aside named files nobody can read now")
     if lists is None:          # the head changed when the floor rose, and a list of the new one could not be read: that proves nothing (review C2 of the second reviewer)
         report.note("a retired list could not be read after the floor was raised, so nothing was swept in this run")
         return
@@ -509,6 +511,8 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
 
         try:
             repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
+        except (repolog.NewerFormat, repolog.LogRolledBack):
+            raise          # a newer repository or a restored library is not a note about this merge: the run stops and says it (round 9, Opus)
         except RuntimeError as exc:
             report.note(str(exc))
             return
@@ -623,6 +627,8 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
 
         try:
             repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
+        except (repolog.NewerFormat, repolog.LogRolledBack):
+            raise          # as in the merge above
         except RuntimeError as exc:
             report.note(str(exc))
             return

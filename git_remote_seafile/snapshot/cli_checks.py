@@ -307,8 +307,12 @@ def resolve_snapshot_settings(
             if tracked is None:
                 tracked = stage.source_tracked_paths(source)
             held = next((path for path in tracked if stage.exclude_matches(path, literal_exclude(venv))), None)          # the matcher that will exclude it: case and Unicode form included (round 8, R5-4d)
+            if held is None and embedded.CANNOT_TELL in tracked:          # cannot tell what is tracked means keep, here as for the recommended names (round 9, Opus)
+                held = embedded.CANNOT_TELL
             if held is not None:          # as for the recommended names: committed files are not "reproducible output" (review of the classes K)
-                print(f"Note: --default-excludes keeps '{venv}' for this run: the source's own git repository tracks {held!r}, and a backup that drops committed "
+                why = ("the tree could not be looked through for repositories in time, so it cannot be told what they track" if held == embedded.CANNOT_TELL
+                       else f"the source's own git repository tracks {held!r}")
+                print(f"Note: --default-excludes keeps '{venv}' for this run: {why}, and a backup that drops committed "
                       f"source is not a backup. Pass --exclude '{venv}' to leave it out anyway.", flush=True)
                 continue
             pattern = literal_exclude(venv)

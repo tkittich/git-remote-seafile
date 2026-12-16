@@ -312,6 +312,10 @@ M = [
     ('git_remote_seafile/repolog.py', 'for item in body["retired"] if write <= WRITE_SUPPORTED else ():', 'for item in body["retired"]:', 'tests.test_round3_format.WhatTheFrozenFieldsMean.test_a_newer_writers_time_is_not_damage', 'error_ok'),
     ('git_remote_seafile/repolog.py', '        return Listed(value["name"], value["sha256"], _kept(value))', '        return Listed(value["name"], value["sha256"])', 'tests.test_round3_format.WhatTheFrozenFieldsMean.test_seen_takes_x_and_an_unknown_key_in_it_is_newer_not_damaged'),
     ('git_remote_seafile/lists2.py', ' or not isinstance(body.get(repolog.EXTENSION, {}), dict):', ':', 'tests.test_round3_format.WhatTheFrozenFieldsMean.test_a_list_whose_x_is_not_an_object_is_damaged'),
+    ('git_remote_seafile/snapshot/cli_checks.py', '            if held is None and embedded.CANNOT_TELL in tracked:          # cannot tell what', '            if False:          # cannot tell what', 'tests.test_snapshot_tool.WarningAndTipTests.test_when_the_repositories_could_not_be_looked_through_a_virtualenv_is_kept_and_nothing_is_offered'),
+    ('git_remote_seafile/snapshot/first_run.py', '    if embedded.CANNOT_TELL in tracked:', '    if False:', 'tests.test_snapshot_tool.WarningAndTipTests.test_when_the_repositories_could_not_be_looked_through_a_virtualenv_is_kept_and_nothing_is_offered'),
+    ('git_remote_seafile/gc2.py', '        except (repolog.NewerFormat, repolog.LogRolledBack):\n            raise          # a newer', '        except OSError:\n            raise          # a newer', 'tests.test_repair2.Repair2Tests.test_a_merge_that_meets_a_newer_repository_stops_and_says_it'),
+    ('git_remote_seafile/gc2.py', '    if guard:          # a leak', '    if False:          # a leak', 'tests.test_repair2.Repair2Tests.test_a_retired_list_that_is_gone_stops_gc_until_repair_sets_it_aside'),
 ]
 
 only = sys.argv[1:]

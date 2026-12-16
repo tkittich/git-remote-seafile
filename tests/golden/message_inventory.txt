@@ -126,8 +126,8 @@ fence2.py:put_back | Note | stderr | {}, so it was left
 gc2.py:_delete | Note | stdout | {} could not be deleted
 gc2.py:_delete_batches | Note | stdout | {} could not be listed
 gc2.py:_delete_batches | Note | stdout | {} file(s) of {} could
-gc2.py:_sweep_adopt_folders | Note | stdout | {} could not be listed
 gc2.py:_sweep_large_files | Note | stdout | the large-file indexes could not
+gc2.py:_sweep_temporaries | Note | stdout | {} could not be listed
 gc2.py:forget | Note | stdout | a retired list could not
 gc2.py:forget | Note | stdout | the large-file indexes could not
 gc2.py:forget | Note | stdout | the list file {} could

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Callable, Mapping
 
 from . import common
+from . import embedded
 from . import gitrun
 from . import stage
 from . import payload_restore
@@ -135,6 +136,8 @@ def reproducible_candidates(source: Path) -> list[tuple[str, int | None]]:
     the measurement ran out of time.
     """
     tracked = stage.source_tracked_paths(source)
+    if embedded.CANNOT_TELL in tracked:          # nothing can be offered as untracked: --default-excludes would keep it all, and recommending it would go round in a circle (round 9, Opus)
+        return []
     deadline = time.monotonic() + _MEASURE_SECONDS
     found: list[tuple[str, int | None]] = []
     root = str(source)

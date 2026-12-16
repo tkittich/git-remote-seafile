@@ -150,6 +150,21 @@ class Repair2Tests(unittest.TestCase):
         self.assertEqual([r.kind for r in self.head().state.retired], ["damaged"])
         after = gc2.gc(self.client, self.rid, REPO)
         self.assertFalse(any("could not be read" in note for note in (after.notes or [])), after.notes)
+        import time
+        swept = gc2.Report()
+        repolog.commit(self.client, self.rid, REPO, lambda state: state)          # an entry to raise the floor over
+        gc2.sweep(self.client, self.rid, REPO, swept, now=time.time() + 400 * gc2.DAY)
+        self.assertTrue(any("are never swept" in line for line in (swept.waiting or [])), f"a guard that leaves orphans is said (round 9): {swept}")
+
+    def test_a_merge_that_meets_a_newer_repository_stops_and_says_it(self):
+        """Round 9 (Opus): gc's ``except RuntimeError`` turned every log refusal into a Note and went on."""
+        from git_remote_seafile import gc2
+
+        def refuses(*args, **kwargs):
+            raise repolog.NewerFormat("a newer writer")
+
+        with patch.object(repolog, "commit", refuses), self.assertRaises(repolog.NewerFormat):
+            gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10**12, max_pack_bytes=None, say=lambda t: None)
 
     def test_a_retired_list_that_cannot_be_read_is_said(self):
         from git_remote_seafile import repair2

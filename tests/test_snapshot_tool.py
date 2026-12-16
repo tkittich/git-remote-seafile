@@ -1878,6 +1878,19 @@ class WarningAndTipTests(_SnapshotFixture):
         rc, out, err = self.snapshot("--dry-run")
         self.assertIn("--exclude '.venv-audit'", out)
 
+    def test_when_the_repositories_could_not_be_looked_through_a_virtualenv_is_kept_and_nothing_is_offered(self):
+        """Round 9 (Opus): the venv branch ignored the walk's "cannot tell", and the first-run offer recommended what --default-excludes would not do."""
+        from git_remote_seafile.snapshot import embedded, first_run, stage
+        venv = self.code / ".venv-audit"
+        (venv / "Lib").mkdir(parents=True)
+        (venv / "pyvenv.cfg").write_bytes(b"home = x\n")
+        (venv / "Lib" / "mod.py").write_bytes(b"x = 1\n")
+        with unittest.mock.patch.object(stage, "source_tracked_paths", lambda _source: [embedded.CANNOT_TELL]):
+            self.assertEqual(first_run.reproducible_candidates(self.code), [])
+            rc, out, err = self.snapshot("--dry-run", "--default-excludes")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("keeps '.venv-audit' for this run: the tree could not be looked through", out)
+
     def test_the_tool_labels_its_messages_in_one_style_and_its_bytes_in_binary_units(self):
         self.assertEqual(snap.human_bytes(1536), "1.5 KiB")
         self.assertEqual(snap.human_bytes(5 * 1024 ** 3), "5.0 GiB")
