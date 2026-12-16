@@ -274,6 +274,9 @@ M = [
     ('git_remote_seafile/snapshot/runreport.py', 'sys.stderr.write("Error: interrupted by a signal\\n")', 'sys.stdout.write("Error: interrupted by a signal\\n")', 'tests.test_message_inventory.TheMessageInventory.test_every_message_site_is_what_the_table_says'),
     ('git_remote_seafile/cli.py', '            print(f"Warning: {text}")\n        elif level == "ok":', '            print(f"Note: {text}")\n        elif level == "ok":', 'tests.test_message_inventory.TheMessageInventory.test_every_message_site_is_what_the_table_says'),
     ('git_remote_seafile/helper.py', 'sys.stderr.write(f"Note: seafile:// remotes do not support this; {text}.\\n")', 'sys.stdout.write(f"Note: seafile:// remotes do not support this; {text}.\\n")', 'tests.test_protocol_purity.TheProtocolChannels.test_the_remote_helper_says_only_protocol_on_stdout_even_when_it_has_notes_to_make'),
+    ('git_remote_seafile/cli.py', '    return 1 if report.notes else 0', '    return 0', 'tests.test_command_outcomes.Outcomes.test_gc_with_a_retired_list_gone'),
+    ('git_remote_seafile/snapshot/runreport.py', 'if rc == EXIT_OK and warnings and args.exit_warnings:', 'if False and warnings and args.exit_warnings:', 'tests.test_snapshot_outcomes.SnapshotOutcomes.test_snapshot_with_a_warning_and_exit_warnings'),
+    ('git_remote_seafile/cli.py', '    return 1 if failed else 0', '    return 0', 'tests.test_command_outcomes.Outcomes.test_upgrade_all_with_a_repository_it_cannot_judge'),
 ]
 
 only = sys.argv[1:]

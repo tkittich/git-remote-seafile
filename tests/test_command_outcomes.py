@@ -249,6 +249,12 @@ class Outcomes(unittest.TestCase):
         self.make_format_1()
         self.run_command("upgrade", "seafile://testlib", "--all", "--yes")
 
+    def test_upgrade_all_with_a_repository_it_cannot_judge(self):
+        from git_remote_seafile import fence2
+        self.make_format_1()
+        self.files[f"{REPO}/{fence2.TICKET_FOLDER}/oldclient.json"] = b"not a ticket"
+        self.run_command("upgrade", "seafile://testlib", "--all", "--yes")
+
     # -- doctor -------------------------------------------------------------------------
 
     def test_doctor_of_a_healthy_repository(self):

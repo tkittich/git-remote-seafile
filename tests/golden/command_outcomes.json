@@ -251,6 +251,13 @@
   "stderr": "",
   "stdout": "Looking for repositories and file stores...\n  seafile://testlib/rep: old format, <n> bytes to copy\nThe upgrades copy <n> bytes inside the library in all.\nChecking seafile://testlib/rep...\n  Reading every packfile and checking every branch...\n  Warning: something was pushed 0 minute(s) ago: make sure nobody is in the middle of work on it.\n  Ready to upgrade: 1 branch(es) and tag(s), 1 packfile(s), <n> bytes; a backup copy of <n> bytes is made first. Nothing was changed.\n1 of 1 would go through. Nothing was changed.\n"
  },
+ "test_upgrade_all_with_a_repository_it_cannot_judge": {
+  "args": "upgrade seafile://testlib --all --yes",
+  "order": "o8",
+  "rc": 1,
+  "stderr": "",
+  "stdout": "Looking for repositories and file stores...\n  seafile://testlib/rep: old format, <n> bytes to copy\nThe upgrades copy <n> bytes inside the library in all.\n[1/1] seafile://testlib/rep\nTesting the server...\nReading every packfile and checking every branch...\nError: seafile://testlib/rep was not converted: not started: the lock ticket /rep/.git-lock.d/oldclient.json cannot be read (JSONDecodeError), so it cannot be told whether an older version is pushing now; if it is stale (an older push that died), delete that ticket file in the library's web interface, then upgrade again\n0 of 1 converted. Not converted: seafile://testlib/rep. Run the same command again when that is put right.\n"
+ },
  "test_upgrade_dry_run_of_an_old_format_repository": {
   "args": "upgrade <url> --dry-run",
   "order": "o3e2o1",
