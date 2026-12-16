@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -344,6 +345,7 @@ class Outcomes(unittest.TestCase):
     def test_login_with_a_user_and_no_name(self):
         self.run_command("login", "--user")
 
+    @unittest.skipUnless(shutil.which("git-lfs"), "without git-lfs the command adds a line saying so")
     def test_lfs_setup_twice_has_nothing_to_change(self):
         self.make_format_2()
         run_helper(["lfs-setup", URL], self.src, self.env)
@@ -372,6 +374,7 @@ class Outcomes(unittest.TestCase):
     def test_desktop_url_with_no_path(self):
         self.run_command("desktop-url")
 
+    @unittest.skipUnless(shutil.which("git-lfs"), "without git-lfs the command adds a line saying so")
     def test_lfs_setup_in_a_repository(self):
         self.make_format_2()
         self.run_command("lfs-setup", URL)

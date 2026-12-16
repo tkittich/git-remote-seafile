@@ -464,7 +464,8 @@ def note_case_rule_unapplied(vault: Path, source: Path,
     if folds is None:
         return
     wanted = "true" if folds else "false"
-    if (vault_config.get("core.ignorecase") or [""])[0] != wanted:
+    # Unset is git's "false": a fresh vault on a case-sensitive volume has no key at all.
+    if (vault_config.get("core.ignorecase") or ["false"])[0] != wanted:
         print("Note: A real run sets core.ignorecase to " + wanted + " for this source; "
               "the preview does not, so its file count may differ from the real run's.",
               file=sys.stderr, flush=True)

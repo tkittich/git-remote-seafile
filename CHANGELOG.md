@@ -81,6 +81,7 @@ The open items of review round 8.
 - `doctor` says how large the repository's log is; nothing removes old entries yet.
 - `sfblob upgrade` asks the quota before its backup copy, and a dry run says so too, instead of failing part way through the copy.
 - A batched `sfblob put` that falls back to one request a file, because the server refused to move the files, says why.
+- `snapshot --dry-run` on Linux no longer says a real run will change `core.ignorecase` when it will not.
 
 ## [0.12.0rc10] - 2026-12-16
 
