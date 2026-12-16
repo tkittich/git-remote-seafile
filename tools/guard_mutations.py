@@ -307,6 +307,7 @@ M = [
     ('git_remote_seafile/snapshot/runreport.py', '            self._report.observe(line)', '            pass', 'tests.test_snapshot_runreport.ExitCodeTests.test_exit_warnings_turns_a_completed_run_with_a_warning_into_three'),
     ('git_remote_seafile/gc2.py', 'folder_path = f"{base}/{payload2.TEMP_FOLDER}"', 'folder_path = base or "/"', 'tests.test_round3_format.TemporariesLiveInTheirOwnFolder.test_what_is_below_the_floor_in_the_folder_goes_and_nothing_else_anywhere'),
     ('git_remote_seafile/repolog.py', '        if present.get(pack.name) != pack.size:', '        if present.get(pack.name) != pack.size or f"{pack.name[:-5]}.idx" not in present:', 'tests.test_upgrade_unhappy.APackWithoutItsIndex.test_it_upgrades_and_the_pack_is_read', 'error_ok'),
+    ('git_remote_seafile/fence2.py', '    path = f"{base}/{LOCK_FILE}"\n    if LOCK_FILE not in _names(client, repo_id, base or "/"):\n        return OldLocks(wait=wait)', '    if wait > 0:\n        return OldLocks(wait=wait)\n    path = f"{base}/{LOCK_FILE}"\n    if LOCK_FILE not in _names(client, repo_id, base or "/"):\n        return OldLocks(wait=wait)', 'tests.test_upgrade_unhappy.AHeldTicketDoesNotHideTheLockFile.test_both_are_judged_before_our_ticket'),
 ]
 
 only = sys.argv[1:]

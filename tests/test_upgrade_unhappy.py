@@ -71,6 +71,22 @@ class AStoppedUpgradeSaysHowItsLockOutIsLifted(Unhappy):
         self.assertIn(f"{fence2.TICKET_NONCE}.json in the library's web interface", str(caught.exception))
 
 
+class AHeldTicketDoesNotHideTheLockFile(Unhappy):
+    """Round 9 (Opus F3): a ticket somebody holds ended the judgement before the lock file, so the dry run said Ready and the real run refused after our ticket."""
+
+    def test_both_are_judged_before_our_ticket(self):
+        import json as _json
+        import time
+        self.files[f"{REPO}/{fence2.TICKET_FOLDER}/other.json"] = _json.dumps({"holding": True, "timestamp": time.time(), "lease": 3600}).encode()
+        self.files[f"{REPO}/{fence2.LOCK_FILE}"] = b"not json"
+        before = dict(self.files)
+        for options in ({"check_only": True}, {}):
+            with self.assertRaises(upgrade2.UpgradeError) as caught:
+                self.go(**options)
+            self.assertIn("cannot be read as a lock", str(caught.exception))
+        self.assertEqual(self.files, before, "no ticket of ours, no copy")
+
+
 class ACorruptOldTicket(Unhappy):
     """Round 8 (R5-3a, R5-3b): the upgrade wrote its permanent ticket, locking older clients out, and only then found it could not wait for a ticket it could not read."""
 

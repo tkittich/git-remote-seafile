@@ -109,14 +109,13 @@ def old_locks(client: SeafileClient, repo_id: str, repo_path: str, now: "float |
                                     "delete that ticket file in the library's web interface, then upgrade again")
         if holding and ends > now:
             wait = max(wait, ends - now)
-    if wait > 0:
-        return OldLocks(wait=wait)
+    # the lock file is judged every time, a held ticket or not: what it refuses must be refused before our ticket, never after the wait (round 9, Opus F3)
     path = f"{base}/{LOCK_FILE}"
     if LOCK_FILE not in _names(client, repo_id, base or "/"):
-        return OldLocks()
+        return OldLocks(wait=wait)
     data = client.get_file_bytes(repo_id, path, max_bytes=65536)
     if data == LOCK_BODY:
-        return OldLocks()
+        return OldLocks(wait=wait)
     try:
         ends = _ends(json.loads(data or b""))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -124,7 +123,7 @@ def old_locks(client: SeafileClient, repo_id: str, repo_path: str, now: "float |
                                 "web interface, then upgrade again")
     if not client.server_time_measured:
         return OldLocks(problem=f"the server sends no Date header, so it cannot be told whether {path} is still held; if no older version is running, delete that file in the library's web interface, then upgrade again")
-    return OldLocks(wait=max(0.0, ends - now))
+    return OldLocks(wait=max(wait, ends - now))
 
 
 def take_lock_file(client: SeafileClient, repo_id: str, repo_path: str) -> "bool | None":
