@@ -1,0 +1,240 @@
+"""What each command says and exits with, for each way a run can end (the golden table before the one-report refactor).
+
+Every scenario runs the real command against the stub server and compares its exit code, standard output and standard error
+with ``tests/golden/command_outcomes.json``.  The table was written on the code *before* the refactor
+(``DESIGN_COMMAND_REPORT.md`` step 0) and is the proof that moving a command onto the report changed nothing: a difference is
+either a bug or a deliberate change, and a deliberate change is a row of ``CHANGES`` below with its reason, never a silent
+rewrite of the file.
+
+Rewrite the table (and read the diff) with ``GRS_GOLDEN_WRITE=1``.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import pathlib
+import re
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import format1  # noqa: E402
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
+
+from git_remote_seafile import repolog, upgrade2  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+GOLDEN = pathlib.Path(__file__).resolve().parent / "golden" / "command_outcomes.json"
+REPO = "/rep"
+URL = f"seafile://testlib{REPO}"
+
+#: scenario name -> why its table row was changed on purpose by the refactor.  Empty means the refactor changed nothing.
+CHANGES: "dict[str, str]" = {}
+
+_MASKS = (
+    (re.compile(r"[0-9a-f]{12,}"), "<hex>"),
+    (re.compile(r"\b\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:?\d\d)?"), "<time>"),
+    (re.compile(r"\b\d+(\.\d+)? ?(seconds|s)\b"), "<n>s"),
+    (re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:(?:\\|/(?!/))[^\s'\"]*|(?<![A-Za-z0-9:])/(?:tmp|var|home|private)/[^\s'\"]*"), "<path>"),
+    (re.compile(r"\(\d+(\.\d+)? [KMG]?i?B\)"), "(<size>)"),
+    (re.compile(r"pack-[0-9a-f]{6,}"), "pack-<hex>"),
+    (re.compile(r"retired-\d+-[0-9a-f]{6,}"), "retired-<n>-<hex>"),
+    (re.compile(r"127\.0\.0\.1:\d+"), "<stub>"),
+)
+
+
+def normalise(text: str) -> str:
+    text = text.replace("\r\n", "\n")
+    for pattern, shown in _MASKS:
+        text = pattern.sub(shown, text)
+    return text
+
+
+def _table() -> "dict[str, dict]":
+    return json.loads(GOLDEN.read_text(encoding="utf-8")) if GOLDEN.exists() else {}
+
+
+_WRITTEN: "dict[str, dict]" = {}
+
+
+class Outcomes(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-outcomes-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+        if os.environ.get("GRS_GOLDEN_WRITE") == "1" and _WRITTEN:
+            GOLDEN.parent.mkdir(exist_ok=True)
+            merged = {**_table(), **_WRITTEN}
+            GOLDEN.write_text(json.dumps(merged, indent=1, sort_keys=True, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    def setUp(self):
+        self.stub.reset()
+        self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        self.rid = self.client.get_repo_id("testlib")
+        self.files = self.stub.files.setdefault(self.rid, {})
+        self.tag = self.id().rsplit(".", 1)[-1]
+        self.src = init_repo(self.work / f"src-{self.tag}", self.env)
+
+    # -- helpers ----------------------------------------------------------------------
+
+    def make_format_2(self) -> None:
+        commit_file(self.src, "a.txt", "one\n", "first", self.env)
+        run_git(["remote", "add", "origin", URL], self.src, self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+
+    def make_format_1(self) -> None:
+        commit_file(self.src, "a.txt", "one\n", "first", self.env)
+        run_git(["remote", "add", "origin", URL], self.src, self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main"])
+
+    def head(self):
+        found = repolog.read_head(self.client, self.rid, REPO)
+        assert found is not None
+        return found
+
+    def lose_the_newest_pack(self) -> str:
+        pack = self.head().state.packs[-1].name
+        del self.files[f"{REPO}/objects/pack2/{pack}"]
+        return pack
+
+    def merge_and_lose_retired_lists(self) -> None:
+        from git_remote_seafile import gc2
+        gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10**12, max_pack_bytes=None, say=lambda t: None)
+        for item in self.head().state.retired:
+            del self.files[f"{REPO}/lists2/{item.name}"]
+
+    def run_command(self, *args: str, cwd: "pathlib.Path | None" = None) -> None:
+        """Run ``git-remote-seafile *args`` and compare (or record) its code, stdout and stderr under this test's name."""
+        done = run_helper(list(args), cwd or self.src, self.env, check=False)
+        seen = {"args": " ".join("<url>" if a == URL else a for a in args), "rc": done.returncode,
+                "stdout": normalise(done.stdout), "stderr": normalise(done.stderr)}
+        if os.environ.get("GRS_GOLDEN_WRITE") == "1":
+            _WRITTEN[self.tag] = seen
+            return
+        table = _table()
+        self.assertIn(self.tag, table, "no golden row: write the table with GRS_GOLDEN_WRITE=1 and read the diff")
+        want = table[self.tag]
+        why = CHANGES.get(self.tag)
+        if why:
+            self.assertNotEqual(seen, want, f"{self.tag} is listed in CHANGES ({why}) but did not change: remove the row")
+            return
+        self.assertEqual(seen, want)
+
+    # -- gc -----------------------------------------------------------------------------
+
+    def test_gc_of_a_healthy_repository(self):
+        self.make_format_2()
+        self.run_command("gc", URL)
+
+    def test_gc_full_of_a_healthy_repository(self):
+        self.make_format_2()
+        self.run_command("gc", URL, "--full")
+
+    def test_gc_with_a_pack_gone(self):
+        self.make_format_2()
+        self.lose_the_newest_pack()
+        self.run_command("gc", URL)
+
+    def test_gc_with_a_retired_list_gone(self):
+        self.make_format_2()
+        self.merge_and_lose_retired_lists()
+        self.run_command("gc", URL)
+
+    def test_gc_of_an_old_format_repository(self):
+        self.make_format_1()
+        self.run_command("gc", URL)
+
+    def test_gc_of_nothing(self):
+        self.run_command("gc", "seafile://testlib/nothing-here")
+
+    def test_gc_with_no_url(self):
+        self.run_command("gc")
+
+    def test_gc_with_two_words(self):
+        self.run_command("gc", URL, "extra")
+
+    # -- repair -------------------------------------------------------------------------
+
+    def test_repair_of_a_healthy_repository(self):
+        self.make_format_2()
+        self.run_command("repair", URL)
+
+    def test_repair_dry_run_of_a_healthy_repository(self):
+        self.make_format_2()
+        self.run_command("repair", URL, "--dry-run")
+
+    def test_repair_dry_run_with_a_pack_gone(self):
+        self.make_format_2()
+        self.lose_the_newest_pack()
+        self.run_command("repair", URL, "--dry-run")
+
+    def test_repair_with_a_pack_gone_from_a_clone_that_has_it(self):
+        self.make_format_2()
+        self.lose_the_newest_pack()
+        self.run_command("repair", URL)
+
+    def test_repair_with_a_pack_gone_from_a_clone_that_lacks_it(self):
+        self.make_format_2()
+        self.lose_the_newest_pack()
+        outside = self.work / f"outside-{self.tag}"
+        outside.mkdir()
+        self.run_command("repair", URL, cwd=outside)
+
+    def test_repair_with_a_pack_gone_and_a_clone_without_the_objects(self):
+        self.make_format_2()
+        self.lose_the_newest_pack()
+        other = init_repo(self.work / f"empty-{self.tag}", self.env)
+        self.run_command("repair", URL, cwd=other)
+
+    def test_repair_from_a_shallow_clone(self):
+        import subprocess
+        self.make_format_2()
+        self.lose_the_newest_pack()
+        shallow = self.work / f"shallow-{self.tag}"
+        subprocess.run(["git", "clone", "-q", "--depth", "1", self.src.as_uri(), str(shallow)], check=True, capture_output=True)
+        run_git(["remote", "add", "seafile", URL], shallow, self.env)
+        self.run_command("repair", URL, cwd=shallow)
+
+    def test_repair_with_a_damaged_pack_of_the_right_length(self):
+        self.make_format_2()
+        path = f"{REPO}/objects/pack2/{self.head().state.packs[-1].name}"
+        self.files[path] = b"x" * len(self.files[path])
+        self.run_command("repair", URL)
+
+    def test_repair_with_a_retired_list_gone_dry_run(self):
+        self.make_format_2()
+        self.merge_and_lose_retired_lists()
+        self.run_command("repair", URL, "--dry-run")
+
+    def test_repair_with_a_retired_list_gone(self):
+        self.make_format_2()
+        self.merge_and_lose_retired_lists()
+        self.run_command("repair", URL)
+
+    def test_repair_of_an_old_format_repository(self):
+        self.make_format_1()
+        self.run_command("repair", URL)
+
+    def test_repair_of_nothing(self):
+        self.run_command("repair", "seafile://testlib/nothing-here")
+
+    def test_repair_with_no_url(self):
+        self.run_command("repair")
+
+
+if __name__ == "__main__":
+    unittest.main()

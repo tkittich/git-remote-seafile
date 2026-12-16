@@ -1,0 +1,128 @@
+{
+ "test_gc_full_of_a_healthy_repository": {
+  "args": "gc <url> --full",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Warning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\nReading 2 packfile(s)...\nEvery object in the repository is reached by a branch or tag: nothing to move.\ngc: forgot 0 retired list(s), deleted 0 old file(s), swept 0 unnamed upload(s), merged 0 small packfile(s), moved 0 unreachable object(s) aside.\n"
+ },
+ "test_gc_of_a_healthy_repository": {
+  "args": "gc <url>",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Warning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\ngc: forgot 0 retired list(s), deleted 0 old file(s), swept 0 unnamed upload(s), merged 0 small packfile(s), moved 0 unreachable object(s) aside.\n"
+ },
+ "test_gc_of_an_old_format_repository": {
+  "args": "gc <url>",
+  "rc": 1,
+  "stderr": "this repository is in the old format, which this version only reads: run 'git-remote-seafile upgrade seafile://testlib/rep' once (update every machine that uses it first)\n",
+  "stdout": ""
+ },
+ "test_gc_of_nothing": {
+  "args": "gc seafile://testlib/nothing-here",
+  "rc": 1,
+  "stderr": "there is nothing at seafile://testlib/nothing-here yet: the first push makes the repository, and then gc has something to work on\n",
+  "stdout": ""
+ },
+ "test_gc_with_a_pack_gone": {
+  "args": "gc <url>",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Warning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\ngc: forgot 0 retired list(s), deleted 0 old file(s), swept 0 unnamed upload(s), merged 0 small packfile(s), moved 0 unreachable object(s) aside.\n"
+ },
+ "test_gc_with_a_retired_list_gone": {
+  "args": "gc <url>",
+  "rc": 1,
+  "stderr": "",
+  "stdout": "Warning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\ngc: forgot 0 retired list(s), deleted 0 old file(s), swept 0 unnamed upload(s), merged 0 small packfile(s), moved 0 unreachable object(s) aside. Notes: a retired list could not be read, so nothing was forgotten or swept in this run; a retired list could not be read, so nothing was forgotten or swept in this run.\n"
+ },
+ "test_gc_with_no_url": {
+  "args": "gc",
+  "rc": 2,
+  "stderr": "Usage: git-remote-seafile gc <seafile://url> [--full]\n",
+  "stdout": ""
+ },
+ "test_gc_with_two_words": {
+  "args": "gc <url> extra",
+  "rc": 2,
+  "stderr": "Error: the gc command takes no 'extra'; see: git-remote-seafile gc --help\n",
+  "stdout": ""
+ },
+ "test_repair_dry_run_of_a_healthy_repository": {
+  "args": "repair <url> --dry-run",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Every packfile the log names is there and every branch and tag can be read to the end: nothing to repair.\n"
+ },
+ "test_repair_dry_run_with_a_pack_gone": {
+  "args": "repair <url> --dry-run",
+  "rc": 1,
+  "stderr": "",
+  "stdout": "1 packfile(s) are missing or damaged (pack-<hex>.pack); 1 ref(s) cannot be read to the end (refs/heads/main). Run it again without --dry-run, in a clone that has the objects.\n"
+ },
+ "test_repair_from_a_shallow_clone": {
+  "args": "repair <url>",
+  "rc": 1,
+  "stderr": "this clone is shallow: it would repair with part of the history; run 'git fetch --unshallow' first\n",
+  "stdout": ""
+ },
+ "test_repair_of_a_healthy_repository": {
+  "args": "repair <url>",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Every packfile the log names is there and every branch and tag can be read to the end: nothing to repair.\n"
+ },
+ "test_repair_of_an_old_format_repository": {
+  "args": "repair <url>",
+  "rc": 1,
+  "stderr": "this repository is in the old format, which this version only reads: run 'git-remote-seafile upgrade seafile://testlib/rep' once (update every machine that uses it first)\n",
+  "stdout": ""
+ },
+ "test_repair_of_nothing": {
+  "args": "repair seafile://testlib/nothing-here",
+  "rc": 1,
+  "stderr": "there is nothing at seafile://testlib/nothing-here yet: the first push makes the repository, and then repair has something to work on\n",
+  "stdout": ""
+ },
+ "test_repair_with_a_damaged_pack_of_the_right_length": {
+  "args": "repair <url>",
+  "rc": 0,
+  "stderr": "Uploading packfile pack-<hex> (<size>)...\n",
+  "stdout": "Repaired 1 ref(s): 1 packfile(s) uploaded from this clone, log at entry 1. 1 damaged packfile(s) were taken out of use and are kept (never deleted).\n"
+ },
+ "test_repair_with_a_pack_gone_and_a_clone_without_the_objects": {
+  "args": "repair <url>",
+  "rc": 1,
+  "stderr": "",
+  "stdout": "Repaired 0 ref(s): 0 packfile(s) uploaded from this clone, log at entry 1. 1 damaged packfile(s) were taken out of use and are kept (never deleted). Not repaired: refs/heads/main (this clone does not have their objects either). Deleting or replacing those branches still works.\n"
+ },
+ "test_repair_with_a_pack_gone_from_a_clone_that_has_it": {
+  "args": "repair <url>",
+  "rc": 0,
+  "stderr": "Uploading packfile pack-<hex> (<size>)...\n",
+  "stdout": "Repaired 1 ref(s): 1 packfile(s) uploaded from this clone, log at entry 1. 1 damaged packfile(s) were taken out of use and are kept (never deleted).\n"
+ },
+ "test_repair_with_a_pack_gone_from_a_clone_that_lacks_it": {
+  "args": "repair <url>",
+  "rc": 1,
+  "stderr": "run this in a clone that has the missing objects (it is not inside a repository)\n",
+  "stdout": ""
+ },
+ "test_repair_with_a_retired_list_gone": {
+  "args": "repair <url>",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "2 retired list(s) could not be read and were set aside (kept, never deleted): what they named stays where it is, and gc goes on, at entry 2. Every packfile the log names is there and every branch and tag can be read to the end: nothing more to repair.\n"
+ },
+ "test_repair_with_a_retired_list_gone_dry_run": {
+  "args": "repair <url> --dry-run",
+  "rc": 1,
+  "stderr": "",
+  "stdout": "2 retired list(s) cannot be read (retired-<n>-<hex>); repair would set them aside so that gc can go on. Every packfile the log names is there and every branch and tag can be read to the end: nothing more to repair.\n"
+ },
+ "test_repair_with_no_url": {
+  "args": "repair",
+  "rc": 2,
+  "stderr": "Usage: git-remote-seafile repair <seafile://url> [--dry-run]\n",
+  "stdout": ""
+ }
+}
