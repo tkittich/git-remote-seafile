@@ -15,6 +15,7 @@ import json
 import os
 import pathlib
 import re
+import subprocess
 import sys
 import tempfile
 import unittest
@@ -22,7 +23,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import format1  # noqa: E402
-from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
 
 from git_remote_seafile import repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
@@ -67,6 +68,61 @@ def normalise(text: str) -> str:
     for pattern, shown in _MASKS:
         text = pattern.sub(shown, text)
     return text
+
+
+_LAUNCHER = """\
+import json, os, sys
+sys.path.insert(0, {root!r})
+trace = []
+
+
+class Tap:
+    def __init__(self, name, real):
+        self.name, self.real = name, real
+
+    def write(self, text):
+        trace.append((self.name, text))
+        return self.real.write(text)
+
+    def __getattr__(self, attr):
+        return getattr(self.real, attr)
+
+
+sys.stdout, sys.stderr = Tap("o", sys.stdout), Tap("e", sys.stderr)
+from git_remote_seafile.cli import main
+code = 0
+try:
+    code = main()
+except SystemExit as stop:
+    code = stop.code
+finally:
+    sys.stdout, sys.stderr = sys.stdout.real, sys.stderr.real
+    with open(os.environ["GRS_TRACE"], "w", encoding="utf-8") as out:
+        json.dump(trace, out)
+sys.exit(code)
+"""
+
+
+def interleaving(trace: "list[list[str]]") -> str:
+    """Which stream each line went to, in order, as runs: ``o3e1o2`` is three stdout lines, one stderr line, two stdout lines.
+
+    Read from the program's own writes, so it is the order the code asked for (a flushed ``say`` and an unflushed ``print`` look
+    the same here; the report's flush rule has a test of its own).
+    """
+    runs: "list[list]" = []
+    partial = {"o": "", "e": ""}
+    for stream, text in trace:
+        partial[stream] += normalise(text).replace("\r\n", "\n")
+        while "\n" in partial[stream]:
+            partial[stream] = partial[stream].split("\n", 1)[1]
+            if runs and runs[-1][0] == stream:
+                runs[-1][1] += 1
+            else:
+                runs.append([stream, 1])
+    for stream, rest in partial.items():
+        if rest:
+            runs.append([stream, 1])
+    return "".join(f"{stream}{n}" for stream, n in runs)
 
 
 def _table() -> "dict[str, dict]":
@@ -134,9 +190,15 @@ class Outcomes(unittest.TestCase):
 
     def run_command(self, *args: str, cwd: "pathlib.Path | None" = None) -> None:
         """Run ``git-remote-seafile *args`` and compare (or record) its code, stdout and stderr under this test's name."""
-        done = run_helper(list(args), cwd or self.src, self.env, check=False)
+        launcher = self.work / "_grs_traced.py"
+        launcher.write_text(_LAUNCHER.format(root=str(REPO_ROOT)), encoding="utf-8")
+        trace_file = self.work / f"trace-{self.tag}.json"
+        env = dict(self.env, GRS_TRACE=str(trace_file))
+        done = subprocess.run([sys.executable, str(launcher), *args], cwd=str(cwd or self.src), env=env, capture_output=True, text=True,
+                              encoding="utf-8", errors="replace", timeout=120)
         seen = {"args": " ".join("<url>" if a == URL else a for a in args), "rc": done.returncode,
-                "stdout": normalise(done.stdout), "stderr": normalise(done.stderr)}
+                "stdout": normalise(done.stdout), "stderr": normalise(done.stderr),
+                "order": interleaving(json.loads(trace_file.read_text(encoding="utf-8")))}
         if os.environ.get("GRS_GOLDEN_WRITE") == "1":
             _WRITTEN[self.tag] = seen
             return

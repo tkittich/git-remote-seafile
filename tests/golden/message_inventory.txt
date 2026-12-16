@@ -1,0 +1,288 @@
+blob/batch_put.py:upload | Note | writer.notes.append | {} of {} small files
+blob/cli_change.py:cmd_undo | Note | p.note | an older delete of {}
+blob/cli_change.py:cmd_undo | Note | p.note | undoing the latest delete ({}){}
+blob/cli_common.py:Printer.refusal | Error | self.err.write | {}
+blob/cli_common.py:Printer.refusal | Hint | self.err.write | {}
+blob/cli_put.py:cmd_put | Note | p.note | --exclude {} matched nothing, so
+blob/cli_put.py:cmd_put | Note | p.note | and {} more were skipped,
+blob/cli_put.py:cmd_put | Note | p.note | left out by --exclude: {}
+blob/cli_put.py:cmd_put | Note | p.note | some paths are in no
+blob/cli_put.py:cmd_put | Note | p.note | this store was made by
+blob/cli_put.py:cmd_put | Note | p.note | {}
+blob/cli_put.py:cmd_put | Note | p.note | {} is
+blob/cli_put.py:cmd_put | Warning | p.note | the layer is stored, but
+blob/cli_put.py:cmd_put | Warning | p.note | {} | x2
+blob/cli_read.py:_fetch | Note | p.note | {}: the object had been
+blob/cli_read.py:_newer_warning | Warning | p.note | this store holds records written
+blob/cli_read.py:cmd_get | Hint | p.note | check your network connection and
+blob/cli_read.py:cmd_get | Note | p.note | some folder times were not
+blob/cli_read.py:cmd_get | Note | p.note | the empty folder {}/ is
+blob/cli_read.py:cmd_get | Note | p.note | the server did not say | x2
+blob/cli_read.py:cmd_get | Note | p.note | {} written by {} {}
+blob/cli_read.py:cmd_get | Note | p.note | {}: its stored time is
+blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept,
+blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept:
+blob/cli_setup.py:_keep_a_way_back | Warning | p.note | no copy is made (--no-backup):
+blob/cli_setup.py:_stop_and_name_again | Note | p.note | the store is now stopped
+blob/cli_setup.py:cmd_free | Note | p.note | {}
+blob/cli_setup.py:cmd_init | Note | p.note | {}
+blob/cli_setup.py:cmd_migrate | Note | p.note | empty pins, nothing to name:
+blob/cli_setup.py:cmd_migrate | Note | p.note | pins that name objects the
+blob/cli_setup.py:cmd_migrate | Note | p.note | {}
+blob/cli_setup.py:cmd_migrate.write | Note | p.note | {}/ was not written: {}
+blob/cli_status.py:_repair | Note | p.note | {} is not a name
+blob/cli_status.py:cmd_status | Note | p.note | the library was restored to
+blob/cli_status.py:cmd_status | Note | p.note | {}
+blob/cli_status.py:cmd_status | Note | p.note | {} of this store {}
+blob/cli_status.py:cmd_status | Warning | p.note | this store was written by
+blob/opening.py:quota_warning | Warning | value | these files are up to
+blob/overlay_cli.py:machine_here | Note | sys.stderr.write | {}
+blob/overlay_cli.py:run | Error | err.write | `sfblob {}` was removed in
+blob/overlay_cli.py:run | Warning | p.note | this machine cannot check whether
+blob/overlay_session.py:read_warning | Warning | p.note | {}; what is listed or
+blob/recover.py:_revert_one | Note | sys.stderr.write | restoring {} from the library's
+blob/recover.py:_revert_one | Note | sys.stderr.write | {}, restored from the library's
+blob/recover.py:restore_from_trash | Note | sys.stderr.write | the library's trash could not
+blob/recover.py:restore_from_trash | Note | sys.stderr.write | the library's trash was read
+cli.py:_cmd_desktop_url | Note | print>sys.stderr | '{}' is the top folder
+cli.py:_cmd_desktop_url | Note | print>sys.stderr | the library records no server
+cli.py:_cmd_desktop_url | Note | print>sys.stderr | this server is served under
+cli.py:_cmd_doctor | Error | sys.stderr.write | --accept-rollback is run on its
+cli.py:_cmd_doctor | Error | sys.stderr.write | --create-library, --set-history and --accept-rollback need
+cli.py:_cmd_doctor | Error | sys.stderr.write | --set-history needs a whole number
+cli.py:_cmd_lfs_transfer | Warning | sys.stderr.write | lfs-transfer found no git folder,
+cli.py:_doctor | Hint | print | keep the file that holds
+cli.py:_doctor | Note | print | the repository's log cannot be
+cli.py:_doctor | Warning | print | stopped after listing {} directories
+cli.py:_doctor | [FAIL] | print | [FAIL] {} Seafile conflict copy(ies)
+cli.py:_doctor.fail | [FAIL] | print | [FAIL] {}
+cli.py:_doctor.ok | [ok] | print | [ ok ] {}
+cli.py:_doctor_format_2 | Warning | print | {}
+cli.py:_doctor_format_2 | [FAIL] | print | [FAIL] {}
+cli.py:_doctor_format_2 | [ok] | print | [ ok ] {}
+cli.py:_doctor_history | Warning | print | the server did not accept
+cli.py:_doctor_history | Warning | print | {}
+cli.py:_doctor_history | [ok] | print | [ ok ] the library
+cli.py:_doctor_history | [ok] | print | [ ok ] {}
+cli.py:_doctor_lfs | Warning | print | Git LFS in this repository
+cli.py:_doctor_settings | [ok] | print | [ ok ] every setting
+cli.py:_ensure_library | Warning | print | the history of '{}' could
+cli.py:_ensure_library | [ok] | print | [ ok ] created library
+cli.py:_gc_format_2 | Note | print | {}: what gc deletes can
+cli.py:_gc_format_2 | Note | print | {}; this run deletes no
+cli.py:_gc_format_2 | Warning | print | {}
+cli.py:_main | Error | sys.stderr.write | no such option '{}' for
+cli.py:_main | Error | sys.stderr.write | the {} command takes no
+cli.py:_main | Error | sys.stderr.write | {}
+cli.py:_main | Error | sys.stderr.write | {} was removed in 0.12;
+cli.py:_mention_backup | Note | print | {} at '{}' ({} bytes
+cli.py:_mention_backup | Warning | print | the copy from before the
+cli.py:_next_step | Note | value | the repository's state could not
+cli.py:_restart_in_utf8_mode_if_needed | Warning | sys.stderr.write | UTF-8 mode could not be
+cli.py:_restart_in_utf8_mode_if_needed | Warning | sys.stderr.write | could not restart in UTF-8
+cli.py:_verify_upgrade | Warning | print | the upgrade is done, but
+cli.py:_verify_upgrade | Warning | print | {} | x2
+cli.py:_verify_upgrade | [FAIL] | print | [FAIL] {}
+cli.py:_verify_upgrade | [ok] | print | [ ok ] checked: the
+cli.py:main | Error | sys.stderr.write | stopped by a termination signal
+client.py:SeafileClient._resolve_repo_id | Warning | sys.stderr.write | multiple Seafile libraries match '{}'.
+client.py:SeafileClient.get_server_time | Warning | sys.stderr.write | no server Date header seen
+client.py:_CappedRetry.get_retry_after | Note | sys.stderr.write | the server asked this client
+client_credentials.py:_CredentialsMixin._adopt_token | Warning | sys.stderr.write | {} is being sent to
+client_credentials.py:_CredentialsMixin._credentials_from_config_file | Warning | sys.stderr.write | {} could not be used
+client_credentials.py:_CredentialsMixin._credentials_from_config_file | Warning | sys.stderr.write | {} is accessible by others
+client_credentials.py:_CredentialsMixin._git_credential_failed | Warning | sys.stderr.write | could not erase the stale
+client_credentials.py:_CredentialsMixin._note_plaintext_token | Notice | sys.stderr.write | the token in {} is
+client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | sys.stderr.write | {} appeared beside {} as
+client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | sys.stderr.write | {} is a numbered copy
+client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | sys.stderr.write | {} is beside {}; it
+client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | sys.stderr.write | {} was created beside {}
+client_files.py:_FileOpsMixin.remove_leftover | Note | sys.stderr.write | a leftover file on the
+config.py:RemoteConfig.load | Warning | sys.stderr.write | implausible seafile.* config ignored (
+fence2.py:put_back | Note | sys.stderr.write | {}, so it was left
+git_util.py:_env_git_timeout | Warning | sys.stderr.write | SEAFILE_GIT_TIMEOUT='{}' is not an integer;
+git_util.py:_git_bool | Warning | sys.stderr.write | {} is not a boolean;
+git_util.py:filter_existing_objects | Warning | sys.stderr.write | git cat-file --batch-check could not
+git_util.py:filter_existing_objects | Warning | sys.stderr.write | git cat-file --batch-check did not
+git_util.py:get_git_config_int | Warning | sys.stderr.write | {}='{}' is not an integer;
+git_util.py:get_git_timeout | Warning | sys.stderr.write | a git timeout of {}s | x2
+git_util.py:get_trusted_git_config_int | Warning | sys.stderr.write | {}='{}' is not an integer;
+git_util.py:remove_tree | Warning | print>sys.stderr | could not delete the folder
+git_util.py:write_advertised_refs | Note | sys.stderr.write | what '{}' advertised could not
+helper.py:RemoteHelper._discover_refs | Warning | sys.stderr.write | '{}' is a Seafile conflict
+helper.py:RemoteHelper._discover_refs | Warning | sys.stderr.write | ignoring invalid SHA {} for
+helper.py:RemoteHelper._discover_refs | Warning | sys.stderr.write | ignoring malformed ref name '{}'
+helper.py:RemoteHelper._gc_advice | Notice | sys.stderr.write | Remote repository has {} small
+helper.py:RemoteHelper._gc_advice | Notice | sys.stderr.write | seafile.autogc was removed in 0.12:
+helper.py:RemoteHelper._note_defaulted_path | Note | sys.stderr.write | {} names no path, so
+helper.py:RemoteHelper._say_ignored | Note | sys.stderr.write | seafile:// remotes do not support
+helper.py:RemoteHelper._warn_if_tracked_refs_may_be_hidden | Warning | sys.stderr.write | {} ref(s) this clone tracks
+helper.py:RemoteHelper._warn_without_history | Warning | sys.stderr.write | this library keeps no history,
+helper.py:RemoteHelper.cmd_fetch | Warning | sys.stderr.write | packfiles recorded as already fetched
+helper.py:RemoteHelper.cmd_fetch.download_missing | Warning | sys.stderr.write | ignoring invalid remote packfile name:
+helper.py:RemoteHelper.cmd_fetch.download_retrying | Note | sys.stderr.write | {} Re-listing the remote pack
+helper.py:RemoteHelper.cmd_list | Warning | sys.stderr.write | ignoring malformed HEAD target {}
+helper.py:RemoteHelper.cmd_list | Warning | sys.stderr.write | listing the remote refs failed
+helper.py:RemoteHelper.cmd_list | Warning | sys.stderr.write | {}:{} holds nothing, but this
+helper.py:_warn_if_checkout_may_stall | Warning | sys.stderr.write | this repository holds a pack
+lfs.py:LFSTransferAgent.handle_upload | Note | sys.stderr.write | {}
+lfs_setup.py:run_lfs_setup | Error | sys.stderr.write | '{}' is not a seafile://
+lfs_setup.py:run_lfs_setup | Error | sys.stderr.write | lfs-setup configures the repository you
+lfs_setup.py:run_lfs_setup | Error | sys.stderr.write | the URL {} contains a
+lfs_setup.py:run_lfs_setup | Error | sys.stderr.write | this repository has no seafile://
+lfs_setup.py:run_lfs_setup | Error | sys.stderr.write | this repository has several seafile://
+lfs_setup.py:run_lfs_setup | Error | sys.stderr.write | {}
+lfs_setup.py:run_lfs_setup | Note | print | keeping {}.direction = {}
+lfs_setup.py:run_lfs_setup | Note | print | keeping {}.path = {}
+lfs_setup.py:run_lfs_setup | Note | print | lfs.standalonetransferagent was {}; it is
+lfs_setup.py:run_lfs_setup | Note | print | the LFS destination was {};
+lfs_setup.py:run_lfs_setup | Warning | print | Git LFS itself is not
+lfs_setup.py:run_lfs_setup | Warning | print | git-remote-seafile is not on your
+lfs_setup.py:run_lfs_setup | Warning | print | lfs.standalonetransferagent is already 'seafile' here,
+lfs_setup.py:run_lfs_setup | Warning | print | lfs.standalonetransferagent was not set, because
+login.py:_store_in_git | Error | sys.stderr.write | git's credential store did not
+login.py:_store_in_git | Error | sys.stderr.write | the config file {} could
+login.py:_store_in_git | Error | sys.stderr.write | {}; nothing was saved.
+login.py:_store_in_git | Note | sys.stderr.write | {}.
+login.py:run_login | Error | sys.stderr.write | login asks for your password,
+login.py:run_login | Error | sys.stderr.write | login cancelled; nothing was saved.
+login.py:run_login | Error | sys.stderr.write | the token could not be
+login.py:run_login | Error | sys.stderr.write | {} | x2
+login.py:run_login | Note | sys.stderr.write | git has no credential store
+login.py:run_login | Note | sys.stderr.write | {}, so the token goes
+login.py:run_login | Note | sys.stderr.write | {}.
+packs.py:fetch_and_install_pack | Warning | sys.stderr.write | downloaded {} size mismatch; will
+packs.py:fetch_pack_artifact | Warning | sys.stderr.write | streaming download of {} failed:
+packs.py:record_installed_packs | Warning | sys.stderr.write | could not record the fetched
+payload2.py:Session.retired_names_for | Warning | sys.stderr.write | a retired list is damaged
+payload2.py:Session.retired_names_for | Warning | sys.stderr.write | the retired list {} could
+payload2.py:copy_under_new_names | Note | sys.stderr.write | not every large file under
+payload2.py:copy_under_new_names | Note | sys.stderr.write | {}
+push2.py:_build_and_upload | Warning | sys.stderr.write | the server refused an upload
+push2.py:_max_pack_bytes | Note | sys.stderr.write | the pack size setting could
+push2.py:_ready_to_write | Note | sys.stderr.write | {} was missing from this
+push2.py:_remember_pack_cap | Notice | sys.stderr.write | this push went through in
+push2.py:_warn_large_files | Note | sys.stderr.write | the sizes of the files
+push2.py:_warn_large_files | Warning | sys.stderr.write | {} is {} MiB and
+push2.py:push | Note | sys.stderr.write | the repository changed while the
+push2.py:push | Warning | sys.stderr.write | this push recorded {} large
+refs.py:_listing | Warning | sys.stderr.write | {} | x2
+refs.py:iter_refs | Warning | sys.stderr.write | '{}' is a Seafile conflict
+refs.py:iter_refs | Warning | sys.stderr.write | ignoring '{}', a numbered copy
+refs.py:iter_refs | Warning | sys.stderr.write | ignoring entry '{}' of unknown
+refs.py:iter_refs | Warning | sys.stderr.write | ignoring malformed ref name '{}'
+refs.py:iter_refs | Warning | sys.stderr.write | ignoring the empty folder {}/{}{}
+refs.py:iter_refs | Warning | sys.stderr.write | refs nested deeper than {}
+refs.py:iter_refs | Warning | sys.stderr.write | {}
+refs.py:iter_refs | Warning | sys.stderr.write | {}; the refs not reached
+refs.py:iter_refs._unreadable | Warning | sys.stderr.write | {}; it is not advertised
+remote2.py:_clone_dir | Note | sys.stderr.write | git will not read the
+safety.py:check_preflight_safety | Notice | warnings.append | Your active Git working tree
+safety.py:check_preflight_safety | Warning | sys.stderr.write | could not confirm the target
+safety.py:discover_local_synced_libraries | Warning | sys.stderr.write | could not read the Seafile
+safety.py:read_seafile_ignore_rules | Warning | sys.stderr.write | could not read {} ({});
+safety.py:removed_skip_switch_note | Warning | value | SEAFILE_SKIP_SAFETY_CHECKS / seafile.skipsafetychecks was removed
+scratch.py:fetch_and_verify_pack_pair | Warning | sys.stderr.write | downloaded {} size mismatch; will
+seafile_paths.py:get_seafile_data_dirs | Warning | sys.stderr.write | {} could not be read
+settings_report.py:format_report | Hint | lines.append | change one with 'git config
+snapshot/branches.py:reconcile_with_remote | Notice | payload_cli.END_OF_RUN_NOTES.append | {} snapshot(s) that only this
+snapshot/branches.py:reconcile_with_remote | Notice | print | this machine and the remote
+snapshot/branches.py:warn_if_foreign_chain | Note | print | this vault is new, so
+snapshot/branches.py:warn_if_foreign_chain | Warning | print | this vault is new, so
+snapshot/cli.py:run_command | Error | print>sys.stderr | the snapshot was taken, but
+snapshot/cli.py:run_command | Error | print>sys.stderr | {} | x2
+snapshot/cli.py:run_command | Note | print | {} link(s) point at a
+snapshot/cli.py:run_command | Warning | print | these paths are embedded git
+snapshot/cli.py:run_command | Warning | print>sys.stderr | pushing the source repo to
+snapshot/cli.py:run_command | Warning | print>sys.stderr | this vault pushed branch '{}'
+snapshot/cli.py:run_command | Warning | print>sys.stderr | {}
+snapshot/cli_args.py:<module> | Note | value | neither the source nor the
+snapshot/cli_checks.py:anchor_leading_slash | Note | value | this vault remembers {}, which
+snapshot/cli_checks.py:resolve_snapshot_settings | Note | print | --default-excludes keeps '{}' for this | x3
+snapshot/cli_checks.py:resolve_snapshot_settings | Note | print | the vault's destination was not
+snapshot/cli_checks.py:resolve_snapshot_settings | Note | print | {} is inside the repository
+snapshot/climb.py:env_workers | Warning | print>sys.stderr | {}={} is not a whole
+snapshot/climb.py:run_climbing | Note | say | the server pushed back ({});
+snapshot/embedded.py:_tracked_of_nested | Warning | print>sys.stderr | git cannot list what {}
+snapshot/embedded.py:deeper_exclude_note | Note | lines.append | --exclude {} also left out
+snapshot/embedded.py:embedded_note | Note | value | these paths are embedded git
+snapshot/embedded.py:inline_embedded_repositories | Warning | print | {} folder(s) inside a nested
+snapshot/embedded.py:leave_out_unaddressable | Warning | print | {} path(s) have a name
+snapshot/first_run.py:warn_about_secrets | Warning | print | {} captured path(s) look like
+snapshot/gitrun.py:_typed_seconds | Warning | print>sys.stderr | {}={} is not a positive
+snapshot/gitrun.py:repository_at | Warning | print>sys.stderr | {} names no repository that
+snapshot/guards.py:check_paths_are_unsynced | Note | print>sys.stderr | {} ({}) is inside synced
+snapshot/guards.py:check_paths_are_unsynced | Warning | print>sys.stderr | --allow-synced overrides the synced-folder guard
+snapshot/guards.py:matched_synced_libraries | Warning | print>sys.stderr | could not check for Seafile-synced
+snapshot/mtimes.py:apply_recorded_mtimes | Warning | print>sys.stderr | the record of file times
+snapshot/payload_cli.py:conversion_warning | Notice | value | payload mode is on by
+snapshot/payload_cli.py:publish_payload | Warning | print | {} payload file(s) changed while
+snapshot/payload_cli.py:run_payload_step | Note | print | the payload hash cache was
+snapshot/payload_cli.py:run_payload_step | Notice | END_OF_RUN_NOTES.append | this run moved {} large
+snapshot/payload_cli.py:run_payload_step | Warning | print>sys.stderr | the last snapshot on this
+snapshot/payload_cli.py:warn_payload_options_without_payload | Note | print | {} did nothing: large-file (payload)
+snapshot/payload_gc_run.py:payload_gc | Note | print | --vault protects only the snapshots
+snapshot/payload_gc_run.py:payload_gc | Note | print | there is no record of
+snapshot/payload_gc_run.py:payload_gc | Warning | print | 
+snapshot/payload_gc_run.py:payload_gc | Warning | print | the newest snapshot of a
+snapshot/payload_gc_run.py:payload_gc | Warning | print | the remote's history changed since
+snapshot/payload_gc_run.py:payload_gc | Warning | print | {} object(s) named by a
+snapshot/payload_gc_run.py:payload_gc | Warning | print | {} object(s) the index lists
+snapshot/payload_guards.py:_require_whole_history | Note | print | {}. This report may count
+snapshot/payload_guards.py:_write_json_marker | Warning | print>sys.stderr | could not write {}: {}:
+snapshot/payload_guards.py:_write_json_marker | Warning | print>sys.stderr | {} did not read back
+snapshot/payload_guards.py:lost_note | Warning | value | the repository records {} large
+snapshot/payload_guards.py:quota_note | Warning | value | this run {} {} but
+snapshot/payload_guards.py:synced_payload_library_note | Warning | value | the library holding the payload
+snapshot/payload_guards.py:warn_if_newer_tool | Warning | print>sys.stderr | the snapshot this run builds
+snapshot/payload_manifest.py:build_manifest | Note | print | {} file(s) are on a
+snapshot/payload_manifest.py:build_manifest | Note | print | {} file(s) were hashed again | x2
+snapshot/payload_manifest.py:build_manifest.hash_one | Note | print | {} was deleted while the
+snapshot/payload_manifest.py:fs_clock_probe | Note | note | the source is on a
+snapshot/payload_restore.py:_end_continued_restore | Warning | print | could not compare the other
+snapshot/payload_restore.py:_end_continued_restore | Warning | print | the first run could not
+snapshot/payload_restore.py:_end_continued_restore | Warning | print | {} file(s) differ from the
+snapshot/payload_restore.py:_restore_payload_files | Warning | print | {} payload file(s) have names
+snapshot/payload_restore.py:clear_restore_pending | Warning | print | could not clear {} in
+snapshot/payload_restore.py:continue_restore | Note | print | an earlier run left partial
+snapshot/payload_restore.py:continue_restore | Note | print | this is the snapshot the
+snapshot/payload_restore.py:mark_restore_pending | Warning | print | could not mark this restore
+snapshot/payload_restore.py:portable_name_warning | Warning | value | {} payload path(s) cannot be
+snapshot/payload_upload.py:list_repaired_copies | Warning | print>sys.stderr | a repaired copy of a
+snapshot/placement.py:placement_lines | Hint | lines.append | --payload-auto-ratio {} would move {}
+snapshot/profile.py:auto_incremental_repack | Note | print>sys.stderr | incremental repack failed ({}); the
+snapshot/profile.py:maintain_vault | Note | print | {} leftover temporary file(s) from
+snapshot/profile.py:sweep_temp_packs | Warning | print | could not remove leftover temporary
+snapshot/remote_ops.py:push_kept_branches | Warning | print>sys.stderr | on the set-aside branch {}:
+snapshot/remote_ops.py:push_kept_branches | Warning | print>sys.stderr | the set-aside branch {} was
+snapshot/restore_names.py:report_names_not_restored_as_named | Warning | print | {} file(s) in this snapshot
+snapshot/restore_run.py:_resolve_assumed_branch | Note | print | the remote has no branch
+snapshot/restore_run.py:_restore | Warning | print | these paths in the restored
+snapshot/restore_run.py:_restore | Warning | print | {} file(s) in this snapshot
+snapshot/restore_run.py:_restore | Warning | print | {} symbolic link(s) in this
+snapshot/run_settings.py:no_remote_warning | Warning | value | no remote to push to
+snapshot/runreport.py:_LineTap._see | Error | stripped.startswith |  | x2
+snapshot/runreport.py:_LineTap._see | Warning | stripped.startswith |  | x2
+snapshot/runreport.py:run_reported | Error | subscript.removeprefix | 
+snapshot/runreport.py:run_reported | Error | sys.stderr.write | interrupted by a signal
+snapshot/runreport.py:run_reported | Error | sys.stderr.write | {}: {}
+snapshot/stage.py:build_snapshot | Note | print | {} nested repositor{} left out
+snapshot/stage.py:build_snapshot | Warning | print | {} path(s) are behind a
+snapshot/stage.py:note_unmatched | Note | print | what was said about unmatched
+snapshot/stage.py:suggest_excludes | Note | print | what was advised about build
+snapshot/status.py:_status_pushed | Warning | print>sys.stderr | the newest snapshot is not
+snapshot/status.py:status_command | Note | print | the counts below are a
+snapshot/status.py:status_command | Warning | print | {} director{} could not be
+snapshot/status.py:status_command | Warning | print>sys.stderr | the branch of this vault
+snapshot/vault_store.py:_case_pair_note | Note | value | the folder {} holds both
+snapshot/vault_store.py:note_case_rule_unapplied | Note | print>sys.stderr | A real run sets core.ignorecase
+upgrade2.py:_take_in | Warning | value | {} large file(s) they need
+upgrade2.py:_take_in | Warning | value | {} of them are missing
+upgrade2.py:upgrade | Warning | say | a stopped upgrade left no
+upgrade2.py:upgrade | Warning | say | payload/gc-seen.json cannot be read, so
+upgrade2.py:upgrade | Warning | say | {}. | x2
+upgrade2.py:upgrade | Warning | value | {} large file(s) that old
+upgrade2.py:upgrade | Warning | value | {} ref(s) were already missing
+upgrade_all.py:run | Error | say | {}{} was converted and then
+upgrade_all.py:run | Error | say | {}{} was not converted: {}
+upgrade_all.py:run | Warning | say | {}: free space first

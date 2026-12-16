@@ -271,6 +271,8 @@ M = [
     ('git_remote_seafile/snapshot/runreport.py', 'rc = exc.code if isinstance(exc, SystemExit)', 'rc = EXIT_FAILED if isinstance(exc, SystemExit)', 'tests.test_snapshot_runreport.TheDocumentSaysWhatTheProcessExitsWith.test_a_terminated_run_writes_the_code_the_process_exits_with'),
     ('git_remote_seafile/repair2.py', 'PARTIAL if still else FIXED', 'FIXED if still else FIXED', 'tests.test_repair2.Repair2Tests.test_a_clone_that_lacks_the_objects_says_which_refs_stay_broken'),
     ('git_remote_seafile/repair2.py', '(WOULD_FIX if dry_run else FIXED) if index_note else CLEAN', '(FIXED if dry_run else FIXED) if index_note else CLEAN', 'tests.test_command_outcomes.Outcomes.test_repair_with_a_retired_list_gone_dry_run'),
+    ('git_remote_seafile/snapshot/runreport.py', 'sys.stderr.write("Error: interrupted by a signal\\n")', 'sys.stdout.write("Error: interrupted by a signal\\n")', 'tests.test_message_inventory.TheMessageInventory.test_every_message_site_is_what_the_table_says'),
+    ('git_remote_seafile/cli.py', '            print(f"Warning: {text}")\n        elif level == "ok":', '            print(f"Note: {text}")\n        elif level == "ok":', 'tests.test_message_inventory.TheMessageInventory.test_every_message_site_is_what_the_table_says'),
 ]
 
 only = sys.argv[1:]
