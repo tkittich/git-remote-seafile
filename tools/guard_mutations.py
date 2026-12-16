@@ -167,7 +167,7 @@ M = [
     ('git_remote_seafile/snapshot/gitrun.py', 'if os.name != "nt" and folder.stat().st_dev != device', 'if folder.stat().st_dev != device', 'tests.test_snapshot_git_questions.LookingForARepository.test_a_disk_boundary_ends_the_search_where_git_sees_one', 'nt'),
     ('git_remote_seafile/snapshot/gitrun.py', 'if str(dot) not in _STALE_POINTERS_SAID:', 'if False:', 'tests.test_snapshot_git_questions.LookingForARepository.test_a_stale_pointer_is_said_once'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', 'refs = [ref for ref in refs if ref not in behind]', 'pass', 'tests.test_snapshot_history_guard.TestIncompleteHistory.test_a_vault_that_is_only_behind_the_remote_does_not_say_what_the_newest_snapshot_needs'),
-    ('git_remote_seafile/cli.py', 'return 0 if text.succeeded else 1', 'return 0', 'tests.test_repair2.Repair2Tests.test_a_clone_that_lacks_the_objects_says_which_refs_stay_broken'),
+    ('git_remote_seafile/cli.py', 'if not told.succeeded:', 'if False:', 'tests.test_repair2.Repair2Tests.test_a_clone_that_lacks_the_objects_says_which_refs_stay_broken'),
     ('git_remote_seafile/client.py', 'if not self._says_what_it_stored(up_resp):', 'if False:', 'tests.test_upload_body_length.AgainstTheServersRuleTests.test_a_200_that_names_no_stored_file_is_not_a_success'),
     ('git_remote_seafile/blob/names.py', '        except (OSError, ValueError) as exc:\n            raise NamesError(f"the list of roots', '        except (OSError, ValueError) as exc:\n            return {}\n            raise NamesError(f"the list of roots', 'tests.test_quiet_failures.StateFilesThatCannotBeReadAreNotEmpty.test_a_damaged_list_of_roots'),
     ('git_remote_seafile/git_util.py', 'if rev_code != 0 and b"not a git repository" in rev_err.lower():', 'if rev_code != 0:', 'tests.test_left_out.OutsideACloneThereIsNothingToPrune.test_real_git_outside_a_repo_returns_empty_and_broken_or_unowned_repo_raises'),
@@ -272,9 +272,9 @@ M = [
     ('git_remote_seafile/repair2.py', 'PARTIAL if still else FIXED', 'FIXED if still else FIXED', 'tests.test_repair2.Repair2Tests.test_a_clone_that_lacks_the_objects_says_which_refs_stay_broken'),
     ('git_remote_seafile/repair2.py', '(WOULD_FIX if dry_run else FIXED) if index_note else CLEAN', '(FIXED if dry_run else FIXED) if index_note else CLEAN', 'tests.test_command_outcomes.Outcomes.test_repair_with_a_retired_list_gone_dry_run'),
     ('git_remote_seafile/snapshot/runreport.py', 'sys.stderr.write("Error: interrupted by a signal\\n")', 'sys.stdout.write("Error: interrupted by a signal\\n")', 'tests.test_message_inventory.TheMessageInventory.test_every_message_site_is_what_the_table_says'),
-    ('git_remote_seafile/cli.py', '            print(f"Warning: {text}")\n        elif level == "ok":', '            print(f"Note: {text}")\n        elif level == "ok":', 'tests.test_message_inventory.TheMessageInventory.test_every_message_site_is_what_the_table_says'),
+    ('git_remote_seafile/cli.py', '            report.warn(text)\n        elif level == "ok":', '            report.note(text)\n        elif level == "ok":', 'tests.test_message_inventory.TheMessageInventory.test_every_message_site_is_what_the_table_says'),
     ('git_remote_seafile/helper.py', 'sys.stderr.write(f"Note: seafile:// remotes do not support this; {text}.\\n")', 'sys.stdout.write(f"Note: seafile:// remotes do not support this; {text}.\\n")', 'tests.test_protocol_purity.TheProtocolChannels.test_the_remote_helper_says_only_protocol_on_stdout_even_when_it_has_notes_to_make'),
-    ('git_remote_seafile/cli.py', '    return 1 if report.notes else 0', '    return 0', 'tests.test_command_outcomes.Outcomes.test_gc_with_a_retired_list_gone'),
+    ('git_remote_seafile/cli.py', '    if done.notes:          # partial failures', '    if False:          # partial failures', 'tests.test_command_outcomes.Outcomes.test_gc_with_a_retired_list_gone'),
     ('git_remote_seafile/snapshot/runreport.py', 'if rc == EXIT_OK and warnings and args.exit_warnings:', 'if False and warnings and args.exit_warnings:', 'tests.test_snapshot_outcomes.SnapshotOutcomes.test_snapshot_with_a_warning_and_exit_warnings'),
     ('git_remote_seafile/cli.py', '    return 1 if failed else 0', '    return 0', 'tests.test_command_outcomes.Outcomes.test_upgrade_all_with_a_repository_it_cannot_judge'),
     ('git_remote_seafile/report.py', 'self.warnings.append(line[:WARNING_LIMIT])\n            self._raise(Outcome.WARNED)', 'self.warnings.append(line[:WARNING_LIMIT])', 'tests.test_report.TheExitCode.test_a_warning_is_counted_only_when_asked'),
@@ -288,6 +288,7 @@ M = [
     ('git_remote_seafile/report.py', '        return self.signal_code', '        return 1', 'tests.test_report.TheExitCode.test_a_signal_carries_its_code'),
     ('git_remote_seafile/report.py', 'self._open = True', 'self._open = True; self._write("say", line); return', 'tests.test_report.ChildLines.test_a_child_warning_is_counted_and_passed_through'),
     ('git_remote_seafile/report.py', '            if self._once(f"Note: {text}", repeat):', '            if True:', 'tests.test_report.WhatIsWritten.test_a_sentence_is_said_once_unless_the_caller_says_it_repeats'),
+    ('tests/test_quiet_failures.py', 'func.value.id in ("report", "out"):', 'func.value.id in ("nobody",):', 'tests.test_quiet_failures.ASuccessThatOnlyNotesIsQuiet.test_a_note_or_a_plain_line_on_the_report_does_not_count'),
 ]
 
 only = sys.argv[1:]

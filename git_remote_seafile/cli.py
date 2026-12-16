@@ -30,6 +30,7 @@ from .library_setup import (
     history_finding,
     looks_like_library_id,
 )
+from .report import CommandReport
 from .url import mask_url
 
 
@@ -742,7 +743,7 @@ def _cmd_doctor(rest: list[str]) -> int:
 
 
 
-def _repair_format_2(helper: RemoteHelper, dry_run: bool) -> int:
+def _repair_format_2(helper: RemoteHelper, dry_run: bool, report: CommandReport) -> int:
     from . import repair2
     from .upgrade2 import UpgradeError
 
@@ -751,13 +752,17 @@ def _repair_format_2(helper: RemoteHelper, dry_run: bool) -> int:
     try:
         risk = None if dry_run else helper.client.hidden_history_risk(helper.repo_id, noun="folders")
         if risk:
-            return _error(f"repair writes the log from what this clone holds, and {risk}; run it as the library's owner")
+            report.error(f"repair writes the log from what this clone holds, and {risk}; run it as the library's owner", prefix=False)
+            return report.finish()
         config = RemoteConfig.load(remote_name_for_url(helper.raw_url))
-        text = repair2.repair(helper.client, helper.repo_id, helper.repo_path, dry_run=dry_run, max_pack_bytes=config.max_pack_bytes, say=lambda line: print(line))
+        told = repair2.repair(helper.client, helper.repo_id, helper.repo_path, dry_run=dry_run, max_pack_bytes=config.max_pack_bytes, say=report.say)
     except (UpgradeError, SeafileAPIError) as ex:
-        return _error(str(ex))
-    print(text)
-    return 0 if text.succeeded else 1          # read from how the run ended, not from the words it printed
+        report.error(str(ex), prefix=False)
+        return report.finish()
+    report.say(told)
+    if not told.succeeded:          # read from how the run ended, not from the words it printed
+        report.partial("", said=True)
+    return report.finish()
 
 
 
@@ -810,7 +815,7 @@ def _cmd_lfs_transfer(rest: list[str]) -> int:
 
 
 
-def _gc_format_2(helper: RemoteHelper, full_run: bool = False) -> int:
+def _gc_format_2(helper: RemoteHelper, report: CommandReport, full_run: bool = False) -> int:
     """``gc`` of a repository in format 2: forget what is old enough, sweep unnamed uploads, merge small packs."""
     from . import gc2
     from .config import RemoteConfig, remote_name_for_url
@@ -819,57 +824,66 @@ def _gc_format_2(helper: RemoteHelper, full_run: bool = False) -> int:
         config = RemoteConfig.load(remote_name_for_url(helper.raw_url))
         risk = helper.client.hidden_history_risk(helper.repo_id, noun="folders")          # None for the owner, and on Community Edition
         if risk:
-            print(f"Note: {risk}; this run deletes no folder.")
+            report.note(f"{risk}; this run deletes no folder.")
         level, text = history_finding(helper.client.get_history_limit(helper.repo_id))          # design 3.9: said before anything is deleted
         if level == "warn":
-            print(f"Warning: {text}")
+            report.warn(text)
         elif level == "ok":
-            print(f"Note: {text}: what gc deletes can be put back from the library's trash until then")
-        report = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=lambda text: print(text), threshold=config.gc_threshold,
-                        freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes, full_run=full_run, folders=not risk)
+            report.note(f"{text}: what gc deletes can be put back from the library's trash until then")
+        done = gc2.gc(helper.client, helper.repo_id, helper.repo_path, say=report.say, threshold=config.gc_threshold,
+                      freeze_bytes=config.freeze_bytes, max_pack_bytes=config.max_pack_bytes, full_run=full_run, folders=not risk)
     except Exception as ex:
-        return _error(f"gc failed: {ex}")
-    print(gc2.summary(report))
-    return 1 if report.notes else 0
+        report.error(f"gc failed: {ex}", prefix=False)
+        return report.finish()
+    report.say(gc2.summary(done))
+    if done.notes:          # partial failures: said in the summary line, and the answer is "no"
+        report.partial("", said=True)
+    return report.finish()
 
 
 _OLD_FORMAT = ("this repository is in the old format, which this version only reads: run 'git-remote-seafile upgrade {url}' once "
                "(update every machine that uses it first)")
 
 
-def _in_format_2(url: str, what: str) -> "tuple[RemoteHelper | None, int]":
-    """``(helper, 0)`` for a repository in format 2; ``(None, exit code)`` after saying why *what* cannot be done."""
+def _in_format_2(url: str, what: str, report: CommandReport) -> "RemoteHelper | None":
+    """The helper for a repository in format 2, or ``None`` after saying why *what* cannot be done."""
     try:
         helper = RemoteHelper(what, url)
         head = repolog.read_head(helper.client, helper.repo_id, helper.repo_path)
     except Exception as ex:
-        return None, _error(f"Could not look at {mask_url(url)}: {ex}")
+        report.error(f"Could not look at {mask_url(url)}: {ex}", prefix=False)
+        return None
     if head is None:
         try:
             from . import upgrade2
             state, lines = upgrade2.describe(helper.client, helper.repo_id, helper.repo_path)
         except Exception as ex:
-            return None, _error(f"Could not look at {mask_url(url)}: {ex}")
+            report.error(f"Could not look at {mask_url(url)}: {ex}", prefix=False)
+            return None
         if state == "empty":
-            return None, _error(f"there is nothing at {mask_url(url)} yet: the first push makes the repository, and then {what} has something to work on")
-        return None, _error(_OLD_FORMAT.format(url=mask_url(url)))
-    return helper, 0
+            report.error(f"there is nothing at {mask_url(url)} yet: the first push makes the repository, and then {what} has something to work on", prefix=False)
+            return None
+        report.error(_OLD_FORMAT.format(url=mask_url(url)), prefix=False)
+        return None
+    return helper
 
 
 def _cmd_gc(rest: list[str]) -> int:
     positional = _positional_args(rest)
     if len(positional) != 1:          # one URL: a second word is a mistake, not something to ignore
         return _usage("gc")
-    helper, code = _in_format_2(positional[0], "gc")
-    return code if helper is None else _gc_format_2(helper, "--full" in rest)
+    report = CommandReport()
+    helper = _in_format_2(positional[0], "gc", report)
+    return report.finish() if helper is None else _gc_format_2(helper, report, "--full" in rest)
 
 
 def _cmd_repair(rest: list[str]) -> int:
     positional = _positional_args(rest)
     if len(positional) != 1:          # one URL: a second word is a mistake, not something to ignore
         return _usage("repair")
-    helper, code = _in_format_2(positional[0], "repair")
-    return code if helper is None else _repair_format_2(helper, "--dry-run" in rest)
+    report = CommandReport()
+    helper = _in_format_2(positional[0], "repair", report)
+    return report.finish() if helper is None else _repair_format_2(helper, "--dry-run" in rest, report)
 
 
 def _cmd_set_head(rest: list[str]) -> int:
@@ -877,9 +891,10 @@ def _cmd_set_head(rest: list[str]) -> int:
     if len(positional) != 2:
         return _usage("set-head")
     url, branch = positional[0], positional[1]
-    helper, code = _in_format_2(url, "set-head")
+    report = CommandReport()
+    helper = _in_format_2(url, "set-head", report)
     if helper is None:
-        return code
+        return report.finish()
     target = branch if branch.startswith("refs/heads/") else f"refs/heads/{branch}"
     old: list[str] = []
 

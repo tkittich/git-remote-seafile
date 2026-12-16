@@ -115,11 +115,11 @@ class SnapshotOutcomes(_ReportFixture):
 
     def test_status_after_a_snapshot(self):
         self.snapshot()
-        self.check(self.run_tool("status", "--vault", self.vault, "--remote", self.remote))
+        self.check(self.run_tool("status", "--source", self.src, "--vault", self.vault, "--remote", self.remote))
 
     def test_status_json_after_a_snapshot(self):
         self.snapshot()
-        self.check(self.run_tool("status", "--vault", self.vault, "--remote", self.remote, "--json"))
+        self.check(self.run_tool("status", "--source", self.src, "--vault", self.vault, "--remote", self.remote, "--json"))
 
     def test_payload_verify_after_a_snapshot(self):
         self.snapshot()

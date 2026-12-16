@@ -44,14 +44,34 @@ def _dotted(node: ast.AST) -> str:
     return type(node).__name__.lower()
 
 
+#: a call that writes: the stream it writes to, so that ``print(...)`` and ``report.warn(...)`` at one site read the same
+_STREAMS = {"sys.stdout.write": "stdout", "sys.stderr.write": "stderr", "sys.stdout": "stdout", "sys.stderr": "stderr"}
+#: the report's methods that say something with a level, and the level they say it with
+_REPORT_LEVELS = {"warn": "Warning", "note": "Note", "error": "Error", "partial": "Note"}
+
+
 def _sink(call: ast.Call) -> str:
     name = _dotted(call.func)
     if name == "print":
         for keyword in call.keywords:
             if keyword.arg == "file":
-                return f"print>{_dotted(keyword.value)}"
-        return "print"
-    return name
+                target = _dotted(keyword.value)
+                return _STREAMS.get(target, f"print>{target}")
+        return "stdout"
+    return _STREAMS.get(name, name)
+
+
+def _report_call(call: ast.Call) -> "tuple[str, str] | None":
+    """``(level, stream)`` of ``report.warn(...)`` and its kin (a receiver named ``report`` or ``out``), else ``None``."""
+    func = call.func
+    if not (isinstance(func, ast.Attribute) and func.attr in _REPORT_LEVELS):
+        return None
+    receiver = _dotted(func.value)
+    if receiver.split(".")[-1] not in ("report", "out"):
+        return None
+    from git_remote_seafile.report import DEFAULT_ROUTES
+    stream = "stderr" if DEFAULT_ROUTES[func.attr] == "err" else "stdout"
+    return _REPORT_LEVELS[func.attr], stream
 
 
 class _Scan(ast.NodeVisitor):
@@ -70,6 +90,8 @@ class _Scan(ast.NodeVisitor):
         named = isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))
         if named:
             self.scope.append(node.name)  # type: ignore[attr-defined]
+        if isinstance(node, ast.Call):
+            self.call(node)
         text = _text(node) if isinstance(node, (ast.Constant, ast.JoinedStr)) else None
         if text is not None and id(node) not in self.docstrings and not any(isinstance(p, ast.JoinedStr) for p in self.parents):
             self.note(text)
@@ -78,6 +100,22 @@ class _Scan(ast.NodeVisitor):
         self.parents.pop()
         if named:
             self.scope.pop()
+
+    def call(self, node: ast.Call) -> None:
+        """A call that says something with a level without a literal prefix: ``report.warn(...)``, and ``_error(...)`` / ``report.error(prefix=False)``."""
+        said = any(k.arg == "said" and isinstance(k.value, ast.Constant) and k.value.value is True for k in node.keywords)
+        bare = any(k.arg == "prefix" and isinstance(k.value, ast.Constant) and k.value.value is False for k in node.keywords)
+        first = (_text(node.args[0]) or "{}") if node.args else None
+        if first is None or said:
+            return
+        where = ".".join(self.scope) or "<module>"
+        words = " ".join(re.sub(r"\s+", " ", first).split()[:5])
+        if _dotted(node.func) == "_error" or (bare and isinstance(node.func, ast.Attribute) and node.func.attr == "error"):
+            self.rows.append(f"{self.module}:{where} | Error(bare) | stderr | {words}")
+            return
+        made = _report_call(node)
+        if made is not None:
+            self.rows.append(f"{self.module}:{where} | {made[0]} | {made[1]} | {words}")
 
     def note(self, text: str) -> None:
         level = _LEVEL.match(text)
@@ -125,8 +163,8 @@ class TheMessageInventory(unittest.TestCase):
 
     def test_the_scan_sees_the_sites_it_exists_for(self):
         rows = inventory()
-        self.assertTrue(any("| Warning | print |" in r for r in rows), "a Warning printed to stdout")
-        self.assertTrue(any("| Warning | print>sys.stderr |" in r or "| Warning | sys.stderr.write |" in r for r in rows), "a Warning on stderr")
+        self.assertTrue(any("| Warning | stdout |" in r for r in rows), "a Warning on stdout")
+        self.assertTrue(any("| Warning | stderr |" in r for r in rows), "a Warning on stderr")
         self.assertTrue(any("| [FAIL] |" in r for r in rows), "a [FAIL] verdict")
         self.assertGreater(len(rows), 200)
 

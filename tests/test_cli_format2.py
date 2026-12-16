@@ -153,11 +153,12 @@ class GcSaysTheHistoryLimitTests(unittest.TestCase):
         import io
         from unittest.mock import patch
         from git_remote_seafile import gc2
+        from git_remote_seafile.report import CommandReport
         client = type("C", (), {"get_history_limit": lambda self, rid: days, "hidden_history_risk": lambda self, rid, noun="": None})()
         helper = type("H", (), {"client": client, "repo_id": "r", "repo_path": "/p", "raw_url": "seafile://l/p"})()
         out = io.StringIO()
         with patch.object(gc2, "gc", return_value=gc2.Report()), contextlib.redirect_stdout(out):
-            cli._gc_format_2(helper)
+            cli._gc_format_2(helper, CommandReport())
         return out.getvalue()
 
     def test_the_limit_is_said_and_a_missing_history_is_warned_about(self):

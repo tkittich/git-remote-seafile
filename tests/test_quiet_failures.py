@@ -19,7 +19,7 @@ from git_remote_seafile.blob import names, overlay_session
 from git_remote_seafile.helper import RemoteHelper, _proto_error
 
 _ROOT = Path(__file__).resolve().parent.parent
-_SPEAKS = ("write", "print", "warn", "error", "note", "say", "fail", "die", "info", "log")
+_SPEAKS = ("write", "print", "warn", "error", "note", "say", "fail", "die", "info", "log", "partial", "verdict")
 
 SAFER = "the fallback is the cautious answer, and the step that acts on it reports"
 ADVICE = "only an optional hint or status line is lost; the command's own result is unaffected"
@@ -98,6 +98,8 @@ def _speaks(handler: ast.ExceptHandler) -> bool:
         if isinstance(node, ast.Call):
             func = node.func
             name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+            if isinstance(func, ast.Attribute) and name in ("note", "say") and isinstance(func.value, ast.Name) and func.value.id in ("report", "out"):
+                continue          # a Note or a plain line on the report does not make the command fail: a failure that is only said so passes as success (review of the report design, F8)
             if any(word in name.lower() for word in _SPEAKS):
                 return True
     # A handler that uses the exception value keeps it for whoever reports it.
@@ -265,6 +267,24 @@ class StateFilesThatCannotBeReadAreNotEmpty(unittest.TestCase):
             with self.assertRaises(names.NamesError), patch.object(Path, "write_text") as written:
                 names.write_marker(str(self.root), "other")
             written.assert_not_called()
+
+
+class ASuccessThatOnlyNotesIsQuiet(unittest.TestCase):
+    """A failure turned into a Note on the report exits 0: it is not speaking about a failure (review of the report design, F8)."""
+
+    def handler(self, body: str) -> ast.ExceptHandler:
+        tree = ast.parse(f"try:\n    work()\nexcept Exception:\n    {body}\n")
+        return tree.body[0].handlers[0]  # type: ignore[attr-defined]
+
+    def test_a_note_or_a_plain_line_on_the_report_does_not_count(self):
+        for body in ("report.note('it failed')", "report.say('it failed')", "out.note('it failed')"):
+            with self.subTest(body):
+                self.assertFalse(_speaks(self.handler(body)))
+
+    def test_an_error_a_warning_a_partial_failure_a_verdict_a_raise_or_a_print_does(self):
+        for body in ("report.error('x')", "report.warn('x')", "report.partial('x')", "report.verdict('x', ok=False)", "raise", "print('x')"):
+            with self.subTest(body):
+                self.assertTrue(_speaks(self.handler(body)))
 
 
 if __name__ == "__main__":

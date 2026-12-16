@@ -23,6 +23,7 @@ import unittest
 _ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT / "tools"))
 sys.path.insert(0, str(_ROOT))
+sys.path.insert(0, str(_ROOT / "tests"))
 
 import seafile_snapshot as snap  # noqa: E402
 from git_remote_seafile.units import format_bytes  # noqa: E402
@@ -78,10 +79,28 @@ def _words(fragment: str) -> list[str]:
     return [w.strip(".,;:()'\"") for w in re.sub(r"\s+", " ", fragment).split()]
 
 
+def _report_calls(path: pathlib.Path):
+    """``(line, text)`` for each ``report.warn("...")`` and kin, the text with its level word put back in front.
+
+    A message said through the report has no level word in its literal (the report adds it), so the scan that finds messages by
+    their first word would lose it the day its command moved onto the report: it is read here as the literal it replaces.
+    """
+    from test_message_inventory import _REPORT_LEVELS, _report_call, _text
+    if path.name == "gc2.py":
+        return          # its ``report`` is gc2.Report, which collects partial failures into the summary line: not a CommandReport (step 2 leaves those ~35 texts as they were)
+    tree = ast.parse(path.read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and node.args and _report_call(node) is not None:
+            text = _text(node.args[0])
+            level = _REPORT_LEVELS[node.func.attr]  # type: ignore[attr-defined]
+            if text is not None and not any(k.arg == "prefix" for k in node.keywords):
+                yield node.lineno, f"{level}: {text}"
+
+
 def _messages():
     """``(key, text)`` for each message that opens with a level word."""
     for path in _sources():
-        for _line, text in _literals(path):
+        for _line, text in [*_literals(path), *_report_calls(path)]:
             match = _LEVEL.match(text)
             if match and match.group(1) in LEVELS:
                 fragments = [re.sub(r"\s+", " ", f).strip() for f in text.split("{}")]
