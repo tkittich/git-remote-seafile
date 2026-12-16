@@ -232,21 +232,41 @@ class AnAdoptCopyThatFailsPartlyKeepsWhatArrived(_Log):
         self.assertEqual((len(adopted), skipped), (2, 1))
 
 
-class TheTemporaryPrefixIsReserved(_Log):
-    """Round 8 (Opus 8.9): a later version's temporaries are ``tmp-<start>-<anything>``, swept by 0.12 below the floor, file or folder; nothing else is."""
+class TemporariesLiveInTheirOwnFolder(_Log):
+    """W184 (round 9, Opus): at a repository that is the library's root, a ``tmp-<n>-*`` of the person's own was deleted by ``gc``."""
 
-    def test_a_tmp_file_and_folder_below_the_floor_go_and_nothing_else(self):
-        self.client.upload_file(self.rid, REPO, "tmp-2-a.b_c", b"y", replace=False)
-        self.client.upload_file(self.rid, REPO, "tmp-9-later", b"y", replace=False)
-        self.client.upload_file(self.rid, REPO, "tmp-notanumber", b"y", replace=False)
-        self.client.upload_file(self.rid, REPO, "payload2-adopt-1-abcd0123", b"y", replace=False)          # a FILE of the adopt shape is not a staging folder: left
-        self.client.mkdir_p(self.rid, f"{REPO}/tmp-3-folder")
-        self.client.upload_file(self.rid, f"{REPO}/tmp-3-folder", "x", b"y", replace=False)
+    def temporaries(self, base: str) -> str:
+        return f"{base}/grs-tmp"
+
+    def put(self, folder: str, name: str) -> None:
+        self.client.mkdir_p(self.rid, folder or "/")
+        self.client.upload_file(self.rid, folder or "/", name, b"y", replace=False)
+
+    def test_what_is_below_the_floor_in_the_folder_goes_and_nothing_else_anywhere(self):
+        for base in (REPO, ""):
+            with self.subTest(base=base or "library root"):
+                temporaries = self.temporaries(base)
+                for name in ("2-a.b_c", "9-later", "notanumber", "tmp-1-x"):
+                    self.put(temporaries, name)
+                self.client.mkdir_p(self.rid, f"{temporaries}/3-folder")
+                self.put(f"{temporaries}/3-folder", "x")
+                for name in ("tmp-1-experiments.txt", "tmp-3-notes.txt", "payload2-adopt-1-abcd0123"):
+                    self.put(base, name)
+                self.client.mkdir_p(self.rid, f"{base}/tmp-2-backup")
+                self.put(f"{base}/tmp-2-backup", "results.csv")
+                files = self.stub.files[self.rid]
+                before = {k for k in files if "grs-tmp" not in k}
+                report = gc2.Report()
+                gc2._sweep_temporaries(self.client, self.rid, base, 5, report)
+                self.assertEqual({k for k in files if "grs-tmp" not in k}, before, "nothing outside the folder is touched")
+                left = sorted(str(e["name"]) for e in self.client.list_dir(self.rid, temporaries, fresh=True))
+                self.assertEqual(left, ["9-later", "notanumber", "tmp-1-x"])
+                self.assertEqual(report.swept, 2)
+
+    def test_no_temporary_folder_is_nothing_to_do(self):
         report = gc2.Report()
-        gc2._sweep_adopt_folders(self.client, self.rid, REPO, 5, report)
-        left = sorted(str(e["name"]) for e in self.client.list_dir(self.rid, REPO, fresh=True))
-        self.assertEqual(left, ["payload2-adopt-1-abcd0123", "tmp-9-later", "tmp-notanumber"])
-        self.assertEqual(report.swept, 2)
+        gc2._sweep_temporaries(self.client, self.rid, REPO, 5, report)
+        self.assertEqual((report.swept, report.notes), (0, None))
 
 
 class TheExtensionKeyAndTheRetiredTime(unittest.TestCase):
@@ -317,19 +337,6 @@ class TheExtensionKeyAndTheRetiredTime(unittest.TestCase):
         self.assertEqual(state.retired[0].at, 1234)
         with self.assertRaises(repolog.LogDamaged):
             repolog._decode(self.entry(lambda b: b["retired"][0].__setitem__("at", -1), (stamped,)), 5)
-
-
-class AnUnfinishedCopyFolderIsSweptBelowTheFloor(_Log):
-    def test_only_a_staging_folder_that_started_below_the_floor_goes(self):
-        for start in (3, 9):
-            folder = f"{REPO}/payload2-adopt-{start}-abcd0123/ab"
-            self.client.mkdir_p(self.rid, folder)
-            self.client.upload_file(self.rid, folder, "x", b"y", replace=False)
-        report = gc2.Report()
-        gc2._sweep_adopt_folders(self.client, self.rid, REPO, 5, report)
-        left = sorted(str(e["name"]) for e in self.client.list_dir(self.rid, REPO, fresh=True))
-        self.assertEqual(left, ["payload2-adopt-9-abcd0123"])
-        self.assertEqual(report.swept, 1)
 
 
 class AVaultOfAnySizeCanBeIndexed(_Log):

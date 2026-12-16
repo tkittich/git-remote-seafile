@@ -376,29 +376,29 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
             report.swept += 1
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report, guard)
     if folders:          # a folder is deleted whole: not by an account that may not see all of the library (W15; round 4, F3)
-        _sweep_adopt_folders(client, repo_id, base, head.state.floor, report)
+        _sweep_temporaries(client, repo_id, base, head.state.floor, report)
 
 
-#: A temporary a writer leaves in the repository's own folder when it dies: ``payload2-adopt-<start>-<8 hex>`` (0.12.0) and, reserved for every later temporary, ``tmp-<start>-<anything>``.  ``<start>`` is the
-#: log number the writer had seen: below the floor no entry can name anything in it, so a file or folder of this shape is swept like an unnamed upload (FORMAT_2_BYTES.md, 3).
-_ADOPT = re.compile(r"(?:payload2-adopt-(\d+)-[0-9a-f]{8}|tmp-(\d+)-[0-9a-zA-Z._-]+)")
+#: A temporary a writer leaves when it dies: ``<start>-<anything>`` inside the repository's ``grs-tmp`` folder (``payload2.TEMP_FOLDER``), where
+#: ``<start>`` is the log number the writer had seen.  Below the floor no entry can name anything in it, so it is swept like an unnamed upload
+#: (FORMAT_2_BYTES.md, 3).  Only that folder is looked at: at a repository that is the library's root, the top level is the person's own files (W184).
+_TEMPORARY = re.compile(r"(\d+)-[0-9a-zA-Z._-]+")
 
 
-def _sweep_adopt_folders(client: SeafileClient, repo_id: str, base: str, floor: int, report: Report) -> None:
-    """Delete the staging folders of a copy that did not finish (``payload2.copy_under_new_names``) whose start is below the floor: no entry can name a file in one, and the name is never used again."""
+def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: int, report: Report) -> None:
+    """Delete the temporaries of a copy that did not finish (``payload2.copy_under_new_names``) whose start is below the floor: no entry can name a file in one, and the name is never used again."""
+    folder_path = f"{base}/{payload2.TEMP_FOLDER}"
     try:
-        top = client.list_dir(repo_id, base, fresh=True)
+        found = client.list_dir_checked(repo_id, folder_path, fresh=True)
     except (SeafileAPIError, OSError) as exc:
-        report.note(f"{base} could not be listed to sweep unfinished copies ({exc}); the next gc tries again")
+        report.note(f"{folder_path} could not be listed to sweep unfinished copies ({exc}); the next gc tries again")
         return
-    for entry in top:
+    for entry in found or []:          # no such folder: nothing was ever left
         name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
-        match = _ADOPT.fullmatch(name)
-        if not match:
+        match = _TEMPORARY.fullmatch(name)
+        if not match or int(match.group(1)) >= floor:
             continue
-        start = int(match.group(1) or match.group(2))
-        folder = entry.get("type") == "dir"
-        if start < floor and (folder or name.startswith("tmp-")) and _delete(client, repo_id, f"{base}/{name}" + ("/" if folder else ""), report):          # a ``payload2-adopt`` file is not ours: never swept
+        if _delete(client, repo_id, f"{folder_path}/{name}" + ("/" if entry.get("type") == "dir" else ""), report):
             report.swept += 1
 
 

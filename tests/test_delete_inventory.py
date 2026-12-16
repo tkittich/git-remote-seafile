@@ -74,7 +74,7 @@ INVENTORY: "dict[tuple[str, str, str], tuple[int, str, str, str]]" = {
     ("payload2.py", "copy_under_new_names", "remove_leftover"): (1, "own", "safe", "the folder this run made, deleted only when a fresh listing shows it empty"),
     ("gc2.py", "forget", "_delete"): (2, "own", "safe", "(1) a name of a retired list that an entry read back as ours has stopped naming as live, and no index or remaining entry names; (2) the list file itself, after its names. A failed delete of either is said"),
     ("gc2.py", "sweep", "_delete"): (1, "own", "safe", "an unnamed pack whose start is below the floor (an upload no entry can name any more, 3.6.6)"),
-    ("gc2.py", "_sweep_adopt_folders", "_delete"): (1, "folder", "residual", "the staging folder of a copy that did not finish, whose start is below the floor: no entry can name a file in it, and the name is never used again"),
+    ("gc2.py", "_sweep_temporaries", "_delete"): (1, "folder", "residual", "the staging folder of a copy that did not finish, whose start is below the floor: no entry can name a file in it, and the name is never used again"),
     ("gc2.py", "_sweep_large_files", "_delete"): (2, "own", "safe", "(1) an unnamed large-file upload whose start is below the floor; (2) an unnamed index list file below the floor"),
     ("servertest.py", "write_once_problem", "remove_leftover"): (1, "own", "safe", "the probe's own uniquely named files (a name with a random part), listed first; nothing else is touched"),
     ("snapshot/placement.py", "probe_link", "remove_leftover"): (1, "own", "safe", "own probes"),

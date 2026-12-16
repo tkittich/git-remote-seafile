@@ -247,7 +247,6 @@ M = [
     ('git_remote_seafile/repolog.py', '                if any(not keys <= set(item) <= keys | optional for item in items):', '                if False:', 'tests.test_round3_format.TheFreezeOfTheReaders.test_a_key_inside_a_record_is_as_new_as_one_at_the_top'),
     ('git_remote_seafile/upgrade2.py', '        stuck = fence2.old_locks(client, repo_id, base).problem          # before the ticket', '        stuck = None          # before the ticket', 'tests.test_upgrade_unhappy.ACorruptOldTicket.test_the_dry_run_and_the_real_run_refuse_before_the_ticket'),
     ('git_remote_seafile/upgrade2.py', '            _take_in_preflight(client, repo_id, base, allow_low_disk)          # everything the take-in refuses', '            pass          # everything the take-in refuses', 'tests.test_upgrade_unhappy.ACorruptOldTicket.test_the_take_in_of_an_older_write_is_refused_by_its_dry_run_too'),
-    ('git_remote_seafile/gc2.py', '        if start < floor and (folder or name.startswith("tmp-")) and _delete(', '        if start < floor and folder and _delete(', 'tests.test_round3_format.TheTemporaryPrefixIsReserved'),
     ('git_remote_seafile/repolog.py', 'if r.at or r.since == seq else {})', 'if r.at else {})', 'tests.test_round3_format.TheExtensionKeyAndTheRetiredTime.test_a_retired_record_is_stamped_when_added_and_keeps_its_time_after', 'error_ok'),
     ('git_remote_seafile/repolog.py', '            if EXTENSION in holder and not isinstance(holder[EXTENSION], dict):', '            if False:', 'tests.test_round3_format.TheExtensionKeyAndTheRetiredTime.test_x_that_is_not_an_object_is_damage_and_an_unknown_key_is_still_newer'),
     ('git_remote_seafile/snapshot/embedded.py', '        dirnames[:] = [name for name in dirnames if name != ".git"]', '        dirnames[:] = [name for name in dirnames if name not in (".git", "node_modules")]', 'tests.test_snapshot_tool.BareRunTests.test_default_excludes_keep_a_repository_that_lives_inside_node_modules'),
@@ -306,6 +305,7 @@ M = [
     ('git_remote_seafile/report.py', '                self._open_error = True\n', '                self._open_error = False\n', 'tests.test_snapshot_runreport.JsonTests.test_a_wrapped_error_keeps_its_paths_in_the_document'),
     ('git_remote_seafile/report.py', '            if self._open_error:', '            if False:', 'tests.test_snapshot_runreport.JsonTests.test_a_wrapped_error_keeps_its_paths_in_the_document'),
     ('git_remote_seafile/snapshot/runreport.py', '            self._report.observe(line)', '            pass', 'tests.test_snapshot_runreport.ExitCodeTests.test_exit_warnings_turns_a_completed_run_with_a_warning_into_three'),
+    ('git_remote_seafile/gc2.py', 'folder_path = f"{base}/{payload2.TEMP_FOLDER}"', 'folder_path = base or "/"', 'tests.test_round3_format.TemporariesLiveInTheirOwnFolder.test_what_is_below_the_floor_in_the_folder_goes_and_nothing_else_anywhere'),
 ]
 
 only = sys.argv[1:]

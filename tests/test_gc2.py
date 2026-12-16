@@ -135,7 +135,7 @@ class ForgetIsNotGuessing(Gc2Case):
         self.assertEqual(len(deleted), 1, deleted)
 
     def test_an_account_that_may_not_see_everything_deletes_no_staging_folder(self):
-        folder = f"{REPO}/payload2-adopt-0-abcd0123"
+        folder = f"{REPO}/grs-tmp/0-abcd0123"
         self.client.mkdir_p(self.rid, folder)
         self.client.upload_file(self.rid, folder, "x", b"y", replace=False)
         repolog.commit(self.client, self.rid, REPO, lambda s: s)          # entry 1, so that the floor can rise above the folder's start

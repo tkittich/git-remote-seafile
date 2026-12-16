@@ -32,7 +32,6 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ('fence2.py', 'take_lock_file'): (1, 'not held'),
     ('gc2.py', '_delete_batches'): (1, 'nothing'),
     ('gc2.py', '_entry_times'): (1, 'nothing'),
-    ('gc2.py', '_sweep_adopt_folders'): (1, 'nothing'),
     ('gc2.py', '_sweep_large_files'): (3, 'nothing'),
     ('gc2.py', 'present'): (1, 'not held'),
     ('gc2.py', 'sweep'): (1, 'nothing'),

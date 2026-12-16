@@ -120,6 +120,11 @@ def write_indexes(client: SeafileClient, repo_id: str, repo_path: str, start: in
     return [write_index(client, repo_id, repo_path, start, chunk, lost if n == 0 else ()) for n, chunk in enumerate(chunks)]
 
 
+#: The one folder of a repository that temporaries go in, named ``<start>-<anything>``.  Nothing outside it is ever swept by a name's
+#: shape: at a repository that is the library's root the top level is the person's own files (W184).
+TEMP_FOLDER = "grs-tmp"
+
+
 def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_root: str, candidates: "dict[str, dict[str, int]]",
                          start: int) -> "tuple[list[str], int]":
     """Copy existing large-file objects to names nobody has used, inside the library; ``(the new names, how many were skipped)``.
@@ -129,7 +134,7 @@ def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_
     this run makes, renamed there to ``<sha>-<start>-<random>``, and moved into ``payload2/<fan-out folder>``; only a copy that a fresh listing shows at
     the original's size is returned.  *start* is the number of the entry that will name the copies, so a sweep that has raised the floor cannot take
     them first.  The originals are not touched."""
-    stage = f"{base}/payload2-adopt-{start}-{os.urandom(4).hex()}"
+    stage = f"{base}/{TEMP_FOLDER}/{start}-{os.urandom(4).hex()}"
     adopted: list[str] = []
     skipped = 0
     if candidates:

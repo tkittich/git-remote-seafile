@@ -110,7 +110,7 @@ class Repair2Tests(unittest.TestCase):
             self.assertGreaterEqual(payload2.parse_name(name)[1], 1)
         for name, data in old:
             self.assertEqual(self.files[f"{REPO}/payload2/{name[:2]}/{name}"], data, "the old object was not touched")
-        self.assertFalse([p for p in self.files if "payload2-adopt-" in p], "the run's staging folder holds nothing")
+        self.assertFalse([p for p in self.files if "/grs-tmp/" in p], "the run's staging folder holds nothing")
         self.assertTrue([r for r in state.retired if r.kind == "damaged"])
 
     def test_an_object_that_cannot_be_copied_stops_the_rebuild(self):
