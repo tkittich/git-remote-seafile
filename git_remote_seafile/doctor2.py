@@ -7,6 +7,23 @@ from . import fence2, lists2, remote2, repolog
 from .client import SeafileAPIError, SeafileClient
 
 
+def _log_size(client: SeafileClient, repo_id: str, base: str) -> "tuple[int, int]":
+    """``(files, bytes)`` of the log: one listing for each thousand entries."""
+    def listed(folder: str) -> "list[dict]":
+        entries = client.list_dir_checked(repo_id, folder, fresh=True)
+        if entries is None:          # a missing folder is not an empty one
+            raise SeafileAPIError(f"there is no folder {folder}")
+        return [e for e in entries if isinstance(e, dict)]
+
+    files, total = 0, 0
+    for shard in listed(f"{base}/log"):
+        if shard.get("type") == "dir":
+            for entry in listed(f"{base}/log/{shard['name']}"):
+                if entry.get("type") != "dir":
+                    files, total = files + 1, total + listed_size(entry)
+    return files, total
+
+
 def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[str, str]] | None":
     """``[(level, text)]`` with level ``ok``, ``warn`` or ``FAIL``; ``None`` when the repository has no log (it is not in format 2)."""
     base = repo_path.rstrip("/")
@@ -30,6 +47,11 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
                 out.append(("warn", f"{what}, which keeps older versions out, was missing and has been written again"))
         except SeafileAPIError as exc:
             out.append(("warn", f"what keeps older versions out could not be checked or written back ({exc})"))
+    try:
+        files, total = _log_size(client, repo_id, base)
+        out.append(("ok", f"the log takes {total:,} bytes in {files:,} file(s); nothing removes old entries yet, so it grows with every push and cleanup"))
+    except SeafileAPIError as exc:
+        out.append(("warn", f"the size of the log could not be read ({exc})"))
     writers = repolog.recent_writers(client, repo_id, base)
     if writers:
         out.append(("ok", f"written lately by: {', '.join(writers)}"))

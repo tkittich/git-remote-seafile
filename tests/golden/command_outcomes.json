@@ -43,10 +43,10 @@
  },
  "test_doctor_of_a_healthy_repository": {
   "args": "doctor <url>",
-  "order": "o14",
+  "order": "o15",
   "rc": 0,
   "stderr": "",
-  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] written lately by: <version> on <machine>\n[ ok ] every packfile the log names is there at its size\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n[ ok ] can write and delete in /rep\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /rep\nNext: git clone seafile://testlib/rep   (or, in a clone you have: git remote add origin seafile://testlib/rep)\n"
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] the log takes <n> bytes in 1 file(s); nothing removes old entries yet, so it grows with every push and cleanup\n[ ok ] written lately by: <version> on <machine>\n[ ok ] every packfile the log names is there at its size\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n[ ok ] can write and delete in /rep\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /rep\nNext: git clone seafile://testlib/rep   (or, in a clone you have: git remote add origin seafile://testlib/rep)\n"
  },
  "test_doctor_of_a_library_that_is_not_there": {
   "args": "doctor seafile://no-such-library/rep",
@@ -78,24 +78,24 @@
  },
  "test_doctor_with_a_conflict_copy": {
   "args": "doctor <url>",
-  "order": "o9",
+  "order": "o10",
   "rc": 1,
   "stderr": "",
-  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] written lately by: <version> on <machine>\n[ ok ] every packfile the log names is there at its size\n[ ok ] 1 retired list(s), all readable\n[FAIL] an older version wrote into this repository (refs/heads/main (1)): run 'git-remote-seafile upgrade <url>' to take it in\n"
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] the log takes <n> bytes in 1 file(s); nothing removes old entries yet, so it grows with every push and cleanup\n[ ok ] written lately by: <version> on <machine>\n[ ok ] every packfile the log names is there at its size\n[ ok ] 1 retired list(s), all readable\n[FAIL] an older version wrote into this repository (refs/heads/main (1)): run 'git-remote-seafile upgrade <url>' to take it in\n"
  },
  "test_doctor_with_a_history_the_server_refuses": {
   "args": "doctor <url> --set-history 30",
-  "order": "o15",
+  "order": "o16",
   "rc": 1,
   "stderr": "",
-  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] written lately by: <version> on <machine>\n[ ok ] every packfile the log names is there at its size\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n[ ok ] can write and delete in /rep\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the server did not accept a history of 30 days (the server did not accept a history of 30 days: HTTP 501 <error page>); set it in the web UI (Library settings -> History Setting)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /rep\nNext: git clone seafile://testlib/rep   (or, in a clone you have: git remote add origin seafile://testlib/rep)\n"
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] the log takes <n> bytes in 1 file(s); nothing removes old entries yet, so it grows with every push and cleanup\n[ ok ] written lately by: <version> on <machine>\n[ ok ] every packfile the log names is there at its size\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n[ ok ] can write and delete in /rep\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the server did not accept a history of 30 days (the server did not accept a history of 30 days: HTTP 501 <error page>); set it in the web UI (Library settings -> History Setting)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /rep\nNext: git clone seafile://testlib/rep   (or, in a clone you have: git remote add origin seafile://testlib/rep)\n"
  },
  "test_doctor_with_a_pack_gone": {
   "args": "doctor <url>",
-  "order": "o9",
+  "order": "o10",
   "rc": 1,
   "stderr": "",
-  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] written lately by: <version> on <machine>\n[FAIL] 1 packfile(s) the log names are missing or the wrong size, for example pack-<hex>.pack: run 'git-remote-seafile repair <url>'\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n"
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] the log takes <n> bytes in 1 file(s); nothing removes old entries yet, so it grows with every push and cleanup\n[ ok ] written lately by: <version> on <machine>\n[FAIL] 1 packfile(s) the log names are missing or the wrong size, for example pack-<hex>.pack: run 'git-remote-seafile repair <url>'\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n"
  },
  "test_doctor_with_no_url": {
   "args": "doctor",

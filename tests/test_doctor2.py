@@ -51,6 +51,7 @@ class Doctor2Tests(unittest.TestCase):
     def test_a_healthy_repository_in_format_2_passes_and_says_what_the_log_holds(self):
         done = self.doctor()
         self.assertIn("the log is at entry 0", done.stdout)
+        self.assertRegex(done.stdout, r"the log takes [1-9][\d,]* bytes in 1 file")
         self.assertIn("every packfile the log names is there at its size", done.stdout)
         self.assertIn("nothing an older version wrote is waiting", done.stdout)
         self.assertNotIn("[FAIL]", done.stdout)
