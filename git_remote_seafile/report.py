@@ -41,7 +41,7 @@ class Outcome(enum.IntEnum):
 
 
 class Usage(Exception):
-    """The command line is wrong: the message is said as an ``Error:`` (and the usage line, if there is one), and the exit code is 2."""
+    """The command line is wrong: the message is said as an ``Error:`` (none when it is empty), then the usage line if there is one; the exit code is 2."""
 
     def __init__(self, message: str, usage_line: str = "") -> None:
         super().__init__(message)
@@ -214,7 +214,8 @@ class CommandReport:
     def usage(self, problem: Usage) -> int:
         """Say a usage problem and end: the message as an ``Error:`` (the usage line after it, if there is one), exit code 2."""
         with self._lock:
-            self._write("error", f"Error: {problem}")
+            if str(problem):
+                self._write("error", f"Error: {problem}")
             if problem.usage_line:
                 self._write("error", f"Usage: {problem.usage_line}")
             self._raise(Outcome.USAGE)

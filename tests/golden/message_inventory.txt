@@ -81,6 +81,7 @@ cli.py:_doctor_lfs | Warning | stdout | Git LFS in this repository
 cli.py:_doctor_settings | [ok] | stdout | every setting is at its
 cli.py:_ensure_library | Warning | stdout | the history of '{}' could
 cli.py:_ensure_library | [ok] | stdout | created library '{}'
+cli.py:_error | Error(bare) | stderr | {}
 cli.py:_gc_format_2 | Error(bare) | stderr | gc failed: {}
 cli.py:_gc_format_2 | Note | stdout | {}: what gc deletes can
 cli.py:_gc_format_2 | Note | stdout | {}; this run deletes no
@@ -95,6 +96,7 @@ cli.py:_main | Error | stderr | {} was removed in 0.12;
 cli.py:_mention_backup | Note | stdout | {} at '{}' ({} bytes
 cli.py:_mention_backup | Warning | stdout | the copy from before the
 cli.py:_next_step | Note | value | the repository's state could not
+cli.py:_refuse | Error | stderr | {}
 cli.py:_repair_format_2 | Error(bare) | stderr | repair writes the log from
 cli.py:_repair_format_2 | Error(bare) | stderr | {}
 cli.py:_restart_in_utf8_mode_if_needed | Warning | stderr | UTF-8 mode could not be

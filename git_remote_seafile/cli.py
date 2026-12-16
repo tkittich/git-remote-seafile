@@ -584,13 +584,19 @@ def _removed_option(command: str, rest: list[str]) -> str | None:
 
 
 def _usage(command: str) -> int:
-    sys.stderr.write(f"Usage: {_COMMAND_TABLE[command][0]}\n")
-    return 2
+    return CommandReport().usage(Usage("", _COMMAND_TABLE[command][0]))
 
 
 def _error(message: str) -> int:
-    sys.stderr.write(f"{message}\n")
-    return 1
+    report = CommandReport()
+    report.error(message, prefix=False)
+    return report.finish()
+
+
+def _refuse(message: str) -> int:
+    """A command line that is wrong, said as an ``Error:`` (exit 2)."""
+    report = CommandReport()
+    return report.usage(Usage(message))
 
 
 def _verify_upgrade(helper: Any, url: str, report: CommandReport) -> bool:
@@ -917,17 +923,20 @@ def _cmd_set_head(rest: list[str]) -> int:
         repolog.commit(helper.client, helper.repo_id, helper.repo_path, change,
                        started_from=repolog.start_of(repolog.read_head(helper.client, helper.repo_id, helper.repo_path)))
     except ValueError as ex:
-        return _error(str(ex))
+        report.error(str(ex), prefix=False)
+        return report.finish()
     except Exception as ex:
-        return _error(f"Failed to set HEAD: {ex}")
-    print(f"Updated remote HEAD on {mask_url(url)} to {target} (was {old[-1] if old else 'unset'})")
-    return 0
+        report.error(f"Failed to set HEAD: {ex}", prefix=False)
+        return report.finish()
+    report.say(f"Updated remote HEAD on {mask_url(url)} to {target} (was {old[-1] if old else 'unset'})")
+    return report.finish()
 
 
 def _cmd_desktop_url(rest: list[str]) -> int:
     positional = _positional_args(rest)
     if len(positional) != 1:          # one URL: a second word is a mistake, not something to ignore
         return _usage("desktop-url")
+    report = CommandReport(routes={"note": "err"})          # the URL is the result (stdout); what is not the result is said on stderr
     target_path = Path(positional[0]).resolve()
     try:
         client = SeafileClient(require_credentials=False)
@@ -936,7 +945,8 @@ def _cmd_desktop_url(rest: list[str]) -> int:
         # makes no authenticated request.  Requiring a token made it fail for
         # users who have the desktop client installed but no reachable
         # credentials, which is exactly the audience for this command.
-        return _error(f"Cannot determine the Seafile server: {auth_err}")
+        report.error(f"Cannot determine the Seafile server: {auth_err}", prefix=False)
+        return report.finish()
 
     try:
         synced_libs = discover_local_synced_libraries()
@@ -949,11 +959,10 @@ def _cmd_desktop_url(rest: list[str]) -> int:
                 # library id is read as that library's default folder (git-repo), a different
                 # place from the one the user pointed at.  The URL is still printed (it is what
                 # the command has always said); the note says what it names.
-                print(
-                    f"Note: '{target_path}' is the top folder of its library. A seafile:// URL "
+                report.note(
+                    f"'{target_path}' is the top folder of its library. A seafile:// URL "
                     "cannot name that; this one means the library's default folder /git-repo. "
-                    "Point at a folder inside the library to name another.",
-                    file=sys.stderr,
+                    "Point at a folder inside the library to name another."
                 )
             # The *repo id*, not the worktree folder name: a synced folder is
             # named by the user and need not match the library's name on the
@@ -965,16 +974,16 @@ def _cmd_desktop_url(rest: list[str]) -> int:
                 # The desktop client recorded no server for this library, so the address is the one
                 # this tool would use for any command (the most recently used account): with two
                 # accounts on different servers it can be the wrong one.
-                print(
-                    f"Note: the library records no server address; using {server_url} (the account this "
-                    "tool uses by default). Check it is the server of this library.",
-                    file=sys.stderr,
+                report.note(
+                    f"the library records no server address; using {server_url} (the account this "
+                    "tool uses by default). Check it is the server of this library."
                 )
             if not server_url:
-                return _error(
+                report.error(
                     f"Matched '{target_path}' to library '{lib['repo_id']}', but no "
-                    f"server URL is known for it. Set SEAFILE_SERVER and retry."
+                    f"server URL is known for it. Set SEAFILE_SERVER and retry.", prefix=False,
                 )
+                return report.finish()
             # Always state the scheme.  A bare first segment is read as a
             # *library* unless it happens to look like a host, so the
             # scheme-less spelling the command used to emit was the one form the
@@ -988,19 +997,20 @@ def _cmd_desktop_url(rest: list[str]) -> int:
                 # (the first segment after the host would be read as the
                 # library), so the short form is printed and the server named
                 # where it can be set.
-                print(
-                    f"Note: this server is served under /{context}; a seafile:// URL cannot "
+                report.note(
+                    f"this server is served under /{context}; a seafile:// URL cannot "
                     f"carry that, so set SEAFILE_SERVER={scheme.lower()}://{rest_url} "
-                    "(or let the desktop client's account supply it)",
-                    file=sys.stderr,
+                    "(or let the desktop client's account supply it)"
                 )
-                print(f"seafile://{quote(lib['repo_id'], safe='')}{_url_path(rel)}")
-                return 0
-            print(f"seafile://{scheme.lower()}://{rest_url}/{quote(lib['repo_id'], safe='')}{_url_path(rel)}")
-            return 0
-        return _error(f"Could not match '{target_path}' to any local Seafile library worktree.")
+                report.say(f"seafile://{quote(lib['repo_id'], safe='')}{_url_path(rel)}")
+                return report.finish()
+            report.say(f"seafile://{scheme.lower()}://{rest_url}/{quote(lib['repo_id'], safe='')}{_url_path(rel)}")
+            return report.finish()
+        report.error(f"Could not match '{target_path}' to any local Seafile library worktree.", prefix=False)
+        return report.finish()
     except Exception as ex:
-        return _error(f"Error resolving path: {ex}")
+        report.error(f"Error resolving path: {ex}", prefix=False)
+        return report.finish()
 
 
 def _cmd_snapshot(rest: list[str]) -> int:
@@ -1031,8 +1041,9 @@ def _cmd_lfs_setup(rest: list[str]) -> int:
 
 def _cmd_version(rest: list[str]) -> int:
     from . import __version__
-    print(f"git-remote-seafile v{__version__}")
-    return 0
+    report = CommandReport()
+    report.say(f"git-remote-seafile v{__version__}")
+    return report.finish()
 
 
 _HANDLERS = {
@@ -1222,8 +1233,7 @@ def _main() -> int:
         # `git fetch gc` ran a full compaction.
         return _run_helper(args)
     if command in REMOVED_COMMANDS:
-        sys.stderr.write(f"Error: {command} was removed in 0.12; type: {REMOVED_COMMANDS[command]}\n")
-        return 2
+        return _refuse(f"{command} was removed in 0.12; type: {REMOVED_COMMANDS[command]}")
     if command in _HANDLERS:
         # `snapshot` has a full help of its own; every other command is rendered
         # from the table above.
@@ -1232,20 +1242,17 @@ def _main() -> int:
             return 0
         removed = _removed_option(command, args[1:])
         if removed is not None:
-            sys.stderr.write(f"Error: {removed}\n")
-            return 2
+            return _refuse(removed)
         if command != "snapshot" and command in _COMMAND_TABLE:
             unknown = _unknown_option(command, args[1:])
             if unknown is not None:
-                sys.stderr.write(
-                    f"Error: no such option '{unknown}' for the {command} command; "
-                    f"see: git-remote-seafile {command} --help\n"
+                return _refuse(
+                    f"no such option '{unknown}' for the {command} command; "
+                    f"see: git-remote-seafile {command} --help"
                 )
-                return 2
             extra = _extra_word(command, args[1:])
             if extra is not None:
-                sys.stderr.write(f"Error: the {command} command takes no '{extra}'; see: git-remote-seafile {command} --help\n")
-                return 2
+                return _refuse(f"the {command} command takes no '{extra}'; see: git-remote-seafile {command} --help")
         return _HANDLERS[command](args[1:])
 
     return _run_helper(args)

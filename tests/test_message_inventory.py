@@ -90,6 +90,8 @@ class _Scan(ast.NodeVisitor):
         self.parents: "list[ast.AST]" = []
         self.rows: "list[str]" = []
         self.docstrings: "set[int]" = set()
+        self.routes: "dict[str, dict[str, str]]" = {}          # function -> the ``routes={...}`` its ``CommandReport(...)`` was made with
+        self.module_routes: "dict[str, str]" = {}          # a function that is handed the report (a parameter) uses the routes its module made it with
 
     def visit(self, node: ast.AST) -> None:
         if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -115,9 +117,18 @@ class _Scan(ast.NodeVisitor):
         ``report.usage(Usage(...))``, and ``_error(...)`` / ``report.error(prefix=False)``."""
         where = ".".join(self.scope) or "<module>"
         func = node.func
+        if _dotted(func) == "CommandReport":
+            for keyword in node.keywords:
+                if keyword.arg == "routes" and isinstance(keyword.value, ast.Dict):
+                    self.routes[where] = {k.value: v.value for k, v in zip(keyword.value.keys, keyword.value.values, strict=True)  # type: ignore[union-attr]
+                                          if isinstance(k, ast.Constant) and isinstance(v, ast.Constant)}
+
         on_report = isinstance(func, ast.Attribute) and _dotted(func.value).split(".")[-1] in ("report", "out")
         if on_report and func.attr == "usage" and node.args and isinstance(node.args[0], ast.Call) and node.args[0].args:  # type: ignore[union-attr]
-            text = _first_text(node.args[0].args[0]) or "{}"
+            text = _first_text(node.args[0].args[0])
+            if text == "":
+                return          # a usage line only: not a message with a level
+            text = text or "{}"
             self.rows.append(f"{self.module}:{where} | Error | stderr | {' '.join(re.sub(chr(92) + 's+', ' ', text).split()[:5])}")
             return
         if on_report and func.attr == "verdict" and node.args:  # type: ignore[union-attr]
@@ -133,12 +144,17 @@ class _Scan(ast.NodeVisitor):
         if first is None or said:
             return
         words = " ".join(re.sub(r"\s+", " ", first).split()[:5])
+        if _dotted(node.func) == "_refuse":
+            self.rows.append(f"{self.module}:{where} | Error | stderr | {words}")          # a command line that is wrong: said as an Error:, exit 2
+            return
         if _dotted(node.func) == "_error" or (bare and isinstance(node.func, ast.Attribute) and node.func.attr == "error"):
             self.rows.append(f"{self.module}:{where} | Error(bare) | stderr | {words}")
             return
         made = _report_call(node)
         if made is not None:
-            self.rows.append(f"{self.module}:{where} | {made[0]} | {made[1]} | {words}")
+            routed = self.routes.get(where, self.module_routes).get(node.func.attr)  # type: ignore[union-attr]
+            stream = ("stderr" if routed == "err" else "stdout") if routed else made[1]
+            self.rows.append(f"{self.module}:{where} | {made[0]} | {stream} | {words}")
 
     def note(self, text: str) -> None:
         level = _LEVEL.match(text)
@@ -168,7 +184,19 @@ def inventory() -> "list[str]":
     counted: "collections.Counter[str]" = collections.Counter()
     for path in sorted((_ROOT / "git_remote_seafile").rglob("*.py")):
         scan = _Scan(path.relative_to(_ROOT / "git_remote_seafile").as_posix())
-        scan.visit(ast.parse(path.read_text(encoding="utf-8")))
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        made: "list[dict[str, str] | None]" = []          # the routes of every report the module makes (None: the defaults)
+        for call in ast.walk(tree):
+            if isinstance(call, ast.Call) and _dotted(call.func) == "CommandReport":
+                found = None
+                for keyword in call.keywords:
+                    if keyword.arg == "routes" and isinstance(keyword.value, ast.Dict):
+                        found = {k.value: v.value for k, v in zip(keyword.value.keys, keyword.value.values, strict=True)  # type: ignore[union-attr]
+                                 if isinstance(k, ast.Constant) and isinstance(v, ast.Constant)}
+                made.append(found)
+        if made and made[0] is not None and all(m == made[0] for m in made):
+            scan.module_routes = made[0]          # a function that is only handed the report has the routes its module gave every report it made
+        scan.visit(tree)
         counted.update(scan.rows)
     return [row if n == 1 else f"{row} | x{n}" for row, n in sorted(counted.items())]
 

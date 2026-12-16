@@ -295,6 +295,14 @@ M = [
     ('git_remote_seafile/cli.py', '            report.say("Nothing was changed.")\n            report.no()', '            report.say("Nothing was changed.")', 'tests.test_command_endings.UpgradeEndings.test_a_no_to_the_question_changes_nothing_and_is_a_no'),
     ('git_remote_seafile/cli.py', '    for text in bad:\n        report.verdict(text, ok=False)', '    for text in bad:\n        report.verdict(text, ok=True)', 'tests.test_command_endings.UpgradeEndings.test_a_look_afterwards_that_finds_a_fault_is_a_no_and_says_which'),
     ('git_remote_seafile/cli.py', '            return report.usage(Usage(f"--set-history needs', '            return report.error(f"--set-history needs', 'tests.test_command_outcomes.Outcomes.test_doctor_with_a_bad_history_number', 'error_ok'),
+    ('git_remote_seafile/cli.py', '    return report.usage(Usage(message))', '    return 1', 'tests.test_command_outcomes.Outcomes.test_gc_with_two_words'),
+    ('git_remote_seafile/cli.py', '    report.error(message, prefix=False)', '    report.error(message, prefix=True)', 'tests.test_command_outcomes.Outcomes.test_lfs_transfer_with_a_url_split_in_two'),
+    ('git_remote_seafile/cli.py', 'Usage("", _COMMAND_TABLE[command][0])', 'Usage("x", _COMMAND_TABLE[command][0])', 'tests.test_command_outcomes.Outcomes.test_gc_with_no_url'),
+    ('git_remote_seafile/cli.py', 'CommandReport(routes={"note": "err"})', 'CommandReport(routes={})', 'tests.test_command_endings.DesktopUrl.test_the_top_folder_of_a_library_says_what_the_url_means_on_stderr'),
+    ('git_remote_seafile/cli.py', '    report.say(f"git-remote-seafile v{__version__}")', '    report.note(f"git-remote-seafile v{__version__}")', 'tests.test_command_outcomes.Outcomes.test_version'),
+    ('git_remote_seafile/lfs_setup.py', 'report.error("lfs-setup configures the repository you are in', 'report.warn("lfs-setup configures the repository you are in', 'tests.test_command_outcomes.Outcomes.test_lfs_setup_outside_a_repository'),
+    ('git_remote_seafile/login.py', '        report.error(\n            "login asks for your password', '        report.warn(\n            "login asks for your password', 'tests.test_command_outcomes.Outcomes.test_login_with_no_terminal'),
+    ('git_remote_seafile/lfs_setup.py', 'report.warn(\n            "git-remote-seafile is not on your PATH', 'report.note(\n            "git-remote-seafile is not on your PATH', 'tests.test_message_inventory.TheMessageInventory.test_every_message_site_is_what_the_table_says'),
 ]
 
 only = sys.argv[1:]

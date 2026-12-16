@@ -6,6 +6,20 @@
   "stderr": "git-remote-seafile: unknown command 'chck-auth'\n\n",
   "stdout": "git-remote-seafile - Git remote helper for Seafile\n\nUsage as Git Remote Helper:\n  git clone seafile://<server>/<library>/<path>\n  git remote add origin seafile://<library>/<path>\n  git push origin main\n  git fetch origin\n\nCommands:\n  git-remote-seafile doctor [<seafile://url>] [--create-library] [--set-history DAYS] [--accept-rollback]  Check your login and settings; with a URL, also reading, safety, writing and conflict copies\n  git-remote-seafile login [<server>] [--user NAME] [--store credential|file]                              Sign in with your username and password and save the API token (no desktop client needed)\n  git-remote-seafile gc <seafile://url> [--full]                                                           Tidy a repository in the 0.12 format: delete what is old enough, sweep uploads nobody named, merge small packfiles\n  git-remote-seafile upgrade <seafile://url> [--all] [--dry-run] [--yes] [--no-backup]                     Move a repository made by an earlier version to the 0.12 format, in place (older versions then stop working with it)\n  git-remote-seafile repair <seafile://url> [--dry-run]                                                    Restore what a packfile the log names lost, from this clone; nothing is deleted\n  git-remote-seafile lfs-transfer <seafile://url>                                                          Git LFS Custom Transfer Agent\n  git-remote-seafile lfs-setup [<seafile://url>]                                                           Point Git LFS in this repository at Seafile (the library comes from its seafile:// remote)\n  git-remote-seafile set-head <seafile://url> <branch>                                                     Set default branch (HEAD) on remote\n  git-remote-seafile desktop-url <path>                                                                    Generate seafile:// URL from local path\n  git-remote-seafile snapshot [SOURCE] [options]                                                           Snapshot a whole tree, ignored files included, into a vault on Seafile (also installed as git-seafile-snapshot; see its own --help)\n  git-remote-seafile version                                                                               Display version\n\nRun 'git-remote-seafile <command> --help' for command-specific options.\n"
  },
+ "test_desktop_url_of_a_folder_no_library_holds": {
+  "args": "desktop-url <path>",
+  "order": "e1",
+  "rc": 1,
+  "stderr": "Could not match '<path>' to any local Seafile library worktree.\n",
+  "stdout": ""
+ },
+ "test_desktop_url_with_no_path": {
+  "args": "desktop-url",
+  "order": "e1",
+  "rc": 2,
+  "stderr": "Usage: git-remote-seafile desktop-url <path>\n",
+  "stdout": ""
+ },
  "test_doctor_accept_rollback_beside_another_action": {
   "args": "doctor <url> --accept-rollback --create-library",
   "order": "e1",
@@ -132,11 +146,88 @@
   "stderr": "",
   "stdout": "Git LFS in this repository now stores large files in seafile://testlib/rep.\nNext: git lfs track \"*.bin\"   (use your own patterns), then git add .gitattributes\n"
  },
+ "test_lfs_setup_in_a_repository_with_no_seafile_remote": {
+  "args": "lfs-setup",
+  "order": "e1",
+  "rc": 1,
+  "stderr": "Error: this repository has no seafile:// remote to take the library from; pass the URL: git-remote-seafile lfs-setup seafile://<library>/<path>\n",
+  "stdout": ""
+ },
+ "test_lfs_setup_outside_a_repository": {
+  "args": "lfs-setup <url>",
+  "order": "e1",
+  "rc": 1,
+  "stderr": "Error: lfs-setup configures the repository you are in, and this is not a git repository.\n",
+  "stdout": ""
+ },
+ "test_lfs_setup_twice_has_nothing_to_change": {
+  "args": "lfs-setup <url>",
+  "order": "o2",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Git LFS in this repository already stores large files in seafile://testlib/rep; nothing to change.\nNext: git lfs track \"*.bin\"   (use your own patterns), then git add .gitattributes\n"
+ },
+ "test_lfs_setup_with_a_double_quote_in_the_url": {
+  "args": "lfs-setup seafile://testlib/a\"b",
+  "order": "e1",
+  "rc": 2,
+  "stderr": "Error: the URL seafile://testlib/a\"b contains a double quote, which git-lfs cannot be handed intact.\n",
+  "stdout": ""
+ },
+ "test_lfs_setup_with_a_url_that_is_not_seafile": {
+  "args": "lfs-setup https://example.org/x",
+  "order": "e1",
+  "rc": 2,
+  "stderr": "Error: 'https://example.org/x' is not a seafile:// URL.\n",
+  "stdout": ""
+ },
+ "test_lfs_setup_with_an_option_it_does_not_take": {
+  "args": "lfs-setup --all-remotes",
+  "order": "e1",
+  "rc": 2,
+  "stderr": "Error: --all-remotes was removed in 0.12: set it yourself if you mean every remote: git config lfs.standalonetransferagent seafile\n",
+  "stdout": ""
+ },
+ "test_lfs_transfer_with_a_url_split_in_two": {
+  "args": "lfs-transfer seafile://testlib/a b",
+  "order": "e1",
+  "rc": 1,
+  "stderr": "lfs-transfer was given more than one URL (seafile://testlib/a b); a space in the URL was probably split by git-lfs. Run 'git-remote-seafile lfs-setup' again, which quotes it\n",
+  "stdout": ""
+ },
  "test_lfs_transfer_with_no_url": {
   "args": "lfs-transfer",
   "order": "e1",
   "rc": 2,
   "stderr": "Usage: git-remote-seafile lfs-transfer <seafile://url>\n",
+  "stdout": ""
+ },
+ "test_login_with_a_store_it_does_not_know": {
+  "args": "login --store nowhere",
+  "order": "e1",
+  "rc": 2,
+  "stderr": "Usage: git-remote-seafile login [<server>] [--user NAME] [--store credential|file]\n",
+  "stdout": ""
+ },
+ "test_login_with_a_user_and_no_name": {
+  "args": "login --user",
+  "order": "e1",
+  "rc": 2,
+  "stderr": "Usage: git-remote-seafile login [<server>] [--user NAME] [--store credential|file]\n",
+  "stdout": ""
+ },
+ "test_login_with_no_terminal": {
+  "args": "login",
+  "order": "e1",
+  "rc": 1,
+  "stderr": "Error: login asks for your password, which needs a terminal. For a script or CI set SEAFILE_SERVER and SEAFILE_TOKEN instead (User Guide section 6).\n",
+  "stdout": ""
+ },
+ "test_login_with_two_servers": {
+  "args": "login http://a.example http://b.example",
+  "order": "e1",
+  "rc": 2,
+  "stderr": "Error: the login command takes no 'http://b.example'; see: git-remote-seafile login --help\n",
   "stdout": ""
  },
  "test_repair_dry_run_of_a_healthy_repository": {

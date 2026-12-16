@@ -20,6 +20,7 @@ from urllib.parse import urlparse, urlsplit
 
 import requests
 
+from .report import CommandReport, Usage
 from .url import is_loopback_host, normalize_netloc
 
 OTP_HEADER = "X-SEAFILE-OTP"
@@ -195,7 +196,7 @@ def save_credentials(
     return note
 
 
-def _store_in_git(path: Path, server: str, token: str, username: str, *, required: bool) -> "int | None":
+def _store_in_git(path: Path, server: str, token: str, username: str, *, required: bool, report: CommandReport) -> "int | None":
     """Keep the token in git's credential store (CREDENTIAL.md R7): approve, prove by read-back, then drop the plaintext.
 
     ``None`` when git did not keep it and *required* is false: nothing was changed, and the caller writes the file.
@@ -208,33 +209,33 @@ def _store_in_git(path: Path, server: str, token: str, username: str, *, require
     except gitcred.CredentialRequestError as ex:
         if not required:
             return None
-        sys.stderr.write(f"Error: {ex}; nothing was saved.\n")
-        return 1
+        report.error(f"{ex}; nothing was saved.")
+        return report.finish()
     if not stored:
         if not required:
             return None
         # `git credential approve` exits 0 with no helper or a failing one, so only the read-back says.
-        sys.stderr.write(
-            "Error: git's credential store did not keep the token (no credential.helper configured, "
+        report.error(
+            "git's credential store did not keep the token (no credential.helper configured, "
             "or the helper refused it); nothing was changed. Fix the helper, or log in without "
-            "--store credential.\n"
+            "--store credential."
         )
-        return 1
+        return report.finish()
     try:
         note = save_credentials(path, server, None, username, credential_store="git")
     except OSError as ex:
-        sys.stderr.write(f"Error: the config file {path} could not be written: {ex}\n")
-        return 1
+        report.error(f"the config file {path} could not be written: {ex}")
+        return report.finish()
     if note:
-        sys.stderr.write(f"Note: {note}.\n")
-    print(
+        report.note(f"{note}.")
+    report.say(
         f"Logged in to {server} as {username}; the token is in git's credential store as '{name}', "
         f"and {path} holds no token (the password is not saved)."
     )
-    print("For scripts: a scheduled job that runs without your desktop session may not reach it; "
-          "`login --store file` writes the token to the file instead.")
-    print("Next: git-remote-seafile doctor <seafile://library/path> to check a destination.")
-    return 0
+    report.say("For scripts: a scheduled job that runs without your desktop session may not reach it; "
+               "`login --store file` writes the token to the file instead.")
+    report.say("Next: git-remote-seafile doctor <seafile://library/path> to check a destination.")
+    return report.finish()
 
 
 def _why_the_file(path: Path, server: str) -> "str | None":
@@ -267,32 +268,30 @@ def run_login(
     server_arg: str | None = None
     user_arg: str | None = None
     store: str | None = None
-    usage = "Usage: git-remote-seafile login [<server>] [--user NAME] [--store credential|file]\n"
+    usage = "git-remote-seafile login [<server>] [--user NAME] [--store credential|file]"
+    report = CommandReport(routes={"note": "err"})          # what is not the result is said on stderr
     it = iter(args)
     for arg in it:
         if arg == "--user":
             user_arg = next(it, None)
             if not user_arg:
-                sys.stderr.write(usage)
-                return 2
+                return report.usage(Usage("", usage))
         elif arg == "--store":
             store = next(it, None)
             if store not in ("credential", "file"):
-                sys.stderr.write(usage)
-                return 2
+                return report.usage(Usage("", usage))
         elif arg.startswith("-") or server_arg is not None:
-            sys.stderr.write(usage)
-            return 2
+            return report.usage(Usage("", usage))
         else:
             server_arg = arg
     if interactive is None:
         interactive = sys.stdin.isatty()
     if not interactive:
-        sys.stderr.write(
-            "Error: login asks for your password, which needs a terminal. For a script or CI set "
-            "SEAFILE_SERVER and SEAFILE_TOKEN instead (User Guide section 6).\n"
+        report.error(
+            "login asks for your password, which needs a terminal. For a script or CI set "
+            "SEAFILE_SERVER and SEAFILE_TOKEN instead (User Guide section 6)."
         )
-        return 1
+        return report.finish()
     try:
         default = known_server or ""
         raw = server_arg or ask(f"Seafile server{f' [{default}]' if default else ''}: ").strip() or default
@@ -305,29 +304,30 @@ def run_login(
             raise LoginError("no password was given")
         token = obtain_token(server, username, password, ask=ask, post=post)
     except LoginError as ex:
-        sys.stderr.write(f"Error: {ex}\n")
-        return 1
+        report.error(f"{ex}")
+        return report.finish()
     except (EOFError, KeyboardInterrupt):
-        sys.stderr.write("\nError: login cancelled; nothing was saved.\n")
-        return 1
+        sys.stderr.write("\n")
+        report.error("login cancelled; nothing was saved.")
+        return report.finish()
     path = config_path or Path.home() / CONFIG_NAME
     if store is None and (why := _why_the_file(path, server)):
-        sys.stderr.write(f"Note: {why}, so the token goes into {path} (`--store credential` chooses git's store).\n")
+        report.note(f"{why}, so the token goes into {path} (`--store credential` chooses git's store).")
     elif store != "file":
-        done = _store_in_git(path, server, token, username, required=store == "credential")
+        done = _store_in_git(path, server, token, username, required=store == "credential", report=report)
         if done is not None:
             return done
-        sys.stderr.write(f"Note: git has no credential store that kept the token, so it goes into {path}.\n")
+        report.note(f"git has no credential store that kept the token, so it goes into {path}.")
     try:
         note = save_credentials(path, server, token, username)
     except LoginError as ex:
-        sys.stderr.write(f"Error: {ex}\n")
-        return 1
+        report.error(f"{ex}")
+        return report.finish()
     except OSError as ex:
-        sys.stderr.write(f"Error: the token could not be saved to {path}: {ex}\n")
-        return 1
+        report.error(f"the token could not be saved to {path}: {ex}")
+        return report.finish()
     if note:
-        sys.stderr.write(f"Note: {note}.\n")
-    print(f"Logged in to {server} as {username}; the token is saved in {path} (the password is not).")
-    print("Next: git-remote-seafile doctor <seafile://library/path> to check a destination.")
-    return 0
+        report.note(f"{note}.")
+    report.say(f"Logged in to {server} as {username}; the token is saved in {path} (the password is not).")
+    report.say("Next: git-remote-seafile doctor <seafile://library/path> to check a destination.")
+    return report.finish()

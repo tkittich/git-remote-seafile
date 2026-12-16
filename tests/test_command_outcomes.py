@@ -23,7 +23,7 @@ import unittest
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import format1  # noqa: E402
-from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
 from git_remote_seafile import repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
@@ -197,7 +197,7 @@ class Outcomes(unittest.TestCase):
         env = dict(self.env, GRS_TRACE=str(trace_file))
         done = subprocess.run([sys.executable, str(launcher), *args], cwd=str(cwd or self.src), env=env, capture_output=True, text=True,
                               input="", encoding="utf-8", errors="replace", timeout=120)          # a pipe, never a terminal: a script's stdin
-        seen = {"args": " ".join("<url>" if a == URL else a for a in args), "rc": done.returncode,
+        seen = {"args": normalise(" ".join("<url>" if a == URL else a for a in args)), "rc": done.returncode,
                 "stdout": normalise(done.stdout), "stderr": normalise(done.stderr),
                 "order": interleaving(json.loads(trace_file.read_text(encoding="utf-8")))}
         if os.environ.get("GRS_GOLDEN_WRITE") == "1":
@@ -309,9 +309,52 @@ class Outcomes(unittest.TestCase):
         self.make_format_2()
         self.run_command("set-head", URL, "nope")
 
+    def test_login_with_no_terminal(self):
+        self.run_command("login")
+
+    def test_login_with_a_store_it_does_not_know(self):
+        self.run_command("login", "--store", "nowhere")
+
+    def test_login_with_two_servers(self):
+        self.run_command("login", "http://a.example", "http://b.example")
+
+    def test_login_with_a_user_and_no_name(self):
+        self.run_command("login", "--user")
+
+    def test_lfs_setup_twice_has_nothing_to_change(self):
+        self.make_format_2()
+        run_helper(["lfs-setup", URL], self.src, self.env)
+        self.run_command("lfs-setup", URL)
+
+    def test_lfs_setup_outside_a_repository(self):
+        outside = self.work / f"outside-{self.tag}"
+        outside.mkdir()
+        self.run_command("lfs-setup", URL, cwd=outside)
+
+    def test_lfs_setup_with_a_url_that_is_not_seafile(self):
+        self.run_command("lfs-setup", "https://example.org/x")
+
+    def test_lfs_setup_in_a_repository_with_no_seafile_remote(self):
+        self.run_command("lfs-setup")
+
+    def test_lfs_setup_with_a_double_quote_in_the_url(self):
+        self.run_command("lfs-setup", 'seafile://testlib/a"b')
+
+    def test_lfs_setup_with_an_option_it_does_not_take(self):
+        self.run_command("lfs-setup", "--all-remotes")
+
+    def test_desktop_url_of_a_folder_no_library_holds(self):
+        self.run_command("desktop-url", str(self.work))
+
+    def test_desktop_url_with_no_path(self):
+        self.run_command("desktop-url")
+
     def test_lfs_setup_in_a_repository(self):
         self.make_format_2()
         self.run_command("lfs-setup", URL)
+
+    def test_lfs_transfer_with_a_url_split_in_two(self):
+        self.run_command("lfs-transfer", "seafile://testlib/a", "b")
 
     def test_lfs_transfer_with_no_url(self):
         self.run_command("lfs-transfer")
