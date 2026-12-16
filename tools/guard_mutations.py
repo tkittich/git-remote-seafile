@@ -277,6 +277,17 @@ M = [
     ('git_remote_seafile/cli.py', '    return 1 if report.notes else 0', '    return 0', 'tests.test_command_outcomes.Outcomes.test_gc_with_a_retired_list_gone'),
     ('git_remote_seafile/snapshot/runreport.py', 'if rc == EXIT_OK and warnings and args.exit_warnings:', 'if False and warnings and args.exit_warnings:', 'tests.test_snapshot_outcomes.SnapshotOutcomes.test_snapshot_with_a_warning_and_exit_warnings'),
     ('git_remote_seafile/cli.py', '    return 1 if failed else 0', '    return 0', 'tests.test_command_outcomes.Outcomes.test_upgrade_all_with_a_repository_it_cannot_judge'),
+    ('git_remote_seafile/report.py', 'self.warnings.append(line[:WARNING_LIMIT])\n            self._raise(Outcome.WARNED)', 'self.warnings.append(line[:WARNING_LIMIT])', 'tests.test_report.TheExitCode.test_a_warning_is_counted_only_when_asked'),
+    ('git_remote_seafile/report.py', 'self.errors.append(line)\n            self._raise(Outcome.FAILED)', 'self.errors.append(line)', 'tests.test_report.TheExitCode.test_an_error_fails_with_or_without_the_option'),
+    ('git_remote_seafile/report.py', 'if not ok:', 'if False:', 'tests.test_report.TheExitCode.test_a_verdict_that_is_not_ok_makes_the_answer_no'),
+    ('git_remote_seafile/report.py', 'self._write("say", text)', 'self._once(text, False) and self._write("say", text)', 'tests.test_report.WhatIsWritten.test_plain_lines_are_never_deduplicated'),
+    ('git_remote_seafile/report.py', '        if repeat:', '        if False:', 'tests.test_report.WhatIsWritten.test_a_sentence_is_said_once_unless_the_caller_says_it_repeats'),
+    ('git_remote_seafile/report.py', '        stream.flush()', '        pass', 'tests.test_report.WhatIsWritten.test_every_line_is_flushed_at_once'),
+    ('git_remote_seafile/report.py', 'if outcome in (Outcome.NO, Outcome.FAILED):', 'if outcome in (Outcome.FAILED,):', 'tests.test_report.TheExitCode.test_a_partial_failure_is_a_note_that_makes_the_answer_no'),
+    ('git_remote_seafile/report.py', 'if outcome is Outcome.LEFT_OUT:', 'if False:', 'tests.test_report.TheExitCode.test_left_out_is_three_whatever_the_option'),
+    ('git_remote_seafile/report.py', '        return self.signal_code', '        return 1', 'tests.test_report.TheExitCode.test_a_signal_carries_its_code'),
+    ('git_remote_seafile/report.py', 'self._open = True', 'self._open = True; self._write("say", line); return', 'tests.test_report.ChildLines.test_a_child_warning_is_counted_and_passed_through'),
+    ('git_remote_seafile/report.py', '            if self._once(f"Note: {text}", repeat):', '            if True:', 'tests.test_report.WhatIsWritten.test_a_sentence_is_said_once_unless_the_caller_says_it_repeats'),
 ]
 
 only = sys.argv[1:]

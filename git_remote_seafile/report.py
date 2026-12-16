@@ -1,0 +1,227 @@
+"""One report object per command: what was said, and how the command ended.
+
+A command used to say ``Warning:`` by printing a string that starts with the word, and to choose its exit code somewhere else; nothing
+tied the two, and a message and its exit code drifted apart again and again (EDGE_CASES W134 to W136, W144, W148, W166, W181).  Here
+the two are made together: ``warn()`` prints the prefix *and* counts the warning, ``error()`` prints it *and* makes the run fail,
+and :meth:`CommandReport.finish` is the one place that turns what happened into an exit code.  Design: ``DESIGN_COMMAND_REPORT.md``.
+
+Two things are kept apart (the first draft of the design had them as one):
+
+* a **level** says how a line reads: plain (``say``), ``Note:``, ``Warning:``, ``Error:`` or a verdict line (``[ ok ]``, ``[FAIL]``);
+* an **outcome** says how the command ended: :class:`Outcome`, ordered, never lowered by a later line.
+
+Lines are written and flushed at once (a long ``gc`` stays live); only the counts and the warnings are kept.  Libraries get
+:class:`Out` (say, note, warn, partial; no error, no outcome, no exit code) and keep raising for a refusal.
+"""
+
+from __future__ import annotations
+
+import enum
+import re
+import sys
+import threading
+from typing import Any, Protocol, TextIO
+
+#: how much of a warning (with its continuation lines) the ``--json`` document keeps
+WARNING_LIMIT = 500
+
+_LEVELS = ("Warning:", "Error:")
+
+
+class Outcome(enum.IntEnum):
+    """How a command ended; the worst thing that happened wins, and nothing lowers it."""
+
+    OK = 0
+    WARNED = 1      # finished, with something to read (exit 0; 3 for a caller that asked for ``--exit-warnings``)
+    NO = 2          # the answer is "no" or the work is partial: exit 1, with no error to show (a failed check, a partial repair, gc's notes)
+    FAILED = 3      # exit 1, with an Error: line
+    USAGE = 4       # exit 2
+    LEFT_OUT = 5    # finished, but left something out: exit 3 whatever the options (the snapshot tool's restore and drill)
+    SIGNAL = 6      # stopped by a signal: the code is 128 + the signal number
+
+
+class Usage(Exception):
+    """The command line is wrong: the message is said as an ``Error:`` (and the usage line, if there is one), and the exit code is 2."""
+
+    def __init__(self, message: str, usage_line: str = "") -> None:
+        super().__init__(message)
+        self.usage_line = usage_line
+
+
+class Out(Protocol):
+    """What a library may say.  No error, no outcome, no exit code: those belong to the command."""
+
+    def say(self, text: str) -> None: ...
+    def note(self, text: str, *, repeat: bool = False) -> None: ...
+    def warn(self, text: str, *, repeat: bool = False) -> None: ...
+    def partial(self, text: str, *, said: bool = False) -> None: ...
+
+
+#: Where each level goes unless the command says otherwise: today's choice of ``gc``, ``repair``, ``upgrade``.
+DEFAULT_ROUTES = {"say": "out", "note": "out", "warn": "out", "error": "err", "verdict": "out", "partial": "out"}
+
+
+class CommandReport:
+    """What a command says and how it ended.  Thread safe: a reader thread may say a line while the main thread says another."""
+
+    def __init__(self, out: "TextIO | None" = None, err: "TextIO | None" = None, *, exit_warnings: bool = False,
+                 routes: "dict[str, str] | None" = None, signal_code: int = 130) -> None:
+        self._streams = {"out": out, "err": err}
+        self._routes = {**DEFAULT_ROUTES, **(routes or {})}
+        self.exit_warnings = exit_warnings
+        self.signal_code = signal_code
+        self.outcome = Outcome.OK
+        self.warnings: "list[str]" = []
+        self.errors: "list[str]" = []
+        self.facts: "dict[str, Any]" = {}
+        self._said: "set[str]" = set()
+        self._open = False
+        self._lock = threading.RLock()
+
+    # -- writing --------------------------------------------------------------------------
+
+    def _stream(self, level: str) -> TextIO:
+        which = self._routes[level]
+        stream = self._streams[which]
+        if stream is None:
+            stream = sys.stdout if which == "out" else sys.stderr          # read at call time: a caller that captures a stream sees this too
+        return stream
+
+    def _write(self, level: str, text: str) -> None:
+        stream = self._stream(level)
+        stream.write(text + "\n")
+        stream.flush()
+
+    def _raise(self, outcome: Outcome) -> None:
+        if outcome > self.outcome:
+            self.outcome = outcome
+
+    def _once(self, line: str, repeat: bool) -> bool:
+        if repeat:
+            return True
+        if line in self._said:
+            return False
+        self._said.add(line)
+        return True
+
+    def say(self, text: str) -> None:
+        """A plain line.  Never deduplicated."""
+        with self._lock:
+            self._write("say", text)
+
+    def note(self, text: str, *, repeat: bool = False) -> None:
+        """``Note: text``: never counted.  A sentence is said once per command unless *repeat*."""
+        with self._lock:
+            if self._once(f"Note: {text}", repeat):
+                self._write("note", f"Note: {text}")
+
+    def warn(self, text: str, *, repeat: bool = False) -> None:
+        """``Warning: text``: counted (``--exit-warnings``) and kept for the ``--json`` document."""
+        with self._lock:
+            line = f"Warning: {text}"
+            if self._once(line, repeat):
+                self._write("warn", line)
+                self.warnings.append(line[:WARNING_LIMIT])
+            self._raise(Outcome.WARNED)
+
+    def error(self, text: str, *, prefix: bool = True) -> None:
+        """``Error: text``, and the command failed.  *prefix* False keeps a text that never had the word (``_error`` of the helper commands)."""
+        with self._lock:
+            line = f"Error: {text}" if prefix else text
+            self._write("error", line)
+            self.errors.append(line)
+            self._raise(Outcome.FAILED)
+
+    def verdict(self, text: str, ok: bool) -> None:
+        """A line of the answer (``[ ok ] ...`` or ``[FAIL] ...``); a verdict that is not ok makes the answer "no"."""
+        with self._lock:
+            self._write("verdict", f"{'[ ok ]' if ok else '[FAIL]'} {text}")
+            if not ok:
+                self._raise(Outcome.NO)
+
+    def partial(self, text: str, *, said: bool = False) -> None:
+        """Something was left undone: said as a Note (unless *said*: the text is already in a summary line), and the answer is "no"."""
+        with self._lock:
+            if not said and self._once(f"Note: {text}", False):
+                self._write("partial", f"Note: {text}")
+            self._raise(Outcome.NO)
+
+    def left_out(self) -> None:
+        with self._lock:
+            self._raise(Outcome.LEFT_OUT)
+
+    def stopped_by_signal(self, code: int) -> None:
+        with self._lock:
+            self.signal_code = code
+            self._raise(Outcome.SIGNAL)
+
+    def fact(self, key: str, value: Any) -> None:
+        with self._lock:
+            self.facts[key] = value
+
+    def child_line(self, line: str) -> None:
+        """A line that arrives from a child process or a module that prints for itself: passed through as it is, and counted by its prefix.
+
+        A warning is wrapped over several lines and ends at the blank line that follows it (the rule of the snapshot tool's text tap);
+        an ``Error:`` line makes the command fail, as it does when the command says it itself.
+        """
+        with self._lock:
+            stripped = line.strip()
+            if stripped.startswith(_LEVELS):
+                self._open = False
+            if self._open:
+                if stripped and len(self.warnings[-1]) < WARNING_LIMIT:
+                    self.warnings[-1] = (self.warnings[-1] + " " + stripped)[:WARNING_LIMIT]
+                    self._write("say", line)
+                    return
+                self._open = False
+            if stripped.startswith("Warning:"):
+                if stripped not in self._said:
+                    self._said.add(stripped)
+                    self.warnings.append(stripped[:WARNING_LIMIT])
+                    self._open = True
+                self._raise(Outcome.WARNED)
+            elif stripped.startswith("Error:"):
+                self.errors.append(stripped)
+                self._raise(Outcome.FAILED)
+            self._write("say", line)
+
+    # -- the end --------------------------------------------------------------------------
+
+    def exit_code(self) -> int:
+        """The one place an outcome becomes an exit code."""
+        outcome = self.outcome
+        if outcome is Outcome.OK:
+            return 0
+        if outcome is Outcome.WARNED:
+            return 3 if self.exit_warnings else 0
+        if outcome in (Outcome.NO, Outcome.FAILED):
+            return 1
+        if outcome is Outcome.USAGE:
+            return 2
+        if outcome is Outcome.LEFT_OUT:
+            return 3
+        return self.signal_code
+
+    def finish(self) -> int:
+        return self.exit_code()
+
+    def usage(self, problem: Usage) -> int:
+        """Say a usage problem and end: the message as an ``Error:`` (the usage line after it, if there is one), exit code 2."""
+        with self._lock:
+            self._write("error", f"Error: {problem}")
+            if problem.usage_line:
+                self._write("error", f"Usage: {problem.usage_line}")
+            self._raise(Outcome.USAGE)
+        return self.exit_code()
+
+
+_CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def shown(text: str) -> str:
+    """*text* with control characters escaped (a stored name or a server's words may carry them)."""
+    return _CONTROLS.sub(lambda m: f"\\x{ord(m.group()):02x}", text)
+
+
+__all__ = ["CommandReport", "Out", "Outcome", "Usage", "shown", "DEFAULT_ROUTES", "WARNING_LIMIT"]

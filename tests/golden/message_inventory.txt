@@ -177,6 +177,17 @@ refs.py:iter_refs | Warning | sys.stderr.write | {}
 refs.py:iter_refs | Warning | sys.stderr.write | {}; the refs not reached
 refs.py:iter_refs._unreadable | Warning | sys.stderr.write | {}; it is not advertised
 remote2.py:_clone_dir | Note | sys.stderr.write | git will not read the
+report.py:<module> | Error | value | 
+report.py:<module> | Warning | value | 
+report.py:CommandReport.child_line | Error | stripped.startswith | 
+report.py:CommandReport.child_line | Warning | stripped.startswith | 
+report.py:CommandReport.error | Error | value | {}
+report.py:CommandReport.note | Note | self._once | {}
+report.py:CommandReport.note | Note | self._write | {}
+report.py:CommandReport.partial | Note | self._once | {}
+report.py:CommandReport.partial | Note | self._write | {}
+report.py:CommandReport.usage | Error | self._write | {}
+report.py:CommandReport.warn | Warning | value | {}
 safety.py:check_preflight_safety | Notice | warnings.append | Your active Git working tree
 safety.py:check_preflight_safety | Warning | sys.stderr.write | could not confirm the target
 safety.py:discover_local_synced_libraries | Warning | sys.stderr.write | could not read the Seafile
