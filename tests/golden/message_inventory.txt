@@ -57,7 +57,7 @@ cli.py:_cmd_doctor | Error | stderr | --accept-rollback is run on its
 cli.py:_cmd_doctor | Error | stderr | --create-library, --set-history and --accept-rollback need
 cli.py:_cmd_doctor | Error | stderr | --set-history needs a whole number
 cli.py:_cmd_lfs_transfer | Error(bare) | stderr | LFS transfer error: {}
-cli.py:_cmd_lfs_transfer | Error(bare) | stderr | {}
+cli.py:_cmd_lfs_transfer | Error(bare) | stderr | lfs-transfer was given more than
 cli.py:_cmd_lfs_transfer | Warning | stderr | lfs-transfer found no git folder,
 cli.py:_cmd_set_head | Error(bare) | stderr | Failed to set HEAD: {}
 cli.py:_cmd_set_head | Error(bare) | stderr | {}
@@ -67,20 +67,20 @@ cli.py:_cmd_upgrade | Error(bare) | stderr | {}
 cli.py:_doctor | Hint | stdout | keep the file that holds
 cli.py:_doctor | Note | stdout | the repository's log cannot be
 cli.py:_doctor | Warning | stdout | stopped after listing {} directories
-cli.py:_doctor | [FAIL] | stdout | [FAIL] {} Seafile conflict copy(ies)
-cli.py:_doctor.fail | [FAIL] | stdout | [FAIL] {}
-cli.py:_doctor.ok | [ok] | stdout | [ ok ] {}
+cli.py:_doctor | [FAIL] | stdout | {} Seafile conflict copy(ies) under
+cli.py:_doctor.fail | [FAIL] | stdout | {}
+cli.py:_doctor.ok | [ok] | stdout | {}
 cli.py:_doctor_format_2 | Warning | stdout | {}
-cli.py:_doctor_format_2 | [FAIL] | stdout | [FAIL] {}
-cli.py:_doctor_format_2 | [ok] | stdout | [ ok ] {}
+cli.py:_doctor_format_2 | [FAIL] | stdout | {}
+cli.py:_doctor_format_2 | [ok] | stdout | {}
 cli.py:_doctor_history | Warning | stdout | the server did not accept
 cli.py:_doctor_history | Warning | stdout | {}
-cli.py:_doctor_history | [ok] | stdout | [ ok ] the library
-cli.py:_doctor_history | [ok] | stdout | [ ok ] {}
+cli.py:_doctor_history | [ok] | stdout | the library now keeps {}
+cli.py:_doctor_history | [ok] | stdout | {}
 cli.py:_doctor_lfs | Warning | stdout | Git LFS in this repository
-cli.py:_doctor_settings | [ok] | stdout | [ ok ] every setting
+cli.py:_doctor_settings | [ok] | stdout | every setting is at its
 cli.py:_ensure_library | Warning | stdout | the history of '{}' could
-cli.py:_ensure_library | [ok] | stdout | [ ok ] created library
+cli.py:_ensure_library | [ok] | stdout | created library '{}'
 cli.py:_gc_format_2 | Error(bare) | stderr | gc failed: {}
 cli.py:_gc_format_2 | Note | stdout | {}: what gc deletes can
 cli.py:_gc_format_2 | Note | stdout | {}; this run deletes no
@@ -103,8 +103,8 @@ cli.py:_upgrade_all | Error(bare) | stderr | this changes every repository of
 cli.py:_upgrade_all | Error(bare) | stderr | {}
 cli.py:_verify_upgrade | Warning | stdout | the upgrade is done, but
 cli.py:_verify_upgrade | Warning | stdout | {} | x2
-cli.py:_verify_upgrade | [FAIL] | stdout | [FAIL] {}
-cli.py:_verify_upgrade | [ok] | stdout | [ ok ] checked: the
+cli.py:_verify_upgrade | [FAIL] | stdout | {}
+cli.py:_verify_upgrade | [ok] | stdout | checked: the log, its lists
 cli.py:main | Error | stderr | stopped by a termination signal
 client.py:SeafileClient._resolve_repo_id | Warning | stderr | multiple Seafile libraries match '{}'.
 client.py:SeafileClient.get_server_time | Warning | stderr | no server Date header seen

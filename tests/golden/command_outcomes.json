@@ -27,6 +27,13 @@
   "stderr": "",
   "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] written lately by: <version> on <machine>\n[ ok ] every packfile the log names is there at its size\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n[ ok ] can write and delete in /rep\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /rep\nNext: git clone seafile://testlib/rep   (or, in a clone you have: git remote add origin seafile://testlib/rep)\n"
  },
+ "test_doctor_of_a_library_that_is_not_there": {
+  "args": "doctor seafile://no-such-library/rep",
+  "order": "o3",
+  "rc": 1,
+  "stderr": "",
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://no-such-library/rep is read as: server http://<stub>, library 'no-such-library', path '/rep'\n[FAIL] Seafile library not found: 'no-such-library'. Available libraries: testlib. If it belongs to somebody else, ask them to share it with this account. If it does not exist yet, create it in the Seafile web UI, or run 'git-remote-seafile doctor <seafile://url> --create-library'.\n"
+ },
  "test_doctor_of_an_old_format_repository": {
   "args": "doctor <url>",
   "order": "o9",
@@ -47,6 +54,13 @@
   "rc": 2,
   "stderr": "Error: --set-history needs a whole number of days from 1 to 3650, got 'x'\n",
   "stdout": ""
+ },
+ "test_doctor_with_a_history_the_server_refuses": {
+  "args": "doctor <url> --set-history 30",
+  "order": "o15",
+  "rc": 1,
+  "stderr": "",
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] written lately by: <version> on <machine>\n[ ok ] every packfile the log names is there at its size\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n[ ok ] can write and delete in /rep\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the server did not accept a history of 30 days (the server did not accept a history of 30 days: HTTP 501 <error page>); set it in the web UI (Library settings -> History Setting)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /rep\nNext: git clone seafile://testlib/rep   (or, in a clone you have: git remote add origin seafile://testlib/rep)\n"
  },
  "test_doctor_with_a_pack_gone": {
   "args": "doctor <url>",
@@ -302,10 +316,10 @@
  },
  "test_upgrade_without_yes_and_no_terminal": {
   "args": "upgrade <url>",
-  "order": "o3e1o1",
+  "order": "o3e1",
   "rc": 1,
   "stderr": "this changes the repository for every machine that uses it: run it on a terminal, or add --yes\n",
-  "stdout": "This repository is in the old format (1 packfile(s)).\nAfter the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.\nUpdate every machine that uses it first. The old files stay for a month, then a gc removes them.\nGo ahead? [y/N] "
+  "stdout": "This repository is in the old format (1 packfile(s)).\nAfter the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.\nUpdate every machine that uses it first. The old files stay for a month, then a gc removes them.\n"
  },
  "test_version": {
   "args": "version",

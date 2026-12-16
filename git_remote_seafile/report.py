@@ -146,6 +146,11 @@ class CommandReport:
                 self._write("partial", f"Note: {text}")
             self._raise(Outcome.NO)
 
+    def no(self) -> None:
+        """The answer is "no" and everything about it is already said (a declined question, work left undone that a summary line names)."""
+        with self._lock:
+            self._raise(Outcome.NO)
+
     def left_out(self) -> None:
         with self._lock:
             self._raise(Outcome.LEFT_OUT)

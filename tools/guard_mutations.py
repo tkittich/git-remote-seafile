@@ -276,7 +276,7 @@ M = [
     ('git_remote_seafile/helper.py', 'sys.stderr.write(f"Note: seafile:// remotes do not support this; {text}.\\n")', 'sys.stdout.write(f"Note: seafile:// remotes do not support this; {text}.\\n")', 'tests.test_protocol_purity.TheProtocolChannels.test_the_remote_helper_says_only_protocol_on_stdout_even_when_it_has_notes_to_make'),
     ('git_remote_seafile/cli.py', '    if done.notes:          # partial failures', '    if False:          # partial failures', 'tests.test_command_outcomes.Outcomes.test_gc_with_a_retired_list_gone'),
     ('git_remote_seafile/snapshot/runreport.py', 'if rc == EXIT_OK and warnings and args.exit_warnings:', 'if False and warnings and args.exit_warnings:', 'tests.test_snapshot_outcomes.SnapshotOutcomes.test_snapshot_with_a_warning_and_exit_warnings'),
-    ('git_remote_seafile/cli.py', '    return 1 if failed else 0', '    return 0', 'tests.test_command_outcomes.Outcomes.test_upgrade_all_with_a_repository_it_cannot_judge'),
+    ('git_remote_seafile/cli.py', '        report.no()          # every repository that was not converted', '        pass          # every repository that was not converted', 'tests.test_command_outcomes.Outcomes.test_upgrade_all_with_a_repository_it_cannot_judge'),
     ('git_remote_seafile/report.py', 'self.warnings.append(line[:WARNING_LIMIT])\n            self._raise(Outcome.WARNED)', 'self.warnings.append(line[:WARNING_LIMIT])', 'tests.test_report.TheExitCode.test_a_warning_is_counted_only_when_asked'),
     ('git_remote_seafile/report.py', 'self.errors.append(line)\n            self._raise(Outcome.FAILED)', 'self.errors.append(line)', 'tests.test_report.TheExitCode.test_an_error_fails_with_or_without_the_option'),
     ('git_remote_seafile/report.py', 'if not ok:', 'if False:', 'tests.test_report.TheExitCode.test_a_verdict_that_is_not_ok_makes_the_answer_no'),
@@ -289,6 +289,12 @@ M = [
     ('git_remote_seafile/report.py', 'self._open = True', 'self._open = True; self._write("say", line); return', 'tests.test_report.ChildLines.test_a_child_warning_is_counted_and_passed_through'),
     ('git_remote_seafile/report.py', '            if self._once(f"Note: {text}", repeat):', '            if True:', 'tests.test_report.WhatIsWritten.test_a_sentence_is_said_once_unless_the_caller_says_it_repeats'),
     ('tests/test_quiet_failures.py', 'func.value.id in ("report", "out"):', 'func.value.id in ("nobody",):', 'tests.test_quiet_failures.ASuccessThatOnlyNotesIsQuiet.test_a_note_or_a_plain_line_on_the_report_does_not_count'),
+    ('git_remote_seafile/cli.py', '        report.verdict(msg, ok=False)\n        return report.finish()', '        report.verdict(msg, ok=True)\n        return report.finish()', 'tests.test_command_outcomes.Outcomes.test_doctor_of_a_library_that_is_not_there'),
+    ('git_remote_seafile/cli.py', '        report.verdict(text, ok=False)\n            failed = True', '        report.verdict(text, ok=True)\n            failed = True', 'tests.test_command_outcomes.Outcomes.test_doctor_with_a_pack_gone'),
+    ('git_remote_seafile/cli.py', '    if not history_done:', '    if False:', 'tests.test_command_outcomes.Outcomes.test_doctor_with_a_history_the_server_refuses'),
+    ('git_remote_seafile/cli.py', '            report.say("Nothing was changed.")\n            report.no()', '            report.say("Nothing was changed.")', 'tests.test_command_endings.UpgradeEndings.test_a_no_to_the_question_changes_nothing_and_is_a_no'),
+    ('git_remote_seafile/cli.py', '    for text in bad:\n        report.verdict(text, ok=False)', '    for text in bad:\n        report.verdict(text, ok=True)', 'tests.test_command_endings.UpgradeEndings.test_a_look_afterwards_that_finds_a_fault_is_a_no_and_says_which'),
+    ('git_remote_seafile/cli.py', '            return report.usage(Usage(f"--set-history needs', '            return report.error(f"--set-history needs', 'tests.test_command_outcomes.Outcomes.test_doctor_with_a_bad_history_number', 'error_ok'),
 ]
 
 only = sys.argv[1:]

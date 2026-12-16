@@ -42,6 +42,7 @@ _MASKS = (
     (re.compile(r"\b\d+(\.\d+)? ?(seconds|s)\b"), "<n>s"),
     (re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:(?:\\|/(?!/))[^\s'\"]*|(?<![A-Za-z0-9:])/(?:tmp|var|home|private)/[^\s'\"]*"), "<path>"),
     (re.compile(r"\(\d+(\.\d+)? [KMG]?i?B\)"), "(<size>)"),
+    (re.compile(r"(?s)(HTTP \d+) <!DOCTYPE[^)]*"), r"\1 <error page>"),          # the stub's http.server error page differs between Python versions
     (re.compile(r"pack-[0-9a-f]{6,}"), "pack-<hex>"),
     (re.compile(r"\b\d[\d,]* bytes\b"), "<n> bytes"),
     (re.compile(r"retired-\d+-[0-9a-f]{6,}"), "retired-<n>-<hex>"),
@@ -195,7 +196,7 @@ class Outcomes(unittest.TestCase):
         trace_file = self.work / f"trace-{self.tag}.json"
         env = dict(self.env, GRS_TRACE=str(trace_file))
         done = subprocess.run([sys.executable, str(launcher), *args], cwd=str(cwd or self.src), env=env, capture_output=True, text=True,
-                              encoding="utf-8", errors="replace", timeout=120)
+                              input="", encoding="utf-8", errors="replace", timeout=120)          # a pipe, never a terminal: a script's stdin
         seen = {"args": " ".join("<url>" if a == URL else a for a in args), "rc": done.returncode,
                 "stdout": normalise(done.stdout), "stderr": normalise(done.stderr),
                 "order": interleaving(json.loads(trace_file.read_text(encoding="utf-8")))}
@@ -270,11 +271,18 @@ class Outcomes(unittest.TestCase):
         self.lose_the_newest_pack()
         self.run_command("doctor", URL)
 
+    def test_doctor_of_a_library_that_is_not_there(self):
+        self.run_command("doctor", "seafile://no-such-library/rep")
+
     def test_doctor_of_nothing(self):
         self.run_command("doctor", "seafile://testlib/nothing-here")
 
     def test_doctor_with_a_bad_history_number(self):
         self.run_command("doctor", URL, "--set-history", "x")
+
+    def test_doctor_with_a_history_the_server_refuses(self):
+        self.make_format_2()
+        self.run_command("doctor", URL, "--set-history", "30")
 
     def test_doctor_accept_rollback_with_no_url(self):
         self.run_command("doctor", "--accept-rollback")

@@ -36,6 +36,13 @@ def _text(node: ast.AST) -> "str | None":
     return None
 
 
+def _first_text(node: ast.AST) -> "str | None":
+    """The text of a message's first argument: the leftmost literal of ``"a" + b + "c"`` is what the person reads first."""
+    while isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        node = node.left
+    return _text(node)
+
+
 def _dotted(node: ast.AST) -> str:
     if isinstance(node, ast.Name):
         return node.id
@@ -52,6 +59,8 @@ _REPORT_LEVELS = {"warn": "Warning", "note": "Note", "error": "Error", "partial"
 
 def _sink(call: ast.Call) -> str:
     name = _dotted(call.func)
+    if isinstance(call.func, ast.Attribute) and call.func.attr == "say" and _dotted(call.func.value).split(".")[-1] in ("report", "out"):
+        return "stdout"          # a plain line on the report goes where print goes
     if name == "print":
         for keyword in call.keywords:
             if keyword.arg == "file":
@@ -102,13 +111,27 @@ class _Scan(ast.NodeVisitor):
             self.scope.pop()
 
     def call(self, node: ast.Call) -> None:
-        """A call that says something with a level without a literal prefix: ``report.warn(...)``, and ``_error(...)`` / ``report.error(prefix=False)``."""
+        """A call that says something with a level without a literal prefix: ``report.warn(...)``, ``report.verdict(..., ok=...)``,
+        ``report.usage(Usage(...))``, and ``_error(...)`` / ``report.error(prefix=False)``."""
+        where = ".".join(self.scope) or "<module>"
+        func = node.func
+        on_report = isinstance(func, ast.Attribute) and _dotted(func.value).split(".")[-1] in ("report", "out")
+        if on_report and func.attr == "usage" and node.args and isinstance(node.args[0], ast.Call) and node.args[0].args:  # type: ignore[union-attr]
+            text = _first_text(node.args[0].args[0]) or "{}"
+            self.rows.append(f"{self.module}:{where} | Error | stderr | {' '.join(re.sub(chr(92) + 's+', ' ', text).split()[:5])}")
+            return
+        if on_report and func.attr == "verdict" and node.args:  # type: ignore[union-attr]
+            ok = next((k.value for k in node.keywords if k.arg == "ok"), node.args[1] if len(node.args) > 1 else None)
+            if isinstance(ok, ast.Constant) and isinstance(ok.value, bool):
+                text = _first_text(node.args[0]) or "{}"
+                words = " ".join(re.sub(r"\s+", " ", text).split()[:5])
+                self.rows.append(f"{self.module}:{where} | {'[ok]' if ok.value else '[FAIL]'} | stdout | {words}")
+            return
         said = any(k.arg == "said" and isinstance(k.value, ast.Constant) and k.value.value is True for k in node.keywords)
         bare = any(k.arg == "prefix" and isinstance(k.value, ast.Constant) and k.value.value is False for k in node.keywords)
-        first = (_text(node.args[0]) or "{}") if node.args else None
+        first = (_first_text(node.args[0]) or "{}") if node.args else None
         if first is None or said:
             return
-        where = ".".join(self.scope) or "<module>"
         words = " ".join(re.sub(r"\s+", " ", first).split()[:5])
         if _dotted(node.func) == "_error" or (bare and isinstance(node.func, ast.Attribute) and node.func.attr == "error"):
             self.rows.append(f"{self.module}:{where} | Error(bare) | stderr | {words}")
@@ -133,7 +156,11 @@ class _Scan(ast.NodeVisitor):
             if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 break
         where = ".".join(self.scope) or "<module>"
-        words = " ".join(re.sub(r"\s+", " ", text.split(":", 1)[1] if level else text).split()[:5])
+        if level:
+            rest = text.split(":", 1)[1]
+        else:
+            rest = text[_VERDICT.match(text).end():]  # type: ignore[union-attr]
+        words = " ".join(re.sub(r"\s+", " ", rest).split()[:5])
         self.rows.append(f"{self.module}:{where} | {shown} | {sink} | {words}")
 
 

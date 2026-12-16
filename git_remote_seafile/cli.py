@@ -30,7 +30,7 @@ from .library_setup import (
     history_finding,
     looks_like_library_id,
 )
-from .report import CommandReport
+from .report import CommandReport, Usage
 from .url import mask_url
 
 
@@ -240,7 +240,7 @@ def _account_email(resp: Any) -> str | None:
 
 
 
-def _ensure_library(helper: Any, create: bool) -> str | None:
+def _ensure_library(helper: Any, create: bool, report: CommandReport) -> str | None:
     """Make sure the library exists, creating it when asked; an error message, or None.
 
     The one place a missing library is not simply reported: a first-time user
@@ -256,12 +256,12 @@ def _ensure_library(helper: Any, create: bool) -> str | None:
         if not str(ex).startswith("Seafile library not found") or looks_like_library_id(name):
             return str(ex)
         if not create and sys.stdin.isatty():
-            print(f"       {ex}")
+            report.say(f"       {ex}")
             try:
                 answer = input(f"Create library '{name}' on {helper.client.server_url} now? [y/N] ")
             except (EOFError, KeyboardInterrupt):
                 # Windows reports the NUL device as a terminal; no answer is a no.
-                print()
+                report.say("")
                 answer = ""
             create = answer.strip().lower() in ("y", "yes")
         if not create:
@@ -273,62 +273,62 @@ def _ensure_library(helper: Any, create: bool) -> str | None:
         except Exception as create_ex:
             return f"could not create library '{name}': {create_ex}"
         helper.repo_id = rid
-        print(f"[ ok ] created library '{name}'"
-              + (f", keeping {RECOMMENDED_HISTORY_DAYS} days of history" if history_set else ""))
+        report.verdict(f"created library '{name}'"
+                       + (f", keeping {RECOMMENDED_HISTORY_DAYS} days of history" if history_set else ""), ok=True)
         if not history_set:
-            print(f"Warning: the history of '{name}' could not be set; "
-                  "set it in the web UI (Library settings -> History Setting)")
+            report.warn(f"the history of '{name}' could not be set; "
+                        "set it in the web UI (Library settings -> History Setting)")
         return None
     except Exception as ex:
         return str(ex)
 
 
-def _doctor_history(helper: Any, set_history: int | None) -> bool:
+def _doctor_history(helper: Any, set_history: int | None, report: CommandReport) -> bool:
     """Report (and with ``--set-history`` change) how long the library keeps history; ``False`` when a change that was asked for was not made."""
     done = True
     if set_history is not None:
         try:
             helper.client.set_history_limit(helper.repo_id, set_history)
         except SeafileAPIError as exc:
-            print(f"Warning: the server did not accept a history of {set_history} days ({exc}); "
-                  "set it in the web UI (Library settings -> History Setting)")
+            report.warn(f"the server did not accept a history of {set_history} days ({exc}); "
+                        "set it in the web UI (Library settings -> History Setting)")
             done = False
         else:
-            print(f"[ ok ] the library now keeps {set_history} days of history")
+            report.verdict(f"the library now keeps {set_history} days of history", ok=True)
     level, text = history_finding(helper.client.get_history_limit(helper.repo_id))
     if level == "ok":
-        print(f"[ ok ] {text}")
+        report.verdict(text, ok=True)
     elif level == "warn":
-        print(f"Warning: {text}")
+        report.warn(text)
     return done
 
 
-def _doctor_lfs() -> None:
+def _doctor_lfs(report: CommandReport) -> None:
     """Warn when this repository's Git LFS settings point at a library its remote no longer names."""
     from .lfs_setup import stale_lfs_destination
     stale = stale_lfs_destination()
     if stale:
         configured, remotes = stale
-        print(
-            f"Warning: Git LFS in this repository sends large files to {mask_url(configured)}, but its "
+        report.warn(
+            f"Git LFS in this repository sends large files to {mask_url(configured)}, but its "
             f"seafile:// remote is {', '.join(mask_url(r) for r in remotes)}; run "
             "'git-remote-seafile lfs-setup' to point LFS at the right library"
         )
 
 
-def _doctor_settings() -> None:
+def _doctor_settings(report: CommandReport) -> None:
     """Say which settings differ from their defaults, and what a push has learned about the server."""
     from .settings_report import effective_settings, format_learned_caps, format_report, learned_pack_caps
 
     changed = [row for row in effective_settings() if row[2] != "default"]
     if changed:
-        print("Settings that are not at their default:")
-        print(format_report(changed))
+        report.say("Settings that are not at their default:")
+        report.say(format_report(changed))
     else:
-        print("[ ok ] every setting is at its default")
+        report.verdict("every setting is at its default", ok=True)
     learned = format_learned_caps(learned_pack_caps())
     if learned:
-        print(learned)
+        report.say(learned)
 
 
 def _readable_refs(helper: Any) -> str:
@@ -347,7 +347,7 @@ def _readable_refs(helper: Any) -> str:
     return f"can read: {branches} branch(es), {tags} tag(s)" + (f"; default branch {head}" if head else "")
 
 
-def _mention_backup(helper: RemoteHelper) -> None:
+def _mention_backup(helper: RemoteHelper, report: CommandReport) -> None:
     """A copy an upgrade left costs quota until somebody deletes it: ``doctor`` names it."""
     from . import backup
 
@@ -355,32 +355,32 @@ def _mention_backup(helper: RemoteHelper) -> None:
         for copied, complete in backup.copies(helper.client, helper.repo_id, helper.repo_path):
             size = backup.total(backup.tree(helper.client, helper.repo_id, copied))
             what = "the copy from before the upgrade is still" if complete else "a partial copy that a stopped upgrade left is"
-            print(f"Note: {what} at '{copied.strip('/')}' ({size:,} bytes of the quota): delete it when you are satisfied.")
+            report.note(f"{what} at '{copied.strip('/')}' ({size:,} bytes of the quota): delete it when you are satisfied.")
     except SeafileAPIError as ex:
-        print(f"Warning: the copy from before the upgrade could not be looked for ({ex}).")
+        report.warn(f"the copy from before the upgrade could not be looked for ({ex}).")
 
 
-def _doctor_format_2(helper: RemoteHelper) -> "bool | None":
+def _doctor_format_2(helper: RemoteHelper, report: CommandReport) -> "bool | None":
     """Print the checks of a repository in format 2.  ``None`` when it is not in format 2, else whether one of them failed."""
     from . import doctor2
 
     found = doctor2.check(helper.client, helper.repo_id, helper.repo_path)
     if found is None:
         return None
-    _mention_backup(helper)
+    _mention_backup(helper, report)
     failed = False
     for level, text in found:
         if level == "ok":
-            print(f"[ ok ] {text}")
+            report.verdict(text, ok=True)
         elif level == "warn":
-            print(f"Warning: {text}")
+            report.warn(text)
         else:
-            print(f"[FAIL] {text}")
+            report.verdict(text, ok=False)
             failed = True
     return failed
 
 
-def _doctor(url: str | None, *, create_library: bool = False, set_history: int | None = None) -> int:
+def _doctor(url: str | None, report: CommandReport, *, create_library: bool = False, set_history: int | None = None) -> int:
     """Run every first-use check in order and say what to do next.
 
     Stops at the first failing step: each step needs the one before it.  With no
@@ -389,11 +389,11 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     push would do anyway), so a green run means a push can write there.
     """
     def ok(msg: str) -> None:
-        print(f"[ ok ] {msg}")
+        report.verdict(msg, ok=True)
 
     def fail(msg: str) -> int:
-        print(f"[FAIL] {msg}")
-        return 1
+        report.verdict(msg, ok=False)
+        return report.finish()
 
     try:
         client = SeafileClient()
@@ -410,9 +410,9 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
         )
     ok(f"logged in to {client.server_url} as {email}")
     if not url:
-        _doctor_settings()
-        print("Next: git-remote-seafile doctor <seafile://library/path> to check a destination.")
-        return 0
+        _doctor_settings(report)
+        report.say("Next: git-remote-seafile doctor <seafile://library/path> to check a destination.")
+        return report.finish()
 
     try:
         helper = RemoteHelper("doctor", url)
@@ -423,9 +423,9 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
         f"library '{helper.library_name}', path '{helper.repo_path}'"
     )
     if helper.path_defaulted:
-        print(f"       (no path was given; '{helper.repo_path}' is the default)")
+        report.say(f"       (no path was given; '{helper.repo_path}' is the default)")
 
-    problem = _ensure_library(helper, create_library)
+    problem = _ensure_library(helper, create_library, report)
     if problem:
         return fail(problem)
 
@@ -434,7 +434,7 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
         newest = repolog.read_head(helper.client, helper.repo_id, helper.repo_path)
     except repolog.LogError as ex:
         newest = None
-        print(f"Note: the repository's log cannot be read yet ({ex})")
+        report.note(f"the repository's log cannot be read yet ({ex})")
     if newest is not None and newest.state.write > repolog.WRITE_SUPPORTED:          # nothing below this may write (no probe, no history change)
         return fail(f"this repository was written by a newer git-remote-seafile (it asks writers for version {newest.state.write}): this one can only read it; upgrade to change or check it")
 
@@ -449,11 +449,11 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     except Exception as ex:
         return fail(f"safety check could not run: {ex}")
     for warning in warnings:
-        print(warning)          # it carries its own level
+        report.child_line(warning)          # it carries its own level
     ok("safety checks passed")
 
     try:
-        format_2 = _doctor_format_2(helper)
+        format_2 = _doctor_format_2(helper, report)
     except Exception as ex:
         return fail(f"cannot read the repository: {ex}")
     if format_2 is None:
@@ -462,7 +462,7 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
         except Exception as ex:
             return fail(f"cannot read the repository: {ex}")
     elif format_2:
-        return 1
+        return report.finish()
 
     import uuid
 
@@ -485,8 +485,8 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
     if problem:
         return fail(problem)
     ok("the server keeps the first file under a name when told not to overwrite it (the repository log's rule)")
-    history_done = _doctor_history(helper, set_history)
-    _doctor_lfs()
+    history_done = _doctor_history(helper, set_history, report)
+    _doctor_lfs(report)
 
     try:
         copies, capped = find_conflict_copies(helper.client, helper.repo_id, helper.repo_path)
@@ -497,25 +497,28 @@ def _doctor(url: str | None, *, create_library: bool = False, set_history: int |
         blocking = [c for c in copies if "/refs/" in c]
         shown = chr(10).join(f"       {c}" for c in copies[:20])
         more = f"{chr(10)}       ... and {len(copies) - 20} more" if len(copies) > 20 else ""
-        print(
-            f"[FAIL] {len(copies)} Seafile conflict copy(ies) under {helper.repo_path}"
+        report.verdict(
+            f"{len(copies)} Seafile conflict copy(ies) under {helper.repo_path}"
             + (f", {len(blocking)} of them under refs/ (gc refuses to run until they are resolved)"
                if blocking else "")
-            + chr(10) + shown + more
+            + chr(10) + shown + more,
+            ok=False,
         )
-        print("Hint: keep the file that holds the right content, delete the others (RUNBOOK.md, "
-              "section 4), then run doctor again")
-        return 1
+        report.say("Hint: keep the file that holds the right content, delete the others (RUNBOOK.md, "
+                   "section 4), then run doctor again")
+        return report.finish()
     if capped:
         # Not [ ok ]: the walk did not finish, so "none found" is not "none".
-        print(f"Warning: stopped after listing {CONFLICT_WALK_MAX_DIRS} directories under "
-              f"{helper.repo_path} and found no conflict copy; the rest was not looked at "
-              "(gc walks refs/ without that limit and refuses on a copy there)")
+        report.warn(f"stopped after listing {CONFLICT_WALK_MAX_DIRS} directories under "
+                    f"{helper.repo_path} and found no conflict copy; the rest was not looked at "
+                    "(gc walks refs/ without that limit and refuses on a copy there)")
     else:
         ok(f"no Seafile conflict copies under {helper.repo_path}")
 
-    print(_next_step(helper, url))
-    return 0 if history_done else 1
+    report.say(_next_step(helper, url))
+    if not history_done:          # a history change that was asked for and not made is not a success
+        report.no()
+    return report.finish()
 
 
 def _next_step(helper: "RemoteHelper", url: str) -> str:
@@ -590,7 +593,7 @@ def _error(message: str) -> int:
     return 1
 
 
-def _verify_upgrade(helper: Any, url: str) -> bool:
+def _verify_upgrade(helper: Any, url: str, report: CommandReport) -> bool:
     """What ``doctor`` checks of the converted repository, said at once, and what to do next; ``False`` when something is wrong."""
     from . import doctor2
     try:
@@ -598,29 +601,30 @@ def _verify_upgrade(helper: Any, url: str) -> bool:
         if found is None:
             raise RuntimeError("no log is there to check")
     except Exception as ex:          # noqa: BLE001 - the upgrade is done; only the look after it failed
-        print(f"Warning: the upgrade is done, but the repository could not be checked afterwards ({ex}); run 'git-remote-seafile doctor {url}'")
+        report.warn(f"the upgrade is done, but the repository could not be checked afterwards ({ex}); run 'git-remote-seafile doctor {url}'")
         return True
     late = [text for level, text in found if level == "FAIL" and "an older version wrote into this repository" in text]          # an old client's push during the upgrade: run it again
     for text in late:
-        print(f"Warning: {text}")
+        report.warn(text)
     bad = [text for level, text in found if level == "FAIL" and text not in late]
     for text in bad:
-        print(f"[FAIL] {text}")
+        report.verdict(text, ok=False)
     for level, text in found:
         if level == "warn":
-            print(f"Warning: {text}")
+            report.warn(text)
     if not bad:
-        print("[ ok ] checked: the log, its lists and every packfile it names are there")
-        print("Next: check that every machine that uses it is on 0.12, then 'git fetch' in a clone; for a snapshot vault, 'git seafile-snapshot status'.")
+        report.verdict("checked: the log, its lists and every packfile it names are there", ok=True)
+        report.say("Next: check that every machine that uses it is on 0.12, then 'git fetch' in a clone; for a snapshot vault, 'git seafile-snapshot status'.")
     return not bad
 
 
-def _upgrade_all(url: str, rest: list[str]) -> int:
+def _upgrade_all(url: str, rest: list[str], report: CommandReport) -> int:
     from . import upgrade_all
 
     checking = "--dry-run" in rest
     if not checking and "--yes" not in rest and not sys.stdin.isatty():
-        return _error("this changes every repository of the library for every machine that uses them: run it on a terminal, or add --yes")
+        report.error("this changes every repository of the library for every machine that uses them: run it on a terminal, or add --yes", prefix=False)
+        return report.finish()
 
     def confirm(question: str) -> bool:
         if "--yes" in rest:
@@ -636,14 +640,14 @@ def _upgrade_all(url: str, rest: list[str]) -> int:
         base = url.rstrip("/")
         if not helper.path_defaulted:
             base = base.removesuffix(start)
-        def say(line: str) -> None:          # the list is what was asked for, so it goes to stdout
-            print(line, flush=True)
-
-        failed = upgrade_all.run(helper.client, helper.repo_id, base, start, say=say, confirm=confirm, dry_run=checking,
+        failed = upgrade_all.run(helper.client, helper.repo_id, base, start, say=report.say, confirm=confirm, dry_run=checking,          # the list is what was asked for, so it goes to stdout
                                  no_backup="--no-backup" in rest)
     except Exception as ex:          # noqa: BLE001 - whatever stops the search or the run is said, with the exit code
-        return _error(str(ex))
-    return 1 if failed else 0
+        report.error(str(ex), prefix=False)
+        return report.finish()
+    if failed:
+        report.no()          # every repository that was not converted is named in the run's own lines
+    return report.finish()
 
 
 def _cmd_upgrade(rest: list[str]) -> int:
@@ -652,29 +656,34 @@ def _cmd_upgrade(rest: list[str]) -> int:
     positional = _positional_args(rest)
     if len(positional) != 1:          # one URL: a second word is a mistake, not something to ignore
         return _usage("upgrade")
+    report = CommandReport()
     if "--all" in rest:
-        return _upgrade_all(positional[0], rest)
+        return _upgrade_all(positional[0], rest, report)
     try:
         helper = RemoteHelper("upgrade", positional[0])
         state, lines = upgrade2.describe(helper.client, helper.repo_id, helper.repo_path)
         if state == "empty":
             upgrade2.require_folder(helper.client, helper.repo_id, helper.repo_path.rstrip("/"))
     except Exception as ex:
-        return _error(f"Could not look at {mask_url(positional[0])}: {ex}")
-    print("\n".join(lines))
+        report.error(f"Could not look at {mask_url(positional[0])}: {ex}", prefix=False)
+        return report.finish()
+    report.say("\n".join(lines))
     if state in ("upgraded", "empty"):
-        return 0
+        return report.finish()
     checking = "--dry-run" in rest
     if "--yes" not in rest and not checking:
         if not sys.stdin.isatty():
-            return _error("this changes the repository for every machine that uses it: run it on a terminal, or add --yes")
+            report.error("this changes the repository for every machine that uses it: run it on a terminal, or add --yes", prefix=False)
+            return report.finish()
         try:
             answer = input("Go ahead? [y/N] ")
         except EOFError:          # a terminal that is not one (a pipe, NUL): nobody to ask
-            return _error("this changes the repository for every machine that uses it: run it on a terminal, or add --yes")
+            report.error("this changes the repository for every machine that uses it: run it on a terminal, or add --yes", prefix=False)
+            return report.finish()
         if answer.strip().lower() not in ("y", "yes"):
-            print("Nothing was changed.")
-            return 1
+            report.say("Nothing was changed.")
+            report.no()
+            return report.finish()
     try:
         def confirm(question: str) -> bool:
             if "--yes" in rest:
@@ -684,28 +693,32 @@ def _cmd_upgrade(rest: list[str]) -> int:
             except EOFError:
                 return False
 
-        print(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say, confirm=confirm, no_backup="--no-backup" in rest, check_only=checking))
-        if not checking and not _verify_upgrade(helper, mask_url(positional[0])):
-            return 1
+        report.say(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say, confirm=confirm, no_backup="--no-backup" in rest, check_only=checking))
+        if not checking and not _verify_upgrade(helper, mask_url(positional[0]), report):
+            return report.finish()
     except (upgrade2.UpgradeError, SeafileAPIError, repolog.LogError) as ex:
-        return _error(str(ex))
-    return 0
+        report.error(str(ex), prefix=False)
+        return report.finish()
+    return report.finish()
 
 
-def _accept_rollback(url: "str | None") -> int:
+def _accept_rollback(url: "str | None", report: CommandReport) -> int:
     from . import remote2
 
     assert url is not None
     try:
-        print(remote2.accept_rollback(RemoteHelper("doctor", url)))
+        report.say(remote2.accept_rollback(RemoteHelper("doctor", url)))
     except repolog.PartlyDone as ex:
-        return _error(str(ex))
+        report.error(str(ex), prefix=False)
+        return report.finish()
     except Exception as ex:
-        return _error(f"Could not accept the log: {ex}")
-    return 0
+        report.error(f"Could not accept the log: {ex}", prefix=False)
+        return report.finish()
+    return report.finish()
 
 
 def _cmd_doctor(rest: list[str]) -> int:
+    report = CommandReport()
     positional = _positional_args(rest, value_options=("--set-history",))
     set_history: int | None = None
     for index, arg in enumerate(rest):
@@ -717,20 +730,15 @@ def _cmd_doctor(rest: list[str]) -> int:
         except ValueError:
             set_history = 0
         if not 1 <= set_history <= 3650:
-            sys.stderr.write(
-                f"Error: --set-history needs a whole number of days from 1 to 3650, got '{raw}'\n"
-            )
-            return 2
+            return report.usage(Usage(f"--set-history needs a whole number of days from 1 to 3650, got '{raw}'"))
     url = positional[0] if positional else None
     if url is None and (set_history is not None or "--create-library" in rest or "--accept-rollback" in rest):
-        sys.stderr.write("Error: --create-library, --set-history and --accept-rollback need a <seafile://url> to act on\n")
-        return 2
+        return report.usage(Usage("--create-library, --set-history and --accept-rollback need a <seafile://url> to act on"))
     if "--accept-rollback" in rest:
         if set_history is not None or "--create-library" in rest:
-            sys.stderr.write("Error: --accept-rollback is run on its own; --create-library and --set-history are ignored beside it, so they are refused: run them in a separate command\n")
-            return 2
-        return _accept_rollback(url)
-    return _doctor(url, create_library="--create-library" in rest, set_history=set_history)
+            return report.usage(Usage("--accept-rollback is run on its own; --create-library and --set-history are ignored beside it, so they are refused: run them in a separate command"))
+        return _accept_rollback(url, report)
+    return _doctor(url, report, create_library="--create-library" in rest, set_history=set_history)
 
 
 
@@ -761,7 +769,7 @@ def _repair_format_2(helper: RemoteHelper, dry_run: bool, report: CommandReport)
         return report.finish()
     report.say(told)
     if not told.succeeded:          # read from how the run ended, not from the words it printed
-        report.partial("", said=True)
+        report.no()
     return report.finish()
 
 
@@ -837,7 +845,7 @@ def _gc_format_2(helper: RemoteHelper, report: CommandReport, full_run: bool = F
         return report.finish()
     report.say(gc2.summary(done))
     if done.notes:          # partial failures: said in the summary line, and the answer is "no"
-        report.partial("", said=True)
+        report.no()
     return report.finish()
 
 
