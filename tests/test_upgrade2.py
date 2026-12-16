@@ -371,6 +371,43 @@ class TakeInTests(UpgradeCase):
         self.assertTrue(any(n.startswith("refs.pre2-") for n in body), body)
 
 
+class ATakeInAfterGcMergedTheOldPacksAway(UpgradeCase):
+    """The old packs stay in ``objects/pack`` for a month; a take-in copied every one the log no longer had under its old name (W167)."""
+
+    def upgraded_then_merged(self) -> "tuple[str, set[str]]":
+        run_git(["checkout", "-q", "-b", "only"], self.src, self.env)
+        commit_file(self.src, "only.txt", "only on this branch\n", "only", self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/only"])
+        only = self.sha("only")
+        run_git(["checkout", "-q", "main"], self.src, self.env)
+        self.upgrade()
+        run_git(["push", "-q", "origin", ":only"], self.src, self.env)
+        first = {p.name for p in self.head().state.packs}
+        run_helper(["gc", URL, "--full"], self.src, self.env)
+        for name in first - {p.name for p in self.head().state.packs}:          # as `gc` does a day later
+            for stored in (name, name[:-5] + ".idx"):
+                self.files.pop(f"{REPO}/objects/pack2/{stored}", None)
+        return only, first
+
+    def copied_back(self, first: "set[str]") -> "list[str]":
+        return sorted(n for n in first if f"{REPO}/objects/pack2/{n}" in self.files)
+
+    def test_a_value_the_log_still_holds_copies_no_old_pack(self):
+        _only, first = self.upgraded_then_merged()
+        self.files[f"{REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+        self.assertEqual(self.upgrade().stdout.count("Taken in"), 1)
+        self.assertEqual(self.copied_back(first), [])
+        self.assertNotIn("refs/heads/late-from-old-client", self.head().state.broken)
+
+    def test_a_value_only_an_old_pack_holds_brings_the_packs_back(self):
+        only, first = self.upgraded_then_merged()
+        self.files[f"{REPO}/refs/heads/late"] = only.encode() + b"\n"
+        self.upgrade()
+        self.assertNotEqual(self.copied_back(first), [])
+        self.assertEqual(self.head().state.refs["refs/heads/late-from-old-client"], only)
+        self.assertNotIn("refs/heads/late-from-old-client", self.head().state.broken)
+
+
 class TakeInGuards(UpgradeCase):
     """Round 4: what a take-in asks before it locks anything, and what it never guesses."""
 

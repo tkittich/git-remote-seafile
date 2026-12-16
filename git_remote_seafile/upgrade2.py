@@ -767,10 +767,18 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         known = {p.name: p.size for p in head.state.packs}
         walk.add(f"{base}/{PACK2}", known, {})
         walk.hashes.update({p.name: p.sha256 for p in head.state.packs})
+        added = {name: sha for source in sources for name, sha in source.items()}
+        # A pack an earlier upgrade took in, which `gc` has since merged away, is still in objects/pack for a month: its objects are in the log, so it is copied again only if a value needs it.
+        before = _taken_packs(client, repo_id, base, head.state)
+        again = {n: new_packs.pop(n) for n in sorted(new_packs) if n in before}
+        again_idx = {n: new_idx.pop(n) for n in sorted(new_idx) if n[:-4] + ".pack" in again}
         if new_packs:
             walk.add(f"{base}/objects/pack", new_packs, new_idx)
+        if again and walk.incomplete(added):
+            walk.add(f"{base}/objects/pack", again, again_idx)
+            new_packs, new_idx = {**new_packs, **again}, {**new_idx, **again_idx}
+        if new_packs:
             _copy_packs(client, repo_id, base, new_packs, new_idx)
-        added = {name: sha for source in sources for name, sha in source.items()}
         aside, aside_idx = _from_aside(client, repo_id, base, walk, added, allow_low_disk, "stopped, run it again")
         if aside:
             _copy_packs(client, repo_id, base, aside, aside_idx, ASIDE)
@@ -827,6 +835,20 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         return text + f" The log is at entry {won.seq}."
     finally:
         remove_tree(tmp)
+
+
+def _taken_packs(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "set[str]":
+    """The packs in ``objects/pack`` that a retired list names: taken in already.  A list that cannot be read proves nothing, and its packs are copied again (space, not data)."""
+    taken: "set[str]" = set()
+    for item in state.retired:
+        if item.kind in ("removed", "deleting"):
+            try:
+                names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
+            except SeafileAPIError as exc:
+                main_say(f"Note: the retired list {item.name} cannot be read ({exc}), so packs it names may be copied again.")
+                continue
+            taken.update(n[len("objects/pack/"):] for n in names if n.startswith("objects/pack/") and n.endswith(".pack"))
+    return taken
 
 
 class _AlreadyTakenIn(Exception):
