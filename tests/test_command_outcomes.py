@@ -42,7 +42,9 @@ _MASKS = (
     (re.compile(r"\b\d+(\.\d+)? ?(seconds|s)\b"), "<n>s"),
     (re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:(?:\\|/(?!/))[^\s'\"]*|(?<![A-Za-z0-9:])/(?:tmp|var|home|private)/[^\s'\"]*"), "<path>"),
     (re.compile(r"\(\d+(\.\d+)? [KMG]?i?B\)"), "(<size>)"),
-    (re.compile(r"(?s)(HTTP \d+) <!DOCTYPE[^)]*"), r"\1 <error page>"),          # the stub's http.server error page differs between Python versions
+    # The stub's http.server page differs between Python versions, and the 200-character cut can fall before or
+    # after the ")" in its message: mask the whole page, up to the advice that follows it.
+    (re.compile(r"(HTTP \d+) <!DOCTYPE[^\n]*?(?=\); set it in)"), r"\1 <error page>"),
     (re.compile(r"pack-[0-9a-f]{6,}"), "pack-<hex>"),
     (re.compile(r"\b\d[\d,]* bytes\b"), "<n> bytes"),
     (re.compile(r"retired-\d+-[0-9a-f]{6,}"), "retired-<n>-<hex>"),

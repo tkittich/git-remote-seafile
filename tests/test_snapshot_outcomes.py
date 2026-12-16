@@ -46,6 +46,12 @@ def _steady_progress(text: str) -> str:
 
 
 class SnapshotOutcomes(_ReportFixture):
+    def setUp(self):
+        super().setUp()
+        # A file just written has ctime == mtime on Linux and macOS, so the run says the volume keeps no change
+        # time; Windows never does.  Old mtimes make the table the same everywhere.
+        self.old_payload_files()
+
     @classmethod
     def tearDownClass(cls):
         super().tearDownClass()
