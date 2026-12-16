@@ -23,6 +23,7 @@ sys.path.insert(0, str(_ROOT / "tools"))
 sys.path.insert(0, str(_ROOT / "tests"))
 
 import seafile_snapshot as snap  # noqa: E402
+from git_remote_seafile.report import CommandReport  # noqa: E402
 from e2e_harness import REPO_ID  # noqa: E402
 from test_snapshot_payload import OLD_NS, _PayloadFixture  # noqa: E402
 
@@ -171,9 +172,9 @@ class JsonTests(_ReportFixture):
 
     def test_a_wrapped_error_keeps_its_paths_in_the_document(self):
         """`.error` carried only the headline; the named files were lost."""
-        warnings: list[str] = []
-        errors: list[str] = []
-        tap = snap._LineTap(_NullSink(), warnings, errors, set())
+        report = CommandReport()
+        errors = report.errors
+        tap = snap._LineTap(_NullSink(), report)
         tap.write("Error: 2 of 3 payload file(s) were not restored (1 was, and verified):\n")
         tap.write("  a.bin: SHA-256 does not match the manifest\n")
         tap.write("  b.bin: object not found on the server\n")
@@ -184,9 +185,9 @@ class JsonTests(_ReportFixture):
 
     def test_an_error_straight_after_a_warning_is_an_error_not_part_of_the_warning(self):
         """Review c305b0a fable-S4-5: the error was glued to the open warning and `error` was null."""
-        warnings: list[str] = []
-        errors: list[str] = []
-        tap = snap._LineTap(_NullSink(), warnings, errors, set())
+        report = CommandReport()
+        warnings, errors = report.warnings, report.errors
+        tap = snap._LineTap(_NullSink(), report)
         tap.write("Warning: --allow-synced overrides the guard for this path.\n")
         tap.write("Error: clone failed (rc=128)\n")
         tap.write("\n")

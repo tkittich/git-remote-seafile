@@ -75,7 +75,7 @@ class CommandReport:
         self.errors: "list[str]" = []
         self.facts: "dict[str, Any]" = {}
         self._said: "set[str]" = set()
-        self._open = False
+        self._open = self._open_error = False
         self._lock = threading.RLock()
 
     # -- writing --------------------------------------------------------------------------
@@ -165,31 +165,44 @@ class CommandReport:
             self.facts[key] = value
 
     def child_line(self, line: str) -> None:
-        """A line that arrives from a child process or a module that prints for itself: passed through as it is, and counted by its prefix.
+        """A line that arrives from a child process or a module that prints for itself: passed through as it is, and counted by its prefix."""
+        with self._lock:
+            self.observe(line)
+            self._write("say", line)
 
-        A warning is wrapped over several lines and ends at the blank line that follows it (the rule of the snapshot tool's text tap);
-        an ``Error:`` line makes the command fail, as it does when the command says it itself.
+    def observe(self, line: str) -> None:
+        """Count a line that is already on its way out, by its prefix; nothing is written.
+
+        ``Warning:`` and ``Error:`` are printed from many places, some after a blank line and some wrapped over several lines that
+        list paths: a headline absorbs the following lines until a blank one (capped), and a new headline ends the one before it,
+        blank line or not (git's own stderr is not read, so an ``Error:`` could be glued to a ``Warning:``; review c305b0a, fable-S4-5).
+        A warning said twice is kept once.
         """
         with self._lock:
             stripped = line.strip()
             if stripped.startswith(_LEVELS):
-                self._open = False
+                self._open = self._open_error = False
             if self._open:
                 if stripped and len(self.warnings[-1]) < WARNING_LIMIT:
-                    self.warnings[-1] = (self.warnings[-1] + " " + stripped)[:WARNING_LIMIT]
-                    self._write("say", line)
+                    self.warnings[-1] += " " + stripped
                     return
                 self._open = False
+            if self._open_error:
+                # An error is wrapped the same way, and ``error`` carrying only its headline loses exactly the part a scheduler would act on (REVIEW.iq3_s E4).
+                if stripped and len(self.errors[-1]) < WARNING_LIMIT:
+                    self.errors[-1] += " " + stripped
+                    return
+                self._open_error = False
             if stripped.startswith("Warning:"):
                 if stripped not in self._said:
                     self._said.add(stripped)
-                    self.warnings.append(stripped[:WARNING_LIMIT])
+                    self.warnings.append(stripped)
                     self._open = True
                 self._raise(Outcome.WARNED)
             elif stripped.startswith("Error:"):
                 self.errors.append(stripped)
+                self._open_error = True
                 self._raise(Outcome.FAILED)
-            self._write("say", line)
 
     # -- the end --------------------------------------------------------------------------
 

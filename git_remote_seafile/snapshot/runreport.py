@@ -6,6 +6,7 @@ import sys
 import time
 from typing import Any, Callable
 
+from ..report import CommandReport
 from . import payload_guards
 
 
@@ -24,66 +25,26 @@ EXIT_WARNINGS = 3
 RUN_FACTS: dict[str, Any] = {}
 
 
-_WARNING_LIMIT = 500
 
 
 class _LineTap:
-    """A text stream that passes everything through and remembers some of its lines.
+    """A text stream that passes everything through and shows its lines to the report, which counts them by their prefix.
 
-    ``Warning:`` and ``Error:`` are printed from dozens of places, some after a
-    blank line and some from a child process's captured output; reading them where
-    they leave the process finds all of them without a second path to keep in step.
+    ``Warning:`` and ``Error:`` are printed from dozens of places in the tool, some from a child process's captured output; reading
+    them where they leave the process finds all of them without a second path to keep in step (the classifier is the report's).
     """
 
-    def __init__(
-        self, stream: Any, warnings: list[str], errors: list[str], seen: set[str]
-    ) -> None:
+    def __init__(self, stream: Any, report: CommandReport) -> None:
         self._stream = stream
-        self._warnings = warnings
-        self._errors = errors
-        self._seen = seen
+        self._report = report
         self._partial = ""
-        self._open: int | None = None
-        self._open_error: int | None = None
 
     def write(self, text: str) -> int:
         self._partial += text
         *lines, self._partial = self._partial.split("\n")
         for line in lines:
-            self._see(line)
+            self._report.observe(line)
         return self._stream.write(text)
-
-    def _see(self, line: str) -> None:
-        stripped = line.strip()
-        if stripped.startswith(("Warning:", "Error:")):
-            # A new headline ends the one before it, blank line or not: git's own stderr is not
-            # read here, so an Error: could be glued to a Warning: (review c305b0a, fable-S4-5).
-            self._open = None
-            self._open_error = None
-        if self._open is not None:
-            # A warning is wrapped over several lines (and may list paths); it ends
-            # at the blank line that follows it.  Capped, so a stray never swallows
-            # the run's output.
-            if stripped and len(self._warnings[self._open]) < _WARNING_LIMIT:
-                self._warnings[self._open] += " " + stripped
-                return
-            self._open = None
-        if self._open_error is not None:
-            # An error is wrapped the same way -- the house style lists the
-            # affected paths on the following lines -- and `.error` carrying
-            # only the headline loses exactly the part a scheduler would act
-            # on (REVIEW.iq3_s E4, reproduced).
-            if stripped and len(self._errors[self._open_error]) < _WARNING_LIMIT:
-                self._errors[self._open_error] += " " + stripped
-                return
-            self._open_error = None
-        if stripped.startswith("Warning:") and stripped not in self._seen:
-            self._seen.add(stripped)
-            self._warnings.append(stripped)
-            self._open = len(self._warnings) - 1
-        elif stripped.startswith("Error:"):
-            self._errors.append(stripped)
-            self._open_error = len(self._errors) - 1
 
     def flush(self) -> None:
         self._stream.flush()
@@ -115,12 +76,11 @@ def run_reported(
     if not (args.json or args.exit_warnings):
         return body(args)
     RUN_FACTS.clear()
-    warnings: list[str] = []
-    errors: list[str] = []
+    report = CommandReport(exit_warnings=args.exit_warnings)
+    warnings, errors = report.warnings, report.errors
     real_out, real_err = sys.stdout, sys.stderr
-    seen: set[str] = set()
-    sys.stdout = _LineTap(real_err if args.json else real_out, warnings, errors, seen)
-    sys.stderr = _LineTap(real_err, warnings, errors, seen)
+    sys.stdout = _LineTap(real_err if args.json else real_out, report)
+    sys.stderr = _LineTap(real_err, report)
     started = time.monotonic()
     rc: int | None = None
     try:

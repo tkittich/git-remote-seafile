@@ -171,6 +171,8 @@ class _Scan(ast.NodeVisitor):
                 break
             if isinstance(parent, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
                 break
+        if sink.endswith(".startswith"):
+            return          # reading a line's level (the report's classifier), not saying one
         where = ".".join(self.scope) or "<module>"
         if level:
             rest = text.split(":", 1)[1]

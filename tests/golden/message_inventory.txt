@@ -234,8 +234,6 @@ refs.py:iter_refs._unreadable | Warning | stderr | {}; it is not advertised
 remote2.py:_clone_dir | Note | stderr | git will not read the
 report.py:<module> | Error | value | 
 report.py:<module> | Warning | value | 
-report.py:CommandReport.child_line | Error | stripped.startswith | 
-report.py:CommandReport.child_line | Warning | stripped.startswith | 
 report.py:CommandReport.error | Error | value | {}
 report.py:CommandReport.note | Note | self._once | {}
 report.py:CommandReport.note | Note | self._write | {}
@@ -327,8 +325,6 @@ snapshot/restore_run.py:_restore | Warning | stdout | these paths in the restore
 snapshot/restore_run.py:_restore | Warning | stdout | {} file(s) in this snapshot
 snapshot/restore_run.py:_restore | Warning | stdout | {} symbolic link(s) in this
 snapshot/run_settings.py:no_remote_warning | Warning | value | no remote to push to
-snapshot/runreport.py:_LineTap._see | Error | stripped.startswith |  | x2
-snapshot/runreport.py:_LineTap._see | Warning | stripped.startswith |  | x2
 snapshot/runreport.py:run_reported | Error | stderr | interrupted by a signal
 snapshot/runreport.py:run_reported | Error | stderr | {}: {}
 snapshot/runreport.py:run_reported | Error | subscript.removeprefix | 

@@ -303,6 +303,9 @@ M = [
     ('git_remote_seafile/lfs_setup.py', 'report.error("lfs-setup configures the repository you are in', 'report.warn("lfs-setup configures the repository you are in', 'tests.test_command_outcomes.Outcomes.test_lfs_setup_outside_a_repository'),
     ('git_remote_seafile/login.py', '        report.error(\n            "login asks for your password', '        report.warn(\n            "login asks for your password', 'tests.test_command_outcomes.Outcomes.test_login_with_no_terminal'),
     ('git_remote_seafile/lfs_setup.py', 'report.warn(\n            "git-remote-seafile is not on your PATH', 'report.note(\n            "git-remote-seafile is not on your PATH', 'tests.test_message_inventory.TheMessageInventory.test_every_message_site_is_what_the_table_says'),
+    ('git_remote_seafile/report.py', '                self._open_error = True\n', '                self._open_error = False\n', 'tests.test_snapshot_runreport.JsonTests.test_a_wrapped_error_keeps_its_paths_in_the_document'),
+    ('git_remote_seafile/report.py', '            if self._open_error:', '            if False:', 'tests.test_snapshot_runreport.JsonTests.test_a_wrapped_error_keeps_its_paths_in_the_document'),
+    ('git_remote_seafile/snapshot/runreport.py', '            self._report.observe(line)', '            pass', 'tests.test_snapshot_runreport.ExitCodeTests.test_exit_warnings_turns_a_completed_run_with_a_warning_into_three'),
 ]
 
 only = sys.argv[1:]
