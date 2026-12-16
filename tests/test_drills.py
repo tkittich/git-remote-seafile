@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 import tempfile
 import unittest
 from pathlib import Path
@@ -52,14 +53,15 @@ class TheEditions(unittest.TestCase):
     def test_they_share_no_address_project_or_home_and_get_no_login(self):
         stored = {"PATH": "x", "SEAFILE_TOKEN": "secret", "SEAFILE_SERVER": "https://real", "GRS_AUTO_REAL": "lib"}
         with tempfile.TemporaryDirectory() as tmp:
-            envs = [drills.environment(e, Path(tmp), stored) for e in ("ce", "pro")]
+            envs = [drills.environment(server, Path(tmp), stored) for server in drills.SERVERS]
         for key in ("GRS_CI_SEAFILE_SERVER", "GRS_CI_PUBLISH", "COMPOSE_PROJECT_NAME", "GIT_REMOTE_SEAFILE_HOME"):
-            self.assertNotEqual(envs[0][key], envs[1][key], key)
+            self.assertEqual(len({env[key] for env in envs}), len(drills.SERVERS), key)
         for env in envs:
             for key in ("SEAFILE_TOKEN", "SEAFILE_SERVER", "GRS_AUTO_REAL"):
                 self.assertNotIn(key, env)
-        self.assertNotIn("SEAFILE_IMAGE", envs[0])
-        self.assertIn("seafile-pro-mc", envs[1]["SEAFILE_IMAGE"])
+        for server, env in zip(drills.SERVERS, envs, strict=True):
+            self.assertEqual("seafile-pro-mc" in env.get("SEAFILE_IMAGE", ""), server.startswith("pro"), server)
+            self.assertTrue(env["COMPOSE_PROJECT_NAME"].startswith("grs-realserver"), "ci_unthrottle.py refuses any other container")
 
     def test_a_quick_run_leaves_out_the_slow_parts_and_a_full_one_does_not(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -74,6 +76,22 @@ class TheEditions(unittest.TestCase):
         compose = (_ROOT / ".github" / "seafile-ci.yml").read_text(encoding="utf-8")
         self.assertIn('"${GRS_CI_PUBLISH:-80:80}"', compose)
         self.assertIn("${GRS_CI_HOST:-127.0.0.1}", compose)
+
+
+class TheSplit(unittest.TestCase):
+    def test_the_suite_and_the_probes_get_a_server_each(self):
+        self.assertEqual(drills.groups(["ce"], EVERYTHING), [("ce", [drills.SUITE]), ("ce-b", list(drills.PROBES))])
+
+    def test_one_kind_of_step_starts_one_server(self):
+        self.assertEqual(drills.groups(["pro"], ["probe_race"]), [("pro", ["probe_race"])])
+        self.assertEqual(drills.groups(["pro"], [drills.BLOB_SUITE]), [("pro", [drills.BLOB_SUITE])])
+
+    def test_every_planned_server_exists_and_the_drivers_stay_at_twelve(self):
+        plan = drills.groups(list(drills.EDITIONS), EVERYTHING, matrix=True)
+        self.assertEqual(sorted(server for server, _steps in plan), sorted(drills.SERVERS))
+        workers = int(re.search(r"^WORKERS = (\d+)$", (_ROOT / "tools" / "upgrade_matrix.py").read_text(encoding="utf-8"), re.M)[1])
+        self.assertEqual(sum(workers if steps == [drills.MATRIX] else 1 for _server, steps in plan), 12)
+        self.assertEqual(drills.command(drills.MATRIX)[1:], ["tools/upgrade_matrix.py"])
 
 
 if __name__ == "__main__":

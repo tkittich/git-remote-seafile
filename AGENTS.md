@@ -111,8 +111,9 @@ is faster than a CI round trip.
 
 **Real upgrades** are a drill step (`tools/upgrade_drill.py`, step `upgrade_drill`): the released 0.10 and 0.11 programs fill a library on a throwaway server, this tree upgrades it and compares everything. Run it after any change to the upgrade code.
 
-**Server drills** (`python tools/drills.py --changed <last drilled commit>`): only what the changes can reach, one race round, no large-listing tests (about 30 minutes or less).
-`--full` adds three race rounds and the large-listing tests (about 75 minutes): for a release, or a change to the listing code. The mutation check
+**Server drills** (`python tools/drills.py --changed <last drilled commit>`; each edition's suite and probes run on a server each): only what the changes can reach, one race round, no large-listing tests (about 30 minutes or less).
+`--full` adds three race rounds and the large-listing tests (about 40 minutes): for a release, or a change to the listing code. `--full --matrix` also upgrades from every release on
+two more servers (about 85 minutes; twelve drivers at once, the most allowed). The mutation check
 (`tools/mutations_overlay.py`) first runs the test file that caught a row last time; its first run on a machine is the slow one.
 
 Also worth one run per release: the suite with an empty git config

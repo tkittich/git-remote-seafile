@@ -1,12 +1,14 @@
 """The Docker drills: the real-server suite and the overlay probes against throwaway CE and Pro containers, both editions at once.
 
 ``python tools/drills.py``                 everything, CE and Pro side by side
+``python tools/drills.py --full --matrix``  for a release: the long forms, and every release upgraded (``tools/upgrade_matrix.py``) beside them
 ``python tools/drills.py ce``              one edition
 ``python tools/drills.py --changed BASE``  only what the files changed since BASE can reach (a release still runs everything)
 ``python tools/drills.py pro --step probe_race``  one step alone
 ``python tools/drills.py --list``          print what would run, start nothing
 
-CE answers on 127.0.0.1 and Pro on 127.0.0.2, each in its own compose project, so they share nothing.  Each container is made new, has its request limit removed and its web workers raised
+Each edition's steps are split over two servers, the suite on one and the probes on the other, and ``--matrix`` adds a third: up to six servers, CE and Pro, each on its own loopback
+address and in its own compose project, so they share nothing.  At most twelve things drive them at once: four drill groups and two matrix runs of four workers.  Each container is made new, has its request limit removed and its web workers raised
 (``tools/ci_unthrottle.py``) before anything is timed, and is deleted at the end.  No stored login is passed on.  Logs go to ``--out`` (a new temporary folder by default).
 """
 from __future__ import annotations
@@ -32,8 +34,13 @@ SUITE = "suite"
 BLOB_SUITE = "suite-blob"                                 # the suite's blob classes alone
 BLOB_CLASSES = ("tests.test_realserver.BlobStoreRealServerTests",)
 PROBES = ("probe_auto", "probe_b1", "probe_leftover", "probe_migrate", "probe_trash", "probe_zip_read", "probe_batch_put", "probe_race", "upgrade_drill")
-EDITIONS = {"ce": ("grs-realserver", "127.0.0.1"), "pro": ("grs-realserver-pro", "127.0.0.2")}
+EDITIONS = ("ce", "pro")
+#: server name to compose project and address: ``ce`` and ``pro`` take the suite, ``-b`` the probes, ``-m`` the upgrade matrix
+SERVERS = {"ce": ("grs-realserver", "127.0.0.1"), "pro": ("grs-realserver-pro", "127.0.0.2"), "ce-b": ("grs-realserver-b", "127.0.0.3"),
+           "pro-b": ("grs-realserver-pro-b", "127.0.0.4"), "ce-m": ("grs-realserver-m", "127.0.0.5"), "pro-m": ("grs-realserver-pro-m", "127.0.0.6")}
+MATRIX = "upgrade_matrix"
 STEP_SECONDS = 4500
+MATRIX_SECONDS = 10000                                    # the matrix on CE took 83 minutes with the drills beside it
 #: the race probe's rounds (about 11 minutes each): one by default, three with ``--full``; every round must tombstone something while puts run
 PROBE_ARGS = {"probe_race": ("100", "1")}
 FULL_PROBE_ARGS = {"probe_race": ("100", "3")}
@@ -85,18 +92,33 @@ def pro_image(root: Path = ROOT) -> str:
     return found.group(1)
 
 
-def environment(edition: str, out: Path, base: "dict[str, str] | None" = None, full: bool = False) -> "dict[str, str]":
-    project, host = EDITIONS[edition]
+def groups(editions: "list[str]", steps: "list[str]", matrix: bool = False) -> "list[tuple[str, list[str]]]":
+    """(server, its steps) for every server to start.  An edition with both the suite and probes gets two; with one kind only, one."""
+    plan: "list[tuple[str, list[str]]]" = []
+    for edition in editions:
+        suite = [s for s in steps if s in (SUITE, BLOB_SUITE)]
+        probes = [s for s in steps if s not in suite]
+        if suite:
+            plan.append((edition, suite))
+        if probes:
+            plan.append((f"{edition}-b" if suite else edition, probes))
+        if matrix:
+            plan.append((f"{edition}-m", [MATRIX]))
+    return plan
+
+
+def environment(server: str, out: Path, base: "dict[str, str] | None" = None, full: bool = False) -> "dict[str, str]":
+    project, host = SERVERS[server]
     env = dict(os.environ if base is None else base)
     for name in [n for n in env if n.startswith(("SEAFILE_", "GRS_"))]:      # no stored login, no pointer at a real server
         del env[name]
-    home = out / f"home-{edition}"
+    home = out / f"home-{server}"
     home.mkdir(parents=True, exist_ok=True)
-    env.update(GIT_REMOTE_SEAFILE_HOME=str(home), PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", NO_PROXY="127.0.0.1,127.0.0.2",
+    env.update(GIT_REMOTE_SEAFILE_HOME=str(home), PYTHONPATH=str(ROOT), PYTHONIOENCODING="utf-8", NO_PROXY=",".join(address for _project, address in SERVERS.values()),
                GRS_CI_SEAFILE_SERVER=f"http://{host}", GRS_CI_PUBLISH=f"{host}:80:80", GRS_CI_HOST=host, COMPOSE_PROJECT_NAME=project)
     if not full:
         env[SKIP_LARGE] = "1"
-    if edition == "pro":
+    if server.startswith("pro"):
         env["SEAFILE_IMAGE"] = pro_image()
     return env
 
@@ -120,11 +142,11 @@ def say(text: str) -> None:
         print(text, flush=True)
 
 
-def run_edition(edition: str, steps: "list[str]", out: Path, full: bool = False) -> "list[str]":
-    """The names of the steps that failed."""
-    project, _host = EDITIONS[edition]
-    env = environment(edition, out, full=full)
-    logs = out / edition
+def run_server(server: str, steps: "list[str]", out: Path, full: bool = False) -> "list[str]":
+    """Start *server*, run *steps* on it one after another, delete it; the names of the steps that failed."""
+    project, _host = SERVERS[server]
+    env = environment(server, out, full=full)
+    logs = out / server
     logs.mkdir(parents=True, exist_ok=True)
     compose = [_docker(), "compose", "-f", ".github/seafile-ci.yml", "-p", project]
     failed: "list[str]" = []
@@ -133,10 +155,10 @@ def run_edition(edition: str, steps: "list[str]", out: Path, full: bool = False)
         start = time.monotonic()
         with open(logs / f"{name}.log", "wb") as log:
             try:
-                code: "int | str" = subprocess.run(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=STEP_SECONDS).returncode
+                code: "int | str" = subprocess.run(cmd, cwd=ROOT, env=env, stdout=log, stderr=subprocess.STDOUT, timeout=MATRIX_SECONDS if name == MATRIX else STEP_SECONDS).returncode
             except subprocess.TimeoutExpired:
                 code = "timeout"
-        say(f"{edition} {name}: {'ok' if code == 0 else f'FAILED ({code})'} {time.monotonic() - start:.0f}s")
+        say(f"{server} {name}: {'ok' if code == 0 else f'FAILED ({code})'} {time.monotonic() - start:.0f}s")
         if code != 0:
             failed.append(name)
         return code == 0
@@ -158,6 +180,7 @@ def run_edition(edition: str, steps: "list[str]", out: Path, full: bool = False)
 def main(argv: "list[str] | None" = None) -> int:
     parser = argparse.ArgumentParser(prog="drills.py", description=__doc__.splitlines()[0])
     parser.add_argument("editions", nargs="*", choices=[*EDITIONS, []], help="default: both, side by side")
+    parser.add_argument("--matrix", action="store_true", help="also upgrade from every release, on a server of its own for each edition")
     parser.add_argument("--changed", metavar="BASE", help="only what the changes since BASE can reach")
     parser.add_argument("--list", action="store_true", help="print what would run")
     parser.add_argument("--step", action="append", choices=[SUITE, BLOB_SUITE, *PROBES], help="run only this step (repeatable)")
@@ -166,15 +189,17 @@ def main(argv: "list[str] | None" = None) -> int:
     args = parser.parse_args(argv)
     editions = list(dict.fromkeys(args.editions)) or list(EDITIONS)
     steps = args.step or (select(changed_files(args.changed)) if args.changed else [SUITE, *PROBES])
-    say(f"editions: {', '.join(editions)}; steps: {', '.join(steps) or 'none (nothing changed reaches a server)'}")
-    if args.list or not steps:
+    plan = groups(editions, steps, args.matrix)
+    say(f"editions: {', '.join(editions)}; steps: {', '.join([*steps, *([MATRIX] if args.matrix else [])]) or 'none (nothing changed reaches a server)'}")
+    if args.list or not plan:
         return 0
     out = Path(args.out) if args.out else Path(tempfile.mkdtemp(prefix="grs-drills-"))
     out.mkdir(parents=True, exist_ok=True)
     say(f"logs: {out}")
     start = time.monotonic()
-    with ThreadPoolExecutor(max_workers=len(editions)) as pool:
-        results = dict(zip(editions, pool.map(lambda e: run_edition(e, steps, out, args.full), editions), strict=True))
+    with ThreadPoolExecutor(max_workers=len(plan)) as pool:
+        failures = list(pool.map(lambda group: run_server(group[0], group[1], out, args.full), plan))
+    results = {e: [f for (server, _steps), failed in zip(plan, failures, strict=True) if server.split("-")[0] == e for f in failed] for e in editions}
     say(f"total {time.monotonic() - start:.0f}s")
     for edition, failed in results.items():
         say(f"{edition}: {'ALL OK' if not failed else 'FAILED: ' + ', '.join(failed)}")
