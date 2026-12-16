@@ -276,6 +276,32 @@ class Outcomes(unittest.TestCase):
     def test_doctor_accept_rollback_beside_another_action(self):
         self.run_command("doctor", URL, "--accept-rollback", "--create-library")
 
+    # -- the small commands ---------------------------------------------------------------
+
+    def test_version(self):
+        self.run_command("version")
+
+    def test_a_mistyped_command(self):
+        self.run_command("chck-auth")
+
+    def test_set_head_with_no_branch(self):
+        self.run_command("set-head", URL)
+
+    def test_set_head_to_a_branch_that_exists(self):
+        self.make_format_2()
+        self.run_command("set-head", URL, "main")
+
+    def test_set_head_to_a_branch_that_is_not_there(self):
+        self.make_format_2()
+        self.run_command("set-head", URL, "nope")
+
+    def test_lfs_setup_in_a_repository(self):
+        self.make_format_2()
+        self.run_command("lfs-setup", URL)
+
+    def test_lfs_transfer_with_no_url(self):
+        self.run_command("lfs-transfer")
+
     # -- gc -----------------------------------------------------------------------------
 
     def test_gc_of_a_healthy_repository(self):

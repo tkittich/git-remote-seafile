@@ -1,4 +1,11 @@
 {
+ "test_a_mistyped_command": {
+  "args": "chck-auth",
+  "order": "e2o22",
+  "rc": 2,
+  "stderr": "git-remote-seafile: unknown command 'chck-auth'\n\n",
+  "stdout": "git-remote-seafile - Git remote helper for Seafile\n\nUsage as Git Remote Helper:\n  git clone seafile://<server>/<library>/<path>\n  git remote add origin seafile://<library>/<path>\n  git push origin main\n  git fetch origin\n\nCommands:\n  git-remote-seafile doctor [<seafile://url>] [--create-library] [--set-history DAYS] [--accept-rollback]  Check your login and settings; with a URL, also reading, safety, writing and conflict copies\n  git-remote-seafile login [<server>] [--user NAME] [--store credential|file]                              Sign in with your username and password and save the API token (no desktop client needed)\n  git-remote-seafile gc <seafile://url> [--full]                                                           Tidy a repository in the 0.12 format: delete what is old enough, sweep uploads nobody named, merge small packfiles\n  git-remote-seafile upgrade <seafile://url> [--all] [--dry-run] [--yes] [--no-backup]                     Move a repository made by an earlier version to the 0.12 format, in place (older versions then stop working with it)\n  git-remote-seafile repair <seafile://url> [--dry-run]                                                    Restore what a packfile the log names lost, from this clone; nothing is deleted\n  git-remote-seafile lfs-transfer <seafile://url>                                                          Git LFS Custom Transfer Agent\n  git-remote-seafile lfs-setup [<seafile://url>]                                                           Point Git LFS in this repository at Seafile (the library comes from its seafile:// remote)\n  git-remote-seafile set-head <seafile://url> <branch>                                                     Set default branch (HEAD) on remote\n  git-remote-seafile desktop-url <path>                                                                    Generate seafile:// URL from local path\n  git-remote-seafile snapshot [SOURCE] [options]                                                           Snapshot a whole tree, ignored files included, into a vault on Seafile (also installed as git-seafile-snapshot; see its own --help)\n  git-remote-seafile version                                                                               Display version\n\nRun 'git-remote-seafile <command> --help' for command-specific options.\n"
+ },
  "test_doctor_accept_rollback_beside_another_action": {
   "args": "doctor <url> --accept-rollback --create-library",
   "order": "e1",
@@ -104,6 +111,20 @@
   "stderr": "Error: the gc command takes no 'extra'; see: git-remote-seafile gc --help\n",
   "stdout": ""
  },
+ "test_lfs_setup_in_a_repository": {
+  "args": "lfs-setup <url>",
+  "order": "o2",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Git LFS in this repository now stores large files in seafile://testlib/rep.\nNext: git lfs track \"*.bin\"   (use your own patterns), then git add .gitattributes\n"
+ },
+ "test_lfs_transfer_with_no_url": {
+  "args": "lfs-transfer",
+  "order": "e1",
+  "rc": 2,
+  "stderr": "Usage: git-remote-seafile lfs-transfer <seafile://url>\n",
+  "stdout": ""
+ },
  "test_repair_dry_run_of_a_healthy_repository": {
   "args": "repair <url> --dry-run",
   "order": "o1",
@@ -195,6 +216,27 @@
   "stderr": "Usage: git-remote-seafile repair <seafile://url> [--dry-run]\n",
   "stdout": ""
  },
+ "test_set_head_to_a_branch_that_exists": {
+  "args": "set-head <url> main",
+  "order": "o1",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Updated remote HEAD on seafile://testlib/rep to refs/heads/main (was refs/heads/main)\n"
+ },
+ "test_set_head_to_a_branch_that_is_not_there": {
+  "args": "set-head <url> nope",
+  "order": "e1",
+  "rc": 1,
+  "stderr": "branch 'refs/heads/nope' does not exist on remote seafile://testlib/rep\n",
+  "stdout": ""
+ },
+ "test_set_head_with_no_branch": {
+  "args": "set-head <url>",
+  "order": "e1",
+  "rc": 2,
+  "stderr": "Usage: git-remote-seafile set-head <seafile://url> <branch>\n",
+  "stdout": ""
+ },
  "test_upgrade_all": {
   "args": "upgrade seafile://testlib --all --yes",
   "order": "o16",
@@ -257,5 +299,12 @@
   "rc": 1,
   "stderr": "this changes the repository for every machine that uses it: run it on a terminal, or add --yes\n",
   "stdout": "This repository is in the old format (1 packfile(s)).\nAfter the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.\nUpdate every machine that uses it first. The old files stay for a month, then a gc removes them.\nGo ahead? [y/N] "
+ },
+ "test_version": {
+  "args": "version",
+  "order": "o1",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "git-remote-seafile v<version>\n"
  }
 }

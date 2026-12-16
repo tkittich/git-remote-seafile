@@ -1,0 +1,92 @@
+{
+ "test_payload_gc_after_a_snapshot": {
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Note: there is no record of the branches and tags from an earlier delete run. Expected the first time; otherwise a branch or tag deleted or rewritten since the last one cannot be noticed.\nhistory: 1 commit(s), 1 distinct manifest(s), 2 referenced object(s)\nstored : 2 object(s), 11.7 KiB under /pvault/payload2\nin use : 2 object(s), 11.7 KiB\nunused : 0 object(s), 0 B\nlast payload verify: never (stored objects are not re-checked by a snapshot run)\n"
+ },
+ "test_payload_verify_after_a_snapshot": {
+  "rc": 0,
+  "stderr": "",
+  "stdout": "verifying 2 of 2 object(s) of the newest snapshot ...\nchecked [2/2]\nverified 2 object(s): every sampled object matches its SHA-256\n"
+ },
+ "test_payload_verify_json_after_a_snapshot": {
+  "rc": 0,
+  "stderr": "verifying 2 of 2 object(s) of the newest snapshot ...\nchecked [2/2]\nverified 2 object(s): every sampled object matches its SHA-256\n",
+  "stdout": "{\"error\": null, \"exit_code\": 0, \"mode\": \"payload-verify\", \"result\": {\"checked\": 2, \"damaged\": 0, \"objects\": 2}, \"schema\": 1, \"seconds\": <n>, \"status\": \"ok\", \"tool\": \"git-seafile-snapshot\", \"version\": \"<version>\", \"warnings\": []}\n"
+ },
+ "test_restore_into_a_folder_that_is_not_empty": {
+  "rc": 1,
+  "stderr": "Error: restore destination is not empty: <path>\n",
+  "stdout": ""
+ },
+ "test_restore_into_a_folder_that_is_not_empty_json": {
+  "rc": 1,
+  "stderr": "Error: restore destination is not empty: <path>\n",
+  "stdout": "{\"error\": \"restore destination is not empty: <path>\", \"exit_code\": 1, \"mode\": \"restore\", \"result\": {}, \"schema\": 1, \"seconds\": <n>, \"status\": \"failed\", \"tool\": \"git-seafile-snapshot\", \"version\": \"<version>\", \"warnings\": []}\n"
+ },
+ "test_restore_of_a_snapshot": {
+  "rc": 0,
+  "stderr": "",
+  "stdout": "cloning seafile://testlib/pvault -> <path> (no checkout) ...\nrestored the modification time of 2 file(s)\nfetching large files; if this stops, run the same command again to continue.\nrestoring 2 payload file(s) from /pvault/payload2 ...\ndownloading [1/2] big1.bin (<size>)\ndownloading [2/2] sub/big2.bin (<size>)\npayload verified: 2 file(s), SHA-256 matches the manifest\nrestored 7 files from snapshot into <path>\nverified byte-exact against snapshot\n"
+ },
+ "test_snapshot_again_with_nothing_new": {
+  "rc": 0,
+  "stderr": "staging: 0 of 2 path(s) are new or changed; the rest are already in the vault index\n",
+  "stdout": "source : <path>\nvault  : <path>\nbranch : snapshot\nfiles  : 5 (<size>)\nbase   : <hex>\npayload: 2 file(s) (<size>) bypass git; snapshot p-<hex>; uploaded 0 object(s) (<size>)\nno changes since the last snapshot\n\nnothing to commit; branch left where it is\nthe remote already has this snapshot; nothing to push\n"
+ },
+ "test_snapshot_clean": {
+  "rc": 0,
+  "stderr": "staging: 2 of 2 path(s) are new or changed; the rest are already in the vault index\nstill pushing to seafile://testlib/pvault ... <n>s\nUploading packfile pack-<hex> (<size>)...\nTo seafile://testlib/pvault\n * [new branch]      snapshot -> snapshot\n",
+  "stdout": "hashing big1.bin (<size>)\nhashing sub/big2.bin (<size>)\npayload: uploading 2 object(s) with up to 16 parallel uploads, found by measuring (starting at 3)\nuploading big1.bin (<size>)\nuploading sub/big2.bin (<size>)\nsource : <path>\nvault  : <path>\nbranch : snapshot\nfiles  : 5 (<size>)\nbase   : (first snapshot)\npayload: 2 file(s) (<size>) bypass git; snapshot p-<hex>; uploaded 2 object(s) (<size>)\npayload store: 2 object(s), 11.7 KiB on the server (snapshots never delete one; payload gc reports what no snapshot uses); last payload verify: never (stored objects are not re-checked by a snapshot run)\n\nmoved refs/heads/snapshot -> <hex>\npushing to seafile://testlib/pvault ...\npush complete\n"
+ },
+ "test_snapshot_clean_and_exit_warnings": {
+  "rc": 0,
+  "stderr": "staging: 2 of 2 path(s) are new or changed; the rest are already in the vault index\nstill pushing to seafile://testlib/pvault ... <n>s\nUploading packfile pack-<hex> (<size>)...\nTo seafile://testlib/pvault\n * [new branch]      snapshot -> snapshot\n",
+  "stdout": "hashing big1.bin (<size>)\nhashing sub/big2.bin (<size>)\npayload: uploading 2 object(s) with up to 16 parallel uploads, found by measuring (starting at 3)\nuploading big1.bin (<size>)\nuploading sub/big2.bin (<size>)\nsource : <path>\nvault  : <path>\nbranch : snapshot\nfiles  : 5 (<size>)\nbase   : (first snapshot)\npayload: 2 file(s) (<size>) bypass git; snapshot p-<hex>; uploaded 2 object(s) (<size>)\npayload store: 2 object(s), 11.7 KiB on the server (snapshots never delete one; payload gc reports what no snapshot uses); last payload verify: never (stored objects are not re-checked by a snapshot run)\n\nmoved refs/heads/snapshot -> <hex>\npushing to seafile://testlib/pvault ...\npush complete\n"
+ },
+ "test_snapshot_dry_run": {
+  "rc": 0,
+  "stderr": "staging: 2 of 2 path(s) are new or changed; the rest are already in the vault index\n",
+  "stdout": "dry run -- would push the vault to seafile://testlib/pvault\nhashing big1.bin (<size>)\nhashing sub/big2.bin (<size>)\nsource : <path>\nvault  : <path>\nbranch : snapshot\nfiles  : 5 (<size>)\nbase   : (first snapshot)\npayload: 2 file(s) (<size>) bypass git; snapshot p-<hex>; to upload 2 object(s) (<size>)\n\ndry run -- branch not moved, nothing pushed (a real run would record this tree)\n"
+ },
+ "test_snapshot_flags_that_cannot_be_combined": {
+  "rc": 2,
+  "stderr": "Error: the arguments do not make sense together:\n  --payload-min-size cannot be combined with --no-push: payload files exist only on the server, so a snapshot that is not pushed would reference files that were never uploaded\n  --no-push and --remote contradict each other\n",
+  "stdout": "{\"error\": \"the arguments do not make sense together: --payload-min-size cannot be combined with --no-push: payload files exist only on the server, so a snapshot that is not pushed would reference files that were never uploaded --no-push and --remote contradict each other\", \"exit_code\": 2, \"mode\": \"snapshot\", \"result\": {}, \"schema\": 1, \"seconds\": <n>, \"status\": \"failed\", \"tool\": \"git-seafile-snapshot\", \"version\": \"<version>\", \"warnings\": []}\n"
+ },
+ "test_snapshot_json_clean": {
+  "rc": 0,
+  "stderr": "hashing big1.bin (<size>)\nhashing sub/big2.bin (<size>)\npayload: uploading 2 object(s) with up to 16 parallel uploads, found by measuring (starting at 3)\nuploading big1.bin (<size>)\nuploading sub/big2.bin (<size>)\nstaging: 2 of 2 path(s) are new or changed; the rest are already in the vault index\nsource : <path>\nvault  : <path>\nbranch : snapshot\nfiles  : 5 (<size>)\nbase   : (first snapshot)\npayload: 2 file(s) (<size>) bypass git; snapshot p-<hex>; uploaded 2 object(s) (<size>)\npayload store: 2 object(s), 11.7 KiB on the server (snapshots never delete one; payload gc reports what no snapshot uses); last payload verify: never (stored objects are not re-checked by a snapshot run)\n\nmoved refs/heads/snapshot -> <hex>\npushing to seafile://testlib/pvault ...\nstill pushing to seafile://testlib/pvault ... <n>s\nUploading packfile pack-<hex> (<size>)...\nTo seafile://testlib/pvault\n * [new branch]      snapshot -> snapshot\npush complete\n",
+  "stdout": "{\"error\": null, \"exit_code\": 0, \"mode\": \"snapshot\", \"result\": {\"base\": null, \"branch\": \"snapshot\", \"bytes\": 1080, \"commit\": \"<hex>\", \"dry_run\": false, \"files\": 5, \"payload_objects_to_upload\": 2, \"pushed\": true, \"remote\": \"seafile://testlib/pvault\", \"source\": \"<path>\", \"vault\": \"<path>\"}, \"schema\": 1, \"seconds\": <n>, \"status\": \"ok\", \"tool\": \"git-seafile-snapshot\", \"version\": \"<version>\", \"warnings\": []}\n"
+ },
+ "test_snapshot_json_with_a_warning": {
+  "rc": 0,
+  "stderr": "hashing big1.bin (<size>)\nhashing sub/big2.bin (<size>)\npayload: uploading 2 object(s) with up to 16 parallel uploads, found by measuring (starting at 3)\nuploading big1.bin (<size>)\nuploading sub/big2.bin (<size>)\nstaging: 3 of 3 path(s) are new or changed; the rest are already in the vault index\nsource : <path>\nvault  : <path>\nbranch : snapshot\nfiles  : 6 (<size>)\nbase   : (first snapshot)\npayload: 2 file(s) (<size>) bypass git; snapshot p-<hex>; uploaded 2 object(s) (<size>)\npayload store: 2 object(s), 11.7 KiB on the server (snapshots never delete one; payload gc reports what no snapshot uses); last payload verify: never (stored objects are not re-checked by a snapshot run)\n\nWarning: 1 captured path(s) look like credentials.  Git history is\npermanent -- push this vault only to a library only you can read:\n  .env\n\nmoved refs/heads/snapshot -> <hex>\npushing to seafile://testlib/pvault ...\nstill pushing to seafile://testlib/pvault ... <n>s\nUploading packfile pack-<hex> (<size>)...\nTo seafile://testlib/pvault\n * [new branch]      snapshot -> snapshot\npush complete\n",
+  "stdout": "{\"error\": null, \"exit_code\": 0, \"mode\": \"snapshot\", \"result\": {\"base\": null, \"branch\": \"snapshot\", \"bytes\": 1127, \"commit\": \"<hex>\", \"dry_run\": false, \"files\": 6, \"payload_objects_to_upload\": 2, \"pushed\": true, \"remote\": \"seafile://testlib/pvault\", \"source\": \"<path>\", \"vault\": \"<path>\"}, \"schema\": 1, \"seconds\": <n>, \"status\": \"warnings\", \"tool\": \"git-seafile-snapshot\", \"version\": \"<version>\", \"warnings\": [\"Warning: 1 captured path(s) look like credentials.  Git history is permanent -- push this vault only to a library only you can read: .env\"]}\n"
+ },
+ "test_snapshot_json_with_a_warning_and_exit_warnings": {
+  "rc": 3,
+  "stderr": "hashing big1.bin (<size>)\nhashing sub/big2.bin (<size>)\npayload: uploading 2 object(s) with up to 16 parallel uploads, found by measuring (starting at 3)\nuploading big1.bin (<size>)\nuploading sub/big2.bin (<size>)\nstaging: 3 of 3 path(s) are new or changed; the rest are already in the vault index\nsource : <path>\nvault  : <path>\nbranch : snapshot\nfiles  : 6 (<size>)\nbase   : (first snapshot)\npayload: 2 file(s) (<size>) bypass git; snapshot p-<hex>; uploaded 2 object(s) (<size>)\npayload store: 2 object(s), 11.7 KiB on the server (snapshots never delete one; payload gc reports what no snapshot uses); last payload verify: never (stored objects are not re-checked by a snapshot run)\n\nWarning: 1 captured path(s) look like credentials.  Git history is\npermanent -- push this vault only to a library only you can read:\n  .env\n\nmoved refs/heads/snapshot -> <hex>\npushing to seafile://testlib/pvault ...\nstill pushing to seafile://testlib/pvault ... <n>s\nUploading packfile pack-<hex> (<size>)...\nTo seafile://testlib/pvault\n * [new branch]      snapshot -> snapshot\npush complete\n",
+  "stdout": "{\"error\": null, \"exit_code\": 3, \"mode\": \"snapshot\", \"result\": {\"base\": null, \"branch\": \"snapshot\", \"bytes\": 1127, \"commit\": \"<hex>\", \"dry_run\": false, \"files\": 6, \"payload_objects_to_upload\": 2, \"pushed\": true, \"remote\": \"seafile://testlib/pvault\", \"source\": \"<path>\", \"vault\": \"<path>\"}, \"schema\": 1, \"seconds\": <n>, \"status\": \"warnings\", \"tool\": \"git-seafile-snapshot\", \"version\": \"<version>\", \"warnings\": [\"Warning: 1 captured path(s) look like credentials.  Git history is permanent -- push this vault only to a library only you can read: .env\"]}\n"
+ },
+ "test_snapshot_with_a_credentials_looking_file": {
+  "rc": 0,
+  "stderr": "staging: 3 of 3 path(s) are new or changed; the rest are already in the vault index\nstill pushing to seafile://testlib/pvault ... <n>s\nUploading packfile pack-<hex> (<size>)...\nTo seafile://testlib/pvault\n * [new branch]      snapshot -> snapshot\n",
+  "stdout": "hashing big1.bin (<size>)\nhashing sub/big2.bin (<size>)\npayload: uploading 2 object(s) with up to 16 parallel uploads, found by measuring (starting at 3)\nuploading big1.bin (<size>)\nuploading sub/big2.bin (<size>)\nsource : <path>\nvault  : <path>\nbranch : snapshot\nfiles  : 6 (<size>)\nbase   : (first snapshot)\npayload: 2 file(s) (<size>) bypass git; snapshot p-<hex>; uploaded 2 object(s) (<size>)\npayload store: 2 object(s), 11.7 KiB on the server (snapshots never delete one; payload gc reports what no snapshot uses); last payload verify: never (stored objects are not re-checked by a snapshot run)\n\nWarning: 1 captured path(s) look like credentials.  Git history is\npermanent -- push this vault only to a library only you can read:\n  .env\n\nmoved refs/heads/snapshot -> <hex>\npushing to seafile://testlib/pvault ...\npush complete\n"
+ },
+ "test_snapshot_with_a_warning_and_exit_warnings": {
+  "rc": 3,
+  "stderr": "staging: 3 of 3 path(s) are new or changed; the rest are already in the vault index\nstill pushing to seafile://testlib/pvault ... <n>s\nUploading packfile pack-<hex> (<size>)...\nTo seafile://testlib/pvault\n * [new branch]      snapshot -> snapshot\n",
+  "stdout": "hashing big1.bin (<size>)\nhashing sub/big2.bin (<size>)\npayload: uploading 2 object(s) with up to 16 parallel uploads, found by measuring (starting at 3)\nuploading big1.bin (<size>)\nuploading sub/big2.bin (<size>)\nsource : <path>\nvault  : <path>\nbranch : snapshot\nfiles  : 6 (<size>)\nbase   : (first snapshot)\npayload: 2 file(s) (<size>) bypass git; snapshot p-<hex>; uploaded 2 object(s) (<size>)\npayload store: 2 object(s), 11.7 KiB on the server (snapshots never delete one; payload gc reports what no snapshot uses); last payload verify: never (stored objects are not re-checked by a snapshot run)\n\nWarning: 1 captured path(s) look like credentials.  Git history is\npermanent -- push this vault only to a library only you can read:\n  .env\n\nmoved refs/heads/snapshot -> <hex>\npushing to seafile://testlib/pvault ...\npush complete\n"
+ },
+ "test_status_after_a_snapshot": {
+  "rc": 1,
+  "stderr": "Error: this vault belongs to a different source directory:\n  vault    : <path>\n  remembers: <path>\n  this run : <path>\nA vault holds one linear chain of snapshots of one tree; snapshotting a second tree into it would mix the two.\nPoint --source at the remembered directory, or give this tree its own --vault.\n",
+  "stdout": "Note: <path> is inside the repository at <path> snapshotting the whole repository.\n"
+ },
+ "test_status_json_after_a_snapshot": {
+  "rc": 1,
+  "stderr": "Note: <path> is inside the repository at <path> snapshotting the whole repository.\nError: this vault belongs to a different source directory:\n  vault    : <path>\n  remembers: <path>\n  this run : <path>\nA vault holds one linear chain of snapshots of one tree; snapshotting a second tree into it would mix the two.\nPoint --source at the remembered directory, or give this tree its own --vault.\n",
+  "stdout": "{\"error\": \"this vault belongs to a different source directory: vault    : <path> remembers: <path> this run : <path> A vault holds one linear chain of snapshots of one tree; snapshotting a second tree into it would mix the two. Point --source at the remembered directory, or give this tree its own --vault.\", \"exit_code\": 1, \"mode\": \"status\", \"result\": {}, \"schema\": 1, \"seconds\": <n>, \"status\": \"failed\", \"tool\": \"git-seafile-snapshot\", \"version\": \"<version>\", \"warnings\": []}\n"
+ }
+}

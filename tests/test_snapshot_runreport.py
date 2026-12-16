@@ -300,6 +300,28 @@ class TheDocumentSaysWhatTheProcessExitsWith(unittest.TestCase):
         code, doc = self.run_with(body)
         self.assertEqual((code, doc["exit_code"], doc["status"]), (143, 143, "failed"))
 
+    def test_the_document_always_says_what_the_process_exits_with(self):
+        """Every way a body can end: the returned code, a ``SystemExit``, an interrupt, an exception (the process dies with 1)."""
+        def raises(exc):
+            def body(_args):
+                raise exc
+            return body
+
+        cases = [
+            ("returns 0", lambda _a: 0, 0, 0), ("returns 1", lambda _a: 1, 1, 1), ("returns 2", lambda _a: 2, 2, 2), ("returns 3", lambda _a: 3, 3, 3),
+            ("SystemExit 143", raises(SystemExit(143)), 143, 143), ("SystemExit 2", raises(SystemExit(2)), 2, 2),
+            ("interrupt", raises(KeyboardInterrupt()), None, 1),
+        ]
+        for label, body, process, document in cases:
+            with self.subTest(label):
+                code, doc = self.run_with(body)
+                self.assertEqual(doc["exit_code"], document)
+                if process is not None:
+                    self.assertEqual(code if code is not None else doc["exit_code"], process)
+        with self.subTest("an unexpected exception"):
+            with self.assertRaises(RuntimeError):
+                self.run_with(raises(RuntimeError("boom")))
+
     def test_an_exit_with_no_number_is_a_failure(self):
         def body(_args):
             raise SystemExit("stopped")

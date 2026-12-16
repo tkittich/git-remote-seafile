@@ -97,3 +97,4 @@ global-exclude *.py[cod]
 include tests/data_blob_format_v1_golden.json
 include tests/golden/command_outcomes.json
 include tests/golden/message_inventory.txt
+include tests/golden/snapshot_outcomes.json
