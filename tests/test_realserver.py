@@ -1115,6 +1115,8 @@ class SharedUserTests(_RealServerFixture):
               flush=True)
 
     def test_two_accounts_pushing_first_to_one_new_path_leave_one_history_and_no_copies(self):
+        from git_remote_seafile import fence2, numbering
+
         for rnd in range(3):
             with self.subTest(round=rnd):
                 path = f"{self.base}/race{rnd}/repo"
@@ -1147,6 +1149,11 @@ class SharedUserTests(_RealServerFixture):
                 # (the loser's entry goes to the plain `log`, where it is read back).  It is clutter, not damage (EDGE_CASES.md section 11).
                 copies = [n for n in names if " (" in n or "SFConflict" in n]
                 for copy in copies:
+                    if numbering.is_numbered_copy(fence2.LOCK_FILE, copy):
+                        # Both pushers write the fixed lock file that keeps older versions out, and Seafile numbers the second (W192).
+                        # Nothing reads the copy; it is accepted only with exactly those bytes.
+                        self.assertEqual(self.client.get_file_bytes(self.rid, f"/{path}/{copy}"), fence2.LOCK_BODY, f"{copy} is not the lock file's twin: {names}")
+                        continue
                     self.assertRegex(copy, r"^(log|objects|lists2|payload2|refs) \(\d+\)$", f"a copy of something that is not a folder of the log: {names}")
                     self.assertEqual(self.client.list_dir(self.rid, f"/{path}/{copy}"), [], f"{copy} holds files")
                 # Above it the folders are the ones a person named (`repo`, `race<N>`),
