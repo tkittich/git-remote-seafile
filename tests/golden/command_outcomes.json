@@ -1,4 +1,46 @@
 {
+ "test_doctor_accept_rollback_beside_another_action": {
+  "args": "doctor <url> --accept-rollback --create-library",
+  "rc": 2,
+  "stderr": "Error: --accept-rollback is run on its own; --create-library and --set-history are ignored beside it, so they are refused: run them in a separate command\n",
+  "stdout": ""
+ },
+ "test_doctor_accept_rollback_with_no_url": {
+  "args": "doctor --accept-rollback",
+  "rc": 2,
+  "stderr": "Error: --create-library, --set-history and --accept-rollback need a <seafile://url> to act on\n",
+  "stdout": ""
+ },
+ "test_doctor_of_a_healthy_repository": {
+  "args": "doctor <url>",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] written lately by: <version> on <machine>\n[ ok ] every packfile the log names is there at its size\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n[ ok ] can write and delete in /rep\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /rep\nNext: git clone seafile://testlib/rep   (or, in a clone you have: git remote add origin seafile://testlib/rep)\n"
+ },
+ "test_doctor_of_an_old_format_repository": {
+  "args": "doctor <url>",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\n[ ok ] can read: 1 branch(es), 0 tag(s); default branch refs/heads/main\n[ ok ] can write and delete in /rep\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /rep\nNext: git remote add origin seafile://testlib/rep && git push -u origin <branch>\n"
+ },
+ "test_doctor_of_nothing": {
+  "args": "doctor seafile://testlib/nothing-here",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/nothing-here is read as: server http://<stub>, library 'testlib', path '/nothing-here'\n[ ok ] safety checks passed\n[ ok ] can read: 0 branch(es), 0 tag(s)\n[ ok ] can write and delete in /nothing-here\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /nothing-here\nNext: git remote add origin seafile://testlib/nothing-here && git push -u origin <branch>\n"
+ },
+ "test_doctor_with_a_bad_history_number": {
+  "args": "doctor <url> --set-history x",
+  "rc": 2,
+  "stderr": "Error: --set-history needs a whole number of days from 1 to 3650, got 'x'\n",
+  "stdout": ""
+ },
+ "test_doctor_with_a_pack_gone": {
+  "args": "doctor <url>",
+  "rc": 1,
+  "stderr": "",
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] written lately by: <version> on <machine>\n[FAIL] 1 packfile(s) the log names are missing or the wrong size, for example pack-<hex>.pack: run 'git-remote-seafile repair <url>'\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n"
+ },
  "test_gc_full_of_a_healthy_repository": {
   "args": "gc <url> --full",
   "rc": 0,
@@ -124,5 +166,59 @@
   "rc": 2,
   "stderr": "Usage: git-remote-seafile repair <seafile://url> [--dry-run]\n",
   "stdout": ""
+ },
+ "test_upgrade_all": {
+  "args": "upgrade seafile://testlib --all --yes",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Looking for repositories and file stores...\n  seafile://testlib/rep: old format, <n> bytes to copy\nThe upgrades copy <n> bytes inside the library in all.\n[1/1] seafile://testlib/rep\nTesting the server...\nReading every packfile and checking every branch...\nWarning: something was pushed 0 minute(s) ago: make sure nobody is in the middle of work on it.\nLocking out older versions...\nCopying the folder as it is to /rep.pre-0.12 (inside the library; no data is sent)...\nThe folder as it was is now also at 'rep.pre-0.12'. To go back: point the old version at that path, or in the web interface rename 'rep' to 'rep-upgraded' and 'rep.pre-0.12' to 'rep'. Delete the copy when you are satisfied: it counts against the quota.\nWrote the marker under refs/heads.\nWrote the placeholder pack.idx.\nWrote the placeholder pack.pack.\nCopying the packfiles inside the library (no data is sent)...\nUpgraded: 1 branch(es) and tag(s), 1 packfile(s); older versions are locked out.\n1 of 1 converted.\n"
+ },
+ "test_upgrade_all_dry_run": {
+  "args": "upgrade seafile://testlib --all --dry-run",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "Looking for repositories and file stores...\n  seafile://testlib/rep: old format, <n> bytes to copy\nThe upgrades copy <n> bytes inside the library in all.\nChecking seafile://testlib/rep...\n  Reading every packfile and checking every branch...\n  Warning: something was pushed 0 minute(s) ago: make sure nobody is in the middle of work on it.\n  Ready to upgrade: 1 branch(es) and tag(s), 1 packfile(s), <n> bytes; a backup copy of <n> bytes is made first. Nothing was changed.\n1 of 1 would go through. Nothing was changed.\n"
+ },
+ "test_upgrade_dry_run_of_an_old_format_repository": {
+  "args": "upgrade <url> --dry-run",
+  "rc": 0,
+  "stderr": "Reading every packfile and checking every branch...\nWarning: something was pushed 0 minute(s) ago: make sure nobody is in the middle of work on it.\n",
+  "stdout": "This repository is in the old format (1 packfile(s)).\nAfter the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.\nUpdate every machine that uses it first. The old files stay for a month, then a gc removes them.\nReady to upgrade: 1 branch(es) and tag(s), 1 packfile(s), <n> bytes; a backup copy of <n> bytes is made first. Nothing was changed.\n"
+ },
+ "test_upgrade_of_a_folder_that_is_not_there": {
+  "args": "upgrade seafile://testlib/emtpy --yes",
+  "rc": 1,
+  "stderr": "Could not look at seafile://testlib/emtpy: there is no folder /emtpy in this library, so there is nothing to upgrade: check the path\n",
+  "stdout": ""
+ },
+ "test_upgrade_of_a_repository_already_in_format_2": {
+  "args": "upgrade <url> --yes",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "This repository is already in format 2: nothing to do.\n"
+ },
+ "test_upgrade_of_an_old_format_repository": {
+  "args": "upgrade <url> --yes",
+  "rc": 0,
+  "stderr": "Testing the server...\nReading every packfile and checking every branch...\nWarning: something was pushed 0 minute(s) ago: make sure nobody is in the middle of work on it.\nLocking out older versions...\nCopying the folder as it is to /rep.pre-0.12 (inside the library; no data is sent)...\nThe folder as it was is now also at 'rep.pre-0.12'. To go back: point the old version at that path, or in the web interface rename 'rep' to 'rep-upgraded' and 'rep.pre-0.12' to 'rep'. Delete the copy when you are satisfied: it counts against the quota.\nWrote the marker under refs/heads.\nWrote the placeholder pack.idx.\nWrote the placeholder pack.pack.\nCopying the packfiles inside the library (no data is sent)...\n",
+  "stdout": "This repository is in the old format (1 packfile(s)).\nAfter the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.\nUpdate every machine that uses it first. The old files stay for a month, then a gc removes them.\nUpgraded: 1 branch(es) and tag(s), 1 packfile(s); older versions are locked out.\n[ ok ] checked: the log, its lists and every packfile it names are there\nNext: check that every machine that uses it is on 0.12, then 'git fetch' in a clone; for a snapshot vault, 'git seafile-snapshot status'.\n"
+ },
+ "test_upgrade_with_no_url": {
+  "args": "upgrade",
+  "rc": 2,
+  "stderr": "Usage: git-remote-seafile upgrade <seafile://url> [--all] [--dry-run] [--yes] [--no-backup]\n",
+  "stdout": ""
+ },
+ "test_upgrade_with_packfiles_and_no_branch": {
+  "args": "upgrade <url> --yes",
+  "rc": 1,
+  "stderr": "Testing the server...\nReading every packfile and checking every branch...\nnot started: the repository has packfiles and no branch or tag, which the upgrade cannot judge; run 'git-remote-seafile doctor <url>'. Nothing was changed.\n",
+  "stdout": "This repository is in the old format (1 packfile(s)).\nAfter the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.\nUpdate every machine that uses it first. The old files stay for a month, then a gc removes them.\n"
+ },
+ "test_upgrade_without_yes_and_no_terminal": {
+  "args": "upgrade <url>",
+  "rc": 1,
+  "stderr": "this changes the repository for every machine that uses it: run it on a terminal, or add --yes\n",
+  "stdout": "This repository is in the old format (1 packfile(s)).\nAfter the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.\nUpdate every machine that uses it first. The old files stay for a month, then a gc removes them.\nGo ahead? [y/N] "
  }
 }

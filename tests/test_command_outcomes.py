@@ -42,13 +42,28 @@ _MASKS = (
     (re.compile(r"(?<![A-Za-z0-9])[A-Za-z]:(?:\\|/(?!/))[^\s'\"]*|(?<![A-Za-z0-9:])/(?:tmp|var|home|private)/[^\s'\"]*"), "<path>"),
     (re.compile(r"\(\d+(\.\d+)? [KMG]?i?B\)"), "(<size>)"),
     (re.compile(r"pack-[0-9a-f]{6,}"), "pack-<hex>"),
+    (re.compile(r"\b\d[\d,]* bytes\b"), "<n> bytes"),
     (re.compile(r"retired-\d+-[0-9a-f]{6,}"), "retired-<n>-<hex>"),
     (re.compile(r"127\.0\.0\.1:\d+"), "<stub>"),
 )
 
 
+def _machine_names() -> "list[str]":
+    import getpass
+    import socket
+    found = {socket.gethostname(), socket.gethostname().split(".")[0]}
+    try:
+        found.add(getpass.getuser())
+    except Exception:
+        pass
+    return sorted((n for n in found if len(n) >= 3), key=len, reverse=True)
+
+
 def normalise(text: str) -> str:
     text = text.replace("\r\n", "\n")
+    for name in _machine_names():
+        text = text.replace(name, "<machine>")
+    text = re.sub(r"(?<![\d.])0\.\d+\.\d+(rc\d+)?\b", "<version>", text)
     for pattern, shown in _MASKS:
         text = pattern.sub(shown, text)
     return text
@@ -133,6 +148,71 @@ class Outcomes(unittest.TestCase):
             self.assertNotEqual(seen, want, f"{self.tag} is listed in CHANGES ({why}) but did not change: remove the row")
             return
         self.assertEqual(seen, want)
+
+    # -- upgrade ------------------------------------------------------------------------
+
+    def test_upgrade_of_an_old_format_repository(self):
+        self.make_format_1()
+        self.run_command("upgrade", URL, "--yes")
+
+    def test_upgrade_dry_run_of_an_old_format_repository(self):
+        self.make_format_1()
+        self.run_command("upgrade", URL, "--dry-run")
+
+    def test_upgrade_of_a_repository_already_in_format_2(self):
+        self.make_format_2()
+        self.run_command("upgrade", URL, "--yes")
+
+    def test_upgrade_without_yes_and_no_terminal(self):
+        self.make_format_1()
+        self.run_command("upgrade", URL)
+
+    def test_upgrade_of_a_folder_that_is_not_there(self):
+        self.run_command("upgrade", "seafile://testlib/emtpy", "--yes")
+
+    def test_upgrade_with_packfiles_and_no_branch(self):
+        self.make_format_1()
+        for name in [n for n in self.files if n.startswith(f"{REPO}/refs/")]:
+            del self.files[name]
+        self.run_command("upgrade", URL, "--yes")
+
+    def test_upgrade_with_no_url(self):
+        self.run_command("upgrade")
+
+    def test_upgrade_all_dry_run(self):
+        self.make_format_1()
+        self.run_command("upgrade", "seafile://testlib", "--all", "--dry-run")
+
+    def test_upgrade_all(self):
+        self.make_format_1()
+        self.run_command("upgrade", "seafile://testlib", "--all", "--yes")
+
+    # -- doctor -------------------------------------------------------------------------
+
+    def test_doctor_of_a_healthy_repository(self):
+        self.make_format_2()
+        self.run_command("doctor", URL)
+
+    def test_doctor_of_an_old_format_repository(self):
+        self.make_format_1()
+        self.run_command("doctor", URL)
+
+    def test_doctor_with_a_pack_gone(self):
+        self.make_format_2()
+        self.lose_the_newest_pack()
+        self.run_command("doctor", URL)
+
+    def test_doctor_of_nothing(self):
+        self.run_command("doctor", "seafile://testlib/nothing-here")
+
+    def test_doctor_with_a_bad_history_number(self):
+        self.run_command("doctor", URL, "--set-history", "x")
+
+    def test_doctor_accept_rollback_with_no_url(self):
+        self.run_command("doctor", "--accept-rollback")
+
+    def test_doctor_accept_rollback_beside_another_action(self):
+        self.run_command("doctor", URL, "--accept-rollback", "--create-library")
 
     # -- gc -----------------------------------------------------------------------------
 
