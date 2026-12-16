@@ -58,6 +58,7 @@ include tools/gates.py
 include tools/measure_pathspec_cost.py
 include tools/realserver_ci.py
 include tools/drills.py
+include tools/upgrade_matrix.py
 include tools/proof_model.py
 include tools/batch_model.py
 include tools/dates_property.py

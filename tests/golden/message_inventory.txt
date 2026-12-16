@@ -341,6 +341,7 @@ snapshot/vault_store.py:_case_pair_note | Note | value | the folder {} holds bot
 snapshot/vault_store.py:note_case_rule_unapplied | Note | stderr | A real run sets core.ignorecase
 upgrade2.py:_take_in | Warning | value | {} large file(s) they need
 upgrade2.py:_take_in | Warning | value | {} of them are missing
+upgrade2.py:_taken_packs | Note | main_say | the retired list {} cannot
 upgrade2.py:upgrade | Warning | say | a stopped upgrade left no
 upgrade2.py:upgrade | Warning | say | payload/gc-seen.json cannot be read, so
 upgrade2.py:upgrade | Warning | say | {}. | x2

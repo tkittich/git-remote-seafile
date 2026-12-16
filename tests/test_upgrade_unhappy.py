@@ -306,7 +306,7 @@ class TwoMachinesAtAStore(unittest.TestCase):
             confirm()
             raise AssertionError("marked complete")
 
-        with patch.object(backup, "existing", return_value=None), patch.object(backup, "copy", copy), self.assertRaisesRegex(StoreError, "another machine upgraded this store while it"):
+        with patch.object(backup, "existing", return_value=None), patch.object(backup, "tree", return_value={}), patch.object(backup, "copy", copy), self.assertRaisesRegex(StoreError, "another machine upgraded this store while it"):
             cli_setup._keep_a_way_back(argparse.Namespace(line=print), argparse.Namespace(no_backup=False, dry_run=False), Store())
 
 
