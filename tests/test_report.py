@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import errno
 import io
 import pathlib
+import subprocess
 import sys
 import threading
 import unittest
@@ -196,6 +198,64 @@ class ChildLines(unittest.TestCase):
         for _ in range(100):
             report.child_line("y" * 40)
         self.assertLess(len(report.warnings[0]), 500 + 41)          # it stops taking lines once it is at the cap, so one line may take it over
+
+
+class TheReaderThatLeft(unittest.TestCase):
+    """Opus review of the report (finding 1): ``gc | head -1`` ended with a traceback and exit 120 because every line is flushed."""
+
+    def test_a_closed_pipe_does_not_stop_the_command(self):
+        for failure in (BrokenPipeError(errno.EPIPE, "gone"), OSError(errno.EINVAL, "windows says this")):
+            with self.subTest(failure):
+                class Gone(io.StringIO):
+                    def flush(self, failure=failure):
+                        raise failure
+                report = CommandReport(Gone(), io.StringIO())
+                report.say("one")
+                report.say("two")
+                report.warn("three")
+                self.assertEqual((report.finish(), report.warnings), (0, ["Warning: three"]))
+
+    def test_another_failure_to_write_is_not_swallowed(self):
+        class Full(io.StringIO):
+            def flush(self):
+                raise OSError(errno.ENOSPC, "disk full")
+        with self.assertRaises(OSError):
+            CommandReport(Full(), io.StringIO()).say("x")
+
+    def test_a_real_pipe_closed_after_the_first_line_ends_cleanly(self):
+        code = ("import sys; sys.path.insert(0, {root!r}); from git_remote_seafile.report import CommandReport\n"
+                "r = CommandReport()\n"
+                "r.say('first')\n"
+                "for i in range(20000): r.say('line %d ' % i + 'x' * 60)\n"
+                "sys.exit(r.finish())\n").format(root=str(pathlib.Path(__file__).resolve().parent.parent))
+        child = subprocess.Popen([sys.executable, "-c", code], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        assert child.stdout is not None and child.stderr is not None
+        self.assertEqual(child.stdout.readline().strip(), b"first")
+        child.stdout.close()
+        errors = child.stderr.read()
+        child.stderr.close()
+        self.assertEqual((child.wait(timeout=60), errors), (0, b""))
+
+
+class EachStreamItsOwnHeadline(unittest.TestCase):
+    """Opus review (findings 3 and 4): one continuation state for both streams glued lines of one into a warning of the other."""
+
+    def test_a_warning_of_one_stream_takes_no_lines_of_the_other(self):
+        report, _o, _e = make()
+        report.observe("Warning: on stdout", source="out")
+        report.observe("Error: on stderr", source="err")
+        report.observe("source : /x", source="out")
+        report.observe("Uploading packfile", source="err")
+        self.assertEqual(report.warnings, ["Warning: on stdout source : /x"])
+        self.assertEqual(report.errors, ["Error: on stderr Uploading packfile"])
+
+    def test_the_command_saying_a_line_ends_what_a_child_started(self):
+        for say in (lambda r: r.warn("B"), lambda r: r.say("B"), lambda r: r.note("B")):
+            report, _o, _e = make()
+            report.observe("Warning: A")
+            say(report)
+            report.observe("  not A's")
+            self.assertEqual(report.warnings[0], "Warning: A")
 
 
 class Threads(unittest.TestCase):

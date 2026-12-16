@@ -326,7 +326,7 @@ snapshot/restore_run.py:_restore | Warning | stdout | {} file(s) in this snapsho
 snapshot/restore_run.py:_restore | Warning | stdout | {} symbolic link(s) in this
 snapshot/run_settings.py:no_remote_warning | Warning | value | no remote to push to
 snapshot/runreport.py:run_reported | Error | stderr | interrupted by a signal
-snapshot/runreport.py:run_reported | Error | stderr | {}: {}
+snapshot/runreport.py:run_reported | Error | stderr | {}: {} | x2
 snapshot/runreport.py:run_reported | Error | subscript.removeprefix | 
 snapshot/stage.py:build_snapshot | Note | stdout | {} nested repositor{} left out
 snapshot/stage.py:build_snapshot | Warning | stdout | {} path(s) are behind a

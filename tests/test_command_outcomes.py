@@ -271,6 +271,27 @@ class Outcomes(unittest.TestCase):
         self.lose_the_newest_pack()
         self.run_command("doctor", URL)
 
+    def test_doctor_with_no_url(self):
+        self.run_command("doctor")
+
+    def test_doctor_with_a_conflict_copy(self):
+        self.make_format_2()
+        self.files[f"{REPO}/refs/heads/main (1)"] = b"x"
+        self.run_command("doctor", URL)
+
+    def test_doctor_accept_rollback_of_a_repository_that_did_not_roll_back(self):
+        self.make_format_2()
+        self.run_command("doctor", URL, "--accept-rollback")
+
+    def test_upgrade_all_without_yes_and_no_terminal(self):
+        self.make_format_1()
+        self.run_command("upgrade", "seafile://testlib", "--all")
+
+    def test_lfs_setup_with_two_seafile_remotes(self):
+        run_git(["remote", "add", "one", URL], self.src, self.env)
+        run_git(["remote", "add", "two", "seafile://testlib/other"], self.src, self.env)
+        self.run_command("lfs-setup")
+
     def test_doctor_of_a_library_that_is_not_there(self):
         self.run_command("doctor", "seafile://no-such-library/rep")
 

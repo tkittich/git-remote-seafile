@@ -27,6 +27,13 @@
   "stderr": "Error: --accept-rollback is run on its own; --create-library and --set-history are ignored beside it, so they are refused: run them in a separate command\n",
   "stdout": ""
  },
+ "test_doctor_accept_rollback_of_a_repository_that_did_not_roll_back": {
+  "args": "doctor <url> --accept-rollback",
+  "order": "o1",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "This clone has not seen this repository's log: there is nothing to accept.\n"
+ },
  "test_doctor_accept_rollback_with_no_url": {
   "args": "doctor --accept-rollback",
   "order": "e1",
@@ -69,6 +76,13 @@
   "stderr": "Error: --set-history needs a whole number of days from 1 to 3650, got 'x'\n",
   "stdout": ""
  },
+ "test_doctor_with_a_conflict_copy": {
+  "args": "doctor <url>",
+  "order": "o9",
+  "rc": 1,
+  "stderr": "",
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] written lately by: <version> on <machine>\n[ ok ] every packfile the log names is there at its size\n[ ok ] 1 retired list(s), all readable\n[FAIL] an older version wrote into this repository (refs/heads/main (1)): run 'git-remote-seafile upgrade <url>' to take it in\n"
+ },
  "test_doctor_with_a_history_the_server_refuses": {
   "args": "doctor <url> --set-history 30",
   "order": "o15",
@@ -82,6 +96,13 @@
   "rc": 1,
   "stderr": "",
   "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\nNote: the copy from before the upgrade is still at 'rep.pre-0.12' (<n> bytes of the quota): delete it when you are satisfied.\n[ ok ] the log is at entry 0: 1 branch(es) and tag(s), 2 packfile(s)\n[ ok ] written lately by: <version> on <machine>\n[FAIL] 1 packfile(s) the log names are missing or the wrong size, for example pack-<hex>.pack: run 'git-remote-seafile repair <url>'\n[ ok ] 1 retired list(s), all readable\n[ ok ] nothing an older version wrote is waiting to be taken in\n"
+ },
+ "test_doctor_with_no_url": {
+  "args": "doctor",
+  "order": "o3",
+  "rc": 0,
+  "stderr": "",
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] every setting is at its default\nNext: git-remote-seafile doctor <seafile://library/path> to check a destination.\n"
  },
  "test_gc_full_of_a_healthy_repository": {
   "args": "gc <url> --full",
@@ -186,6 +207,13 @@
   "order": "e1",
   "rc": 2,
   "stderr": "Error: --all-remotes was removed in 0.12: set it yourself if you mean every remote: git config lfs.standalonetransferagent seafile\n",
+  "stdout": ""
+ },
+ "test_lfs_setup_with_two_seafile_remotes": {
+  "args": "lfs-setup",
+  "order": "e1",
+  "rc": 1,
+  "stderr": "Error: this repository has several seafile:// remotes (seafile://testlib/other, seafile://testlib/rep); say which one holds the large files: git-remote-seafile lfs-setup <url>\n",
   "stdout": ""
  },
  "test_lfs_transfer_with_a_url_split_in_two": {
@@ -362,6 +390,13 @@
   "rc": 1,
   "stderr": "",
   "stdout": "Looking for repositories and file stores...\n  seafile://testlib/rep: old format, <n> bytes to copy\nThe upgrades copy <n> bytes inside the library in all.\n[1/1] seafile://testlib/rep\nTesting the server...\nReading every packfile and checking every branch...\nError: seafile://testlib/rep was not converted: not started: the lock ticket /rep/.git-lock.d/oldclient.json cannot be read (JSONDecodeError), so it cannot be told whether an older version is pushing now; if it is stale (an older push that died), delete that ticket file in the library's web interface, then upgrade again\n0 of 1 converted. Not converted: seafile://testlib/rep. Run the same command again when that is put right.\n"
+ },
+ "test_upgrade_all_without_yes_and_no_terminal": {
+  "args": "upgrade seafile://testlib --all",
+  "order": "e1",
+  "rc": 1,
+  "stderr": "this changes every repository of the library for every machine that uses them: run it on a terminal, or add --yes\n",
+  "stdout": ""
  },
  "test_upgrade_dry_run_of_an_old_format_repository": {
   "args": "upgrade <url> --dry-run",

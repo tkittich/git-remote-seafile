@@ -17,6 +17,8 @@ Lines are written and flushed at once (a long ``gc`` stays live); only the count
 from __future__ import annotations
 
 import enum
+import errno
+import os
 import re
 import sys
 import threading
@@ -75,7 +77,11 @@ class CommandReport:
         self.errors: "list[str]" = []
         self.facts: "dict[str, Any]" = {}
         self._said: "set[str]" = set()
-        self._open = self._open_error = False
+        self._open: "set[str]" = set()          # the streams whose last headline was a warning still taking lines, and likewise for errors
+        self._open_error: "set[str]" = set()
+        self._warning_of: "dict[str, int]" = {}
+        self._error_of: "dict[str, int]" = {}
+        self._gone: "list[TextIO]" = []          # streams whose reader has gone away (a closed pipe): nothing more is written there
         self._lock = threading.RLock()
 
     # -- writing --------------------------------------------------------------------------
@@ -87,10 +93,26 @@ class CommandReport:
             stream = sys.stdout if which == "out" else sys.stderr          # read at call time: a caller that captures a stream sees this too
         return stream
 
-    def _write(self, level: str, text: str) -> None:
+    def _write(self, level: str, text: str, *, own: bool = True) -> None:
         stream = self._stream(level)
-        stream.write(text + "\n")
-        stream.flush()
+        if own:
+            self._close_headlines(self._routes[level])          # a line of the command's own ends what a child's headline was taking
+        if any(stream is gone for gone in self._gone):
+            return
+        try:
+            stream.write(text + "\n")
+            stream.flush()
+        except OSError as exc:
+            # ``gc | head -1``: the reader left.  The command goes on to its end and its own exit code (it was 0 when print buffered
+            # the lines); a traceback, or a cleanup stopped half way, is no answer to a reader that stopped reading.  Windows says EINVAL.
+            if not isinstance(exc, BrokenPipeError) and exc.errno not in (errno.EPIPE, errno.EINVAL):
+                raise
+            self._gone.append(stream)
+            _discard(stream)
+
+    def _close_headlines(self, source: str) -> None:
+        self._open.discard(source)
+        self._open_error.discard(source)
 
     def _raise(self, outcome: Outcome) -> None:
         if outcome > self.outcome:
@@ -167,41 +189,43 @@ class CommandReport:
     def child_line(self, line: str) -> None:
         """A line that arrives from a child process or a module that prints for itself: passed through as it is, and counted by its prefix."""
         with self._lock:
-            self.observe(line)
-            self._write("say", line)
+            self.observe(line, source=self._routes["say"])
+            self._write("say", line, own=False)          # the child's line may continue its own headline
 
-    def observe(self, line: str) -> None:
-        """Count a line that is already on its way out, by its prefix; nothing is written.
+    def observe(self, line: str, *, source: str = "out") -> None:
+        """Count a line that is already on its way out on stream *source*, by its prefix; nothing is written.
 
         ``Warning:`` and ``Error:`` are printed from many places, some after a blank line and some wrapped over several lines that
-        list paths: a headline absorbs the following lines until a blank one (capped), and a new headline ends the one before it,
-        blank line or not (git's own stderr is not read, so an ``Error:`` could be glued to a ``Warning:``; review c305b0a, fable-S4-5).
-        A warning said twice is kept once.
+        list paths: a headline absorbs the following lines **of the same stream** until a blank one (capped), and a new headline ends
+        the one before it, blank line or not (git's own stderr is not read, so an ``Error:`` could be glued to a ``Warning:``; review
+        c305b0a, fable-S4-5).  A warning said twice is kept once.
         """
         with self._lock:
             stripped = line.strip()
             if stripped.startswith(_LEVELS):
-                self._open = self._open_error = False
-            if self._open:
-                if stripped and len(self.warnings[-1]) < WARNING_LIMIT:
-                    self.warnings[-1] += " " + stripped
+                self._close_headlines(source)
+            if source in self._open:
+                if stripped and len(self.warnings[self._warning_of[source]]) < WARNING_LIMIT:
+                    self.warnings[self._warning_of[source]] += " " + stripped
                     return
-                self._open = False
-            if self._open_error:
+                self._open.discard(source)
+            if source in self._open_error:
                 # An error is wrapped the same way, and ``error`` carrying only its headline loses exactly the part a scheduler would act on (REVIEW.iq3_s E4).
-                if stripped and len(self.errors[-1]) < WARNING_LIMIT:
-                    self.errors[-1] += " " + stripped
+                if stripped and len(self.errors[self._error_of[source]]) < WARNING_LIMIT:
+                    self.errors[self._error_of[source]] += " " + stripped
                     return
-                self._open_error = False
+                self._open_error.discard(source)
             if stripped.startswith("Warning:"):
                 if stripped not in self._said:
                     self._said.add(stripped)
                     self.warnings.append(stripped)
-                    self._open = True
+                    self._warning_of[source] = len(self.warnings) - 1
+                    self._open.add(source)
                 self._raise(Outcome.WARNED)
             elif stripped.startswith("Error:"):
                 self.errors.append(stripped)
-                self._open_error = True
+                self._error_of[source] = len(self.errors) - 1
+                self._open_error.add(source)
                 self._raise(Outcome.FAILED)
 
     # -- the end --------------------------------------------------------------------------
@@ -236,6 +260,16 @@ class CommandReport:
 
 
 _CONTROLS = re.compile(r"[\x00-\x08\x0b-\x1f\x7f]")
+
+
+def _discard(stream: TextIO) -> None:
+    """Point a stream whose reader is gone at the null device, so that what is still buffered for it is not an error at exit."""
+    try:
+        null = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(null, stream.fileno())
+        os.close(null)
+    except (OSError, ValueError, AttributeError):
+        pass          # a stream with no file behind it (a test's buffer): nothing is left to flush
 
 
 def shown(text: str) -> str:

@@ -34,16 +34,17 @@ class _LineTap:
     them where they leave the process finds all of them without a second path to keep in step (the classifier is the report's).
     """
 
-    def __init__(self, stream: Any, report: CommandReport) -> None:
+    def __init__(self, stream: Any, report: CommandReport, source: str = "out") -> None:
         self._stream = stream
         self._report = report
+        self._source = source          # each stream wraps its own warnings: the other's lines are not its continuation
         self._partial = ""
 
     def write(self, text: str) -> int:
         self._partial += text
         *lines, self._partial = self._partial.split("\n")
         for line in lines:
-            self._report.observe(line)
+            self._report.observe(line, source=self._source)
         return self._stream.write(text)
 
     def flush(self) -> None:
@@ -80,7 +81,7 @@ def run_reported(
     warnings, errors = report.warnings, report.errors
     real_out, real_err = sys.stdout, sys.stderr
     sys.stdout = _LineTap(real_err if args.json else real_out, report)
-    sys.stderr = _LineTap(real_err, report)
+    sys.stderr = _LineTap(real_err, report, "err")
     started = time.monotonic()
     rc: int | None = None
     try:
@@ -94,17 +95,22 @@ def run_reported(
         sys.stderr.write("Error: interrupted by a signal\n")
         sys.stderr.flush()
         rc = EXIT_FAILED
-    except BaseException as exc:
-        # run_command catches SnapshotError; anything else (an OSError from a
-        # raw file operation, a GitError that escaped a wrapper) would leave
-        # the same document-less traceback.  Reported, then re-raised: an
-        # unexpected exception is a bug, and hiding it behind status "failed"
-        # would hide the traceback from the person who can fix it.
+    except SystemExit as exc:
+        if exc.code in (None, 0):          # leaving cleanly is no error, and the document says what the process exits with
+            rc = EXIT_OK
+            raise
         sys.stderr.write(f"Error: {type(exc).__name__}: {exc}\n")
         sys.stderr.flush()
-        # The document says what the process will exit with.  A SystemExit carries that code (SIGTERM unwinds as one,
-        # 128 + the signal number), so the document must not say 1 while the process exits 143 (round 8, Opus review of the report design).
-        rc = exc.code if isinstance(exc, SystemExit) and isinstance(exc.code, int) and exc.code != 0 else EXIT_FAILED
+        # SIGTERM unwinds as a SystemExit with 128 + the signal number: the document must not say 1 while the process exits 143.
+        rc = exc.code if isinstance(exc.code, int) else EXIT_FAILED
+        raise
+    except BaseException as exc:
+        # run_command catches SnapshotError; anything else (an OSError from a raw file operation, a GitError that escaped a wrapper)
+        # would leave the same document-less traceback.  Reported, then re-raised: an unexpected exception is a bug, and hiding it
+        # behind status "failed" would hide the traceback from the person who can fix it.
+        sys.stderr.write(f"Error: {type(exc).__name__}: {exc}\n")
+        sys.stderr.flush()
+        rc = EXIT_FAILED
         raise
     finally:
         sys.stdout, sys.stderr = real_out, real_err

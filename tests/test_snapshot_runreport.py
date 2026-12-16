@@ -323,6 +323,24 @@ class TheDocumentSaysWhatTheProcessExitsWith(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.run_with(raises(RuntimeError("boom")))
 
+    def test_the_two_streams_do_not_continue_each_others_headlines(self):
+        def body(_args):
+            sys.stdout.write("Warning: on stdout\n")
+            sys.stderr.write("Error: on stderr\n")
+            sys.stdout.write("source : /x\n\n")
+            sys.stderr.write("Uploading packfile\n\n")
+            return 0
+        _code, doc = self.run_with(body)
+        self.assertEqual(doc["warnings"], ["Warning: on stdout source : /x"])
+        self.assertEqual(doc["error"], "on stderr Uploading packfile")
+
+    def test_leaving_cleanly_is_not_a_failure(self):
+        for code in (0, None):
+            def body(_args, code=code):
+                raise SystemExit(code)
+            got, doc = self.run_with(body)
+            self.assertEqual((got, doc["exit_code"], doc["status"], doc["error"]), (code, 0, "ok", None))
+
     def test_an_exit_with_no_number_is_a_failure(self):
         def body(_args):
             raise SystemExit("stopped")

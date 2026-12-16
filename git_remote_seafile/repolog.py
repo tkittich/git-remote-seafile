@@ -267,6 +267,16 @@ def inflate(data: bytes, limit: int) -> bytes:
     return out
 
 
+def _refuse_unknown_keys(seq: int, body: "dict[str, Any]") -> None:
+    """A key inside a record is as much a newer shape as one at the top: this version would drop it on its next write (round 8, R5-2c; round 9, F6 for ``seen``)."""
+    for items, keys, optional in ((body["packs"], _PACK_KEYS, _OPTIONAL_KEYS), (body["indexes"], _LISTED_KEYS, _OPTIONAL_KEYS), (body["retired"], _RETIRED_KEYS, _RETIRED_OPTIONAL)):
+        if any(not keys <= set(item) <= keys | optional for item in items):          # a key inside a record is as much a newer shape as one at the top: this version would drop it on its next write (round 8, R5-2c)
+            raise NewerFormat(f"log entry {seq} has a record with fields this version does not know: upgrade git-remote-seafile to use this repository")
+    seen = body.get("seen")
+    if isinstance(seen, dict) and seen and not {"name", "sha256"} <= set(seen) <= {"name", "sha256"} | _OPTIONAL_KEYS:          # the same rule as for a record (round 9, Opus F6)
+        raise NewerFormat(f"log entry {seq} names what the last cleanup saw with fields this version does not know: upgrade git-remote-seafile to use this repository")
+
+
 def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
     """``(id, parent id, state)`` of the bytes stored as entry *seq*.  A later version may store an entry gzip-compressed (a reader of this version inflates it, within ``MAX_ENTRY_BYTES``)."""
     compressed = data[:2] == b"\x1f\x8b"
@@ -292,12 +302,7 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
         wrote = body.get("write", 1)
         if isinstance(wrote, int) and not isinstance(wrote, bool) and wrote <= WRITE_SUPPORTED:
             parse_canonical(lines[0])          # an entry this version could have written is written as this version writes it, compressed or not: a reader can be loosened later, never tightened (round 8, Opus F3)
-            for items, keys, optional in ((body["packs"], _PACK_KEYS, _OPTIONAL_KEYS), (body["indexes"], _LISTED_KEYS, _OPTIONAL_KEYS), (body["retired"], _RETIRED_KEYS, _RETIRED_OPTIONAL)):
-                if any(not keys <= set(item) <= keys | optional for item in items):          # a key inside a record is as much a newer shape as one at the top: this version would drop it on its next write (round 8, R5-2c)
-                    raise NewerFormat(f"log entry {seq} has a record with fields this version does not know: upgrade git-remote-seafile to use this repository")
-            seen = body.get("seen")
-            if isinstance(seen, dict) and seen and not {"name", "sha256"} <= set(seen) <= {"name", "sha256"} | _OPTIONAL_KEYS:          # the same rule as for a record (round 9, Opus F6)
-                raise NewerFormat(f"log entry {seq} names what the last cleanup saw with fields this version does not know: upgrade git-remote-seafile to use this repository")
+            _refuse_unknown_keys(seq, body)
         if body["seq"] != seq:
             raise LogDamaged(f"log entry {seq} says it is entry {body['seq']!r}")
         at = body.get("at", 0)
