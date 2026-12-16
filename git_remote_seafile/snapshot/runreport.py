@@ -98,6 +98,8 @@ def run_reported(
     except SystemExit as exc:
         if exc.code in (None, 0):          # leaving cleanly is no error, and the document says what the process exits with
             rc = EXIT_OK
+            if warnings and args.exit_warnings:          # the process exits with what the document says
+                raise SystemExit(EXIT_WARNINGS) from None
             raise
         sys.stderr.write(f"Error: {type(exc).__name__}: {exc}\n")
         sys.stderr.flush()

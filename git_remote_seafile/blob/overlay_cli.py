@@ -22,6 +22,7 @@ import requests
 
 from .. import __version__
 from ..client import SeafileAPIError, SeafileConnectionError
+from ..report import stderr_may_close
 from . import format_v1 as fmt
 from . import names
 from .names import NamesError
@@ -243,6 +244,7 @@ def machine_here() -> Machine:
                    confirm=_ask_on_a_terminal if sys.stdin.isatty() else None)
 
 
+@stderr_may_close()
 def main(argv: "list[str] | None" = None) -> int:
     return run(list(sys.argv[1:] if argv is None else argv), machine_here())
 

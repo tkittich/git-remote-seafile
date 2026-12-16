@@ -22,7 +22,8 @@ import os
 import re
 import sys
 import threading
-from typing import Any, Protocol, TextIO
+from contextlib import contextmanager
+from typing import Any, Callable, Iterator, Protocol, TextIO, cast
 
 #: how much of a warning (with its continuation lines) the ``--json`` document keeps
 WARNING_LIMIT = 500
@@ -105,7 +106,7 @@ class CommandReport:
         except OSError as exc:
             # ``gc | head -1``: the reader left.  The command goes on to its end and its own exit code (it was 0 when print buffered
             # the lines); a traceback, or a cleanup stopped half way, is no answer to a reader that stopped reading.  Windows says EINVAL.
-            if not isinstance(exc, BrokenPipeError) and exc.errno not in (errno.EPIPE, errno.EINVAL):
+            if not _reader_left(exc):
                 raise
             self._gone.append(stream)
             _discard(stream)
@@ -270,6 +271,47 @@ def _discard(stream: TextIO) -> None:
         os.close(null)
     except (OSError, ValueError, AttributeError):
         pass          # a stream with no file behind it (a test's buffer): nothing is left to flush
+
+
+class _ReaderMayLeave:
+    """``sys.stderr`` for a command: a reader that closed the pipe (``2>&1 | head -1``) does not end the command at the next progress line,
+    whichever module writes it (W189 covered only the report's own lines)."""
+
+    def __init__(self, stream: TextIO) -> None:
+        self._stream = stream
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._stream, name)
+
+    def write(self, text: str) -> int:
+        return self._quietly(lambda: self._stream.write(text), len(text))
+
+    def flush(self) -> None:
+        self._quietly(self._stream.flush, None)
+
+    def _quietly(self, act: "Callable[[], Any]", otherwise: Any) -> Any:
+        try:
+            return act()
+        except OSError as exc:
+            if not _reader_left(exc):
+                raise
+            _discard(self._stream)
+            return otherwise
+
+
+def _reader_left(exc: OSError) -> bool:
+    return isinstance(exc, BrokenPipeError) or exc.errno in (errno.EPIPE, errno.EINVAL)          # Windows says EINVAL
+
+
+@contextmanager
+def stderr_may_close() -> "Iterator[None]":
+    """For a command's entry point: every write to stderr inside survives a closed pipe."""
+    real = sys.stderr
+    sys.stderr = cast(TextIO, _ReaderMayLeave(real))
+    try:
+        yield
+    finally:
+        sys.stderr = real
 
 
 def shown(text: str) -> str:

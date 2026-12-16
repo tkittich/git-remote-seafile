@@ -397,7 +397,7 @@ def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: in
         return
     for entry in found or []:          # no such folder: nothing was ever left
         name = str(entry.get("name", "")) if isinstance(entry, dict) else ""
-        match = _TEMPORARY.fullmatch(name)
+        match = _TEMPORARY.fullmatch(numbering.original_of(name) or name)          # a numbered copy goes by the rule of the upload it copies
         if not match or int(match.group(1)) >= floor:
             continue
         if _delete(client, repo_id, f"{folder_path}/{name}" + ("/" if entry.get("type") == "dir" else ""), report):

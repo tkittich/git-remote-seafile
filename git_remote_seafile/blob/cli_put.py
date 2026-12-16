@@ -180,8 +180,8 @@ def _left_out_hidden(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan
     gone = [(path, key(path)) for path in sorted(view) if key(path) not in mine and any(key(path) == c or key(path).startswith(c + "/") for c in complete)]
     out: "list[str]" = []
     for why, left in (("left out by --exclude", plan.excluded), ("a symlink or not a regular file", plan.skipped), ("under a folder that is its own root", plan.nested_at)):
-        tops = [key(x) for x in left]
-        hidden = [path for path, k in gone if any(k == top or k.startswith(top + "/") for top in tops)]
+        tops = {key(x) for x in left}                                    # a set, asked once per folder level: every excluded file can be its own entry
+        hidden = [path for path, k in gone if any(k[:end] in tops for end in (*(i for i, ch in enumerate(k) if ch == "/"), len(k)))]
         if hidden:
             more = f" and {len(hidden) - 5} more" if len(hidden) > 5 else ""
             out.append(f"{', '.join(hidden[:5])}{more}: stored before and now {why}, so this put hides {'it' if len(hidden) == 1 else 'them'} from the view; "

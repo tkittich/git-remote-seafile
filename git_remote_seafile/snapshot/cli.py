@@ -9,6 +9,8 @@ import subprocess
 import sys
 from datetime import datetime
 
+from ..report import stderr_may_close
+
 from . import common
 from . import gitrun
 from . import vault_store
@@ -34,6 +36,7 @@ from . import run_settings
 from . import runreport
 
 
+@stderr_may_close()
 def main(argv: list[str] | None = None) -> int:
     # A path that is not UTF-8 reaches us as lone surrogates (see git()); the
     # default strict stdout would turn naming it into a UnicodeEncodeError.

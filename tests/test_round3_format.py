@@ -246,7 +246,7 @@ class TemporariesLiveInTheirOwnFolder(_Log):
         for base in (REPO, ""):
             with self.subTest(base=base or "library root"):
                 temporaries = self.temporaries(base)
-                for name in ("2-a.b_c", "9-later", "notanumber", "tmp-1-x"):
+                for name in ("2-a.b_c", "2-a.b_c (1)", "9-later", "notanumber", "tmp-1-x"):
                     self.put(temporaries, name)
                 self.client.mkdir_p(self.rid, f"{temporaries}/3-folder")
                 self.put(f"{temporaries}/3-folder", "x")
@@ -261,7 +261,7 @@ class TemporariesLiveInTheirOwnFolder(_Log):
                 self.assertEqual({k for k in files if "grs-tmp" not in k}, before, "nothing outside the folder is touched")
                 left = sorted(str(e["name"]) for e in self.client.list_dir(self.rid, temporaries, fresh=True))
                 self.assertEqual(left, ["9-later", "notanumber", "tmp-1-x"])
-                self.assertEqual(report.swept, 2)
+                self.assertEqual(report.swept, 3)          # the numbered copy too
 
     def test_no_temporary_folder_is_nothing_to_do(self):
         report = gc2.Report()

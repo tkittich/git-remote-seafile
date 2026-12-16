@@ -601,7 +601,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if stuck:
             raise UpgradeError(f"not started: {stuck}")
         if packs and not (seen_refs or seen_side):          # the same refusal as after the rename, said before the ticket: it locked everyone out, made a backup copy each run, and then stopped (review of the classes A, B, C, S, X)
-            raise UpgradeError("not started: the repository has packfiles and no branch or tag, which the upgrade cannot judge; run 'git-remote-seafile doctor <url>'. Nothing was changed." + _lockout_note(client, repo_id, base))
+            raise UpgradeError("not started: the repository has packfiles and no branch or tag, which the upgrade cannot judge; run 'git-remote-seafile doctor <url>'. Nothing was changed.")
         if check_only:
             for warning in warnings:
                 say(f"Warning: {warning}.")
@@ -659,7 +659,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         sources = [_refs_of(_tree(client, repo_id, f"{base}/{f}")) for f in folders]
         if not sources or not any(sources):
             if packs:
-                raise UpgradeError("the repository has packfiles and no branch or tag: this is not an upgrade the helper can judge; run 'git-remote-seafile doctor <url>'." + _lockout_note(client, repo_id, base))
+                raise UpgradeError("the repository has packfiles and no branch or tag: this is not an upgrade the helper can judge; run 'git-remote-seafile doctor <url>'.")
         say("Copying the packfiles inside the library (no data is sent)...")
         _copy_packs(client, repo_id, base, packs, idx)
         refs, side = _merge_sources(sources, walk)
@@ -686,10 +686,10 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             packs=tuple(repolog.Pack(n, {**packs, **aside}[n], walk.hashes[n]) for n in sorted({**packs, **aside})),
             indexes=payload_indexes, lost=payload_lost,
             retired=retired, broken=tuple(broken), taken_in=tuple(folders), seen=seen)
-        def first_entry(parent: "repolog.State | None") -> repolog.State:
+        def first_entry(parent: "repolog.State | None", seq: int) -> repolog.State:
             if parent is not None:
                 raise _AlreadyUpgraded()                # another machine wrote a good entry first
-            return entry
+            return replace(entry, retired=tuple(replace(r, since=seq) for r in entry.retired))          # number 1 when entry 0 was stored damaged: `at` is stamped on a record of this entry's number
 
         try:
             repolog.commit(client, repo_id, base, first_entry, started_from=None)          # no earlier entry to start from; the commit loop: an entry stored damaged is written again on the next number, never taken for a lost race
@@ -697,8 +697,6 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             return "Another machine finished the upgrade first: nothing more to do here."
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
-        except repolog.LogError as exc:          # after the ticket: the refusal says how the lock-out is lifted
-            raise UpgradeError(f"{exc}{_lockout_note(client, repo_id, base)}") from exc
         text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len({**packs, **aside})} packfile(s); older versions are locked out."
         if side:
             text += f" {len(side)} differing value(s) were kept as {', '.join(sorted(side))}."
@@ -711,6 +709,14 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if broken:
             text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
         return text
+    except (UpgradeError, repolog.LogError, SeafileAPIError) as exc:          # any refusal that leaves the lock-out ticket behind says how it is lifted
+        try:
+            note = _lockout_note(client, repo_id, base)
+        except (SeafileAPIError, OSError) as unlisted:
+            note = f" Whether older versions are locked out could not be looked at ({unlisted})."
+        if not note:
+            raise
+        raise UpgradeError(f"{exc}{note}") from exc
     finally:
         remove_tree(tmp)
 

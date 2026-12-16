@@ -16,7 +16,7 @@ MAX_FOLDERS = 20_000
 
 
 #: what a repository holds: not looked into when the folder the search starts at is one itself
-_INSIDE = {"objects", "refs", "log", "lists2", "payload", "payload2", "lfs", ".git-lock.d"}
+_INSIDE = {"objects", "refs", "log", "lists2", "payload", "payload2", "lfs", ".git-lock.d", "grs-tmp"}
 
 
 @dataclass

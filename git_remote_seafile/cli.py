@@ -30,7 +30,7 @@ from .library_setup import (
     history_finding,
     looks_like_library_id,
 )
-from .report import CommandReport, Usage
+from .report import CommandReport, Usage, stderr_may_close
 from .url import mask_url
 
 
@@ -1141,7 +1141,8 @@ def main() -> int:
     before this catches it.
     """
     try:
-        return _main()
+        with stderr_may_close():
+            return _main()
     except KeyboardInterrupt:
         sys.stderr.write("\nInterrupted.\n")
         return 130

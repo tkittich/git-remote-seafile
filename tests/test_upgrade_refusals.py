@@ -39,7 +39,8 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_needed_and_lost", "a payload manifest in the history could "): ("concurrent", _SAME_READ + "; `doctor`"),
     ("_listed_size", "the server listed"): ("concurrent", "a listing without a size: run again"),
     # what ``repolog.commit`` refuses (a pack it names gone, a nested ref, a newer writer, a rolled-back log): caught where the entry is written, so the lock-out note is added
-    ("upgrade", "UpgradeError(f'{exc}{_lockout_note(clien"): ("concurrent", "the message names the ticket file to delete; run again"),
+    ("upgrade", "UpgradeError(f'{exc}{note}')"): ("concurrent", "any refusal or server error after the ticket, said again with the ticket file to delete; run again"),
+    ("upgrade", "re-raise"): ("concurrent", "the same, when no ticket is there: the refusal as it was"),
     ("_take_in", "UpgradeError(f'{exc}{_lockout_note(clien"): ("concurrent", "the message names the ticket file to delete; run again"),
     ("upgrade", "another machine is upgrading this reposi"): ("concurrent", "wait for the other machine"),
     ("upgrade", "_AlreadyUpgraded()"): ("concurrent", "not a failure: another machine finished first, said as such"),

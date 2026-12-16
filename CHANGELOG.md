@@ -82,6 +82,7 @@ After the round-9 review of rc9 and the review of the report refactor:
 - **Format:** a retired record's `at` is stamped again when its clock restarts; a newer writer's form of it is not damage; `seen` follows the record rule; a list's `x` must be an object; `unread_before` is on the format page.
 - **Commands:** one report decides each command's exit code and words. A reader that closes the pipe (`gc ... | head`) no longer ends the command; each output stream keeps its own wrapped warnings in `--json`; a progress line is written at once, so a `>log 2>&1` file now shows lines in the order they happened.
 - Smaller: `--default-excludes` keeps a virtualenv too when it cannot tell; a log refusal stops `gc` rather than becoming a note; uploads that a set-aside list keeps from being swept are said.
+- **A closed pipe no longer stops `upgrade` part way** (`2>&1 | head -1`): no command ends because its stderr reader left. Also: an upgrade refused after its lock-out ticket says how the lock-out is lifted; an upgrade whose first entry is written again stamps `at`; `gc` sweeps a numbered copy of a temporary; `sfblob put` with many excluded files no longer takes minutes before uploading.
 - **`sfblob put FOLDER` names a stored file it hides because it left it out** (excluded, now a symlink or not a regular file, or under a folder that became its own root), and says when it could not look.
 
 ## [0.12.0rc9] - 2026-12-16
