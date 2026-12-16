@@ -94,6 +94,6 @@ def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
             body = repolog.parse_canonical(data)
     except (ValueError, RecursionError):
         raise DamagedList(f"the list file {name} is not valid JSON in the one spelling the writers use") from None
-    if not isinstance(body, dict) or body.get("format") != 2 or not isinstance(body.get("names"), list):
+    if not isinstance(body, dict) or body.get("format") != 2 or not isinstance(body.get("names"), list) or not isinstance(body.get(repolog.EXTENSION, {}), dict):
         raise DamagedList(f"the list file {name} is not in a format this version reads")
     return body

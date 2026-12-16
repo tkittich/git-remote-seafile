@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from e2e_harness import SeafileStub  # noqa: E402
 
-from git_remote_seafile import gc2, repolog  # noqa: E402
+from git_remote_seafile import lists2, gc2, repolog  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO = "/repo"
@@ -337,6 +337,41 @@ class TheExtensionKeyAndTheRetiredTime(unittest.TestCase):
         self.assertEqual(state.retired[0].at, 1234)
         with self.assertRaises(repolog.LogDamaged):
             repolog._decode(self.entry(lambda b: b["retired"][0].__setitem__("at", -1), (stamped,)), 5)
+
+
+class WhatTheFrozenFieldsMean(_Log):
+    """Round 9 (Opus F4, F5, F6): fields that cannot change after 0.12.0."""
+
+    def test_at_is_stamped_again_when_since_is_restarted(self):
+        from dataclasses import replace
+        old = repolog.Retired("retired-1-aaaaaaaa", "a" * 64, "removed", 3, 1000)
+        state = repolog.State(retired=(replace(old, since=9),))
+        body = __import__("json").loads(repolog.encode(9, "0" * 64, state, "n" * 16).split(b"\n")[0])
+        self.assertGreater(body["retired"][0]["at"], 1000, "a list whose clock restarts is not a month old")
+        self.assertEqual(__import__("json").loads(repolog.encode(9, "0" * 64, repolog.State(retired=(old,)), "n" * 16).split(b"\n")[0])["retired"][0]["at"], 1000, "one that is not restarted keeps its time")
+
+    def test_a_newer_writers_time_is_not_damage(self):
+        entry = TheExtensionKeyAndTheRetiredTime.entry(lambda b: (b.__setitem__("write", 2), b["retired"][0].__setitem__("at", "1.5")), (repolog.Retired("retired-1-aaaaaaaa", "a" * 64, "removed", 3),))
+        state = repolog._decode(entry, 5)[2]
+        self.assertEqual(state.write, 2)
+
+    def test_seen_takes_x_and_an_unknown_key_in_it_is_newer_not_damaged(self):
+        seen = repolog.Listed("seen-1-aaaaaaaa", "a" * 64, '{"a":1}')
+        state = repolog.State(seen=seen)
+        data = repolog.encode(5, "0" * 64, state, "n" * 16)
+        self.assertEqual(repolog._decode(data, 5)[2].seen, seen)
+        with self.assertRaises(repolog.NewerFormat):
+            repolog._decode(TheExtensionKeyAndTheRetiredTime.entry(lambda b: b.__setitem__("seen", {"name": "seen-1-aaaaaaaa", "sha256": "a" * 64, "new": 1})), 5)
+        with self.assertRaises(repolog.LogDamaged):
+            repolog._decode(TheExtensionKeyAndTheRetiredTime.entry(lambda b: b.__setitem__("seen", {"name": "seen-1-aaaaaaaa", "sha256": "a" * 64, "x": 1})), 5)
+
+    def test_a_list_whose_x_is_not_an_object_is_damaged(self):
+        import hashlib
+        data = repolog.canonical_json({"format": 2, "names": [], "x": 1}).encode("ascii")
+        self.client.mkdir_p(self.rid, f"{REPO}/lists2")
+        self.client.upload_file(self.rid, f"{REPO}/lists2", "removed-1-aaaaaaaa", data, replace=False)
+        with self.assertRaises(lists2.DamagedList):
+            lists2.read_body(self.client, self.rid, REPO, "removed-1-aaaaaaaa", hashlib.sha256(data).hexdigest())
 
 
 class AVaultOfAnySizeCanBeIndexed(_Log):

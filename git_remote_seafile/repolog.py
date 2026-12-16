@@ -226,9 +226,9 @@ def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
             "refs": state.refs, "head": state.head, "object_format": state.object_format,
             "packs": [{"name": p.name, "size": p.size, "sha256": p.sha256, **_extension(p.x)} for p in state.packs],
             "indexes": [{"name": i.name, "sha256": i.sha256, **_extension(i.x)} for i in state.indexes],
-            "retired": [{"name": r.name, "sha256": r.sha256, "kind": r.kind, "since": r.since, **({"at": r.at or now} if r.at or r.since == seq else {}), **_extension(r.x)} for r in state.retired],          # a record this entry adds is stamped with this entry's time
+            "retired": [{"name": r.name, "sha256": r.sha256, "kind": r.kind, "since": r.since, **({"at": now if r.since == seq else r.at} if r.at or r.since == seq else {}), **_extension(r.x)} for r in state.retired],          # a record this entry adds is stamped with this entry's time
             "floor": state.floor, "lost": list(state.lost), "broken": list(state.broken),
-            "seen": {} if state.seen is None else {"name": state.seen.name, "sha256": state.seen.sha256}, "taken_in": list(state.taken_in),
+            "seen": {} if state.seen is None else {"name": state.seen.name, "sha256": state.seen.sha256, **_extension(state.seen.x)}, "taken_in": list(state.taken_in),
             **({"log_base": state.log_base} if state.log_base else {}), "by": writer_name(), **_extension(state.x),
         },
         sort_keys=True, separators=(",", ":"), ensure_ascii=True,
@@ -295,6 +295,9 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             for items, keys, optional in ((body["packs"], _PACK_KEYS, _OPTIONAL_KEYS), (body["indexes"], _LISTED_KEYS, _OPTIONAL_KEYS), (body["retired"], _RETIRED_KEYS, _RETIRED_OPTIONAL)):
                 if any(not keys <= set(item) <= keys | optional for item in items):          # a key inside a record is as much a newer shape as one at the top: this version would drop it on its next write (round 8, R5-2c)
                     raise NewerFormat(f"log entry {seq} has a record with fields this version does not know: upgrade git-remote-seafile to use this repository")
+            seen = body.get("seen")
+            if isinstance(seen, dict) and seen and not {"name", "sha256"} <= set(seen) <= {"name", "sha256"} | _OPTIONAL_KEYS:          # the same rule as for a record (round 9, Opus F6)
+                raise NewerFormat(f"log entry {seq} names what the last cleanup saw with fields this version does not know: upgrade git-remote-seafile to use this repository")
         if body["seq"] != seq:
             raise LogDamaged(f"log entry {seq} says it is entry {body['seq']!r}")
         at = body.get("at", 0)
@@ -305,10 +308,10 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             raise LogDamaged(f"log entry {seq} has a read or write version this tool cannot understand ({read!r}, {write!r})")
         if read > READ_SUPPORTED:
             raise NewerFormat(f"log entry {seq} needs a newer git-remote-seafile to be read (it asks for version {read}): upgrade it to use this repository")
-        for holder in (body, *body["packs"], *body["indexes"], *body["retired"]):
+        for holder in (body, *body["packs"], *body["indexes"], *body["retired"], *([body["seen"]] if isinstance(body.get("seen"), dict) else [])):
             if EXTENSION in holder and not isinstance(holder[EXTENSION], dict):
                 raise LogDamaged(f"log entry {seq} has an extension (x) that is not an object")
-        for item in body["retired"]:
+        for item in body["retired"] if write <= WRITE_SUPPORTED else ():          # a newer writer's form of the time is not damage: only writers act on it (round 9, Opus F5)
             if "at" in item and (not isinstance(item["at"], int) or isinstance(item["at"], bool) or item["at"] < 0):
                 raise LogDamaged(f"log entry {seq} has a retired record with a time this tool cannot understand ({item['at']!r})")
         extra = set(body) - _FIELDS
@@ -352,8 +355,8 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
 def _seen_list(value: Any, *, newer: bool) -> "Listed | None":
     if value == {}:
         return None
-    if isinstance(value, dict) and set(value) == {"name", "sha256"}:
-        return Listed(value["name"], value["sha256"])
+    if isinstance(value, dict) and {"name", "sha256"} <= set(value) <= {"name", "sha256"} | _OPTIONAL_KEYS:
+        return Listed(value["name"], value["sha256"], _kept(value))
     if newer:
         return None                         # a later writer's form of it: only writers use it, and this one refuses before it acts
     raise ValueError("bad seen list")
