@@ -117,9 +117,16 @@ def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Any) -> None:
         from ..library_setup import way_back
         refusal, history_warning = way_back(store.client.get_history_limit(store.repo_id))
         p.note("Warning: no copy is made (--no-backup): " + (refusal or history_warning or "only the library's history could take this upgrade back"))
-    elif args.dry_run:
-        p.line(f"a backup copy of the store's folder ({_size(backup.total(backup.tree(store.client, store.repo_id, store.root)))}) is made first")
     elif not backup.existing(store.client, store.repo_id, store.root):
+        from .. import upgrade2
+        needed = backup.total(backup.tree(store.client, store.repo_id, store.root))
+        short = upgrade2.quota_short(store.client, needed)          # asked before the dry run answers too: it must not predict a success the copy cannot have
+        if short:
+            raise Refusal("quota", f"not started: {short}", "make room (empty the library's trash), or use --no-backup to go on without a copy")
+        if args.dry_run:
+            p.line(f"a backup copy of the store's folder ({_size(needed)}) is made first")
+            return
+
         def still_the_old_store() -> None:
             if store.locked_now():
                 raise StoreError("another machine upgraded this store while it was being copied: run the command again (an unfinished copy may be beside the store; delete it)")

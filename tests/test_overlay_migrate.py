@@ -104,6 +104,15 @@ class TheWayBackOfAStore(_Old):
         copy = f"{root}.pre-0.12"
         self.assertEqual({p[len(copy):]: v for p, v in self.stub.files[self.rid].items() if p.startswith(copy + "/") and not p.endswith("UPGRADE-BACKUP.txt")}, before)
 
+    def test_a_copy_that_would_not_fit_in_the_quota_is_not_started_and_nothing_is_locked(self):
+        before = dict(self.stub.files[self.rid])
+        self.stub.faults["quota"] = (990, 1000)          # 10 bytes free
+        for args in (("upgrade",), ("upgrade", "--dry-run")):
+            code, out, err = self.sf(*args)
+            self.assertNotEqual(code, 0, args)
+            self.assertIn("the quota has 10 free", out + err, args)
+            self.assertEqual(self.stub.files[self.rid], before, args)
+
     def test_no_backup_makes_none_and_says_so(self):
         code, out, err = self.sf("upgrade", "--no-backup")
         self.assertEqual(code, 0, out + err)

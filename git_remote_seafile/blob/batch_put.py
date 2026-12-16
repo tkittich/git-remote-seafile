@@ -83,6 +83,7 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
         for digest in landed:
             groups.setdefault(store.blob_dir(digest), []).append(digest)
         failed = [0]
+        reasons: "list[str]" = []
         client.mkdir_many(repo, f"{store.root}/{store.OBJECTS}", [folder.rpartition("/")[2] for folder in sorted(groups)])
 
         def move_folder(item: "tuple[str, list[str]]") -> None:
@@ -92,7 +93,8 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
                     return                                          # a server that refuses every move is not asked 256 times
                 try:
                     client.move_entries(repo, staging, digests[i:i + PARTS], folder)
-                except SeafileAPIError:          # counted: the single path takes what is not moved, and it is said below
+                except SeafileAPIError as exc:          # counted: the single path takes what is not moved, and it is said below
+                    reasons.append(str(exc))
                     failed[0] += 1
                     continue
                 moved.extend(digests[i:i + PARTS])
@@ -100,6 +102,8 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
                 failed[0] = 0
 
         _server_writes(sorted(groups.items()), move_folder)          # a few at a time, adaptively (BACKLOG 11l)
+        if reasons:
+            why = why or reasons[0]
     except SeafileAPIError as exc:
         why = str(exc)                                             # the single path takes what is not there
     finally:

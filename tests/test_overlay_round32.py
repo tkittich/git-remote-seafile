@@ -40,6 +40,16 @@ class TheBodyLimit(_Many):
         self.assertEqual(code, 0, out + err)
         self.assertIn("could not be sent in batches", err)
 
+    def test_a_move_the_server_refuses_is_said_with_its_reason(self):
+        from git_remote_seafile.client import SeafileAPIError, SeafileClient
+
+        def refused(*args, **kwargs):
+            raise SeafileAPIError("HTTP 500 the move was refused")
+
+        with unittest.mock.patch.object(SeafileClient, "move_entries", refused):
+            code, out, err = self.sf("put", "d")
+        self.assertIn("could not be sent in batches (HTTP 500 the move was refused)", err)
+
 
 class TheRepeatPut(_Many):
     def test_one_changed_file_does_not_read_the_others_twice_or_ask_much(self):
