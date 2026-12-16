@@ -142,7 +142,9 @@ def run_reported(
         # would hide the traceback from the person who can fix it.
         sys.stderr.write(f"Error: {type(exc).__name__}: {exc}\n")
         sys.stderr.flush()
-        rc = EXIT_FAILED
+        # The document says what the process will exit with.  A SystemExit carries that code (SIGTERM unwinds as one,
+        # 128 + the signal number), so the document must not say 1 while the process exits 143 (round 8, Opus review of the report design).
+        rc = exc.code if isinstance(exc, SystemExit) and isinstance(exc.code, int) and exc.code != 0 else EXIT_FAILED
         raise
     finally:
         sys.stdout, sys.stderr = real_out, real_err
@@ -150,7 +152,7 @@ def run_reported(
             rc = EXIT_WARNINGS
         if args.json:
             status = (
-                "failed" if rc in (EXIT_FAILED, EXIT_USAGE)
+                "failed" if rc not in (EXIT_OK, EXIT_WARNINGS)          # any other code (1, 2, a signal's 128 + n) is a failure
                 else "warnings" if warnings or rc == EXIT_WARNINGS else "ok"
             )
             document = {

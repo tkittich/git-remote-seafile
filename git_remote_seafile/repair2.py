@@ -221,8 +221,28 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     return fixed, packs
 
 
+#: How a run ended, apart from the words: ``clean`` (nothing was wrong), ``fixed`` (everything it found is mended), ``partial`` (something
+#: stays broken) and ``would_fix`` (a dry run found something to do).  The command's exit code is read from this, never from the text.
+CLEAN, FIXED, PARTIAL, WOULD_FIX = "clean", "fixed", "partial", "would_fix"
+
+
+class Told(str):
+    """What to tell the person (it is a ``str``), and how the run ended (``outcome``)."""
+
+    outcome: str
+
+    def __new__(cls, text: str, outcome: str) -> "Told":
+        made = super().__new__(cls, text)
+        made.outcome = outcome
+        return made
+
+    @property
+    def succeeded(self) -> bool:
+        return self.outcome in (CLEAN, FIXED)
+
+
 def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool = False, max_pack_bytes: "int | None" = None,
-           say: Callable[[str], None] = lambda text: None) -> str:
+           say: Callable[[str], None] = lambda text: None) -> Told:
     """Repair what can be repaired from this clone; return what to tell the person.  Raises :class:`UpgradeError` when it cannot judge."""
     base = repo_path.rstrip("/")
     head = repolog.writer_head(client, repo_id, base)
@@ -278,7 +298,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         if not bad and not incomplete and state.broken:
             names = sorted(state.broken)
             if dry_run:
-                return index_note + f"Every branch and tag can be read to the end, but {len(names)} ref(s) are still recorded as broken ({', '.join(names[:3])}); repair would clear that record."
+                return Told(index_note + f"Every branch and tag can be read to the end, but {len(names)} ref(s) are still recorded as broken ({', '.join(names[:3])}); repair would clear that record.", WOULD_FIX)
 
             def clear(parent: "repolog.State | None", seq: int) -> repolog.State:
                 assert parent is not None
@@ -289,14 +309,15 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
                 won = repolog.commit(client, repo_id, base, clear, started_from=repolog.start_of(head))
             except repolog.OutcomeUnknown as exc:
                 raise UpgradeError(str(exc)) from exc
-            return index_note + (f"Every packfile is there and every branch and tag can be read to the end; the record of {len(names)} broken ref(s) "
-                                 f"({', '.join(names[:3])}) is cleared, log at entry {won.seq}.")
+            return Told(index_note + (f"Every packfile is there and every branch and tag can be read to the end; the record of {len(names)} broken ref(s) "
+                                      f"({', '.join(names[:3])}) is cleared, log at entry {won.seq}."), FIXED)
         if not bad and not incomplete:
-            return index_note + ("Every packfile the log names is there and every branch and tag can be read to the end: nothing more to repair." if index_note
-                                 else "Every packfile the log names is there and every branch and tag can be read to the end: nothing to repair.")
+            nothing = ("Every packfile the log names is there and every branch and tag can be read to the end: nothing more to repair." if index_note
+                       else "Every packfile the log names is there and every branch and tag can be read to the end: nothing to repair.")
+            return Told(index_note + nothing, (WOULD_FIX if dry_run else FIXED) if index_note else CLEAN)          # a dry run that has something to set aside or list again has work to do
         if dry_run:
-            return index_note + (f"{len(bad)} packfile(s) are missing or damaged ({', '.join(bad[:3])}); {len(incomplete)} ref(s) cannot be read to the end"
-                    f" ({', '.join(incomplete[:5])}). Run it again without --dry-run, in a clone that has the objects.")
+            return Told(index_note + (f"{len(bad)} packfile(s) are missing or damaged ({', '.join(bad[:3])}); {len(incomplete)} ref(s) cannot be read to the end"
+                        f" ({', '.join(incomplete[:5])}). Run it again without --dry-run, in a clone that has the objects."), WOULD_FIX)
         salvaged, salvaged_packs = _from_retired(client, repo_id, base, state, [p for p in state.packs if p.name not in bad], tmp, usable, incomplete, head, say)
         incomplete = [n for n in incomplete if n not in salvaged]
         try:
@@ -356,10 +377,10 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             parts.append(f"{len(damaged)} damaged packfile(s) were taken out of use and are kept (never deleted).")
         if still:
             parts.append(f"{NOT_REPAIRED} {', '.join(still)} (this clone does not have their objects either). Deleting or replacing those branches still works.")
-        return " ".join(parts)
+        return Told(" ".join(parts), PARTIAL if still else FIXED)
     finally:
         remove_tree(tmp)
 
 
-__all__ = ["repair", "NOT_REPAIRED"]
+__all__ = ["repair", "Told", "NOT_REPAIRED"]
 

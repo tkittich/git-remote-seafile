@@ -278,6 +278,35 @@ class JsonTests(_ReportFixture):
         self.assertEqual(self.document(out)["exit_code"], snap.EXIT_WARNINGS)
 
 
+class TheDocumentSaysWhatTheProcessExitsWith(unittest.TestCase):
+    """Round 8 (Opus review of the report design, rc9): a SIGTERM unwinds as ``SystemExit(143)``; the document said 1 while the process exited 143."""
+
+    def run_with(self, body):
+        import argparse
+        from git_remote_seafile.snapshot import runreport
+        out, err = io.StringIO(), io.StringIO()
+        args = argparse.Namespace(json=True, exit_warnings=False)
+        code = None
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            try:
+                runreport.run_reported(args, body)
+            except SystemExit as stop:
+                code = stop.code
+        return code, json.loads(out.getvalue().strip().splitlines()[-1])
+
+    def test_a_terminated_run_writes_the_code_the_process_exits_with(self):
+        def body(_args):
+            raise SystemExit(143)
+        code, doc = self.run_with(body)
+        self.assertEqual((code, doc["exit_code"], doc["status"]), (143, 143, "failed"))
+
+    def test_an_exit_with_no_number_is_a_failure(self):
+        def body(_args):
+            raise SystemExit("stopped")
+        code, doc = self.run_with(body)
+        self.assertEqual((code, doc["exit_code"]), ("stopped", 1))
+
+
 class ResumeAndProgressTests(_ReportFixture):
     def test_a_run_after_a_failed_upload_hashes_nothing_again_and_uploads_the_rest(self):
         self.old_payload_files()

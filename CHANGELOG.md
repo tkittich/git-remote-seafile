@@ -85,6 +85,7 @@ After the round-8 reviews of rc8:
 - **`sfblob`:** `upgrade --name-all`; a numbered copy counts as present when deciding that an object is gone; `put --exclude` that matched nothing is a Note; the put log and the revert paths say what they could not do.
 - **Git environment:** the repository-selecting variables (`GIT_DIR`, `GIT_WORK_TREE` and the others) are scrubbed for the tool's own git calls; the tool still pins its own config.
 - **Payload:** a failed adopt copy keeps what arrived and says what did not; payload parents skip broken refs; `lfs-setup` keeps a hand-set direction.
+- **`snapshot --json` cut off by a signal** wrote `exit_code` 1 while the process exited 143; the document now carries the real code and status `failed`. **`repair`** reads its exit code from how the run ended, not from the words it printed (no change in what it says or exits with).
 - New tests that fail when a rule is forgotten later: every refusal after the upgrade ticket, every writer of the log, every advised command, every listing that reads a missing folder as empty, every write result that is ignored.
 
 ## [0.12.0rc8] - 2026-12-04

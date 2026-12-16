@@ -167,7 +167,7 @@ M = [
     ('git_remote_seafile/snapshot/gitrun.py', 'if os.name != "nt" and folder.stat().st_dev != device', 'if folder.stat().st_dev != device', 'tests.test_snapshot_git_questions.LookingForARepository.test_a_disk_boundary_ends_the_search_where_git_sees_one', 'nt'),
     ('git_remote_seafile/snapshot/gitrun.py', 'if str(dot) not in _STALE_POINTERS_SAID:', 'if False:', 'tests.test_snapshot_git_questions.LookingForARepository.test_a_stale_pointer_is_said_once'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', 'refs = [ref for ref in refs if ref not in behind]', 'pass', 'tests.test_snapshot_history_guard.TestIncompleteHistory.test_a_vault_that_is_only_behind_the_remote_does_not_say_what_the_newest_snapshot_needs'),
-    ('git_remote_seafile/cli.py', 'return 1 if repair2.NOT_REPAIRED in text or', 'return 1 if', 'tests.test_repair2.Repair2Tests.test_a_clone_that_lacks_the_objects_says_which_refs_stay_broken'),
+    ('git_remote_seafile/cli.py', 'return 0 if text.succeeded else 1', 'return 0', 'tests.test_repair2.Repair2Tests.test_a_clone_that_lacks_the_objects_says_which_refs_stay_broken'),
     ('git_remote_seafile/client.py', 'if not self._says_what_it_stored(up_resp):', 'if False:', 'tests.test_upload_body_length.AgainstTheServersRuleTests.test_a_200_that_names_no_stored_file_is_not_a_success'),
     ('git_remote_seafile/blob/names.py', '        except (OSError, ValueError) as exc:\n            raise NamesError(f"the list of roots', '        except (OSError, ValueError) as exc:\n            return {}\n            raise NamesError(f"the list of roots', 'tests.test_quiet_failures.StateFilesThatCannotBeReadAreNotEmpty.test_a_damaged_list_of_roots'),
     ('git_remote_seafile/git_util.py', 'if rev_code != 0 and b"not a git repository" in rev_err.lower():', 'if rev_code != 0:', 'tests.test_left_out.OutsideACloneThereIsNothingToPrune.test_real_git_outside_a_repo_returns_empty_and_broken_or_unowned_repo_raises'),
@@ -268,6 +268,9 @@ M = [
     ('git_remote_seafile/blob/putlog.py', '        if problems is not None:\n            problems.append', '        if False:\n            problems.append', 'tests.test_overlay_migrate.TheMigration.test_a_put_log_that_cannot_be_read_is_said_not_taken_for_no_names'),
     ('git_remote_seafile/repolog.py', '        if gone:', '        if False:', 'tests.test_round3_format.ACommitNamesOnlyPacksTheServerHolds'),
     ('git_remote_seafile/snapshot/stage.py', '    label = "Warning" if set(found) - before else "Note"', '    label = "Warning"', 'tests.test_snapshot_tool.AStandingJobIsQuietTheSecondTime.test_the_second_run_exits_0_and_warns_of_nothing'),
+    ('git_remote_seafile/snapshot/runreport.py', 'rc = exc.code if isinstance(exc, SystemExit)', 'rc = EXIT_FAILED if isinstance(exc, SystemExit)', 'tests.test_snapshot_runreport.TheDocumentSaysWhatTheProcessExitsWith.test_a_terminated_run_writes_the_code_the_process_exits_with'),
+    ('git_remote_seafile/repair2.py', 'PARTIAL if still else FIXED', 'FIXED if still else FIXED', 'tests.test_repair2.Repair2Tests.test_a_clone_that_lacks_the_objects_says_which_refs_stay_broken'),
+    ('git_remote_seafile/repair2.py', '(WOULD_FIX if dry_run else FIXED) if index_note else CLEAN', '(FIXED if dry_run else FIXED) if index_note else CLEAN', 'tests.test_command_outcomes.Outcomes.test_repair_with_a_retired_list_gone_dry_run'),
 ]
 
 only = sys.argv[1:]

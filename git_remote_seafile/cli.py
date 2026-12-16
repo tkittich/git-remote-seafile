@@ -757,7 +757,7 @@ def _repair_format_2(helper: RemoteHelper, dry_run: bool) -> int:
     except (UpgradeError, SeafileAPIError) as ex:
         return _error(str(ex))
     print(text)
-    return 1 if repair2.NOT_REPAIRED in text or (dry_run and "nothing to repair" not in text) else 0
+    return 0 if text.succeeded else 1          # read from how the run ended, not from the words it printed
 
 
 
