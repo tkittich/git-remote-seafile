@@ -108,8 +108,8 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
         for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
             name = entry.get("name", "") if isinstance(entry, dict) else ""
             parsed = payload2.parse_name(name) if isinstance(name, str) else None
-            if parsed is not None and entry.get("type") != "dir" and name not in retired_now and isinstance(entry.get("size"), int):
-                candidates.setdefault(prefix, {})[name] = entry["size"]
+            if parsed is not None and entry.get("type") != "dir" and name not in retired_now:
+                candidates.setdefault(prefix, {})[name] = listed_size(entry)          # a listing without a size stops the rebuild: an object left out of the new index is one `gc` takes for named by nothing (round 10, R10-11)
     start = head.top + 1
     adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/{payload2.FOLDER}", candidates, start)
     if skipped:          # an index rebuilt without them would be readable, so no later run would look again, and `gc` would delete them as named by nothing
@@ -265,11 +265,11 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
     broken_indexes = _unreadable(client, repo_id, base, state.indexes)
     if broken_indexes:
         if dry_run:
-            index_note = f"{len(broken_indexes)} large-file index file(s) cannot be read ({broken_indexes[0].name}); repair would list again every object the folders hold. "
+            index_note += f"{len(broken_indexes)} large-file index file(s) cannot be read ({broken_indexes[0].name}); repair would list again every object the folders hold. "          # += : the retired lists above said theirs (round 10, R10-11)
         else:
             head = _rebuild_indexes(client, repo_id, base, head, broken_indexes)
             state = head.state
-            index_note = (f"{len(broken_indexes)} unreadable large-file index file(s) were taken out of use (kept, never deleted) and every object "
+            index_note += (f"{len(broken_indexes)} unreadable large-file index file(s) were taken out of use (kept, never deleted) and every object "
                           f"the large-file folders hold is listed again, at entry {head.seq}. Run 'git seafile-snapshot payload verify' to check the objects. ")
     if state.seen and _unreadable(client, repo_id, base, (state.seen,)):
         if dry_run:

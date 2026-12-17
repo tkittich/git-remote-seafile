@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import os
 import stat
+import sys
 import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path, PurePath
@@ -362,7 +363,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 old = _store_made_by_011(store)
                 if old:
                     p.note(f"Note: this store was made by 0.11 ({old}): its objects have no names here yet, and this put is the first name; `sfblob upgrade` names them (nothing of theirs is lost or changed)")
-            for w in (*_left_out_hidden(view0, plan, m.flavor == "windows"), *_hides(view0, plan)):
+            for w in (*_left_out_hidden(view0, plan, m.flavor == "windows" or sys.platform == "darwin"), *_hides(view0, plan)):          # the volume folds case on macOS as on Windows (round 10, R10-12)
                 p.note(f"Warning: {w}")
             try:                                                            # say whose version this put replaces (told, not blocked): two machines of one account stay silent, another account is named
                 for w in replaced_versions(store, st0, plan.specs, _me(store), known=known):

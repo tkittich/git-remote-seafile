@@ -357,17 +357,25 @@ def embedded_tracked_paths(source: Path) -> list[str]:
         rel = entry.rstrip("/")
         if not rel or not entry.endswith("/") or not payload_restore.extended_path(source / rel / ".git").exists():
             continue
-        found.extend(f"{rel}/{path}" for path in _tracked_of_nested(source / rel, rel))
+        found.extend(_inside(rel, _tracked_of_nested(source / rel, rel)))
     return found
+
+
+def _inside(rel: str, paths: "list[str]") -> "list[str]":
+    """The paths of a repository inside the source, from the source's root; what could not be told stays what could not be told."""
+    return [CANNOT_TELL] if CANNOT_TELL in paths else [f"{rel}/{path}" for path in paths]
 
 
 def _tracked_of_nested(folder: Path, rel: str) -> list[str]:
     """What a repository inside the source tracks.  One git cannot read is said, not fatal: a stale worktree link must not stop every backup."""
     try:
-        said = gitrun.ask_repository(folder, ["ls-files", "-z"], of_the_work_tree=True) or ""
+        said = gitrun.ask_repository(folder, ["ls-files", "-z"], of_the_work_tree=True)
+        if said is None:          # a folder with a .git that git will not read as a repository (a broken pointer): what it tracks is not known, and not known means keep (round 10, R10-4)
+            print(f"Warning: git cannot read the repository in {rel}, so --default-excludes keeps what it would have left out there.", file=sys.stderr, flush=True)
+            return [CANNOT_TELL]
     except common.SnapshotError as exc:
-        print(f"Warning: git cannot list what {rel} tracks, so a recommended exclude may leave out files it has committed. {exc}", file=sys.stderr, flush=True)
-        return []
+        print(f"Warning: git cannot list what {rel} tracks, so --default-excludes keeps what it would have left out. {exc}", file=sys.stderr, flush=True)
+        return [CANNOT_TELL]          # not nothing: what it tracks is unknown, and unknown means keep (round 10, R10-4)
     return [p for p in said.split("\0") if p]
 
 
@@ -395,7 +403,7 @@ def embedded_tracked_paths_walk(source: Path, budget: float = 8.0) -> list[str]:
             break
         if dirpath != root and payload_restore.extended_path(Path(dirpath) / ".git").exists():
             rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
-            found.extend(f"{rel}/{path}" for path in _tracked_of_nested(Path(dirpath), rel))
+            found.extend(_inside(rel, _tracked_of_nested(Path(dirpath), rel)))
         dirnames[:] = [name for name in dirnames if name != ".git"]
     return found
 

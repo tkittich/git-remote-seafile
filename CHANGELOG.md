@@ -73,6 +73,18 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - **A branch that needs what an older cleanup had set aside (`objects/aside/`) is whole after `upgrade`,** not recorded as broken. Without a server `Date` header nothing is deleted by age, and `payload gc --payload-delete` says again when it has no record of an earlier run.
 - **Failures that looked like success:** `repair` exits 1 when a branch is still unreadable; an upload counts only when the server's reply names what it stored; `sfblob` stops on a list of stores, list of roots or root marker it cannot read, instead of reading it as empty; the snapshot tool warns about a `.git` pointer that names nothing, and its large-file report no longer fails over a vault that is only behind the remote. In `sfblob`: `--exclude` covers a file named on the command line; warnings are in the `--json` document (`messages`); a put says what it could not check; `upgrade --forget-pins` keeps a pin unless what it names has a name or is confirmed gone.
 
+## [0.12.0rc12] - 2026-12-17
+
+After the round-10 review (Gemini; W195 to W201):
+
+- **`upgrade`'s take-in copies a pack back under a new name**, never under the name `gc` had retired: the old way could lose a live pack to the `gc` that followed, or call a branch broken while the pack was still in its day of hold.
+- **`repair`'s protection of a set-aside list covers the entry that retired it** (one more than its number); before, a pack made for that very entry could be swept, and for entry 0 the guard read as none.
+- **The lock-out note is written from what is true:** it never tells a machine that waits for another's upgrade to delete the ticket, never tells a person to restore branches before anything moved or without a backup, and says nothing after an unknown outcome of entry 0 or a take-in.
+- **Two readers a shipped 0.12.0 could not have been patched out of:** an entry of a newer writer whose `retired` field has another shape, and a list file of a later format, are now "a newer version", not damage.
+- `snapshot --default-excludes`: a folder beside a committed twin whose name differs by case or Unicode form is kept; a nested repository git cannot read means "cannot tell", which keeps.
+- `repair` on a repository a newer version wrote ends in a message, not a traceback; a left-out run no longer hides an error in the exit code; a closed or missing stderr no longer stops a command; `repair --dry-run` says every damage it found.
+- `python tools/gates.py --linux` runs the whole suite on Linux through WSL on the committed tip.
+
 ## [0.12.0rc11] - 2026-12-17
 
 The open items of review round 8.
@@ -2792,6 +2804,7 @@ Data-loss and silent-failure fixes, and the Python floor raised to 3.9.
   with zero-config desktop-client token discovery, distributed locking, remote
   packfile compaction, and a Git LFS custom transfer agent.
 
+[0.12.0rc12]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc11...0.12.0rc12
 [0.12.0rc11]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc10...0.12.0rc11
 [0.12.0rc10]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc9...0.12.0rc10
 [0.12.0rc9]: https://github.com/tkittich/git-remote-seafile/compare/0.12.0rc8...0.12.0rc9

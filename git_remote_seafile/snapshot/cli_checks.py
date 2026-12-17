@@ -267,31 +267,36 @@ def resolve_snapshot_settings(
     derived: list[str] = []
     if use_default:
         tracked: list[str] | None = None
+
+        def kept(pattern: Any) -> bool:
+            """The one question for every default exclude: does the source's own repository track what it would drop, or can that not be told?  Said, and kept if so."""
+            nonlocal tracked
+            if tracked is None:
+                tracked = stage.source_tracked_paths(source)
+            held = next((path for path in tracked if stage.exclude_matches(path, pattern)), None)          # the matcher that will exclude it: case and Unicode form included (round 8, R5-4d)
+            if held is None and embedded.CANNOT_TELL in tracked:          # cannot tell what is tracked means keep (round 9, Opus)
+                held = embedded.CANNOT_TELL
+            if held is None:
+                return False
+            why = ("the tree could not be looked through for repositories in time, so it cannot be told what they track" if held == embedded.CANNOT_TELL
+                   else f"the source's own git repository tracks {held!r}")
+            name = getattr(pattern, "typed", pattern)
+            print(f"Note: --default-excludes keeps '{name}' for this run: {why}, and a backup that drops committed "
+                  f"source is not a backup. Pass --exclude '{name}' to leave it out anyway.", flush=True)
+            return True
+
         for pattern in common.RECOMMENDED_EXCLUDES:
             if pattern in exclude or pattern in first_run._AMBIGUOUS_NAMES:
                 continue
-            # The list is a guess about reproducible output; the source's own
-            # repository knows better.  "build" must not drop a tracked
-            # tools/build/make.py -- a restore would "reconstitute the working
-            # directory" without source the user committed.
-            if tracked is None:
-                tracked = stage.source_tracked_paths(source)
-            held = next((path for path in tracked if stage.exclude_matches(path, pattern)), None)
-            if held is None and embedded.CANNOT_TELL in tracked:
-                held = embedded.CANNOT_TELL
-            if held is not None:
-                print(
-                    f"Note: --default-excludes keeps '{pattern}' for this run: "
-                    + ("the tree could not be looked through for repositories in time, so it cannot be told what they track" if held == embedded.CANNOT_TELL
-                       else f"the source's own git repository tracks {held!r}")
-                    + f", and a backup that drops committed source is not a backup. Pass --exclude '{pattern}' to leave it out anyway.",
-                    flush=True,
-                )
+            # The list is a guess about reproducible output; the source's own repository knows better: "build" must not drop a tracked tools/build/make.py.
+            if kept(pattern):
                 continue
             derived.append(pattern)
-        # build, dist and venv are source in some projects: decided per directory.
+        # build, dist and venv are source in some projects: decided per directory, and never over a file the source's repository tracks (round 10, R10-4).
         for rel in first_run.ambiguous_directories(source):
             if stage.is_left_out(rel, [*exclude, *derived]):
+                continue
+            if kept(literal_exclude(rel)):
                 continue
             if first_run.is_reproducible_directory(source, rel):
                 derived.append(literal_exclude(rel))
@@ -304,18 +309,9 @@ def resolve_snapshot_settings(
                 )
         # Named by what makes it one, not by what it is called (.venv-audit, env).
         for venv in stage.find_virtualenvs(source, [*exclude, *derived]):
-            if tracked is None:
-                tracked = stage.source_tracked_paths(source)
-            held = next((path for path in tracked if stage.exclude_matches(path, literal_exclude(venv))), None)          # the matcher that will exclude it: case and Unicode form included (round 8, R5-4d)
-            if held is None and embedded.CANNOT_TELL in tracked:          # cannot tell what is tracked means keep, here as for the recommended names (round 9, Opus)
-                held = embedded.CANNOT_TELL
-            if held is not None:          # as for the recommended names: committed files are not "reproducible output" (review of the classes K)
-                why = ("the tree could not be looked through for repositories in time, so it cannot be told what they track" if held == embedded.CANNOT_TELL
-                       else f"the source's own git repository tracks {held!r}")
-                print(f"Note: --default-excludes keeps '{venv}' for this run: {why}, and a backup that drops committed "
-                      f"source is not a backup. Pass --exclude '{venv}' to leave it out anyway.", flush=True)
-                continue
             pattern = literal_exclude(venv)
+            if kept(pattern):
+                continue
             if pattern not in exclude and pattern not in derived:
                 derived.append(pattern)
         exclude.extend(d for d in derived if d not in exclude)

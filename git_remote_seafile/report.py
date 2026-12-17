@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import enum
 import errno
+import io
 import os
 import re
 import sys
@@ -300,14 +301,14 @@ class _ReaderMayLeave:
 
 
 def _reader_left(exc: OSError) -> bool:
-    return isinstance(exc, BrokenPipeError) or exc.errno in (errno.EPIPE, errno.EINVAL)          # Windows says EINVAL
+    return isinstance(exc, BrokenPipeError) or exc.errno in (errno.EPIPE, errno.EINVAL, errno.EBADF)          # Windows says EINVAL; a closed descriptor (2>&-) says EBADF (round 10, R10-10)
 
 
 @contextmanager
 def stderr_may_close() -> "Iterator[None]":
     """For a command's entry point: every write to stderr inside survives a closed pipe."""
     real = sys.stderr
-    sys.stderr = cast(TextIO, _ReaderMayLeave(real))
+    sys.stderr = cast(TextIO, _ReaderMayLeave(real if real is not None else io.StringIO()))          # no stderr at all (pythonw, a service): the words go nowhere, the run goes on
     try:
         yield
     finally:

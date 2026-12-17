@@ -74,6 +74,21 @@ class Repair2Tests(unittest.TestCase):
         run_git(["clone", URL, str(dst)], self.work, self.env)
         self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout.strip(), run_git(["rev-parse", "main"], self.src, self.env).stdout.strip())
 
+    def test_a_dry_run_says_every_damage_it_found_not_only_the_last(self):
+        """Round 10, R10-11: the note of the index replaced the note of the retired lists."""
+        from dataclasses import replace
+        from git_remote_seafile import payload2
+        from git_remote_seafile.repair2 import repair
+        head = self.head()
+        index = payload2.write_index(self.client, self.rid, REPO, head.top + 1, [])
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, indexes=(index,)), started_from=repolog.start_of(head))
+        head = self.head()
+        self.files[f"{REPO}/lists2/{head.state.retired[0].name}"] = b"bad"
+        self.files[f"{REPO}/lists2/{head.state.indexes[0].name}"] = b"bad"
+        told = repair(self.client, self.rid, REPO, dry_run=True)
+        self.assertIn("retired list", str(told))
+        self.assertIn("index", str(told))
+
     def lose_the_newest_pack(self) -> str:
         pack = self.head().state.packs[-1].name
         del self.files[f"{REPO}/objects/pack2/{pack}"]

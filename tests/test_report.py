@@ -233,7 +233,7 @@ class TheReaderThatLeft(unittest.TestCase):
     """Opus review of the report (finding 1): ``gc | head -1`` ended with a traceback and exit 120 because every line is flushed."""
 
     def test_a_closed_pipe_does_not_stop_the_command(self):
-        for failure in (BrokenPipeError(errno.EPIPE, "gone"), OSError(errno.EINVAL, "windows says this")):
+        for failure in (BrokenPipeError(errno.EPIPE, "gone"), OSError(errno.EINVAL, "windows says this"), OSError(errno.EBADF, "2>&- closed it")):
             with self.subTest(failure):
                 class Gone(io.StringIO):
                     def flush(self, failure=failure):
@@ -264,6 +264,22 @@ class TheReaderThatLeft(unittest.TestCase):
         errors = child.stderr.read()
         child.stderr.close()
         self.assertEqual((child.wait(timeout=60), errors), (0, b""))
+
+
+class NoStderrAtAll(unittest.TestCase):
+    """A scheduler that gives a program no standard error (``pythonw``, a service): the words go nowhere and the run goes on (round 10, R10-10)."""
+
+    def test_a_none_stderr_does_not_crash_the_wrapper(self):
+        from git_remote_seafile.report import stderr_may_close
+        real = sys.stderr
+        sys.stderr = None  # type: ignore[assignment]
+        try:
+            with stderr_may_close():
+                sys.stderr.write("Warning: nobody reads this\n")
+                sys.stderr.flush()
+        finally:
+            sys.stderr = real
+        self.assertIs(sys.stderr, real)
 
 
 class EachStreamItsOwnHeadline(unittest.TestCase):

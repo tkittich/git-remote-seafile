@@ -14,7 +14,7 @@ import unittest
 
 _GOLDEN = pathlib.Path(__file__).resolve().parent / "golden"
 _HOST = (
-    (re.compile(r"\b[A-Za-z]:\\\\"), "a Windows drive path"),
+    (re.compile(r"\b[A-Za-z]:(?:\\\\|/)(?!/)"), "a Windows drive path, in either slash"),
     (re.compile(r"\\\\(Users|AppData|Temp)\\\\"), "a Windows folder"),
     (re.compile(r"/(mnt/[a-z]|home|Users|var/folders)/"), "a home or WSL folder"),
     (re.compile(r"/tmp/[A-Za-z0-9_.-]{6,}"), "a temporary folder's name"),

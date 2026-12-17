@@ -158,6 +158,12 @@ A bug fix is aimed at what made the bug possible, not only at the reported input
 looked at; fix it there, so those are covered (a local patch needs a stated reason and a backlog entry); add a test on the real code path that has been **seen to fail** without the fix,
 over every member of the class where there is one (every command, every client method); and say why the tests and gates missed it, closing that gap too.
 
+Four rules from rounds 8 to 10, where **several finds were a mistake of the fix before it** (W148, W152, W191, W193, W194, R10-1 to R10-4):
+1. **A fix is for the family.** When a bug is in one of several sibling sites (three matchers, two `put_ticket` paths, two copy loops), the fix starts by listing the siblings in the commit message and ends with one shared helper or one test per sibling. W194 fixed `upgrade` and left `_take_in`; R5-4d fixed `find_virtualenvs` and left `ambiguous_directories` thirteen lines above.
+2. **A mutation check names what it deletes.** "The test fails without the fix" means: remove the *new logic* (not an adjacent line) and watch the new test go red. Do it with a one-line mutation of the new code, and say which in the commit.
+3. **A message or decision that depends on several facts takes the facts, not a counter, and is tested over every combination.** `_lockout_note(own, refs_moved, backup)` replaced a three-valued `stage`, and `test_lockout_note.EveryCombinationOfWhatIsTrue` runs all eight.
+4. **Run it where the reviewer will.** `python tools/gates.py --linux` before a push to CI and before commissioning a review; a golden table is written on one platform and read on all.
+
 Two causes that have recurred in deletion code: **silence or absence read as evidence** (a failed or missing read taken as "nothing there"), and **"sent" trusted as "landed"** (a request
 whose answer was lost may commit later). A proof orders itself after what was *observed*, never after what was sent.
 

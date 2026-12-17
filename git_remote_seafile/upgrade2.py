@@ -849,7 +849,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         walk.hashes.update({p.name: p.sha256 for p in head.state.packs})
         added = {name: sha for source in sources for name, sha in source.items()}
         # A pack an earlier upgrade took in, which `gc` has since merged away, is still in objects/pack for a month: its objects are in the log, so it is copied again only if a value needs it.
-        before = _taken_packs(client, repo_id, base, head.state)
+        before = _taken_packs(client, repo_id, base, head.state, say)
         again = {n: new_packs.pop(n) for n in sorted(new_packs) if n in before}
         again_idx = {n: new_idx.pop(n) for n in sorted(new_idx) if n[:-4] + ".pack" in again}
         if new_packs:
@@ -920,15 +920,16 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         remove_tree(tmp)
 
 
-def _taken_packs(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> "set[str]":
+def _taken_packs(client: SeafileClient, repo_id: str, base: str, state: repolog.State, say: "Callable[[str], None] | None" = None) -> "set[str]":
     """The packs in ``objects/pack`` that a retired list names: taken in already.  A list that cannot be read proves nothing, and its packs are copied again (space, not data)."""
+    say = say or main_say
     taken: "set[str]" = set()
     for item in state.retired:
         if item.kind in ("removed", "deleting"):
             try:
                 names = lists2.read_list(client, repo_id, base, item.name, item.sha256)
             except SeafileAPIError as exc:
-                main_say(f"Note: the retired list {item.name} cannot be read ({exc}), so packs it names may be copied again.")
+                say(f"Note: the retired list {item.name} cannot be read ({exc}), so packs it names may be copied again.")
                 continue
             taken.update(n[len("objects/pack/"):] for n in names if n.startswith("objects/pack/") and n.endswith(".pack"))
     return taken
