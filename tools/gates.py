@@ -370,10 +370,13 @@ def linux_command(root: Path = _ROOT, distro: str | None = None) -> list[str]:
     import tempfile
     distro = distro or os.environ.get("GRS_WSL_DISTRO", "Debian")
     sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+    # A worktree's own folder cannot be cloned from Linux (its .git file holds a Windows path): its repository can.
+    common = Path(subprocess.run(["git", "rev-parse", "--path-format=absolute", "--git-common-dir"], cwd=root,
+                                 capture_output=True, text=True, check=True).stdout.strip())
     # The script goes through a file: wsl.exe mangles quotes and line ends of an argument.
     script = Path(tempfile.gettempdir()) / "grs-gates-linux.sh"
     script.write_bytes(_LINUX_SCRIPT.replace("\r\n", "\n").encode("utf-8"))
-    return ["wsl.exe", "-d", distro, "--", "bash", _wsl_path(distro, script), _wsl_path(distro, root), sha]
+    return ["wsl.exe", "-d", distro, "--", "bash", _wsl_path(distro, script), _wsl_path(distro, common), sha]
 
 
 def main(argv: list[str] | None = None) -> int:
