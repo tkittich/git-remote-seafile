@@ -113,5 +113,21 @@ class ANumberedTemporary(unittest.TestCase):
         self.assertIsNotNone(gc2._TEMPORARY.fullmatch(numbering.original_of("12-ab12cd34 (1)") or ""))
 
 
+class EveryEntryPointSurvivesAClosedStderr(unittest.TestCase):
+    """The helper's, the snapshot tool's and the file store's ``main`` each run inside ``stderr_may_close`` (review of rc11, F5)."""
+
+    def test_each_main_is_wrapped(self):
+        import ast
+        root = pathlib.Path(__file__).resolve().parent.parent / "git_remote_seafile"
+        for relative in ("cli.py", "snapshot/cli.py", "blob/overlay_cli.py"):
+            with self.subTest(file=relative):
+                tree = ast.parse((root / relative).read_text(encoding="utf-8"))
+                main = next(n for n in tree.body if isinstance(n, ast.FunctionDef) and n.name == "main")
+                wrapped = any(isinstance(d, ast.Call) and getattr(d.func, "id", "") == "stderr_may_close" for d in main.decorator_list) or any(
+                    isinstance(w, ast.With) and any(isinstance(i.context_expr, ast.Call) and getattr(i.context_expr.func, "id", "") == "stderr_may_close" for i in w.items)
+                    for w in ast.walk(main))
+                self.assertTrue(wrapped, f"{relative}: main does not run inside stderr_may_close()")
+
+
 if __name__ == "__main__":
     unittest.main()

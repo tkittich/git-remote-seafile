@@ -503,12 +503,28 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
     return "old", lines
 
 
-def _lockout_note(client: SeafileClient, repo_id: str, base: str) -> str:
+class _Overtaken(UpgradeError):
+    """Another machine is converting the folder: its ticket is not ours to lift."""
+
+
+def _lockout_note(client: SeafileClient, repo_id: str, base: str, *, stage: int = 2) -> str:
     """What to add to a refusal that leaves the repository as it is: when an earlier, stopped upgrade has locked older versions out, saying how that is lifted (round 8, Opus F4)."""
     if f"{fence2.TICKET_NONCE}.json" not in fence2._names(client, repo_id, f"{base}/{fence2.TICKET_FOLDER}"):
         return ""
-    return (f" An earlier upgrade that did not finish has locked older versions out of this repository: restore the branches (the backup copy beside the repository holds them), then run the upgrade again; "
-            f"to let older versions in without finishing, delete {base}/{fence2.TICKET_FOLDER}/{fence2.TICKET_NONCE}.json in the library's web interface")
+    ticket = f"{base}/{fence2.TICKET_FOLDER}/{fence2.TICKET_NONCE}.json"
+    if stage == 0:          # a ticket this run did not put: an earlier run that stopped, or another machine's that is going on
+        return (f"If an earlier upgrade stopped, and no other machine is upgrading this repository now, older versions are locked out of it: run the upgrade again, "
+                f"or let them in without finishing by deleting {ticket} in the library's web interface; while another machine is upgrading, leave the file")
+    if stage == 1:          # nothing of the repository was moved yet: there are no branches to restore, and a copy not finished is no way back
+        return (f"Older versions stay locked out of this repository until the upgrade is run again; "
+                f"to let them in without finishing, delete {ticket} in the library's web interface")
+    return (f"An earlier upgrade that did not finish has locked older versions out of this repository: restore the branches (the backup copy beside the repository holds them), then run the upgrade again; "
+            f"to let older versions in without finishing, delete {ticket} in the library's web interface")
+
+
+def _said_with(exc: BaseException, note: str) -> str:
+    """A refusal's words and the note that follows it, as two sentences."""
+    return f"{str(exc).rstrip().rstrip('.')}. {note}"
 
 
 def require_folder(client: SeafileClient, repo_id: str, base: str) -> None:
@@ -560,6 +576,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             raise UpgradeError(f"not started: {short}")
     head_text = read_listed_text(client, repo_id, f"{base}/HEAD")
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
+    stage = 0          # 1: this run put the ticket; 2: it renamed the old folders.  What a refusal may say about lifting the lock-out depends on it
     try:
         walk = _Walk(client, repo_id, tmp)
         say("Reading every packfile and checking every branch...")
@@ -615,6 +632,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
                 raise UpgradeError("not started: nothing was changed")
         say("Locking out older versions...")
         fence2.put_ticket(client, repo_id, base)
+        stage = 1
         _wait_for_old_clients(client, repo_id, base, say, sleep)
 
         def not_overtaken() -> None:
@@ -623,7 +641,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             if now is not None and now.seq >= 0:
                 raise _AlreadyUpgraded()
             if sorted(n for n in _names(client, repo_id, base) if n.startswith("refs.pre2-")) != pre2:
-                raise UpgradeError("another machine is upgrading this repository now: wait for it to finish, then run `doctor`")
+                raise _Overtaken("another machine is upgrading this repository now: wait for it to finish, then run `doctor`")
 
         try:
             not_overtaken()
@@ -649,6 +667,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             if copied:
                 say(backup.steps(base, copied))          # said before anything changes, so that it is on the screen whatever happens next
         moved = _rename_refs(client, repo_id, base)
+        stage = 2
         for line in fence2.put_back(client, repo_id, base):
             say(f"Wrote {line}.")
         late_packs, late_idx = _packs(client, repo_id, f"{base}/objects/pack")
@@ -709,14 +728,16 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if broken:
             text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
         return text
-    except (UpgradeError, repolog.LogError, SeafileAPIError) as exc:          # any refusal that leaves the lock-out ticket behind says how it is lifted
+    except (UpgradeError, repolog.LogError, SeafileAPIError) as exc:          # a refusal after this run's own ticket says how the lock-out is lifted
+        if isinstance(exc, _Overtaken):          # another machine is converting the folder: its ticket is not ours to lift
+            raise
         try:
-            note = _lockout_note(client, repo_id, base)
+            note = _lockout_note(client, repo_id, base, stage=stage)
         except (SeafileAPIError, OSError) as unlisted:
-            note = f" Whether older versions are locked out could not be looked at ({unlisted})."
+            note = f"Whether older versions are locked out could not be looked at ({unlisted})."
         if not note:
             raise
-        raise UpgradeError(f"{exc}{note}") from exc
+        raise UpgradeError(_said_with(exc, note)) from exc
     finally:
         remove_tree(tmp)
 
@@ -825,7 +846,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
         except repolog.LogError as exc:          # the lock-out ticket is already there: the refusal says how it is lifted
-            raise UpgradeError(f"{exc}{_lockout_note(client, repo_id, base)}") from exc
+            raise UpgradeError(_said_with(exc, _lockout_note(client, repo_id, base))) from exc
         broken_now = [n for n in placed if n in won.state.broken]
         text = f"Taken in: {len(placed)} value(s) an older version wrote, kept as {', '.join(sorted(placed)) or 'nothing new'}."
         if broken_now:

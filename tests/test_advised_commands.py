@@ -110,7 +110,7 @@ class EveryAdvisedCureHasATest(unittest.TestCase):
             with self.subTest(command=command):
                 module, cls, method = name.split(".")
                 source = (Path(__file__).parent / f"{module}.py").read_text(encoding="utf-8")
-                found = {f"{c.name}.{m.name}": ast.get_source_segment(source, c) for c in ast.parse(source).body if isinstance(c, ast.ClassDef) for m in c.body if isinstance(m, ast.FunctionDef)}
+                found = {f"{c.name}.{m.name}": ast.get_source_segment(source, m) for c in ast.parse(source).body if isinstance(c, ast.ClassDef) for m in c.body if isinstance(m, ast.FunctionDef)}
                 self.assertIn(f"{cls}.{method}", found)
                 for word in command.split()[1:]:
                     self.assertIn(word, found[f"{cls}.{method}"], f"{name} does not run {word}")

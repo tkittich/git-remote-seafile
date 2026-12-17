@@ -122,7 +122,7 @@ def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Any) -> None:
         needed = backup.total(backup.tree(store.client, store.repo_id, store.root))
         short = upgrade2.quota_short(store.client, needed)          # asked before the dry run answers too: it must not predict a success the copy cannot have
         if short:
-            raise Refusal("quota", f"not started: {short}", "make room (empty the library's trash), or use --no-backup to go on without a copy")
+            raise Refusal("quota", f"not started: {short}", "make room by deleting files in the library (emptying its trash does not return quota), or use --no-backup to go on without a copy")
         if args.dry_run:
             p.line(f"a backup copy of the store's folder ({_size(needed)}) is made first")
             return

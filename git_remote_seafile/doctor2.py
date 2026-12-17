@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from .upgrade2 import listed_size
+from .upgrade2 import UpgradeError, listed_size
 from . import fence2, lists2, remote2, repolog
 from .client import SeafileAPIError, SeafileClient
 
@@ -50,7 +50,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
     try:
         files, total = _log_size(client, repo_id, base)
         out.append(("ok", f"the log takes {total:,} bytes in {files:,} file(s); nothing removes old entries yet, so it grows with every push and cleanup"))
-    except SeafileAPIError as exc:
+    except (SeafileAPIError, UpgradeError) as exc:          # an entry listed without a size is one the log cannot be measured by, not a crash
         out.append(("warn", f"the size of the log could not be read ({exc})"))
     writers = repolog.recent_writers(client, repo_id, base)
     if writers:

@@ -444,6 +444,12 @@ def _case_pair_note(pair: "tuple[str, str, str]", preview: bool = False) -> str:
             "An ordinary Windows or macOS folder cannot hold both, so restore into a case-sensitive one.")
 
 
+def _config_bool(values: "list[str] | None") -> str:
+    """git's reading of a setting: the last value wins, ``true``, ``yes``, ``on`` and ``1`` are true in any case, and unset is false."""
+    last = (values or [""])[-1].strip().lower()
+    return "true" if last in ("true", "yes", "on", "1") else "false"
+
+
 def note_case_rule_unapplied(vault: Path, source: Path,
                              vault_config: dict[str, list[str]] | None = None,
                              excludes: "list[str] | tuple[str, ...]" = ()) -> None:
@@ -465,7 +471,7 @@ def note_case_rule_unapplied(vault: Path, source: Path,
         return
     wanted = "true" if folds else "false"
     # Unset is git's "false": a fresh vault on a case-sensitive volume has no key at all.
-    if (vault_config.get("core.ignorecase") or ["false"])[0] != wanted:
+    if _config_bool(vault_config.get("core.ignorecase")) != wanted:
         print("Note: A real run sets core.ignorecase to " + wanted + " for this source; "
               "the preview does not, so its file count may differ from the real run's.",
               file=sys.stderr, flush=True)
@@ -488,5 +494,6 @@ def ensure_case_rule(vault: Path, git_dir: Path, source: Path,
     if folds is None:
         return
     wanted = "true" if folds else "false"
-    if (vault_config.get("core.ignorecase") or [""])[0] != wanted:
+    current = vault_config.get("core.ignorecase")
+    if not current or _config_bool(current) != wanted:          # an unset key is written too, as before: the vault then says it
         gitrun.git(git_dir, vault, ["config", "core.ignorecase", wanted], cwd=vault)
