@@ -3575,7 +3575,7 @@ class BareRunTests(_SnapshotFixture):
         from git_remote_seafile.snapshot import embedded
         with mock.patch.object(embedded, "embedded_tracked_paths_walk", return_value=[embedded.CANNOT_TELL]):
             rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes", "--no-push")
-        self.assertIn("Note: --default-excludes keeps 'node_modules' for this run: the tree could not be looked through for repositories in time, so it cannot be told what they track", out + err)
+        self.assertIn("Note: --default-excludes keeps 'node_modules' for this run: the repositories inside the source could not all be looked through, so it cannot be told what they track", out + err)
         self.assertIn("node_modules/pkg/a.js", self.tree())
 
     def test_default_excludes_keep_what_a_repository_two_levels_down_committed(self):

@@ -194,7 +194,10 @@ class CommandReport:
         with self._lock:
             head = text.lstrip()
             level = "warn" if head.startswith("Warning:") else "error" if head.startswith("Error:") else "note" if head.startswith("Note:") else plain
-            self.observe(text, source=self._routes[level])
+            source = self._routes[level]
+            if level not in ("warn", "error"):
+                self._close_headlines(source)          # a progress line is not the rest of the warning before it (round 10 review, F7)
+            self.observe(text, source=source)
             self._write(level, text, own=False)
 
     def child_line(self, line: str) -> None:

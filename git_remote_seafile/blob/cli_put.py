@@ -171,6 +171,11 @@ def _hides(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> "lis
     return out
 
 
+def _volume_folds_case(m: Any) -> bool:
+    """Whether the volume treats two names that differ by case as one: Windows and macOS do (round 10, R10-12)."""
+    return bool(m.flavor == "windows" or sys.platform == "darwin")
+
+
 def _left_out_hidden(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", fold: bool) -> "list[str]":
     """A stored file a folder put hides because it *left it out*, not because it is gone: the person still has it, so it is said by name whatever share of the folder it is (W167)."""
     def key(path: str) -> str:
@@ -363,7 +368,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 old = _store_made_by_011(store)
                 if old:
                     p.note(f"Note: this store was made by 0.11 ({old}): its objects have no names here yet, and this put is the first name; `sfblob upgrade` names them (nothing of theirs is lost or changed)")
-            for w in (*_left_out_hidden(view0, plan, m.flavor == "windows" or sys.platform == "darwin"), *_hides(view0, plan)):          # the volume folds case on macOS as on Windows (round 10, R10-12)
+            for w in (*_left_out_hidden(view0, plan, _volume_folds_case(m)), *_hides(view0, plan)):
                 p.note(f"Warning: {w}")
             try:                                                            # say whose version this put replaces (told, not blocked): two machines of one account stay silent, another account is named
                 for w in replaced_versions(store, st0, plan.specs, _me(store), known=known):

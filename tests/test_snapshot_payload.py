@@ -2493,6 +2493,20 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertEqual([k for k in sorted(self.server_files()) if not k.startswith("/pvault/lists2/")],
                          [k for k in before if not k.startswith("/pvault/lists2/")])
 
+    def test_a_cleanup_that_meets_a_newer_log_says_it_and_deletes_nothing(self):
+        """Round 10 review, F6 (R10-7): the cleanup's commit raised ``LogError`` out of the command as a traceback."""
+        from git_remote_seafile import repolog
+        self.assertEqual(self.snapshot()[0], 0)
+        self.orphan()
+        before = sorted(self.server_files())
+        with unittest.mock.patch.object(repolog, "commit", side_effect=repolog.FloorPassed("the floor rose")):
+            rc, out, err = self.gc("--payload-delete")
+        self.assertNotEqual(rc, 0)
+        self.assertNotIn("Traceback", out + err)
+        self.assertIn("nothing was taken out of use", out + err)
+        self.assertEqual([k for k in sorted(self.server_files()) if not k.startswith("/pvault/lists2/")],
+                         [k for k in before if not k.startswith("/pvault/lists2/")])
+
     def test_gc_protects_the_objects_of_an_unpushed_local_snapshot(self):
         self.assertEqual(self.snapshot()[0], 0)
         s2 = os.urandom(6000)

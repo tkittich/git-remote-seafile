@@ -409,8 +409,12 @@ class ATakeInAfterGcMergedTheOldPacksAway(UpgradeCase):
     def test_a_value_the_log_still_holds_copies_no_old_pack(self):
         _only, first = self.upgraded_then_merged()
         self.files[f"{REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+        before = {n for n in self.files if n.startswith(f"{REPO}/objects/pack2/")}
+        packs = self.head().state.packs
         self.assertEqual(self.upgrade().stdout.count("Taken in"), 1)
         self.assertEqual(self.copied_back(first), [])
+        self.assertEqual({n for n in self.files if n.startswith(f"{REPO}/objects/pack2/")}, before, "a value the log holds copies nothing at all (round 10 review, F6)")
+        self.assertEqual(self.head().state.packs, packs)
         self.assertNotIn("refs/heads/late-from-old-client", self.head().state.broken)
 
     def test_a_value_only_an_old_pack_holds_brings_the_packs_back(self):

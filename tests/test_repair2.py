@@ -15,7 +15,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import lists2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import lists2, repair2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -88,6 +88,26 @@ class Repair2Tests(unittest.TestCase):
         told = repair(self.client, self.rid, REPO, dry_run=True)
         self.assertIn("retired list", str(told))
         self.assertIn("index", str(told))
+
+    def test_an_object_listed_without_a_size_stops_the_index_rebuild(self):
+        """Round 10 review, F6 (R10-11): an object left out of the rebuilt index is one ``gc`` takes for named by nothing; a listing with no size is an error, not a skip."""
+        from dataclasses import replace
+        from git_remote_seafile import payload2
+        name = "ab" + "0" * 62 + "-0-abcd1234"
+        self.files[f"{REPO}/{payload2.FOLDER}/ab/{name}"] = b"large"
+        head = self.head()
+        index = payload2.write_index(self.client, self.rid, REPO, head.top + 1, [])
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, indexes=(index,)), started_from=repolog.start_of(head))
+        self.files[f"{REPO}/lists2/{self.head().state.indexes[0].name}"] = b"bad"
+        real = self.client.list_dir
+
+        def without_sizes(repo_id, path, *a, **k):
+            return [{k2: v for k2, v in e.items() if k2 != "size"} if isinstance(e, dict) else e for e in real(repo_id, path, *a, **k)]
+
+        before = dict(self.files)
+        with patch.object(self.client, "list_dir", without_sizes), self.assertRaises(upgrade2.UpgradeError):
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertEqual(self.files, before, "nothing was written")
 
     def lose_the_newest_pack(self) -> str:
         pack = self.head().state.packs[-1].name

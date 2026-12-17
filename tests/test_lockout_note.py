@@ -56,11 +56,40 @@ class TheNoteFollowsTheRun(test_upgrade2.UpgradeCase):
         self.assertRegex(str(seen.exception), r"[a-z)]\. Older versions stay locked out")
 
     def test_after_the_rename_the_note_says_to_restore_the_branches(self):
-        with patch.object(upgrade2.repolog, "commit", side_effect=upgrade2.repolog.LogError("a newer writer")), self.assertRaises(upgrade2.UpgradeError) as seen:
+        with patch.object(upgrade2, "_copy_packs", side_effect=upgrade2.UpgradeError("the server refused to copy the packs")), self.assertRaises(upgrade2.UpgradeError) as seen:
             self.run_upgrade()
         text = str(seen.exception)
         self.assertIn("restore the branches", text)
         self.assertIn(TICKET, text)
+
+    def test_a_log_error_of_the_first_entry_says_to_look_and_never_to_unlock(self):
+        """Round 10 review, F1: after the rename the repository may be in format 2 by another hand: restoring and deleting the ticket would undo it."""
+        with patch.object(upgrade2.repolog, "commit", side_effect=upgrade2.repolog.NewerFormat("log entry 0 needs a newer git-remote-seafile")), \
+                self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade()
+        text = str(seen.exception)
+        self.assertIn("doctor", text)
+        self.assertNotRegex(text, r"delete |restore the branches")
+
+    def test_a_ticket_this_run_put_is_called_its_own_even_when_the_wait_refuses(self):
+        """Round 10 review, F4: the fact is kept as it happens, not returned after the step."""
+        with patch.object(upgrade2, "_wait_for_old_clients", side_effect=upgrade2.UpgradeError("an older version has held the repository")), \
+                self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade()
+        text = str(seen.exception)
+        self.assertIn("Older versions stay locked out of this repository until the upgrade is run again", text)
+        self.assertNotIn("If an earlier upgrade stopped", text)
+
+    def test_a_rerun_after_the_rename_knows_the_backup_copy_is_there(self):
+        """Round 10 review, F3: a refusal before the copy step said there was no backup beside the repository when the stopped run had made one."""
+        with patch.object(upgrade2, "_copy_packs", side_effect=upgrade2.UpgradeError("the server refused to copy the packs")), self.assertRaises(upgrade2.UpgradeError):
+            self.run_upgrade()
+        with patch.object(upgrade2, "_wait_for_old_clients", side_effect=upgrade2.UpgradeError("an older version has held the repository")), \
+                self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade()
+        text = str(seen.exception)
+        self.assertNotIn("no complete backup copy", text)
+        self.assertIn("restore the branches", text)
 
 
 class EveryCombinationOfWhatIsTrue(test_upgrade2.UpgradeCase):

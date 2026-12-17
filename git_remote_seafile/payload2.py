@@ -288,7 +288,7 @@ class Session:
                 except lists2.DamagedList as exc:          # damaged for good: said, and it cannot hold the run up for ever
                     sys.stderr.write(f"Warning: a retired list is damaged ({exc}), so copies it names are not looked at\n")
                     self._retired_cache[item.name] = []
-                except (SeafileAPIError, OSError) as exc:
+                except (SeafileAPIError, OSError, repolog.LogError) as exc:          # LogError: a list of a newer format (round 10 review, F2) is not read, and not raised
                     sys.stderr.write(f"Warning: the retired list {item.name} could not be read ({exc}), so copies it names are not looked at\n")
                     self.unread[item.name] = str(exc)
                     continue

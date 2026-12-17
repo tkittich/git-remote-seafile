@@ -394,6 +394,29 @@ class WhatTheFrozenFieldsMean(_Log):
                     lists2.read_body(self.client, self.rid, REPO, name, hashlib.sha256(data).hexdigest())
 
 
+class ALaterFormatOfARetiredListDoesNotStopARestore(unittest.TestCase):
+    """Round 10 review, F2: ``retired_names_for`` never raises (it is a search for a second chance); a list of a newer format is said and kept unread."""
+
+    def test_the_search_says_it_and_goes_on(self):
+        import types
+        from unittest import mock
+        from git_remote_seafile import payload2
+        data = repolog.canonical_json({"format": 3, "names": ["payload2/ab/" + "ab" * 32 + "-1-abcd0123"]}).encode("ascii")
+
+        class Client:
+            def get_file_bytes(self, *args, **kwargs):
+                return data
+
+        name = "removed-3-abcd0123"
+        session = object.__new__(payload2.Session)
+        session.client, session.repo_id, session.repo_path = Client(), "r", "/x"
+        session.head = types.SimpleNamespace(state=types.SimpleNamespace(retired=(repolog.Retired(name, hashlib.sha256(data).hexdigest(), "removed", 3, 0),)))
+        session._retired_cache, session.unread = {}, {}
+        with mock.patch("sys.stderr"):
+            self.assertEqual(session.retired_names_for("ab" * 32), [])
+        self.assertIn(name, session.unread, "a caller must not take 'not found' for an answer")
+
+
 class AVaultOfAnySizeCanBeIndexed(_Log):
     def test_the_names_are_split_over_as_many_index_files_as_the_limit_needs(self):
         from unittest.mock import patch

@@ -268,7 +268,7 @@ def resolve_snapshot_settings(
                 held = embedded.CANNOT_TELL
             if held is None:
                 return False
-            why = ("the tree could not be looked through for repositories in time, so it cannot be told what they track" if held == embedded.CANNOT_TELL
+            why = ("the repositories inside the source could not all be looked through (the walk ran out of time, or git would not read one: a Warning above says which), so it cannot be told what they track" if held == embedded.CANNOT_TELL
                    else f"the source's own git repository tracks {held!r}")
             name = getattr(pattern, "typed", pattern)
             print(f"Note: --default-excludes keeps '{name}' for this run: {why}, and a backup that drops committed "

@@ -279,6 +279,12 @@ class ALineFromAModuleThatPrintsForItself(unittest.TestCase):
         self.assertEqual(err.getvalue(), "Note: fyi\n  Warning: careful\nError: it broke\n")
         self.assertEqual((report.warnings, report.errors, report.finish()), (["Warning: careful"], ["Error: it broke"], 1))
 
+    def test_a_progress_line_after_a_warning_is_not_part_of_it(self):
+        report, _o, _e = make(routes={"warn": "err", "note": "err"})
+        report.routed("Warning: careful")
+        report.routed("Locking out older versions...", plain="note")
+        self.assertEqual(report.warnings, ["Warning: careful"])
+
     def test_plain_lines_can_be_kept_on_the_notes_stream(self):
         report, out, err = make(routes={"note": "err"})
         report.routed("Locking out older versions...", plain="note")

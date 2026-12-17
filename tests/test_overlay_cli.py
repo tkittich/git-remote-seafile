@@ -692,5 +692,17 @@ class GetToStandardOutput(_Cli):
             self.assertNotIn(self.data, out, argv)
 
 
+
+class TheVolumeThatFoldsCase(unittest.TestCase):
+    def test_windows_and_macos_do_and_other_posix_does_not(self):
+        import types
+        from unittest import mock
+        from git_remote_seafile.blob import cli_put
+        posix, windows = types.SimpleNamespace(flavor="posix"), types.SimpleNamespace(flavor="windows")
+        for platform, machine, folds in (("linux", posix, False), ("darwin", posix, True), ("win32", windows, True)):
+            with self.subTest(platform=platform), mock.patch.object(cli_put.sys, "platform", platform):
+                self.assertEqual(cli_put._volume_folds_case(machine), folds)
+
+
 if __name__ == "__main__":
     unittest.main()
