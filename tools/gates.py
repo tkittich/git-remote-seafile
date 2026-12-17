@@ -71,7 +71,10 @@ STEPS: list[tuple[str, list[str]]] = [
 QUICK_SUITE = ["test_overlay", "test_soak_quick", "test_sfblob_guide", "test_overlay_message_guards", "test_overlay_nfd", "test_appdirs", "test_blob_overlay", "test_blob_runs", "test_dates_property", "test_batch_model", "test_hk_model", "test_pending_model", "test_stale_model", "test_view_model",
                "test_blob_names", "test_blob_recover", "test_entry_points", "test_gates", "test_suite_shape", "test_message_style", "test_message_coverage",
                "test_guard_mutation_rows", "test_newer_is_read_only", "test_proof_boundary", "test_proof_model", "test_ratchets", "test_request_budget", "test_threat_model", "test_format_fuzz",
-               "test_manifest_covers_tests"]
+               "test_manifest_covers_tests",
+               # the registers a new function must be listed in: the first full run of round 10 failed eight tests that were each "a register is out of date"
+               "test_delete_inventory", "test_write_sites", "test_message_inventory", "test_snapshot_package", "test_upgrade_refusals", "test_root_classes",
+               "test_list_dir_sites", "test_commit_writers", "test_golden_platform_neutral", "test_config_defaults", "test_advised_commands"]
 
 
 def _pretty(command: list[str]) -> str:
