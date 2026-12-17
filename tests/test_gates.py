@@ -203,6 +203,24 @@ class TestTheChangedMap(unittest.TestCase):
         for module in gates.QUICK_SUITE:
             self.assertTrue(list(tests.glob(f"{module}*.py")), f"{module} matches no test file")
 
+    def test_the_quick_set_holds_the_manifest_test(self):
+        """The full run found a tool the manifest lacked; the quick run did not look."""
+        self.assertIn("test_manifest_covers_tests", gates.QUICK_SUITE)
+
+    def test_linux_is_the_whole_suite_alone(self):
+        for extra in (["--quick"], ["-k", "test_url"], ["--changed"]):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:
+                gates.main(["--list", "--linux", *extra])
+            self.assertEqual(raised.exception.code, 2)
+
+    def test_linux_runs_the_committed_tip_in_a_clone_and_talks_to_no_server(self):
+        script = gates._LINUX_SCRIPT
+        self.assertIn("git -c safe.directory='*' clone", script)
+        self.assertIn('checkout -q "$sha"', script)
+        self.assertIn("SEAFILE_SERVER=http://127.0.0.1:9", script)
+        self.assertIn("run_tests_parallel.py -j 12", script)
+        self.assertIn("rm -rf", script)
+
     def test_quick_cannot_be_combined_with_k_or_changed(self):
         for extra in (["-k", "test_url"], ["--changed"]):
             with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as raised:

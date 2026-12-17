@@ -34,6 +34,7 @@ Usage::
     python tools/gates.py --changed origin/main     # ... the changes since a commit
     python tools/gates.py --quick                   # lint and types, then the overlay core and its models (about a minute)
     python tools/gates.py -k test_snapshot_payload  # -k reaches the suite step
+    python tools/gates.py --linux                   # the whole suite on Linux (WSL), on the committed tip; about half an hour
     python tools/gates.py --list                    # print the commands, run nothing
 """
 
@@ -69,7 +70,8 @@ STEPS: list[tuple[str, list[str]]] = [
 #: git-remote tests, the real-server tests.
 QUICK_SUITE = ["test_overlay", "test_soak_quick", "test_sfblob_guide", "test_overlay_message_guards", "test_overlay_nfd", "test_appdirs", "test_blob_overlay", "test_blob_runs", "test_dates_property", "test_batch_model", "test_hk_model", "test_pending_model", "test_stale_model", "test_view_model",
                "test_blob_names", "test_blob_recover", "test_entry_points", "test_gates", "test_suite_shape", "test_message_style", "test_message_coverage",
-               "test_guard_mutation_rows", "test_newer_is_read_only", "test_proof_boundary", "test_proof_model", "test_ratchets", "test_request_budget", "test_threat_model", "test_format_fuzz"]
+               "test_guard_mutation_rows", "test_newer_is_read_only", "test_proof_boundary", "test_proof_model", "test_ratchets", "test_request_budget", "test_threat_model", "test_format_fuzz",
+               "test_manifest_covers_tests"]
 
 
 def _pretty(command: list[str]) -> str:
@@ -339,6 +341,30 @@ def changed_paths(base: str, root: Path = _ROOT) -> list[str] | None:
     return sorted(set(out))
 
 
+#: ``--linux`` runs this in the WSL distribution: a clone of the committed tip in a temporary folder, the whole suite with
+#: 12 workers, the folder removed.  Nothing talks to a server (the address is a closed port).  Tests that need a tool the
+#: distribution lacks (``git-lfs``) skip, and the run says so.
+_LINUX_SCRIPT = r"""
+set -u
+src="$1"; sha="$2"
+d=$(mktemp -d /tmp/grs-linux.XXXXXX)
+trap 'rm -rf "$d"' EXIT
+git -c safe.directory='*' clone -q "$src" "$d/r" && cd "$d/r" && git checkout -q "$sha" || exit 2
+export PYTHONPATH="$d/r" SEAFILE_SERVER=http://127.0.0.1:9 SEAFILE_TOKEN=x
+git --version; python3 --version
+python3 tools/run_tests_parallel.py -j 12 </dev/null
+"""
+
+
+def linux_command(root: Path = _ROOT, distro: str | None = None) -> list[str]:
+    """The command that runs the suite on Linux through WSL, for the commit *root* is at."""
+    distro = distro or os.environ.get("GRS_WSL_DISTRO", "Debian")
+    sha = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=True).stdout.strip()
+    where = subprocess.run(["wsl.exe", "-d", distro, "--", "wslpath", "-a", str(root)],
+                           capture_output=True, text=True, check=True).stdout.strip()
+    return ["wsl.exe", "-d", distro, "--", "bash", "-c", _LINUX_SCRIPT, "grs-linux", where, sha]
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Run every pre-commit gate, stopping at the first failure."
@@ -362,7 +388,14 @@ def main(argv: list[str] | None = None) -> int:
         help="the checks before a commit of overlay work: every lint and docs step, then only the overlay modules and the models "
              "(QUICK_SUITE); the whole suite still runs before a push or a release",
     )
+    parser.add_argument(
+        "--linux", action="store_true",
+        help="only the whole suite, on Linux, in WSL (distribution GRS_WSL_DISTRO, default Debian), on the committed tip: "
+             "run it before a push to CI, because the Windows steps cannot show what differs on Linux or macOS",
+    )
     args = parser.parse_args(argv)
+    if args.linux and (args.quick or args.filter or args.changed is not None):
+        parser.error("--linux runs the whole suite: it cannot be combined with --quick, -k or --changed")
     if args.quick and (args.filter or args.changed is not None):
         parser.error("--quick cannot be combined with -k or --changed")
     if args.filter and args.changed is not None:
@@ -371,7 +404,14 @@ def main(argv: list[str] | None = None) -> int:
         parser.error("-k and --changed cannot be combined: pick one way to narrow the suite")
 
     steps = list(STEPS)
-    if args.quick:
+    if args.linux:
+        if not sys.platform.startswith("win"):
+            parser.error("--linux is for a Windows host with WSL; on Linux run the suite itself")
+        status = subprocess.run(["git", "status", "--porcelain"], cwd=_ROOT, capture_output=True, text=True).stdout
+        if status.strip() and not args.list:
+            print("gates: --linux runs the committed tip; these uncommitted changes are not in it:\n" + status, flush=True)
+        steps = [("the test suite on Linux (WSL)", ["<wsl clone of the tip>"] if args.list else linux_command())]
+    elif args.quick:
         label, command = steps[-1]
         for module in QUICK_SUITE:
             command = command + ["-k", module]

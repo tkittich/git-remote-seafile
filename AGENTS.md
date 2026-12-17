@@ -84,6 +84,8 @@ code and unmapped files run everything, documents alone run no suite). Commits s
 local until the full suite has passed on them; a failure there gets a fix-up commit,
 not a rewrite of history that is already somebody's review copy.
 
+**`python tools/gates.py --linux`** (about half an hour; a Windows host with WSL) runs the whole suite on Linux, on the committed tip, in a clone it removes. **Run it before every push to a `ci/` branch**: it found a real bug and two golden tables that only Windows had written, which CI then found a round later (1.5 hours each). Tests that skip for a missing tool are listed in its summary.
+
 **`python tools/gates.py --quick`** (about a minute) is the check for overlay work between commits: every lint and docs step, then only the overlay modules and the models (`QUICK_SUITE` in `tools/gates.py`). It does not replace the full suite before a push. A green run lists the *deep* tests it did not run (`PENDING_MODEL_DEEP=1`): run those before a release.
 
 **The full suite runs before a push, not before each commit**, and from a worktree of
