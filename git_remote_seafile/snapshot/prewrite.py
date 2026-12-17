@@ -529,6 +529,16 @@ class AnchoredExclude(str):
     it left out until now, a ``.env`` among them (review r57)."""
 
 
+def literal_exclude(path: str) -> str:
+    """A directory found by looking at the source, as an exclude pattern that matches only itself.
+
+    Excludes are fnmatch patterns; ``a[1]/build`` as one would also remove a tracked ``a1/build/tool.py``
+    (review c305b0a, fable-S4-2).  ``[`` ``*`` ``?`` become one-character classes, and the result is
+    anchored: a ``build`` found at the root is not every ``build`` (review r55).
+    """
+    return AnchoredExclude("".join(f"[{ch}]" if ch in "*?[" else ch for ch in path))
+
+
 class TypedAnchoredExclude(AnchoredExclude):
     """A pattern a person typed with a leading ``/`` and one name (``/private``): the top folder only, as git reads it (0.12, P17).
     ``typed`` is the spelling the vault remembers, so that the next run reads the same words in the same way."""

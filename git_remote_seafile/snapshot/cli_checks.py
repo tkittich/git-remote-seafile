@@ -22,16 +22,6 @@ from . import first_run
 from . import guards
 
 
-def literal_exclude(path: str) -> str:
-    """A directory found by looking at the source, as an exclude pattern that matches only itself.
-
-    Excludes are fnmatch patterns; ``a[1]/build`` as one would also remove a tracked ``a1/build/tool.py``
-    (review c305b0a, fable-S4-2).  ``[`` ``*`` ``?`` become one-character classes, and the result is
-    anchored: a ``build`` found at the root is not every ``build`` (review r55).
-    """
-    return prewrite.AnchoredExclude("".join(f"[{ch}]" if ch in "*?[" else ch for ch in path))
-
-
 def _top_only(pattern: str) -> bool:
     """A pattern typed as ``/name``: a leading slash, one name, no wildcard (a wildcard keeps matching at any depth)."""
     text = str(pattern).strip().replace("\\", "/")
@@ -296,10 +286,10 @@ def resolve_snapshot_settings(
         for rel in first_run.ambiguous_directories(source):
             if stage.is_left_out(rel, [*exclude, *derived]):
                 continue
-            if kept(literal_exclude(rel)):
+            if kept(prewrite.literal_exclude(rel)):
                 continue
             if first_run.is_reproducible_directory(source, rel):
-                derived.append(literal_exclude(rel))
+                derived.append(prewrite.literal_exclude(rel))
             else:
                 print(
                     f"Note: --default-excludes keeps '{rel}' for this run: git does not ignore "
@@ -309,7 +299,7 @@ def resolve_snapshot_settings(
                 )
         # Named by what makes it one, not by what it is called (.venv-audit, env).
         for venv in stage.find_virtualenvs(source, [*exclude, *derived]):
-            pattern = literal_exclude(venv)
+            pattern = prewrite.literal_exclude(venv)
             if kept(pattern):
                 continue
             if pattern not in exclude and pattern not in derived:

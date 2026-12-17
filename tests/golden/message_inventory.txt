@@ -263,12 +263,14 @@ snapshot/cli.py:run_command | Warning | stderr | {}
 snapshot/cli.py:run_command | Warning | stdout | these paths are embedded git
 snapshot/cli_args.py:<module> | Note | value | neither the source nor the
 snapshot/cli_checks.py:anchor_leading_slash | Note | value | this vault remembers {}, which
-snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-excludes keeps '{}' for this | x3
+snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-excludes keeps '{}' for this
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | the vault's destination was not
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | {} is inside the repository
+snapshot/cli_checks.py:resolve_snapshot_settings.kept | Note | stdout | --default-excludes keeps '{}' for this
 snapshot/climb.py:env_workers | Warning | stderr | {}={} is not a whole
 snapshot/climb.py:run_climbing | Note | say | the server pushed back ({});
 snapshot/embedded.py:_tracked_of_nested | Warning | stderr | git cannot list what {}
+snapshot/embedded.py:_tracked_of_nested | Warning | stderr | git cannot read the repository
 snapshot/embedded.py:deeper_exclude_note | Note | lines.append | --exclude {} also left out
 snapshot/embedded.py:embedded_note | Note | value | these paths are embedded git
 snapshot/embedded.py:inline_embedded_repositories | Warning | stdout | {} folder(s) inside a nested
@@ -341,7 +343,7 @@ snapshot/vault_store.py:_case_pair_note | Note | value | the folder {} holds bot
 snapshot/vault_store.py:note_case_rule_unapplied | Note | stderr | A real run sets core.ignorecase
 upgrade2.py:_take_in | Warning | value | {} large file(s) they need
 upgrade2.py:_take_in | Warning | value | {} of them are missing
-upgrade2.py:_taken_packs | Note | main_say | the retired list {} cannot
+upgrade2.py:_taken_packs | Note | say | the retired list {} cannot
 upgrade2.py:upgrade | Warning | say | a stopped upgrade left no
 upgrade2.py:upgrade | Warning | say | payload/gc-seen.json cannot be read, so
 upgrade2.py:upgrade | Warning | say | {}. | x2

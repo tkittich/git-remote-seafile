@@ -103,7 +103,7 @@ class ARepositoryGitRefusesToRead(Folders):
         (nested / ".git" / "index").write_bytes(b"not an index")
         err = io.StringIO()
         with contextlib.redirect_stderr(err):
-            self.assertEqual(snap.embedded.embedded_tracked_paths(src), [])
+            self.assertEqual(snap.embedded.embedded_tracked_paths(src), [snap.embedded.CANNOT_TELL])          # unknown, so --default-excludes keeps (round 10, R10-4)
         self.assertIn("git cannot list what lib tracks", err.getvalue())
 
     def test_a_subdir_of_a_git_repo_protects_its_committed_files(self):

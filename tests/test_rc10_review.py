@@ -90,7 +90,7 @@ class TheUpgrade(test_upgrade2.UpgradeCase):
         with patch.object(upgrade2, "_copy_packs", side_effect=upgrade2.UpgradeError("stopped here")), self.assertRaises(upgrade2.UpgradeError) as caught:
             self.run_upgrade()
         self.assertIn("stopped here", str(caught.exception))
-        self.assertIn("locked older versions out", str(caught.exception))
+        self.assertIn("stay locked out", str(caught.exception))
 
     def test_a_first_entry_written_as_number_one_stamps_its_retired_records(self):
         from unittest.mock import patch

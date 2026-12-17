@@ -14,6 +14,7 @@ from . import embedded
 from . import gitrun
 from . import stage
 from . import payload_restore
+from . import prewrite
 from . import remote_ops
 
 
@@ -135,7 +136,6 @@ def reproducible_candidates(source: Path) -> list[tuple[str, int | None]]:
     walk does not descend into a candidate or into ``.git``.  Bytes is None when
     the measurement ran out of time.
     """
-    from .cli_checks import literal_exclude          # here and not above: that module imports this one
     tracked = stage.source_tracked_paths(source)
     if embedded.CANNOT_TELL in tracked:          # nothing can be offered as untracked: --default-excludes would keep it all, and recommending it would go round in a circle (round 9, Opus)
         return []
@@ -145,7 +145,7 @@ def reproducible_candidates(source: Path) -> list[tuple[str, int | None]]:
     for dirpath, dirnames, filenames in payload_restore.walk_long(root):
         rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
         if rel != "." and ("pyvenv.cfg" in filenames or os.path.basename(dirpath) in _OFFERED_DIRECTORY_NAMES):
-            if (not any(stage.exclude_matches(path, literal_exclude(rel)) for path in tracked)          # the matcher that will leave it out: case and Unicode form included (round 10, R10-4)
+            if (not any(stage.exclude_matches(path, prewrite.literal_exclude(rel)) for path in tracked)          # the matcher that will leave it out: case and Unicode form included (round 10, R10-4)
                     and (os.path.basename(dirpath) not in _AMBIGUOUS_NAMES
                          or "pyvenv.cfg" in filenames
                          or is_reproducible_directory(source, rel))):

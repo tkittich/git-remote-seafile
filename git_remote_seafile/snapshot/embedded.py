@@ -357,11 +357,11 @@ def embedded_tracked_paths(source: Path) -> list[str]:
         rel = entry.rstrip("/")
         if not rel or not entry.endswith("/") or not payload_restore.extended_path(source / rel / ".git").exists():
             continue
-        found.extend(_inside(rel, _tracked_of_nested(source / rel, rel)))
+        found.extend(_from_the_root(rel, _tracked_of_nested(source / rel, rel)))
     return found
 
 
-def _inside(rel: str, paths: "list[str]") -> "list[str]":
+def _from_the_root(rel: str, paths: "list[str]") -> "list[str]":
     """The paths of a repository inside the source, from the source's root; what could not be told stays what could not be told."""
     return [CANNOT_TELL] if CANNOT_TELL in paths else [f"{rel}/{path}" for path in paths]
 
@@ -403,7 +403,7 @@ def embedded_tracked_paths_walk(source: Path, budget: float = 8.0) -> list[str]:
             break
         if dirpath != root and payload_restore.extended_path(Path(dirpath) / ".git").exists():
             rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
-            found.extend(_inside(rel, _tracked_of_nested(Path(dirpath), rel)))
+            found.extend(_from_the_root(rel, _tracked_of_nested(Path(dirpath), rel)))
         dirnames[:] = [name for name in dirnames if name != ".git"]
     return found
 

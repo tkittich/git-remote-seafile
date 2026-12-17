@@ -71,8 +71,8 @@ class ANestedRepositoryGitCannotRead(_Source):
         self.assertNotIn("node_modules", exclude)
 
     def test_a_path_from_a_nested_repository_is_prefixed_and_the_unknown_is_not(self):
-        self.assertEqual(embedded._inside("a/b", ["x.py"]), ["a/b/x.py"])
-        self.assertEqual(embedded._inside("a/b", [embedded.CANNOT_TELL]), [embedded.CANNOT_TELL])
+        self.assertEqual(embedded._from_the_root("a/b", ["x.py"]), ["a/b/x.py"])
+        self.assertEqual(embedded._from_the_root("a/b", [embedded.CANNOT_TELL]), [embedded.CANNOT_TELL])
 
     def test_the_warning_says_what_happens_now(self):
         nested = self.src / "sub"
