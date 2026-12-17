@@ -3501,7 +3501,7 @@ class BareRunTests(_SnapshotFixture):
         tree = self.tree()
         self.assertIn("tools/build/make.py", tree)
         self.assertIn("keeps 'tools/build' for this run", out)
-        self.assertIn("git does not ignore everything in it", out)
+        self.assertIn("the source's own git repository tracks 'tools/build/make.py'", out)
         # the rest of the list still applies, and untracked output is still left out
         self.assertNotIn("node_modules/pkg/a.js", tree)
         self.assertNotIn("dist/bundle.js", tree)
