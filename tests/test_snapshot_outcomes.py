@@ -83,6 +83,8 @@ class SnapshotOutcomes(_ReportFixture):
         import re
         text = re.sub(r'"seconds": [\d.]+', '"seconds": <n>', text)
         text = re.sub(r"\b\d+(\.\d+)? ?(MiB|KiB|GiB|B)/s\b", "<rate>", text)
+        # A heartbeat of a push that takes a while: whether it comes, and between which lines of git's own, is a matter of timing (macOS put it before git's lines, Windows after)
+        text = re.sub(r"(?m)^still pushing to \S+ \.\.\. <n>s\n", "", text)
         return _steady_progress(text)
 
     # -- a snapshot ---------------------------------------------------------------------
