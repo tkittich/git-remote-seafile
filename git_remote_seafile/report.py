@@ -36,10 +36,10 @@ class Outcome(enum.IntEnum):
 
     OK = 0
     WARNED = 1      # finished, with something to read (exit 0; 3 for a caller that asked for ``--exit-warnings``)
-    NO = 2          # the answer is "no" or the work is partial: exit 1, with no error to show (a failed check, a partial repair, gc's notes)
-    FAILED = 3      # exit 1, with an Error: line
-    USAGE = 4       # exit 2
-    LEFT_OUT = 5    # finished, but left something out: exit 3 whatever the options (the snapshot tool's restore and drill)
+    LEFT_OUT = 2    # finished, but left something out: exit 3 whatever the options (the snapshot tool's restore and drill); a failure outranks it (round 10, R10-8)
+    NO = 3          # the answer is "no" or the work is partial: exit 1, with no error to show (a failed check, a partial repair, gc's notes)
+    FAILED = 4      # exit 1, with an Error: line
+    USAGE = 5       # exit 2
     SIGNAL = 6      # stopped by a signal: the code is 128 + the signal number
 
 
@@ -219,12 +219,12 @@ class CommandReport:
             if stripped.startswith("Warning:"):
                 if stripped not in self._said:
                     self._said.add(stripped)
-                    self.warnings.append(stripped)
+                    self.warnings.append(stripped[:WARNING_LIMIT])          # a headline is capped as ``warn`` caps it (round 10, R10-8)
                     self._warning_of[source] = len(self.warnings) - 1
                     self._open.add(source)
                 self._raise(Outcome.WARNED)
             elif stripped.startswith("Error:"):
-                self.errors.append(stripped)
+                self.errors.append(stripped[:WARNING_LIMIT])
                 self._error_of[source] = len(self.errors) - 1
                 self._open_error.add(source)
                 self._raise(Outcome.FAILED)

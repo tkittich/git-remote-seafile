@@ -304,6 +304,55 @@ def _copy_packs(client: SeafileClient, repo_id: str, base: str, packs: "dict[str
         raise UpgradeError(f"{len(missing)} copied file(s) are not in {PACK2} at their size (for example {missing[0]}); run the upgrade again")
 
 
+def _copy_packs_under_new_names(client: SeafileClient, repo_id: str, base: str, packs: "dict[str, int]", idx: "dict[str, int]", *, start: int,
+                                folder: str = "objects/pack") -> "tuple[dict[str, str], dict[str, int], dict[str, int]]":
+    """Copy old packs into ``objects/pack2`` under names nobody has used: ``(new name of each old one, new packs with sizes, new indexes with sizes)``.
+
+    A name once written is never used again (round 10, R10-1): the copy ``upgrade`` made under the old name may have been merged away, retired and
+    deleted by ``gc``, and a copy that comes back under it is deleted with it.  Each file is copied server side into a folder this run makes, renamed
+    there to ``<stem>-<start>-<random>``, and moved in; only what a fresh listing shows at its size is returned.  *start* is the number of the entry
+    that will name the copies (so a sweep that has raised the floor cannot take them first).  The originals are not touched."""
+    stage = f"{base}/{payload2.TEMP_FOLDER}/{start}-{os.urandom(4).hex()}"
+    mapping: "dict[str, str]" = {}
+    new_packs: "dict[str, int]" = {}
+    new_idx: "dict[str, int]" = {}
+    if not packs:
+        return mapping, new_packs, new_idx
+    client.mkdir_p(repo_id, stage)
+    wanted = {**packs, **{n: s for n, s in idx.items() if n[:-4] + ".pack" in packs}}
+    names = sorted(wanted)
+    try:
+        for i in range(0, len(names), 50):
+            client.copy_entries(repo_id, f"{base}/{folder}", names[i:i + 50], stage)
+    except SeafileAPIError as exc:
+        raise UpgradeError(f"the server refused to copy the packs ({exc}); nothing has been lost, run the command again") from exc
+    renamed: "dict[str, int]" = {}
+    for old in names:
+        token = f"{start}-{os.urandom(4).hex()}"
+        new = f"{old[:-5]}-{token}.pack" if old.endswith(".pack") else f"{old[:-4]}-{token}.idx"
+        status, landing = client.rename_entry_result(repo_id, f"{stage}/{old}", new)
+        if status not in (200, 201) or landing != new:
+            raise UpgradeError(f"the server did not rename a copied pack ({old}); nothing has been lost, run the command again")
+        mapping[old] = new
+        renamed[new] = wanted[old]
+    target = f"{base}/{PACK2}"
+    client.mkdir_p(repo_id, target)
+    try:
+        for i in range(0, len(renamed), 50):
+            client.move_entries(repo_id, stage, sorted(renamed)[i:i + 50], target)
+    except SeafileAPIError as exc:
+        raise UpgradeError(f"the server refused to move the copied packs ({exc}); nothing has been lost, run the command again") from exc
+    there = _names_with_sizes(client, repo_id, target)
+    missing = [n for n, s in renamed.items() if there.get(n) != s]
+    if missing:
+        raise UpgradeError(f"{len(missing)} copied file(s) are not in {PACK2} at their size (for example {missing[0]}); run the command again")
+    if not client.list_dir(repo_id, stage, fresh=True):
+        client.remove_leftover(repo_id, stage)
+    for new in mapping.values():
+        (new_packs if new.endswith(".pack") else new_idx)[new] = renamed[new]
+    return mapping, new_packs, new_idx
+
+
 _OLD_OBJECT = re.compile(r"^[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?$")
 
 
@@ -503,23 +552,33 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
     return "old", lines
 
 
-class _Overtaken(UpgradeError):
+class _NoNote(UpgradeError):
+    """A refusal that must not be followed by advice about the lock-out: what the person should do is in the refusal itself."""
+
+
+class _Overtaken(_NoNote):
     """Another machine is converting the folder: its ticket is not ours to lift."""
 
 
-def _lockout_note(client: SeafileClient, repo_id: str, base: str, *, stage: int = 2) -> str:
-    """What to add to a refusal that leaves the repository as it is: when an earlier, stopped upgrade has locked older versions out, saying how that is lifted (round 8, Opus F4)."""
+def _lockout_note(client: SeafileClient, repo_id: str, base: str, *, own: bool, refs_moved: bool, backup: bool) -> str:
+    """What to add to a refusal that leaves the ticket behind, said from what is true and not from how far a counter got (round 10, R10-3).
+
+    *own*: this run put the ticket (else an earlier run that stopped, or another machine's that is going on); *refs_moved*: the old branch files
+    were renamed (by this run or a stopped one), so deleting the ticket alone would let older versions into a repository with no branches;
+    *backup*: a complete copy of the old folder is beside the repository."""
     if f"{fence2.TICKET_NONCE}.json" not in fence2._names(client, repo_id, f"{base}/{fence2.TICKET_FOLDER}"):
         return ""
     ticket = f"{base}/{fence2.TICKET_FOLDER}/{fence2.TICKET_NONCE}.json"
-    if stage == 0:          # a ticket this run did not put: an earlier run that stopped, or another machine's that is going on
-        return (f"If an earlier upgrade stopped, and no other machine is upgrading this repository now, older versions are locked out of it: run the upgrade again, "
-                f"or let them in without finishing by deleting {ticket} in the library's web interface; while another machine is upgrading, leave the file")
-    if stage == 1:          # nothing of the repository was moved yet: there are no branches to restore, and a copy not finished is no way back
-        return (f"Older versions stay locked out of this repository until the upgrade is run again; "
-                f"to let them in without finishing, delete {ticket} in the library's web interface")
-    return (f"An earlier upgrade that did not finish has locked older versions out of this repository: restore the branches (the backup copy beside the repository holds them), then run the upgrade again; "
-            f"to let older versions in without finishing, delete {ticket} in the library's web interface")
+    lead = ("Older versions stay locked out of this repository until the upgrade is run again" if own else
+            "If an earlier upgrade stopped, and no other machine is upgrading this repository now, older versions are locked out of it: run the upgrade again")
+    if refs_moved and not backup:          # the branches are in refs.pre2-*; only finishing brings them into the log
+        return f"{lead}. Do not delete {ticket}: the branch files were moved to {base}/refs.pre2-* and no complete backup copy is beside the repository, so only finishing the upgrade puts them in the log"
+    if refs_moved:
+        lift = (f"to let older versions in without finishing, restore the branches (the backup copy beside the repository holds them), then delete {ticket} in the library's web interface")
+    else:
+        lift = f"to let them in without finishing, delete {ticket} in the library's web interface"
+    guard = "" if own else "; while another machine is upgrading, leave the file"
+    return f"{lead}; {lift}{guard}"
 
 
 def _said_with(exc: BaseException, note: str) -> str:
@@ -576,7 +635,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             raise UpgradeError(f"not started: {short}")
     head_text = read_listed_text(client, repo_id, f"{base}/HEAD")
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
-    stage = 0          # 1: this run put the ticket; 2: it renamed the old folders.  What a refusal may say about lifting the lock-out depends on it
+    own_ticket, refs_moved, has_backup = False, bool(pre2), False          # what a refusal may say about lifting the lock-out follows from these facts
     try:
         walk = _Walk(client, repo_id, tmp)
         say("Reading every packfile and checking every branch...")
@@ -631,8 +690,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             if confirm is not None and not confirm(f"{'; '.join(warnings)}. Go on with the upgrade?"):
                 raise UpgradeError("not started: nothing was changed")
         say("Locking out older versions...")
-        fence2.put_ticket(client, repo_id, base)
-        stage = 1
+        own_ticket = fence2.put_ticket(client, repo_id, base)
         _wait_for_old_clients(client, repo_id, base, say, sleep)
 
         def not_overtaken() -> None:
@@ -662,12 +720,13 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
                         not_overtaken()
                     except _AlreadyUpgraded:
                         return "Another machine finished the upgrade first: nothing more to do here. An unfinished copy may be beside the repository; delete it."
-                    raise UpgradeError(f"the backup copy could not be made ({exc}); nothing of the repository was changed. Older versions stay locked out until the upgrade is run "
-                                       "again; --no-backup goes on without a copy") from exc
+                    raise UpgradeError(f"the backup copy could not be made ({exc}); nothing of the repository was changed; "
+                                       "--no-backup goes on without a copy") from exc
+            has_backup = bool(copied)
             if copied:
                 say(backup.steps(base, copied))          # said before anything changes, so that it is on the screen whatever happens next
+        refs_moved = True
         moved = _rename_refs(client, repo_id, base)
-        stage = 2
         for line in fence2.put_back(client, repo_id, base):
             say(f"Wrote {line}.")
         late_packs, late_idx = _packs(client, repo_id, f"{base}/objects/pack")
@@ -714,8 +773,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             repolog.commit(client, repo_id, base, first_entry, started_from=None)          # no earlier entry to start from; the commit loop: an entry stored damaged is written again on the next number, never taken for a lost race
         except _AlreadyUpgraded:
             return "Another machine finished the upgrade first: nothing more to do here."
-        except repolog.OutcomeUnknown as exc:
-            raise UpgradeError(str(exc)) from exc
+        except repolog.OutcomeUnknown as exc:          # entry 0 may be there: nothing to restore or delete before a look at the log
+            raise _NoNote(f"{exc}; run `git-remote-seafile doctor <url>` to see whether entry 0 was written, and run the upgrade again if it was not") from exc
         text = f"Upgraded: {len(refs)} branch(es) and tag(s), {len({**packs, **aside})} packfile(s); older versions are locked out."
         if side:
             text += f" {len(side)} differing value(s) were kept as {', '.join(sorted(side))}."
@@ -729,10 +788,10 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             text += f" Warning: {len(broken)} ref(s) were already missing objects and are recorded as broken: {', '.join(broken[:5])}."
         return text
     except (UpgradeError, repolog.LogError, SeafileAPIError) as exc:          # a refusal after this run's own ticket says how the lock-out is lifted
-        if isinstance(exc, _Overtaken):          # another machine is converting the folder: its ticket is not ours to lift
+        if isinstance(exc, _NoNote):
             raise
         try:
-            note = _lockout_note(client, repo_id, base, stage=stage)
+            note = _lockout_note(client, repo_id, base, own=own_ticket, refs_moved=refs_moved, backup=has_backup)
         except (SeafileAPIError, OSError) as unlisted:
             note = f"Whether older versions are locked out could not be looked at ({unlisted})."
         if not note:
@@ -779,9 +838,9 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         folders.append(moved)
     sources = [_refs_of(_tree(client, repo_id, f"{base}/{f}")) for f in folders]
     old_packs, old_idx = _packs(client, repo_id, f"{base}/objects/pack")
-    have2 = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")
-    new_packs = {n: s for n, s in old_packs.items() if have2.get(n) != s}
-    new_idx = {n: s for n, s in old_idx.items() if have2.get(n) != s}
+    live = {p.name for p in head.state.packs}          # by what the log names, not by what the folder holds: a retired copy still in objects/pack2 is no part of the log (round 10, R10-1)
+    new_packs = {n: s for n, s in old_packs.items() if n not in live}
+    new_idx = {n: s for n, s in old_idx.items() if n[:-4] + ".pack" not in live}
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
     try:
         walk = _Walk(client, repo_id, tmp)
@@ -798,16 +857,19 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         if again and walk.incomplete(added):
             walk.add(f"{base}/objects/pack", again, again_idx)
             new_packs, new_idx = {**new_packs, **again}, {**new_idx, **again_idx}
-        if new_packs:
-            _copy_packs(client, repo_id, base, new_packs, new_idx)
+        start = head.top + 1          # the entry that will name the copies
+        made, fresh_packs, fresh_idx = _copy_packs_under_new_names(client, repo_id, base, new_packs, new_idx, start=start)
         aside, aside_idx = _from_aside(client, repo_id, base, walk, added, allow_low_disk, "stopped, run it again")
-        if aside:
-            _copy_packs(client, repo_id, base, aside, aside_idx, ASIDE)
+        aside_made, aside_fresh, aside_fresh_idx = _copy_packs_under_new_names(client, repo_id, base, aside, aside_idx, start=start, folder=ASIDE)
+        for old, new in {**made, **aside_made}.items():
+            if old.endswith(".pack"):
+                walk.hashes[new] = walk.hashes[old]          # the bytes are the same; the name is new
         # Side names are made from the ORIGINAL ref name, inside `change`, against the log as it is then: a second take-in at the same moment must
         # not add a second side ref, or one with a doubled suffix (second review round, A6).
         originals = [(name, sha) for name, sha in sorted(added.items()) if head.state.refs.get(name) != sha]
         broken_values = {sha for _name, sha in originals if walk.incomplete({"value": sha})}          # judged by value: the final names are known only in `change`
-        packs = tuple(repolog.Pack(n, {**new_packs, **aside}[n], walk.hashes[n]) for n in sorted({**new_packs, **aside}))
+        copied = {**fresh_packs, **aside_fresh}
+        packs = tuple(repolog.Pack(n, copied[n], walk.hashes[n]) for n in sorted(copied))
         indexes, lost, adopted_names, old_payload = _take_in_old_payload(client, repo_id, base, walk, head, sorted({sha for _n, sha in originals} - broken_values), say)          # a broken value has no readable manifests
         old_files = sorted([f"objects/pack/{n}" for n in (*new_packs, *new_idx)] + [f"{f}/" for f in folders] + old_payload)          # what was taken in is retired like what `upgrade` takes in: `gc` removes it after a month
         retired_lists = lists2.write_lists(client, repo_id, base, "removed", head.top + 1, old_files)
@@ -845,8 +907,8 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             return "Already taken in: another machine did it first, nothing more to do here."
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
-        except repolog.LogError as exc:          # the lock-out ticket is already there: the refusal says how it is lifted
-            raise UpgradeError(_said_with(exc, _lockout_note(client, repo_id, base))) from exc
+        except repolog.LogError as exc:          # the repository is in format 2 already: the ticket is never to be deleted, and there is nothing to restore
+            raise UpgradeError(str(exc)) from exc
         broken_now = [n for n in placed if n in won.state.broken]
         text = f"Taken in: {len(placed)} value(s) an older version wrote, kept as {', '.join(sorted(placed)) or 'nothing new'}."
         if broken_now:

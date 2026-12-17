@@ -770,7 +770,7 @@ def _repair_format_2(helper: RemoteHelper, dry_run: bool, report: CommandReport)
             return report.finish()
         config = RemoteConfig.load(remote_name_for_url(helper.raw_url))
         told = repair2.repair(helper.client, helper.repo_id, helper.repo_path, dry_run=dry_run, max_pack_bytes=config.max_pack_bytes, say=report.say)
-    except (UpgradeError, SeafileAPIError) as ex:
+    except (UpgradeError, SeafileAPIError, repolog.LogError) as ex:          # a repository a newer version wrote, a floor that rose, a library put back: said, never a traceback (round 10, R10-7)
         report.error(str(ex), prefix=False)
         return report.finish()
     report.say(told)

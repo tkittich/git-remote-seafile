@@ -313,8 +313,12 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             raise LogDamaged(f"log entry {seq} has a read or write version this tool cannot understand ({read!r}, {write!r})")
         if read > READ_SUPPORTED:
             raise NewerFormat(f"log entry {seq} needs a newer git-remote-seafile to be read (it asks for version {read}): upgrade it to use this repository")
-        for holder in (body, *body["packs"], *body["indexes"], *body["retired"], *([body["seen"]] if isinstance(body.get("seen"), dict) else [])):
-            if EXTENSION in holder and not isinstance(holder[EXTENSION], dict):
+        newer = write > WRITE_SUPPORTED          # known before anything else is read: a newer writer's shape of a field only writers act on is not damage, and a reader shipped now cannot be patched (round 10, R10-5)
+        holders = [body, *body["packs"], *body["indexes"]]
+        if not newer:
+            holders += [*body["retired"], *([body["seen"]] if isinstance(body.get("seen"), dict) else [])]
+        for holder in holders:
+            if isinstance(holder, dict) and EXTENSION in holder and not isinstance(holder[EXTENSION], dict):
                 raise LogDamaged(f"log entry {seq} has an extension (x) that is not an object")
         for item in body["retired"] if write <= WRITE_SUPPORTED else ():          # a newer writer's form of the time is not damage: only writers act on it (round 9, Opus F5)
             if "at" in item and (not isinstance(item["at"], int) or isinstance(item["at"], bool) or item["at"] < 0):
@@ -324,7 +328,6 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             # A field this version does not know, in an entry that says an older writer may write it: not something any writer produces.
             raise NewerFormat(f"log entry {seq} has fields this version does not know ({', '.join(sorted(extra))}): "
                               "upgrade git-remote-seafile to use this repository")
-        newer = write > WRITE_SUPPORTED
 
         def of_writers(build: Callable[[], Any], default: Any) -> Any:          # a field only writers act on: a newer one's shape of it is left empty, and this version refuses to write
             try:

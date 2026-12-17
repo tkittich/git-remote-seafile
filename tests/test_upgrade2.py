@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import time
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -13,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import fence2, lists2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile import fence2, gc2, lists2, repolog, upgrade2  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -389,6 +390,19 @@ class ATakeInAfterGcMergedTheOldPacksAway(UpgradeCase):
                 self.files.pop(f"{REPO}/objects/pack2/{stored}", None)
         return only, first
 
+    def upgraded_then_merged_within_the_hold(self) -> "tuple[str, set[str]]":
+        """As above, but ``gc`` has not yet deleted the retired copies: they are still in ``objects/pack2``, named by no entry."""
+        run_git(["checkout", "-q", "-b", "only"], self.src, self.env)
+        commit_file(self.src, "only.txt", "only on this branch\n", "only", self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/only"])
+        only = self.sha("only")
+        run_git(["checkout", "-q", "main"], self.src, self.env)
+        self.upgrade()
+        run_git(["push", "-q", "origin", ":only"], self.src, self.env)
+        first = {p.name for p in self.head().state.packs}
+        run_helper(["gc", URL, "--full"], self.src, self.env)
+        return only, first
+
     def copied_back(self, first: "set[str]") -> "list[str]":
         return sorted(n for n in first if f"{REPO}/objects/pack2/{n}" in self.files)
 
@@ -403,9 +417,31 @@ class ATakeInAfterGcMergedTheOldPacksAway(UpgradeCase):
         only, first = self.upgraded_then_merged()
         self.files[f"{REPO}/refs/heads/late"] = only.encode() + b"\n"
         self.upgrade()
-        self.assertNotEqual(self.copied_back(first), [])
+        self.assertEqual(self.copied_back(first), [], "no name is used again (round 10, R10-1)")
+        stems = tuple(n[:-5] + "-" for n in first)
+        self.assertTrue([p for p in self.head().state.packs if p.name.startswith(stems)], "the packs came back under fresh names")
         self.assertEqual(self.head().state.refs["refs/heads/late-from-old-client"], only)
         self.assertNotIn("refs/heads/late-from-old-client", self.head().state.broken)
+
+    def test_a_value_only_a_retired_copy_still_in_the_hold_holds_is_not_called_broken(self):
+        """Round 10, R10-1 (5A): the merged-away copy is still in ``objects/pack2`` for a day, but the log no longer names it."""
+        only, first = self.upgraded_then_merged_within_the_hold()
+        self.files[f"{REPO}/refs/heads/late"] = only.encode() + b"\n"
+        self.upgrade()
+        self.assertEqual(self.head().state.refs["refs/heads/late-from-old-client"], only)
+        self.assertNotIn("refs/heads/late-from-old-client", self.head().state.broken)
+
+    def test_the_forget_that_follows_never_deletes_a_pack_a_take_in_added(self):
+        """Round 10, R10-1 (5B): the copy that came back under the old name was deleted by the ``gc`` that had retired that name."""
+        only, first = self.upgraded_then_merged_within_the_hold()
+        self.files[f"{REPO}/refs/heads/late"] = only.encode() + b"\n"
+        self.upgrade()
+        live = [p.name for p in self.head().state.packs]
+        self.assertTrue(set(live) & {n for n in first} == set(), "a live pack carries a retired name")
+        later = time.time() + 40 * 86400
+        gc2.gc(self.client, self.rid, REPO, now=later)
+        gone = [n for n in live if f"{REPO}/objects/pack2/{n}" not in self.files]
+        self.assertEqual(gone, [], "a live pack was deleted")
 
 
 class TakeInGuards(UpgradeCase):

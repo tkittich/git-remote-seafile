@@ -632,6 +632,8 @@ def payload_gc(
         ) from None
     except repolog.OutcomeUnknown as exc:
         raise common.SnapshotError(f"{exc}; nothing is deleted until a later `gc` reads which") from None
+    except repolog.LogError as exc:          # a newer repository, a floor that rose, a log put back: the cleanup stops and says so (round 10, R10-7)
+        raise common.SnapshotError(f"{exc}; nothing was taken out of use") from None
     print(f"took {len(unused)} unused object(s), {total(unused)}, out of use; `gc` deletes them a month later "
           f"(quota is released then, disk after the library's history expires and the server's GC runs)")
     print("Note: --vault protects only the snapshots of this machine that were not pushed; another machine's unpushed snapshots are not seen here "

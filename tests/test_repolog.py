@@ -469,6 +469,21 @@ class VersionTests(Base):
             self.commit("refs/heads/other", B)
         self.assertEqual(self.log_names(), [self.path(0)], "nothing was written")
 
+    def test_a_newer_writers_retired_field_of_any_shape_is_read_not_damaged(self):
+        """A reader shipped with 0.12.0 cannot be patched: what only writers act on, in a shape it does not know, is a newer repository (round 10, R10-5)."""
+        for shape in (None, ["index-0-abcd1234"], "gone", 7, [None]):
+            with self.subTest(retired=shape):
+                self.files.clear()
+                self.put_entry(0, "", read=1, write=2, retired=shape)
+                self.assertEqual(self.head().state.refs, {"refs/heads/main": A})
+                with self.assertRaises(repolog.NewerFormat):
+                    self.commit("refs/heads/other", B)
+
+    def test_the_same_shape_in_an_entry_this_version_could_have_written_is_damage(self):
+        self.put_entry(0, "", retired=None)
+        with self.assertRaises(repolog.LogDamaged):
+            self.head()
+
     def test_a_field_nobody_declared_is_still_refused(self):
         self.put_entry(0, "", newfield=1)
         with self.assertRaisesRegex(repolog.NewerFormat, "fields this version does not know"):

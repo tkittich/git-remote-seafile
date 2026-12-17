@@ -373,6 +373,26 @@ class WhatTheFrozenFieldsMean(_Log):
         with self.assertRaises(lists2.DamagedList):
             lists2.read_body(self.client, self.rid, REPO, "removed-1-aaaaaaaa", hashlib.sha256(data).hexdigest())
 
+    def test_a_list_of_a_later_format_is_a_newer_repository_not_a_damaged_list(self):
+        """``repair`` sets a damaged list aside; a newer one must be left for the newer version (round 10, R10-6)."""
+        for later in (3, 9):
+            with self.subTest(format=later):
+                data = repolog.canonical_json({"format": later, "names": []}).encode("ascii")
+                self.client.mkdir_p(self.rid, f"{REPO}/lists2")
+                self.client.upload_file(self.rid, f"{REPO}/lists2", f"removed-{later}-aaaaaaaa", data, replace=False)
+                with self.assertRaises(repolog.NewerFormat):
+                    lists2.read_body(self.client, self.rid, REPO, f"removed-{later}-aaaaaaaa", hashlib.sha256(data).hexdigest())
+
+    def test_a_format_that_is_not_a_whole_number_above_two_is_damage(self):
+        for odd in ("3", True, 1, 2.5, None):
+            with self.subTest(format=odd):
+                data = repolog.canonical_json({"format": odd, "names": []}).encode("ascii")
+                name = f"removed-{abs(hash(repr(odd))) % 1000}-bbbbbbbb"
+                self.client.mkdir_p(self.rid, f"{REPO}/lists2")
+                self.client.upload_file(self.rid, f"{REPO}/lists2", name, data, replace=False)
+                with self.assertRaises(lists2.DamagedList):
+                    lists2.read_body(self.client, self.rid, REPO, name, hashlib.sha256(data).hexdigest())
+
 
 class AVaultOfAnySizeCanBeIndexed(_Log):
     def test_the_names_are_split_over_as_many_index_files_as_the_limit_needs(self):

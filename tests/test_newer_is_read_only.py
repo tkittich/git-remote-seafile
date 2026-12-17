@@ -73,6 +73,13 @@ class ANewerRepository(unittest.TestCase):
         done = run_helper(["upgrade", URL, "--yes"], self.src, self.env, check=False)
         self.unchanged("upgrade", before)
 
+    def test_repair_says_it_and_does_not_crash(self):
+        """The commands above ended in a message; ``repair`` ended in a traceback (round 10, R10-7)."""
+        done = run_helper(["repair", URL], self.src, self.env, check=False)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertNotIn("Traceback", done.stdout + done.stderr)
+        self.assertIn("version 2", done.stdout + done.stderr)
+
     def test_the_lfs_agent_uploads_nothing_into_it(self):
         from git_remote_seafile.lfs import LFSTransferAgent
         agent = LFSTransferAgent(self.client, self.rid, REPO)

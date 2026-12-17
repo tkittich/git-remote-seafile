@@ -148,7 +148,7 @@ def _set_aside_retired(client: SeafileClient, repo_id: str, base: str, head: rep
     may take a retired file that nothing names; nothing is deleted by this).  Without it one such list stopped every ``gc`` for good (review of the classes D, I, N, T)."""
     names = {r.name for r in gone}
     damaged = lists2.write_list(client, repo_id, base, "damaged", head.top + 1, [f"{lists2.FOLDER}/{n}" for n in sorted(names)],
-                                extra={"unread_before": [str(max(r.since for r in gone))]})          # gc never sweeps an upload that started below this: what the lists named is unknown
+                                extra={"unread_before": [str(max(r.since for r in gone) + 1)]})          # gc never sweeps an upload that started below this: what the lists named is unknown. One above the entry that retired them, for an upload of that entry starts AT it (round 10, R10-2)
 
     def change(parent: "repolog.State | None", seq: int) -> repolog.State:
         assert parent is not None

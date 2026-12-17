@@ -41,11 +41,12 @@ class TheNoteFollowsTheRun(test_upgrade2.UpgradeCase):
         self.assertIn(TICKET, text)
         self.assertNotIn("restore the branches", text)
         self.assertNotIn("An earlier upgrade", text)
+        self.assertEqual(text.count("locked out"), 1, "said once")
 
     def test_a_ticket_nobody_here_put_is_lifted_only_if_no_other_machine_is_upgrading(self):
         self.files[f"{test_upgrade2.REPO}/{TICKET}"] = b"{}"
         self.files[f"{test_upgrade2.REPO}/HEAD"] = b"ref: refs/heads/main\n"
-        text = upgrade2._lockout_note(self.client, self.rid, test_upgrade2.REPO, stage=0)
+        text = upgrade2._lockout_note(self.client, self.rid, test_upgrade2.REPO, own=False, refs_moved=False, backup=False)
         self.assertIn("no other machine is upgrading", text)
         self.assertIn("leave the file", text)
 
@@ -60,6 +61,84 @@ class TheNoteFollowsTheRun(test_upgrade2.UpgradeCase):
         text = str(seen.exception)
         self.assertIn("restore the branches", text)
         self.assertIn(TICKET, text)
+
+
+class EveryCombinationOfWhatIsTrue(test_upgrade2.UpgradeCase):
+    """The note is said from four facts, and every combination of them is asked (round 10, R10-3: four paths of W194 were wrong because only some were)."""
+
+    def test_the_note_is_true_for_each_combination(self):
+        import itertools
+        self.files[f"{test_upgrade2.REPO}/{TICKET}"] = b"{}"
+        base = test_upgrade2.REPO
+        for own, moved, held in itertools.product((True, False), repeat=3):
+            with self.subTest(own=own, refs_moved=moved, backup=held):
+                text = upgrade2._lockout_note(self.client, self.rid, base, own=own, refs_moved=moved, backup=held)
+                self.assertEqual(text.count("locked out"), 1, text)
+                deletes = f"delete {base}/{TICKET}" in text and "Do not delete" not in text
+                if moved and not held:
+                    self.assertFalse(deletes, "the branch files are moved and nothing holds them but the folder: the ticket stays")
+                    self.assertIn("Do not delete", text)
+                    self.assertIn("refs.pre2-", text)
+                else:
+                    self.assertTrue(deletes, text)
+                if moved and held:
+                    self.assertLess(text.index("restore the branches"), text.index("delete"))
+                if not moved:
+                    self.assertNotIn("restore the branches", text)
+                    self.assertNotIn("backup copy", text)
+                if not own:
+                    self.assertIn("no other machine is upgrading", text)
+                    if not moved:
+                        self.assertIn("leave the file", text)
+                else:
+                    self.assertNotIn("leave the file", text)
+
+    def test_nothing_is_said_when_there_is_no_ticket(self):
+        self.assertEqual(upgrade2._lockout_note(self.client, self.rid, test_upgrade2.REPO, own=True, refs_moved=True, backup=True), "")
+
+
+class TheRealPaths(test_upgrade2.UpgradeCase):
+    def run_upgrade(self, **kwargs):
+        return upgrade2.upgrade(self.client, self.rid, test_upgrade2.REPO, say=lambda t: None, sleep=lambda s: None, confirm=lambda q: True, **kwargs)
+
+    def stopped_after_the_rename(self) -> None:
+        ticket = f"{test_upgrade2.REPO}/{TICKET}"
+        self.files[ticket] = fence2.ticket_body()
+        for name in [n for n in self.files if n.startswith(f"{test_upgrade2.REPO}/refs/")]:
+            self.files[name.replace(f"{test_upgrade2.REPO}/refs/", f"{test_upgrade2.REPO}/refs.pre2-deadbeef/")] = self.files.pop(name)
+
+    def test_a_rerun_of_a_stopped_upgrade_never_says_to_delete_the_ticket_alone(self):
+        self.stopped_after_the_rename()
+        with patch.object(upgrade2, "_wait_for_old_clients", side_effect=upgrade2.UpgradeError("old client held lock")), self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade()
+        self.assertIn("Do not delete", str(seen.exception))
+        self.assertNotRegex(str(seen.exception), r"(?<!not )delete ")
+
+    def test_a_machine_that_finds_the_ticket_there_tells_its_person_to_leave_it_while_another_upgrades(self):
+        self.files[f"{test_upgrade2.REPO}/{TICKET}"] = fence2.ticket_body()
+        with patch.object(backup, "copy", side_effect=SeafileAPIError("HTTP 503 busy")), self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade()
+        text = str(seen.exception)
+        self.assertIn("leave the file", text)
+        self.assertEqual(text.count("locked out"), 1, text)
+
+    def test_an_entry_that_may_have_been_written_is_never_followed_by_advice_to_unlock(self):
+        with patch.object(upgrade2.repolog, "commit", side_effect=upgrade2.repolog.OutcomeUnknown("entry 0 was sent and could not be read back")), \
+                self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade(no_backup=True)
+        text = str(seen.exception)
+        self.assertNotRegex(text, r"delete ")
+        self.assertNotIn("backup copy beside", text)
+        self.assertIn("doctor", text)
+
+    def test_a_take_in_into_a_repository_in_format_2_never_says_to_restore_or_delete(self):
+        self.upgrade()
+        self.files[f"{test_upgrade2.REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+        with patch.object(upgrade2.repolog, "commit", side_effect=upgrade2.repolog.FloorPassed("the floor rose")), self.assertRaises(upgrade2.UpgradeError) as seen:
+            self.run_upgrade()
+        text = str(seen.exception)
+        self.assertNotRegex(text, r"delete ")
+        self.assertNotIn("restore", text)
 
 
 if __name__ == "__main__":

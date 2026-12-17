@@ -94,6 +94,9 @@ def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
             body = repolog.parse_canonical(data)
     except (ValueError, RecursionError):
         raise DamagedList(f"the list file {name} is not valid JSON in the one spelling the writers use") from None
+    found = body.get("format") if isinstance(body, dict) else None
+    if isinstance(found, int) and not isinstance(found, bool) and found > 2:          # a later version's list: newer, not damaged, and ``repair`` must not set it aside (round 10, R10-6)
+        raise repolog.NewerFormat(f"the list file {name} is in format {found}: upgrade git-remote-seafile to use this repository")
     if not isinstance(body, dict) or body.get("format") != 2 or not isinstance(body.get("names"), list) or not isinstance(body.get(repolog.EXTENSION, {}), dict):
         raise DamagedList(f"the list file {name} is not in a format this version reads")
     return body

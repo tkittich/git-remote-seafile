@@ -41,13 +41,16 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     # what ``repolog.commit`` refuses (a pack it names gone, a nested ref, a newer writer, a rolled-back log): caught where the entry is written, so the lock-out note is added
     ("upgrade", "UpgradeError(_said_with(exc, note))"): ("concurrent", "any refusal or server error after the ticket, said again with the ticket file to delete; run again"),
     ("upgrade", "re-raise"): ("concurrent", "the same, when no ticket is there, and for another machine's upgrade going on: the refusal as it was"),
-    ("_take_in", "UpgradeError(_said_with(exc, _lockout_no"): ("concurrent", "the message names the ticket file to delete; run again"),
     ("upgrade", "another machine is upgrading this reposi"): ("concurrent", "wait for the other machine"),
+    ("upgrade", "; run `git-remote-seafile doctor <url>` "): ("rerun", "an entry whose outcome is unknown: no advice to unlock; `doctor` says whether it landed, the rerun reads it first"),
+    ("_copy_packs_under_new_names", "the server refused to copy the packs ("): ("rerun", "copies again under new names; the originals are untouched"),
+    ("_copy_packs_under_new_names", "the server did not rename a copied pack "): ("rerun", "the copy is in a folder this run made, which a later run sweeps"),
+    ("_copy_packs_under_new_names", "the server refused to move the copied pa"): ("rerun", "the same"),
+    ("_copy_packs_under_new_names", "copied file(s) are not in"): ("rerun", "the same"),
     ("upgrade", "_AlreadyUpgraded()"): ("concurrent", "not a failure: another machine finished first, said as such"),
     ("_take_in", "_AlreadyTakenIn()"): ("concurrent", "not a failure: another machine finished first, said as such"),
     # steps that are safe to run again, and say so
     ("upgrade", "the backup copy could not be made ("): ("rerun", "the message says older versions stay locked out until the upgrade is run again"),
-    ("upgrade", "UpgradeError(str(exc))"): ("rerun", "an entry whose outcome is unknown: the rerun reads it first"),
     ("_take_in", "UpgradeError(str(exc))"): ("rerun", "an entry whose outcome is unknown: the rerun reads it first"),
     ("_copy_packs", "the server refused to copy the packs ("): ("rerun", "copies only what is not there yet"),
     ("_copy_packs", "copied file(s) are not in"): ("rerun", "copies only what is not there yet"),

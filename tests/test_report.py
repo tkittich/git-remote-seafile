@@ -97,6 +97,35 @@ class TheExitCode(unittest.TestCase):
         self.assertEqual(report.outcome, Outcome.FAILED)
 
 
+class AFailureOutranksALeftOutRun(unittest.TestCase):
+    """``left_out`` must never turn an error or a usage mistake into the partial-run code (round 10, R10-8)."""
+
+    def test_in_either_order(self):
+        def fail(report, kind):
+            report.error("broke") if kind == "error" else report.usage(Usage("wrong"))
+
+        for first in ("fail", "left"):
+            for kind, code in (("error", 1), ("usage", 2)):
+                with self.subTest(first=first, kind=kind):
+                    report, _o, _e = make()
+                    order = (lambda r, kind=kind: fail(r, kind), lambda r: r.left_out())
+                    for step in (order if first == "fail" else order[::-1]):
+                        step(report)
+                    self.assertEqual(report.finish(), code)
+
+    def test_a_left_out_run_alone_still_exits_three_and_outranks_a_warning(self):
+        report, _o, _e = make()
+        report.warn("careful")
+        report.left_out()
+        self.assertEqual(report.finish(), 3)
+
+    def test_a_headline_from_a_child_is_capped_like_a_warning(self):
+        report, _o, _e = make()
+        report.observe("Warning: " + "x" * 2000, source="child")
+        report.observe("Error: " + "y" * 2000, source="other")
+        self.assertTrue(all(len(w) <= 500 for w in report.warnings + report.errors))
+
+
 class WhatIsWritten(unittest.TestCase):
     def test_the_report_adds_the_prefix_a_caller_cannot_forget(self):
         report, out, err = make()

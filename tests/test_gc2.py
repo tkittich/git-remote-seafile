@@ -490,6 +490,19 @@ class MergeTests(unittest.TestCase):
         self.assertFalse(any("could not be read" in note for note in (after.notes or [])), after.notes)
         self.assertEqual(sorted(n for n in self.files if n.startswith(f"{REPO}/objects/pack2/")), sorted(olds))
 
+    def test_the_guard_of_a_set_aside_list_covers_the_entry_that_retired_it(self):
+        """An upload of entry N starts AT N: ``unread_before`` must be above the highest ``since``, or the sweep takes the pack of that very entry (round 10, R10-2)."""
+        from git_remote_seafile import repair2
+        gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
+        gone = [r for r in self.head().state.retired]
+        self.assertTrue(gone)
+        for item in gone:
+            del self.files[f"{REPO}/lists2/{item.name}"]
+        repair2.repair(self.client, self.rid, REPO)
+        guard = gc2._unread_before(self.client, self.rid, REPO, self.head().state)
+        self.assertGreater(guard, max(r.since for r in gone))
+        self.assertTrue(guard, "a guard of entry 0 must not read as no guard")
+
     def test_fewer_packs_than_the_threshold_are_left_alone(self):
         before = dict(self.files)
         report = gc2.gc(self.client, self.rid, REPO, threshold=20, freeze_bytes=10 ** 9)
