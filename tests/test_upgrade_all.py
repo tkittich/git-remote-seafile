@@ -93,7 +93,8 @@ class WholeLibrary(TwoRepositories):
         self.assertIn("1 of 2 converted. Not converted: ", done.stdout)
         self.assertIsNotNone(repolog.read_head(self.client, self.rid, OTHER))
         self.assertIsNone(repolog.read_head(self.client, self.rid, REPO))
-        self.assertIn("main (1)", done.stdout)
+        self.assertIn("main (1)", done.stderr)          # the Error: line is on stderr (round 10, R10-9)
+        self.assertIn("Error:", done.stderr)
 
     def test_without_a_terminal_it_asks_for_yes(self):
         done = self.all_of_it(check=False)
