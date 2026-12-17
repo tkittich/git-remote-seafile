@@ -571,6 +571,10 @@ def main(argv: list[str] | None = None) -> int:
         for test_id, reason in skips:
             print(f"  skipped: {test_id}" + (f" -- {reason}" if reason else ""))
         deep = sorted({m for _, reason in skips for m in re.findall(r"[A-Z][A-Z0-9_]*_DEEP=1", reason or "")})
+        lacking = sorted({m for _, reason in skips for m in re.findall(r"\bno ([\w.+-]+) on this machine", reason or "")})
+        if lacking:
+            # A tool this machine lacks (git-lfs in WSL, say) skips its tests quietly: say which tool, so green says what it did not run.
+            print("tests NOT run for lack of a tool on this machine: " + ", ".join(lacking))
         if deep:
             # A test that is skipped unless a switch is set can drift for months unseen (round 25: the trail corpus file did): name the switches, so a green run says what it did not run.
             print("deep tests NOT run (set the switch to run them): " + ", ".join(deep))
