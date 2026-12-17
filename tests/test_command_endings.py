@@ -58,9 +58,10 @@ class UpgradeEndings(unittest.TestCase):
         self.assertNotIn("[ ok ] checked", out)
 
     def test_a_late_warning_is_said_and_does_not_fail_the_upgrade(self):
-        rc, out, _err = run_upgrade("--yes", found=[("warn", "keep an eye on it")])
+        rc, out, err = run_upgrade("--yes", found=[("warn", "keep an eye on it")])
         self.assertEqual(rc, 0)
-        self.assertIn("Warning: keep an eye on it", out)
+        self.assertIn("Warning: keep an eye on it", err)          # on stderr, with the other progress (round 10, R10-9)
+        self.assertNotIn("Warning:", out)
 
 
 class _Client:

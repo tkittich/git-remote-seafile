@@ -646,7 +646,7 @@ def _upgrade_all(url: str, rest: list[str], report: CommandReport) -> int:
         base = url.rstrip("/")
         if not helper.path_defaulted:
             base = base.removesuffix(start)
-        failed = upgrade_all.run(helper.client, helper.repo_id, base, start, say=report.say, confirm=confirm, dry_run=checking,          # the list is what was asked for, so it goes to stdout
+        failed = upgrade_all.run(helper.client, helper.repo_id, base, start, say=report.routed, confirm=confirm, dry_run=checking,          # the list is what was asked for, so it goes to stdout
                                  no_backup="--no-backup" in rest)
     except Exception as ex:          # noqa: BLE001 - whatever stops the search or the run is said, with the exit code
         report.error(str(ex), prefix=False)
@@ -662,7 +662,7 @@ def _cmd_upgrade(rest: list[str]) -> int:
     positional = _positional_args(rest)
     if len(positional) != 1:          # one URL: a second word is a mistake, not something to ignore
         return _usage("upgrade")
-    report = CommandReport()
+    report = CommandReport(routes={"note": "err", "warn": "err"})          # the answer is stdout; progress, notes and warnings are said on stderr, as before the report took them over (round 10, R10-9)
     if "--all" in rest:
         return _upgrade_all(positional[0], rest, report)
     try:
@@ -699,7 +699,7 @@ def _cmd_upgrade(rest: list[str]) -> int:
             except EOFError:
                 return False
 
-        report.say(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=upgrade2.main_say, confirm=confirm, no_backup="--no-backup" in rest, check_only=checking))
+        report.say(upgrade2.upgrade(helper.client, helper.repo_id, helper.repo_path, say=lambda line: report.routed(line, plain="note"), confirm=confirm, no_backup="--no-backup" in rest, check_only=checking))
         if not checking and not _verify_upgrade(helper, mask_url(positional[0]), report):
             return report.finish()
     except (upgrade2.UpgradeError, SeafileAPIError, repolog.LogError) as ex:

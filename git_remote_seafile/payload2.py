@@ -19,7 +19,7 @@ import sys
 from dataclasses import dataclass, replace
 from typing import Any
 
-from . import lists2, repolog
+from . import freshcopy, lists2, repolog
 from .client import SeafileAPIError, SeafileClient
 
 FOLDER = "payload2"
@@ -137,40 +137,18 @@ def copy_under_new_names(client: SeafileClient, repo_id: str, base: str, source_
     stage = f"{base}/{TEMP_FOLDER}/{start}-{os.urandom(4).hex()}"
     adopted: list[str] = []
     skipped = 0
-    if candidates:
-        client.mkdir_p(repo_id, stage)
+
+    def new_name(old: str) -> str:
+        parsed = parse_name(old)
+        assert parsed is not None
+        return f"{parsed[0]}-{start}-{os.urandom(4).hex()}"
+
     for prefix, found in sorted(candidates.items()):
-        source = f"{source_root}/{prefix}"
-        target = f"{base}/{FOLDER}/{prefix}"
-        client.mkdir_p(repo_id, target)
-        fresh: "dict[str, int]" = {}
-        names_here = sorted(found)
-        try:
-            client.copy_entries(repo_id, source, names_here, stage)          # in batches, every one tried
-        except SeafileAPIError as exc:          # what did arrive is renamed below, and what did not is counted there: every caller stops when anything was skipped
-            sys.stderr.write(f"Note: not every large file under {source} could be copied ({exc}); those that were are taken, the others are left\n")
-        for old, size in sorted(found.items()):
-            parsed = parse_name(old)
-            assert parsed is not None
-            new = f"{parsed[0]}-{start}-{os.urandom(4).hex()}"
-            status, landing = client.rename_entry_result(repo_id, f"{stage}/{old}", new)
-            if status in (200, 201) and landing == new:
-                fresh[new] = size
-            else:
-                skipped += 1
-        if fresh:
-            try:
-                client.move_entries(repo_id, stage, sorted(fresh), target)
-            except SeafileAPIError as exc:          # the listing below says what arrived, whatever was answered
-                sys.stderr.write(f"Note: {exc}\n")
-        there = {e.get("name"): e.get("size") for e in client.list_dir(repo_id, target, fresh=True) if isinstance(e, dict)}
-        for new, size in fresh.items():
-            if there.get(new) == size:
-                adopted.append(new)
-            else:
-                skipped += 1
-    if candidates and not client.list_dir(repo_id, stage, fresh=True):
-        client.remove_leftover(repo_id, stage)          # the folder this run made, empty
+        done, short = freshcopy.copy_to_fresh_names(client, repo_id, stage=stage, source=f"{source_root}/{prefix}", target=f"{base}/{FOLDER}/{prefix}", names=found, new_name=new_name)
+        adopted += list(done.values())
+        skipped += short
+    if candidates:
+        freshcopy.remove_stage(client, repo_id, stage)
     return adopted, skipped
 
 

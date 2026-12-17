@@ -266,6 +266,25 @@ class TheReaderThatLeft(unittest.TestCase):
         self.assertEqual((child.wait(timeout=60), errors), (0, b""))
 
 
+class ALineFromAModuleThatPrintsForItself(unittest.TestCase):
+    """``routed`` puts a line where its words say and counts it (round 10, R10-9: ``upgrade --all`` said its errors and warnings on stdout, outside the count)."""
+
+    def test_each_prefix_goes_to_its_stream_and_is_counted(self):
+        report, out, err = make(exit_warnings=True, routes={"warn": "err", "note": "err"})
+        report.routed("Note: fyi")
+        report.routed("  Warning: careful")
+        report.routed("Error: it broke")
+        report.routed("plain line")
+        self.assertEqual(out.getvalue(), "plain line\n")
+        self.assertEqual(err.getvalue(), "Note: fyi\n  Warning: careful\nError: it broke\n")
+        self.assertEqual((report.warnings, report.errors, report.finish()), (["Warning: careful"], ["Error: it broke"], 1))
+
+    def test_plain_lines_can_be_kept_on_the_notes_stream(self):
+        report, out, err = make(routes={"note": "err"})
+        report.routed("Locking out older versions...", plain="note")
+        self.assertEqual((out.getvalue(), err.getvalue(), report.finish()), ("", "Locking out older versions...\n", 0))
+
+
 class NoStderrAtAll(unittest.TestCase):
     """A scheduler that gives a program no standard error (``pythonw``, a service): the words go nowhere and the run goes on (round 10, R10-10)."""
 

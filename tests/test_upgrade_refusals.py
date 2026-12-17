@@ -32,6 +32,9 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_wait_for_old_clients", "an older version has held the repository"): ("concurrent", "an older client keeps its lock for longer than a lease: stop it, run again"),
     # a refusal the dry run and the real run make before the ticket, said again after it only if the repository changed meanwhile
     ("upgrade", "the repository has packfiles and no bran"): (f"before:{_BEFORE}.PacksAndNoRefs.test_it_is_refused_before_anything_is_written_by_the_dry_run_and_the_real_run+{_BEFORE}.AStoppedUpgradeSaysHowItsLockOutIsLifted.test_the_refusal_names_the_ticket", "the message names the ticket file to delete and the backup copy to restore from"),
+    # `_survey` is everything read and refused before the ticket; it is reached from the same statement as the steps after it, so its raises are named here as what they are
+    ("_survey", "not started:"): (f"before:{_BEFORE}.ACorruptOldTicket.test_the_dry_run_and_the_real_run_refuse_before_the_ticket", "each says what to free or fix; nothing was changed"),
+    ("_survey", "not started: the repository has packfile"): (f"before:{_BEFORE}.PacksAndNoRefs.test_it_is_refused_before_anything_is_written_by_the_dry_run_and_the_real_run", "run `doctor`; nothing was changed"),
     ("_tree", "/"): ("concurrent", _SAME_READ),
     ("_packs", "/"): ("concurrent", _SAME_READ),
     ("_refs_of", "does not hold a branch or tag the helper"): ("concurrent", _SAME_READ + "; fix the ref, run again"),
@@ -43,15 +46,12 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("upgrade", "re-raise"): ("concurrent", "the same, when no ticket is there, and for another machine's upgrade going on: the refusal as it was"),
     ("upgrade", "another machine is upgrading this reposi"): ("concurrent", "wait for the other machine"),
     ("upgrade", "; run `git-remote-seafile doctor <url>` "): ("rerun", "an entry whose outcome is unknown: no advice to unlock; `doctor` says whether it landed, the rerun reads it first"),
-    ("_copy_packs_under_new_names", "the server refused to copy the packs ("): ("rerun", "copies again under new names; the originals are untouched"),
-    ("_copy_packs_under_new_names", "the server did not rename a copied pack "): ("rerun", "the copy is in a folder this run made, which a later run sweeps"),
-    ("_copy_packs_under_new_names", "the server refused to move the copied pa"): ("rerun", "the same"),
-    ("_copy_packs_under_new_names", "copied file(s) are not in"): ("rerun", "the same"),
     ("upgrade", "_AlreadyUpgraded()"): ("concurrent", "not a failure: another machine finished first, said as such"),
     ("_take_in", "_AlreadyTakenIn()"): ("concurrent", "not a failure: another machine finished first, said as such"),
     # steps that are safe to run again, and say so
     ("upgrade", "the backup copy could not be made ("): ("rerun", "the message says older versions stay locked out until the upgrade is run again"),
     ("_take_in", "UpgradeError(str(exc))"): ("rerun", "an entry whose outcome is unknown: the rerun reads it first"),
+    ("_copy_packs_under_new_names", "pack file(s) could not be copied to a ne"): ("rerun", "copies again under new names; the originals are untouched, the staging folder is swept later"),
     ("_copy_packs", "the server refused to copy the packs ("): ("rerun", "copies only what is not there yet"),
     ("_copy_packs", "copied file(s) are not in"): ("rerun", "copies only what is not there yet"),
     ("_take_in_payload", "the server refused to copy the large fil"): ("rerun", "copies only what is not there yet"),
@@ -112,7 +112,8 @@ def refusals_after_the_ticket() -> "set[tuple[str, str]]":
 
     for entry in ENTRY_POINTS:
         function = known["upgrade2"][entry]
-        ticket = min(n.lineno for n in ast.walk(function) if isinstance(n, ast.Call) and isinstance(n.func, ast.Attribute) and n.func.attr == "put_ticket")
+        ticket = min(n.lineno for n in ast.walk(function) if isinstance(n, ast.Call) and (
+            (isinstance(n.func, ast.Attribute) and n.func.attr == "put_ticket") or (isinstance(n.func, ast.Name) and n.func.id == "_lock_out")))          # the one step that puts it
         for statement in ast.walk(function):
             if isinstance(statement, ast.Raise) and statement.lineno > ticket:
                 found.add((entry, _message(statement)))

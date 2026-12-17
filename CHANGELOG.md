@@ -83,7 +83,8 @@ After the round-10 review (Gemini; W195 to W201):
 - **Two readers a shipped 0.12.0 could not have been patched out of:** an entry of a newer writer whose `retired` field has another shape, and a list file of a later format, are now "a newer version", not damage.
 - `snapshot --default-excludes`: a folder beside a committed twin whose name differs by case or Unicode form is kept; a nested repository git cannot read means "cannot tell", which keeps.
 - `repair` on a repository a newer version wrote ends in a message, not a traceback; a left-out run no longer hides an error in the exit code; a closed or missing stderr no longer stops a command; `repair --dry-run` says every damage it found.
-- `python tools/gates.py --linux` runs the whole suite on Linux through WSL on the committed tip.
+- `python tools/gates.py --linux` runs the whole suite on Linux through WSL on the committed tip; `--quick` now runs the registers (inventories, message table, mutation rows) too.
+- **Internal, for the next bug:** the copy to a fresh name that large files and old packs both need is one function (`freshcopy.py`); the ticket and the wait are one step (`_lock_out`) for `upgrade` and its take-in; the reading and judging before the ticket is its own function (`_survey`); `upgrade` and `upgrade --all` say their warnings, notes and errors through the report: on stderr, counted by `--exit-warnings` (`upgrade --all` said them on stdout before).
 
 ## [0.12.0rc11] - 2026-12-17
 

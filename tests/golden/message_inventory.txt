@@ -124,6 +124,8 @@ client_dirs.py:_DirectoryMixin._drop_mkdir_copies | Warning | stderr | {} was cr
 client_files.py:_FileOpsMixin.remove_leftover | Note | stderr | a leftover file on the
 config.py:RemoteConfig.load | Warning | stderr | implausible seafile.* config ignored (
 fence2.py:put_back | Note | stderr | {}, so it was left
+freshcopy.py:copy_to_fresh_names | Note | stderr | not every file under {}
+freshcopy.py:copy_to_fresh_names | Note | stderr | {}
 gc2.py:_delete | Note | stdout | {} could not be deleted
 gc2.py:_delete_batches | Note | stdout | {} could not be listed
 gc2.py:_delete_batches | Note | stdout | {} file(s) of {} could
@@ -212,8 +214,6 @@ packs.py:fetch_pack_artifact | Warning | stderr | streaming download of {} faile
 packs.py:record_installed_packs | Warning | stderr | could not record the fetched
 payload2.py:Session.retired_names_for | Warning | stderr | a retired list is damaged
 payload2.py:Session.retired_names_for | Warning | stderr | the retired list {} could
-payload2.py:copy_under_new_names | Note | stderr | not every large file under
-payload2.py:copy_under_new_names | Note | stderr | {}
 push2.py:_build_and_upload | Warning | stderr | the server refused an upload
 push2.py:_max_pack_bytes | Note | stderr | the pack size setting could
 push2.py:_ready_to_write | Note | stderr | {} was missing from this

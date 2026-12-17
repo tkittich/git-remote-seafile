@@ -188,6 +188,15 @@ class CommandReport:
         with self._lock:
             self.facts[key] = value
 
+    def routed(self, text: str, *, plain: str = "say") -> None:
+        """A line from a module that prints for itself (``upgrade``'s progress), put where its words say: ``Warning:`` and ``Error:`` are counted and go to the
+        stream of their level, ``Note:`` to the notes, and any other line to *plain* (``say`` is the answer on stdout; ``note`` keeps progress on stderr).  Round 10, R10-9."""
+        with self._lock:
+            head = text.lstrip()
+            level = "warn" if head.startswith("Warning:") else "error" if head.startswith("Error:") else "note" if head.startswith("Note:") else plain
+            self.observe(text, source=self._routes[level])
+            self._write(level, text, own=False)
+
     def child_line(self, line: str) -> None:
         """A line that arrives from a child process or a module that prints for itself: passed through as it is, and counted by its prefix."""
         with self._lock:

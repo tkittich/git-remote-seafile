@@ -42,7 +42,6 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ('lfs.py', '_classify'): (1, 'not held'),
     ('lfs.py', '_drop_part'): (1, 'nothing'),
     ('packs.py', 'check_remote_has_packs'): (1, 'not held'),
-    ('payload2.py', 'copy_under_new_names'): (2, 'made'),
     ('payload2.py', 'held'): (1, 'not held'),
     ('push2.py', '_packs_hold'): (1, 'not held'),
     ('push2.py', 'upload_pack'): (1, 'not held'),
