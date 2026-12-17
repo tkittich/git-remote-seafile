@@ -346,7 +346,7 @@ def _copy_packs_under_new_names(client: SeafileClient, repo_id: str, base: str, 
     missing = [n for n, s in renamed.items() if there.get(n) != s]
     if missing:
         raise UpgradeError(f"{len(missing)} copied file(s) are not in {PACK2} at their size (for example {missing[0]}); run the command again")
-    if not client.list_dir(repo_id, stage, fresh=True):
+    if client.list_dir_checked(repo_id, stage, fresh=True) == []:          # the folder this run made, empty (a folder that cannot be listed is left as it is)
         client.remove_leftover(repo_id, stage)
     for new in mapping.values():
         (new_packs if new.endswith(".pack") else new_idx)[new] = renamed[new]

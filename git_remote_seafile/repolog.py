@@ -277,6 +277,16 @@ def _refuse_unknown_keys(seq: int, body: "dict[str, Any]") -> None:
         raise NewerFormat(f"log entry {seq} names what the last cleanup saw with fields this version does not know: upgrade git-remote-seafile to use this repository")
 
 
+def _check_extensions(seq: int, body: "dict[str, Any]", newer: bool) -> None:
+    """``x`` is an object wherever it is: in the entry, its packs and indexes; and in the retired records and the seen record, which only writers act on, unless a newer writer made them."""
+    holders = [body, *body["packs"], *body["indexes"]]
+    if not newer:
+        holders += [*body["retired"], *([body["seen"]] if isinstance(body.get("seen"), dict) else [])]
+    for holder in holders:
+        if isinstance(holder, dict) and EXTENSION in holder and not isinstance(holder[EXTENSION], dict):
+            raise LogDamaged(f"log entry {seq} has an extension (x) that is not an object")
+
+
 def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
     """``(id, parent id, state)`` of the bytes stored as entry *seq*.  A later version may store an entry gzip-compressed (a reader of this version inflates it, within ``MAX_ENTRY_BYTES``)."""
     compressed = data[:2] == b"\x1f\x8b"
@@ -314,12 +324,7 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
         if read > READ_SUPPORTED:
             raise NewerFormat(f"log entry {seq} needs a newer git-remote-seafile to be read (it asks for version {read}): upgrade it to use this repository")
         newer = write > WRITE_SUPPORTED          # known before anything else is read: a newer writer's shape of a field only writers act on is not damage, and a reader shipped now cannot be patched (round 10, R10-5)
-        holders = [body, *body["packs"], *body["indexes"]]
-        if not newer:
-            holders += [*body["retired"], *([body["seen"]] if isinstance(body.get("seen"), dict) else [])]
-        for holder in holders:
-            if isinstance(holder, dict) and EXTENSION in holder and not isinstance(holder[EXTENSION], dict):
-                raise LogDamaged(f"log entry {seq} has an extension (x) that is not an object")
+        _check_extensions(seq, body, newer)
         for item in body["retired"] if write <= WRITE_SUPPORTED else ():          # a newer writer's form of the time is not damage: only writers act on it (round 9, Opus F5)
             if "at" in item and (not isinstance(item["at"], int) or isinstance(item["at"], bool) or item["at"] < 0):
                 raise LogDamaged(f"log entry {seq} has a retired record with a time this tool cannot understand ({item['at']!r})")
