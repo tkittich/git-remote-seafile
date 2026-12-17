@@ -46,6 +46,8 @@ def _steady_progress(text: str) -> str:
 
 
 class SnapshotOutcomes(_ReportFixture):
+    maxDiff = None          # a table that differs on another platform shows the whole difference in CI's log
+
     def setUp(self):
         super().setUp()
         # A file just written has ctime == mtime on Linux and macOS, so the run says the volume keeps no change
@@ -74,7 +76,10 @@ class SnapshotOutcomes(_ReportFixture):
         self.assertEqual(seen, table[name])
 
     def _shown(self, text: str) -> str:
-        text = normalise(text).replace(str(self.case), "<case>").replace(self.case.as_posix(), "<case>")
+        text = normalise(text)
+        # The folder by every name the platform gives it: macOS answers /private/var/... for /var/... (a link), Windows a short or long form.
+        for folder in {self.case, self.case.resolve()}:
+            text = text.replace(str(folder), "<case>").replace(folder.as_posix(), "<case>")
         import re
         text = re.sub(r'"seconds": [\d.]+', '"seconds": <n>', text)
         text = re.sub(r"\b\d+(\.\d+)? ?(MiB|KiB|GiB|B)/s\b", "<rate>", text)

@@ -137,6 +137,8 @@ _WRITTEN: "dict[str, dict]" = {}
 
 
 class Outcomes(unittest.TestCase):
+    maxDiff = None          # a table that differs on another platform shows the whole difference in CI's log
+
     @classmethod
     def setUpClass(cls):
         cls.stub = SeafileStub().start()

@@ -8,6 +8,7 @@ from __future__ import annotations
 import contextlib
 import io
 import os
+import time
 import pathlib
 import stat
 import sys
@@ -319,6 +320,14 @@ class CacheTests(StoreCase):
         self.store.get(self.ref())
         self.assertEqual(self.cache.evict(1), [])          # the grace period protects a file just used
         self.assertEqual(len(self.cache.evict(1, grace=0)), 1)
+
+    def test_a_grace_of_none_evicts_a_file_stamped_a_moment_ahead_of_the_clock(self):
+        self.store.put(self.source)
+        self.store.get(self.ref())
+        ahead = time.time() + 5
+        for path, _size, _atime in self.cache.objects():
+            os.utime(path, (ahead, ahead))
+        self.assertEqual(len(self.cache.evict(1, grace=0)), 1)          # Windows rounds a stamp up: it was seen as "used in the future" and kept
 
     @unittest.skipUnless(POSIX, "the file a lock names is checked on POSIX only")
     def test_a_lock_file_that_is_no_longer_the_one_opened_is_not_unlinked(self):

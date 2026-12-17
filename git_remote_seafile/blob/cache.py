@@ -388,7 +388,7 @@ class Cache:
         for path, size, atime in sorted(self.objects(), key=lambda item: item[2]):
             if total <= target:
                 break
-            if now - atime < grace:
+            if grace > 0 and now - atime < grace:          # a file stamped a moment ahead of this clock (Windows rounds up) is not protected by a grace of none
                 continue
             self._drop(path)
             if not path.exists():
