@@ -1889,7 +1889,7 @@ class WarningAndTipTests(_SnapshotFixture):
             self.assertEqual(first_run.reproducible_candidates(self.code), [])
             rc, out, err = self.snapshot("--dry-run", "--default-excludes")
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("keeps '.venv-audit' for this run: the tree could not be looked through", out)
+        self.assertIn("keeps '.venv-audit' for this run: the repositories inside the source could not all be looked through", out)
 
     def test_the_tool_labels_its_messages_in_one_style_and_its_bytes_in_binary_units(self):
         self.assertEqual(snap.human_bytes(1536), "1.5 KiB")
@@ -3575,7 +3575,7 @@ class BareRunTests(_SnapshotFixture):
         from git_remote_seafile.snapshot import embedded
         with mock.patch.object(embedded, "embedded_tracked_paths_walk", return_value=[embedded.CANNOT_TELL]):
             rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes", "--no-push")
-        self.assertIn("Note: --default-excludes keeps 'node_modules' for this run: the repositories inside the source could not all be looked through, so it cannot be told what they track", out + err)
+        self.assertIn("Note: --default-excludes keeps 'node_modules' for this run: the repositories inside the source could not all be looked through (the walk ran out of time, or git would not read one: a Warning above says which), so it cannot be told what they track", out + err)
         self.assertIn("node_modules/pkg/a.js", self.tree())
 
     def test_default_excludes_keep_what_a_repository_two_levels_down_committed(self):
