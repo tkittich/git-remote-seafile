@@ -345,7 +345,8 @@ def save_hash_cache(git_dir: Path, cache: dict[str, dict[str, int | str]]) -> No
 #: Filesystem types whose clock is another machine's.
 _NETWORK_FS_TYPES = frozenset(
     {"nfs", "nfs4", "cifs", "smb3", "smbfs", "afpfs", "webdav", "9p", "davfs", "fuse.sshfs",
-     "fuse.rclone", "macfuse", "osxfuse"}
+     "fuse.rclone", "macfuse", "osxfuse", "vboxsf", "vmhgfs", "fuse.vmhgfs-fuse", "virtiofs", "prl_fs", "fuse.prl_fsd", "ceph", "fuse.ceph", "glusterfs", "fuse.glusterfs",
+     "lustre", "gpfs", "fuse.s3fs", "fuse.gcsfuse"}
 )
 #: A share whose clock is *ahead* by less than this is treated as in step: its
 #: files then look newer than they are, which only costs a rehash.

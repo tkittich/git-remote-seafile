@@ -57,6 +57,44 @@ class TheLogFolderIsGone(unittest.TestCase):
         listed = run_git(["ls-remote", URL], other, self.env, check=False)
         self.assertNotEqual(listed.returncode, 0)
 
+    def test_a_repository_made_in_format_2_without_its_log_is_not_a_new_one(self):
+        """No marker and no set-aside folder: the packs a later push uploaded carry a start number above 0, which only a writer that saw entry 0 can have."""
+        self.stub.reset()
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        files = self.stub.files.setdefault(rid, {})
+        src = init_repo(self.work / "native", self.env)
+        run_git(["remote", "add", "origin", URL], src, self.env)
+        for i in range(3):
+            commit_file(src, f"f{i}.txt", f"{i}\n", f"c{i}", self.env)
+            run_git(["push", "origin", "main"], src, self.env)
+        for key in [k for k in files if k.startswith(f"{REPO}/log/")]:
+            del files[key]
+        other = init_repo(self.work / "other2", self.env)
+        commit_file(other, "o.txt", "other\n", "never saw the log", self.env)
+        run_git(["remote", "add", "origin", URL], other, self.env)
+        done = run_git(["push", "origin", "main:fresh"], other, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("a log was here and is gone", done.stdout + done.stderr)
+
+    def test_the_retry_of_a_first_push_that_stopped_goes_on(self):
+        """A first push leaves its packs (start 0), list files and the marker before entry 0: none of that is proof of a log."""
+        self.stub.reset()
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        files = self.stub.files.setdefault(rid, {})
+        src = init_repo(self.work / "first", self.env)
+        commit_file(src, "a.txt", "one\n", "first", self.env)
+        run_git(["remote", "add", "origin", URL], src, self.env)
+        run_git(["push", "origin", "main"], src, self.env)
+        for key in [k for k in files if k.startswith(f"{REPO}/log/")]:
+            del files[key]          # as if the push had stopped before entry 0
+        retry = init_repo(self.work / "retry", self.env)          # a machine that never saw entry 0, as the retry of a push that did not get that far would be
+        commit_file(retry, "a.txt", "one\n", "first again", self.env)
+        run_git(["remote", "add", "origin", URL], retry, self.env)
+        done = run_git(["push", "origin", "main"], retry, self.env, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
     def test_a_repository_that_never_had_a_log_is_still_new(self):
         self.stub.reset()
         other = init_repo(self.work / "fresh", self.env)

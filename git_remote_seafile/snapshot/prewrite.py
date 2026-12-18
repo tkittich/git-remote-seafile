@@ -564,7 +564,8 @@ def lstat_says(path: Path) -> str:
 
 
 def links_leaving_the_source(git_dir: Path, work_tree: Path) -> list[str]:
-    """Captured symlinks to a folder outside the source: the link is stored, nothing under it."""
+    """Captured symlinks to something outside the source, a folder or a file: the link is stored, nothing under it (a dotfile tree or a monorepo that links a shared file in from elsewhere
+    is who this tells; round 12, P3-3: only folders were)."""
     from . import payload_restore
     inside = os.path.join(os.path.realpath(work_tree), "")
     found: list[str] = []
@@ -572,6 +573,6 @@ def links_leaving_the_source(git_dir: Path, work_tree: Path) -> list[str]:
         if entry.startswith("120000 "):
             path = entry.split("\t", 1)[1]
             full = payload_restore.extended_path(work_tree / path)
-            if os.path.isdir(full) and not os.path.join(os.path.realpath(work_tree / path), "").startswith(inside):
+            if os.path.exists(full) and not os.path.join(os.path.realpath(work_tree / path), "").startswith(inside):          # a dangling link holds no content: the link is all there is
                 found.append(path)
     return found

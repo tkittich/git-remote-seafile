@@ -176,7 +176,9 @@ def _sha256_file(
         # A file another process holds open exclusively (a database, a GIS
         # project on Windows) cannot be read; a backup that skipped it quietly
         # would be worse than one that stops and says which.
-        raise common.SnapshotError(f"cannot read {path}: {exc}") from None
+        # Said as git's own refusal is (round 11b, B3; round 12, P3-7: the hasher meets a payload-sized file first and said "cannot read \\?\...: [Errno 13]" and nothing to do).
+        raise common.SnapshotError(f"{path} could not be read ({exc.strerror or type(exc).__name__}): another program may hold it open, or this account may not read it. Nothing was snapshotted. "
+                                   f"Close what holds it and run again, or leave it out on purpose with --exclude '{path}'.") from None
     return digest.hexdigest()
 
 

@@ -191,6 +191,18 @@ def inline_embedded_repositories(
     return report
 
 
+def not_repositories(work_tree: Path, report: "list[tuple[str, int]]") -> list[tuple[str, int]]:
+    """The entries of *report* whose ``.git`` is a folder that holds no ``HEAD``: somebody's own folder, not a repository (``notes/.git/todo.txt``).  Git never stores a path with a ``.git``
+    component, so what is in it is **not in the snapshot**, and the note about a repository's history was not true of it (round 12, P3-8)."""
+    from . import payload_restore
+    found = []
+    for path, count in report:
+        dot_git = payload_restore.extended_path(work_tree / path / ".git")
+        if os.path.isdir(dot_git) and not os.path.lexists(os.path.join(dot_git, "HEAD")):
+            found.append((path, count))
+    return found
+
+
 def embedded_note(report: list[tuple[str, int]]) -> str:
     """The notice printed when embedded repositories were captured as plain files."""
     lines = [

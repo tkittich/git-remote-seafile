@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Any
@@ -127,18 +128,24 @@ def read_log(helper: Any) -> "repolog.Head | None":
 
 
 def _a_log_was_here(client: Any, repo_id: str, repo_path: str) -> "str | None":
-    """What shows that a repository with no ``log/`` folder had one (round 12, P1-3; class D: "no log" read as "a new repository"): the marker an upgrade leaves, a folder the upgrade set
-    aside, a list file.  Only what no failed first push can leave: orphan packs prove nothing (a first push that stopped leaves them, and its retry must go on)."""
-    from . import fence2
+    """What shows that a repository with no ``log/`` folder had one (round 12, P1-3; class D: "no log" read as "a new repository").
+
+    Only what a first push that stopped cannot leave: orphan packs, list files and the fence marker all appear before entry 0 is written, and the retry of such a push must go on.  What
+    cannot: a folder an upgrade set aside, and a name that carries a start number above 0 (a writer takes its start from the log's top, so entry 0 existed when it uploaded)."""
     base = repo_path.rstrip("/")
     names = [str(e.get("name")) for e in (client.list_dir_checked(repo_id, base or "/", fresh=True) or []) if isinstance(e, dict)]
     if any(n.startswith("refs.pre2-") for n in names):
         return "a folder an upgrade set aside is beside it"
-    if "lists2" in names and client.list_dir_checked(repo_id, f"{base}/lists2", fresh=True):
-        return "its list files are there"
-    if "refs" in names and any(fence2.is_marker(str(e.get("name"))) for e in (client.list_dir_checked(repo_id, f"{base}/refs/heads", fresh=True) or []) if isinstance(e, dict)):
-        return "the marker of an upgraded repository is there"
+    for folder, what in (("objects/pack2", "packfiles"), ("lists2", "list files")):
+        if folder.split("/")[0] in names or folder == "objects/pack2":
+            for e in client.list_dir_checked(repo_id, f"{base}/{folder}", fresh=True) or []:
+                match = _STARTED_AT.search(str(e.get("name")) if isinstance(e, dict) else "")
+                if match and int(match.group(1)) > 0:
+                    return f"{what} are there that a later writer made (entry {match.group(1)} or later existed)"
     return None
+
+
+_STARTED_AT = re.compile(r"-(\d+)-[0-9a-f]{8}(?:\.pack|\.idx)?$")
 
 
 def accept_rollback(helper: Any) -> str:

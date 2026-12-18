@@ -363,14 +363,22 @@ def run_command(args: argparse.Namespace) -> int:
             stage.suggest_excludes(git_dir, source, excluded, remember=not getattr(args, "dry_run", False))
 
             if embedded_report:
-                print(embedded.embedded_note(embedded_report))
+                folders = embedded.not_repositories(source, embedded_report)
+                if folders:
+                    sys.stderr.write("Warning: " + ", ".join(f"{path}/.git" for path, _count in folders[:5]) + (" and more" if len(folders) > 5 else "")
+                                     + " is a folder named .git that holds no repository, and git never stores anything under a name like that: what is in it is NOT in the snapshot. "
+                                     "Rename the folder, or keep those files elsewhere.\n")
+                    sys.stderr.flush()
+                shown = [item for item in embedded_report if item not in folders]
+                if shown:
+                    print(embedded.embedded_note(shown))
 
             outside = prewrite.links_leaving_the_source(git_dir, source)
             if outside:
-                print(f"\nNote: {len(outside)} link(s) point at a folder outside the source. The link is "
+                print(f"\nNote: {len(outside)} link(s) point at a file or folder outside the source. The link is "
                       "stored, what it points at is NOT:\n  " + "\n  ".join(outside[:10])
                       + (f"\n  ... and {len(outside) - 10} more" if len(outside) > 10 else "")
-                      + "\nSnapshot that folder on its own, or move it inside the source.", flush=True)
+                      + "\nSnapshot what they point at on its own, or move it inside the source.", flush=True)
 
             gitlinks = stage.find_gitlinks(git_dir, source, tree)
             if gitlinks:

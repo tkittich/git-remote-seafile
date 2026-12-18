@@ -271,7 +271,7 @@ class VaultLock:
         mine = machine_token()
         return len(parts) > 3 and mine is not None and not lock_from_here(parts[3], mine)
 
-    def _remove_if_still(self, holder: tuple[str, int, str | None]) -> bool:
+    def _remove_if_still(self, holder: "tuple[str, int, str | None] | None") -> bool:
         """Remove the lock file only if it is still the one that was judged dead.
 
         Two runs that start together over one stale lock both read the dead holder; the first reclaims
@@ -279,6 +279,9 @@ class VaultLock:
         and both held the lock (POSIX; review c305b0a fable-S1-8).  The file is moved aside by an atomic
         rename, read again, and deleted only if it still names the dead holder; otherwise it is linked
         back and the reclaim is refused.  A sharing violation is a "not this time", not a crash.
+
+        *holder* ``None`` is a file that was judged **unparseable and old enough**: it is deleted only if, moved aside, it is still unparseable and still that old (round 12, P3-9: that
+        branch deleted by name after its age check, so two runs over an empty stale lock both held it on POSIX).
         """
         aside = self.path.with_name(f"{self.path.name}.stale.{os.getpid()}")
         try:
@@ -287,7 +290,10 @@ class VaultLock:
             return False
         try:
             text = aside.read_text(encoding="utf-8", errors="replace").strip().split()
-            same = len(text) >= 2 and (text[0], int(text[1]), text[2] if len(text) > 2 else None) == holder
+            if holder is None:
+                same = (len(text) < 2 or not text[1].isdigit()) and time.time() - aside.stat().st_mtime >= common._UNPARSEABLE_LOCK_GRACE_SECONDS
+            else:
+                same = len(text) >= 2 and (text[0], int(text[1]), text[2] if len(text) > 2 else None) == holder
         except (OSError, ValueError):
             same = False
         if not same:
@@ -318,13 +324,7 @@ class VaultLock:
                 return False
             if age < common._UNPARSEABLE_LOCK_GRACE_SECONDS:
                 return False
-            try:
-                self.path.unlink()
-            except OSError:
-                # Not just FileNotFoundError: a Windows scanner holding a
-                # transient read lock raises PermissionError, and crashing the
-                # reclaim over it would defeat the point of reclaiming.  Leave
-                # the file; the next run tries again.
+            if not self._remove_if_still(None):          # a Windows scanner's transient read lock is a "not this time": the next run tries again
                 return False
             print("reclaiming an unparseable lock file left behind earlier "
                   f"(that run is gone): {self.path}")

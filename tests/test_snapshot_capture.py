@@ -176,6 +176,22 @@ class ResumedRestoreTests(_Fixture):
         self.assertNotIn("is complete", out)
         self.assertFalse((into / "notes.txt").exists())
 
+    def test_links_written_as_text_end_a_continued_restore_as_they_end_a_fresh_one(self):
+        """Round 12, P3-5: the fresh ending exited 0 ("verified ... for the files written"), the continued one exited 3 ("is not complete") for the same fact."""
+        into = self._failed_restore()
+        snap.payload_restore.in_restored(into, "config", snap.payload_restore._AS_TEXT_MARK, "1 symbolic link(s) written as text files")
+        rc, out, err, _ = self.restore("partial")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("Warning: the first run wrote 1 symbolic link(s) written as text files", out)
+        self.assertIn("is complete", out)
+
+    def test_the_advice_for_a_link_written_as_text_follows_what_this_account_can_do(self):
+        from git_remote_seafile.snapshot import restore_names
+        said = restore_names.links_as_text_advice(windows=True, links_work_here=True)
+        self.assertIn("core.symlinks", said)
+        self.assertNotIn("Developer Mode", said)
+        self.assertIn("Developer Mode", restore_names.links_as_text_advice(windows=True, links_work_here=False))
+
     def test_a_continued_restore_that_cannot_compare_does_not_call_itself_complete(self):
         self._failed_restore()
         real = snap.payload_restore.in_restored
@@ -384,9 +400,46 @@ class CaptureTests(_Fixture):
             self.skipTest("symlinks need a privilege here")
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
-        self.assertIn("point at a folder outside the source", out)
+        self.assertIn("point at a file or folder outside the source", out)
         self.assertIn("Photos", out)
         self.assertNotIn("  again", out)
+
+    def test_a_payload_sized_file_held_open_says_what_to_do_as_git_does_for_a_small_one(self):
+        """Round 12, P3-7: the payload hasher meets the file first and said "cannot read ...: [Errno 13]" with no next step."""
+        target = self.src / "db.sqlite"
+        target.write_bytes(b"x" * 10)
+        with unittest.mock.patch("builtins.open", side_effect=PermissionError(13, "Permission denied")), self.assertRaises(snap.SnapshotError) as caught:
+            snap.payload_upload._sha256_file(target)
+        said = str(caught.exception)
+        self.assertIn("another program may hold it open", said)
+        self.assertIn("--exclude", said)
+        self.assertNotIn("Errno", said)
+
+    def test_a_folder_named_dot_git_that_is_no_repository_is_not_called_one(self):
+        """Round 12, P3-8: git never stores a path under ``.git``, so ``notes/.git/todo.txt`` is not saved, and the run called it a repository whose history was left out."""
+        self.write("inside/a.txt")
+        (self.src / "notes" / ".git").mkdir(parents=True)
+        (self.src / "notes" / ".git" / "todo.txt").write_text("buy milk\n", encoding="utf-8")
+        (self.src / "notes" / "keep.txt").write_text("kept\n", encoding="utf-8")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("Warning: notes/.git is a folder named .git that holds no repository", err)
+        self.assertIn("NOT in the snapshot", err)
+        self.assertNotIn("embedded git repositories", out)
+
+    def test_a_link_to_a_file_outside_the_source_is_said_too(self):
+        """Round 12, P3-3: only folders were told, and a dotfile tree that links a shared file in kept a link and no content, in silence."""
+        outside = self.case / "shared.yml"
+        outside.write_text("shared: true\n", encoding="utf-8")
+        self.write("inside/a.txt")
+        try:
+            os.symlink(outside, self.src / "config.yml")
+        except (OSError, NotImplementedError):
+            self.skipTest("symlinks need a privilege here")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("point at a file or folder outside the source", out)
+        self.assertIn("config.yml", out)
 
 
 class RestoreTests(_Fixture):

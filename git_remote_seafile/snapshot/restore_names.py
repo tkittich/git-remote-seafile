@@ -30,12 +30,29 @@ def link_text_equal(blob: bytes, actual: bytes, *, windows: "bool | None" = None
 
 
 
-def links_as_text_advice(windows: "bool | None" = None) -> str:
+def can_make_links(folder: Path) -> bool:
+    """Whether this account can create a symbolic link in *folder* (measured: Windows with Developer Mode on can, and then git's own ``core.symlinks`` is the reason a link became a text file)."""
+    probe = folder / f".grs-link-probe-{os.getpid()}"
+    try:
+        os.symlink("target", probe)
+    except (OSError, NotImplementedError):
+        return False
+    try:
+        os.unlink(probe)
+    except OSError:
+        pass
+    return True
+
+
+def links_as_text_advice(windows: "bool | None" = None, links_work_here: "bool | None" = None) -> str:
     """What to do about symbolic links a restore could only write as text files.
 
     On Windows a link needs Developer Mode; on a FAT, exFAT or NTFS volume under Linux or
     macOS the volume itself cannot hold one, and Developer Mode is no advice (ROADMAP Z44).
+    Where links can be made (*links_work_here*) the lever is git's setting, not the machine's (round 12, P3-5: "Turn on Developer Mode" was printed with it on).
     """
+    if links_work_here:
+        return "This account can make links here, so git was told not to: run 'git config --global core.symlinks true' and restore into an empty folder again to get real links"
     if os.name == "nt" if windows is None else windows:
         return "Turn on Developer Mode, or restore on Linux or macOS, to get real links"
     return "Restore onto a Linux or macOS file system (not FAT, exFAT or NTFS) to get real links"

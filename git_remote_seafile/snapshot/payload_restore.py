@@ -201,6 +201,8 @@ _PENDING_MARK = "seafilesnapshot.restorepending"
 _LEFT_OUT_MARK = "seafilesnapshot.restoreleftout"
 #: set beside it when something is not on the disk at all (a link written as its text is): the continued run's exit status says so too
 _NOT_ON_DISK_MARK = "seafilesnapshot.restorenotondisk"
+#: links written as text: said again by the run that continues, as a Warning, and no reason for "not complete" (the fresh run does not count them either: round 12, P3-5)
+_AS_TEXT_MARK = "seafilesnapshot.restoreastext"
 
 
 class RestoreRefused(common.SnapshotError):
@@ -227,11 +229,12 @@ def mark_restore_pending(into: Path, rev: str, unholdable: int = 0, as_text: int
     sha = in_restored(into, "rev-parse", "--verify", f"{rev}^{{commit}}")
     left_out = [text for count, text in (
         (unholdable, f"{unholdable} file(s) whose names this volume cannot hold"),
-        (as_text, f"{as_text} symbolic link(s) written as text files"),
         (names_differ, "name(s) that were not restored as named"),
     ) if count]
     if sha and left_out:
         in_restored(into, "config", _LEFT_OUT_MARK, "; ".join(left_out))
+    if sha and as_text:
+        in_restored(into, "config", _AS_TEXT_MARK, f"{as_text} symbolic link(s) written as text files")
     if sha and (unholdable or names_differ):
         in_restored(into, "config", _NOT_ON_DISK_MARK, "true")
     if not sha or in_restored(into, "config", _PENDING_MARK, sha) is None:
@@ -246,6 +249,7 @@ def clear_restore_pending(into: Path) -> None:
         return
     in_restored(into, "config", "--unset", _LEFT_OUT_MARK)       # absent unless something was left out
     in_restored(into, "config", "--unset", _NOT_ON_DISK_MARK)
+    in_restored(into, "config", "--unset", _AS_TEXT_MARK)
     if in_restored(into, "config", "--unset", _PENDING_MARK) is None:
         print(f"Warning: could not clear {_PENDING_MARK} in {into}; running this restore again "
               "would check the large files once more.", flush=True)
@@ -273,6 +277,7 @@ def _require_same_restore(remote: str, into: Path, sha: str, wanted: "str | None
 def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
     """Say what is not as the snapshot has it; True when something was left out."""
     left_out = in_restored(into, "config", "--local", "--get", _LEFT_OUT_MARK)
+    as_text = in_restored(into, "config", "--local", "--get", _AS_TEXT_MARK)
     not_on_disk = in_restored(into, "config", "--local", "--get", _NOT_ON_DISK_MARK)
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
@@ -289,6 +294,8 @@ def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
     clear_restore_pending(into)
     if left_out:
         print(f"\nWarning: the first run could not restore everything: {left_out}.", flush=True)
+    if as_text:          # a Warning as in the fresh run, and as there not a reason for "not complete": the files are on the disk
+        print(f"\nWarning: the first run wrote {as_text}.", flush=True)
     whole = not (left_out or not_on_disk or changed or diff is None or skipped)
     print(f"restore of {sha[:12]} into {into} is complete" if whole else
           f"restore of {sha[:12]} into {into} is not complete: see the warnings above")

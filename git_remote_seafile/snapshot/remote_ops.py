@@ -302,6 +302,8 @@ def push_snapshot(
                 # vault is ahead: snapshots taken under --no-push) is not a race, and re-parenting
                 # on it dropped those snapshots from the vault and the remote, with exit 0
                 # (review dfd2269, fable-E1).  Any other relation is left to the rollback.
+                if tip and tip != base:
+                    why = "diverged"          # said before the steps that can fail: whatever fails next, the remote is not where this run started it (round 12, P3-6)
                 if tip and tip != base and (base is None or branches.is_ancestor(git_dir, work_tree, base, tip)):
                     print(
                         f"remote moved to {tip[:12]}; re-parenting the snapshot "
@@ -312,8 +314,6 @@ def push_snapshot(
                     current, base = rebased, tip
                     why = "moved"
                     continue
-                if tip and tip != base:
-                    why = "diverged"
             break
     except common.SnapshotError as retry_failure:
         # A failure while re-parenting (the fetch, commit-tree, or the branch

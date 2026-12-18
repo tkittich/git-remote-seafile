@@ -1254,6 +1254,32 @@ class PushRaceTests(_SnapshotFixture):
         self.assertIn("did not take it", err)
         self.assertNotIn("moved during the retry", err)
 
+    def test_a_push_the_remote_moved_under_is_not_called_unchanged_when_a_local_step_then_fails(self):
+        """Round 12, P3-6: another snapshot landed, then git could not compare the two tips; the closing words said "the remote was not changed"."""
+        self.snapshot("--remote", str(self.remote))
+        r = _git(self.remote, "rev-parse", BRANCH).stdout.strip()
+        _git(self.tmp, "clone", "-q", "-b", BRANCH, str(self.remote), str(self.vault))
+        (self.code / "b.txt").write_bytes(b"b\n")
+        _git(self.remote, "config", "user.name", "Other")
+        _git(self.remote, "config", "user.email", "other@example.com")
+        real_git = snap.git
+        state = {"raced": False}
+
+        def racing_git(git_dir, work_tree, args, **kwargs):
+            if args and args[0] == "push" and not state["raced"]:
+                state["raced"] = True
+                tree = _git(self.remote, "rev-parse", f"{r}^{{tree}}").stdout.strip()
+                rival = _git(self.remote, "commit-tree", tree, "-p", r, "-m", "rival").stdout.strip()
+                _git(self.remote, "update-ref", f"refs/heads/{BRANCH}", rival)
+            return real_git(git_dir, work_tree, args, **kwargs)
+
+        with unittest.mock.patch.object(snap.gitrun, "git", racing_git), \
+                unittest.mock.patch.object(snap.branches, "is_ancestor", side_effect=snap.SnapshotError("git could not compare")):
+            rc, _, err = self.snapshot("--remote", str(self.remote))
+        self.assertEqual(rc, 1, err)
+        self.assertNotIn("was not changed", err)
+        self.assertIn("may be ahead or on another line", err)
+
     def test_a_branch_deleted_on_the_remote_is_recreated_with_a_warning(self):
         """Opus round 1 (limit k): a scheduled job must not bring back a branch someone deleted without saying so."""
         rc, _, err = self.snapshot("--remote", str(self.remote))
@@ -2322,6 +2348,18 @@ class StaleLockTests(_SnapshotFixture):
         rc, out, err = self.snapshot("--dry-run")
         self.assertEqual(rc, 0, err)
         self.assertIn("unparseable lock", out)
+
+    def test_an_unparseable_lock_that_another_run_took_meanwhile_is_not_removed(self):
+        """Round 12, P3-9: the age was judged, then the file was deleted by name; a run that had reclaimed and taken the lock in between lost it, and both held it."""
+        self.snapshot()
+        mine = snap.VaultLock(self.vault / ".git")
+        path = mine.path
+        path.write_bytes(b"")
+        old = time.time() - (snap._UNPARSEABLE_LOCK_GRACE_SECONDS + 5)
+        os.utime(path, (old, old))
+        path.write_text(f"{socket.gethostname()} {os.getpid()}", encoding="utf-8")          # the other run took the lock after this one judged it empty and old
+        self.assertFalse(mine._remove_if_still(None))
+        self.assertEqual(path.read_text(encoding="utf-8"), f"{socket.gethostname()} {os.getpid()}", "the other run's lock is still there")
 
     @unittest.skipUnless(os.name == "nt", "exercises the Win32 API directly")
     def test_an_access_denied_process_is_not_declared_dead(self):

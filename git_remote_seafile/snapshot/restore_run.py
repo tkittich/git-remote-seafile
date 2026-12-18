@@ -663,7 +663,7 @@ def _restore(
         print(
             f"\nWarning: {len(as_text)} symbolic link(s) in this snapshot were written as text files "
             f"holding their target, because this machine cannot create links (core.symlinks is "
-            f"false):\n{shown}{more}\n{restore_names.links_as_text_advice()}; "
+            f"false):\n{shown}{more}\n{restore_names.links_as_text_advice(links_work_here=restore_names.can_make_links(into))}; "
             "everything else was restored and is verified below."
         )
         mismatched = [path for path in mismatched if path not in set(as_text)]
