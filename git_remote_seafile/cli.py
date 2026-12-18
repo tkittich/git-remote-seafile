@@ -1172,9 +1172,6 @@ def main() -> int:
     traceback (review dfd2269, fable-B8).  The ``finally`` blocks, a lock release among them, run
     before this catches it.
     """
-    nothing_to_write_to = sys.stdout is None          # Python starts so with fd 1 closed (``>&-``), pythonw or a service: the words go nowhere and the run goes on, as for stderr (round 12, P2-10)
-    if nothing_to_write_to:
-        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - closed below
     try:
         with stderr_may_close():
             return _main()
@@ -1186,10 +1183,6 @@ def main() -> int:
         # this line a push cut off by a timeout ends with no output at all.
         sys.stderr.write(f"\nError: stopped by a termination signal (exit status {stop.code}).\n")
         raise
-    finally:
-        if nothing_to_write_to:
-            sys.stdout.close()
-            sys.stdout = None
 
 
 #: Set across the restart below; holds the PYTHONUTF8 the caller had.

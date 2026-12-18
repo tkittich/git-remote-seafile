@@ -26,6 +26,30 @@ class NoStdout(unittest.TestCase):
             self.assertIsNone(sys.stdout)
         self.assertEqual(seen, [True])
 
+    def test_every_entry_point_has_the_one_place_that_answers_for_a_missing_stdout(self):
+        """Round 12, P5-8: P2-10 was fixed in ``cli.main`` only; ``sfblob`` and ``git seafile-snapshot --json`` died on their first ``print``."""
+        from git_remote_seafile.blob import overlay_cli
+        from git_remote_seafile.report import stderr_may_close
+        from git_remote_seafile.snapshot import cli as snapshot_cli
+
+        for entry in (overlay_cli.main, snapshot_cli.main):
+            with self.subTest(entry=entry.__module__):
+                self.assertTrue(hasattr(entry, "__wrapped__"), "the entry point is wrapped by stderr_may_close")
+        with patch.object(sys, "stdout", None):
+            with stderr_may_close():
+                print("goes nowhere")
+                self.assertIsNotNone(sys.stdout)
+            self.assertIsNone(sys.stdout)
+
+    def test_a_machine_without_git_is_told_so_in_words(self):
+        """Round 12, P5-13: "[WinError 2]" and, in ``sfblob``, "close what holds it"."""
+        from git_remote_seafile import git_util
+        with patch("git_remote_seafile.git_util.subprocess.Popen", side_effect=FileNotFoundError(2, "The system cannot find the file specified")):
+            with self.assertRaises(git_util.GitError) as caught:
+                git_util.run_git(["--version"])
+        self.assertIn("git is not installed, or is not on PATH", str(caught.exception))
+        self.assertIsInstance(caught.exception, OSError)
+
 
 if __name__ == "__main__":
     unittest.main()

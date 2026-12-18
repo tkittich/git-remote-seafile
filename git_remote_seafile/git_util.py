@@ -20,6 +20,11 @@ class GitError(Exception):
     pass
 
 
+class GitNotFound(GitError, FileNotFoundError):
+    """``git`` could not be started at all (not installed, or not on ``PATH``).  Both kinds, so a caller that catches ``OSError`` or ``GitError`` still does, and the words say what is missing
+    instead of a bare "[WinError 2]" (round 12, P5-13)."""
+
+
 #: Default ceiling, in seconds, for one git subprocess.  Generous enough for any
 #: legitimate local operation -- a `pack-objects` over a large repository is
 #: minutes, not hours -- while still bounding the two ways a git child can hang
@@ -169,13 +174,16 @@ def _communicate(
     a lease holder keeps renewing while git computes; a callback that raises
     ends the wait with the child killed, because the holder has withdrawn.
     """
-    proc = subprocess.Popen(
-        cmd,
-        stdin=subprocess.PIPE if input_bytes is not None else None,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        env=env,
-    )
+    try:
+        proc = subprocess.Popen(
+            cmd,
+            stdin=subprocess.PIPE if input_bytes is not None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            env=env,
+        )
+    except FileNotFoundError as exc:
+        raise GitNotFound(f"{cmd[0]!r} could not be started: git is not installed, or is not on PATH ({exc}). Install git, or put its folder on PATH, and run the command again") from None
     if renew is None:
         try:
             out, err = proc.communicate(input=input_bytes, timeout=timeout)

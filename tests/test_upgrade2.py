@@ -257,6 +257,15 @@ class UpgradeTests(UpgradeCase):
         self.assertIn("recorded as broken", done.stdout)
         self.assertTrue(self.head().state.broken)
 
+    def test_a_branch_that_names_a_tree_is_recorded_as_broken_as_a_push_would_refuse_it(self):
+        """Round 12, P5-6: "a branch is a commit" (P1-1) was kept by the push only; ``upgrade`` carried a tree branch into entry 0, and every mirror clone failed on it."""
+        tree = self.sha("HEAD^{tree}")
+        self.client.upload_file(self.rid, f"{REPO}/refs/heads", "treebranch", (tree + "\n").encode(), replace=True)
+        done = self.upgrade()
+        self.assertIn("refs/heads/treebranch", self.head().state.broken)
+        self.assertNotIn("refs/heads/main", self.head().state.broken)
+        self.assertIn("recorded as broken", done.stdout)
+
     def test_an_upgrade_that_has_no_room_for_the_packs_does_not_start_and_moves_nothing(self):
         """Surviving mutation M5 of the second round: the low-disk guard."""
         said: "list[str]" = []
@@ -645,16 +654,36 @@ class TheRenameOfRefs(UpgradeCase):
         real = upgrade2._rename_refs
         other: list[str] = []
 
-        def after_another_machine_did_it(client, repo_id, base, facts=None):
+        def after_another_machine_did_it(client, repo_id, base, facts=None, overtaken=None):
             if not other:          # machine B's whole upgrade runs, then A's rename finds nothing to move
                 other.append("started")
                 upgrade2.upgrade(client, repo_id, base, say=lambda t: None, sleep=lambda s: None, no_backup=True)
-            return real(client, repo_id, base, facts)
+            return real(client, repo_id, base, facts, overtaken)
 
         with patch.object(upgrade2, "_rename_refs", after_another_machine_did_it):
             said = upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None, no_backup=True)
         self.assertIn("Another machine finished the upgrade first", said)
         self.assertIn("refs/heads/main", self.head().state.refs)
+
+    def test_a_rename_the_server_refused_because_another_machine_moved_refs_first_does_not_tell_this_one_to_lift_the_ticket(self):
+        """Round 12, P5-4 (V2): B's rename landed first, A's answered 404, and A said "delete the ticket" while B was in the middle of its upgrade."""
+        from unittest.mock import patch
+        from git_remote_seafile import upgrade2
+        from git_remote_seafile.client import SeafileAPIError
+        real = self.client.rename_dir
+        done: list[str] = []
+
+        def b_moved_it_first(repo_id, path, new_name):
+            if not done:
+                done.append("b")
+                real(repo_id, path, "refs.pre2-bbbbbbbb")          # the other machine's rename, and its own ticket's window is still open
+            raise SeafileAPIError("404 not found")
+
+        with patch.object(self.client, "rename_dir", b_moved_it_first), self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None, no_backup=True)
+        said = str(caught.exception)
+        self.assertIn("another machine is upgrading this repository now", said)
+        self.assertNotIn("delete", said, "the ticket is the other machine's")
 
 
 def repolog_list(client, rid, state):

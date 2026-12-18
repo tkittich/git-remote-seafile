@@ -321,12 +321,19 @@ def _reader_left(exc: OSError) -> bool:
 
 @contextmanager
 def stderr_may_close() -> "Iterator[None]":
-    """For a command's entry point: every write to stderr inside survives a closed pipe."""
+    """For a command's entry point: every write to stderr inside survives a closed pipe, and a missing stdout (``>&-``, pythonw, a service: Python starts with ``None``) is a place the words go
+    nowhere and the run goes on (round 12, P2-10 for ``git-remote-seafile``, P5-8 for ``sfblob`` and ``git seafile-snapshot``: one place for every entry point)."""
     real = sys.stderr
     sys.stderr = cast(TextIO, _ReaderMayLeave(real if real is not None else io.StringIO()))          # no stderr at all (pythonw, a service): the words go nowhere, the run goes on
+    real_out = sys.stdout
+    if real_out is None:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - closed below
     try:
         yield
     finally:
+        if real_out is None:
+            sys.stdout.close()
+            sys.stdout = real_out
         sys.stderr = real
 
 

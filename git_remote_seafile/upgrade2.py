@@ -147,6 +147,21 @@ class _Walk:
             return []
         return sorted(name for name, sha in refs.items() if not walks([sha]))
 
+    def not_a_commit(self, refs: "dict[str, str]") -> list[str]:
+        """The branches (``refs/heads/``) that name an object that is not a commit: a tree or a tag object.  Push refuses such a branch (round 12, P1-1), and ``clone --mirror`` fails on one
+        (``trying to write non-commit object to branch``), so one an old client had made is recorded as broken, as a ref missing objects is (round 12, P5-6).  An object that cannot be read
+        is ``incomplete``'s business, not this one's."""
+        if self.bare is None:
+            return []
+        found = []
+        for name, sha in sorted(refs.items()):
+            if not name.startswith("refs/heads/"):
+                continue
+            done = run_git_checked(["-C", str(self.bare), "cat-file", "-t", sha], self.env, text=True, capture_output=True, check=False)
+            if done.returncode == 0 and done.stdout.strip() != "commit":
+                found.append(name)
+        return found
+
     def is_ancestor(self, older: str, newer: str) -> bool:
         if self.bare is None:
             return False
@@ -482,9 +497,10 @@ def _object_format(refs: "dict[str, str]", packs: "dict[str, int]") -> str:
     return "sha1"
 
 
-def _rename_refs(client: SeafileClient, repo_id: str, base: str, facts: "_Facts | None" = None) -> "str | None":
+def _rename_refs(client: SeafileClient, repo_id: str, base: str, facts: "_Facts | None" = None, overtaken: "Callable[[], None] | None" = None) -> "str | None":
     """Move ``refs/`` out of the way under a name never used, unless it holds only the marker; return the new name.  *facts* learns that the branch files moved only once that is
-    seen (or cannot be told after a failed request): a refused rename moved nothing, and the note must not say so (round 12, P2-5)."""
+    seen (or cannot be told after a failed request): a refused rename moved nothing, and the note must not say so (round 12, P2-5).  *overtaken* is asked when the rename did not happen: another machine
+    that moved ``refs/`` first is the likely reason, and the refusal must not tell this one to lift a ticket that is not its own (round 12, P5-4)."""
     root = _names(client, repo_id, base)
     if "refs" not in root:
         return None
@@ -501,6 +517,8 @@ def _rename_refs(client: SeafileClient, repo_id: str, base: str, facts: "_Facts 
                 facts.refs_moved = True          # cannot tell: the note that says "finish the upgrade" is the one that is safe when it did move
             raise UpgradeError(f"the server did not answer the move of refs/ ({exc}) and it cannot be told whether it was done; run the upgrade again") from exc
         if not moved_anyway:
+            if overtaken is not None:
+                overtaken()          # raises when another machine is converting the folder, or has finished
             raise UpgradeError(f"the server did not move refs/ aside as asked ({exc}); run the upgrade again (nothing has been lost)") from exc
     after = _names(client, repo_id, base)
     if new not in after:
@@ -769,11 +787,12 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             facts.has_backup = bool(copied)
             if copied:
                 say(backup.steps(base, copied))          # said before anything changes, so that it is on the screen whatever happens next
+        moved = None
         try:
-            moved = _rename_refs(client, repo_id, base, facts)
+            moved = _rename_refs(client, repo_id, base, facts, overtaken=not_overtaken)
             not_overtaken(also=moved)          # a rename that landed inside another machine's window, or found nothing to move because that machine had (round 12, P2-3)
         except _AlreadyUpgraded:
-            return "Another machine finished the upgrade first: nothing more to do here."
+            return "Another machine finished the upgrade first: nothing more to do here." + (f" This machine's rename of refs/ landed inside that upgrade: run `git-remote-seafile doctor <url>`, which says whether {moved} (a folder that holds only the other machine's marker) is left to take in." if moved else "")
         for line in fence2.put_back(client, repo_id, base):
             say(f"Wrote {line}.")
         late_packs, late_idx = _packs(client, repo_id, f"{base}/objects/pack")
@@ -797,7 +816,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         if aside:
             _copy_packs(client, repo_id, base, aside, aside_idx, ASIDE)
             refs, side = _merge_sources(sources, walk)
-        broken = walk.incomplete({**refs, **side})
+        broken = sorted(set(walk.incomplete({**refs, **side})) | set(walk.not_a_commit({**refs, **side})))
         payload_indexes, payload_lost, payload_old = _take_in_payload(client, repo_id, base, walk, sorted({v for n, v in {**refs, **side}.items() if n not in broken}), say)          # a broken ref's history cannot be walked
         old_files = sorted([f"objects/pack/{n}" for n in (*packs, *idx)] + [f"{f}/" for f in folders] + payload_old)
         retired = lists2.retired(lists2.write_lists(client, repo_id, base, "retired", 0, old_files), "removed", 0)
@@ -921,7 +940,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         # Side names are made from the ORIGINAL ref name, inside `change`, against the log as it is then: a second take-in at the same moment must
         # not add a second side ref, or one with a doubled suffix (second review round, A6).
         originals = [(name, sha) for name, sha in sorted(added.items()) if head.state.refs.get(name) != sha]
-        broken_values = {sha for _name, sha in originals if walk.incomplete({"value": sha})}          # judged by value: the final names are known only in `change`
+        broken_values = {sha for _name, sha in originals if walk.incomplete({"value": sha})} | {sha for name, sha in originals if walk.not_a_commit({name: sha})}          # judged by value: the final names are known only in `change`
         copied = {**fresh_packs, **aside_fresh}
         packs = tuple(repolog.Pack(n, copied[n], walk.hashes[n]) for n in sorted(copied))
         indexes, lost, adopted_names, old_payload = _take_in_old_payload(client, repo_id, base, walk, head, sorted({sha for _n, sha in originals} - broken_values), say)          # a broken value has no readable manifests
