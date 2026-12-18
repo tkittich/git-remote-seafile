@@ -614,11 +614,14 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
     data = encode(seq, parent_id, state, os.urandom(16).hex())
     folder, _, name = entry_path(repo_path, seq).rpartition("/")
     sent_error = ""
+    refused: "int | None" = None
     try:
         # One attempt: a second send could land after the first and leave a copy to explain.
         client.upload_file(repo_id, folder, name, data, replace=False, attempts=1)
     except (SeafileAPIError, OSError) as exc:        # requests' own errors are OSErrors
         sent_error = str(exc)                        # it may have landed all the same: the read-back says
+        status = getattr(exc, "http_status", None)
+        refused = status if isinstance(status, int) and 400 <= status < 500 and status != 429 else None          # an answer that says "no" (read-only share, quota, too large): not a lost answer
     try:
         stored = client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
         if stored is not None and stored != data:          # ours read back damaged once, or somebody else's: the second read says which
@@ -631,6 +634,8 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
         return Head(seq=seq, digest=data.split(b"\n")[1].decode("ascii"), state=state, top=seq)
     if stored is None:
         _refuse_a_folder_at(client, repo_id, folder, name, seq)
+        if refused is not None:          # the server answered "no" and holds nothing at the name: that is a fact, and "run it again" repeated for ever (round 12, P1-5)
+            raise SeafileAPIError(f"the server refused to store log entry {seq} and nothing was written: {sent_error}")
         raise OutcomeUnknown(_unknown(seq, sent_error or "the server does not have it"))
     return None
 

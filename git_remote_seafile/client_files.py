@@ -210,6 +210,15 @@ class _FileOpsMixin(ClientHost):
         """
         return self._send_waiting_out_a_throttle(lambda: self.session.delete(url, timeout=self.timeout))
 
+    @staticmethod
+    def _retry_after_seconds(resp: requests.Response) -> float:
+        """What a 429 asks us to wait, in seconds: the header, else one second (``nan`` and text are not a time)."""
+        try:
+            wait = float(resp.headers.get("Retry-After", ""))
+        except ValueError:
+            return 1.0
+        return 1.0 if wait != wait else wait
+
     def _send_waiting_out_a_throttle(self, send: Callable[[], requests.Response]) -> requests.Response:
         """*send*, again after a 429 (at most three times, each wait capped).
 
@@ -221,12 +230,7 @@ class _FileOpsMixin(ClientHost):
         for _ in range(3):
             if resp.status_code != 429:
                 break
-            try:
-                wait = float(resp.headers.get("Retry-After", ""))
-            except ValueError:
-                wait = 1.0
-            if wait != wait:      # "nan" parses; time.sleep would refuse it
-                wait = 1.0
+            wait = self._retry_after_seconds(resp)
             _client()._start_cooldown(wait)
             time.sleep(min(max(wait, 0.0), _client().RETRY_AFTER_CAP_SECONDS))
             resp = send()

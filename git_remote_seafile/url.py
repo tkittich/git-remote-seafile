@@ -31,8 +31,9 @@ def _port_or_none(parsed, url: str) -> int | None:
     try:
         return parsed.port
     except ValueError:
+        host_part = parsed.netloc.rsplit("@", 1)[-1]          # no password in the message
         raise ValueError(
-            f"Invalid Seafile URL format: invalid port in '{parsed.netloc}': {url}"
+            f"Invalid Seafile URL format: invalid port in '{host_part}': {mask_url(url)}"
         ) from None
 
 
@@ -176,11 +177,11 @@ def _path_components(raw: str, url: str) -> list[str]:
     for part in components:
         if part in (".", ".."):
             raise ValueError(
-                f"Invalid Seafile URL format: path segments cannot contain '.' or '..': {url}"
+                f"Invalid Seafile URL format: path segments cannot contain '.' or '..': {mask_url(url)}"
             )
         if "\x00" in part:
             raise ValueError(
-                f"Invalid Seafile URL format: path segments cannot contain a NUL byte: {url}"
+                f"Invalid Seafile URL format: path segments cannot contain a NUL byte: {mask_url(url)}"
             )
         if "\\" in part:
             # A backslash is a separator on Windows and a letter elsewhere, so
@@ -188,7 +189,7 @@ def _path_components(raw: str, url: str) -> list[str]:
             # forward-slash form, and a component holding a backslash slipped
             # past the working-tree collision guard.
             raise ValueError(
-                f"Invalid Seafile URL format: path segments cannot contain a backslash: {url}"
+                f"Invalid Seafile URL format: path segments cannot contain a backslash: {mask_url(url)}"
             )
     return components
 
@@ -212,9 +213,10 @@ def _server_url_from_bare_host(segment: str) -> str:
     works -- guessing would produce a nonsense authority that fails far from
     where the URL was written.
     """
+    shown = segment.rsplit("@", 1)[-1]          # a password typed before the @ is in no message (round 12, P1-7: the family of mask_url)
     if any(ch in segment for ch in "?# \t\\"):
         raise ValueError(
-            f"Invalid Seafile URL format: '{segment}' is not a host name "
+            f"Invalid Seafile URL format: '{shown}' is not a host name "
             "(it contains a '?', '#', backslash or whitespace)"
         )
     host = segment.split("@")[-1]
@@ -222,11 +224,11 @@ def _server_url_from_bare_host(segment: str) -> str:
         close = host.find("]")
         if close == -1:
             raise ValueError(
-                f"Invalid Seafile URL format: unterminated '[' in host '{segment}'"
+                f"Invalid Seafile URL format: unterminated '[' in host '{shown}'"
             )
         v6 = host[1:close]
         if not v6:
-            raise ValueError(f"Invalid Seafile URL format: empty IPv6 address in '{segment}'")
+            raise ValueError(f"Invalid Seafile URL format: empty IPv6 address in '{shown}'")
         rest = host[close + 1 :]
         if not rest:
             return f"https://[{v6.lower()}]"
@@ -234,7 +236,7 @@ def _server_url_from_bare_host(segment: str) -> str:
             0 < int(rest[1:]) < 65536
         ):
             raise ValueError(
-                f"Invalid Seafile URL format: invalid port '{rest}' in host '{segment}'"
+                f"Invalid Seafile URL format: invalid port '{rest}' in host '{shown}'"
             )
         port = int(rest[1:])
         scheme = "http" if port == 80 else "https"
@@ -247,17 +249,17 @@ def _server_url_from_bare_host(segment: str) -> str:
 
     hostname, _, port_s = host.rpartition(":")
     if not hostname:
-        raise ValueError(f"Invalid Seafile URL format: missing host in '{segment}'")
+        raise ValueError(f"Invalid Seafile URL format: missing host in '{shown}'")
     if ":" in hostname:
         raise ValueError(
-            f"Invalid Seafile URL format: '{segment}' looks like an unbracketed "
+            f"Invalid Seafile URL format: '{shown}' looks like an unbracketed "
             f"IPv6 address. Write it with brackets -- "
             f"seafile://[{host}]/<library>/<path> -- or with an explicit scheme: "
             f"seafile://https://[{host}]/<library>/<path>"
         )
     if not port_s.isdigit() or not (0 < int(port_s) < 65536):
         raise ValueError(
-            f"Invalid Seafile URL format: invalid port '{port_s}' in host '{segment}'"
+            f"Invalid Seafile URL format: invalid port '{port_s}' in host '{shown}'"
         )
     port = int(port_s)
     # :80 is HTTP, everything else is assumed HTTPS (the tool's default).
@@ -317,11 +319,11 @@ def parse_seafile_url(url: str) -> SeafileURL:
         parsed = urlparse(stripped)
         if parsed.fragment or parsed.query or parsed.params:
             # urlparse cuts the path at '#', '?' and ';', so ``.../code/project#2`` named ``/project`` while the bare form names ``/project#2`` (review of classes P, W154)
-            raise ValueError(f"Invalid Seafile URL format: a '#', '?' or ';' in the path is not part of a place here; write it as %23, %3F or %3B: {url}")
+            raise ValueError(f"Invalid Seafile URL format: a '#', '?' or ';' in the path is not part of a place here; write it as %23, %3F or %3B: {mask_url(url)}")
         scheme = parsed.scheme
         host = (parsed.hostname or "").lower()
         if not host or host in (".", ".."):
-            raise ValueError(f"Invalid Seafile URL format: invalid host '{host}': {url}")
+            raise ValueError(f"Invalid Seafile URL format: invalid host '{host}': {mask_url(url)}")
         port = _port_or_none(parsed, url)
         shown = _bracketed(host)
         if port and not ((scheme == "https" and port == 443) or (scheme == "http" and port == 80)):
@@ -338,12 +340,12 @@ def parse_seafile_url(url: str) -> SeafileURL:
             path_parts = parts
 
     if not path_parts:
-        raise ValueError(f"Invalid Seafile URL format: {url}")
+        raise ValueError(f"Invalid Seafile URL format: {mask_url(url)}")
 
     # A lone hostname-shaped segment is a server with no library named.
     if server_url is None and len(path_parts) == 1 and _looks_like_host(path_parts[0]):
         raise ValueError(
-            f"'{url}' names a server but no library. Write "
+            f"'{mask_url(url)}' names a server but no library. Write "
             f"seafile://{path_parts[0]}/<library>/<path>, or "
             f"seafile://https://{path_parts[0]}/<library>/<path> to be explicit."
         )

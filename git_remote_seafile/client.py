@@ -1561,7 +1561,10 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         fresh_link_retry = 1
         pad_floor = 0
         wrong_last = False          # the last attempt was answered 200 with a stored size other than the one sent
-        for attempt in range(max_attempts):
+        attempt = -1
+        throttled = 0
+        while attempt + 1 < max_attempts:          # a 429 gives one more turn (below), up to three times
+            attempt += 1
             wrong_last = False
             if attempt:
                 time.sleep(0.3 * attempt)
@@ -1676,6 +1679,16 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                     continue
                 if up_resp.status_code == 400 and attempt + 1 < max_attempts:
                     continue          # the next attempt is framed with a different length (see StreamingMultipartFile)
+                if up_resp.status_code == 429 and throttled < 3:
+                    # A 429 refuses before acting, so sending again is safe whatever *replace* says; the sibling requests wait it out, and an upload that did not (round 12, P1-6) failed
+                    # at once and, for a log entry, was then called "may or may not have been made".
+                    throttled += 1
+                    max_attempts += 1
+                    wait = self._retry_after_seconds(up_resp)
+                    _start_cooldown(wait)
+                    time.sleep(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS))
+                    up_resp = None
+                    continue
                 if up_resp.status_code < 500:
                     break
                 if not replace and self._landed_after_lost_answer(repo_id, clean_parent, filename, expected_size):

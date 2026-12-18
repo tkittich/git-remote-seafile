@@ -349,6 +349,9 @@ M = [
     ('git_remote_seafile/remote2.py', '    if head is None:\n        sign = _a_log_was_here(client, repo_id, repo_path)', '    if False:\n        sign = _a_log_was_here(client, repo_id, repo_path)', 'tests.test_log_gone.TheLogFolderIsGone.test_an_upgraded_repository_without_its_log_is_not_a_new_one', 'error_ok'),
     ('git_remote_seafile/helper.py', '        if self.atomic and len(kept) != len(push_specs):', '        if False:', 'tests.test_push_non_commit.BranchesArePointedAtCommits.test_an_atomic_push_with_one_name_the_helper_refuses_writes_no_ref'),
     ('git_remote_seafile/lists2.py', '        later = _later_format(data)', '        later = None', 'tests.test_entry_types.ALaterListInAnotherSpelling.test_it_is_newer_not_damaged', 'error_ok'),
+    ('git_remote_seafile/url.py', '    shown = segment.rsplit("@", 1)[-1]', '    shown = segment', 'tests.test_url_mask.NoPasswordInAMessage.test_the_parse_errors_do_not_echo_it'),
+    ('git_remote_seafile/client.py', '                if up_resp.status_code == 429 and throttled < 3:', '                if False:', 'tests.test_client.TestClientAPI.test_a_throttled_upload_post_is_waited_out_and_sent_again_even_with_one_attempt'),
+    ('git_remote_seafile/repolog.py', '        if refused is not None:', '        if False:', 'tests.test_entry_types.AnEntryTheServerRefused.test_a_refusal_is_said_as_a_refusal', 'error_ok'),
 ]
 
 only = sys.argv[1:]

@@ -83,5 +83,40 @@ class ALaterListInAnotherSpelling(unittest.TestCase):
             lists2.read_body(Served(data), "rid", "/r", "index-0-00000000", hashlib.sha256(data).hexdigest())
 
 
+class AnEntryTheServerRefused(unittest.TestCase):
+    """Round 12, P1-5 (class AC): "no" is an answer; it was reported as "may or may not have been made, run it again" and repeated for ever."""
+
+    @classmethod
+    def setUpClass(cls):
+        from e2e_harness import SeafileStub
+        cls.stub = SeafileStub().start()
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+
+    def test_a_refusal_is_said_as_a_refusal(self):
+        from unittest.mock import patch
+        from git_remote_seafile.client import SeafileAPIError, SeafileClient
+        self.stub.reset()
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        refusal = SeafileAPIError("Failed to upload: HTTP 403 read-only")
+        refusal.http_status = 403
+        with patch.object(client, "upload_file", side_effect=refusal), self.assertRaises(SeafileAPIError) as caught:
+            repolog.commit(client, rid, "/r", lambda s: repolog.State(refs={}, head="refs/heads/main", object_format="sha1", packs=(), indexes=()))
+        self.assertNotIsInstance(caught.exception, repolog.OutcomeUnknown)
+        self.assertIn("nothing was written", str(caught.exception))
+
+    def test_a_dropped_connection_is_still_unknown(self):
+        from unittest.mock import patch
+        from git_remote_seafile.client import SeafileAPIError, SeafileClient
+        self.stub.reset()
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        with patch.object(client, "upload_file", side_effect=SeafileAPIError("connection reset")), self.assertRaises(repolog.OutcomeUnknown):
+            repolog.commit(client, rid, "/r", lambda s: repolog.State(refs={}, head="refs/heads/main", object_format="sha1", packs=(), indexes=()))
+
+
 if __name__ == "__main__":
     unittest.main()

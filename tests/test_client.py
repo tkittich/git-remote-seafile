@@ -636,6 +636,29 @@ class TestClientAPI(unittest.TestCase):
         self.assertEqual(slept.call_count, 2)
         session.post.assert_called_once()
 
+    def test_a_throttled_upload_post_is_waited_out_and_sent_again_even_with_one_attempt(self):
+        """Round 12, P1-6: a 429 on the POST itself failed at once (a log entry is sent with one attempt, and was then "may or may not have been made")."""
+        throttled = MagicMock(status_code=429, text="throttled", headers={"Retry-After": "1"})
+        link = MagicMock(status_code=200, text='"https://seafile.example.com/seafhttp/upload-api/abc"')
+        with patch.object(self.client, "dir_exists", return_value=True), patch.object(self.client.session, "get", return_value=link):
+            session = MagicMock()
+            session.post.side_effect = [throttled, throttled, stored(1)]
+            with patch.object(self.client, "_transfer_session", return_value=session), patch("git_remote_seafile.client.time.sleep"):
+                self.client.upload_file("repo1", "/seafile", "f", b"x", replace=False, attempts=1)
+        self.assertEqual(session.post.call_count, 3)
+
+    def test_a_upload_post_that_stays_throttled_fails_naming_the_status(self):
+        throttled = MagicMock(status_code=429, text="throttled", headers={})
+        link = MagicMock(status_code=200, text='"https://seafile.example.com/seafhttp/upload-api/abc"')
+        with patch.object(self.client, "dir_exists", return_value=True), patch.object(self.client.session, "get", return_value=link):
+            session = MagicMock()
+            session.post.return_value = throttled
+            with patch.object(self.client, "_transfer_session", return_value=session), patch("git_remote_seafile.client.time.sleep"), \
+                    self.assertRaises(SeafileAPIError) as ctx:
+                self.client.upload_file("repo1", "/seafile", "f", b"x", replace=False, attempts=1)
+        self.assertIn("429", str(ctx.exception))
+        self.assertEqual(session.post.call_count, 4)          # the first send and three more, no more
+
     def test_an_upload_link_that_stays_throttled_fails_naming_the_status(self):
         throttled = MagicMock(status_code=429, text="throttled", headers={})
         self.client.dir_exists = MagicMock(return_value=True)

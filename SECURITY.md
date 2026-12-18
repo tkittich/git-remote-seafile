@@ -296,11 +296,11 @@ check worth running for a program you are about to hand a token to.
 
 ### What the log discloses
 
-The log is a set of small files in `log/` **inside the library**, readable by anyone with access to it. An entry lists the refs (branch and tag names with their object ids), the packs (name, size, SHA-256) and a random nonce. It carries no user, machine or time; the file's own time on the server says when it was written. It does **not** contain the token or anything derived from it.
+The log is a set of small files in `log/` **inside the library**, readable by anyone with access to it. An entry lists the refs (branch and tag names with their object ids), the packs (name, size, SHA-256), a random nonce, the writer's clock (`at`) and a note of who wrote it (`by`: the version of this tool and the machine's host name, cut to 200 characters). It carries no account name. Neither `at` nor `by` decides anything, and a later release may change either; `doctor` prints the last writers so that a person can tell which machine wrote lately. It does **not** contain the token or anything derived from it.
 
 ### Read-only operations
 
-`doctor` and `repair --dry-run` never write to the repository; `doctor <url>` writes two small probe files (a write test and the server's write-once test) and removes them, and says so.
+`repair --dry-run` never writes to the repository. `doctor` writes the **fence** back when a part of it is missing (the marker, the placeholder pack, the ticket folder and the lock file that keep older versions out), and says so; `doctor <url>` also writes two small probe files (a write test and the server's write-once test) and removes them, and says so.
 
 ---
 

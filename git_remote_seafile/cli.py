@@ -545,15 +545,15 @@ def _doctor_old_format(helper: RemoteHelper, url: str, report: CommandReport) ->
 def _next_step(helper: "RemoteHelper", url: str, old_format: bool = False) -> str:
     """What to type after a good `doctor <url>`: upgrade an old repository, clone one that exists, add the remote and push when it is new."""
     if old_format:
-        return f"Next: update every machine that uses it, then: git-remote-seafile upgrade {url}"
+        return f"Next: update every machine that uses it, then: git-remote-seafile upgrade {mask_url(url)}"
     try:
         existing = repolog.read_head(helper.client, helper.repo_id, helper.repo_path) is not None
     except Exception as ex:
         return (f"Note: the repository's state could not be read to say what to type next ({ex})\n"
-                f"Next: git remote add origin {url} && git push -u origin <branch>")
+                f"Next: git remote add origin {mask_url(url)} && git push -u origin <branch>")
     if existing:
-        return f"Next: git clone {url}   (or, in a clone you have: git remote add origin {url})"
-    return f"Next: git remote add origin {url} && git push -u origin <branch>"
+        return f"Next: git clone {mask_url(url)}   (or, in a clone you have: git remote add origin {mask_url(url)})"
+    return f"Next: git remote add origin {mask_url(url)} && git push -u origin <branch>"
 
 
 # --------------------------------------------------------------------------
