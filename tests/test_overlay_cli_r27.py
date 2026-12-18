@@ -221,6 +221,22 @@ class TheFreeVerb(_Cli):
         self.assertIn("nothing is due", out.splitlines()[-1])
         self.assertNotIn("due to free", self.ok("status"))
 
+    def test_free_whose_every_delete_is_refused_stops_and_does_not_exit_0(self):
+        """Round 12, F1: re-adopting its own leftovers counted as progress, so the loop ran to --max-time and exited 0 with nothing freed."""
+        from unittest.mock import patch
+        from git_remote_seafile.client import SeafileAPIError, SeafileClient
+        self._deleted_folder(5)
+
+        def refuse(self_, repo_id, parent, names):
+            raise SeafileAPIError("HTTP 403 Forbidden: permission denied (injected)")
+
+        with patch.object(SeafileClient, "batch_delete_files", refuse):
+            code, out, err = self.sf("free", "--max-time", "1h")
+        runs = [line for line in out.splitlines() if line.startswith("run ")]
+        self.assertLess(len(runs), 6, out)
+        self.assertEqual(code, 1, out + err)
+        self.assertIn("freed 0 objects", out.splitlines()[-1])
+
     def test_free_with_json_and_a_max_time_that_is_already_over_stops_after_one_run(self):
         import json
         self._deleted_folder(30)

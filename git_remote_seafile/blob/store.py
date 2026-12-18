@@ -808,38 +808,64 @@ class Store:
 
     def get_to(self, ref: refs.Ref, destination: Path,
                progress: "Callable[[int, int], None] | None" = None, size: "int | None" = None) -> Path:
-        """Copy the verified object to *destination*, which must not exist (R4: ``get`` never overwrites)."""
-        source, _ = self.get(ref, progress=progress, size=size)
+        """Copy the verified object to *destination*, which must not exist (R4: ``get`` never overwrites).
+
+        A copy out of the cache is hashed as it is written: the cache trusts a file whose size and sealed time are unchanged, and a byte flipped in place changes neither (round 12, F3: ``get``
+        printed "proved" over wrong bytes).  A damaged cached copy is dropped and fetched again, once."""
+        source, cached = self.get(ref, progress=progress, size=size)
         destination = Path(destination)
         if destination.exists() or destination.is_symlink():
             raise DestinationExists(f"{destination} already exists; get does not overwrite")
+        wanted = (ref if ref.is_full else self.resolve(ref)).hex
         # Staged under a name of our own beside the destination, then placed in one act that refuses a taken name: a
         # failed copy, a kill or a power cut leaves a stage file (ours, deleted on every path out we control), never half a
         # file under the name the caller asked for.
-        stage = destination.with_name(f".sfblob-part-{os.urandom(8).hex()}")
-        try:
-            with open(source, "rb") as src, open(stage, "xb") as dst:
-                shutil.copyfileobj(src, dst, 1 << 20)
-                dst.flush()
+        for again in (False, True):
+            stage = destination.with_name(f".sfblob-part-{os.urandom(8).hex()}")
+            digest = hashlib.sha256()
+            try:
+                with open(source, "rb") as src, open(stage, "xb") as dst:
+                    for block in iter(lambda: src.read(1 << 20), b""):
+                        digest.update(block)
+                        dst.write(block)
+                    dst.flush()
+                    try:
+                        os.fsync(dst.fileno())
+                    except OSError:
+                        pass
+                if digest.hexdigest() == wanted:
+                    if not place_new(stage, destination):
+                        raise DestinationExists(f"{destination} already exists; get does not overwrite")
+                    return destination
+            except OSError as exc:
+                raise StoreError(f"cannot write {destination}: {exc}") from None
+            finally:
                 try:
-                    os.fsync(dst.fileno())
+                    stage.unlink(missing_ok=True)
                 except OSError:
                     pass
-            if not place_new(stage, destination):
-                raise DestinationExists(f"{destination} already exists; get does not overwrite")
-        except OSError as exc:
-            raise StoreError(f"cannot write {destination}: {exc}") from None
-        finally:
+            if again or not cached:
+                raise StoreError(f"the copy of sha256:{wanted[:12]} that was read is not the object (its hash differs); nothing was written to {destination}")
             try:
-                stage.unlink(missing_ok=True)
-            except OSError:
-                pass
-        return destination
+                source.unlink(missing_ok=True)          # the damaged cached copy: fetched again below
+            except OSError as exc:
+                raise StoreError(f"the cached copy of sha256:{wanted[:12]} is damaged and cannot be removed ({exc}); remove it with 'sfblob cache --clear'") from None
+            source, cached = self.get(ref, progress=progress, size=size)
+        raise AssertionError("unreachable")  # pragma: no cover
 
     def cat(self, ref: refs.Ref, out: BinaryIO, progress: "Callable[[int, int], None] | None" = None) -> int:
         """Write the verified object to *out*; nothing is written before the whole object has been proved."""
         path, cached = self.get(ref, keep=False, progress=progress)
         try:
+            if cached:          # nothing is written before the whole object has been proved, and a cached file is only believed by its size and time (round 12, F3)
+                wanted = (ref if ref.is_full else self.resolve(ref)).hex
+                digest = hashlib.sha256()
+                with open(path, "rb") as handle:
+                    for block in iter(lambda: handle.read(1 << 20), b""):
+                        digest.update(block)
+                if digest.hexdigest() != wanted:
+                    path.unlink(missing_ok=True)
+                    path, cached = self.get(ref, keep=False, progress=progress)
             written = 0
             with open(path, "rb") as handle:
                 for block in iter(lambda: handle.read(1 << 20), b""):

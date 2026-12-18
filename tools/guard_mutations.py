@@ -350,8 +350,11 @@ M = [
     ('git_remote_seafile/helper.py', '        if self.atomic and len(kept) != len(push_specs):', '        if False:', 'tests.test_push_non_commit.BranchesArePointedAtCommits.test_an_atomic_push_with_one_name_the_helper_refuses_writes_no_ref'),
     ('git_remote_seafile/lists2.py', '        later = _later_format(data)', '        later = None', 'tests.test_entry_types.ALaterListInAnotherSpelling.test_it_is_newer_not_damaged', 'error_ok'),
     ('git_remote_seafile/url.py', '    shown = segment.rsplit("@", 1)[-1]', '    shown = segment', 'tests.test_url_mask.NoPasswordInAMessage.test_the_parse_errors_do_not_echo_it'),
-    ('git_remote_seafile/client.py', '                if up_resp.status_code == 429 and throttled < 3:', '                if False:', 'tests.test_client.TestClientAPI.test_a_throttled_upload_post_is_waited_out_and_sent_again_even_with_one_attempt'),
+    ('git_remote_seafile/client.py', '                if up_resp.status_code == 429 and throttled < 3:', '                if False:', 'tests.test_client.TestClientAPI.test_a_throttled_upload_post_is_waited_out_and_sent_again_even_with_one_attempt', 'error_ok'),
     ('git_remote_seafile/repolog.py', '        if refused is not None:', '        if False:', 'tests.test_entry_types.AnEntryTheServerRefused.test_a_refusal_is_said_as_a_refusal', 'error_ok'),
+    ('git_remote_seafile/blob/store.py', '                if digest.hexdigest() == wanted:\n                    if not place_new', '                if True:\n                    if not place_new', 'tests.test_blob_round6b.FetchTests.test_get_does_not_hand_over_a_damaged_cached_copy'),
+    ('git_remote_seafile/blob/store.py', '            if cached:          # nothing is written before the whole object has been proved, and a cached file', '            if False:          # nothing is written before the whole object has been proved, and a cached file', 'tests.test_blob_round6b.FetchTests.test_cat_does_not_write_a_damaged_cached_copy'),
+    ('git_remote_seafile/blob/cli_setup.py', '            progress = deleted + len(report.tombstoned)          # what was deleted', '            progress = deleted + len(report.tombstoned) + len(report.adopted)          # what was deleted', 'tests.test_overlay_cli_r27.TheFreeVerb.test_free_whose_every_delete_is_refused_stops_and_does_not_exit_0', 'hangs'),
 ]
 
 only = sys.argv[1:]

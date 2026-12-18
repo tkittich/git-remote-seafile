@@ -232,17 +232,40 @@ class FetchTests(StoreCase):
     def test_a_failed_get_to_leaves_no_half_file_and_the_rerun_works(self):
         out = self.work / "out.bin"
 
-        def breaks(src, dst, length=0):
-            dst.write(b"x" * 10)
-            raise OSError(28, "No space left on device")
-
         self.store.put(self.source)
-        with patch.object(store.shutil, "copyfileobj", breaks):
+        with patch.object(store, "place_new", side_effect=OSError(28, "No space left on device")):
             with self.assertRaises(store.StoreError):
                 self.store.get_to(self.ref(), out)
         self.assertFalse(out.exists())
         self.store.get_to(self.ref(), out)
         self.assertEqual(out.read_bytes(), DATA)
+
+    def _flip_a_byte_in_the_cache(self) -> None:
+        """One byte of the cached object changed in place, size and time as they were (bit rot, a restored cache folder)."""
+        self.store.put(self.source)
+        self.store.get(self.ref())
+        cached = self.store.cache.lookup(self.ref())
+        self.assertIsNotNone(cached)
+        before = os.stat(cached)
+        raw = bytearray(pathlib.Path(cached).read_bytes())
+        raw[len(raw) // 2] ^= 0xFF
+        os.chmod(cached, 0o644)
+        pathlib.Path(cached).write_bytes(bytes(raw))
+        os.utime(cached, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    def test_get_does_not_hand_over_a_damaged_cached_copy(self):
+        """Round 12, F3: the cache believes size and sealed time; ``get`` printed "proved" over wrong bytes."""
+        self._flip_a_byte_in_the_cache()
+        out = self.work / "restored.bin"
+        self.store.get_to(self.ref(), out)
+        self.assertEqual(out.read_bytes(), DATA, "the damaged copy was dropped and the object fetched again")
+
+    def test_cat_does_not_write_a_damaged_cached_copy(self):
+        self._flip_a_byte_in_the_cache()
+        import io
+        sink = io.BytesIO()
+        self.store.cat(self.ref(), sink)
+        self.assertEqual(sink.getvalue(), DATA)
 
     def test_a_kept_partial_survives_three_dropped_transfers(self):
         self.store.put(self.source)

@@ -237,7 +237,7 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if report.refused or report.blocked:
                 why = report.refused or report.blocked_why or "a guard refused"
                 break
-            progress = deleted + len(report.tombstoned) + len(report.adopted)
+            progress = deleted + len(report.tombstoned)          # what was deleted, or newly set aside: taking back its own leftovers is not progress (round 12, F1: a refused delete looped to --max-time and exited 0)
             if not report.due and not progress:
                 break
             if progress == 0:
@@ -248,13 +248,14 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 break
     except KeyboardInterrupt:
         why = "interrupted: what a run left is adopted by the next one"
-    if refused and why == "nothing is due":
-        why = "a delete was refused, so something that was to go is still there: see the notes above"
+    if refused and not why.startswith("interrupted"):
+        said = "a delete was refused, so something that was to go is still there: see the notes above"
+        why = said if why == "nothing is due" else f"{why}; {said}"
     p.line(f"store {sess.name}: freed {_n(total_objects, 'object')} ({_size(total_bytes)}) in {_n(len(runs), 'run')}; {why}")
     p.result({"store": sess.name, "runs": runs, "objects": total_objects, "bytes": total_bytes, "stopped": why})
     if why.startswith("interrupted"):
         return 130
-    return 0 if why == "nothing is due" or why.startswith("--max-time") else 1
+    return 0 if why == "nothing is due" or (why.startswith("--max-time") and not refused) else 1
 
 
 # ---- root ---------------------------------------------------------------------------------------------------------------------------------------------
