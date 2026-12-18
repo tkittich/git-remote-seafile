@@ -162,6 +162,20 @@ class ForgetIsNotGuessing(Gc2Case):
         gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.entry_time(self.head().seq) + 40 * DAY)
         self.assertIn(f"{REPO}/lists2/{listed.name}", self.files)
 
+    def test_a_name_held_by_two_retired_lists_is_waited_for_and_is_not_a_failure(self):
+        """Round 12, P2-7: a pack retired by the upgrade and again by a take-in was a *note* (gc exit 1) until the second list was a month old."""
+        from dataclasses import replace
+        old = self.head().state.retired[0]
+        names = [n for n in lists2.read_list(self.client, self.rid, REPO, old.name, old.sha256) if n.startswith("objects/pack/")]
+        self.assertTrue(names)
+        again = lists2.write_list(self.client, self.rid, REPO, "retired", self.head().top + 1, names[:1])
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, retired=s.retired + (repolog.Retired(again[0], again[1], "removed", self.head().top + 1),)))
+        self.stub.mtimes[(self.rid, repolog.entry_path(REPO, self.head().seq))] = self.entry_time(0) + 20 * DAY          # the second list is 11 days old when the first is 31
+        report = gc2.Report()
+        gc2.forget(self.client, self.rid, REPO, report, now=self.entry_time(0) + 31 * DAY)
+        self.assertFalse(report.notes, report.notes)
+        self.assertTrue(report.waiting and "also held by a retired list" in report.waiting[0], report.waiting)
+
     def test_the_taken_in_name_leaves_with_its_folder(self):
         self.assertTrue(self.head().state.taken_in)
         gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 31 * DAY)

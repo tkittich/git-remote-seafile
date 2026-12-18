@@ -203,7 +203,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                 continue
             leaf = name.rsplit("/", 1)[-1]
             if name in protected:
-                report.note(f"{name} is also held by a retired list that is not being forgotten (a damaged one, or one not old enough): left alone")
+                report.wait(f"{name} is also held by a retired list that is not being forgotten (a damaged one, or one not old enough): left alone")          # waiting, not a note: nothing for the person to fix, and a note made gc exit 1 for weeks after a take-in (round 12, P2-7)
                 settled[item.name].add(name)
                 continue
             if name.startswith("payload2/"):

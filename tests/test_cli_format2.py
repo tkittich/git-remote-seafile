@@ -144,6 +144,17 @@ class DoctorNextStepTests(unittest.TestCase):
             text = cli._next_step(helper, "U")
         self.assertIn("could not be read to say what to type next (down)", text)
 
+    def test_a_repository_with_a_ref_that_is_missing_objects_is_not_told_to_clone_it_plainly(self):
+        """Round 12, P2-6: `git clone` and a plain fetch fail on such a ref, and the line said `git clone`."""
+        from unittest.mock import patch
+        helper = type("H", (), {"client": None, "repo_id": "r", "repo_path": "/p"})()
+        head = type("Head", (), {"seq": 3, "state": type("S", (), {"broken": ("refs/heads/bad",)})()})()
+        with patch("git_remote_seafile.cli.repolog.read_head", return_value=head):
+            text = cli._next_step(helper, "U")
+        self.assertIn("refs/heads/bad", text)
+        self.assertIn("--single-branch", text)
+        self.assertIn("repair U", text)
+
 
 class GcSaysTheHistoryLimitTests(unittest.TestCase):
     """Design 3.9: before gc deletes, it says how long the library can put a deleted file back."""

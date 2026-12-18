@@ -547,10 +547,15 @@ def _next_step(helper: "RemoteHelper", url: str, old_format: bool = False) -> st
     if old_format:
         return f"Next: update every machine that uses it, then: git-remote-seafile upgrade {mask_url(url)}"
     try:
-        existing = repolog.read_head(helper.client, helper.repo_id, helper.repo_path) is not None
+        head = repolog.read_head(helper.client, helper.repo_id, helper.repo_path)
+        existing = head is not None
+        broken = list(getattr(getattr(head, "state", None), "broken", ()) or ()) if getattr(head, "seq", -1) >= 0 else []
     except Exception as ex:
         return (f"Note: the repository's state could not be read to say what to type next ({ex})\n"
                 f"Next: git remote add origin {mask_url(url)} && git push -u origin <branch>")
+    if broken:          # a plain clone and a fetch of every ref fail on a ref whose objects are missing (round 12, P2-6): say so, and the two ways in
+        return (f"Next: {len(broken)} ref(s) are recorded as missing objects ({', '.join(broken[:3])}), so a plain 'git clone' fails; clone one good branch with "
+                f"'git clone --single-branch -b <branch> {mask_url(url)}', then run 'git-remote-seafile repair {mask_url(url)}' in that clone")
     if existing:
         return f"Next: git clone {mask_url(url)}   (or, in a clone you have: git remote add origin {mask_url(url)})"
     return f"Next: git remote add origin {mask_url(url)} && git push -u origin <branch>"
@@ -643,7 +648,11 @@ def _verify_upgrade(helper: Any, url: str, report: CommandReport) -> bool:
             report.warn(text)
     if not bad:
         report.verdict("checked: the log, its lists and every packfile it names are there", ok=True)
-        report.say("Next: check that every machine that uses it is on 0.12, then 'git fetch' in a clone; for a snapshot vault, 'git seafile-snapshot status'.")
+        if any("recorded as missing objects" in text for level, text in found if level == "warn"):          # a plain fetch and clone fail on such a ref (round 12, P2-6)
+            report.say("Next: check that every machine that uses it is on 0.12; a ref recorded as missing objects makes a plain 'git fetch' or 'git clone' fail: fetch or clone one good branch by name, "
+                       "then run 'git-remote-seafile repair <url>' in that clone; for a snapshot vault, 'git seafile-snapshot status'.")
+        else:
+            report.say("Next: check that every machine that uses it is on 0.12, then 'git fetch' in a clone; for a snapshot vault, 'git seafile-snapshot status'.")
     return not bad
 
 
@@ -1163,6 +1172,9 @@ def main() -> int:
     traceback (review dfd2269, fable-B8).  The ``finally`` blocks, a lock release among them, run
     before this catches it.
     """
+    nothing_to_write_to = sys.stdout is None          # Python starts so with fd 1 closed (``>&-``), pythonw or a service: the words go nowhere and the run goes on, as for stderr (round 12, P2-10)
+    if nothing_to_write_to:
+        sys.stdout = open(os.devnull, "w", encoding="utf-8")  # noqa: SIM115 - closed below
     try:
         with stderr_may_close():
             return _main()
@@ -1174,6 +1186,10 @@ def main() -> int:
         # this line a push cut off by a timeout ends with no output at all.
         sys.stderr.write(f"\nError: stopped by a termination signal (exit status {stop.code}).\n")
         raise
+    finally:
+        if nothing_to_write_to:
+            sys.stdout.close()
+            sys.stdout = None
 
 
 #: Set across the restart below; holds the PYTHONUTF8 the caller had.

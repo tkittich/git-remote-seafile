@@ -49,6 +49,17 @@ class TheSweep(_Auto):
         self.assertEqual(self.done_body(r.run)["swept"], True)
         self.assertEqual(self.done_body(r.run)["tombstones"], {})
 
+    def test_a_blocked_run_does_not_say_it_swept(self):
+        """Round 12, F6: a run that was blocked never looked at the numbered copies, and its done body said "swept", so no run swept again for a week."""
+        h, first = self.first_run()
+        path = f"{self.store.root}/gc/runs/{first.run}.done"
+        self.stub.files[self.rid][path] = json.dumps({"tombstones": {h[:2]: [h]}, "adopted": []}).encode()      # no mark: a sweep is due
+        self.stub.clock += 100 + ov.DRIFT + 10
+        self.stub.faults["keep_days"] = 3                               # the library's history is too short: the run is blocked
+        r = self.hk.report()
+        self.assertTrue(r.blocked, r.notes)
+        self.assertNotIn("swept", self.done_body(r.run))
+
     def test_a_tombstone_whose_run_has_its_files_is_not_an_orphan(self):
         h, first = self.first_run()
         path = f"{self.store.root}/gc/runs/{first.run}.done"

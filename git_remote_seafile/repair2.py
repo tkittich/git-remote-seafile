@@ -18,6 +18,7 @@ from . import fence2, lists2, payload2, push2, remote2, repolog
 from .client import SeafileAPIError, SeafileClient, is_listed_file
 from . import git_util
 from .git_util import create_packfile, get_git_dir, remove_tree, run_git, run_git_checked
+from . import upgrade2
 from .upgrade2 import UpgradeError, Walk, listed_size
 
 
@@ -110,6 +111,9 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
             parsed = payload2.parse_name(name) if isinstance(name, str) else None
             if parsed is not None and entry.get("type") != "dir" and f"{payload2.FOLDER}/{prefix}/{name}" not in retired_now:
                 candidates.setdefault(prefix, {})[name] = listed_size(entry)          # a listing without a size stops the rebuild: an object left out of the new index is one `gc` takes for named by nothing (round 10, R10-11)
+    short = upgrade2.quota_short(client, sum(size for names in candidates.values() for size in names.values()))          # the take-in asks before it copies (round 11, O5); the rebuild copied every object with no look (round 12, P2-9)
+    if short:
+        raise UpgradeError(f"not started: {short.replace('the upgrade copies', 'the rebuild copies')}. Free space first; nothing was changed")
     start = head.top + 1
     adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/{payload2.FOLDER}", candidates, start)
     if skipped:          # an index rebuilt without them would be readable, so no later run would look again, and `gc` would delete them as named by nothing

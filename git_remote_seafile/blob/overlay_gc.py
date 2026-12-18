@@ -160,7 +160,7 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
                 sweep = False                                         # none proved: no orphan is judged this time
             else:
                 known = known | alive
-        collected = True
+        collected = not (sweep and report.mode == "auto" and (report.blocked or report.disagreement))          # a run that was to look at the numbered copies and was blocked did not sweep: its done body must not say so (round 12, F6)
         if sweep and report.mode == "auto" and not report.blocked and not report.disagreement:
             collected = _collect_copies(hk, report, out, inventory, share_clock(1 / 3))      # BACKLOG 11e, in the weekly sweep
         for xx, names in inventory.items():

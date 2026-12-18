@@ -82,6 +82,13 @@ class TheBatchedPut(_Cli):
         self.ok("put", "tree")
         self.stored_exactly()
 
+    def test_a_move_that_landed_and_whose_answer_was_lost_is_not_uploaded_a_second_time(self):
+        """Round 12, F4: only the objects the upload said it moved were read again, so a landed move was repeated and left ``<sha> (1)``."""
+        self.stub.sweep_mode = "late"                                # the request is applied, and its answer is lost
+        self.stub.on_request("POST", "sync-batch-move", lambda: setattr(self.stub, "sweep_at", self.stub.requests + 1))
+        self.ok("put", "tree")
+        self.stored_exactly()
+
     def test_a_refused_move_falls_back(self):
         self.stub.faults["batch_move"] = 500
         self.ok("put", "tree")

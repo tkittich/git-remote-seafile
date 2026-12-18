@@ -174,6 +174,18 @@ class Repair2Tests(unittest.TestCase):
         listing = payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes)
         self.assertEqual(sorted(listing.names), [b])
 
+    def test_a_rebuild_that_does_not_fit_the_quota_copies_nothing(self):
+        """Round 12, P2-9: the take-in asks the quota before it copies (round 11, O5); the rebuild copied every object and a rerun on a full library piled up copies."""
+        from unittest.mock import patch
+        from git_remote_seafile.snapshot import payload_guards
+        a, b = "ab" * 32, "cd" * 32
+        self.damaged_index_over((f"{a}-1-deadbeef", b"aaaa"), (f"{b}-1-cafebabe", b"bbbbbb"))
+        before = dict(self.files)
+        with patch.object(payload_guards, "_account_quota", lambda client: (95, 100)), self.assertRaises(repair2.UpgradeError) as caught:
+            repair2.repair(self.client, self.rid, REPO)
+        self.assertIn("quota", str(caught.exception))
+        self.assertEqual(self.files, before, "nothing was copied or written")
+
     def test_an_object_that_cannot_be_copied_stops_the_rebuild(self):
         from git_remote_seafile import repair2
         from git_remote_seafile.upgrade2 import UpgradeError
