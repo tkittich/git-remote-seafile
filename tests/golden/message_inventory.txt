@@ -139,7 +139,6 @@ gc2.py:forget | Note | stdout | the list file {} could
 gc2.py:forget | Note | stdout | the list {} could not
 gc2.py:forget | Note | stdout | the {} list {} cannot
 gc2.py:forget | Note | stdout | {} | x2
-gc2.py:forget | Note | stdout | {} is also held by
 gc2.py:forget | Note | stdout | {} is in a retired
 gc2.py:forget | Note | stdout | {} is left alone: it
 gc2.py:forget | Note | stdout | {} is named by the | x2
@@ -259,16 +258,17 @@ snapshot/branches.py:warn_if_foreign_chain | Warning | stdout | this vault is ne
 snapshot/cli.py:run_command | Error | stderr | the snapshot was taken, but
 snapshot/cli.py:run_command | Error | stderr | {} | x2
 snapshot/cli.py:run_command | Note | stdout | {} link(s) point at a
+snapshot/cli.py:run_command | Warning | stderr | 
 snapshot/cli.py:run_command | Warning | stderr | pushing the source repo to
 snapshot/cli.py:run_command | Warning | stderr | this vault pushed branch '{}'
 snapshot/cli.py:run_command | Warning | stderr | {}
 snapshot/cli.py:run_command | Warning | stdout | these paths are embedded git
 snapshot/cli_args.py:<module> | Note | value | neither the source nor the
 snapshot/cli_checks.py:anchor_leading_slash | Note | value | this vault remembers {}, which
-snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-excludes keeps '{}' for this | x3
+snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-excludes keeps '*.pyc' for this
+snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-excludes keeps '{}' for this
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | the vault's destination was not
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | {} is inside the repository
-snapshot/cli_checks.py:resolve_snapshot_settings.kept | Note | stdout | --default-excludes keeps '{}' for this
 snapshot/climb.py:env_workers | Warning | stderr | {}={} is not a whole
 snapshot/climb.py:run_climbing | Note | say | the server pushed back ({});
 snapshot/embedded.py:_tracked_of_nested | Warning | stderr | git cannot list what {}
@@ -310,6 +310,7 @@ snapshot/payload_manifest.py:build_manifest.hash_one | Note | stdout | {} was de
 snapshot/payload_manifest.py:fs_clock_probe | Note | note | the source is on a
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | could not compare the other
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run could not
+snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run wrote {}.
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | {} file(s) differ from the
 snapshot/payload_restore.py:_restore_payload_files | Warning | stdout | {} payload file(s) have names
 snapshot/payload_restore.py:clear_restore_pending | Warning | stdout | could not clear {} in

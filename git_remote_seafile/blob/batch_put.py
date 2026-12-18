@@ -38,6 +38,7 @@ def upload(writer: Any, wanted: "list[tuple[Any, str, int]]", pending_id: str) -
     items = list({d: (spec, d, size) for spec, d, size in wanted if size < SMALL}.values())
     if len(items) < MIN_OBJECTS or (store.verify_by_download and not transfer.ENABLED):          # over plain http the staged bytes are proved by zip: without it a batch cannot be
         return []
+    writer.batch_attempted = [d for _, d, _ in items]          # what the caller must read again, whatever this says it moved: a move whose answer was lost landed (round 12, F4)
     staging = f"{store.root}/{STAGING}/{pending_id}"
     moved: "list[str]" = []
     why = ""

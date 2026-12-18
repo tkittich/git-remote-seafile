@@ -16,7 +16,7 @@ from pathlib import Path
 from typing import Any
 
 from . import repolog
-from .client import SeafileAPIError
+from .client import SeafileAPIError, SeafileClient
 from .git_util import GitError, get_git_dir
 from .refs import is_valid_ref_name
 
@@ -127,7 +127,7 @@ def read_log(helper: Any) -> "repolog.Head | None":
     return head
 
 
-def _a_log_was_here(client: Any, repo_id: str, repo_path: str) -> "str | None":
+def _a_log_was_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
     """What shows that a repository with no ``log/`` folder had one (round 12, P1-3; class D: "no log" read as "a new repository").
 
     Only what a first push that stopped cannot leave: orphan packs, list files and the fence marker all appear before entry 0 is written, and the retry of such a push must go on.  What

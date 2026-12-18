@@ -213,6 +213,7 @@ class OverlayWriter:
         self.new_objects: "dict[str, int]" = {}               # digest -> size of what this put found absent and stored
         self.status: "Callable[[str], None]" = lambda _text: None      # what the put is doing now, for a progress line
         self.uploaded = False                                  # this put uploaded at least one object
+        self.batch_attempted: "list[str]" = []                 # the digests the last batched upload tried (round 12, F4)
         self._missing: "dict[str, dict[str, Any]]" = {}        # the entries of the names the newest ``stale_reads`` found that the read did not see
         self.client = store.client
         self.repo = store.repo_id
@@ -669,14 +670,14 @@ class OverlayWriter:
             if spec.source is not None and digest not in presence:
                 self.new_objects[digest] = size
         if pending is not None:                                  # small absent objects go several to a POST; whatever is not proved present afterwards goes singly below
-            handed = [(s, d, n) for s, d, n in hashed if s.source is not None and d not in presence]
-            batch_put.upload(self, handed, pending.id)
-            if handed:          # every object handed over is read again, not only those the upload says it moved: a move whose answer was lost landed, and was uploaded a second time as ``<sha> (1)`` (round 12, F4)
+            self.batch_attempted = []
+            moved = batch_put.upload(self, [(s, d, n) for s, d, n in hashed if s.source is not None and d not in presence], pending.id)
+            if moved or self.batch_attempted:          # every object the batch tried is read again, not only those it says it moved: a move whose answer was lost landed, and was uploaded a second time as ``<sha> (1)`` (round 12, F4)
                 # The confirm (a 200 that moved nothing is not believed) is read through a **witness**: a root that shows this put's pending file, so it is from after that file was listed and
                 # cannot show an object that was quarantined before.  It is believed only for what was moved; everything
                 # else keeps the answer the witness root gave before the batch.
                 after = self.witness(pending)
-                wanted = {d for _s, d, _n in handed}
+                wanted = set(moved) | set(self.batch_attempted)
                 listed: "dict[str, dict[str, dict[str, Any]]]" = {}
                 seen = self.presence_by_folder(sorted(wanted), after, listed=listed)
                 presence = {k: v for k, v in presence.items() if k not in wanted}

@@ -849,7 +849,7 @@ class Store:
             try:
                 source.unlink(missing_ok=True)          # the damaged cached copy: fetched again below
             except OSError as exc:
-                raise StoreError(f"the cached copy of sha256:{wanted[:12]} is damaged and cannot be removed ({exc}); remove it with 'sfblob cache --clear'") from None
+                raise StoreError(f"the cached copy of sha256:{wanted[:12]} is damaged and cannot be removed ({exc}); delete the file or the cache folder that 'sfblob status' shows") from None
             source, cached = self.get(ref, progress=progress, size=size)
         raise AssertionError("unreachable")  # pragma: no cover
 

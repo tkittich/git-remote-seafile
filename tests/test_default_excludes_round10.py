@@ -136,6 +136,17 @@ class OneJudgeForTheFamily(_Source):
             with self.subTest(kept=kept):
                 self.assertFalse(stage.is_left_out(kept, exclude), exclude)
 
+    def test_a_dot_venv_with_no_pyvenv_cfg_is_kept_even_where_a_project_file_sits_beside_it(self):
+        """Outside a git repository a project file beside a folder is what calls it build output; ``.venv`` is not that without the file that makes a virtualenv."""
+        plain = self.root / "plain"
+        (plain / ".venv").mkdir(parents=True)
+        (plain / "package.json").write_text("{}\n", encoding="utf-8")
+        (plain / ".venv" / "notes.md").write_text("mine\n", encoding="utf-8")
+        self.assertIsNotNone(first_run.why_kept(plain, ".venv", []))
+        (plain / "dist").mkdir()
+        (plain / "dist" / "a.whl").write_text("built\n", encoding="utf-8")
+        self.assertIsNone(first_run.why_kept(plain, "dist", []), "a build folder beside a project file is still left out")
+
     def test_what_can_be_made_again_is_still_left_out(self):
         self.put("pkg/__pycache__/m.cpython-312.pyc", "bytecode")
         self.put("web/package.json", "{}\n")
