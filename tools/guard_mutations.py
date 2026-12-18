@@ -361,6 +361,7 @@ M = [
     ('git_remote_seafile/gc2.py', '                report.wait(f"{name} is also held by a retired list', '                report.note(f"{name} is also held by a retired list', 'tests.test_gc2.ForgetIsNotGuessing.test_a_name_held_by_two_retired_lists_is_waited_for_and_is_not_a_failure'),
     ('git_remote_seafile/repair2.py', '    if short:\n        raise UpgradeError(f"not started: {short.replace', '    if False:\n        raise UpgradeError(f"not started: {short.replace', 'tests.test_repair2.Repair2Tests.test_a_rebuild_that_does_not_fit_the_quota_copies_nothing'),
     ('git_remote_seafile/cli.py', '    if broken:          # a plain clone and a fetch of every ref fail', '    if False:          # a plain clone and a fetch of every ref fail', 'tests.test_cli_format2.DoctorNextStepTests.test_a_repository_with_a_ref_that_is_missing_objects_is_not_told_to_clone_it_plainly'),
+    ('git_remote_seafile/blob/cli_status.py', 'return "" if _is_garbage(data) else', 'return "" if True else', 'tests.test_blob_repair_keep_rule.TheKeepRule.test_a_well_formed_record_of_a_later_meaning_is_never_deleted'),
 ]
 
 only = sys.argv[1:]

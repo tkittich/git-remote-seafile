@@ -76,7 +76,7 @@ sfblob free                          # frees the space of deletes whose wait is 
 
 `delete` frees nothing at once. The files vanish from `ls`, and for the **wait** (7 days by default) `undo` brings them back.
 
-**Only `sfblob free` frees space.** No other command deletes anything from the library. After the wait, `status` says how much is `due to free now`, and `sfblob free` frees it, run after run until nothing is due (`--max-time 2h` to stop sooner, Ctrl-C any time; a run that is cut short is taken over by the next). A script or a scheduled task can run `sfblob free --max-time 20min` every day.
+**Only `sfblob free` frees space.** No other command deletes anything from the library. After the wait, `status` says how much is `due to free now`, and `sfblob free` frees it, run after run until nothing is due (it stops after an hour by default: `--max-time 2h` to go on longer, `--max-time 20min` to stop sooner, Ctrl-C any time; a delete the server refuses ends it with exit 1; a run that is cut short is taken over by the next). A script or a scheduled task can run `sfblob free --max-time 20min` every day.
 
 A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name with a suffix (`<sha>.gc-...`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that went missing, and check it against its hash first.
 
@@ -230,7 +230,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 | `free` | free the space of what is deleted and past its wait: the only command that does (`--max-time DURATION`) |
 | `status` | how every store is (`--verify`, `--deep`, `--subset K/N`, `--repair`, `--accept-revert`, `--paths`) |
 | `config [NAME [VALUE]]` | `wait` |
-| `upgrade` | name what a 0.11 store holds (`--record FILE`, `--dry-run`) |
+| `upgrade` | name what a 0.11 store holds (`--record FILE`, `--dry-run`, `--name-all` to name every object nothing names yet, when the last naming pass did not finish) |
 
 Common options: `--store NAME`, `--json`, `--dry-run`.
 
