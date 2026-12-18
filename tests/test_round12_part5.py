@@ -91,5 +91,19 @@ class AThrottledLogEntryIsNotARefusal(unittest.TestCase):
                         self.fail("append went through a failing upload")
 
 
+class AFolderThisAccountMayNotEnter(unittest.TestCase):
+    """Found by the Linux gates: the advice after a run asked ``.git`` of a ``chmod 0`` folder and died on ``PermissionError``, after the run had been told to leave that folder out."""
+
+    def test_the_search_for_embedded_repositories_goes_past_it(self):
+        from git_remote_seafile.snapshot import embedded, gitrun, payload_restore
+
+        class Locked:
+            def exists(self) -> bool:
+                raise PermissionError(13, "Permission denied")
+
+        with patch.object(gitrun, "ask_repository", return_value="locked/\0"), patch.object(payload_restore, "extended_path", return_value=Locked()):
+            self.assertEqual(embedded.embedded_tracked_paths(pathlib.Path("/nowhere")), [])
+
+
 if __name__ == "__main__":
     unittest.main()

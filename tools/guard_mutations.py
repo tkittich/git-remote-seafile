@@ -387,6 +387,7 @@ M = [
     ('git_remote_seafile/repolog.py', 'raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}{_RESTORE}")', 'raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}")', 'tests.test_repolog.DamagedLogTests.test_a_missing_number_stops_the_reader_and_names_it'),
     ('git_remote_seafile/repolog.py', '        if nested:\n            raise LogError(f"{nested} would sit inside', '        if False:\n            raise LogError(f"{nested} would sit inside', 'tests.test_repolog.TheGatesForEveryWriter.test_a_ref_inside_another_is_refused_by_the_commit_itself'),
     ('git_remote_seafile/push2.py', '    folded = name.casefold()\n    for other in refs:', '    folded = name.casefold()\n    for other in ():', 'tests.test_repolog.TheGatesForEveryWriter.test_two_names_that_differ_only_in_case_are_refused_by_the_push_decision'),
+    ('git_remote_seafile/snapshot/embedded.py', '        except OSError:          # a folder this account may not enter', '        except ZeroDivisionError:          # a folder this account may not enter', 'tests.test_round12_part5.AFolderThisAccountMayNotEnter.test_the_search_for_embedded_repositories_goes_past_it', 'error_ok'),
 ]
 
 only = sys.argv[1:]

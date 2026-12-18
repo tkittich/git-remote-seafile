@@ -24,7 +24,7 @@ from . import backup, fence2, freshcopy, lists2, payload2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
-from .git_util import HEX_SHA_RE, clean_git_env, remove_tree, run_git_checked
+from .git_util import HEX_SHA_RE, clean_git_env, lines as git_lines, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
 from .refs import is_numbered_copy, is_valid_ref_name
 
@@ -157,7 +157,7 @@ class _Walk:
         if not heads:
             return []
         done = run_git_checked(["-C", str(self.bare), "cat-file", "--batch-check"], self.env, input="\n".join(sorted(set(heads.values()))) + "\n", text=True, capture_output=True)          # a missing object is answered "<sha> missing", not an exit code
-        kinds = {line.split()[0]: line.split()[1] for line in done.stdout.splitlines() if len(line.split()) >= 2}
+        kinds = {words[0]: words[1] for words in (line.split() for line in git_lines(done.stdout)) if len(words) >= 2}
         return [name for name, sha in heads.items() if kinds.get(sha) in ("tree", "blob", "tag")]
 
     def is_ancestor(self, older: str, newer: str) -> bool:

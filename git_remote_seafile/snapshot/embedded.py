@@ -367,7 +367,13 @@ def embedded_tracked_paths(source: Path) -> list[str]:
     found: list[str] = []
     for entry in said.split("\0"):
         rel = entry.rstrip("/")
-        if not rel or not entry.endswith("/") or not payload_restore.extended_path(source / rel / ".git").exists():
+        if not rel or not entry.endswith("/"):
+            continue
+        try:
+            has_dot_git = payload_restore.extended_path(source / rel / ".git").exists()
+        except OSError:          # a folder this account may not enter (``chmod 0``): the run refuses it or has it excluded, and what it holds is not in the snapshot either way (found by the Linux gates, round 12 part 5)
+            continue
+        if not has_dot_git:
             continue
         found.extend(_from_the_root(rel, _tracked_of_nested(source / rel, rel)))
     return found
