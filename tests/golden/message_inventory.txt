@@ -23,6 +23,7 @@ blob/cli_read.py:cmd_get | Note | p.note | {} written by {} {}
 blob/cli_read.py:cmd_get | Note | p.note | {}: its stored time is
 blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept,
 blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept:
+blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy an earlier run
 blob/cli_setup.py:_keep_a_way_back | Warning | p.note | no copy is made (--no-backup):
 blob/cli_setup.py:_stop_and_name_again | Note | p.note | the store is now stopped
 blob/cli_setup.py:cmd_free | Note | p.note | {}

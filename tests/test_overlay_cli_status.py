@@ -147,7 +147,7 @@ class TheStatus(_Cli):
         name = f"pending/0000000009-{'a' * 64}"
         self.stub.files[self.rid][f"{self.store.root}/{name}"] = b"not a record"
         self.stub.birth[(self.rid, f"{self.store.root}/{name}")] = 1000
-        with patch.object(cli_status, "_delete_by_name", lambda writer, path: None):
+        with patch.object(cli_status, "_delete_by_name", lambda writer, path: True):
             code, out, _e = self.sf("status", "--repair", "--yes")
         self.assertNotIn(f"deleted {name}", out)
         self.assertIn("still there", out)

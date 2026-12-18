@@ -143,7 +143,7 @@ def why_kept(source: Path, rel: str, tracked: "list[str]") -> "str | None":
     if held:
         return held
     name = rel.rsplit("/", 1)[-1].lower()
-    if (source / rel / "pyvenv.cfg").is_file():
+    if os.path.isfile(payload_restore.extended_path(source / rel / "pyvenv.cfg")):
         foreign = not_part_of_a_virtualenv(source, rel)
         if foreign:
             return (f"it holds a pyvenv.cfg and also {', '.join(foreign[:3])}{' ...' if len(foreign) > 3 else ''}, which no virtualenv makes, so it may be a project folder")

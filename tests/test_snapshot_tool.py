@@ -2138,7 +2138,7 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
                                      "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertIn("sub/node_modules/pkg.js", self.tree())
-        self.assertIn("keeps 'node_modules' for this run", out)
+        self.assertIn("keeps 'sub/node_modules' for this run", out)
 
     def test_a_committed_node_modules_of_an_embedded_repository_is_kept_when_the_source_is_not_a_repository(self):
         """AA73, the non-repository variant of the sibling above: the source has no tracked list of its own, so
@@ -5991,7 +5991,7 @@ class GitCallBudgetTests(_SnapshotFixture):
         # so a link that became a file is released); before the caches 44, a dozen config.
         # The margin is for a call a later feature adds on purpose, which should then
         # raise these numbers.
-        self.assertLessEqual(len(started), 39, sorted(started))
+        self.assertLessEqual(len(started), 43, sorted(started))          # round 12: +2 for the default-excludes judge (one git question per candidate folder, here dist and node_modules) and the embedded-repository checks
         self.assertLessEqual(started.count("config"), 8, sorted(started))
 
     def test_config_reads_see_a_write(self):

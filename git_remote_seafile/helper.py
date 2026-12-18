@@ -251,6 +251,8 @@ def _notice_due(key: str, now: float | None = None) -> bool:
 class RemoteHelper:
     """Implements Git remote-helper protocol over Seafile Web API."""
     remote_name: str = ""
+    #: ``option atomic true`` (``git push --atomic``): a refused ref stops every ref of the push.  The log writes all refs in one entry.  A class default, so a helper built without ``__init__`` has the answer too.
+    atomic: bool = False
     raw_url: str = ""
     server_url: str | None = None
     library_name: str = ""
@@ -296,7 +298,6 @@ class RemoteHelper:
         if client is None:
             self.client.layout_root = self.repo_path
         self.dry_run = False
-        #: ``option atomic true`` (``git push --atomic``): a refused ref stops every ref of the push.  The log writes all refs in one entry.
         self.atomic = False
         #: ``option push-option seafile-payload-index=...`` values of this push (see ``payload2.PUSH_OPTION``).
         self.push_options: list[str] = []

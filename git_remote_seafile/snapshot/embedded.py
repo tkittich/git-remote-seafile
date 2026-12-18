@@ -198,7 +198,7 @@ def not_repositories(work_tree: Path, report: "list[tuple[str, int]]") -> list[t
     found = []
     for path, count in report:
         dot_git = payload_restore.extended_path(work_tree / path / ".git")
-        if os.path.isdir(dot_git) and not os.path.lexists(os.path.join(dot_git, "HEAD")):
+        if os.path.isdir(dot_git) and not os.path.lexists(payload_restore.extended_path(work_tree / path / ".git" / "HEAD")):
             found.append((path, count))
     return found
 

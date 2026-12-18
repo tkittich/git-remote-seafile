@@ -165,8 +165,11 @@ def _gate_or_refuse(writer: OverlayWriter) -> None:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
 
 
-def _delete_by_name(writer: OverlayWriter, path: str) -> None:
-    writer.client.delete_file_checked(writer.repo, writer._folder(path))
+def _delete_by_name(writer: OverlayWriter, path: str) -> bool:
+    """Delete one file by its exact name; True when the server still has it afterwards (a 200 is not a deletion: a proxy's page answers 200, so the file is asked for again - round 12, F7)."""
+    folder = writer._folder(path)
+    writer.client.delete_file_checked(writer.repo, folder)
+    return writer.client.get_file_bytes(writer.repo, folder, max_bytes=fmt.MAX_COMPRESSED) is not None
 
 
 def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: bool = False) -> int:
@@ -194,12 +197,11 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
             p.line(f"  left alone: {x['path']} ({why})")
             continue
         try:
-            _delete_by_name(writer, x["path"])
-            still = writer.client.get_file_bytes(writer.repo, writer._folder(x["path"]), max_bytes=fmt.MAX_COMPRESSED)          # a 200 is not a deletion (a proxy's page answers 200): the file is asked for again (round 12, F7)
+            still = _delete_by_name(writer, x["path"])
         except SeafileAPIError as exc:
             p.line(f"  not deleted: {x['path']} ({exc})")
             continue
-        if still is not None:
+        if still:
             p.line(f"  not deleted: {x['path']} (the server answered, and the file is still there)")
             continue
         p.line(f"  deleted {x['path']}")

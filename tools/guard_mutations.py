@@ -124,7 +124,7 @@ M = [
     ('git_remote_seafile/backup.py', '    if after != before:\n', '    if False:\n', 'tests.test_upgrade2.TheWayBack.test_a_copy_that_does_not_match_stops_before_the_original_is_touched'),
     ('git_remote_seafile/upgrade2.py', '    if short_quota:          # before the lock: a copy refused half way leaves the repository half converted\n', '    if False:\n', 'tests.test_upgrade2.TheWayBack.test_a_quota_too_small_for_the_copy_stops_before_anything'),
     ('git_remote_seafile/upgrade2.py', '        if not no_backup:          # after the lock', '        if False:          # after the lock', 'tests.test_upgrade2.TheWayBack.test_the_copy_is_the_repository_as_it_was_and_is_named_before_anything_changes'),
-    ('git_remote_seafile/blob/cli_setup.py', '    elif not backup.existing(store.client, store.repo_id, store.root):\n', '    elif False:\n', 'tests.test_overlay_migrate.TheWayBackOfAStore.test_the_store_is_copied_before_old_versions_are_locked_out'),
+    ('git_remote_seafile/blob/cli_setup.py', '    elif (earlier := backup.existing(store.client, store.repo_id, store.root)) is not None:\n', '    elif (earlier := backup.existing(store.client, store.repo_id, store.root)) is not None or True:\n', 'tests.test_overlay_migrate.TheWayBackOfAStore.test_the_store_is_copied_before_old_versions_are_locked_out', 'error_ok'),
     ("git_remote_seafile/upgrade2.py", "    if not walk.incomplete(wanted):\n        return {}, {}", "    if True:\n        return {}, {}", "tests.test_upgrade2.SetAsideByAnOldCleanup"),
     ("git_remote_seafile/upgrade2.py", "    busy = _just_pushed(client, repo_id, base)", "    busy = None", "tests.test_upgrade_all.TheSmallAids.test_a_push_just_made_is_mentioned_before_anybody_is_locked_out"),
     ("git_remote_seafile/gc2.py", "server if client.server_time_measured else float(\"-inf\")", "server", "tests.test_no_server_clock", "error_ok"),
@@ -362,7 +362,7 @@ M = [
     ('git_remote_seafile/repair2.py', '    if short:\n        raise UpgradeError(f"not started: {short.replace', '    if False:\n        raise UpgradeError(f"not started: {short.replace', 'tests.test_repair2.Repair2Tests.test_a_rebuild_that_does_not_fit_the_quota_copies_nothing'),
     ('git_remote_seafile/cli.py', '    if broken:          # a plain clone and a fetch of every ref fail', '    if False:          # a plain clone and a fetch of every ref fail', 'tests.test_cli_format2.DoctorNextStepTests.test_a_repository_with_a_ref_that_is_missing_objects_is_not_told_to_clone_it_plainly'),
     ('git_remote_seafile/blob/cli_status.py', 'return "" if _is_garbage(data) else', 'return "" if True else', 'tests.test_blob_repair_keep_rule.TheKeepRule.test_a_well_formed_record_of_a_later_meaning_is_never_deleted'),
-    ('git_remote_seafile/blob/cli_status.py', '        if still is not None:', '        if False:', 'tests.test_overlay_cli_status.TheStatus.test_a_delete_the_server_answered_and_did_not_do_is_not_reported_as_done'),
+    ('git_remote_seafile/blob/cli_status.py', '        if still:', '        if False:', 'tests.test_overlay_cli_status.TheStatus.test_a_delete_the_server_answered_and_did_not_do_is_not_reported_as_done'),
     ('git_remote_seafile/blob/cli_setup.py', '    elif (earlier := backup.existing(store.client, store.repo_id, store.root)) is not None:', '    elif False:', 'tests.test_sfblob_upgrade_reuse.TheWayBackIsNamed.test_the_second_run_says_which_copy_is_the_way_back_and_what_it_lacks', 'error_ok'),
 ]
 
