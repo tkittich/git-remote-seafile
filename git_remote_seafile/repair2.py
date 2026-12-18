@@ -99,7 +99,7 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
     retired_now: "set[str]" = set()
     for item in head.state.retired:
         try:
-            retired_now |= {n.rsplit("/", 1)[-1] for n in lists2.read_list(client, repo_id, base, item.name, item.sha256)}
+            retired_now |= set(lists2.read_list(client, repo_id, base, item.name, item.sha256))          # whole repository paths: the upgrade retired `payload/objects/ab/<sha>` and the live copy `payload2/ab/<sha>` has the same last part (round 12, P2-1: class P)
         except (SeafileAPIError, ValueError) as exc:
             raise UpgradeError(f"the retired list {item.name} cannot be read ({exc}), so the index is not rebuilt now: nothing it names may be adopted unread; run repair again") from exc
     candidates: "dict[str, dict[str, int]]" = {}          # fan-out folder -> {name: size}
@@ -108,7 +108,7 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
         for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
             name = entry.get("name", "") if isinstance(entry, dict) else ""
             parsed = payload2.parse_name(name) if isinstance(name, str) else None
-            if parsed is not None and entry.get("type") != "dir" and name not in retired_now:
+            if parsed is not None and entry.get("type") != "dir" and f"{payload2.FOLDER}/{prefix}/{name}" not in retired_now:
                 candidates.setdefault(prefix, {})[name] = listed_size(entry)          # a listing without a size stops the rebuild: an object left out of the new index is one `gc` takes for named by nothing (round 10, R10-11)
     start = head.top + 1
     adopted, skipped = payload2.copy_under_new_names(client, repo_id, base, f"{base}/{payload2.FOLDER}", candidates, start)
@@ -195,7 +195,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
     if short:
         say(f"The retired packfiles are not looked through: {short}. The clone is asked for what is missing.")
         return [], []
-    salvage = Walk(client, repo_id, tmp / "s")
+    salvage = Walk(client, repo_id, tmp / "s", state.object_format)
     (tmp / "s").mkdir()
     try:
         salvage.add(folder, {**{p.name: p.size for p in good}, **{n: sizes[n] for n in old if n in sizes}}, {})
@@ -269,8 +269,10 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         else:
             head = _rebuild_indexes(client, repo_id, base, head, broken_indexes)
             state = head.state
-            index_note += (f"{len(broken_indexes)} unreadable large-file index file(s) were taken out of use (kept, never deleted) and every object "
-                          f"the large-file folders hold is listed again, at entry {head.seq}. Run 'git seafile-snapshot payload verify' to check the objects. ")
+            adopted_names = {n for ns in payload2.read_listing(client, repo_id, base, state.indexes).names.values() for n in ns}
+            index_note += (f"{len(broken_indexes)} unreadable large-file index file(s) were taken out of use (kept, never deleted) and "
+                          f"{len(adopted_names)} large-file object(s) are listed again, at entry {head.seq}. Run 'git seafile-snapshot payload verify' to check the objects: "
+                          f"one that only the damaged index named and the folders no longer hold cannot be listed. ")
     if state.seen and _unreadable(client, repo_id, base, (state.seen,)):
         if dry_run:
             index_note += f"The record of what the last large-file cleanup saw ({state.seen.name}) cannot be read; repair would set it aside. "
@@ -291,7 +293,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             if _judge_pack(client, repo_id, base, pack, tmp) != "ok":
                 bad.append(pack.name)              # absent, or whole twice and not what the log recorded: never judged from a listing or one failed transfer
         good_refs = {n: s for n, s in state.refs.items()}
-        usable = Walk(client, repo_id, tmp / "u")
+        usable = Walk(client, repo_id, tmp / "u", state.object_format)
         (tmp / "u").mkdir()
         usable.add(folder, {p.name: p.size for p in state.packs if p.name not in bad}, {})
         incomplete = usable.incomplete(good_refs)

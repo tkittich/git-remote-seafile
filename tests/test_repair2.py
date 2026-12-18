@@ -148,6 +148,32 @@ class Repair2Tests(unittest.TestCase):
         self.assertFalse([p for p in self.files if "/grs-tmp/" in p], "the run's staging folder holds nothing")
         self.assertTrue([r for r in state.retired if r.kind == "damaged"])
 
+    def test_an_object_the_upgrade_took_in_is_listed_again_though_the_old_copy_has_the_same_last_part(self):
+        """Round 12, P2-1: the upgrade retires ``payload/objects/ab/<sha>`` and the live copy is ``payload2/ab/<sha>``: one last part, two files.  A rebuild that compared last parts listed none."""
+        from dataclasses import replace
+        from git_remote_seafile import lists2, payload2
+        a = "ab" * 32
+        self.damaged_index_over((a, b"aaaa"))
+        retired = lists2.retired(lists2.write_lists(self.client, self.rid, REPO, "retired", 0, [f"payload/objects/{a[:2]}/{a}"]), "removed", 0)
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + retired))
+        done = self.repair()
+        listing = payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes)
+        self.assertEqual(sorted(listing.names), [a], "the live copy is listed again")
+        self.assertIn("1 large-file object(s) are listed again", done.stdout)
+
+    def test_a_retired_payload2_object_is_still_left_out_of_a_rebuild(self):
+        """What a retired list names by its whole path (``payload2/ab/<name>``) is on its way out and is not listed again."""
+        from dataclasses import replace
+        from git_remote_seafile import lists2, payload2
+        a, b = "ab" * 32, "cd" * 32
+        old = [(f"{a}-1-deadbeef", b"aaaa"), (f"{b}-1-cafebabe", b"bbbbbb")]
+        self.damaged_index_over(*old)
+        retired = lists2.retired(lists2.write_lists(self.client, self.rid, REPO, "retired", 0, [f"payload2/{a[:2]}/{old[0][0]}"]), "removed", 0)
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, retired=state.retired + retired))
+        self.repair()
+        listing = payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes)
+        self.assertEqual(sorted(listing.names), [b])
+
     def test_an_object_that_cannot_be_copied_stops_the_rebuild(self):
         from git_remote_seafile import repair2
         from git_remote_seafile.upgrade2 import UpgradeError

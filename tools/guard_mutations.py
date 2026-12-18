@@ -337,6 +337,8 @@ M = [
     ("git_remote_seafile/units.py", '    return datetime.fromisoformat(text[:-1] + "+00:00" if text[-1:] in ("Z", "z") else text)', "    return datetime.fromisoformat(text)", "tests.test_iso_time.ParseIsoTime.test_z_is_utc_and_offsets_and_plain_forms_still_read", "error_ok"),
     ("git_remote_seafile/report.py", '            line = text if text.startswith(("Error:", "Warning:", "Note:", "Notice:", "Hint:")) else f"Error: {text}"', "            line = text if not prefix else f\"Error: {text}\"", "tests.test_report.WhatIsWritten.test_an_error_always_opens_with_the_word_whatever_prefix_says"),
     ("git_remote_seafile/upgrade2.py", "        if is_numbered_copy(name):\n            # Said as what it is", "        if False:\n            # Said as what it is", "tests.test_upgrade2.UpgradeTests.test_a_numbered_copy_of_a_ref_file_is_refused_as_what_it_is_before_anything_is_written"),
+    ("git_remote_seafile/repair2.py", 'f"{payload2.FOLDER}/{prefix}/{name}" not in retired_now', 'name.rsplit("/", 1)[-1] not in {n.rsplit("/", 1)[-1] for n in retired_now}', "tests.test_repair2.Repair2Tests.test_an_object_the_upgrade_took_in_is_listed_again_though_the_old_copy_has_the_same_last_part"),
+    ("git_remote_seafile/scratch.py", "if (object_format or detect_object_format(pack_names)) == \"sha256\":", "if detect_object_format(pack_names) == \"sha256\":", "tests.test_sha256_maintenance.Sha256Maintenance.test_small_packs_are_merged_and_the_clone_still_works"),
 ]
 
 only = sys.argv[1:]

@@ -101,8 +101,8 @@ def _packs(client: SeafileClient, repo_id: str, folder: str) -> "tuple[dict[str,
 class _Walk:
     """Every pack downloaded into a scratch repository, for the hashes the log records and for checking which refs are complete."""
 
-    def __init__(self, client: SeafileClient, repo_id: str, tmp: Path) -> None:
-        self.client, self.repo_id, self.tmp = client, repo_id, tmp
+    def __init__(self, client: SeafileClient, repo_id: str, tmp: Path, object_format: "str | None" = None) -> None:
+        self.client, self.repo_id, self.tmp, self.object_format = client, repo_id, tmp, object_format
         self.env = clean_git_env()
         self.bare: "Path | None" = None
         self.local: "Path | None" = None
@@ -112,7 +112,7 @@ class _Walk:
         import hashlib
 
         if self.bare is None:
-            self.bare, self.local = init_scratch(self.tmp, list(packs), self.env)
+            self.bare, self.local = init_scratch(self.tmp, list(packs), self.env, self.object_format)
         assert self.bare is not None and self.local is not None
         for name, size in sorted(packs.items()):
             if name in self.hashes:
@@ -872,7 +872,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
     new_idx = {n: s for n, s in old_idx.items() if n[:-4] + ".pack" not in live}
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-upgrade-"))
     try:
-        walk = _Walk(client, repo_id, tmp)
+        walk = _Walk(client, repo_id, tmp, head.state.object_format)
         known = {p.name: p.size for p in head.state.packs}
         walk.add(f"{base}/{PACK2}", known, {})
         walk.hashes.update({p.name: p.sha256 for p in head.state.packs})

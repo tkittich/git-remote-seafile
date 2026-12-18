@@ -187,7 +187,7 @@ def fetch_and_verify_pack_pair(
     return None
 
 
-def init_scratch(tmp: Path, pack_names: list[str], scratch_env: dict[str, str]) -> tuple[Path, Path]:
+def init_scratch(tmp: Path, pack_names: list[str], scratch_env: dict[str, str], object_format: "str | None" = None) -> tuple[Path, Path]:
     """Create the scratch bare repository the merge runs in.
 
     Returns ``(bare_repo, local_pack_dir)``.  Every git command that follows
@@ -203,7 +203,7 @@ def init_scratch(tmp: Path, pack_names: list[str], scratch_env: dict[str, str]) 
     """
     bare_repo = tmp / "bare.git"
     init_cmd = ["init", "--bare"]
-    if detect_object_format(pack_names) == "sha256":
+    if (object_format or detect_object_format(pack_names)) == "sha256":          # the log records the format; a name is only a spelling, and format 2 names end in -<start>-<8 hex> (round 12, P2-2)
         init_cmd.append("--object-format=sha256")
     run_git_checked(init_cmd + [str(bare_repo)], scratch_env, check=True, capture_output=True)
     local_pack_dir = bare_repo / "objects" / "pack"

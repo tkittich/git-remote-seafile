@@ -368,11 +368,11 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         report.note("a retired list could not be read after the floor was raised, so nothing was swept in this run")
         return
     for names in lists.values():
-        retired_names |= {n.rsplit("/", 1)[-1] for n in names}
+        retired_names |= set(names)          # whole repository paths: `payload/objects/ab/<sha>` is not `payload2/ab/<sha>` (round 12, P2-1: class P)
     for entry in client.list_dir(repo_id, f"{base}/objects/pack2", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
         match = _START.search(numbering.original_of(name) or name)          # ``<pack> (1).idx``: what a retried upload leaves; judged by the upload it copies
-        if not match or name in named or name in retired_names or entry.get("type") == "dir":
+        if not match or name in named or f"objects/pack2/{name}" in retired_names or entry.get("type") == "dir":
             continue
         if guard <= int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}", report):
             report.swept += 1
@@ -419,7 +419,7 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
         for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
             name = entry.get("name", "") if isinstance(entry, dict) else ""
             parsed = payload2.parse_name(numbering.original_of(name) or name)
-            if parsed is None or name in named or name in retired_names or entry.get("type") == "dir":
+            if parsed is None or name in named or f"{payload2.FOLDER}/{prefix}/{name}" in retired_names or entry.get("type") == "dir":
                 continue
             if guard <= parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}", report):
                 report.swept += 1
@@ -427,7 +427,7 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
     for entry in client.list_dir(repo_id, f"{base}/{lists2.FOLDER}", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
         match = re.fullmatch(r"(?:index|removed|replaced|retired|damaged|deleting|seen)-(\d+)-[0-9a-f]{8}", numbering.original_of(name) or name)
-        if match and name not in live_lists and name not in retired_names and guard <= int(match.group(1)) < state.floor \
+        if match and name not in live_lists and f"{lists2.FOLDER}/{name}" not in retired_names and guard <= int(match.group(1)) < state.floor \
                 and _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{name}", report):
             report.swept += 1
 
@@ -461,7 +461,7 @@ def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Rep
         return
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-merge-"))
     try:
-        walk = Walk(client, repo_id, tmp / "scratch")
+        walk = Walk(client, repo_id, tmp / "scratch", head.state.object_format)
         (tmp / "scratch").mkdir()
         say(f"Merging {len(movable)} small packfiles...")
         try:
@@ -553,7 +553,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
         return
     tmp = Path(tempfile.mkdtemp(prefix="git-seaf-full-"))
     try:
-        walk = Walk(client, repo_id, tmp / "scratch")
+        walk = Walk(client, repo_id, tmp / "scratch", head.state.object_format)
         (tmp / "scratch").mkdir()
         say(f"Reading {len(state.packs)} packfile(s)...")
         try:
@@ -587,10 +587,10 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
 
         live_files, removed_files = pack_of(live, "live"), pack_of(unreachable, "removed")
         # The proof: a repository holding only the live packs walks every sound ref to the end.
-        proof = Walk(client, repo_id, tmp / "proof")
+        proof = Walk(client, repo_id, tmp / "proof", head.state.object_format)
         (tmp / "proof").mkdir()
         proof.bare, proof.local = (tmp / "proof" / "bare.git"), (tmp / "proof" / "bare.git" / "objects" / "pack")
-        run_git_checked(["init", "--bare", str(proof.bare)], proof.env, capture_output=True)
+        run_git_checked(["init", "--bare"] + (["--object-format=sha256"] if head.state.object_format == "sha256" else []) + [str(proof.bare)], proof.env, capture_output=True)
         for pack_path in live_files:
             for part in (pack_path, pack_path.with_suffix(".idx")):
                 shutil.copyfile(part, proof.local / part.name)

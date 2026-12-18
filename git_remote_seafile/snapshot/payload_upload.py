@@ -704,7 +704,7 @@ def _list_where_it_is(client: Any, rid: str, base: str, sha: str, size: int, scr
         from git_remote_seafile import lists2
         for item in head.state.retired:          # one that cannot be read: it cannot be told what is retired, so nothing is listed where it is
             try:
-                taken.update(line.rsplit("/", 1)[-1] for line in lists2.read_list(client, rid, repo, item.name, item.sha256))
+                taken.update(line.rsplit("/", 1)[-1] for line in lists2.read_list(client, rid, repo, item.name, item.sha256) if line.startswith(f"{payload2.FOLDER}/"))          # a retired `payload/objects/ab/<sha>` is another file than `payload2/ab/<sha>` (P2-1)
             except (SeafileAPIError, ValueError):
                 return False
     for path in _unlisted_paths(client, rid, base, sha):
