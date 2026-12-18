@@ -349,6 +349,23 @@ class WriterRecordTests(Base):
         self.assertEqual(self.head().state.by, "")
 
 
+class TheGatesForEveryWriter(Base):
+    """Round 12, P1-14 (M6, M7 survived): the gates are for the writers that are not ``push2``, which carries its own copies of them."""
+
+    def test_a_ref_inside_another_is_refused_by_the_commit_itself(self):
+        from dataclasses import replace
+        self.commit("refs/heads/a", A)
+        with self.assertRaisesRegex(repolog.LogError, "would sit inside another branch or tag"):          # a writer that builds a new state, as every writer but the tests' own helper does
+            repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, refs={**state.refs, "refs/heads/a/b": A}))
+        self.assertEqual(self.head().seq, 0, "nothing was written")
+
+    def test_two_names_that_differ_only_in_case_are_refused_by_the_push_decision(self):
+        from git_remote_seafile import push2
+        self.assertEqual(push2._clashing_ref("refs/heads/UPPER", {"refs/heads/upper": A}), "refs/heads/upper")
+        self.assertEqual(push2._clashing_ref("refs/heads/Dir/x", {"refs/heads/dir": A}), "refs/heads/dir")
+        self.assertIsNone(push2._clashing_ref("refs/heads/other", {"refs/heads/upper": A}))
+
+
 class DamagedLogTests(Base):
     def fill(self, n: int) -> None:
         for i in range(n):

@@ -385,6 +385,8 @@ M = [
     ('git_remote_seafile/blob/cli_setup.py', '(why.startswith("--max-time") and not refused)', 'why.startswith("--max-time")', 'tests.test_overlay_cli_r27.TheFreeVerb.test_free_that_made_progress_and_hit_its_time_with_a_delete_refused_does_not_exit_0'),
     ('git_remote_seafile/snapshot/lock.py', 'and time.time() - aside.stat().st_mtime >= common._UNPARSEABLE_LOCK_GRACE_SECONDS\n', '\n', 'tests.test_round12_part5.AnUnparseableLockThatIsYoungWhenItIsMovedAside.test_it_is_linked_back_and_not_reclaimed'),
     ('git_remote_seafile/repolog.py', 'raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}{_RESTORE}")', 'raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}")', 'tests.test_repolog.DamagedLogTests.test_a_missing_number_stops_the_reader_and_names_it'),
+    ('git_remote_seafile/repolog.py', '        if nested:\n            raise LogError(f"{nested} would sit inside', '        if False:\n            raise LogError(f"{nested} would sit inside', 'tests.test_repolog.TheGatesForEveryWriter.test_a_ref_inside_another_is_refused_by_the_commit_itself'),
+    ('git_remote_seafile/push2.py', '    folded = name.casefold()\n    for other in refs:', '    folded = name.casefold()\n    for other in ():', 'tests.test_repolog.TheGatesForEveryWriter.test_two_names_that_differ_only_in_case_are_refused_by_the_push_decision'),
 ]
 
 only = sys.argv[1:]
