@@ -64,5 +64,24 @@ class AFolderAtTheNextEntrysName(unittest.TestCase):
             self.assertIn("is a folder", str(caught.exception))
 
 
+class ALaterListInAnotherSpelling(unittest.TestCase):
+    def test_it_is_newer_not_damaged(self):
+        from git_remote_seafile import lists2
+
+        class Served:
+            def __init__(self, data):
+                self.data = data
+
+            def get_file_bytes(self, *args, **kwargs):
+                return self.data
+
+        for data in (b'{ "format": 3, "names": [] }', b'{"names":[],"format":3}\n'):
+            with self.subTest(data=data), self.assertRaises(repolog.NewerFormat):
+                lists2.read_body(Served(data), "rid", "/r", "index-0-00000000", hashlib.sha256(data).hexdigest())
+        data = b'{ "format": 2, "names": [] }'
+        with self.assertRaises(lists2.DamagedList):
+            lists2.read_body(Served(data), "rid", "/r", "index-0-00000000", hashlib.sha256(data).hexdigest())
+
+
 if __name__ == "__main__":
     unittest.main()

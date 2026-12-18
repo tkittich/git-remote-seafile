@@ -934,7 +934,14 @@ class RemoteHelper:
         # ten POSIX legs reported "shallow" for destinations that were simply
         # invalid).  _split_spec reports and drops the unparseable ones; only
         # valid destinations reach the checks below.
-        push_specs = [spec for spec in push_specs if self._split_spec(spec) is not None]
+        kept = [spec for spec in push_specs if self._split_spec(spec) is not None]
+        if self.atomic and len(kept) != len(push_specs):          # one ref refused here (its name, not the log) stops every ref of an atomic push (round 12, P1-4: the rule was kept in one place of three)
+            for spec in kept:
+                _proto_error(self._spec_destination(spec), "atomic push failed: another ref of this push was refused; no ref was updated")
+            sys.stdout.write("\n")
+            sys.stdout.flush()
+            return
+        push_specs = kept
 
         # A shallow repository cannot be pushed from: `pack-objects` stops at
         # the shallow boundary without complaint, so the ref would name commits

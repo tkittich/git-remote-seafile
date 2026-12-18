@@ -38,6 +38,14 @@ class BranchesArePointedAtCommits(E2ETestCase):
         done = run_git(["push", "origin", "v8:refs/tags/v8"], self.src, self.env, check=False)
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
+    def test_an_atomic_push_with_one_name_the_helper_refuses_writes_no_ref(self):
+        """Round 12, P1-4: the rule "one refused, none written" was kept where the log refuses, and not where the name filter does."""
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        before = run_git(["ls-remote", "origin"], self.src, self.env).stdout
+        done = run_git(["push", "--atomic", "origin", "main", "main:refs/notes/x"], self.src, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertEqual(run_git(["ls-remote", "origin"], self.src, self.env).stdout, before, "no ref moved")
+
 
 if __name__ == "__main__":
     unittest.main()

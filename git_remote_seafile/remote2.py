@@ -114,11 +114,31 @@ def read_log(helper: Any) -> "repolog.Head | None":
         if material:
             raise repolog.LogDamaged(f"the log of {repo_path} has no entry that can be read, and {material} is there: this is not an empty repository. "
                                      "Run `git-remote-seafile upgrade <url>` again (it finishes what a stopped upgrade began)")
+    if head is None:
+        sign = _a_log_was_here(client, repo_id, repo_path)
+        if sign:
+            raise repolog.LogDamaged(f"{repo_path} has no log, and {sign}: a log was here and is gone (the log/ folder deleted or moved in the library's web interface?). "
+                                     "This is not an empty repository, and nothing will be written over it: restore the log/ folder from the library's trash, then run the command again")
     git_dir = _clone_dir()
     seen = None if git_dir is None else load_seen(git_dir, repo_id, repo_path)
     if seen is not None:
         repolog.check_not_rolled_back(client, repo_id, repo_path, head, seen)
     return head
+
+
+def _a_log_was_here(client: Any, repo_id: str, repo_path: str) -> "str | None":
+    """What shows that a repository with no ``log/`` folder had one (round 12, P1-3; class D: "no log" read as "a new repository"): the marker an upgrade leaves, a folder the upgrade set
+    aside, a list file.  Only what no failed first push can leave: orphan packs prove nothing (a first push that stopped leaves them, and its retry must go on)."""
+    from . import fence2
+    base = repo_path.rstrip("/")
+    names = [str(e.get("name")) for e in (client.list_dir_checked(repo_id, base or "/", fresh=True) or []) if isinstance(e, dict)]
+    if any(n.startswith("refs.pre2-") for n in names):
+        return "a folder an upgrade set aside is beside it"
+    if "lists2" in names and client.list_dir_checked(repo_id, f"{base}/lists2", fresh=True):
+        return "its list files are there"
+    if "refs" in names and any(fence2.is_marker(str(e.get("name"))) for e in (client.list_dir_checked(repo_id, f"{base}/refs/heads", fresh=True) or []) if isinstance(e, dict)):
+        return "the marker of an upgraded repository is there"
+    return None
 
 
 def accept_rollback(helper: Any) -> str:

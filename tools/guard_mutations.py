@@ -346,6 +346,9 @@ M = [
     ('git_remote_seafile/push2.py', '        if kind != "commit":', '        if False:', 'tests.test_push_non_commit.BranchesArePointedAtCommits.test_a_tree_a_blob_and_a_tag_object_are_refused_as_branches_and_a_mirror_clone_still_works'),
     ('git_remote_seafile/repolog.py', '        if not newer:\n            _check_types(seq, body)', '        if not newer:\n            pass', 'tests.test_entry_types.EveryFieldHasItsType.test_what_is_not_the_type_is_damage'),
     ('git_remote_seafile/repolog.py', '        _refuse_a_folder_at(client, repo_id, folder, name, seq)\n', '', 'tests.test_entry_types.AFolderAtTheNextEntrysName.test_the_cause_is_said_and_the_advice_is_not_to_run_it_again', 'error_ok'),
+    ('git_remote_seafile/remote2.py', '    if head is None:\n        sign = _a_log_was_here(client, repo_id, repo_path)', '    if False:\n        sign = _a_log_was_here(client, repo_id, repo_path)', 'tests.test_log_gone.TheLogFolderIsGone.test_an_upgraded_repository_without_its_log_is_not_a_new_one', 'error_ok'),
+    ('git_remote_seafile/helper.py', '        if self.atomic and len(kept) != len(push_specs):', '        if False:', 'tests.test_push_non_commit.BranchesArePointedAtCommits.test_an_atomic_push_with_one_name_the_helper_refuses_writes_no_ref'),
+    ('git_remote_seafile/lists2.py', '        later = _later_format(data)', '        later = None', 'tests.test_entry_types.ALaterListInAnotherSpelling.test_it_is_newer_not_damaged', 'error_ok'),
 ]
 
 only = sys.argv[1:]

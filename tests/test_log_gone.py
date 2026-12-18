@@ -1,0 +1,70 @@
+"""The whole ``log/`` folder of a repository that was upgraded is gone (round 12, P1-3; class D).
+
+A machine that never saw the log read "no log" as "a new repository" and a push started a log 0 over the old one."""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import format1  # noqa: E402
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
+
+from git_remote_seafile import repolog, upgrade2  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
+REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
+REPO = "/gone"
+URL = f"seafile://testlib{REPO}"
+
+
+class TheLogFolderIsGone(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        import tempfile
+        cls.stub = SeafileStub().start()
+        cls._tmp = tempfile.TemporaryDirectory(prefix="grs-gone-")
+        cls.work = pathlib.Path(cls._tmp.name)
+        cls.env = make_helper_env(cls.work / "bin", cls.stub.base_url, REPO_ROOT)
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.stub.stop()
+        cls._tmp.cleanup()
+
+    def test_an_upgraded_repository_without_its_log_is_not_a_new_one(self):
+        self.stub.reset()
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        files = self.stub.files.setdefault(rid, {})
+        src = init_repo(self.work / "src", self.env)
+        commit_file(src, "a.txt", "one\n", "first", self.env)
+        run_git(["remote", "add", "origin", URL], src, self.env)
+        format1.push(client, rid, REPO, src, self.env, ["refs/heads/main"])
+        upgrade2.upgrade(client, rid, REPO, say=lambda t: None, no_backup=True)
+        for key in [k for k in files if k.startswith(f"{REPO}/log/")]:
+            del files[key]
+        other = init_repo(self.work / "other", self.env)
+        commit_file(other, "o.txt", "other\n", "a machine that never saw the log", self.env)
+        run_git(["remote", "add", "origin", URL], other, self.env)
+        done = run_git(["push", "origin", "main:fresh"], other, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("a log was here and is gone", done.stdout + done.stderr)
+        self.assertFalse([k for k in files if k.startswith(f"{REPO}/log/")], "no log 0 was written over the old repository")
+        listed = run_git(["ls-remote", URL], other, self.env, check=False)
+        self.assertNotEqual(listed.returncode, 0)
+
+    def test_a_repository_that_never_had_a_log_is_still_new(self):
+        self.stub.reset()
+        other = init_repo(self.work / "fresh", self.env)
+        commit_file(other, "o.txt", "other\n", "first", self.env)
+        run_git(["remote", "add", "origin", URL], other, self.env)
+        run_git(["push", "origin", "main"], other, self.env)
+        self.assertIsNotNone(repolog.read_head(SeafileClient(server_url=self.stub.base_url, token="e2e-token"), SeafileClient(server_url=self.stub.base_url, token="e2e-token").get_repo_id("testlib"), REPO))
+
+
+if __name__ == "__main__":
+    unittest.main()
