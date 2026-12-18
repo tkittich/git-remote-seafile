@@ -54,6 +54,10 @@ _SHARD_NAME = re.compile(r"0|[1-9][0-9]*")
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 
 
+#: What a person does about an entry or a folder of the log that was deleted by hand (the web interface, a sync client): the next step the message owes (round 12, P1-9).
+_RESTORE = ": restore it from the library's trash (the log is write-once; nothing in it may be deleted), then run the command again"
+
+
 class LogError(RuntimeError):
     """The log cannot be used as it is.  Nothing is guessed from it."""
 
@@ -466,7 +470,7 @@ class _Reader:
         """Read entry *seq*.  ``_Void`` only for a file read whole, at its listed size, that is not an entry."""
         size = self.sizes(seq // SHARD_SIZE).get(seq)
         if size is None:
-            raise LogDamaged(f"log entry {seq} is missing from {self.repo_path}")
+            raise LogDamaged(f"log entry {seq} is missing from {self.repo_path}{_RESTORE}")
         data = self._download(seq, size)
         try:
             return _decode(data, seq)
@@ -513,11 +517,11 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
     newest = shards[-1]
     if shards != list(range(shards[0], newest + 1)):
         gone = min(set(range(shards[0], newest + 1)) - set(shards))
-        raise LogDamaged(f"log folder {gone} is missing from {repo_path}")
+        raise LogDamaged(f"log folder {gone} is missing from {repo_path}{_RESTORE}")
     top = max(reader.sizes(newest))
     missing = set(range(newest * SHARD_SIZE, top + 1)) - set(reader.sizes(newest))
     if missing:
-        raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}")
+        raise LogDamaged(f"log entry {min(missing)} is missing from {repo_path}{_RESTORE}")
     found = reader.newest_at_or_below(top, shards[0] * SHARD_SIZE)
     if found is None:
         if top < VOID_ONLY_MAX:
@@ -527,7 +531,7 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
         raise LogDamaged(f"no log entry of {repo_path} can be read, and {top + 1} are there")
     seq, digest, parent, state = found
     if shards[0] > state.log_base // SHARD_SIZE:          # folders below the base may be gone (a later version prunes them); none above it may be
-        raise LogDamaged(f"log folder {state.log_base // SHARD_SIZE if state.log_base else 0} is missing from {repo_path}")
+        raise LogDamaged(f"log folder {state.log_base // SHARD_SIZE if state.log_base else 0} is missing from {repo_path}{_RESTORE}")
     if state.log_base and seq - 1 < state.log_base:          # the entry before the base was pruned with its folder: what it followed cannot be checked, and the base says so
         return Head(seq=seq, digest=digest, state=state, top=top)
     below = reader.newest_at_or_below(seq - 1, max(state.log_base, shards[0] * SHARD_SIZE))

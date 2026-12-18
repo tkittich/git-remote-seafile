@@ -357,7 +357,7 @@ class DamagedLogTests(Base):
     def test_a_missing_number_stops_the_reader_and_names_it(self):
         self.fill(4)
         del self.files[self.path(2)]
-        with self.assertRaisesRegex(repolog.LogDamaged, "log entry 2 is missing"):
+        with self.assertRaisesRegex(repolog.LogDamaged, "log entry 2 is missing.*restore it from the library.s trash"):
             self.head()
 
     def test_a_missing_folder_stops_the_reader(self):
