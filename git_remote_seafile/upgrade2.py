@@ -153,14 +153,12 @@ class _Walk:
         is ``incomplete``'s business, not this one's."""
         if self.bare is None:
             return []
-        found = []
-        for name, sha in sorted(refs.items()):
-            if not name.startswith("refs/heads/"):
-                continue
-            done = run_git_checked(["-C", str(self.bare), "cat-file", "-t", sha], self.env, text=True, capture_output=True, check=False)
-            if done.returncode == 0 and done.stdout.strip() != "commit":
-                found.append(name)
-        return found
+        heads = {name: sha for name, sha in sorted(refs.items()) if name.startswith("refs/heads/")}
+        if not heads:
+            return []
+        done = run_git_checked(["-C", str(self.bare), "cat-file", "--batch-check"], self.env, input="\n".join(sorted(set(heads.values()))) + "\n", text=True, capture_output=True)          # a missing object is answered "<sha> missing", not an exit code
+        kinds = {line.split()[0]: line.split()[1] for line in done.stdout.splitlines() if len(line.split()) >= 2}
+        return [name for name, sha in heads.items() if kinds.get(sha) in ("tree", "blob", "tag")]
 
     def is_ancestor(self, older: str, newer: str) -> bool:
         if self.bare is None:
