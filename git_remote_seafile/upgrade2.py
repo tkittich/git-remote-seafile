@@ -532,6 +532,10 @@ def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list
         if found:
             return "strays", [f"This repository is in format 2, and an older version of git-remote-seafile wrote into it ({', '.join(found[:3])})."]
         return "upgraded", ["This repository is already in format 2: nothing to do."]
+    if head is None:          # the one answer to "a log was here" (round 12, P5-1): an upgrade must not write entry 0 from the 0.10 refs over a repository whose log was deleted
+        later, _aside = repolog.signs_of_a_log(client, repo_id, base)
+        if later:
+            raise UpgradeError("not started: " + repolog.LOG_IS_GONE.format(path=base or "the library", sign=later) + "; an upgrade would write the 0.10 branches over every branch pushed since")
     reason = git_folder(client, repo_id, base)
     if reason:
         raise UpgradeError(f"not started: {base or 'the library'} is a git folder copied into the library ({reason}), not a repository this tool made; nothing was changed")

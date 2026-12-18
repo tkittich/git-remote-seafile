@@ -1418,7 +1418,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             )
         link = self._adjust_url(resp.text.strip().strip('"'))
         url = f"{link}{'&' if '?' in link else '?'}head={quote(head, safe='')}"
-        for attempt in range(2):
+        attempt, throttled = 0, 0
+        while attempt < 2:
             mp = StreamingMultipartFile(
                 fields={"target_file": clean_path}, file_field="file", filename=filename,
                 file_obj=io.BytesIO(content), file_size=len(content), boundary_pad=attempt,
@@ -1427,6 +1428,13 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 "post", url, data=mp, headers={"Content-Type": mp.content_type, "Content-Length": str(len(mp))},
                 timeout=self._upload_timeout(read_timeout),
             )
+            if sent.status_code == 429 and throttled < 3:          # refused before acting: waited out, as ``upload_file`` does, and not counted as an attempt (round 12, P5-9)
+                throttled += 1
+                wait = self._retry_after_seconds(sent)
+                _start_cooldown(wait)
+                time.sleep(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS))
+                continue
+            attempt += 1
             if sent.status_code != 400:          # 400: nothing was written; framed differently once more
                 break
         if sent.status_code != 200:
@@ -1814,7 +1822,9 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             if refresh_url is not None and time.monotonic() - issued > UPLOAD_LINK_MAX_AGE:
                 renew()
             pad_floor = 0
-            for _attempt in range(UPLOAD_CHUNK_ATTEMPTS):
+            attempts, _attempt, throttled = UPLOAD_CHUNK_ATTEMPTS, -1, 0
+            while _attempt + 1 < attempts:
+                _attempt += 1
                 fh.seek(start0 + offset)
                 begin_attempt = getattr(fh, "begin_attempt", None)
                 if begin_attempt is not None:
@@ -1878,6 +1888,14 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                                 )
                         break
                     last_error = f"HTTP {resp.status_code} {self._said(resp.text, *self._link_secrets(upload_url))}"
+                    if resp.status_code == 429 and throttled < 3:
+                        # A 429 refuses before acting: the chunk is sent again after the wait, as ``_upload`` does, and the turn does not count against the attempts (round 12, P5-9)
+                        throttled += 1
+                        attempts += 1
+                        wait = self._retry_after_seconds(resp)
+                        _start_cooldown(wait)
+                        time.sleep(min(max(wait, 0.0), RETRY_AFTER_CAP_SECONDS))
+                        continue
                 # The chunk failed or went unanswered, and the server may hold it all the same: a resend of a
                 # chunk it holds answers 400 (measured on CE 13.0.29, RESUME.md section 1).  Ask before any
                 # resend, and act on the answer, never on a guess.
@@ -1907,7 +1925,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                     refreshes += 1
                     renew()          # the link expired (a large body to one is not read: a timeout, or a 403)
                     continue
-                if resp is not None and resp.status_code == 400 and verdict == "absent" and _attempt + 1 < UPLOAD_CHUNK_ATTEMPTS:
+                if resp is not None and resp.status_code == 400 and verdict == "absent" and _attempt + 1 < attempts:
                     continue          # refused and nothing stored (the body-length case): framed with a longer boundary
                 if resp is not None and resp.status_code < 500:
                     break

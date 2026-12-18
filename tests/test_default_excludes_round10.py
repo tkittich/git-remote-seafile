@@ -136,6 +136,17 @@ class OneJudgeForTheFamily(_Source):
             with self.subTest(kept=kept):
                 self.assertFalse(stage.is_left_out(kept, exclude), exclude)
 
+    def test_a_folder_the_tool_found_names_its_own_spelling_and_not_its_case_twin(self):
+        """Round 12, P5-5: on a volume that keeps ``.venv`` and ``.VENV`` apart the judge kept ``.VENV``, and the exclude found for ``.venv`` took ``.VENV/notes.md`` out all the same."""
+        from git_remote_seafile.snapshot import prewrite
+        found = prewrite.literal_exclude(".venv")
+        self.assertTrue(stage.exclude_matches(".venv/lib/x.py", found))
+        self.assertFalse(stage.exclude_matches(".VENV/notes.md", found))
+        self.assertFalse(stage.exclude_matches("sub/.venv/x.py", found), "found at the root: only that one")
+        typed = prewrite.TypedAnchoredExclude("private", "/private")
+        self.assertTrue(stage.exclude_matches("PRIVATE/a.txt", typed), "what a person typed keeps the reading of every typed pattern")
+        self.assertTrue(stage.exclude_matches(".VENV/notes.md", ".venv"), "a typed bare name folds case")
+
     def test_a_dot_venv_with_no_pyvenv_cfg_is_kept_even_where_a_project_file_sits_beside_it(self):
         """Outside a git repository a project file beside a folder is what calls it build output; ``.venv`` is not that without the file that makes a virtualenv."""
         plain = self.root / "plain"

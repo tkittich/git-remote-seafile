@@ -333,6 +333,32 @@ class SweepTests(Gc2Case):
         self.assertGreaterEqual(self.head().state.floor, 0)
         self.clone_ok()
 
+    def test_what_a_live_retired_list_names_is_not_swept_and_its_twin_that_nothing_names_is(self):
+        """Round 12, P5-14 (E1, E2): the sweep compared bare names with whole paths, so the fix of P2-1 in ``gc2.sweep`` had no test.  A pack, a large-file upload and a list file a retired list names
+        stay (below the floor, inside the hold); the same kinds of file nothing names go."""
+        from dataclasses import replace
+        sha = "ab" * 32
+        kept = {"pack": "pack-" + "ab" * 20 + "-0-deadbeef.pack", "large": f"{sha}-0-deadbeef"}
+        gone = {"pack": "pack-" + "cd" * 20 + "-0-deadbeef.pack", "large": f"{'cd' * 32}-0-deadbeef"}
+        held_list = "retired-0-deadbeef"
+        for names in (kept, gone):
+            self.client.upload_file(self.rid, f"{REPO}/objects/pack2", names["pack"], b"x", replace=False)
+            self.client.upload_file(self.rid, f"{REPO}/payload2/{names['large'][:2]}", names["large"], b"x", replace=False)
+        self.client.upload_file(self.rid, f"{REPO}/lists2", held_list, b"{}", replace=False)
+        self.client.upload_file(self.rid, f"{REPO}/lists2", "retired-0-feedface", b"{}", replace=False)
+        top = self.head().top + 1
+        named = [f"objects/pack2/{kept['pack']}", f"payload2/{kept['large'][:2]}/{kept['large']}", f"lists2/{held_list}"]
+        listed = lists2.write_list(self.client, self.rid, REPO, "retired", top, named)
+        for _ in range(3):
+            repolog.commit(self.client, self.rid, REPO, lambda state: state)
+        repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, floor=self.head().seq, retired=state.retired + (repolog.Retired(listed[0], listed[1], "removed", self.head().seq),)))
+        gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 5 * DAY)
+        for what, path in (("pack", "objects/pack2/{}"), ("large", "payload2/{p}/{}")):
+            self.assertIn(f"{REPO}/" + path.format(kept[what], p=kept[what][:2]), self.files, f"{what} a live retired list names is kept")
+            self.assertNotIn(f"{REPO}/" + path.format(gone[what], p=gone[what][:2]), self.files, f"{what} nothing names is swept")
+        self.assertIn(f"{REPO}/lists2/{held_list}", self.files)
+        self.assertNotIn(f"{REPO}/lists2/retired-0-feedface", self.files)
+
     def test_a_numbered_copy_a_retried_upload_left_is_swept_by_the_rule_of_the_upload_it_copies(self):
         """Review of the classes B, C, M (W158): ``pack-...-0-deadbeef (1).idx`` stayed for ever, though the tool says a gc sweeps what nobody names."""
         orphan = "pack-" + "ab" * 20 + "-0-deadbeef"
@@ -516,6 +542,20 @@ class MergeTests(unittest.TestCase):
         guard = gc2._unread_before(self.client, self.rid, REPO, self.head().state)
         self.assertGreater(guard, max(r.since for r in gone))
         self.assertTrue(guard, "a guard of entry 0 must not read as no guard")
+
+    def test_a_guard_of_another_shape_is_refused_not_read_as_a_lower_one(self):
+        """Round 12, P5-12: ``"150"`` read as 5 and ``[150]`` as 0 lowered a delete guard instead of stopping the sweep."""
+        from unittest.mock import patch
+        from git_remote_seafile import lists2, repair2
+        gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
+        for item in list(self.head().state.retired):
+            del self.files[f"{REPO}/lists2/{item.name}"]
+        repair2.repair(self.client, self.rid, REPO)
+        state = self.head().state
+        for shape in ("150", [150], ["15x"], 150):
+            with patch.object(lists2, "read_body", lambda *a, _s=shape, **k: {"unread_before": _s}):
+                with self.assertRaises(lists2.DamagedList, msg=repr(shape)):
+                    gc2._unread_before(self.client, self.rid, REPO, state)
 
     def test_fewer_packs_than_the_threshold_are_left_alone(self):
         before = dict(self.files)

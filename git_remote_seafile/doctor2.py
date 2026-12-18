@@ -32,6 +32,9 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
     except repolog.LogError as exc:
         return [("FAIL", f"the log cannot be read: {exc}")]
     if head is None:
+        later, _aside = repolog.signs_of_a_log(client, repo_id, base)
+        if later:          # the same answer every command gives (round 12, P5-1)
+            return [("FAIL", repolog.LOG_IS_GONE.format(path=repo_path, sign=later))]
         return None
     out: list[tuple[str, str]] = []
     state = head.state

@@ -112,9 +112,11 @@ def _unread_before(client: SeafileClient, repo_id: str, base: str, state: repolo
     guard = 0
     for item in state.retired:
         if item.kind == "damaged":
-            for value in lists2.read_body(client, repo_id, base, item.name, item.sha256).get("unread_before", []):
-                if isinstance(value, str) and value.isdigit():
-                    guard = max(guard, int(value))
+            said = lists2.read_body(client, repo_id, base, item.name, item.sha256).get("unread_before", [])
+            if not isinstance(said, list) or not all(isinstance(v, str) and v.isdigit() for v in said):          # a delete guard of another shape is refused, never read as a lower one (round 12, P5-12: "150" read as 5, [150] as 0)
+                raise lists2.DamagedList(f"the damaged list {item.name} says 'unread_before' in a shape this version does not know ({said!r}): nothing is swept until it is understood. Run 'git-remote-seafile doctor <url>'")
+            for value in said:
+                guard = max(guard, int(value))
     return guard
 
 

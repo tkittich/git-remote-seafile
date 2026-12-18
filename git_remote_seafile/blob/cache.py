@@ -213,6 +213,14 @@ class Cache:
             pass
         self.touch(path)
 
+    def discard_damaged(self, path: Path) -> None:
+        """Remove a cached copy that failed its hash.  A cached file is sealed read-only, and Windows refuses to unlink one, so it is made writable first (round 12, P5-10).  Raises ``OSError`` when it still cannot go."""
+        try:
+            os.chmod(path, stat.S_IWRITE | stat.S_IREAD)
+        except FileNotFoundError:
+            return
+        path.unlink(missing_ok=True)
+
     def _drop(self, path: Path) -> None:
         try:
             os.chmod(path, stat.S_IWRITE | stat.S_IREAD)

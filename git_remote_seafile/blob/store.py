@@ -847,7 +847,7 @@ class Store:
             if again or not cached:
                 raise StoreError(f"the copy of sha256:{wanted[:12]} that was read is not the object (its hash differs); nothing was written to {destination}")
             try:
-                source.unlink(missing_ok=True)          # the damaged cached copy: fetched again below
+                self.cache.discard_damaged(source)          # the damaged cached copy: fetched again below
             except OSError as exc:
                 raise StoreError(f"the cached copy of sha256:{wanted[:12]} is damaged and cannot be removed ({exc}); delete the file or the cache folder that 'sfblob status' shows") from None
             source, cached = self.get(ref, progress=progress, size=size)
@@ -864,7 +864,10 @@ class Store:
                     for block in iter(lambda: handle.read(1 << 20), b""):
                         digest.update(block)
                 if digest.hexdigest() != wanted:
-                    path.unlink(missing_ok=True)
+                    try:
+                        self.cache.discard_damaged(path)
+                    except OSError as exc:
+                        raise StoreError(f"the cached copy of sha256:{wanted[:12]} is damaged and cannot be removed ({exc}); delete the file or the cache folder that 'sfblob status' shows") from None
                     path, cached = self.get(ref, keep=False, progress=progress)
             written = 0
             with open(path, "rb") as handle:

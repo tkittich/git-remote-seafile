@@ -252,6 +252,7 @@ class FetchTests(StoreCase):
         os.chmod(cached, 0o644)
         pathlib.Path(cached).write_bytes(bytes(raw))
         os.utime(cached, ns=(before.st_atime_ns, before.st_mtime_ns))
+        os.chmod(cached, before.st_mode)          # sealed again, as the cache keeps it: Windows refuses to unlink a read-only file (round 12, P5-10)
 
     def test_get_does_not_hand_over_a_damaged_cached_copy(self):
         """Round 12, F3: the cache believes size and sealed time; ``get`` printed "proved" over wrong bytes."""

@@ -10,13 +10,12 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import sys
 from pathlib import Path
 from typing import Any
 
 from . import repolog
-from .client import SeafileAPIError, SeafileClient
+from .client import SeafileAPIError
 from .git_util import GitError, get_git_dir
 from .refs import is_valid_ref_name
 
@@ -116,36 +115,18 @@ def read_log(helper: Any) -> "repolog.Head | None":
             raise repolog.LogDamaged(f"the log of {repo_path} has no entry that can be read, and {material} is there: this is not an empty repository. "
                                      "Run `git-remote-seafile upgrade <url>` again (it finishes what a stopped upgrade began)")
     if head is None:
-        sign = _a_log_was_here(client, repo_id, repo_path)
-        if sign:
-            raise repolog.LogDamaged(f"{repo_path} has no log, and {sign}: a log was here and is gone (the log/ folder deleted or moved in the library's web interface?). "
-                                     "This is not an empty repository, and nothing will be written over it: restore the log/ folder from the library's trash, then run the command again")
+        later, aside = repolog.signs_of_a_log(client, repo_id, repo_path)
+        if later:
+            raise repolog.LogDamaged(repolog.LOG_IS_GONE.format(path=repo_path, sign=later))
+        if aside:          # round 12, P5-3: a stopped upgrade and a deleted log look the same from here, so both are said (and `upgrade` refuses the second)
+            raise repolog.LogDamaged(f"{repo_path} holds an upgrade to the 0.12 format that started and did not finish, or its log/ folder was deleted after it finished (a folder the upgrade set aside is beside it, and no log). "
+                                     "Nothing will be written over it. Run 'git-remote-seafile upgrade <url>' to finish an upgrade that stopped (nothing is lost; it refuses when files of a later writer show that the log existed); "
+                                     "otherwise restore the log/ folder from the library's trash, then run the command again")
     git_dir = _clone_dir()
     seen = None if git_dir is None else load_seen(git_dir, repo_id, repo_path)
     if seen is not None:
         repolog.check_not_rolled_back(client, repo_id, repo_path, head, seen)
     return head
-
-
-def _a_log_was_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
-    """What shows that a repository with no ``log/`` folder had one (round 12, P1-3; class D: "no log" read as "a new repository").
-
-    Only what a first push that stopped cannot leave: orphan packs, list files and the fence marker all appear before entry 0 is written, and the retry of such a push must go on.  What
-    cannot: a folder an upgrade set aside, and a name that carries a start number above 0 (a writer takes its start from the log's top, so entry 0 existed when it uploaded)."""
-    base = repo_path.rstrip("/")
-    names = [str(e.get("name")) for e in (client.list_dir_checked(repo_id, base or "/", fresh=True) or []) if isinstance(e, dict)]
-    if any(n.startswith("refs.pre2-") for n in names):
-        return "a folder an upgrade set aside is beside it"
-    for folder, what in (("objects/pack2", "packfiles"), ("lists2", "list files")):
-        if folder.split("/")[0] in names or folder == "objects/pack2":
-            for e in client.list_dir_checked(repo_id, f"{base}/{folder}", fresh=True) or []:
-                match = _STARTED_AT.search(str(e.get("name")) if isinstance(e, dict) else "")
-                if match and int(match.group(1)) > 0:
-                    return f"{what} are there that a later writer made (entry {match.group(1)} or later existed)"
-    return None
-
-
-_STARTED_AT = re.compile(r"-(\d+)-[0-9a-f]{8}(?:\.pack|\.idx)?$")
 
 
 def accept_rollback(helper: Any) -> str:

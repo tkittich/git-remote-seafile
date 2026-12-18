@@ -556,6 +556,32 @@ def recent_writers(client: SeafileClient, repo_id: str, repo_path: str, entries:
     return found
 
 
+LOG_IS_GONE = ("{path} has no log, and {sign}: a log was here and is gone (the log/ folder deleted or moved in the library's web interface?). "
+               "This is not an empty repository, and nothing will be written over it: restore the log/ folder from the library's trash, then run the command again")
+
+_STARTED_AT = re.compile(r"-(\d+)-[0-9a-f]{8}(?:\.pack|\.idx)?$")
+
+
+def signs_of_a_log(client: SeafileClient, repo_id: str, repo_path: str) -> "tuple[str | None, bool]":
+    """``(later, aside)`` for a repository with no ``log/`` folder (round 12, P1-3 and P5-1; class D: "no log" read as "a new repository"; class AD).  One answer for every command that
+    judges "no log": the helper's ``read_log``, ``upgrade2.describe`` (``upgrade``, ``upgrade --all``, ``gc``, ``repair``, ``set-head``) and ``doctor``.
+
+    ``later``: the proof that a log was here: a pack or list name with a start number above 0 (a writer takes its start from the log's top, so entry 0 existed when it uploaded).  Orphan
+    packs, list files and the fence marker all appear before entry 0 is written, so they prove nothing, and the retry of a first push that stopped must go on.
+    ``aside``: a folder an upgrade set aside (``refs.pre2-*``) is beside it: a stopped upgrade has no log yet, and an upgraded repository whose log was deleted has none now, and the two
+    cannot be told apart by this alone."""
+    base = repo_path.rstrip("/")
+    names = [str(e.get("name")) for e in (client.list_dir_checked(repo_id, base or "/", fresh=True) or []) if isinstance(e, dict)]
+    aside = any(n.startswith("refs.pre2-") for n in names)
+    for folder, what in (("objects/pack2", "packfiles"), ("lists2", "list files")):
+        if folder.split("/")[0] in names or folder == "objects/pack2":
+            for e in client.list_dir_checked(repo_id, f"{base}/{folder}", fresh=True) or []:
+                match = _STARTED_AT.search(str(e.get("name")) if isinstance(e, dict) else "")
+                if match and int(match.group(1)) > 0:
+                    return f"{what} are there that a later writer made (entry {match.group(1)} or later existed)", aside
+    return None, aside
+
+
 def void_with_material(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
     """For a head with no readable entry (``seq`` -1): the old layout an ``upgrade`` moved aside, else ``None``.  A reader must then say so and never show an empty repository (round 3, F4);
     ``upgrade`` finishes it.  A pack without an entry is only what a first push that stopped leaves, and the next push goes on (round 4, F6)."""

@@ -52,10 +52,39 @@ class TheLogFolderIsGone(unittest.TestCase):
         run_git(["remote", "add", "origin", URL], other, self.env)
         done = run_git(["push", "origin", "main:fresh"], other, self.env, check=False)
         self.assertNotEqual(done.returncode, 0)
-        self.assertIn("a log was here and is gone", done.stdout + done.stderr)
+        said = done.stdout + done.stderr          # round 12, P5-3: a stopped upgrade looks the same, so both readings are said
+        self.assertIn("started and did not finish, or its log/ folder was deleted", said)
+        self.assertIn("Run 'git-remote-seafile upgrade", said)
         self.assertFalse([k for k in files if k.startswith(f"{REPO}/log/")], "no log 0 was written over the old repository")
         listed = run_git(["ls-remote", URL], other, self.env, check=False)
         self.assertNotEqual(listed.returncode, 0)
+
+    def test_every_command_gives_the_same_answer_for_an_upgraded_repository_that_has_pushes_since(self):
+        """Round 12, P5-1: ``upgrade``, ``describe`` (gc, repair, set-head, ``upgrade --all``) and ``doctor`` judged "no log" on their own, and ``upgrade`` wrote a new entry 0 from the 0.10 refs,
+        dropping every branch pushed since."""
+        from git_remote_seafile import doctor2
+        self.stub.reset()
+        client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
+        rid = client.get_repo_id("testlib")
+        files = self.stub.files.setdefault(rid, {})
+        src = init_repo(self.work / "since", self.env)
+        commit_file(src, "a.txt", "one\n", "first", self.env)
+        run_git(["remote", "add", "origin", URL], src, self.env)
+        format1.push(client, rid, REPO, src, self.env, ["refs/heads/main"])
+        upgrade2.upgrade(client, rid, REPO, say=lambda t: None, no_backup=True)
+        commit_file(src, "b.txt", "two\n", "after the upgrade", self.env)
+        run_git(["push", "origin", "main:after-upgrade"], src, self.env)
+        for key in [k for k in files if k.startswith(f"{REPO}/log/")]:
+            del files[key]
+        before = dict(files)
+        with self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.describe(client, rid, REPO)
+        self.assertIn("a log was here and is gone", str(caught.exception))
+        with self.assertRaises(upgrade2.UpgradeError):
+            upgrade2.upgrade(client, rid, REPO, say=lambda t: None, no_backup=True)
+        self.assertEqual(files, before, "nothing was written")
+        found = doctor2.check(client, rid, REPO)
+        self.assertTrue(found and found[0][0] == "FAIL" and "a log was here" in found[0][1], found)
 
     def test_a_repository_made_in_format_2_without_its_log_is_not_a_new_one(self):
         """No marker and no set-aside folder: the packs a later push uploaded carry a start number above 0, which only a writer that saw entry 0 can have."""

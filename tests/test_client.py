@@ -647,6 +647,28 @@ class TestClientAPI(unittest.TestCase):
                 self.client.upload_file("repo1", "/seafile", "f", b"x", replace=False, attempts=1)
         self.assertEqual(session.post.call_count, 3)
 
+    def test_a_throttled_chunk_and_a_throttled_update_are_waited_out_too(self):
+        """Round 12, P5-9: the 429 fix went into ``_upload`` only; every upload of 1 GiB or more and ``update_file`` failed at once."""
+        import io
+        from git_remote_seafile import client as client_mod
+        patcher = patch.object(client_mod, "_COOLDOWN_UNTIL", 0.0)          # the wait is a shared cooldown: left set, it makes the next test's patched sleep spin
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        throttled = MagicMock(status_code=429, text="throttled", headers={"Retry-After": "1"})
+        ok = MagicMock(status_code=200, text="[]", headers={})
+        session = MagicMock()
+        session.post.side_effect = [throttled, ok]
+        with patch.object(self.client, "_transfer_session", return_value=session), patch.object(self.client, "_chunk_verdict", return_value="absent"), \
+                patch.object(self.client, "uploaded_bytes", return_value=None), patch.object(self.client, "list_dir", return_value=[{"name": "f", "size": 10}]), \
+                patch("git_remote_seafile.client.time.sleep"):
+            self.client._upload_chunked("repo1", "/p", "f", io.BytesIO(b"x" * 10), 10, False, "https://seafile.example.com/seafhttp/upload-api/abc")
+        self.assertEqual(session.post.call_count, 2)
+        link = MagicMock(status_code=200, text='"https://seafile.example.com/seafhttp/update-api/abc"')
+        sent = MagicMock(status_code=200, text="", headers={})
+        with patch.object(self.client.session, "get", return_value=link), patch.object(self.client, "_xfer", side_effect=[throttled, sent]) as xfer, patch("git_remote_seafile.client.time.sleep"):
+            self.client.update_file("repo1", "/p/f", b"x", head="0" * 40, read_timeout=5)
+        self.assertEqual(xfer.call_count, 2)
+
     def test_a_upload_post_that_stays_throttled_fails_naming_the_status(self):
         throttled = MagicMock(status_code=429, text="throttled", headers={})
         link = MagicMock(status_code=200, text='"https://seafile.example.com/seafhttp/upload-api/abc"')

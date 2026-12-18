@@ -615,7 +615,7 @@ class RemoteHelper:
             raise SeafileAPIError(
                 f"{self.library_name}:{self.repo_path} contains packfiles but no refs could be "
                 "listed. Refusing to report an empty repository -- this is usually a transient "
-                "server error. Retry, or run 'git-remote-seafile doctor <url>' to diagnose."
+                "server error (retry), or the log/ folder of a repository in format 2 was deleted or moved in the web interface (restore it from the library's trash). Run 'git-remote-seafile doctor <url>' to diagnose."
             )
 
         # Nothing at all -- no ref, no HEAD, no pack -- is a new repository, or

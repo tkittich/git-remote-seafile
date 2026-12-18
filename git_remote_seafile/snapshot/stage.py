@@ -55,6 +55,10 @@ def exclude_matches(path: str, pattern: str) -> bool:
     # case-sensitive data, and fnmatch's normcase would make Windows behave
     # differently from every other platform).
     anchored = isinstance(pattern, prewrite.AnchoredExclude)       # found by the tool: that folder only (r55)
+    # A folder the tool found names its own spelling: ``.venv/`` found does not leave ``.VENV/notes.md`` out, which a Linux volume keeps apart and the judge said it kept (round 12, P5-5).  A volume that
+    # folds case lists the one spelling it holds, so nothing is missed there.  What a person typed with a leading ``/`` keeps the case-insensitive reading of every typed pattern.
+    own_case = anchored and not isinstance(pattern, prewrite.TypedAnchoredExclude)
+    fold = (lambda text: text) if own_case else str.lower
     pattern = pattern.strip().replace("\\", "/").rstrip("/")
     # ``./x`` and ``/x`` are read as ``x``; they matched nothing once, and the file was committed (S1-3).
     while pattern.startswith("./"):
@@ -71,15 +75,15 @@ def exclude_matches(path: str, pattern: str) -> bool:
         return True
     # Folded here, not by ``fnmatch``: its ``normcase`` folds on Windows and nowhere else, so
     # ``*.pyc`` excluded ``FOO.PYC`` on one platform only (review 134c8af, gemini-4-hydrogen-E3).
-    if fnmatch.fnmatchcase(path.lower(), pattern.lower()):
+    if fnmatch.fnmatchcase(fold(path), fold(pattern)):
         return True
     # Wildcard patterns keep their fnmatch shape, so match the prefix form of
     # those too; the component check is exact (and case-sensitive both ways)
     # so a bare name still means "a directory by that name, at any depth".
-    if any(ch in pattern for ch in "*?[") and fnmatch.fnmatchcase(path.lower(), pattern.lower() + "/*"):
+    if any(ch in pattern for ch in "*?[") and fnmatch.fnmatchcase(fold(path), fold(pattern) + "/*"):
         return True
-    parts = [component.lower() for component in path.split("/")]
-    pattern_parts = [component.lower() for component in pattern.split("/")]
+    parts = [fold(component) for component in path.split("/")]
+    pattern_parts = [fold(component) for component in pattern.split("/")]
     # Multi-segment patterns match the path's leading components (the
     # prefix rule, case-insensitively); single-segment ones match any
     # component.
