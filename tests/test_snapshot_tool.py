@@ -1879,7 +1879,8 @@ class WarningAndTipTests(_SnapshotFixture):
         nested = self.code / "tools" / "py312"
         nested.mkdir(parents=True)
         (nested / "pyvenv.cfg").write_bytes(b"home = y\n")
-        (nested / "x.py").write_bytes(b"y = 2\n")
+        (nested / "Lib").mkdir()
+        (nested / "Lib" / "x.py").write_bytes(b"y = 2\n")          # a virtualenv keeps its modules under Lib/lib: a .py at its root is somebody's file (round 11b, B2)
         self.assertEqual(snap.find_virtualenvs(self.code, []), [".venv-audit", "tools/py312"])
         self.assertEqual(snap.find_virtualenvs(self.code, [".venv-audit"]), ["tools/py312"])
         rc, out, err = self.snapshot("--dry-run", "--default-excludes")
@@ -2183,7 +2184,8 @@ class FirstRunExcludePromptTests(_SnapshotFixture):
         venv = self.code / "env-audit"
         venv.mkdir()
         (venv / "pyvenv.cfg").write_bytes(b"home = x\n")
-        (venv / "lib.py").write_bytes(b"x = 1\n")
+        (venv / "lib").mkdir()
+        (venv / "lib" / "lib.py").write_bytes(b"x = 1\n")
         found = dict(snap.reproducible_candidates(self.code))
         self.assertIn("env-audit", found)
         self.assertEqual(found["env-audit"], len(b"home = x\n") + len(b"x = 1\n"))
