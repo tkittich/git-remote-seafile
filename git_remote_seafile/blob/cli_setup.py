@@ -117,7 +117,9 @@ def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Any) -> None:
         from ..library_setup import way_back
         refusal, history_warning = way_back(store.client.get_history_limit(store.repo_id))
         p.note("Warning: no copy is made (--no-backup): " + (refusal or history_warning or "only the library's history could take this upgrade back"))
-    elif not backup.existing(store.client, store.repo_id, store.root):
+    elif (earlier := backup.existing(store.client, store.repo_id, store.root)) is not None:
+        p.note(f"Note: the copy an earlier run made is kept as the way back, and it holds what the store held then, not what 0.11 wrote since. {backup.steps(store.root, earlier)}")          # round 12, F2
+    else:
         from .. import upgrade2
         needed = backup.total(backup.tree(store.client, store.repo_id, store.root))
         short = upgrade2.quota_short(store.client, needed)          # asked before the dry run answers too: it must not predict a success the copy cannot have

@@ -11,7 +11,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import format_v1 as fmt  # noqa: E402
+from git_remote_seafile.blob import cli_status, format_v1 as fmt  # noqa: E402
 
 
 class TheConfig(_Cli):
@@ -137,6 +137,20 @@ class TheStatus(_Cli):
         code, out, _e = self.sf("status", "--repair", "--yes")
         self.assertIn(f"deleted {name}", out)
         self.assertNotIn(f"{self.store.root}/{name}", self.stub.files[self.rid])
+
+    def test_a_delete_the_server_answered_and_did_not_do_is_not_reported_as_done(self):
+        """Round 12, F7: ``deleted <file>`` and exit 0 after a 200 that deleted nothing (a proxy's sign-in page answers 200)."""
+        from unittest.mock import patch
+        self.ok("init", ADDRESS)
+        self.write("a.txt")
+        self.ok("put", "a.txt")
+        name = f"pending/0000000009-{'a' * 64}"
+        self.stub.files[self.rid][f"{self.store.root}/{name}"] = b"not a record"
+        self.stub.birth[(self.rid, f"{self.store.root}/{name}")] = 1000
+        with patch.object(cli_status, "_delete_by_name", lambda writer, path: None):
+            code, out, _e = self.sf("status", "--repair", "--yes")
+        self.assertNotIn(f"deleted {name}", out)
+        self.assertIn("still there", out)
 
     def test_a_name_this_version_does_not_know_is_left_alone_by_repair(self):
         self.ok("init", ADDRESS)

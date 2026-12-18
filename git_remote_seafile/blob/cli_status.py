@@ -195,8 +195,12 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
             continue
         try:
             _delete_by_name(writer, x["path"])
+            still = writer.client.get_file_bytes(writer.repo, writer._folder(x["path"]), max_bytes=fmt.MAX_COMPRESSED)          # a 200 is not a deletion (a proxy's page answers 200): the file is asked for again (round 12, F7)
         except SeafileAPIError as exc:
             p.line(f"  not deleted: {x['path']} ({exc})")
+            continue
+        if still is not None:
+            p.line(f"  not deleted: {x['path']} (the server answered, and the file is still there)")
             continue
         p.line(f"  deleted {x['path']}")
         deleted += 1
