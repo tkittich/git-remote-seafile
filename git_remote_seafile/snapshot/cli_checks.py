@@ -9,7 +9,6 @@ from typing import Any
 
 from . import common
 from . import vault_store
-from . import embedded
 from . import stage
 from . import mtimes
 from . import payload_gc_run
@@ -256,64 +255,21 @@ def resolve_snapshot_settings(
                    else bool(remembered.get("default_excludes")))
     derived: list[str] = []
     if use_default:
-        tracked: list[str] | None = None
-
-        def kept(pattern: Any) -> bool:
-            """The one question for every default exclude: does the source's own repository track what it would drop, or can that not be told?  Said, and kept if so."""
-            nonlocal tracked
-            if tracked is None:
-                tracked = stage.source_tracked_paths(source)
-            held = next((path for path in tracked if stage.exclude_matches(path, pattern)), None)          # the matcher that will exclude it: case and Unicode form included (round 8, R5-4d)
-            if held is None and embedded.CANNOT_TELL in tracked:          # cannot tell what is tracked means keep (round 9, Opus)
-                held = embedded.CANNOT_TELL
-            if held is None:
-                return False
-            why = ("the repositories inside the source could not all be looked through (the walk ran out of time, or git would not read one: a Warning above says which), so it cannot be told what they track" if held == embedded.CANNOT_TELL
-                   else f"the source's own git repository tracks {held!r}")
-            name = getattr(pattern, "typed", pattern)
-            print(f"Note: --default-excludes keeps '{name}' for this run: {why}, and a backup that drops committed "
-                  f"source is not a backup. Pass --exclude '{name}' to leave it out anyway.", flush=True)
-            return True
-
-        files = first_run.files_named(source, {p for p in common.RECOMMENDED_EXCLUDES if not any(ch in p for ch in "*?[")})          # a bare name leaves out a file of that name too
-        for pattern in common.RECOMMENDED_EXCLUDES:
-            if pattern in exclude or pattern in first_run._AMBIGUOUS_NAMES:
-                continue
-            # The list is a guess about reproducible output; the source's own repository knows better: "build" must not drop a tracked tools/build/make.py.
-            if kept(pattern):
-                continue
-            if pattern in files:
-                print(f"Note: --default-excludes keeps '{pattern}' for this run: '{files[pattern]}' is a file, and the name would leave it out. "
-                      f"Pass --exclude '{pattern}' to leave it out anyway.", flush=True)
-                continue
-            derived.append(pattern)
-        # build, dist and venv are source in some projects: decided per directory, and never over a file the source's repository tracks (round 10, R10-4).
-        for rel in first_run.ambiguous_directories(source):
+        tracked = stage.source_tracked_paths(source)          # the one question for every default: does the source's own repository track what it would drop, or can that not be told?
+        for rel, why in first_run.default_exclude_candidates(source, tracked):
             if stage.is_left_out(rel, [*exclude, *derived]):
                 continue
-            if kept(prewrite.literal_exclude(rel)):
+            if why:
+                print(f"Note: --default-excludes keeps '{rel}' for this run: {why}. Pass --exclude '{rel}' to leave it out anyway.", flush=True)
                 continue
-            if first_run.is_reproducible_directory(source, rel):
-                derived.append(prewrite.literal_exclude(rel))
+            derived.append(prewrite.literal_exclude(rel))          # that folder only: a bare name would also drop a file of that name, and every other folder of it
+        if "*.pyc" not in exclude:
+            held = first_run.tracked_why(tracked, "*.pyc") or (
+                f"'{folder}' is a folder, and the glob would leave out what is in it" if (folder := first_run.folders_named_like(source, "*.pyc")) else None)
+            if held:
+                print(f"Note: --default-excludes keeps '*.pyc' for this run: {held}. Pass --exclude '*.pyc' to leave it out anyway.", flush=True)
             else:
-                print(
-                    f"Note: --default-excludes keeps '{rel}' for this run: git does not ignore "
-                    "everything in it (or, outside a git repository, no project file sits beside "
-                    f"it), so it may be source. Pass --exclude '{rel}' to leave it out anyway.",
-                    flush=True,
-                )
-        # Named by what makes it one, not by what it is called (.venv-audit, env).
-        for venv in stage.find_virtualenvs(source, [*exclude, *derived]):
-            pattern = prewrite.literal_exclude(venv)
-            if kept(pattern):
-                continue
-            foreign = first_run.not_part_of_a_virtualenv(source, venv)
-            if foreign:
-                print(f"Note: --default-excludes keeps '{venv}' for this run: it holds a pyvenv.cfg and also {', '.join(foreign[:3])}"
-                      f"{' ...' if len(foreign) > 3 else ''}, which no virtualenv makes, so it may be a project folder. Pass --exclude '{venv}' to leave it out anyway.", flush=True)
-                continue
-            if pattern not in exclude and pattern not in derived:
-                derived.append(pattern)
+                derived.append("*.pyc")
         exclude.extend(d for d in derived if d not in exclude)
     args.derived_excludes = derived
     args.default_excludes_on = use_default

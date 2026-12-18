@@ -25,7 +25,7 @@ class _Source(unittest.TestCase):
         self.src, self.vault = self.root / "src", self.root / "vault"
         env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e")
         init_repo(self.src, env)
-        commit_file(self.src, ".gitignore", "build/\n", "ignore build", env)
+        commit_file(self.src, ".gitignore", "build/\nnode_modules/\n", "ignore build", env)
 
     def settings(self):
         args = cli_args.parse_args([str(self.src), "--vault", str(self.vault), "--no-push", "--default-excludes"])
@@ -109,9 +109,71 @@ class APlanted(_Source):
         (self.src / "web").mkdir()
         (self.src / "web" / "node_modules").mkdir()
         (self.src / "web" / "node_modules" / "left.js").write_text("x\n", encoding="utf-8")
+        (self.src / "web" / "package.json").write_text("{}\n", encoding="utf-8")          # a project file beside it: what makes node_modules output
         exclude = self.settings()
         self.assertFalse(stage.is_left_out("other/.venv", exclude), exclude)
         self.assertTrue(stage.is_left_out("web/node_modules/left.js", exclude), "a folder of another name is still decided on its own")
+
+
+class OneJudgeForTheFamily(_Source):
+    """Round 12, P3-1, P3-2, P3-4: every folder a default would drop is judged on what it holds, by one function, for the run, the offer and the advice."""
+
+    def put(self, rel: str, text: str = "mine\n") -> None:
+        path = self.src / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+
+    def test_what_a_person_wrote_in_a_default_named_folder_is_kept_whatever_the_folder_is_called(self):
+        self.put(".venv/pyvenv.cfg", "home = /usr/bin\n")
+        self.put(".venv/lib/x.py", "x = 1\n")
+        self.put(".venv/NOTES.md")                         # a venv plus the person's own file
+        self.put(".Venv/notes.md")                         # not a virtualenv at all
+        self.put("pkg/__pycache__/README.txt")             # not bytecode
+        self.put("pkg/__pycache__/m.cpython-312.pyc", "bytecode")
+        self.put("data.pyc/table.csv", "a,b\n")           # a folder the glob would take
+        exclude = self.settings()
+        for kept in (".venv/NOTES.md", ".venv/lib/x.py", ".Venv/notes.md", "pkg/__pycache__/README.txt", "pkg/__pycache__/m.cpython-312.pyc", "data.pyc/table.csv"):
+            with self.subTest(kept=kept):
+                self.assertFalse(stage.is_left_out(kept, exclude), exclude)
+
+    def test_what_can_be_made_again_is_still_left_out(self):
+        self.put("pkg/__pycache__/m.cpython-312.pyc", "bytecode")
+        self.put("web/package.json", "{}\n")
+        self.put("web/node_modules/left.js", "x\n")
+        self.put("a.pyc", "bytecode")
+        self.put("py312/pyvenv.cfg", "home = /usr/bin\n")
+        self.put("py312/lib/x.py", "x = 1\n")
+        exclude = self.settings()
+        for gone in ("pkg/__pycache__/m.cpython-312.pyc", "web/node_modules/left.js", "a.pyc", "py312/lib/x.py"):
+            with self.subTest(gone=gone):
+                self.assertTrue(stage.is_left_out(gone, exclude), exclude)
+
+    def test_a_file_named_like_a_default_in_another_case_is_kept(self):
+        self.put("other/.VENV", "myproject-env\n")
+        self.put("other/Node_Modules", "not a folder\n")
+        exclude = self.settings()
+        self.assertFalse(stage.is_left_out("other/.VENV", exclude), exclude)
+        self.assertFalse(stage.is_left_out("other/Node_Modules", exclude), exclude)
+
+    def test_the_advice_never_names_what_the_run_kept(self):
+        import io
+        import subprocess
+        from contextlib import redirect_stdout
+        self.put("projA/pyvenv.cfg", "home = /usr/bin\n")
+        self.put("projA/main.py", "print(1)\n")
+        self.put("other/.venv", "myproject-env\n")
+        self.put("py312/pyvenv.cfg", "home = /usr/bin\n")
+        self.put("py312/lib/x.py", "x = 1\n")
+        env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@e", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@e")
+        gd = self.root / "snapshot.git"
+        subprocess.run(["git", "init", "--bare", str(gd)], env=env, check=True, capture_output=True)
+        subprocess.run(["git", "--git-dir", str(gd), "--work-tree", str(self.src), "add", "-A", "-f"], env=env, check=True, capture_output=True)
+        with redirect_stdout(io.StringIO()) as out:
+            found = stage.suggest_excludes(gd, self.src, [], remember=False)
+        self.assertNotIn("projA", found, out.getvalue())
+        self.assertNotIn(".venv", found, out.getvalue())
+        self.assertIn("py312", found)
+        self.assertNotIn("--exclude '.venv'", out.getvalue())
 
 
 if __name__ == "__main__":

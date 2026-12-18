@@ -731,24 +731,31 @@ def suggest_excludes(
 
     Returns the patterns found (for testing); prints the advice.
     """
-    present = {pattern for pattern in common.RECOMMENDED_EXCLUDES} - set(excluded)
+    from . import first_run
     listing = gitrun.git(
         git_dir, work_tree, ["ls-files", "-z"], cwd=work_tree
     ).stdout
     paths = [p for p in listing.split("\0") if p]
     found: list[str] = []
-    for pattern in sorted(present):
-        hit = any(exclude_matches(path, pattern) for path in paths)
-        if hit:
-            found.append(pattern)
-    # A virtualenv under any name (``.venv-audit``, ``env``, ``py312``): ``pyvenv.cfg``
-    # is what makes it one, and it is rebuilt from a requirements file.  Not named
-    # when an exclude already covers it.
+    # The advice names what the run's own judge (``first_run.why_kept``) would leave out and nothing else: a folder the run just kept is never advised, and a bare name is never advised
+    # (it would drop a file of that name and every other folder of it).  Round 12, P3-2.
+    names = first_run._DEFAULT_NAMES
+    tracked = source_tracked_paths(work_tree)
+    candidates: list[str] = []
     for path in paths:
-        if path.endswith("/pyvenv.cfg"):
-            venv = path[: -len("/pyvenv.cfg")]
-            if not is_left_out(venv, [*excluded, *found]):
-                found.append(venv)
+        parts = path.split("/")
+        for n in range(1, len(parts)):
+            if parts[n - 1].lower() in names or (parts[n - 1] != "" and parts[-1] == "pyvenv.cfg" and n == len(parts) - 1):
+                rel = "/".join(parts[:n])
+                if rel not in candidates:
+                    candidates.append(rel)
+                break
+    for rel in sorted(candidates):
+        if not is_left_out(rel, excluded) and first_run.why_kept(work_tree, rel, tracked) is None:
+            found.append(rel)
+    if "*.pyc" not in excluded and any(p.lower().endswith(".pyc") for p in paths) \
+            and not first_run.tracked_why(tracked, "*.pyc") and not first_run.folders_named_like(work_tree, "*.pyc"):
+        found.append("*.pyc")
     if not found:
         return []
     flags = " ".join(f"--exclude {p!r}" for p in found)

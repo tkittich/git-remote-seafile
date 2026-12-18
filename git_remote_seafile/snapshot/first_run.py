@@ -18,16 +18,9 @@ from . import prewrite
 from . import remote_ops
 
 
-#: Directory names a first interactive run offers to leave out: the ones
-#: ``--default-excludes`` would add that are directories (``*.pyc`` is a file glob).
-_OFFERED_DIRECTORY_NAMES = frozenset(
-    p for p in common.RECOMMENDED_EXCLUDES if not any(ch in p for ch in "*?[")
-)
-
-#: Names that are reproducible output in one project and source in another
-#: (``src/build/make.py``, a ``dist`` of hand-signed releases, a package called
-#: ``venv``).  ``--default-excludes`` decides these one directory at a time.
-_AMBIGUOUS_NAMES = frozenset({"build", "dist", "venv"})
+#: The folder names ``--default-excludes`` may leave out, each folder judged on what it holds (``why_kept``): the non-glob entries of ``common.RECOMMENDED_EXCLUDES``, lower-cased,
+#: because the exclude matcher folds case.  ``*.pyc`` is a file glob and is judged apart.
+_DEFAULT_NAMES = frozenset(p.lower() for p in common.RECOMMENDED_EXCLUDES if not any(ch in p for ch in "*?["))
 
 #: Outside a git repository a directory of this kind is build output only when it
 #: sits beside a file that says a build produces it.
@@ -35,24 +28,6 @@ _PROJECT_MARKERS = (
     "pyproject.toml", "setup.py", "setup.cfg", "package.json", "CMakeLists.txt",
     "Makefile", "Cargo.toml", "pom.xml", "build.gradle", "go.mod",
 )
-
-
-def ambiguous_directories(source: Path) -> list[str]:
-    """Directories under *source* named like an ambiguous recommended exclude, as ``a/b`` paths."""
-    found: list[str] = []
-    root = str(source)
-    for dirpath, dirnames, _files in payload_restore.walk_long(root):
-        rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
-        keep = []
-        for name in dirnames:
-            if name in (".git", "node_modules", "__pycache__"):
-                continue
-            if name in _AMBIGUOUS_NAMES:
-                found.append(name if rel == "." else f"{rel}/{name}")
-                continue
-            keep.append(name)
-        dirnames[:] = keep
-    return sorted(found)
 
 
 #: What a virtualenv's own folder holds (``python -m venv``, virtualenv, uv, conda's venv-style layout).  Anything else in a folder that has a ``pyvenv.cfg`` is somebody's work:
@@ -69,20 +44,6 @@ def not_part_of_a_virtualenv(source: Path, rel: str) -> list[str]:
     except OSError:
         return ["(the folder could not be read)"]
     return sorted(n for n in names if n.lower() not in _VENV_ENTRIES)
-
-
-def files_named(source: Path, names: "frozenset[str] | set[str]") -> dict[str, str]:
-    """``{name: first path}`` of every *file* (not a folder) under *source* whose name is one of *names*: a bare-name exclude drops a file too (round 11b, Opus B2: a ``.venv`` file).
-    The walk does not enter ``.git`` or a folder with one of the names (those are what the names are for)."""
-    found: dict[str, str] = {}
-    root = str(source)
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root):
-        rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
-        for name in filenames:
-            if name in names and name not in found:
-                found[name] = name if rel == "." else f"{rel}/{name}"
-        dirnames[:] = [d for d in dirnames if d != ".git" and d not in names]
-    return found
 
 
 def is_reproducible_directory(source: Path, rel: str) -> bool:
@@ -157,34 +118,98 @@ def _directory_bytes(path: str, deadline: float) -> int | None:
     return total
 
 
-def reproducible_candidates(source: Path) -> list[tuple[str, int | None]]:
-    """``(path, bytes)`` of each directory a first run would offer to leave out.
+def tracked_why(tracked: "list[str]", pattern: Any) -> "str | None":
+    """Why *pattern* (what a default would drop) is kept because of the source's own repository, or ``None``: it tracks a path the matcher would drop, or it cannot be told what it tracks.
+    The matcher is the one that will leave it out: case and Unicode form included (round 8, R5-4d; round 10, R10-4)."""
+    held = next((path for path in tracked if stage.exclude_matches(path, pattern)), None)
+    if held is None and embedded.CANNOT_TELL in tracked:          # cannot tell what is tracked means keep (round 9, Opus)
+        held = embedded.CANNOT_TELL
+    if held is None:
+        return None
+    if held == embedded.CANNOT_TELL:
+        return ("the repositories inside the source could not all be looked through (the walk ran out of time, or git would not read one: a Warning above says which), "
+                "so it cannot be told what they track, and a backup that drops committed source is not a backup")
+    return f"the source's own git repository tracks {held!r}, and a backup that drops committed source is not a backup"
 
-    Directories named like the recommended excludes and every Python virtualenv,
-    except any holding a file the source's own repository tracks (``build`` also
-    names ``tools/build/make.py``, and committed source is never offered).  The
-    walk does not descend into a candidate or into ``.git``.  Bytes is None when
-    the measurement ran out of time.
-    """
-    tracked = stage.source_tracked_paths(source)
-    if embedded.CANNOT_TELL in tracked:          # nothing can be offered as untracked: --default-excludes would keep it all, and recommending it would go round in a circle (round 9, Opus)
-        return []
-    deadline = time.monotonic() + _MEASURE_SECONDS
-    found: list[tuple[str, int | None]] = []
+
+def why_kept(source: Path, rel: str, tracked: "list[str]") -> "str | None":
+    """**The one judge** of a folder a default exclude would leave out: ``None`` when leaving it out loses nothing that cannot be made again, else the reason it is kept.  Used by the
+    run (``cli_checks``), by the first-run offer and by the advice after a run (``stage.suggest_excludes``), so the three never disagree (round 12, P3-1, P3-2, P3-4: the B2 fix of
+    round 11b had given the judgement to one route of the family, and the name routes still dropped ``.venv/NOTES.md``, ``__pycache__/README.txt`` and a ``.Venv`` that is no virtualenv).
+
+    A folder is a virtualenv by what makes it one (a ``pyvenv.cfg`` and nothing a virtualenv does not make); ``.venv`` without one is not; ``__pycache__`` is bytecode only; the
+    others by git's own answer or a project file beside them (``is_reproducible_directory``)."""
+    held = tracked_why(tracked, prewrite.literal_exclude(rel))
+    if held:
+        return held
+    name = rel.rsplit("/", 1)[-1].lower()
+    if (source / rel / "pyvenv.cfg").is_file():
+        foreign = not_part_of_a_virtualenv(source, rel)
+        if foreign:
+            return (f"it holds a pyvenv.cfg and also {', '.join(foreign[:3])}{' ...' if len(foreign) > 3 else ''}, which no virtualenv makes, so it may be a project folder")
+        return None
+    if name == ".venv":
+        return "it holds no pyvenv.cfg, so it is not a virtualenv, and it may hold your own files"
+    if name == "__pycache__":
+        other = _not_bytecode(source / rel)
+        return None if other is None else f"it holds {other}, which Python's bytecode cache does not make"
+    if is_reproducible_directory(source, rel):
+        return None
+    return "git does not ignore everything in it (or, outside a git repository, no project file sits beside it), so it may be source"
+
+
+def _not_bytecode(folder: Path) -> "str | None":
+    """The first thing under *folder* that is not a ``.pyc``/``.pyo`` file (a path relative to it), or ``None``; a folder that cannot be read is not bytecode."""
+    stack = [folder]
+    while stack:
+        here = stack.pop()
+        try:
+            with os.scandir(payload_restore.extended_path(here)) as entries:
+                for entry in entries:
+                    if entry.is_dir(follow_symlinks=False):
+                        stack.append(here / entry.name)
+                    elif not (entry.is_file(follow_symlinks=False) and entry.name.lower().endswith((".pyc", ".pyo"))):
+                        return repr(str((here / entry.name).relative_to(folder)).replace(os.sep, "/"))
+        except OSError:
+            return "a folder that could not be read"
+    return None
+
+
+def default_exclude_candidates(source: Path, tracked: "list[str] | None" = None) -> "list[tuple[str, str | None]]":
+    """``(folder, why it is kept or None)`` for every folder under *source* a default exclude would leave out: one named like the recommended ones, or holding a ``pyvenv.cfg`` (any name).
+    The walk does not enter a candidate, ``.git`` or a link to a folder."""
+    if tracked is None:
+        tracked = stage.source_tracked_paths(source)
+    found: list[tuple[str, str | None]] = []
     root = str(source)
     for dirpath, dirnames, filenames in payload_restore.walk_long(root):
         rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
-        if rel != "." and ("pyvenv.cfg" in filenames or os.path.basename(dirpath) in _OFFERED_DIRECTORY_NAMES):
-            if (not any(stage.exclude_matches(path, prewrite.literal_exclude(rel)) for path in tracked)          # the matcher that will leave it out: case and Unicode form included (round 10, R10-4)
-                    and not ("pyvenv.cfg" in filenames and not_part_of_a_virtualenv(source, rel))          # a folder with a config and other things is a project, not an environment (B2)
-                    and (os.path.basename(dirpath) not in _AMBIGUOUS_NAMES
-                         or "pyvenv.cfg" in filenames
-                         or is_reproducible_directory(source, rel))):
-                found.append((rel, _directory_bytes(dirpath, deadline)))
+        if rel != "." and ("pyvenv.cfg" in filenames or os.path.basename(dirpath).lower() in _DEFAULT_NAMES):
+            found.append((rel, why_kept(source, rel, tracked)))
             dirnames[:] = []
             continue
         dirnames[:] = [d for d in dirnames if d != ".git"]
     return sorted(found)
+
+
+def folders_named_like(source: Path, pattern: str) -> "str | None":
+    """The first *folder* under *source* whose name the glob *pattern* matches (``*.pyc`` also names a folder ``data.pyc``, whose files the matcher would drop), or ``None``."""
+    import fnmatch
+    root = str(source)
+    for dirpath, dirnames, _files in payload_restore.walk_long(root):
+        rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        for d in dirnames:
+            if fnmatch.fnmatchcase(d.lower(), pattern.lower()):
+                return d if rel == "." else f"{rel}/{d}"
+        dirnames[:] = [d for d in dirnames if d != ".git"]
+    return None
+
+
+def reproducible_candidates(source: Path) -> list[tuple[str, int | None]]:
+    """``(path, bytes)`` of each directory a first run would offer to leave out: those ``default_exclude_candidates`` judges can be left out, and no others.  Bytes is None when the
+    measurement ran out of time."""
+    deadline = time.monotonic() + _MEASURE_SECONDS
+    return [(rel, _directory_bytes(str(source / rel), deadline)) for rel, why in default_exclude_candidates(source) if why is None]
 
 
 def offer_default_excludes(
