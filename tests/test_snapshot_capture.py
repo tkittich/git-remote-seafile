@@ -2,11 +2,15 @@
 from __future__ import annotations
 
 import os
+import pathlib
 import subprocess
+import sys
 import unittest
 import unittest.mock
 
-import test_snapshot_payload as payload
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
+
+import test_snapshot_payload as payload  # noqa: E402
 
 snap = payload.snap
 

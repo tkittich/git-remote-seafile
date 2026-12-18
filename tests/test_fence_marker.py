@@ -8,10 +8,13 @@ themselves; three of them missed the copy, and ``doctor`` then failed for good, 
 from __future__ import annotations
 
 import pathlib
+import sys
 import re
 
 import tempfile
 import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from _helpers import remove_tree
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper

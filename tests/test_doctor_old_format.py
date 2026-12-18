@@ -7,9 +7,12 @@ is refused.  The advice here is run, as AGENTS.md asks of every advice.
 from __future__ import annotations
 
 import pathlib
+import sys
 
 import tempfile
 import unittest
+
+sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import format1
 from _helpers import remove_tree
