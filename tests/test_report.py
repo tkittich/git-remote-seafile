@@ -134,10 +134,14 @@ class WhatIsWritten(unittest.TestCase):
         report.error("e")
         self.assertEqual((out.getvalue(), err.getvalue()), ("Note: n\nWarning: w\n", "Error: e\n"))
 
-    def test_an_error_keeps_a_text_that_never_had_the_word(self):
+    def test_an_error_always_opens_with_the_word_whatever_prefix_says(self):
+        """AUTOMATION.md: every message opens with a level word.  22 sites passed ``prefix=False`` and printed none (regression audit F4)."""
         report, _o, err = make()
         report.error("gc failed: boom", prefix=False)
-        self.assertEqual((err.getvalue(), report.finish()), ("gc failed: boom\n", 1))
+        self.assertEqual((err.getvalue(), report.finish()), ("Error: gc failed: boom\n", 1))
+        report, _o, err = make()
+        report.error("Error: said already", prefix=False)
+        self.assertEqual(err.getvalue(), "Error: said already\n")
 
     def test_a_command_can_route_a_level_to_the_other_stream(self):
         report, out, err = make(routes={"warn": "err"})

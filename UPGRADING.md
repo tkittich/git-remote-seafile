@@ -25,7 +25,7 @@ git-remote-seafile upgrade seafile://<library> --all
 
 ## Coming from 0.10
 
-For anyone on 0.10.0 to 0.10.23. 0.12 changes how a repository is stored, so **every machine moves together** and each repository is converted once.
+For anyone on 0.10.0 to 0.10.24. 0.12 changes how a repository is stored, so **every machine moves together** and each repository is converted once.
 
 ### How to upgrade
 
@@ -170,6 +170,10 @@ A repository that is the whole library (`seafile://library`) is copied into the 
 - **`gc <url>` is one command:** it forgets what is old enough, sweeps uploads nobody named and merges small packfiles. `--tail`, `--prune`, `--min-packs`, `--grace-days` and `--allow-low-disk` are gone (`gc --full` moves the commits no branch reaches into a pack that is deleted a month later). `repair <url>` works from your clone and deletes nothing. `set-head` writes the log. A clone that finds a repository's log put back to an earlier state (a library restore) refuses it until you run `doctor <url> --accept-rollback`.
 - **Nothing frees space by itself.** A push merges no packs: run `git-remote-seafile gc <url>` when it suggests it (`seafile.autogc` is gone). In the file store only `sfblob free` frees; its `housekeeping` setting is gone.
 - **Commands that are part of `doctor` now:** `test`, `check-auth`, `check-safety`, `config`.
+- **Two ref names that differ only in case are refused** (`upper` when `UPPER` exists, or `a/b` under `A`): 0.10 accepted them, and a clone on Windows or macOS could not hold both. Name the new one differently. A repository that already has such a pair keeps both and `upgrade` carries both over; only creating the second is refused.
+- **A snapshot job that exits 3 for `--exit-warnings` every night because of build output stops doing so after the first run:** the "includes reproducible build output" advice is a `Warning:` once, and a `Note:` on later runs while the same folders are still there (a standing job is not a failed job for ever).
+- **After `gc --prune` in 0.10.13 or later:** `upgrade` leaves the folder `objects/aside/` (the packs `gc --prune` set aside and `pruned-refs.json`) as it is: 0.12 never reads or deletes it, and it counts against the quota. A branch that was set aside is not lost: push it again from a clone that still has it, then delete the folder in the web interface when you no longer need it.
+- **A machine that was not updated** calls the marker `refs/heads/UPGRADED do not delete (SFConflict ...)` a Seafile conflict copy and its `doctor` says to delete it. Deleting it does no harm (0.10's own ticket still keeps its pushes out, and 0.12's `doctor` writes the marker back), but update the machine instead.
 - **Snapshot tool.** The mode flags are commands (`restore`, `drill`, `status`, `maintain`, `payload gc`, `payload verify`). Gone: `payload view` (use `restore --only PATH --into DIR`), `--reset-to-remote` (a run now keeps your own snapshots on a branch of their own and continues from the remote), `--payload-keep-days` (`--payload-keep N` stays), `--no-embedded-repos` and `--allow-gitlinks` (a nested repository's files are always captured).
 - **Safety checks can no longer be switched off:** `--allow-shared-remote`, `--allow-non-owner`, `--payload-allow-non-owner`, `--payload-no-vault` and `SEAFILE_SKIP_SAFETY_CHECKS` are gone. `--allow-synced` stays. So on Seafile Professional `payload gc --payload-delete` runs only as the library's owner, and not at all on a library a group owns. `gc` and `gc --full` run for other accounts too, and leave the deletes of whole folders to the owner.
 - **`login`** keeps the token in git's credential store when git has one that lasts (`--store file` for a job that runs without your desktop session).

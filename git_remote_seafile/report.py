@@ -149,9 +149,12 @@ class CommandReport:
             self._raise(Outcome.WARNED)
 
     def error(self, text: str, *, prefix: bool = True) -> None:
-        """``Error: text``, and the command failed.  *prefix* False keeps a text that never had the word (``_error`` of the helper commands)."""
+        """``Error: text``, and the command failed.
+
+        Every message opens with a level word and the level is the instruction (AUTOMATION.md): 22 sites passed ``prefix=False`` and printed no word at all, which 0.10.24 had said
+        (round 11, regression audit F4).  *prefix* is kept for the callers that name it and no longer drops the word; a text that already opens with one is left as it is."""
         with self._lock:
-            line = f"Error: {text}" if prefix else text
+            line = text if text.startswith(("Error:", "Warning:", "Note:", "Notice:", "Hint:")) else f"Error: {text}"
             self._write("error", line)
             self.errors.append(line)
             self._raise(Outcome.FAILED)

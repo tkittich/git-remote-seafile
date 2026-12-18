@@ -150,7 +150,7 @@ class ResumedRestoreTests(_Fixture):
         (into / "notes.txt").write_bytes(b"edited since\n")
         (into / ".git" / "grs-restore-999999").mkdir()          # what a killed run leaves
         rc, out, err, _ = self.restore("partial")
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # the edited file differs from the snapshot: said, and in the exit status (round 11b, B1)
         self.assertIn("continuing the unfinished restore", out)
         self.assertIn("which may not be the newest", out)
         self.assertIn("left partial downloads", out)
@@ -165,7 +165,7 @@ class ResumedRestoreTests(_Fixture):
         into = self._failed_restore()
         (into / "notes.txt").unlink()
         rc, out, err, _ = self.restore("partial", "--verify")
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # "is not complete" and a success status were two answers to one question (round 11b, B1)
         self.assertIn("git fsck: object store intact", out, "--verify is not dropped")
         self.assertIn("differ from the snapshot", out)
         self.assertIn("notes.txt", out)
@@ -179,7 +179,7 @@ class ResumedRestoreTests(_Fixture):
             snap.payload_restore, "in_restored", lambda into, *args: None if "diff" in args else real(into, *args)
         ):
             rc, out, err, _ = self.restore("partial")
-        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(rc, 3, out + err)          # "cannot tell" is not "all there" (round 11b, B1)
         self.assertIn("could not compare the other files with the snapshot", out)
         self.assertNotIn("is complete", out)
 

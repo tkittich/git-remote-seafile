@@ -14,7 +14,7 @@ import time
 from pathlib import Path
 from typing import Any, NamedTuple
 
-from .. import fence2, numbering
+from .. import fence2
 from ..refs import is_conflict_copy, is_numbered_copy
 from . import common
 from . import gitrun
@@ -342,7 +342,7 @@ def _refs_the_helper_cannot_see(client: Any, rid: str, repo_path: str) -> list[s
         for entry in client.list_dir(rid, directory, fresh=True):
             name = entry.get("name", "")
             full = f"{directory}/{name}"
-            if (is_conflict_copy(name) or is_numbered_copy(name)) and name != fence2.MARKER_NAME and not numbering.is_numbered_copy(fence2.MARKER_NAME, name):          # the fence's own marker is one on purpose
+            if (is_conflict_copy(name) or is_numbered_copy(name)) and not fence2.is_marker(name):          # the fence's own marker is one on purpose
                 found.append(full)
             if entry.get("type") == "dir":
                 stack.append(full)

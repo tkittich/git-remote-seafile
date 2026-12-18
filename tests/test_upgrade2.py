@@ -179,6 +179,18 @@ class UpgradeTests(UpgradeCase):
         self.assertIn("conflict copies", done.stderr)
         self.assertEqual(self.files, before)
 
+    def test_a_numbered_copy_of_a_ref_file_is_refused_as_what_it_is_before_anything_is_written(self):
+        """Regression audit F1: `refs/heads/main (1)` holds a valid id and was refused as "does not hold a branch or tag the helper can read"."""
+        self.files[f"{REPO}/refs/heads/main (1)"] = self.sha("side").encode() + b"\n"
+        before = dict(self.files)
+        for args in (["--dry-run"], ["--yes"]):
+            done = run_helper(["upgrade", URL, *args], self.src, self.env, check=False)
+            self.assertNotEqual(done.returncode, 0)
+            self.assertIn("copy Seafile numbered", done.stderr)
+            self.assertNotIn("does not hold a branch or tag", done.stderr)
+            self.assertIn("RUNBOOK.md section 4", done.stderr)
+        self.assertEqual(self.files, before)
+
     def test_a_vaults_large_files_are_copied_inside_the_library_listed_and_the_old_ones_retired(self):
         import hashlib
 
@@ -461,6 +473,55 @@ class TakeInGuards(UpgradeCase):
     def refs_untouched(self) -> None:
         self.assertIn(f"{REPO}/refs/heads/late", self.files)
         self.assertFalse([p for p in self.files if p.startswith(f"{REPO}/refs.pre2-") and p.endswith("/late")])
+
+    def test_every_pack_a_take_in_copies_lands_beside_an_index_of_the_same_stem(self):
+        """Round 11 mutation M4 survived: a pack and its index copied under different fresh stems left a pack git cannot use."""
+        self.old_push()
+        pack = next(k for k in list(self.files) if k.startswith(f"{REPO}/objects/pack2/") and k.endswith(".pack"))
+        self.files[f"{REPO}/objects/pack/pack-{'c' * 40}.pack"] = self.files[pack]
+        self.files[f"{REPO}/objects/pack/pack-{'c' * 40}.idx"] = self.files[pack[:-5] + ".idx"]
+        self.take_in()
+        copied = [k for k in self.files if k.startswith(f"{REPO}/objects/pack2/") and k.endswith(".pack")]
+        self.assertGreater(len(copied), 1)
+        for name in copied:
+            self.assertIn(name[:-5] + ".idx", self.files, name)
+
+    def test_a_gc_that_takes_a_pack_out_of_the_log_while_the_take_in_walks_stops_it_before_it_writes(self):
+        """Round 11, Opus O7: the walk judges which values are whole against the packs the log named at its start; a side ref must not be recorded on that judgement once one is gone."""
+        from dataclasses import replace
+        self.old_push()
+        real = lists2.write_lists
+
+        def after_a_gc(*args, **kwargs):
+            repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, packs=state.packs[1:]))
+            return real(*args, **kwargs)
+
+        with patch.object(lists2, "write_lists", after_a_gc), self.assertRaises(upgrade2.UpgradeError) as caught:
+            self.take_in()
+        self.assertIn("run the command again", str(caught.exception))
+        self.assertNotIn("refs/heads/late-from-old-client", self.head().state.refs)
+
+    def test_the_quota_is_asked_before_the_lock_like_the_upgrade_does(self):
+        """Round 11, Opus O5: the take-in copies packs inside the library too; on a full one it stopped after the lock and the rename of refs/."""
+        from git_remote_seafile.snapshot import payload_guards
+        self.old_push()
+        pack = next(k for k in list(self.files) if k.startswith(f"{REPO}/objects/pack2/") and k.endswith(".pack"))
+        self.files[f"{REPO}/objects/pack/pack-{'b' * 40}.pack"] = self.files[pack]
+        self.files[f"{REPO}/objects/pack/pack-{'b' * 40}.idx"] = self.files[pack[:-5] + ".idx"]
+        with patch.object(payload_guards, "_account_quota", lambda client: (90, 100)), self.assertRaises(upgrade2.UpgradeError) as caught:
+            self.take_in()
+        self.assertIn("not started", str(caught.exception))
+        self.assertIn("quota", str(caught.exception))
+        self.refs_untouched()
+
+    def test_a_name_that_is_no_pack_is_refused_before_the_lock_even_with_allow_low_disk(self):
+        """Round 11, Opus O6: the listing of objects/pack ran only when the disk was checked, so the refusal came after the lock and the rename."""
+        self.old_push()
+        self.files[f"{REPO}/objects/pack/notapack.pack"] = b"x"
+        with self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None, allow_low_disk=True)
+        self.assertIn("is not a name this tool writes", str(caught.exception))
+        self.refs_untouched()
 
     def test_the_disk_is_asked_before_the_lock_even_with_no_new_pack(self):
         self.old_push()

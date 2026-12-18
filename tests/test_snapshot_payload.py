@@ -464,6 +464,23 @@ class PayloadBasicsTests(_PayloadFixture):
         self.assertEqual(self.snapshot()[0], 0)
         self.assertIn(self.object_key(self.big2), self.server_files())
 
+    def test_an_object_every_copy_of_which_is_wrong_is_read_once_not_four_times(self):
+        """Round 11b, Opus B6: all copies hashed wrong and the loop asked all of them again, three more times and with no wait."""
+        self.assertEqual(self.snapshot()[0], 0)
+        self.stub.files[REPO_ID][self.object_key(self.big1)] = bytes(len(self.big1))
+        calls = []
+        real = snap.payload_restore.payload_upload._sha256_file
+
+        def counted(path):
+            calls.append(path.name)
+            return real(path)
+
+        with unittest.mock.patch.object(snap.payload_restore.payload_upload, "_sha256_file", counted):
+            rc, out, err, into = self.restore("bad-once")
+        self.assertNotEqual(rc, 0)
+        bad = [name for name in calls if _sha(self.big1) in name]
+        self.assertEqual(len(bad), 1, calls)
+
     def test_corrupt_payload_fails_the_restore_and_leaves_nothing_behind(self):
         self.assertEqual(self.snapshot()[0], 0)
         self.stub.files[REPO_ID][self.object_key(self.big1)] = bytes(len(self.big1))
@@ -1096,6 +1113,8 @@ class PayloadManifestAndSelectionTests(_PayloadFixture):
         with unittest.mock.patch.dict(os.environ, self.env),                 self.assertRaises(snap.SnapshotError) as ctx:
             snap.restore_payload(self.remote, into)
         self.assertIn("something else is already there", str(ctx.exception))
+        self.assertIn("a file with other content", str(ctx.exception))          # what it is, not a case collision (round 11b, B4)
+        self.assertNotIn("treats the name as the same", str(ctx.exception))
         self.assertEqual((into / "small.txt").read_bytes(), b"keep me")
         self.assertEqual((into / "fresh.bin").read_bytes(), self.big2)
 

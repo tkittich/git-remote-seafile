@@ -165,6 +165,25 @@ def _link_authority_is_sane(url: str) -> bool:
 _LINK_IN_ERROR = re.compile(r"url: \S+")
 
 
+def _never_sent(ex: BaseException) -> bool:
+    """Whether *ex* proves the request never left this machine: the connection was refused, did not resolve or timed out while connecting.
+
+    Any other failure of a request that carries a body (a reset, a read timeout, a body cut short) may have come after the server
+    applied it, and a write that must not replace is then not sent again blind (``SeafileClient._landed_after_lost_answer``).
+    """
+    if isinstance(ex, requests.exceptions.ConnectTimeout):
+        return True
+    from urllib3.exceptions import ConnectTimeoutError, NewConnectionError
+    seen = 0
+    cause: object = ex.args[0] if ex.args else None
+    while cause is not None and seen < 4:          # requests wraps urllib3's MaxRetryError, which holds the reason
+        if isinstance(cause, (NewConnectionError, ConnectTimeoutError)):
+            return True
+        cause = getattr(cause, "reason", None)
+        seen += 1
+    return False
+
+
 def _scrub_transfer_error(ex: BaseException, url: str) -> str:
     """The text of a request error without the transfer link it names.
 
@@ -201,6 +220,8 @@ class SeafileAuthError(Exception):
 class SeafileAPIError(Exception):
     #: the HTTP status the server answered with, where there was an answer
     http_status: "int | None" = None
+    #: True only when the request certainly never left this machine (the connection was refused or timed out while connecting): a write may then be sent again blind
+    never_sent: bool = False
 
 
 class NotAFileError(SeafileAPIError):

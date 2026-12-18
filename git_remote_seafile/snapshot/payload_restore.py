@@ -119,6 +119,7 @@ def _download_verified(
             # A failed transfer leaves its bytes, and the retry continues them; a partial that hashed wrong was
             # deleted below, so the next attempt starts from byte 0 and never resumes the same bad bytes.
             held = part.stat().st_size if part.exists() else 0
+            resumed = held > 0          # only a round that continued a partial can have been wrong because of it
             found = False
             for position, source_path in enumerate(source_paths):          # every copy the index names, then the next: a bad one is not the end
                 try:
@@ -148,6 +149,10 @@ def _download_verified(
                 break
             if not found:
                 return failed or "object not found on the server"
+            if not resumed:
+                # Every copy was read whole from byte 0 and none is right: asking again reads the same bytes (round 11b, Opus B6: four rounds of every
+                # copy, 16 GiB of transfer for a 4 GiB object, with no wait between them).
+                break
         except common.SnapshotError as exc:
             last = str(exc)
             failed = NotFetched(last)
@@ -268,9 +273,7 @@ def _require_same_restore(remote: str, into: Path, sha: str, wanted: "str | None
 def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
     """Say what is not as the snapshot has it; True when something was left out."""
     left_out = in_restored(into, "config", "--local", "--get", _LEFT_OUT_MARK)
-    if skipped or in_restored(into, "config", "--local", "--get", _NOT_ON_DISK_MARK):
-        from . import runreport
-        runreport.RUN_FACTS["left_out"] = True
+    not_on_disk = in_restored(into, "config", "--local", "--get", _NOT_ON_DISK_MARK)
     # The other files were verified by the first run.  What differs from the snapshot now (edited,
     # deleted, or never written) is named, not changed.
     diff = in_restored(into, "-c", "core.quotePath=false", "diff", "--name-status", "--no-renames", sha)
@@ -286,10 +289,15 @@ def _end_continued_restore(into: Path, sha: str, skipped: int) -> bool:
     clear_restore_pending(into)
     if left_out:
         print(f"\nWarning: the first run could not restore everything: {left_out}.", flush=True)
-    whole = not (left_out or changed or diff is None or skipped)
+    whole = not (left_out or not_on_disk or changed or diff is None or skipped)
     print(f"restore of {sha[:12]} into {into} is complete" if whole else
           f"restore of {sha[:12]} into {into} is not complete: see the warnings above")
-    return bool(left_out or skipped)
+    if not whole:
+        # One fact for the exit status, decided from the same facts as the line above: it said "not complete" and exited 0 when only `changed` or a failed
+        # diff was the reason (round 11b, Opus B1; class AC), and the mark just cleared means no later run can continue it.
+        from . import runreport
+        runreport.RUN_FACTS["left_out"] = True
+    return not whole
 
 
 def continue_restore(remote: str, into: Path, branch: str, ref: "str | None", branch_explicit: bool,
@@ -408,6 +416,18 @@ def _spelled_differently(listings: "dict[Path, set[str]]", dest: Path, rel: str)
     return next((name for name in sorted(names) if name.casefold() == folded), "another file")
 
 
+def _what_is_in_the_way(dest: Path, listings: "dict[Path, set[str]]", rel: str) -> str:
+    """What stands at *dest*, said from what it is (round 11b, Opus B4: a file edited since the first run was called a case collision; class AC)."""
+    if dest.is_symlink():
+        return "a link"
+    if dest.is_dir():
+        return "a folder"
+    other = _spelled_differently(listings, dest, rel)
+    if other is not None:
+        return f"this filesystem treats the name as the same as {other}"
+    return "a file with other content: edited since the first run, or not this snapshot's"
+
+
 def _restore_payload_files(
     client: Any, rid: str, base: str, files: list[dict[str, Any]], into: Path, scratch: Path
 ) -> int:
@@ -449,8 +469,7 @@ def _restore_payload_files(
                     continue
                 done += 1
                 continue
-            problems.append(f"{rel}: skipped, something else is already there (a name that "
-                            "this filesystem treats as the same as another file's)")
+            problems.append(f"{rel}: skipped, something else is already there ({_what_is_in_the_way(dest, listings, rel)}); it is left as it is")
             continue
         print(f"downloading [{index}/{len(files)}] {rel} ({remote_ops.human_bytes(item['size'])})", flush=True)
         tried = candidate_paths(client, rid, base, sha)

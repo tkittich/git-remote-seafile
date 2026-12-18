@@ -34,7 +34,7 @@ from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 ROOT = pathlib.Path(os.environ.get("SWEEP_ROOT") or pathlib.Path(__file__).resolve().parent.parent)
 URL = "seafile://testlib/sweep"
-MODES = ("error", "lie", "drop")
+MODES = ("error", "lie", "drop", "late")          # late: the write is applied and its answer is lost (round 11, Opus O1: the first three all fail *before* the write)
 _SERVER_STATE = ("files", "dirs", "mtimes", "birth", "heads")
 
 
@@ -219,7 +219,42 @@ def restore(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
 #: scenario -> may this be left by a failed run, to be continued by the same command?  A restore leaves part of the files; an upgrade
 #: leaves a repository that says so to whoever reads it
 MAY_BE_LEFT: "dict[str, Callable[[str], bool]]" = {"restore": lambda got: True, "upgrade": lambda got: got == UNFINISHED}
-SCENARIOS = {"upgrade": upgrade, "repair": repair, "snapshot": snapshot, "restore": restore, "push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc}
+def _with_doctor(world: World, result: "Callable[[], str]") -> "Callable[[], str]":
+    """A result that also holds what ``doctor`` says: a state that a reader calls broken (or healthy) when it is not shows."""
+    def both() -> str:
+        said = run_helper(["doctor", URL], world.work, world.env, check=False)
+        return f"{result()}\n[doctor exit {said.returncode}]"
+    return both
+
+
+def take_in(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    """An old client pushes after the upgrade: the next ``upgrade`` takes its work in."""
+    client, rid = _client(world)
+    src = init_repo(world.work / "src", world.env)
+    commit_file(src, "a.txt", "one\n", "first", world.env)
+    run_git(["remote", "add", "origin", URL], src, world.env)
+    format1.push(client, rid, "/sweep", src, world.env, ["refs/heads/main"])
+    assert run_helper(["upgrade", URL, "--yes"], world.work, world.env, check=False).returncode == 0
+    run_git(["checkout", "-q", "-b", "late"], src, world.env)
+    commit_file(src, "late.txt", "late\n", "late", world.env)
+    format1.push(client, rid, "/sweep", src, world.env, ["refs/heads/late"])
+    return lambda: run_helper(["upgrade", URL, "--yes"], world.work, world.env, check=False).returncode, _with_doctor(world, lambda: _refs(world))
+
+
+def gc_full(world: World) -> "tuple[Callable[[], int], Callable[[], str]]":
+    src = _repo_with_one_push(world)
+    for n in range(3):
+        commit_file(src, f"f{n}.txt", f"{n}\n", f"c{n}", world.env)
+        run_git(["push", "-q", "origin", "main"], src, world.env)
+    run_git(["push", "-q", "origin", "main:gone"], src, world.env)
+    run_git(["checkout", "-q", "-b", "tmp"], src, world.env)
+    commit_file(src, "x.txt", "x\n", "only on gone", world.env)
+    run_git(["push", "-q", "-f", "origin", "tmp:gone"], src, world.env)
+    run_git(["push", "-q", "origin", ":gone"], src, world.env)
+    return lambda: run_helper(["gc", URL, "--full"], world.work, world.env, check=False).returncode, _with_doctor(world, lambda: _refs(world))
+
+
+SCENARIOS = {"upgrade": upgrade, "repair": repair, "snapshot": snapshot, "restore": restore, "push": push, "new_branch": new_branch, "delete_branch": delete_branch, "clone": clone, "gc": gc, "take_in": take_in, "gc_full": gc_full}
 
 
 def sweep(name: str, modes: "tuple[str, ...]" = MODES, every: int = 1, say: Callable[[str], None] = lambda text: None) -> "list[str]":

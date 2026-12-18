@@ -10,7 +10,7 @@
   "args": "desktop-url <path>",
   "order": "e1",
   "rc": 1,
-  "stderr": "Could not match '<path>' to any local Seafile library worktree.\n",
+  "stderr": "Error: Could not match '<path>' to any local Seafile library worktree.\n",
   "stdout": ""
  },
  "test_desktop_url_with_no_path": {
@@ -57,10 +57,10 @@
  },
  "test_doctor_of_an_old_format_repository": {
   "args": "doctor <url>",
-  "order": "o9",
+  "order": "o10",
   "rc": 0,
   "stderr": "",
-  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\n[ ok ] can read: 1 branch(es), 0 tag(s); default branch refs/heads/main\n[ ok ] can write and delete in /rep\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /rep\nNext: git remote add origin seafile://testlib/rep && git push -u origin <branch>\n"
+  "stdout": "[ ok ] logged in to http://<stub> as e2e@example.com\n[ ok ] seafile://testlib/rep is read as: server http://<stub>, library 'testlib', path '/rep'\n[ ok ] safety checks passed\n[ ok ] can read: 1 branch(es), 0 tag(s); default branch refs/heads/main\nWarning: This repository is in the old format, which this version only reads: run 'git-remote-seafile upgrade seafile://testlib/rep' once (update every machine that uses it first); until then a push to it is refused\n[ ok ] can write and delete in /rep\n[ ok ] the server keeps the first file under a name when told not to overwrite it (the repository log's rule)\nWarning: the library keeps its full history, so every pack that gc removes stays on the server's disk; run doctor with --set-history 30 (or Library settings -> History Setting in the web UI)\n[ ok ] no Seafile conflict copies under /rep\nNext: update every machine that uses it, then: git-remote-seafile upgrade seafile://testlib/rep\n"
  },
  "test_doctor_of_nothing": {
   "args": "doctor seafile://testlib/nothing-here",
@@ -122,14 +122,14 @@
   "args": "gc <url>",
   "order": "e1",
   "rc": 1,
-  "stderr": "this repository is in the old format, which this version only reads: run 'git-remote-seafile upgrade seafile://testlib/rep' once (update every machine that uses it first)\n",
+  "stderr": "Error: this repository is in the old format, which this version only reads: run 'git-remote-seafile upgrade seafile://testlib/rep' once (update every machine that uses it first)\n",
   "stdout": ""
  },
  "test_gc_of_nothing": {
   "args": "gc seafile://testlib/nothing-here",
   "order": "e1",
   "rc": 1,
-  "stderr": "there is nothing at seafile://testlib/nothing-here yet: the first push makes the repository, and then gc has something to work on\n",
+  "stderr": "Error: there is nothing at seafile://testlib/nothing-here yet: the first push makes the repository, and then gc has something to work on\n",
   "stdout": ""
  },
  "test_gc_with_a_pack_gone": {
@@ -220,7 +220,7 @@
   "args": "lfs-transfer seafile://testlib/a b",
   "order": "e1",
   "rc": 1,
-  "stderr": "lfs-transfer was given more than one URL (seafile://testlib/a b); a space in the URL was probably split by git-lfs. Run 'git-remote-seafile lfs-setup' again, which quotes it\n",
+  "stderr": "Error: lfs-transfer was given more than one URL (seafile://testlib/a b); a space in the URL was probably split by git-lfs. Run 'git-remote-seafile lfs-setup' again, which quotes it\n",
   "stdout": ""
  },
  "test_lfs_transfer_with_no_url": {
@@ -276,7 +276,7 @@
   "args": "repair <url>",
   "order": "e1",
   "rc": 1,
-  "stderr": "this clone is shallow: it would repair with part of the history; run 'git fetch --unshallow' first\n",
+  "stderr": "Error: this clone is shallow: it would repair with part of the history; run 'git fetch --unshallow' first\n",
   "stdout": ""
  },
  "test_repair_of_a_healthy_repository": {
@@ -290,14 +290,14 @@
   "args": "repair <url>",
   "order": "e1",
   "rc": 1,
-  "stderr": "this repository is in the old format, which this version only reads: run 'git-remote-seafile upgrade seafile://testlib/rep' once (update every machine that uses it first)\n",
+  "stderr": "Error: this repository is in the old format, which this version only reads: run 'git-remote-seafile upgrade seafile://testlib/rep' once (update every machine that uses it first)\n",
   "stdout": ""
  },
  "test_repair_of_nothing": {
   "args": "repair seafile://testlib/nothing-here",
   "order": "e1",
   "rc": 1,
-  "stderr": "there is nothing at seafile://testlib/nothing-here yet: the first push makes the repository, and then repair has something to work on\n",
+  "stderr": "Error: there is nothing at seafile://testlib/nothing-here yet: the first push makes the repository, and then repair has something to work on\n",
   "stdout": ""
  },
  "test_repair_with_a_damaged_pack_of_the_right_length": {
@@ -325,7 +325,7 @@
   "args": "repair <url>",
   "order": "e1",
   "rc": 1,
-  "stderr": "run this in a clone that has the missing objects (it is not inside a repository)\n",
+  "stderr": "Error: run this in a clone that has the missing objects (it is not inside a repository)\n",
   "stdout": ""
  },
  "test_repair_with_a_retired_list_gone": {
@@ -360,7 +360,7 @@
   "args": "set-head <url> nope",
   "order": "e1",
   "rc": 1,
-  "stderr": "branch 'refs/heads/nope' does not exist on remote seafile://testlib/rep\n",
+  "stderr": "Error: branch 'refs/heads/nope' does not exist on remote seafile://testlib/rep\n",
   "stdout": ""
  },
  "test_set_head_with_no_branch": {
@@ -395,7 +395,7 @@
   "args": "upgrade seafile://testlib --all",
   "order": "e1",
   "rc": 1,
-  "stderr": "this changes every repository of the library for every machine that uses them: run it on a terminal, or add --yes\n",
+  "stderr": "Error: this changes every repository of the library for every machine that uses them: run it on a terminal, or add --yes\n",
   "stdout": ""
  },
  "test_upgrade_dry_run_of_an_old_format_repository": {
@@ -409,7 +409,7 @@
   "args": "upgrade seafile://testlib/emtpy --yes",
   "order": "e1",
   "rc": 1,
-  "stderr": "Could not look at seafile://testlib/emtpy: there is no folder /emtpy in this library, so there is nothing to upgrade: check the path\n",
+  "stderr": "Error: Could not look at seafile://testlib/emtpy: there is no folder /emtpy in this library, so there is nothing to upgrade: check the path\n",
   "stdout": ""
  },
  "test_upgrade_of_a_repository_already_in_format_2": {
@@ -437,14 +437,14 @@
   "args": "upgrade <url> --yes",
   "order": "o3e3",
   "rc": 1,
-  "stderr": "Testing the server...\nReading every packfile and checking every branch...\nnot started: the repository has packfiles and no branch or tag, which the upgrade cannot judge; run 'git-remote-seafile doctor <url>'. Nothing was changed.\n",
+  "stderr": "Testing the server...\nReading every packfile and checking every branch...\nError: not started: the repository has packfiles and no branch or tag, which the upgrade cannot judge; run 'git-remote-seafile doctor <url>'. Nothing was changed.\n",
   "stdout": "This repository is in the old format (1 packfile(s)).\nAfter the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.\nUpdate every machine that uses it first. The old files stay for a month, then a gc removes them.\n"
  },
  "test_upgrade_without_yes_and_no_terminal": {
   "args": "upgrade <url>",
   "order": "o3e1",
   "rc": 1,
-  "stderr": "this changes the repository for every machine that uses it: run it on a terminal, or add --yes\n",
+  "stderr": "Error: this changes the repository for every machine that uses it: run it on a terminal, or add --yes\n",
   "stdout": "This repository is in the old format (1 packfile(s)).\nAfter the upgrade, git-remote-seafile 0.12 and later work with it; every older version stops working with it and says so.\nUpdate every machine that uses it first. The old files stay for a month, then a gc removes them.\n"
  },
  "test_version": {
@@ -452,6 +452,6 @@
   "order": "o1",
   "rc": 0,
   "stderr": "",
-  "stdout": "git-remote-seafile v<version>\n"
+  "stdout": "git-remote-seafile <version>\n"
  }
 }

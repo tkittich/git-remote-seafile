@@ -1242,6 +1242,18 @@ class PushRaceTests(_SnapshotFixture):
         proc = _git(self.vault, "rev-parse", "-q", "--verify", f"refs/heads/{BRANCH}")
         self.assertNotEqual(proc.returncode, 0)
 
+    def test_a_refused_push_says_so_once_and_does_not_blame_a_race(self):
+        """Round 11, Opus O4: every failure said "it moved during the retry", and the helper's refusal was printed twice."""
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.write_bytes(b"#!/bin/sh\necho refused-by-the-hook-4711 >&2\nexit 1\n")
+        hook.chmod(0o755)
+
+        rc, _, err = self.snapshot("--remote", self.remote.as_uri())
+        self.assertEqual(rc, 1)
+        self.assertEqual(err.count("refused-by-the-hook-4711"), 1, err)
+        self.assertIn("did not take it", err)
+        self.assertNotIn("moved during the retry", err)
+
     def test_a_branch_deleted_on_the_remote_is_recreated_with_a_warning(self):
         """Opus round 1 (limit k): a scheduled job must not bring back a branch someone deleted without saying so."""
         rc, _, err = self.snapshot("--remote", str(self.remote))
@@ -3958,6 +3970,22 @@ class StaleGitLockHintTests(unittest.TestCase):
         self.assertIn(".scratch/strict_scope_mutation.py changed while git", message)
         self.assertIn("Nothing was snapshotted", message)
         self.assertIn("--exclude it", message)
+
+
+    def test_a_file_git_cannot_open_names_itself_and_the_way_out(self):
+        """Round 11b, Opus B3: a file another program holds open (Windows) stopped the snapshot with git's raw lines and no next step."""
+        proc = unittest.mock.MagicMock(
+            returncode=128, stdout="",
+            stderr='error: open("mail/archive.pst"): Permission denied\nerror: unable to index file \'mail/archive.pst\'\nfatal: adding files failed\n',
+        )
+        with unittest.mock.patch.object(snap.gitrun, "_run", return_value=proc):
+            with self.assertRaises(snap.SnapshotError) as ctx:
+                snap.git(pathlib.Path("V/.git"), None, ["add", "-A"], cwd=pathlib.Path("."))
+        message = str(ctx.exception)
+        self.assertIn("mail/archive.pst could not be opened", message)
+        self.assertIn("Nothing was snapshotted", message)
+        self.assertIn("--exclude 'mail/archive.pst'", message)
+        self.assertNotIn("changed while git", message)
 
 
 class ParallelStagingTests(_SnapshotFixture):

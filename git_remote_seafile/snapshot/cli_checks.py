@@ -275,11 +275,16 @@ def resolve_snapshot_settings(
                   f"source is not a backup. Pass --exclude '{name}' to leave it out anyway.", flush=True)
             return True
 
+        files = first_run.files_named(source, {p for p in common.RECOMMENDED_EXCLUDES if not any(ch in p for ch in "*?[")})          # a bare name leaves out a file of that name too
         for pattern in common.RECOMMENDED_EXCLUDES:
             if pattern in exclude or pattern in first_run._AMBIGUOUS_NAMES:
                 continue
             # The list is a guess about reproducible output; the source's own repository knows better: "build" must not drop a tracked tools/build/make.py.
             if kept(pattern):
+                continue
+            if pattern in files:
+                print(f"Note: --default-excludes keeps '{pattern}' for this run: '{files[pattern]}' is a file, and the name would leave it out. "
+                      f"Pass --exclude '{pattern}' to leave it out anyway.", flush=True)
                 continue
             derived.append(pattern)
         # build, dist and venv are source in some projects: decided per directory, and never over a file the source's repository tracks (round 10, R10-4).
@@ -301,6 +306,11 @@ def resolve_snapshot_settings(
         for venv in stage.find_virtualenvs(source, [*exclude, *derived]):
             pattern = prewrite.literal_exclude(venv)
             if kept(pattern):
+                continue
+            foreign = first_run.not_part_of_a_virtualenv(source, venv)
+            if foreign:
+                print(f"Note: --default-excludes keeps '{venv}' for this run: it holds a pyvenv.cfg and also {', '.join(foreign[:3])}"
+                      f"{' ...' if len(foreign) > 3 else ''}, which no virtualenv makes, so it may be a project folder. Pass --exclude '{venv}' to leave it out anyway.", flush=True)
                 continue
             if pattern not in exclude and pattern not in derived:
                 derived.append(pattern)

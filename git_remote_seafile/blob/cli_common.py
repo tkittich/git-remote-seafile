@@ -16,6 +16,7 @@ from typing import Any, TextIO
 
 
 from ..client import SeafileAPIError
+from ..units import parse_iso_time
 from . import names, overlay_ops, recover, settings as settings_mod
 from . import overlay as ov
 from .names import Flavor, NamesError
@@ -331,7 +332,7 @@ def reading_at(st: Any, text: "str | None", now: "int | None" = None) -> "tuple[
         return st.reading(at_date=int((now if now is not None else overlay_ops.server_floor(st)) - int(age.group(1)) * {"d": 86400, "w": 7 * 86400, "h": 3600, "min": 60}[age.group(2)]))
     try:
         from datetime import datetime, time as dtime
-        when = datetime.fromisoformat(text.replace(" ", "T"))
+        when = parse_iso_time(text.replace(" ", "T"))
         if len(text) == 10:
             when = datetime.combine(when.date(), dtime(23, 59, 59))
         return st.reading(at_date=int(when.timestamp()))

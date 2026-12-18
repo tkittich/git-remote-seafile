@@ -31,6 +31,7 @@ from . import settings
 from .settings import DEFAULT_WAIT, GRACE, PRUNE_AFTER, RESTORE_QUIET, TRASH_FLOOR  # noqa: F401  (GRACE: the old shared name, still read by tests)
 from .overlay_put import OverlayWriter
 from ..client import SeafileAPIError
+from ..units import parse_iso_time
 from .store import Store, StoreError
 
 FREEING = frozenset({"auto"})         # the modes in which a run frees bytes (slice 3a): a run that frees nothing prints no date for when space comes back
@@ -103,8 +104,7 @@ def _commit_time(c: "dict[str, Any]") -> "int | None":
     t = c.get("time")
     if isinstance(t, str):
         try:
-            from datetime import datetime
-            return int(datetime.fromisoformat(t).timestamp())
+            return int(parse_iso_time(t).timestamp())
         except ValueError:
             return None
     return t if isinstance(t, int) and not isinstance(t, bool) else None

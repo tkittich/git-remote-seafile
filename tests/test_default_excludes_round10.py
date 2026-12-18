@@ -81,5 +81,38 @@ class ANestedRepositoryGitCannotRead(_Source):
             self.assertEqual(embedded._tracked_of_nested(nested, "sub"), [embedded.CANNOT_TELL])
 
 
+class APlanted(_Source):
+    """Round 11b, Opus B2 (the fifth leak): the rule is "drop only what is proven reproducible", so a hand-written file planted in each kind of candidate is kept."""
+
+    def test_a_project_folder_that_python_m_venv_was_run_in_is_kept(self):
+        project = self.src / "projA"
+        (project / "lib").mkdir(parents=True)
+        (project / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+        (project / "main.py").write_text("my only copy\n", encoding="utf-8")
+        (project / "lib" / "x.py").write_text("x = 1\n", encoding="utf-8")
+        exclude = self.settings()
+        self.assertFalse(stage.is_left_out("projA/main.py", exclude), exclude)
+        self.assertNotIn("projA", [name for name, _size in first_run.reproducible_candidates(self.src)], "and it is not offered at the first run either")
+
+    def test_a_pure_virtualenv_is_still_left_out_under_any_name(self):
+        venv = self.src / "py312"
+        (venv / "lib").mkdir(parents=True)
+        (venv / "bin").mkdir()
+        (venv / "pyvenv.cfg").write_text("home = /usr/bin\n", encoding="utf-8")
+        (venv / ".gitignore").write_text("*\n", encoding="utf-8")
+        (venv / "lib" / "x.py").write_text("x = 1\n", encoding="utf-8")
+        self.assertTrue(stage.is_left_out("py312/lib/x.py", self.settings()))
+
+    def test_a_file_called_like_a_default_exclude_is_kept(self):
+        (self.src / "other").mkdir()
+        (self.src / "other" / ".venv").write_text("myproject-env\n", encoding="utf-8")          # autoswitch-virtualenv: a FILE that names the environment
+        (self.src / "web").mkdir()
+        (self.src / "web" / "node_modules").mkdir()
+        (self.src / "web" / "node_modules" / "left.js").write_text("x\n", encoding="utf-8")
+        exclude = self.settings()
+        self.assertFalse(stage.is_left_out("other/.venv", exclude), exclude)
+        self.assertTrue(stage.is_left_out("web/node_modules/left.js", exclude), "a folder of another name is still decided on its own")
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -472,7 +472,7 @@ class RemoteHelper:
                 strict=strict, strict_listing=True, unreadable=self._unreadable_refs,
             ):
                 if not is_valid_ref_name(ref_name):
-                    if ref_name.endswith(fence2.MARKER_NAME):
+                    if fence2.is_marker(ref_name):
                         continue          # the marker that keeps older versions out of a repository in format 2: no ref, and nothing to warn about
                     if is_conflict_copy(ref_name):
                         sys.stderr.write(

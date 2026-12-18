@@ -55,6 +55,36 @@ def ambiguous_directories(source: Path) -> list[str]:
     return sorted(found)
 
 
+#: What a virtualenv's own folder holds (``python -m venv``, virtualenv, uv, conda's venv-style layout).  Anything else in a folder that has a ``pyvenv.cfg`` is somebody's work:
+#: ``python -m venv .`` in a project folder puts the config beside ``main.py`` (round 11b, Opus B2: the whole project folder was left out, exit 0).
+_VENV_ENTRIES = frozenset({
+    "bin", "scripts", "lib", "lib64", "include", "share", "etc", "man", "pyvenv.cfg", ".gitignore", "cachedir.tag", ".lock", "__pycache__",
+})
+
+
+def not_part_of_a_virtualenv(source: Path, rel: str) -> list[str]:
+    """The entries of the folder *rel* (which holds a ``pyvenv.cfg``) that no virtualenv makes; empty when it is a pure one.  A folder that cannot be read is not pure."""
+    try:
+        names = os.listdir(payload_restore.extended_path(source / rel))
+    except OSError:
+        return ["(the folder could not be read)"]
+    return sorted(n for n in names if n.lower() not in _VENV_ENTRIES)
+
+
+def files_named(source: Path, names: "frozenset[str] | set[str]") -> dict[str, str]:
+    """``{name: first path}`` of every *file* (not a folder) under *source* whose name is one of *names*: a bare-name exclude drops a file too (round 11b, Opus B2: a ``.venv`` file).
+    The walk does not enter ``.git`` or a folder with one of the names (those are what the names are for)."""
+    found: dict[str, str] = {}
+    root = str(source)
+    for dirpath, dirnames, filenames in payload_restore.walk_long(root):
+        rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        for name in filenames:
+            if name in names and name not in found:
+                found[name] = name if rel == "." else f"{rel}/{name}"
+        dirnames[:] = [d for d in dirnames if d != ".git" and d not in names]
+    return found
+
+
 def is_reproducible_directory(source: Path, rel: str) -> bool:
     """Whether *rel* is output that can be rebuilt, so leaving it out loses nothing.
 
@@ -146,6 +176,7 @@ def reproducible_candidates(source: Path) -> list[tuple[str, int | None]]:
         rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
         if rel != "." and ("pyvenv.cfg" in filenames or os.path.basename(dirpath) in _OFFERED_DIRECTORY_NAMES):
             if (not any(stage.exclude_matches(path, prewrite.literal_exclude(rel)) for path in tracked)          # the matcher that will leave it out: case and Unicode form included (round 10, R10-4)
+                    and not ("pyvenv.cfg" in filenames and not_part_of_a_virtualenv(source, rel))          # a folder with a config and other things is a project, not an environment (B2)
                     and (os.path.basename(dirpath) not in _AMBIGUOUS_NAMES
                          or "pyvenv.cfg" in filenames
                          or is_reproducible_directory(source, rel))):

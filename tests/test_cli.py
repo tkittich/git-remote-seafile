@@ -240,7 +240,7 @@ class TestCLIBasics(unittest.TestCase):
                 with patch("sys.stdout", new_callable=io.StringIO) as mock_out:
                     code = main()
                     self.assertEqual(code, 0)
-                    self.assertIn("git-remote-seafile v", mock_out.getvalue())
+                    self.assertRegex(mock_out.getvalue(), r"^git-remote-seafile \d")
 
 
 class TestCLICommandHelp(unittest.TestCase):

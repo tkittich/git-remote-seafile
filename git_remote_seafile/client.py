@@ -48,6 +48,7 @@ from .client_base import (  # noqa: F401  (re-exported: the rest of the package 
     NotAFileError,
     UploadCorruptedError,
     RefusedWrite,
+    _never_sent,
     SeafileConnectionError,
     ListedButUnreadableError,
     WriteRefused,
@@ -1304,6 +1305,33 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 f"{_scrub_transfer_error(ex, url)}"
             ) from None
 
+    def _landed_after_lost_answer(self, repo_id: str, parent: str, filename: str, expected_size: "int | None") -> bool:
+        """After an upload that must not replace could have reached the server and its answer was lost or was a 5xx: did it land?
+
+        ``True``: the name is there at the size sent, so the upload is done and sending it again would add a numbered copy.
+        ``False``: nothing of that name is there, so sending it again is safe.  Anything else (the name there at another size, a numbered
+        copy, a listing that fails) cannot be told apart from a file somebody else wrote, and raises: **"cannot tell" is never "absent"**
+        (round 11, Opus O1: a resend after a lost answer left a numbered fence marker that failed ``doctor`` for good).
+        """
+        entries = self.list_dir_checked(repo_id, parent, fresh=True)
+        for entry in entries or []:
+            name = entry.get("name")
+            if not isinstance(name, str):
+                continue
+            if name == filename:
+                if expected_size is not None and entry.get("type") != "dir" and entry.get("size") == expected_size:
+                    return True
+                raise SeafileAPIError(
+                    f"Failed to upload {filename} to {parent}: the answer was lost and the name now holds {entry.get('size')!r} bytes "
+                    f"(sent {expected_size!r}): it cannot be told whether this upload or another wrote it, so it is not sent again"
+                )
+            if is_numbered_copy(filename, name):
+                raise SeafileAPIError(
+                    f"Failed to upload {filename} to {parent}: the answer was lost and the server holds {name!r}: the upload may have "
+                    "landed twice; it is not sent again"
+                )
+        return False
+
     def _xfer(self, method: str, url: str, **kwargs: Any) -> requests.Response:
         """One request to a transfer link, with its failures stripped of the link.
 
@@ -1328,10 +1356,12 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 if isinstance(ex, (SeafileConnectionError, requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError))
                 else SeafileAPIError
             )
-            raise kind(
+            failure = kind(
                 f"{type(ex).__name__} during {method.upper()} {self._error_origin(url)}: "
                 f"{_scrub_transfer_error(ex, url)}"
-            ) from None
+            )
+            failure.never_sent = _never_sent(ex)
+            raise failure from None
         if method != "get" and 300 <= resp.status_code < 400:
             target = resp.headers.get("Location", "")
             raise SeafileAPIError(
@@ -1600,8 +1630,14 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                             raise
                         except Exception:
                             pass
+            except (WriteRefused, RefusedWrite):
+                raise          # nothing was sent, and asking again cannot change it
             except SeafileAPIError as ex:
                 last_error = str(ex)
+                if not replace and not ex.never_sent and self._landed_after_lost_answer(repo_id, clean_parent, filename, expected_size):
+                    if begin_attempt is not None:
+                        payload.accept()
+                    return          # the request reached the server and only its answer was lost
                 continue
 
             if up_resp is not None:
@@ -1642,6 +1678,10 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                     continue          # the next attempt is framed with a different length (see StreamingMultipartFile)
                 if up_resp.status_code < 500:
                     break
+                if not replace and self._landed_after_lost_answer(repo_id, clean_parent, filename, expected_size):
+                    if begin_attempt is not None:
+                        payload.accept()
+                    return          # a gateway answered 5xx for a write the server had applied
 
         if up_resp is None or up_resp.status_code not in (200, 201):
             if up_resp is not None:

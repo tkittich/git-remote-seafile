@@ -79,6 +79,8 @@ cli.py:_doctor_history | Warning | stdout | {}
 cli.py:_doctor_history | [ok] | stdout | the library now keeps {}
 cli.py:_doctor_history | [ok] | stdout | {}
 cli.py:_doctor_lfs | Warning | stdout | Git LFS in this repository
+cli.py:_doctor_old_format | Warning | stdout | cannot tell whether this repository
+cli.py:_doctor_old_format | Warning | stdout | {}
 cli.py:_doctor_settings | [ok] | stdout | every setting is at its
 cli.py:_ensure_library | Warning | stdout | the history of '{}' could
 cli.py:_ensure_library | [ok] | stdout | created library '{}'
@@ -263,7 +265,7 @@ snapshot/cli.py:run_command | Warning | stderr | {}
 snapshot/cli.py:run_command | Warning | stdout | these paths are embedded git
 snapshot/cli_args.py:<module> | Note | value | neither the source nor the
 snapshot/cli_checks.py:anchor_leading_slash | Note | value | this vault remembers {}, which
-snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-excludes keeps '{}' for this
+snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | --default-excludes keeps '{}' for this | x3
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | the vault's destination was not
 snapshot/cli_checks.py:resolve_snapshot_settings | Note | stdout | {} is inside the repository
 snapshot/cli_checks.py:resolve_snapshot_settings.kept | Note | stdout | --default-excludes keeps '{}' for this

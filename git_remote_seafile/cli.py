@@ -456,11 +456,13 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         format_2 = _doctor_format_2(helper, report)
     except Exception as ex:
         return fail(f"cannot read the repository: {ex}")
+    old_format = False
     if format_2 is None:
         try:
             ok(_readable_refs(helper))
         except Exception as ex:
             return fail(f"cannot read the repository: {ex}")
+        old_format = _doctor_old_format(helper, url, report)
     elif format_2:
         return report.finish()
 
@@ -492,7 +494,7 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         copies, capped = find_conflict_copies(helper.client, helper.repo_id, helper.repo_path)
     except Exception as ex:
         return fail(f"cannot list {helper.repo_path} to look for conflict copies: {ex}")
-    copies = [c for c in copies if not c.endswith(fence2.MARKER_NAME)]          # the fence's own marker is a conflict-copy name on purpose
+    copies = [c for c in copies if not fence2.is_marker(c)]          # the fence's own marker is a conflict-copy name on purpose
     if copies:
         blocking = [c for c in copies if "/refs/" in c]
         shown = chr(10).join(f"       {c}" for c in copies[:20])
@@ -515,14 +517,35 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
     else:
         ok(f"no Seafile conflict copies under {helper.repo_path}")
 
-    report.say(_next_step(helper, url))
+    report.say(_next_step(helper, url, old_format))
     if not history_done:          # a history change that was asked for and not made is not a success
         report.no()
     return report.finish()
 
 
-def _next_step(helper: "RemoteHelper", url: str) -> str:
-    """What to type after a good `doctor <url>`: clone when the repository exists, add the remote and push when it is new."""
+def _doctor_old_format(helper: RemoteHelper, url: str, report: CommandReport) -> bool:
+    """Say that a repository with no log is in the old format (a push to it is refused until ``upgrade``), as a warning; ``True`` when it is.
+
+    "No log" is also a new repository, so the folder is looked at: an old repository is one with packs or refs in it (``upgrade2.describe``).
+    Round 11, Opus O3: doctor read "no log" as "new" and advised a push that was refused, without a word of ``upgrade``.
+    """
+    from . import upgrade2
+    try:
+        state, _lines = upgrade2.describe(helper.client, helper.repo_id, helper.repo_path)
+    except (upgrade2.UpgradeError, SeafileAPIError, repolog.LogError) as ex:
+        report.warn(f"cannot tell whether this repository is in the old format ({ex})")
+        return False
+    if state != "old":
+        return False
+    said = _OLD_FORMAT.format(url=mask_url(url))
+    report.warn(said[0].upper() + said[1:] + "; until then a push to it is refused")
+    return True
+
+
+def _next_step(helper: "RemoteHelper", url: str, old_format: bool = False) -> str:
+    """What to type after a good `doctor <url>`: upgrade an old repository, clone one that exists, add the remote and push when it is new."""
+    if old_format:
+        return f"Next: update every machine that uses it, then: git-remote-seafile upgrade {url}"
     try:
         existing = repolog.read_head(helper.client, helper.repo_id, helper.repo_path) is not None
     except Exception as ex:
@@ -1042,7 +1065,7 @@ def _cmd_lfs_setup(rest: list[str]) -> int:
 def _cmd_version(rest: list[str]) -> int:
     from . import __version__
     report = CommandReport()
-    report.say(f"git-remote-seafile v{__version__}")
+    report.say(f"git-remote-seafile {__version__}")
     return report.finish()
 
 

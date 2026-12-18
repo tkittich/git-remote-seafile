@@ -29,7 +29,26 @@ def a_command_that_ignores_a_failure(world):
     return act, lambda: str(sorted(name for name in world.stub.files.get(rid, {}) if name.startswith("/blind/")))
 
 
+def a_create_that_is_sent_again(world):
+    """A fixed-name file written by ``client._upload`` (what the ticket, the fence marker and the run files are)."""
+    client, rid = failure_sweep._client(world)
+    return (lambda: _put(client, rid)), lambda: str(sorted(name for name in world.stub.files.get(rid, {}) if name.startswith("/fixed/")))
+
+
+def _put(client, rid) -> int:
+    try:
+        client.upload_file(rid, "/fixed", "MARKER", b"x", replace=False)
+    except Exception:
+        return 1
+    return 0
+
+
 class TheSweep(unittest.TestCase):
+    def test_a_create_whose_answer_is_lost_is_not_written_twice(self):
+        """Round 11, Opus O1: the write reached the server and the answer did not; a blind resend left ``MARKER (1)``."""
+        with patch.dict(failure_sweep.SCENARIOS, {"fixed": a_create_that_is_sent_again}):
+            self.assertEqual(failure_sweep.sweep("fixed", modes=("late",)), [])
+
     def test_it_finds_a_command_that_ignores_a_failure(self):
         with patch.dict(failure_sweep.SCENARIOS, {"blind": a_command_that_ignores_a_failure}):
             found = failure_sweep.sweep("blind", modes=("lie",))

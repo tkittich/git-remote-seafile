@@ -20,13 +20,13 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Callable
 
-from . import backup, fence2, freshcopy, numbering, lists2, payload2, repolog
+from . import backup, fence2, freshcopy, lists2, payload2, repolog
 from .client import ListedButUnreadableError, SeafileAPIError, SeafileClient, read_listed_text
 from .diagnose import find_conflict_copies
 from .scratch import fetch_and_verify_pack_pair, init_scratch, scratch_needed, scratch_shortfall
 from .git_util import HEX_SHA_RE, clean_git_env, remove_tree, run_git_checked
 from .packs import is_valid_pack_name
-from .refs import is_valid_ref_name
+from .refs import is_numbered_copy, is_valid_ref_name
 
 #: The longest an older client's lock lease can be trusted to run (0.10.18 capped it).
 LEASE_CAP = 900.0
@@ -54,7 +54,7 @@ def _tree(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
         rel = stack.pop()
         for name, kind in sorted(_names(client, repo_id, f"{folder}/{rel}".rstrip("/")).items()):
             path = f"{rel}/{name}".lstrip("/")
-            if name == fence2.MARKER_NAME or numbering.is_numbered_copy(fence2.MARKER_NAME, name):
+            if fence2.is_marker(name):
                 continue
             if kind == "dir":
                 stack.append(path)
@@ -70,6 +70,11 @@ def _refs_of(tree: "dict[str, str]") -> "dict[str, str]":
     refs: dict[str, str] = {}
     for rel, sha in tree.items():
         name = f"refs/{rel}"
+        if is_numbered_copy(name):
+            # Said as what it is (regression audit F1: it was "does not hold a branch or tag", which a file holding a valid id does).  0.10 reads past such a file; the upgrade does not
+            # decide for a person which of two values a ref should have, as it does not for a conflict copy.
+            raise UpgradeError(f"{name} is a copy Seafile numbered when two writers wrote one ref at once, not a branch (it holds {sha[:12]}; 0.10 ignored it): keep the file that holds the right value, "
+                               "delete the other (RUNBOOK.md section 4), and run the upgrade again")
         if not is_valid_ref_name(name) or not HEX_SHA_RE.fullmatch(sha):
             raise UpgradeError(f"{name} does not hold a branch or tag the helper can read ({sha[:40]!r}); fix or remove it, and run the upgrade again")
         refs[name] = sha
@@ -676,7 +681,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     if truncated:
         raise UpgradeError("not started: the walk for Seafile conflict copies stopped before the end of the repository, so it cannot be told whether branches are hidden among them; "
                            "run 'git-remote-seafile doctor <url>' and remove the copies it finds")
-    conflicts = [c for c in conflicts if not c.endswith(fence2.MARKER_NAME)]
+    conflicts = [c for c in conflicts if not fence2.is_marker(c)]
     if conflicts:
         raise UpgradeError("Seafile made conflict copies in this repository, which an upgrade cannot tell from branches:\n  " + "\n  ".join(conflicts[:10])
                            + "\nRemove them (RUNBOOK.md section 4) and run the upgrade again.")
@@ -830,13 +835,18 @@ def _take_in_preflight(client: SeafileClient, repo_id: str, base: str, allow_low
     before = _names(client, repo_id, base)
     for folder in (["refs"] if "refs" in before else []) + [n for n in before if n.startswith("refs.pre2-") and n not in head.state.taken_in]:
         _refs_of(_tree(client, repo_id, f"{base}/{folder}"))          # a stray file under refs/ stops the take-in here, before the lock and the rename (round 3: the check `upgrade` has made since F7)
+    coming, coming_idx = _packs(client, repo_id, f"{base}/objects/pack")          # always: it refuses a name that is no pack's before the lock, with or without --allow-low-disk (round 11, Opus O6)
+    held = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")
+    to_copy = sum(s for n, s in coming.items() if held.get(n) != s) + sum(s for n, s in coming_idx.items() if held.get(n) != s)
     if not allow_low_disk:          # the walk downloads every pack the log names and every new one: asked before the lock, as "not started" says (round 4, F4)
-        coming, coming_idx = _packs(client, repo_id, f"{base}/objects/pack")
-        held = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")
-        short = scratch_shortfall(scratch_needed(sum(p.size for p in head.state.packs) + sum(s for n, s in coming.items() if held.get(n) != s)
-                                                 + sum(s for n, s in coming_idx.items() if held.get(n) != s)))
+        short = scratch_shortfall(scratch_needed(sum(p.size for p in head.state.packs) + to_copy))
         if short:
             raise UpgradeError(f"not started: {short}")
+    # The copies count towards the quota as `upgrade` says (round 11, Opus O5: this was the one sibling that did not ask).  Large files the walk will find
+    # are not counted: which are needed is known only after the walk; a quota that cannot be read does not refuse.
+    full = quota_short(client, to_copy)
+    if full:
+        raise UpgradeError(f"not started: {full}. Free space first")
     stuck = fence2.old_locks(client, repo_id, base).problem
     if stuck:
         raise UpgradeError(f"not started: {stuck}")
@@ -899,6 +909,12 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             fresh_folders = set(folders) - set(state.taken_in)
             if not fresh_folders:
                 raise _AlreadyTakenIn()
+            now = {p.name for p in state.packs}
+            if any(p.name not in now for p in head.state.packs):
+                # The walk judged which values are whole against the packs the log named when it began.  A `gc --full` since has taken packs out of the log
+                # (what it merged or no ref reaches), and a side ref recorded now could rest on objects that only such a pack held (round 11, Opus O7;
+                # the counterpart of push's check that what it built on is still reached).  Nothing is written; the next run walks the log as it is.
+                raise _LogMoved()
             refs = dict(state.refs)
             chosen: dict[str, str] = {}
             for original, sha in originals:
@@ -924,6 +940,8 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             won = repolog.commit(client, repo_id, base, change, started_from=repolog.start_of(head))
         except _AlreadyTakenIn:
             return "Already taken in: another machine did it first, nothing more to do here."
+        except _LogMoved:
+            raise UpgradeError("the repository's packfiles changed while this ran (a gc took some out of the log), so what was judged whole may no longer be: nothing was written; run the command again") from None
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
         except repolog.LogError as exc:          # the repository is in format 2 already: the ticket is never to be deleted, and there is nothing to restore
@@ -952,6 +970,10 @@ def _taken_packs(client: SeafileClient, repo_id: str, base: str, state: repolog.
                 continue
             taken.update(n[len("objects/pack/"):] for n in names if n.startswith("objects/pack/") and n.endswith(".pack"))
     return taken
+
+
+class _LogMoved(Exception):
+    """A pack the take-in's walk used has left the log since it began."""
 
 
 class _AlreadyTakenIn(Exception):

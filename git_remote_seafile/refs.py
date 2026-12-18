@@ -27,7 +27,7 @@ from .client import SeafileAPIError, SeafileClient, throttle_answers
 
 #: Ref namespaces the helper tracks.  Kept as a tuple so iteration order is
 #: stable (heads before tags), which makes the advertised listing deterministic.
-from .fence2 import MARKER_NAME  # noqa: E402
+from .fence2 import is_marker  # noqa: E402
 
 REF_NAMESPACES = ("refs/heads", "refs/tags")
 
@@ -322,7 +322,7 @@ def iter_refs(
                     sys.stderr.write(f"Warning: {message}\n")
                     sys.stderr.flush()
                     continue
-                if name == MARKER_NAME:
+                if is_marker(name):
                     continue          # the fence's marker (format 2): not a ref, not a symptom
                 if is_conflict_copy(name):
                     # Not a malformed name: a *symptom*.  Two clients wrote one

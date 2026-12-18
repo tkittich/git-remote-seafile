@@ -252,6 +252,7 @@ def push_snapshot(
     """
     spec = f"refs/heads/{branch}:refs/heads/{branch}"
     current = commit
+    why = "refused"          # what was seen: "refused" (the remote answered and did not move), "moved" (re-parented once), "unreadable" (its tip could not be read again), "diverged"
     try:
         for attempt in (1, 2):
             print(f"pushing to {remote} ...")
@@ -275,7 +276,7 @@ def push_snapshot(
                 return
 
             sys.stdout.write(proc.stdout or "")
-            if proc.stderr is not None and proc.stderr:
+            if proc.stderr and not getattr(proc, "stderr_echoed", False):          # a live run has written it already
                 sys.stderr.write(proc.stderr)
 
             if attempt == 1:
@@ -288,6 +289,7 @@ def push_snapshot(
                         f"could not re-check the remote tip ({fetch_failure}); "
                         f"rolling the local branch back\n"
                     )
+                    why = "unreadable"
                     break
                 if tip == current:
                     # The push landed and only its answer was lost: re-parenting would add a second
@@ -308,7 +310,10 @@ def push_snapshot(
                     rebased = branches.commit_tree(git_dir, work_tree, tree, tip, message)
                     branches.set_branch(git_dir, work_tree, branch, rebased, current)
                     current, base = rebased, tip
+                    why = "moved"
                     continue
+                if tip and tip != base:
+                    why = "diverged"
             break
     except common.SnapshotError as retry_failure:
         # A failure while re-parenting (the fetch, commit-tree, or the branch
@@ -335,10 +340,17 @@ def push_snapshot(
             f"the remote does not have; run again, and it is kept on a branch "
             f"of its own."
         ) from rollback_failure
+    # Said from what was seen (round 11, Opus O4: the old text blamed "it moved during the retry" for every refusal, an old format or a permission included).
+    if why == "refused":
+        follows = "The remote did not take it (its reason is printed above) and was not changed; fix that, then run again."
+    elif why == "moved":
+        follows = "The remote moved while this run was pushing (it was re-parented once and refused again), so it may be ahead of that point: run again to build on its tip."
+    elif why == "diverged":
+        follows = "The remote's tip is not built on what this run started from, so it may be ahead or on another line: run again to reconcile with its tip."
+    else:
+        follows = "The remote's tip could not be read again, so it may be ahead of that point: run again."
     raise common.SnapshotError(
         f"push to {remote} failed.\n"
         f"The local branch was rolled back to {rolled_back} -- the snapshot "
-        f"this run attempted was discarded.  The remote may still be ahead "
-        f"of that point (it moved during the retry), so re-run to reconcile "
-        f"with its tip; the tree itself was never modified."
+        f"this run attempted was discarded. {follows} The tree itself was never modified."
     )

@@ -141,12 +141,18 @@ class _Handler(BaseHTTPRequestHandler):
 
     def _swept(self) -> bool:
         """The failure sweep (``failure_sweep.py``): request number ``sweep_at`` of the measured run fails ("error"), answers success with a sign-in page and does nothing ("lie"), or
-        drops the connection ("drop")."""
+        drops the connection ("drop"), or **applies a write and loses the answer** ("late": the connection is closed with no reply; a read is not counted, it changes nothing)."""
         stub = self.stub
         with stub.dir_lock:
             stub.requests += 1
             hit = stub.requests == stub.sweep_at
         if not hit:
+            return False
+        if stub.sweep_mode == "late":
+            if self.command == "GET":
+                return False
+            stub.swept = f"{self.command} {self.path.split('?')[0]} (applied, answer lost)"
+            self._late = True          # the request is handled as always; ``send_response`` below drops the reply
             return False
         stub.swept = f"{self.command} {self.path.split('?')[0]}"
         if stub.sweep_mode == "error":
@@ -157,6 +163,13 @@ class _Handler(BaseHTTPRequestHandler):
             self.close_connection = True
             self.connection.close()
         return True
+
+    def send_response(self, code: int, message: "str | None" = None) -> None:
+        if getattr(self, "_late", False):          # the failure sweep's "late" mode: the write was applied, the answer never leaves
+            self.wfile = io.BytesIO()
+            self.close_connection = True
+            return None
+        return super().send_response(code, message)
 
     def _send(self, code: int, body: bytes = b"", ctype: str = "application/json", headers: "dict[str, str] | None" = None):
         self.send_response(code)

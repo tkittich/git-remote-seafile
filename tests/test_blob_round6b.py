@@ -452,6 +452,20 @@ class SmallFixTests(unittest.TestCase):
             self.assertEqual(snapshot_cli.main(["--version"]), 0)
         self.assertIn("git-remote-seafile", out.getvalue())
 
+    def test_the_three_entry_points_say_the_version_the_same_way(self):
+        """Round 11b, Opus B9: ``git-remote-seafile v0.12.0rc12``, ``git-remote-seafile 0.12.0rc12`` and ``sfblob 0.12.0rc12`` for one package; now all are ``<name> <version>``."""
+        from git_remote_seafile import __version__
+        from git_remote_seafile.blob import overlay_cli
+        from git_remote_seafile.snapshot import cli as snapshot_cli
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            snapshot_cli.main(["--version"])
+        self.assertEqual(said.getvalue().strip(), f"git-remote-seafile {__version__}")
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
+            overlay_cli.main(["--version"])
+        self.assertEqual(said.getvalue().strip(), f"sfblob {__version__}")
+
     def test_the_hidden_history_warning_says_what_the_caller_calls_it(self):
         client = SeafileClient(server_url="http://127.0.0.1:1", token="t")
         with patch.object(client, "_json_or_none", return_value=None):

@@ -171,9 +171,25 @@ def _hides(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan") -> "lis
     return out
 
 
-def _volume_folds_case(m: Any) -> bool:
-    """Whether the volume treats two names that differ by case as one: Windows and macOS do (round 10, R10-12)."""
-    return bool(m.flavor == "windows" or sys.platform == "darwin")
+def _volume_folds_case(m: Any, sources: "list[Path | None] | None" = None) -> bool:
+    """Whether the volume the files are on treats two names that differ by case as one.
+
+    Looked at, without writing anything into the person's folders: a file whose name has letters is asked for again under the other case; if
+    that name is there and is not a second entry of its own folder, the volume folds (an exFAT or CIFS share under Linux does, a case-sensitive
+    APFS volume does not).  ``sfblob get`` probes the volume the same way (``cli_common._folds_case``: one rule for the one question, round 11b,
+    Opus B8).  With nothing to look at, the platform's usual answer: Windows and macOS fold (round 10, R10-12)."""
+    usual = bool(m.flavor == "windows" or sys.platform == "darwin")
+    for source in [s for s in (sources or []) if s is not None][:20]:
+        try:
+            other = source.name.swapcase()
+            if other == source.name:
+                continue
+            if other in os.listdir(source.parent):
+                return False          # both spellings are entries of the folder: it keeps them apart
+            return (source.parent / other).exists()
+        except OSError:
+            continue
+    return usual
 
 
 def _left_out_hidden(view: "dict[str, tuple[str, int, int, bool]]", plan: "_Plan", fold: bool) -> "list[str]":
@@ -368,7 +384,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 old = _store_made_by_011(store)
                 if old:
                     p.note(f"Note: this store was made by 0.11 ({old}): its objects have no names here yet, and this put is the first name; `sfblob upgrade` names them (nothing of theirs is lost or changed)")
-            for w in (*_left_out_hidden(view0, plan, _volume_folds_case(m)), *_hides(view0, plan)):
+            for w in (*_left_out_hidden(view0, plan, _volume_folds_case(m, [sp.source for sp in plan.specs])), *_hides(view0, plan)):
                 p.note(f"Warning: {w}")
             try:                                                            # say whose version this put replaces (told, not blocked): two machines of one account stay silent, another account is named
                 for w in replaced_versions(store, st0, plan.specs, _me(store), known=known):

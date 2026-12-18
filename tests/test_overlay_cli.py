@@ -703,6 +703,28 @@ class TheVolumeThatFoldsCase(unittest.TestCase):
             with self.subTest(platform=platform), mock.patch.object(cli_put.sys, "platform", platform):
                 self.assertEqual(cli_put._volume_folds_case(machine), folds)
 
+    def test_the_volume_is_looked_at_when_there_is_a_file_to_look_at(self):
+        """Round 11b, Opus B8: ``put`` guessed from the platform and ``get`` probed; now both look, and nothing is written in the person's folder."""
+        import tempfile
+        import types
+        from pathlib import Path
+        from unittest import mock
+        from git_remote_seafile.blob import cli_put
+        posix = types.SimpleNamespace(flavor="posix")
+        with tempfile.TemporaryDirectory() as d, mock.patch.object(cli_put.sys, "platform", "linux"):
+            folder = Path(d)
+            (folder / "Readme.txt").write_text("x")
+            before = sorted(os.listdir(folder))
+            source = folder / "Readme.txt"
+            with mock.patch.object(Path, "exists", lambda self: False):          # (the temp volume's own rule is not the question here)
+                self.assertFalse(cli_put._volume_folds_case(posix, [source]), "the other spelling is not there: a case-sensitive volume")
+            with mock.patch.object(Path, "exists", lambda self: self.name == "rEADME.TXT"):
+                self.assertTrue(cli_put._volume_folds_case(posix, [source]), "a folding volume answers for the other spelling")
+                with mock.patch.object(os, "listdir", lambda p: ["Readme.txt", "rEADME.TXT"]):
+                    self.assertFalse(cli_put._volume_folds_case(posix, [source]), "both are entries of the folder: it keeps them apart")
+            self.assertFalse(cli_put._volume_folds_case(posix, [None, folder / "123"]), "no letters, nothing to look at: the platform's answer")
+            self.assertEqual(sorted(os.listdir(folder)), before, "nothing was written")
+
 
 if __name__ == "__main__":
     unittest.main()

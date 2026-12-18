@@ -181,6 +181,15 @@ def put_back(client: SeafileClient, repo_id: str, repo_path: str) -> list[str]:
     return written
 
 
+def is_marker(name: str) -> bool:
+    """*name* (a leaf or a path) is the fence's marker or a copy the server numbered (two first pushers, or an upload sent twice, leave ``<marker> (1)``).
+
+    **The one test of it**: seven places spelled it as ``== MARKER_NAME`` or ``endswith(MARKER_NAME)``, and the three that missed a numbered copy
+    made ``doctor`` fail for good on a state ``gc`` and the push accept (round 11, Opus O2; class AB)."""
+    leaf = name.rpartition("/")[2]
+    return leaf == MARKER_NAME or numbering.is_numbered_copy(MARKER_NAME, leaf)
+
+
 def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple[str, ...]" = ()) -> list[str]:
     """What an older client left where only the marker belongs: files under ``refs/``, or an upgrade's renamed folder the log does not name."""
     base = repo_path.rstrip("/")
@@ -189,7 +198,7 @@ def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple
         if name != "heads" and not (numbering.is_numbered_copy("heads", name) and not _names(client, repo_id, f"{base}/refs/{name}")):          # an empty numbered copy is what two first pushers leave: nothing an older client wrote
             found.append(f"refs/{name}")
     for name in sorted(_names(client, repo_id, f"{base}/refs/heads")):
-        if name != MARKER_NAME and not numbering.is_numbered_copy(MARKER_NAME, name):          # two first pushers at once leave a copy (F6 of the 0.12 review)
+        if not is_marker(name):          # two first pushers at once leave a copy (F6 of the 0.12 review)
             found.append(f"refs/heads/{name}")
     for name in sorted(_names(client, repo_id, base)):
         if name.startswith("refs.pre2-") and name not in taken_in:
@@ -197,4 +206,4 @@ def strays(client: SeafileClient, repo_id: str, repo_path: str, taken_in: "tuple
     return found
 
 
-__all__ = ["MARKER_NAME", "PLACEHOLDER_STEM", "empty_index", "empty_pack", "put_back", "strays", "ticket_body"]
+__all__ = ["MARKER_NAME", "PLACEHOLDER_STEM", "empty_index", "empty_pack", "is_marker", "put_back", "strays", "ticket_body"]

@@ -38,6 +38,7 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_tree", "/"): ("concurrent", _SAME_READ),
     ("_packs", "/"): ("concurrent", _SAME_READ),
     ("_refs_of", "does not hold a branch or tag the helper"): ("concurrent", _SAME_READ + "; fix the ref, run again"),
+    ("_refs_of", "is a copy Seafile numbered when two writ"): ("concurrent", _SAME_READ + "; keep the right file, delete the other, run again"),
     ("_from_aside", ":"): ("concurrent", "the disk filled meanwhile: free space, run again"),
     ("_needed_and_lost", "a payload manifest in the history could "): ("concurrent", _SAME_READ + "; `doctor`"),
     ("_listed_size", "the server listed"): ("concurrent", "a listing without a size: run again"),
@@ -48,6 +49,8 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("upgrade", "; run `git-remote-seafile doctor <url>` "): ("rerun", "an entry whose outcome is unknown: no advice to unlock; `doctor` says whether it landed, the rerun reads it first"),
     ("upgrade", "_AlreadyUpgraded()"): ("concurrent", "not a failure: another machine finished first, said as such"),
     ("_take_in", "_AlreadyTakenIn()"): ("concurrent", "not a failure: another machine finished first, said as such"),
+    ("_take_in", "_LogMoved()"): ("concurrent", "a gc took a pack out of the log between the walk and the entry: nothing was written, the message says to run again (round 11, O7)"),
+    ("_take_in", "the repository's packfiles changed while"): ("concurrent", "the same refusal, said: run the command again"),
     # steps that are safe to run again, and say so
     ("upgrade", "the backup copy could not be made ("): ("rerun", "the message says older versions stay locked out until the upgrade is run again"),
     ("_take_in", "UpgradeError(str(exc))"): ("rerun", "an entry whose outcome is unknown: the rerun reads it first"),

@@ -518,7 +518,9 @@ def _run_live(
                     pipe.close()
                 except (OSError, ValueError):
                     pass
-    return subprocess.CompletedProcess(cmd, proc.returncode, out, "".join(collected))
+    done = subprocess.CompletedProcess(cmd, proc.returncode, out, "".join(collected))
+    done.stderr_echoed = True          # type: ignore[attr-defined]  # its stderr was written line by line as it came: a caller must not write it again
+    return done
 
 
 
@@ -766,6 +768,14 @@ def git(
                 "objects already written are reused, which makes the next pass faster. "
                 "If that file is always being written (a scratch file, a log, a database), "
                 "--exclude it, or run when the tool that writes it is stopped."
+            )
+        # A file git could not open (on Windows one that another program holds open without sharing: a mail store, a password database, a SQLite file; on
+        # Linux one nobody may read).  The sibling cases say what to do (an unreadable folder, ``sfblob put``'s hint): so does this (round 11b, Opus B3; class AB).
+        unopened = re.search(r"unable to index file '([^']+)'", detail)
+        if unopened and not short and "unstable object source data" not in detail and re.search(r"open\(.*\): (Permission denied|Device or resource busy|Text file busy)", detail):
+            hint = (
+                f"\n{unopened.group(1)} could not be opened: another program may hold it open, or this account may not read it. Nothing was snapshotted. "
+                f"Close what holds it and run again, or leave it out on purpose with --exclude '{unopened.group(1)}'."
             )
         raise common.SnapshotError(
             f"git {' '.join(args)} failed (rc={proc.returncode})\n{detail}{hint}"
