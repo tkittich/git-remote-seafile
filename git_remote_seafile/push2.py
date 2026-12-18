@@ -113,6 +113,10 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
         if not local:
             refused[dst] = "local ref does not exist"
             continue
+        kind = _object_type(local) if dst.startswith("refs/heads/") else "commit"
+        if kind != "commit":          # git's own receive-pack refuses it; a branch that is a tree or a blob makes every clone --mirror fail (round 12, P1-1: class J)
+            refused[dst] = f"a branch must point at a commit, and this is a {kind or 'object that git cannot read'}"
+            continue
         clash = _clashing_ref(dst, held) if remote is None else None
         if clash is not None:
             refused[dst] = (f"{dst} cannot be created: {clash} exists, and two names that differ only in case collide on Windows and macOS" if clash.casefold() == dst.casefold()
@@ -201,6 +205,11 @@ def _sound_values(state: "repolog.State | None") -> "set[str]":
     if state is None:
         return set()
     return {v for n, v in state.refs.items() if v and n not in state.broken}
+
+
+def _object_type(sha: str) -> "str | None":
+    out, _err, code = run_git(["cat-file", "-t", sha])
+    return out.decode("ascii", "replace").strip() if code == 0 else None
 
 
 def _have(sha: str) -> bool:

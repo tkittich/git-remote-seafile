@@ -60,6 +60,8 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_take_in_payload", "the server refused to copy the large fil"): ("rerun", "copies only what is not there yet"),
     ("_take_in_payload", "copied large file(s) are not in payload2"): ("rerun", "copies only what is not there yet"),
     ("_rename_refs", "the server did not move refs/ aside as a"): ("rerun", "the move is repeated or found done"),
+    ("_rename_refs", "the server did not answer the move of re"): ("rerun", "the move is repeated or found done; the note says the branch files may have moved"),
+    ("upgrade", "branch or tag file(s) the survey read ("): ("rerun", "nothing was written to the log; the survey is read again"),
     ("_rename_refs", "an older version wrote refs/ again while"): ("concurrent", "an older client wrote during the move: run again (the refs are taken in)"),
     ("_take_in_old_payload", "a payload manifest in the history could "): ("rerun", "nothing was recorded as lost; `doctor`"),
     ("_take_in_old_payload", "could not be listed ("): ("rerun", "nothing was recorded as lost; run again"),

@@ -588,6 +588,75 @@ class InFlightTests(UpgradeCase):
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
 
 
+class TheRenameOfRefs(UpgradeCase):
+    """Round 12 (P2-3, P2-4, P2-5): the three things that can happen at the one step that cannot be undone."""
+
+    def test_a_refused_rename_does_not_tell_the_person_that_the_branches_moved(self):
+        from unittest.mock import patch
+        from git_remote_seafile import upgrade2
+        from git_remote_seafile.client import SeafileAPIError
+        with patch.object(self.client, "rename_dir", side_effect=SeafileAPIError("refused")), self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, no_backup=True)
+        said = str(caught.exception)
+        self.assertNotIn("were moved", said)
+        self.assertNotIn("restore the branches", said)
+        self.assertIn("delete", said, "the way out is the ticket: nothing moved")
+
+    def test_a_listing_that_answers_not_found_once_does_not_drop_the_tags(self):
+        from unittest.mock import patch
+        from git_remote_seafile import upgrade2
+        real = self.client.list_dir_checked
+        fired: list[str] = []
+
+        def sometimes_gone(rid, path="/", **kw):
+            if "refs.pre2-" in path and path.endswith("/tags") and not fired:
+                fired.append(path)
+                return None
+            return real(rid, path, **kw)
+
+        with patch.object(self.client, "list_dir_checked", sometimes_gone), self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, no_backup=True)
+        self.assertTrue(fired)
+        self.assertIn("could not be read", str(caught.exception))
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO), "entry 0 was not written on less than was read")
+        upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, no_backup=True)          # the rerun finishes, with the tag
+        self.assertIn("refs/tags/v1", self.head().state.refs)
+
+    def test_a_read_after_the_rename_that_holds_less_than_the_survey_read_is_not_written(self):
+        from unittest.mock import patch
+        from git_remote_seafile import upgrade2
+        real = self.client.list_dir_checked
+        fired: list[str] = []
+
+        def empty_once(rid, path="/", **kw):
+            if "refs.pre2-" in path and path.endswith("/tags") and not fired:
+                fired.append(path)
+                return []          # an answer that looks like an empty folder
+            return real(rid, path, **kw)
+
+        with patch.object(self.client, "list_dir_checked", empty_once), self.assertRaises(upgrade2.UpgradeError) as caught:
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, no_backup=True)
+        self.assertIn("survey read", str(caught.exception))
+        self.assertIsNone(repolog.read_head(self.client, self.rid, REPO))
+
+    def test_a_rename_that_landed_inside_another_machines_window_is_not_called_a_repository_without_branches(self):
+        from unittest.mock import patch
+        from git_remote_seafile import upgrade2
+        real = upgrade2._rename_refs
+        other: list[str] = []
+
+        def after_another_machine_did_it(client, repo_id, base, facts=None):
+            if not other:          # machine B's whole upgrade runs, then A's rename finds nothing to move
+                other.append("started")
+                upgrade2.upgrade(client, repo_id, base, say=lambda t: None, sleep=lambda s: None, no_backup=True)
+            return real(client, repo_id, base, facts)
+
+        with patch.object(upgrade2, "_rename_refs", after_another_machine_did_it):
+            said = upgrade2.upgrade(self.client, self.rid, REPO, say=lambda t: None, sleep=lambda s: None, no_backup=True)
+        self.assertIn("Another machine finished the upgrade first", said)
+        self.assertIn("refs/heads/main", self.head().state.refs)
+
+
 def repolog_list(client, rid, state):
     from git_remote_seafile import lists2
 

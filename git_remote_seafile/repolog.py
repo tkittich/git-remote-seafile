@@ -325,6 +325,8 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             raise NewerFormat(f"log entry {seq} needs a newer git-remote-seafile to be read (it asks for version {read}): upgrade it to use this repository")
         newer = write > WRITE_SUPPORTED          # known before anything else is read: a newer writer's shape of a field only writers act on is not damage, and a reader shipped now cannot be patched (round 10, R10-5)
         _check_extensions(seq, body, newer)
+        if not newer:
+            _check_types(seq, body)
         for item in body["retired"] if write <= WRITE_SUPPORTED else ():          # a newer writer's form of the time is not damage: only writers act on it (round 9, Opus F5)
             if "at" in item and (not isinstance(item["at"], int) or isinstance(item["at"], bool) or item["at"] < 0):
                 raise LogDamaged(f"log entry {seq} has a retired record with a time this tool cannot understand ({item['at']!r})")
@@ -412,6 +414,22 @@ def _check(parent: str, state: State, *, newer: bool = False) -> None:
     for name in state.taken_in:
         if not isinstance(name, str) or not _COMPONENT.fullmatch(name):
             raise ValueError(f"bad taken-in name {name!r}")
+
+
+def _check_types(seq: int, body: "dict[str, Any]") -> None:
+    """The type of every field of an entry this version could have written, as ``FORMAT_2_BYTES.md`` spells it: a reader is never tightened after it ships, so it is strict now (round 12, P1-8; class Q).
+    ``True`` is not entry 1, a list of pairs is not ``refs``, a string is not a list of names."""
+    if type(body["seq"]) is not int:
+        raise ValueError(f"a number that is not a whole number ({body['seq']!r})")
+    if not isinstance(body["refs"], dict) or not all(isinstance(v, str) for v in body["refs"].values()):
+        raise ValueError("refs that are not a name-to-id table")
+    for key in ("nonce", "head", "object_format", "parent"):
+        if key in body and not isinstance(body[key], str):
+            raise ValueError(f"a {key} that is not text")
+    # "by" is only a note for people: its shape never decides anything and is read leniently (a record of another shape is ignored, not damage)
+    for key in ("packs", "indexes", "retired", "lost", "broken", "taken_in"):
+        if key in body and not isinstance(body[key], list):
+            raise ValueError(f"{key} that is not a list")
 
 
 def _is_count(value: Any) -> bool:
@@ -612,8 +630,21 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
     if stored == data:
         return Head(seq=seq, digest=data.split(b"\n")[1].decode("ascii"), state=state, top=seq)
     if stored is None:
+        _refuse_a_folder_at(client, repo_id, folder, name, seq)
         raise OutcomeUnknown(_unknown(seq, sent_error or "the server does not have it"))
     return None
+
+
+def _refuse_a_folder_at(client: SeafileClient, repo_id: str, folder: str, name: str, seq: int) -> None:
+    """A folder at the name of the next entry makes the server number every try (``<name> (1)``) and nothing ever reads back: that is neither a lost answer nor a lost race, and "run it
+    again" would repeat for ever (round 12, P1-2; class A: a name that is a folder).  Said with its cause; a listing that fails says nothing here (the caller's answer stands)."""
+    try:
+        found = client.list_dir_checked(repo_id, folder, fresh=True) or []
+    except (SeafileAPIError, OSError):
+        return
+    if any(isinstance(e, dict) and e.get("name") == name and e.get("type") == "dir" for e in found):
+        raise LogDamaged(f"{folder}/{name} is a folder, and that is where log entry {seq} goes: nothing can be written until it is moved or deleted in the web interface "
+                         "(a copy of the library's trash holds what was there); the repository is otherwise unchanged")
 
 
 def _unknown(seq: int, why: str) -> str:

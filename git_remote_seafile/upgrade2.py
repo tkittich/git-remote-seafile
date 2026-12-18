@@ -52,7 +52,10 @@ def _tree(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
     stack = [""]
     while stack:
         rel = stack.pop()
-        for name, kind in sorted(_names(client, repo_id, f"{folder}/{rel}".rstrip("/")).items()):
+        listed = client.list_dir_checked(repo_id, f"{folder}/{rel}".rstrip("/"), fresh=True)
+        if listed is None and rel:          # a folder its parent listed that answers "not found" is a read that failed, not an empty folder (class D; round 12, P2-4)
+            raise UpgradeError(f"{folder}/{rel} is listed and could not be read: run the upgrade again")
+        for name, kind in sorted({e["name"]: e.get("type", "file") for e in (listed or []) if isinstance(e, dict)}.items()):
             path = f"{rel}/{name}".lstrip("/")
             if fence2.is_marker(name):
                 continue
@@ -479,8 +482,9 @@ def _object_format(refs: "dict[str, str]", packs: "dict[str, int]") -> str:
     return "sha1"
 
 
-def _rename_refs(client: SeafileClient, repo_id: str, base: str) -> "str | None":
-    """Move ``refs/`` out of the way under a name never used, unless it holds only the marker; return the new name."""
+def _rename_refs(client: SeafileClient, repo_id: str, base: str, facts: "_Facts | None" = None) -> "str | None":
+    """Move ``refs/`` out of the way under a name never used, unless it holds only the marker; return the new name.  *facts* learns that the branch files moved only once that is
+    seen (or cannot be told after a failed request): a refused rename moved nothing, and the note must not say so (round 12, P2-5)."""
     root = _names(client, repo_id, base)
     if "refs" not in root:
         return None
@@ -490,10 +494,19 @@ def _rename_refs(client: SeafileClient, repo_id: str, base: str) -> "str | None"
     try:
         client.rename_dir(repo_id, f"{base}/refs", new)
     except SeafileAPIError as exc:
-        raise UpgradeError(f"the server did not move refs/ aside as asked ({exc}); run the upgrade again (nothing has been lost)") from exc
+        try:          # a request whose answer was lost may have been done: look (class B)
+            moved_anyway = new in _names(client, repo_id, base)
+        except SeafileAPIError:
+            if facts is not None:
+                facts.refs_moved = True          # cannot tell: the note that says "finish the upgrade" is the one that is safe when it did move
+            raise UpgradeError(f"the server did not answer the move of refs/ ({exc}) and it cannot be told whether it was done; run the upgrade again") from exc
+        if not moved_anyway:
+            raise UpgradeError(f"the server did not move refs/ aside as asked ({exc}); run the upgrade again (nothing has been lost)") from exc
     after = _names(client, repo_id, base)
     if new not in after:
         raise UpgradeError("the server did not move refs/ aside as asked; run the upgrade again (nothing has been lost)")
+    if facts is not None:
+        facts.refs_moved = True
     if "refs" in after and _tree(client, repo_id, f"{base}/refs"):
         raise UpgradeError("an older version wrote refs/ again while it was being moved; run the upgrade again")
     return new
@@ -688,6 +701,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
     packs, idx = _packs(client, repo_id, f"{base}/objects/pack")
     pre2 = sorted(n for n in root if n.startswith("refs.pre2-"))
     sources = [_tree(client, repo_id, f"{base}/{folder}") for folder in (["refs"] if "refs" in root else []) + pre2]
+    seen_before = {f"{rel}" for source in sources for rel in source}          # what the survey read: what is read again after the rename must hold every one of them (P2-4)
     for source in sources:
         _refs_of(source)          # a stray file under refs/ stops the upgrade here, before the lock and the rename that cannot be undone (F7 of the 0.12 review)
     if not allow_low_disk:
@@ -719,12 +733,12 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
                 raise UpgradeError("not started: nothing was changed")
         _lock_out(client, repo_id, base, say, sleep, facts)
 
-        def not_overtaken() -> None:
+        def not_overtaken(also: "str | None" = None) -> None:
             """Another machine that upgraded, or is upgrading, this repository since this one looked at it: its folder is no longer the old one, and a copy of it is no way back."""
             now = repolog.read_head(client, repo_id, base)
             if now is not None and now.seq >= 0:
                 raise _AlreadyUpgraded()
-            if sorted(n for n in _names(client, repo_id, base) if n.startswith("refs.pre2-")) != pre2:
+            if sorted(n for n in _names(client, repo_id, base) if n.startswith("refs.pre2-") and n != also) != pre2:
                 raise _Overtaken("another machine is upgrading this repository now: wait for it to finish, then run `doctor`")
 
         try:
@@ -751,8 +765,11 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             facts.has_backup = bool(copied)
             if copied:
                 say(backup.steps(base, copied))          # said before anything changes, so that it is on the screen whatever happens next
-        facts.refs_moved = True
-        moved = _rename_refs(client, repo_id, base)
+        try:
+            moved = _rename_refs(client, repo_id, base, facts)
+            not_overtaken(also=moved)          # a rename that landed inside another machine's window, or found nothing to move because that machine had (round 12, P2-3)
+        except _AlreadyUpgraded:
+            return "Another machine finished the upgrade first: nothing more to do here."
         for line in fence2.put_back(client, repo_id, base):
             say(f"Wrote {line}.")
         late_packs, late_idx = _packs(client, repo_id, f"{base}/objects/pack")
@@ -760,7 +777,11 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             walk.add(f"{base}/objects/pack", late_packs, late_idx)
             packs, idx = late_packs, late_idx
         folders = pre2 + ([moved] if moved else [])
-        sources = [_refs_of(_tree(client, repo_id, f"{base}/{f}")) for f in folders]
+        trees = [_tree(client, repo_id, f"{base}/{f}") for f in folders]
+        missing = sorted(seen_before - {rel for tree in trees for rel in tree})
+        if missing:          # a listing that answered "not found" once, or a push that deleted a branch inside the window: either way entry 0 must not be written on less than was seen
+            raise UpgradeError(f"{len(missing)} branch or tag file(s) the survey read ({missing[0]}...) are not there now; nothing was written to the log: run the upgrade again")
+        sources = [_refs_of(tree) for tree in trees]
         if not sources or not any(sources):
             if packs:
                 raise UpgradeError("the repository has packfiles and no branch or tag: this is not an upgrade the helper can judge; run 'git-remote-seafile doctor <url>'.")

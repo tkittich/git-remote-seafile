@@ -339,6 +339,13 @@ M = [
     ("git_remote_seafile/upgrade2.py", "        if is_numbered_copy(name):\n            # Said as what it is", "        if False:\n            # Said as what it is", "tests.test_upgrade2.UpgradeTests.test_a_numbered_copy_of_a_ref_file_is_refused_as_what_it_is_before_anything_is_written"),
     ("git_remote_seafile/repair2.py", 'f"{payload2.FOLDER}/{prefix}/{name}" not in retired_now', 'name.rsplit("/", 1)[-1] not in {n.rsplit("/", 1)[-1] for n in retired_now}', "tests.test_repair2.Repair2Tests.test_an_object_the_upgrade_took_in_is_listed_again_though_the_old_copy_has_the_same_last_part"),
     ("git_remote_seafile/scratch.py", "if (object_format or detect_object_format(pack_names)) == \"sha256\":", "if detect_object_format(pack_names) == \"sha256\":", "tests.test_sha256_maintenance.Sha256Maintenance.test_small_packs_are_merged_and_the_clone_still_works"),
+    ('git_remote_seafile/upgrade2.py', '        try:\n            moved = _rename_refs(client, repo_id, base, facts)', '        facts.refs_moved = True\n        try:\n            moved = _rename_refs(client, repo_id, base, facts)', 'tests.test_upgrade2.TheRenameOfRefs.test_a_refused_rename_does_not_tell_the_person_that_the_branches_moved'),
+    ('git_remote_seafile/upgrade2.py', '            not_overtaken(also=moved)', '            pass', 'tests.test_upgrade2.TheRenameOfRefs.test_a_rename_that_landed_inside_another_machines_window_is_not_called_a_repository_without_branches', 'error_ok'),
+    ('git_remote_seafile/upgrade2.py', 'if listed is None and rel:', 'if False:', 'tests.test_upgrade2.TheRenameOfRefs.test_a_listing_that_answers_not_found_once_does_not_drop_the_tags'),
+    ('git_remote_seafile/upgrade2.py', '        if missing:          # a listing that answered', '        if False:          # a listing that answered', 'tests.test_upgrade2.TheRenameOfRefs.test_a_read_after_the_rename_that_holds_less_than_the_survey_read_is_not_written'),
+    ('git_remote_seafile/push2.py', '        if kind != "commit":', '        if False:', 'tests.test_push_non_commit.BranchesArePointedAtCommits.test_a_tree_a_blob_and_a_tag_object_are_refused_as_branches_and_a_mirror_clone_still_works'),
+    ('git_remote_seafile/repolog.py', '        if not newer:\n            _check_types(seq, body)', '        if not newer:\n            pass', 'tests.test_entry_types.EveryFieldHasItsType.test_what_is_not_the_type_is_damage'),
+    ('git_remote_seafile/repolog.py', '        _refuse_a_folder_at(client, repo_id, folder, name, seq)\n', '', 'tests.test_entry_types.AFolderAtTheNextEntrysName.test_the_cause_is_said_and_the_advice_is_not_to_run_it_again', 'error_ok'),
 ]
 
 only = sys.argv[1:]

@@ -7,6 +7,7 @@ while before it is deleted) is one of these.  Written once under ``<repo>/lists2
 from __future__ import annotations
 
 import hashlib
+import json
 
 import os
 from typing import Any
@@ -79,6 +80,17 @@ def read_seen(client: SeafileClient, repo_id: str, repo_path: str, listed: "repo
     return tips
 
 
+def _later_format(data: bytes) -> "int | None":
+    """The ``format`` of a list in any spelling of JSON when it is a later one than this version's, else ``None``."""
+    try:
+        text = repolog.inflate(data, MAX_LIST_BYTES) if data[:2] == b"\x1f\x8b" else data
+        body = json.loads(text)
+    except (ValueError, RecursionError, repolog.TooLarge):
+        return None
+    found = body.get("format") if isinstance(body, dict) else None
+    return found if isinstance(found, int) and not isinstance(found, bool) and found > 2 else None
+
+
 def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sha256: str) -> "dict[str, Any]":
     """The whole content of a list file, checked against the hash the log records for it."""
     data = client.get_file_bytes(repo_id, f"{repo_path.rstrip('/')}/{FOLDER}/{name}", max_bytes=MAX_LIST_BYTES)
@@ -93,6 +105,9 @@ def read_body(client: SeafileClient, repo_id: str, repo_path: str, name: str, sh
         else:
             body = repolog.parse_canonical(data)
     except (ValueError, RecursionError):
+        later = _later_format(data)          # another format may be spelled any way: it is a newer list, never a damaged one (round 12, P1-8; as for an entry, round 8 R5-2a)
+        if later is not None:
+            raise repolog.NewerFormat(f"the list file {name} is in format {later}: upgrade git-remote-seafile to use this repository") from None
         raise DamagedList(f"the list file {name} is not valid JSON in the one spelling the writers use") from None
     found = body.get("format") if isinstance(body, dict) else None
     if isinstance(found, int) and not isinstance(found, bool) and found > 2:          # a later version's list: newer, not damaged, and ``repair`` must not set it aside (round 10, R10-6)
