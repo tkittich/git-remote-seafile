@@ -20,6 +20,7 @@ import json
 import os
 import time
 from dataclasses import dataclass, field
+from datetime import timezone
 from typing import Any, Callable
 
 from . import format_v1 as fmt, proof
@@ -104,9 +105,12 @@ def _commit_time(c: "dict[str, Any]") -> "int | None":
     t = c.get("time")
     if isinstance(t, str):
         try:
-            return int(parse_iso_time(t).timestamp())
+            parsed = parse_iso_time(t)
         except ValueError:
             return None
+        if parsed.tzinfo is None:          # no zone: local time or UTC, nobody can tell; the later reading, for a wait is never shortened by a guess (round 12, F9)
+            return max(int(parsed.timestamp()), int(parsed.replace(tzinfo=timezone.utc).timestamp()))
+        return int(parsed.timestamp())
     return t if isinstance(t, int) and not isinstance(t, bool) else None
 
 
@@ -135,6 +139,8 @@ def last_revert(client: Any, repo_id: str, since: "int | None" = None) -> "int |
             if not isinstance(c, dict):
                 continue
             t = _commit_time(c)
+            if t is None and str(c.get("description", "")).startswith(REVERT_PREFIX):
+                raise HistoryUnanswered("a library restore in the history has a time that cannot be read, so whether a restore was lately made is not known (round 12, F9: it read as no restore)")
             if t is not None:
                 oldest = t if oldest is None else min(oldest, t)
             if t is not None and str(c.get("description", "")).startswith(REVERT_PREFIX):

@@ -16,8 +16,11 @@ from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent.parent / "git_remote_seafile"
 ADVICE = re.compile(r"[`']((?:git-remote-seafile|sfblob) [^`'\n]*)[`']")
+#: Every quotation of a command, double quotes included (round 12, P5-15: the ``sfblob`` hints are written in double quotes and nothing checked them).  This one only has the word and the
+#: options judged; ``ADVICE`` alone decides which commands are cures, because usage lines and help texts quote commands too.
+QUOTED = re.compile(r"[`'\"]((?:git-remote-seafile|sfblob) [^`'\"\n]*)[`'\"]")
 #: words of prose that follow the program's name in a quotation that is not advice
-NOT_ADVICE = {"<cmd>", "<command>", "<that"}
+NOT_ADVICE = {"<cmd>", "<command>", "<that", "is", "requires", "lists"}
 
 
 #: command (with its options) -> the test that damages something and runs the command against it
@@ -65,10 +68,10 @@ def _helper() -> "dict[str, str]":
     return {name: usage for name, usage, _summary, _options in cli._COMMANDS}
 
 
-def advice() -> "list[tuple[str, str]]":
+def advice(pattern: "re.Pattern[str]" = ADVICE) -> "list[tuple[str, str]]":
     out = []
     for path in sorted(PACKAGE.rglob("*.py")):
-        for match in ADVICE.finditer(path.read_text(encoding="utf-8")):
+        for match in pattern.finditer(path.read_text(encoding="utf-8")):
             out.append((path.relative_to(PACKAGE).as_posix(), match.group(1)))
     return out
 
@@ -77,7 +80,7 @@ class EveryAdvisedCommandExists(unittest.TestCase):
     def test_the_word_and_the_options_are_real(self):
         sfblob, helper = _sfblob(), _helper()
         problems = []
-        for where, text in advice():
+        for where, text in advice(QUOTED):
             program, _, rest = text.partition(" ")
             words = rest.split()
             if not words or words[0] in NOT_ADVICE or words[0].startswith(("{", "<", "-")):
@@ -98,6 +101,7 @@ class EveryAdvisedCommandExists(unittest.TestCase):
 
     def test_there_is_advice_to_check(self):
         self.assertGreater(len(advice()), 30)
+        self.assertGreater(len(advice(QUOTED)), len(advice()) + 20, "the double-quoted quotations are read too")
 
 
 class EveryAdvisedCureHasATest(unittest.TestCase):

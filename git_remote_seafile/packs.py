@@ -271,7 +271,7 @@ def fetch_and_install_pack(
     ``expected_sha256`` is the hash the repository log records for the pack (format 2); a download
     that does not hash to it is refused, which a size check cannot do for a same-length substitution."""
     idx_name = pack_name.removesuffix(".pack") + ".idx"
-    sys.stderr.write(f"Downloading {pack_name} from Seafile...\n")
+    sys.stderr.write(f"Note: downloading the packfile {pack_name} from Seafile...\n")
     sys.stderr.flush()
 
     staging_dir = Path(tempfile.mkdtemp(prefix="grs-fetch-", dir=str(git_dir) if git_dir else None))

@@ -171,7 +171,7 @@ class TestCtrlCIsNotATraceback(unittest.TestCase):
         err = io.StringIO()
         with patch("git_remote_seafile.cli._main", side_effect=KeyboardInterrupt), patch("sys.stderr", err):
             self.assertEqual(main(), 130)
-        self.assertIn("Interrupted", err.getvalue())
+        self.assertIn("Error: interrupted: the run was stopped", err.getvalue())
 
 
 class TestTerminationUnwinds(unittest.TestCase):

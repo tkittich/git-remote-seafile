@@ -122,7 +122,11 @@ def _keep_a_way_back(p: Printer, args: argparse.Namespace, store: Any) -> None:
     else:
         from .. import upgrade2
         needed = backup.total(backup.tree(store.client, store.repo_id, store.root))
-        short = upgrade2.quota_short(store.client, needed)          # asked before the dry run answers too: it must not predict a success the copy cannot have
+        if library_access(store).mine:
+            short = upgrade2.quota_short(store.client, needed)          # asked before the dry run answers too: it must not predict a success the copy cannot have
+        else:
+            short = None          # the quota that counts is the owner's, and this account reads its own (round 12, F8): a wrong refusal, or a check that passes and a copy that then fails
+            p.note("Note: the copy is not checked against a quota here: the one that counts is the library owner's, which this account cannot read; if the copy is refused, say so and use --no-backup")
         if short:
             raise Refusal("quota", f"not started: {short}", "make room by deleting files in the library (emptying its trash does not return quota), or use --no-backup to go on without a copy")
         if args.dry_run:

@@ -370,6 +370,33 @@ class SweepTests(Gc2Case):
         self.assertEqual(report.swept, 3)
         self.assertEqual(sorted(n.rpartition("/")[2] for n in self.files if n.startswith(folder) and ("ab" * 20 in n or "cd" * 20 in n)), [f"{young} (1).idx"])
 
+    def test_a_numbered_copy_of_an_old_name_pack_is_swept_and_the_named_original_is_not(self):
+        """Round 12, P2-11: ``upgrade`` copies old packs under their old names; a numbered copy of one carries no start number, so nothing ever took it."""
+        original = "pack-" + "ab" * 20
+        stranger = "pack-" + "cd" * 20
+        folder = f"{REPO}/objects/pack2"
+        for name in (f"{original}.pack", f"{original} (1).pack", f"{original} (2).idx", f"{stranger}.pack"):
+            self.client.upload_file(self.rid, folder, name, b"x", replace=False)
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 100 * DAY)
+        self.assertEqual(report.swept, 2)
+        left = sorted(n.rpartition("/")[2] for n in self.files if n.startswith(folder) and ("ab" * 20 in n or "cd" * 20 in n))
+        self.assertEqual(left, [f"{original}.pack", f"{stranger}.pack"], "only the numbered copies go: a plain name nobody names is not this rule's")
+
+    def test_the_copy_a_lost_race_left_in_the_log_is_swept_and_the_entries_are_not(self):
+        """Round 12, P1-10: every lost race left ``0000000NNN (1)`` in the log folder for ever."""
+        top = self.head().top
+        folder = repolog.entry_path(REPO, top).rpartition("/")[0]
+        leaf = f"{top:010d}"
+        self.client.upload_file(self.rid, folder, leaf, b"someone else's", replace=False)          # taken: the server numbers it
+        numbered = [n for n in self.files if n.startswith(f"{folder}/") and "(" in n]
+        self.assertTrue(numbered, "the stub numbered the copy")
+        before = repolog.read_head(self.client, self.rid, REPO)
+        report = gc2.gc(self.client, self.rid, REPO, now=self.entry_time() + 5 * DAY)
+        self.assertFalse([n for n in self.files if n.startswith(f"{folder}/") and "(" in n])
+        self.assertIn(f"{folder}/{leaf}", self.files)
+        self.assertEqual(repolog.read_head(self.client, self.rid, REPO).digest, before.digest)
+        self.assertGreaterEqual(report.swept, 1)
+
     def test_the_floor_rises_when_more_than_a_window_of_entries_were_written_in_90_days(self):
         # Review F9: the sweep read only the newest entries, so a busy repository never saw an old one and its floor stayed where it was.
         for _ in range(5):
@@ -542,6 +569,19 @@ class MergeTests(unittest.TestCase):
         guard = gc2._unread_before(self.client, self.rid, REPO, self.head().state)
         self.assertGreater(guard, max(r.since for r in gone))
         self.assertTrue(guard, "a guard of entry 0 must not read as no guard")
+
+    def test_a_guard_an_old_repair_wrote_as_since_still_covers_that_entry(self):
+        """Round 12, P1-13 (W210): an rc8 to rc11 ``repair`` wrote ``unread_before`` = ``since``; an upload that started AT ``since`` must stay."""
+        from unittest.mock import patch
+        from git_remote_seafile import lists2, repair2
+        gc2.gc(self.client, self.rid, REPO, threshold=3, freeze_bytes=10 ** 9)
+        gone = list(self.head().state.retired)
+        for item in gone:
+            del self.files[f"{REPO}/lists2/{item.name}"]
+        repair2.repair(self.client, self.rid, REPO)
+        since = max(r.since for r in gone)
+        with patch.object(lists2, "read_body", lambda *a, **k: {"unread_before": [str(since)]}):
+            self.assertEqual(gc2._unread_before(self.client, self.rid, REPO, self.head().state), since + 1)
 
     def test_a_guard_of_another_shape_is_refused_not_read_as_a_lower_one(self):
         """Round 12, P5-12: ``"150"`` read as 5 and ``[150]`` as 0 lowered a delete guard instead of stopping the sweep."""

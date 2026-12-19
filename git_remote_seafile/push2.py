@@ -228,7 +228,7 @@ def upload_pack(client: Any, repo_id: str, folder: str, pack_path: Path, idx_pat
     last: "Exception | None" = None
     for _try in range(UPLOAD_TRIES):
         name = f"pack-{stem}-{start}-{os.urandom(4).hex()}"
-        sys.stderr.write(f"Uploading packfile {name[:13]} ({format_bytes(size)})...\n")
+        sys.stderr.write(f"Note: uploading packfile {name[:13]} ({format_bytes(size)})...\n")
         sys.stderr.flush()
         try:
             # Index first: every reader keys on the pack's name, so a push that stops between the two leaves an inert index.
@@ -356,6 +356,7 @@ class _Entry:
         self.lost: "tuple[str, ...]" = ()
         self.new_lost: "tuple[str, ...]" = ()
         self.stale: dict[str, str] = {}
+        self.already: "set[str]" = set()          # refs that already hold what this push sets: said ``ok``, nothing written (a late entry of this very push, round 12, P1-10)
         self._checked: "tuple[object, set[str]] | None" = None
 
     def _payload_rule(self, base: repolog.State, applied: "list[Update]") -> "tuple[repolog.Listed, ...]":
@@ -422,12 +423,15 @@ class _Entry:
         base = parent if parent is not None else repolog.State(object_format=_object_format(self.updates))
         refs = dict(base.refs)
         self.stale = {}
+        self.already = set()
         applied: list[Update] = []
         held = dict(refs)
         for upd in sorted(self.updates, key=lambda u: u.local is not None):          # deletions first
             now = refs.get(upd.dst)
             if upd.local and now is None and _clashing_ref(upd.dst, held) is not None:
                 self.stale[upd.dst] = f"{upd.dst} cannot be created: another branch or tag was pushed meanwhile that it would sit inside or contain"
+            elif upd.local and now == upd.local:
+                self.already.add(upd.dst)          # an earlier try of this push whose answer was lost landed after the list was read: the ref is as pushed, not "fetch first"
             elif not (upd.force and not upd.leased) and now != upd.expected:
                 self.stale[upd.dst] = "fetch first" if upd.local else _moved(now)
             elif upd.local is None and now is None:
@@ -490,6 +494,9 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
                 return
             for dst, why in entry.stale.items():
                 proto_error(dst, why)
+                reported.add(dst)
+            for dst in sorted(entry.already):
+                sys.stdout.write(f"ok {dst}\n")
                 reported.add(dst)
             return
         except (repolog.OutcomeUnknown, payload2.PayloadNotListed) as exc:

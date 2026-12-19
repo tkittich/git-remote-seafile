@@ -210,5 +210,27 @@ def _read_baseline() -> set[str]:
     return keys
 
 
+class EveryStderrLineOpensWithALevel(unittest.TestCase):
+    """AUTOMATION.md: "Every message opens with a level word".  The protocol path (what git shows: push, fetch, the helper's fatal error) had
+    ``Push failed:``, ``Fetch failed:`` and ``Uploading packfile`` (round 12, P1-11, the sibling of W220, which fixed ``report.error`` only)."""
+
+    def test_a_literal_stderr_write_opens_with_a_level_word(self):
+        bare = []
+        for path in _sources():
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if not (isinstance(node, ast.Call) and ast.unparse(node.func) == "sys.stderr.write" and node.args):
+                    continue
+                first = node.args[0]
+                if isinstance(first, ast.JoinedStr):
+                    first = first.values[0] if first.values else None
+                if not (isinstance(first, ast.Constant) and isinstance(first.value, str)):
+                    continue                                    # said by a function that adds the word (a variable, a joined text)
+                lead = first.value.strip()
+                if not lead or lead.startswith("===") or _LEVEL.match(first.value) and _LEVEL.match(first.value).group(1) in LEVELS:
+                    continue                                    # a blank line, the safety banner's rule, or a level word
+                bare.append(f"{path.name}:{node.lineno} {lead[:50]!r}")
+        self.assertEqual(bare, [], "a stderr line without a level word: AUTOMATION.md says every message opens with one")
+
+
 if __name__ == "__main__":
     unittest.main()

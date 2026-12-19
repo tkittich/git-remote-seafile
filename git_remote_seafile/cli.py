@@ -1102,7 +1102,7 @@ def _run_helper(args: list[str]) -> int:
     surfaced as a baffling "library not found" or auth error.
     """
     if not any(arg.lower().startswith("seafile://") for arg in args):
-        sys.stderr.write(f"git-remote-seafile: unknown command '{args[0]}'\n\n")
+        sys.stderr.write(f"Error: git-remote-seafile: unknown command '{args[0]}'\n\n")
         print_help()
         return 2
     remote_name = args[0]
@@ -1112,7 +1112,7 @@ def _run_helper(args: list[str]) -> int:
         helper.run()
         return 0
     except Exception as ex:
-        sys.stderr.write(f"git-remote-seafile fatal error: {str(ex) or type(ex).__name__}\n")
+        sys.stderr.write(f"Error: git-remote-seafile fatal error: {str(ex) or type(ex).__name__}\n")
         return 1
 
 
@@ -1176,7 +1176,7 @@ def main() -> int:
         with stderr_may_close():
             return _main()
     except KeyboardInterrupt:
-        sys.stderr.write("\nInterrupted.\n")
+        sys.stderr.write("\nError: interrupted: the run was stopped before it finished.\n")
         return 130
     except _Terminated as stop:
         # Raised so that `finally` blocks run (the lock is released); without

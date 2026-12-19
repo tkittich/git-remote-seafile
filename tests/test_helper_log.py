@@ -125,7 +125,7 @@ class ReadTests(Format2Case):
         self.make_pack([f"^{old}", "HEAD"])
         self.publish()
         done = run_git(["fetch", "origin"], dst, self.env)
-        self.assertEqual(done.stderr.count("Downloading pack-"), 1, done.stderr)
+        self.assertEqual(done.stderr.count("downloading the packfile pack-"), 1, done.stderr)
         run_git(["merge", "--ff-only", "origin/main"], dst, self.env)
         self.assertTrue((dst / "b.txt").is_file())
 

@@ -1261,6 +1261,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                         f"{clean_path} is larger than the {max_bytes} bytes this "
                         "file may hold; refusing to read it"
                     )
+            if declared is not None and len(body) != declared:          # urllib3 before 2 hands over a body cut short without saying so (round 12, P1-12); every caller then hashed or sized it, but not every caller must
+                raise SeafileAPIError(f"{clean_path}: the server declared {declared} bytes and {len(body)} arrived (the connection was cut): run the command again")
             return bytes(body)
         finally:
             if max_bytes is not None:

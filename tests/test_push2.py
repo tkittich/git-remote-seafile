@@ -96,6 +96,7 @@ class CreateAndUpdateTests(PushCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("old format", done.stderr)
         self.assertIn("git-remote-seafile upgrade", done.stderr)
+        self.assertIn("Error: push refused:", done.stderr)          # round 12, P1-11
         self.assertEqual(self.files, before)
 
     def test_a_dry_run_against_the_old_format_says_so(self):
@@ -315,6 +316,34 @@ class RefusalAndRaceTests(PushCase):
         self.assertIn("fetch first", done.stderr)
         self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main", other))
 
+    def test_a_winner_the_loser_already_has_the_objects_of_is_still_not_written_over(self):
+        """Round 12, P1-14 (M5): the stale check ``now != expected`` is the only guard when the loser holds the winner's commit (fetched elsewhere): the
+        reachability layer passes, so without the check the loser's entry would write over the winner's branch."""
+        self.push("origin", "main")
+        other = self.clone("o")
+        commit_file(other, "a.txt", "x\n", "other", self.env)
+        run_git(["fetch", "-q", str(other), "main"], self.src, self.env)          # the loser has the winner's commit, and does not build on it
+        commit_file(self.src, "b.txt", "y\n", "mine", self.env)
+        self.during_pack_upload(lambda: run_git(["push", "origin", "main"], other, self.env))
+        done = self.push("origin", "main", check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("fetch first", done.stderr)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main", other))
+
+    def test_a_ref_a_late_try_of_this_very_push_already_set_is_ok_not_fetch_first(self):
+        """Round 12, P1-10: an earlier try of this push whose answer was lost lands after the list was read; the rerun finds the ref equal to what it
+        pushes and said "fetch first" although the remote was exactly as pushed."""
+        self.push("origin", "main")
+        twin = self.clone("t")
+        commit_file(self.src, "b.txt", "y\n", "mine", self.env)
+        run_git(["fetch", "-q", str(self.src), "main"], twin, self.env)
+        run_git(["merge", "-q", "--ff-only", "FETCH_HEAD"], twin, self.env)          # the twin holds the very commit this push sends
+        self.during_pack_upload(lambda: run_git(["push", "origin", "main"], twin, self.env))
+        done = self.push("origin", "main", check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.assertNotIn("fetch first", done.stderr)
+        self.assertEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
     def test_a_gc_full_that_runs_while_a_push_uploads_loses_nothing(self):
         """Concurrency (audit of 2026-12-12): two people, one running `gc --full` while the other pushes.  The pack being uploaded is named
         by no entry yet, so the gc must leave it and the log must stay whole; a clone then has every commit and git finds nothing wrong."""
@@ -437,6 +466,16 @@ class UnreliableServerTests(PushCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("may or may not have been made", done.stderr)
         self.assertNotEqual(self.head().state.refs["refs/heads/main"], self.sha("main"))
+
+    def test_a_pack_the_server_refuses_is_an_error_that_opens_with_a_level_word(self):
+        """Round 12, P1-11: ``Push failed:`` and ``Uploading packfile`` carried no level word (AUTOMATION.md: every message opens with one)."""
+        self.push("origin", "main")
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.stub.faults["upload"] = 500
+        done = self.push("origin", "main", check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("Error: push failed: Failed to upload", done.stderr)
+        self.assertIn("Note: uploading packfile", done.stderr)
 
     def test_a_log_that_went_backwards_is_not_pushed_to(self):
         self.push("origin", "main")

@@ -238,6 +238,7 @@ class TestFetchFailureIsLoud(E2ETestCase):
         # "fatal: remote did not send all necessary objects" -- which names
         # neither the pack nor the transfer that actually failed.
         self.assertIn("git-remote-seafile fatal error:", combined)
+        self.assertIn("Error: fetch failed:", combined)          # round 12, P1-11: every message opens with a level word
         self.assertIn("HTTP 500", combined)
 
     def test_a_healthy_clone_still_succeeds(self):

@@ -104,6 +104,10 @@ def _entry_times(client: SeafileClient, repo_id: str, base: str, numbers: "set[i
     return found
 
 
+#: The name ``upgrade`` copies an old pack or index under, in ``objects/pack2`` (it carries no start number: entry 0 names it).
+_OLD_NAME_COPY = re.compile(r"pack-[0-9a-f]{40,64}\.(?:pack|idx)")
+
+
 def _unread_before(client: SeafileClient, repo_id: str, base: str, state: repolog.State) -> int:
     """The entry number below which an upload may have been named by a retired list that could not be read and was set aside by ``repair``: nothing that started below it is swept.
 
@@ -116,7 +120,7 @@ def _unread_before(client: SeafileClient, repo_id: str, base: str, state: repolo
             if not isinstance(said, list) or not all(isinstance(v, str) and v.isdigit() for v in said):          # a delete guard of another shape is refused, never read as a lower one (round 12, P5-12: "150" read as 5, [150] as 0)
                 raise lists2.DamagedList(f"the damaged list {item.name} says 'unread_before' in a shape this version does not know ({said!r}): nothing is swept until it is understood. Run 'git-remote-seafile doctor <url>'")
             for value in said:
-                guard = max(guard, int(value))
+                guard = max(guard, int(value) + 1)          # one above what the list says: an rc8 to rc11 ``repair`` wrote ``since`` itself, and an upload of that entry starts AT it (round 12, P1-13: cured in the reader, no format change; a leak of one entry's orphans, never a loss)
     return guard
 
 
@@ -332,6 +336,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     if _listed_names(client, repo_id, base, head.state) is None:
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
         return
+    _sweep_lost_entries(client, repo_id, base, head.top, report)          # needs no floor and no clock: a copy of a lost race is never read
     clocks = _Clocks.read(client, now)
     low = max(0, head.seq - SWEEP_WINDOW)
     if clocks.server == float("-inf"):          # only a floor raised earlier still stands
@@ -374,13 +379,42 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     for entry in client.list_dir(repo_id, f"{base}/objects/pack2", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
         match = _START.search(numbering.original_of(name) or name)          # ``<pack> (1).idx``: what a retried upload leaves; judged by the upload it copies
-        if not match or name in named or f"objects/pack2/{name}" in retired_names or entry.get("type") == "dir":
+        if name in named or f"objects/pack2/{name}" in retired_names or entry.get("type") == "dir":
+            continue
+        if match is None and _OLD_NAME_COPY.fullmatch(numbering.original_of(name) or ""):
+            # ``pack-<hash> (1).pack``: a numbered copy of what ``upgrade`` copied under the old name (a lost answer on the copy, two upgrades at once).  No entry or list ever names a
+            # numbered name, and no reader opens one, so it is judged by nothing but what it is (round 12, P2-11: it carried no start number, so the sweep above never took it).
+            if _delete(client, repo_id, f"{base}/objects/pack2/{name}", report):
+                report.swept += 1
+            continue
+        if not match:
             continue
         if guard <= int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}", report):
             report.swept += 1
     _sweep_large_files(client, repo_id, base, head.state, retired_names, report, guard)
     if folders:          # a folder is deleted whole: not by an account that may not see all of the library (W15; round 4, F3)
         _sweep_temporaries(client, repo_id, base, head.state.floor, report)
+
+
+_NUMBERED_ENTRY = re.compile(r"(\d{10}) \([1-9][0-9]*\)")
+
+
+def _sweep_lost_entries(client: SeafileClient, repo_id: str, base: str, top: int, report: Report) -> None:
+    """Delete ``0000000012 (1)``: the copy a writer leaves in the log when it lost the race for entry 12 (round 12, P1-10).  No reader opens a numbered name and no list names one, and the
+    plain entry it copies is there (a number above the head is left alone).  Only the newest two folders are looked at: a lost race is at the head."""
+    shard = top // repolog.SHARD_SIZE
+    for number in sorted({shard, max(0, shard - 1)}):
+        folder = f"{repolog.log_dir(base)}/{number}"
+        try:
+            found = client.list_dir_checked(repo_id, folder, fresh=True)
+        except (SeafileAPIError, OSError) as exc:
+            report.note(f"{folder} could not be listed to sweep the copies of lost races ({exc}); the next gc tries again")
+            continue
+        names = {str(e.get("name", "")) for e in found or [] if isinstance(e, dict) and e.get("type") != "dir"}
+        for name in sorted(names):
+            match = _NUMBERED_ENTRY.fullmatch(name)
+            if match and match.group(1) in names and int(match.group(1)) <= top and _delete(client, repo_id, f"{folder}/{name}", report):
+                report.swept += 1
 
 
 #: A temporary a writer leaves when it dies: ``<start>-<anything>`` inside the repository's ``grs-tmp`` folder (``payload2.TEMP_FOLDER``), where

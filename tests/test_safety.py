@@ -533,10 +533,18 @@ class TestSafetyGuardrails(unittest.TestCase):
         err_output = err.getvalue()
 
         self.assertIn("error refs/heads/main safety check failed", output)
-        self.assertIn("[git-remote-seafile PRE-FLIGHT SAFETY BLOCK]", err_output)
+        self.assertIn("Error: [git-remote-seafile PRE-FLIGHT SAFETY BLOCK]", err_output)          # round 12, P1-11: the banner opens with a level word
         self.assertIn("Cannot use the library root '/'", err_output)
         # Verify RemoteLock was never instantiated
         h.client.upload_file.assert_not_called()
+
+    def test_a_guardrail_notice_opens_with_a_level_word(self):
+        from git_remote_seafile.helper import RemoteHelper
+        err = io.StringIO()
+        with patch("sys.stderr", err):
+            RemoteHelper._report_safety_warnings(["this folder holds a big file"])
+        self.assertIn("Notice: [git-remote-seafile NOTICE]", err.getvalue())
+        self.assertIn("this folder holds a big file", err.getvalue())
 
 
 class TestWorkingTreeFallback(unittest.TestCase):

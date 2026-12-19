@@ -672,11 +672,12 @@ class TestLFSTransferAgent(unittest.TestCase):
         agent = LFSTransferAgent(MagicMock(), "repo1", "/git-test")
         try:
             stdout_buf, stderr_buf = io.StringIO(), io.StringIO()
-            lines = ['[1, 2]', '"x"', '3', '{"event": "init"}', '{"event": "terminate"}']
+            lines = ['[1, 2]', '"x"', '3', '{not json', '{"event": "init"}', '{"event": "terminate"}']
             stdin = io.StringIO("".join(line + "\n" for line in lines))
             with patch("sys.stdin", stdin), patch("sys.stdout", stdout_buf), patch("sys.stderr", stderr_buf):
                 agent.run()
             self.assertEqual([json.loads(x) for x in stdout_buf.getvalue().splitlines() if x], [{}])
             self.assertIn("a JSON line that is not an object", stderr_buf.getvalue())
+            self.assertIn("Warning: git-remote-seafile lfs: ignoring malformed JSON line", stderr_buf.getvalue())          # round 12, P1-11
         finally:
             agent._temp_dir.cleanup()

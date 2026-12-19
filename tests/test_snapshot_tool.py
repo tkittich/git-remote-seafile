@@ -1419,6 +1419,35 @@ class PushRaceTests(_SnapshotFixture):
         proc = _git(self.vault, "rev-parse", "-q", "--verify", f"refs/heads/{BRANCH}")
         self.assertNotEqual(proc.returncode, 0)
 
+    def test_a_failure_while_re_parenting_is_an_error_and_still_rolls_back(self):
+        """Round 12, P1-11: the retry's failure opened with no level word; and a failure after the remote moved still rolls the local branch back."""
+        hook = self.remote / "hooks" / "pre-receive"
+        hook.write_bytes(b"#!/bin/sh\nexit 1\n")
+        hook.chmod(0o755)
+        real_fetch = snap.fetch_remote_tip
+        calls = {"n": 0}
+
+        def a_remote_that_moved(*args, **kwargs):
+            calls["n"] += 1
+            return real_fetch(*args, **kwargs) if calls["n"] == 1 else "a" * 40
+
+        real_commit_tree, made = snap.branches.commit_tree, {"n": 0}
+
+        def commit_tree_that_dies(*args, **kwargs):          # the first call is the snapshot's own commit; the second is the re-parenting
+            made["n"] += 1
+            if made["n"] == 1:
+                return real_commit_tree(*args, **kwargs)
+            raise snap.SnapshotError("no room for a commit")
+
+        with unittest.mock.patch.object(snap.branches, "fetch_remote_tip", side_effect=a_remote_that_moved), \
+                unittest.mock.patch.object(snap.branches, "commit_tree", side_effect=commit_tree_that_dies), \
+                unittest.mock.patch.object(snap.branches, "is_ancestor", return_value=True):
+            rc, _, err = self.snapshot("--remote", self.remote.as_uri())
+        self.assertEqual(rc, 1)
+        self.assertIn("Error: the push retry failed (no room for a commit); rolling the local branch back", err)
+        self.assertIn("rolled back", err)
+
+
 class CommitterIdentityTests(_SnapshotFixture):
     """Who commits in the vault: the source's identity, never an inherited lie."""
 
@@ -2484,6 +2513,17 @@ class RestoreVerificationTests(_SnapshotFixture):
         self.assertEqual(rc, 3, out + err)          # something is not on the disk
         self.assertTrue((self.restored / "ok.txt").is_file())
         self.assertIn("have names Windows cannot hold", out)
+
+    def test_a_fresh_restore_that_could_not_fetch_a_large_file_exits_3_as_the_continued_one_does(self):
+        """Round 12, part 3 (M10): the fresh ending's exit for payload files not restored was asserted by no test, while the continued ending's was."""
+        from unittest import mock
+
+        from git_remote_seafile.snapshot import payload_restore
+        self._vault_with_odd_names()
+        with mock.patch.object(payload_restore, "restore_payload", return_value=2):
+            rc, out, err = self.restore_to(self.restored)
+        self.assertEqual(rc, 3, out + err)
+        self.assertIn("2 large file(s) not restored", out)
 
     @unittest.skipIf(os.name == "nt", "Windows is where names are unrepresentable")
     def test_no_name_is_set_aside_off_windows(self):

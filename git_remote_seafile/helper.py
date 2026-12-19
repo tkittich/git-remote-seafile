@@ -711,14 +711,14 @@ class RemoteHelper:
     def _report_safety_warnings(warnings: list[str]) -> None:
         """Print the non-fatal guardrail notices (safety.py check 6)."""
         for w in warnings:
-            sys.stderr.write(f"\n[git-remote-seafile NOTICE]\n{w}\n\n")
+            sys.stderr.write(f"\nNotice: [git-remote-seafile NOTICE]\n{w}\n\n")
         sys.stderr.flush()
 
     @staticmethod
     def _report_safety_block(safe_err: SafetyError) -> None:
         """Print the guardrail banner for a condition that must block."""
         sys.stderr.write("\n====================================================================\n")
-        sys.stderr.write("[git-remote-seafile PRE-FLIGHT SAFETY BLOCK]\n")
+        sys.stderr.write("Error: [git-remote-seafile PRE-FLIGHT SAFETY BLOCK]\n")
         sys.stderr.write(f"{safe_err}\n")
         sys.stderr.write("====================================================================\n\n")
         sys.stderr.flush()
@@ -973,13 +973,13 @@ class RemoteHelper:
                 self._gc_advice()
             else:
                 push2.refuse_old_format(self, push_specs, reported, _proto_error)
-                sys.stderr.write(f"\nPush refused: {push2.OLD_FORMAT}.\n")
+                sys.stderr.write(f"\nError: push refused: {push2.OLD_FORMAT}.\n")
         except Exception as err:
             for spec in push_specs:
                 dst = self._spec_destination(spec)
                 if dst not in reported:
                     _proto_error(dst, err)
-            sys.stderr.write(f"\nPush failed: {err}\n")
+            sys.stderr.write(f"\nError: push failed: {err}\n")
             sys.stderr.flush()
 
         sys.stdout.write("\n")
@@ -1219,7 +1219,7 @@ class RemoteHelper:
             # "\n" here made git treat the fetch as complete, so a clone of a
             # repository whose packs could not be downloaded "succeeded" as an
             # empty repository with exit code 0.  Re-raise instead.
-            sys.stderr.write(f"Fetch failed: {ex}\n")
+            sys.stderr.write(f"Error: fetch failed: {ex}\n")
             sys.stderr.flush()
             raise
 
@@ -1317,6 +1317,6 @@ class RemoteHelper:
                 # leaves the protocol in an undefined state.  The
                 # comment about empty lines was stale besides -- run() consumes empty
                 # lines at the top of the loop and never reaches this branch with one.
-                sys.stderr.write(f"git-remote-seafile: unsupported helper command '{line}'\n")
+                sys.stderr.write(f"Error: git-remote-seafile: unsupported helper command '{line}'\n")
                 sys.stderr.flush()
                 raise GitError(f"unsupported helper command '{line}'")

@@ -53,8 +53,13 @@ class TheRestoreRecord(_Auto):
 
     def test_a_commit_time_may_be_an_iso_string_and_a_bad_one_is_ignored(self):
         client = mock.Mock()
-        client._json_or_none = lambda path, **_kw: {"data": [{"description": hk.REVERT_PREFIX + " x", "time": "2026-12-01T05:47:00+00:00"}, {"description": hk.REVERT_PREFIX, "time": "garbage"}]}
-        self.assertEqual(hk.last_revert(client, "r"), 1796104020)
+        client._json_or_none = lambda path, **_kw: {"data": [{"description": hk.REVERT_PREFIX + " x", "time": "2026-12-01T05:47:00+00:00"}, {"description": "other", "time": "garbage"}]}
+        self.assertEqual(hk.last_revert(client, "r"), 1796104020)          # a commit that is not a restore and has no readable time says nothing
+        client._json_or_none = lambda path, **_kw: {"data": [{"description": hk.REVERT_PREFIX, "time": "garbage"}]}
+        with self.assertRaises(hk.HistoryUnanswered):          # round 12, F9: a RESTORE whose time cannot be read was skipped, which read as "no restore" and let freeing go on
+            hk.last_revert(client, "r")
+        client._json_or_none = lambda path, **_kw: {"data": [{"description": hk.REVERT_PREFIX, "time": "2026-12-01T05:47:00"}]}
+        self.assertGreaterEqual(hk.last_revert(client, "r"), 1796104020)          # no zone: the later of UTC and local, never earlier than UTC
         client._json_or_none = lambda path, **_kw: None
         with self.assertRaises(hk.HistoryUnanswered):
             hk.last_revert(client, "r")

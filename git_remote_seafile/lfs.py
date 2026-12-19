@@ -469,14 +469,14 @@ class LFSTransferAgent:
             except Exception:
                 # A silent skip here would look exactly like a hung transfer if
                 # the protocol ever desyncs; name the line so it is diagnosable.
-                sys.stderr.write(f"git-remote-seafile lfs: ignoring malformed JSON line: {line[:200]}\n")
+                sys.stderr.write(f"Warning: git-remote-seafile lfs: ignoring malformed JSON line: {line[:200]}\n")
                 sys.stderr.flush()
                 continue
             if not isinstance(msg, dict):
                 # Valid JSON that is not an object ("[1]", "3") has no event to read;
                 # `msg.get` raised and the agent died with a traceback (review 4f1cdd4,
                 # deepseek-v4.1-flash G6.1).
-                sys.stderr.write(f"git-remote-seafile lfs: ignoring a JSON line that is not an object: {line[:200]}\n")
+                sys.stderr.write(f"Warning: git-remote-seafile lfs: ignoring a JSON line that is not an object: {line[:200]}\n")
                 sys.stderr.flush()
                 continue
 

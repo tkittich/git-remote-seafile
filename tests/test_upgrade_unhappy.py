@@ -310,6 +310,35 @@ class TwoMachinesAtAStore(unittest.TestCase):
             cli_setup._keep_a_way_back(argparse.Namespace(line=print), argparse.Namespace(no_backup=False, dry_run=False), Store())
 
 
+class TheQuotaOfTheAccountThatDoesNotOwnTheLibrary(unittest.TestCase):
+    def test_a_copy_is_not_checked_against_the_quota_of_an_account_that_does_not_count(self):
+        """Round 12, F8: ``_keep_a_way_back`` asked the token's own quota; the owner's is the one that counts (``put`` gates the same question on ``library_access(store).mine``)."""
+        import argparse
+
+        from git_remote_seafile.blob import cli_setup
+        from git_remote_seafile.blob.overlay_session import Access
+
+        class Store:
+            locked, client, repo_id, root = False, None, "r", "/s"
+
+        said: "list[str]" = []
+        printer = argparse.Namespace(line=print, note=said.append)
+        asked: "list[int]" = []
+
+        def short(client, needed):
+            asked.append(needed)
+            return "the quota has nothing free"
+
+        with patch.object(backup, "existing", return_value=None), patch.object(backup, "tree", return_value={}), patch.object(upgrade2, "quota_short", short), \
+                patch.object(cli_setup, "library_access", return_value=Access(mine=False)):
+            cli_setup._keep_a_way_back(printer, argparse.Namespace(no_backup=False, dry_run=True), Store())
+        self.assertEqual(asked, [], "a shared account's quota says nothing about the owner's")
+        self.assertTrue(any("owner" in line for line in said), said)
+        with patch.object(backup, "existing", return_value=None), patch.object(backup, "tree", return_value={}), patch.object(upgrade2, "quota_short", short), \
+                patch.object(cli_setup, "library_access", return_value=Access(mine=True)), self.assertRaisesRegex(Exception, "quota has nothing free"):
+            cli_setup._keep_a_way_back(printer, argparse.Namespace(no_backup=False, dry_run=True), Store())
+
+
 class CopiesAStoppedRunLeft(Unhappy):
     def test_a_partial_copy_is_named_by_the_next_run_and_by_doctor(self):
         real = self.client.upload_file

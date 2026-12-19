@@ -2424,6 +2424,13 @@ class TestClientFailsLoudly(unittest.TestCase):
             self.assertTrue(client.download_file_to("repo1", "/o/1", dest))
             self.assertEqual(dest.stat().st_size, 1000)
 
+    def test_a_bounded_read_of_a_short_body_is_a_failure_too(self):
+        """Round 12, P1-12: ``get_file_bytes(max_bytes=...)`` returned a body cut short as if it were whole."""
+        with self.assertRaisesRegex(SeafileAPIError, "declared 1000 bytes and 400 arrived"):
+            self._download_client(declared=1000, delivered=b"x" * 400).get_file_bytes("repo1", "/o/1", max_bytes=5000)
+        self.assertEqual(self._download_client(declared=1000, delivered=b"x" * 1000).get_file_bytes("repo1", "/o/1", max_bytes=5000), b"x" * 1000)
+        self.assertEqual(self._download_client(declared=None, delivered=b"y" * 7).get_file_bytes("repo1", "/o/1", max_bytes=5000), b"y" * 7)
+
     def test_download_without_a_declared_length_is_not_second_guessed(self):
         """A chunked response has no length to compare against -- accept it."""
         client = self._download_client(declared=None, delivered=b"y" * 123)

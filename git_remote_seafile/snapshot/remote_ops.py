@@ -286,7 +286,7 @@ def push_snapshot(
                     # The remote cannot be re-read; the rollback below still
                     # restores the last state the server is known to have.
                     sys.stderr.write(
-                        f"could not re-check the remote tip ({fetch_failure}); "
+                        f"Warning: could not re-check the remote tip ({fetch_failure}); "
                         f"rolling the local branch back\n"
                     )
                     why = "unreadable"
@@ -320,7 +320,7 @@ def push_snapshot(
         # move) must not skip the rollback: the push failed, so the branch is
         # pointing at a commit the remote never took.
         sys.stderr.write(
-            f"the push retry failed ({retry_failure}); rolling the local "
+            f"Error: the push retry failed ({retry_failure}); rolling the local "
             f"branch back\n"
         )
 
