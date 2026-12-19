@@ -3,7 +3,7 @@
   "args": "chck-auth",
   "order": "e2o22",
   "rc": 2,
-  "stderr": "git-remote-seafile: unknown command 'chck-auth'\n\n",
+  "stderr": "Error: git-remote-seafile: unknown command 'chck-auth'\n\n",
   "stdout": "git-remote-seafile - Git remote helper for Seafile\n\nUsage as Git Remote Helper:\n  git clone seafile://<server>/<library>/<path>\n  git remote add origin seafile://<library>/<path>\n  git push origin main\n  git fetch origin\n\nCommands:\n  git-remote-seafile doctor [<seafile://url>] [--create-library] [--set-history DAYS] [--accept-rollback]  Check your login and settings; with a URL, also reading, safety, writing and conflict copies\n  git-remote-seafile login [<server>] [--user NAME] [--store credential|file]                              Sign in with your username and password and save the API token (no desktop client needed)\n  git-remote-seafile gc <seafile://url> [--full]                                                           Tidy a repository in the 0.12 format: delete what is old enough, sweep uploads nobody named, merge small packfiles\n  git-remote-seafile upgrade <seafile://url> [--all] [--dry-run] [--yes] [--no-backup]                     Move a repository made by an earlier version to the 0.12 format, in place (older versions then stop working with it)\n  git-remote-seafile repair <seafile://url> [--dry-run]                                                    Restore what a packfile the log names lost, from this clone; nothing is deleted\n  git-remote-seafile lfs-transfer <seafile://url>                                                          Git LFS Custom Transfer Agent\n  git-remote-seafile lfs-setup [<seafile://url>]                                                           Point Git LFS in this repository at Seafile (the library comes from its seafile:// remote)\n  git-remote-seafile set-head <seafile://url> <branch>                                                     Set default branch (HEAD) on remote\n  git-remote-seafile desktop-url <path>                                                                    Generate seafile:// URL from local path\n  git-remote-seafile snapshot [SOURCE] [options]                                                           Snapshot a whole tree, ignored files included, into a vault on Seafile (also installed as git-seafile-snapshot; see its own --help)\n  git-remote-seafile version                                                                               Display version\n\nRun 'git-remote-seafile <command> --help' for command-specific options.\n"
  },
  "test_desktop_url_of_a_folder_no_library_holds": {
@@ -304,7 +304,7 @@
   "args": "repair <url>",
   "order": "e1o1",
   "rc": 0,
-  "stderr": "Uploading packfile pack-<hex> (<size>)...\n",
+  "stderr": "Note: uploading packfile pack-<hex> (<size>)...\n",
   "stdout": "Repaired 1 ref(s): 1 packfile(s) uploaded from this clone, log at entry 1. 1 damaged packfile(s) were taken out of use and are kept (never deleted).\n"
  },
  "test_repair_with_a_pack_gone_and_a_clone_without_the_objects": {
@@ -318,7 +318,7 @@
   "args": "repair <url>",
   "order": "e1o1",
   "rc": 0,
-  "stderr": "Uploading packfile pack-<hex> (<size>)...\n",
+  "stderr": "Note: uploading packfile pack-<hex> (<size>)...\n",
   "stdout": "Repaired 1 ref(s): 1 packfile(s) uploaded from this clone, log at entry 1. 1 damaged packfile(s) were taken out of use and are kept (never deleted).\n"
  },
  "test_repair_with_a_pack_gone_from_a_clone_that_lacks_it": {

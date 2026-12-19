@@ -969,6 +969,7 @@ class TestClientAPI(unittest.TestCase):
         transfer["resp"] = MagicMock(
             status_code=200,
             content=b"Hello World\n",
+            headers={"Content-Length": "12"},
             iter_content=lambda chunk_size=65536: iter([b"Hello World\n"]),
         )
         self.client.session.get = MagicMock(side_effect=route)

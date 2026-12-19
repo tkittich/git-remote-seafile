@@ -116,7 +116,7 @@ class CreateAndUpdateTests(PushCase):
         self.assertEqual(len(self.head().state.packs), 2)
         for path, data in first.items():
             self.assertEqual(self.files[path], data, f"{path} was rewritten")
-        self.assertEqual(done.stderr.count("Uploading packfile"), 1)
+        self.assertEqual(done.stderr.count("uploading packfile"), 1)
 
     def test_a_clone_sees_what_a_second_clone_pushed(self):
         self.push("origin", "main")
@@ -137,7 +137,7 @@ class CreateAndUpdateTests(PushCase):
         self.push("origin", "main")
         run_git(["tag", "v1"], self.src, self.env)
         done = self.push("origin", "v1")
-        self.assertEqual(done.stderr.count("Uploading packfile"), 0)
+        self.assertEqual(done.stderr.count("uploading packfile"), 0)
         self.assertEqual(len(self.head().state.packs), 1)
         self.assertIn("refs/tags/v1", self.head().state.refs)
 
