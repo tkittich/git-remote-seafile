@@ -18,7 +18,7 @@ PACKAGE = Path(__file__).resolve().parent.parent / "git_remote_seafile"
 ADVICE = re.compile(r"[`']((?:git-remote-seafile|sfblob) [^`'\n]*)[`']")
 #: Every quotation of a command, double quotes included (round 12, P5-15: the ``sfblob`` hints are written in double quotes and nothing checked them).  This one only has the word and the
 #: options judged; ``ADVICE`` alone decides which commands are cures, because usage lines and help texts quote commands too.
-QUOTED = re.compile(r"[`'\"]((?:git-remote-seafile|sfblob) [^`'\"\n]*)[`'\"]")
+QUOTED = re.compile(r"(?:[`'\"]|[Nn]ext: |then: )((?:git-remote-seafile|sfblob) [^`'\"\n]*)")          # and an unquoted one after "Next:" or "then:" (round 12, P5-15)
 #: words of prose that follow the program's name in a quotation that is not advice
 NOT_ADVICE = {"<cmd>", "<command>", "<that", "is", "requires", "lists"}
 

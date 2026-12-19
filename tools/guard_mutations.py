@@ -398,6 +398,8 @@ M = [
     ('git_remote_seafile/blob/cli_setup.py', '        if library_access(store).mine:\n            short = upgrade2.quota_short(', '        if True:\n            short = upgrade2.quota_short(', 'tests.test_upgrade_unhappy.TheQuotaOfTheAccountThatDoesNotOwnTheLibrary.test_a_copy_is_not_checked_against_the_quota_of_an_account_that_does_not_count'),
     ('git_remote_seafile/blob/overlay_hk.py', '            if t is None and str(c.get("description", "")).startswith(REVERT_PREFIX):\n', '            if False:\n', 'tests.test_overlay_reuse.TheRestoreRecord.test_a_commit_time_may_be_an_iso_string_and_a_bad_one_is_ignored'),
     ('git_remote_seafile/client.py', '            if declared is not None and len(body) != declared:', '            if False:', 'tests.test_client.TestClientFailsLoudly.test_a_bounded_read_of_a_short_body_is_a_failure_too'),
+    ('git_remote_seafile/snapshot/first_run.py', '(isinstance(pattern, prewrite.AnchoredExclude) and not embedded.scopes_meet(scope, str(pattern)))', 'False', 'tests.test_default_excludes_round10.ANestedRepositoryGitCannotRead.test_an_unknown_folder_keeps_what_is_in_and_around_it_and_nothing_else'),
+    ('git_remote_seafile/snapshot/embedded.py', '    return a == b or a.startswith(b + "/") or b.startswith(a + "/")', '    return a == b or a.startswith(b + "/")', 'tests.test_default_excludes_round10.ANestedRepositoryGitCannotRead.test_an_unknown_folder_keeps_what_is_in_and_around_it_and_nothing_else'),
 ]
 
 only = sys.argv[1:]

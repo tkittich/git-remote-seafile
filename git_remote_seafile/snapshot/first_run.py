@@ -123,9 +123,13 @@ def tracked_why(tracked: "list[str]", pattern: Any) -> "str | None":
     The matcher is the one that will leave it out: case and Unicode form included (round 8, R5-4d; round 10, R10-4)."""
     if isinstance(pattern, prewrite.AnchoredExclude) and not isinstance(pattern, prewrite.TypedAnchoredExclude):
         pattern = prewrite.TypedAnchoredExclude(str(pattern), str(pattern))          # the exclude itself names its own spelling (round 12, P5-5), but a tracked case twin still keeps the folder: kept is never narrower
-    held = next((path for path in tracked if stage.exclude_matches(path, pattern)), None)
-    if held is None and embedded.CANNOT_TELL in tracked:          # cannot tell what is tracked means keep (round 9, Opus)
-        held = embedded.CANNOT_TELL
+    held = next((path for path in tracked if embedded.unknown_scope(path) is None and path != embedded.CANNOT_TELL and stage.exclude_matches(path, pattern)), None)
+    if held is None:          # cannot tell what is tracked means keep (round 9, Opus); of a folder only: what is dropped in and around it, not in the whole source (round 12, W204)
+        for item in tracked:
+            scope = embedded.unknown_scope(item)
+            if item == embedded.CANNOT_TELL or (scope is not None and not (isinstance(pattern, prewrite.AnchoredExclude) and not embedded.scopes_meet(scope, str(pattern)))):
+                held = embedded.CANNOT_TELL
+                break
     if held is None:
         return None
     if held == embedded.CANNOT_TELL:

@@ -64,5 +64,25 @@ class EveryWriterOfTheLogIsInTheTable(unittest.TestCase):
                 self.assertEqual(all(found[key]), from_head, "started_from: the call and the row disagree")
 
 
+class NoWriterGoesAroundTheTable(unittest.TestCase):
+    """Round 12, P5-15: the table above sees only ``repolog.commit`` spelled so.  A ``from .repolog import commit``, an alias of the module, or a call of ``append`` (the one write of an entry, which
+    ``commit`` wraps in its checks) outside ``repolog.py`` would write the log with none of the rules and be invisible to it."""
+
+    def test_the_log_is_written_only_through_repolog_commit_spelled_so(self):
+        around = []
+        for path in sorted(PACKAGE.rglob("*.py")):
+            if path.name == "repolog.py":
+                continue
+            where = path.relative_to(PACKAGE).as_posix()
+            for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+                if isinstance(node, ast.ImportFrom) and (node.module or "").split(".")[-1] == "repolog":
+                    around += [f"{where}:{node.lineno} imports {a.name} from repolog" for a in node.names if a.name in ("commit", "append")]
+                elif isinstance(node, (ast.ImportFrom, ast.Import)):
+                    around += [f"{where}:{node.lineno} aliases {a.name}" for a in node.names if a.name.split(".")[-1] == "repolog" and a.asname not in (None, "repolog")]
+                elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute) and node.func.attr == "append" and isinstance(node.func.value, ast.Name) and node.func.value.id == "repolog":
+                    around.append(f"{where}:{node.lineno} calls repolog.append")
+        self.assertEqual(around, [], "write the log through repolog.commit, and put the writer in WRITERS")
+
+
 if __name__ == "__main__":
     unittest.main()

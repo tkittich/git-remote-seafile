@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import fnmatch
 import os
+import re
 import time
 import stat
 import sys
@@ -380,8 +381,20 @@ def embedded_tracked_paths(source: Path) -> list[str]:
 
 
 def _from_the_root(rel: str, paths: "list[str]") -> "list[str]":
-    """The paths of a repository inside the source, from the source's root; what could not be told stays what could not be told."""
-    return [CANNOT_TELL] if CANNOT_TELL in paths else [f"{rel}/{path}" for path in paths]
+    """The paths of a repository inside the source, from the source's root; what could not be told stays what could not be told, **and says where** (``<folder>/<CANNOT_TELL>``): a
+    folder git will not read keeps what a default would drop in and around that folder, not in the whole source (round 12, W204)."""
+    return [f"{rel}/{CANNOT_TELL}"] if CANNOT_TELL in paths else [f"{rel}/{path}" for path in paths]
+
+
+def unknown_scope(item: str) -> "str | None":
+    """The folder an item of the tracked list says it could not look through, or ``None`` when it is a path (or the bare :data:`CANNOT_TELL`, which is the whole source)."""
+    return item[:-len(CANNOT_TELL) - 1] if item.endswith("/" + CANNOT_TELL) else None
+
+
+def scopes_meet(scope: str, path: str) -> bool:
+    """Whether leaving *path* out could drop something inside the folder *scope*: the same folder, one inside it, or one that holds it.  Case is not told apart (a keep is never narrower)."""
+    a, b = (re.sub(r"\[([*?\[])\]", r"\1", p).strip("/").casefold() for p in (scope, path))
+    return a == b or a.startswith(b + "/") or b.startswith(a + "/")
 
 
 def _tracked_of_nested(folder: Path, rel: str) -> list[str]:

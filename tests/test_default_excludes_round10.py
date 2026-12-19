@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools")
 
 from e2e_harness import commit_file, init_repo  # noqa: E402
 
-from git_remote_seafile.snapshot import cli_args, cli_checks, common, embedded, first_run, gitrun, stage  # noqa: E402
+from git_remote_seafile.snapshot import cli_args, cli_checks, common, embedded, first_run, gitrun, prewrite, stage  # noqa: E402
 
 
 class _Source(unittest.TestCase):
@@ -65,14 +65,24 @@ class ANestedRepositoryGitCannotRead(_Source):
         (nested / "node_modules").mkdir()
         (nested / "node_modules" / "committed.js").write_text("important\n", encoding="utf-8")
         tracked = stage.source_tracked_paths(self.src)
-        self.assertIn(embedded.CANNOT_TELL, tracked)
+        self.assertIn(f"subrepo/{embedded.CANNOT_TELL}", tracked)
         exclude = self.settings()
         self.assertFalse(stage.is_left_out("subrepo/node_modules/committed.js", exclude))
         self.assertNotIn("node_modules", exclude)
 
     def test_a_path_from_a_nested_repository_is_prefixed_and_the_unknown_is_not(self):
         self.assertEqual(embedded._from_the_root("a/b", ["x.py"]), ["a/b/x.py"])
-        self.assertEqual(embedded._from_the_root("a/b", [embedded.CANNOT_TELL]), [embedded.CANNOT_TELL])
+        self.assertEqual(embedded._from_the_root("a/b", [embedded.CANNOT_TELL]), [f"a/b/{embedded.CANNOT_TELL}"])          # the unknown says where it is (round 12, W204)
+
+    def test_an_unknown_folder_keeps_what_is_in_and_around_it_and_nothing_else(self):
+        """Round 12, W204: one nested repository git cannot read kept every default exclude for the whole source."""
+        tracked = embedded._from_the_root("subrepo", [embedded.CANNOT_TELL])
+        for pattern in ("subrepo/node_modules", "subrepo", "subrepo/a/b", "SubRepo/node_modules"):
+            self.assertTrue(first_run.tracked_why(tracked, prewrite.literal_exclude(pattern)), pattern)
+        for pattern in ("node_modules", "other/node_modules", "subrepository"):
+            self.assertIsNone(first_run.tracked_why(tracked, prewrite.literal_exclude(pattern)), pattern)
+        self.assertTrue(first_run.tracked_why(tracked, "*.pyc"), "a pattern that is no one folder is kept: it cannot be scoped")
+        self.assertTrue(first_run.tracked_why([embedded.CANNOT_TELL], prewrite.literal_exclude("node_modules")), "a walk that ran out of time says nothing of any folder")
 
     def test_the_warning_says_what_happens_now(self):
         nested = self.src / "sub"
