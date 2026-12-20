@@ -2519,7 +2519,7 @@ class RestoreVerificationTests(_SnapshotFixture):
         from unittest import mock
 
         from git_remote_seafile.snapshot import payload_restore
-        self._vault_with_odd_names()
+        self.snapshot("--remote", str(self.remote))      # plain names: nothing else leaves a file out
         with mock.patch.object(payload_restore, "restore_payload", return_value=2):
             rc, out, err = self.restore_to(self.restored)
         self.assertEqual(rc, 3, out + err)
