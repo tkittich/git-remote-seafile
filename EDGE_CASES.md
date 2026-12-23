@@ -905,7 +905,7 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W325 | R17 W307 gate (V, Z) · `gates --changed` ran no snapshot test for a change under blob/, though restore places files with blob/store.py. | Fixed 2026-12-23: the blob modules the snapshot tool reaches select its tests. Test: `test_gates.TestTheChangedMap`. |
 | W326 | R17 review of W306 (N, T) · After renaming a release candidate's worktree record that was the only record, doctor --accept-rollback has nothing to accept, so the month of retired lists does not restart after a real library restore. | Documented limit: only clones that ran a release candidate. Read only; no test. |
 | W327 | R17 review of W311 (N, K) · The recovery recipe's push does not carry Git LFS files, and is refused for a snapshot vault with large files (the new path lists none of them). | Documented limit: RUNBOOK section 2 says what to do. Seen on the stub (large files); LFS read only. No test. |
-| W328 | R17 review of the W303 design (N, I) · status --repair with a late layer that another layer is built on writes an empty layer that dismisses nothing, and can fail there, so damaged files are never reached. | OPEN. Seen with the reviewer's probe; no test yet. |
+| W328 | R17 review of the W303 design (N, I) · status --repair with a late layer that another layer is built on writes an empty layer that dismisses nothing, and can fail there, so damaged files are never reached. | Part of W303, not separate: with nothing to dismiss, the late layer also counts as missing, so repair's own gate refuses whether or not the empty write is skipped (tried 2026-12-24). The W303 fix must cover a late parent. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 
