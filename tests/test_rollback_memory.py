@@ -155,6 +155,33 @@ class ConcurrentMemory(unittest.TestCase):
         self.assertEqual(remote2.load_seen(*args), (2, self.head.digest))
 
 
+class LinkedWorktreeRecords(unittest.TestCase):
+    """W306, W318: only release candidates wrote a record per worktree; the refusal must say what to do with one."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.folder = Path(tmp.name)
+        self.old = self.folder / "worktrees" / "linked" / "seafile-log-seen.json"
+        self.old.parent.mkdir(parents=True)
+        self.old.write_text(json.dumps({"id:/one": [5, "a" * 64]}), encoding="utf-8")
+
+    def test_the_refusal_names_the_file_and_renaming_it_clears_it(self):
+        with self.assertRaises(repolog.LogError) as caught:
+            remote2.load_seen(self.folder, "id", "/one")
+        said = str(caught.exception)
+        for part in (str(self.old), "entry 5", "rename that file", "ls-remote", "fetch --no-prune"):
+            self.assertIn(part, said)
+        self.old.rename(self.old.with_name("seafile-log-seen.kept"))
+        self.assertIsNone(remote2.load_seen(self.folder, "id", "/one"))
+
+    def test_a_plain_file_among_the_worktrees_is_not_a_record(self):
+        """Finder leaves ``.DS_Store``; on Linux and macOS reading below it is not "file not found"."""
+        self.old.unlink()
+        (self.folder / "worktrees" / ".DS_Store").write_bytes(b"x")
+        self.assertIsNone(remote2.load_seen(self.folder, "id", "/one"))
+
+
 class FetchInALinkedWorktree(Gc2Case):
     def test_the_pack_goes_where_git_reads_it(self):
         clone = init_repo(self.work / f"wt-{self.tag}", self.env)

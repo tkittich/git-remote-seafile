@@ -83,12 +83,16 @@ def _observed(path: Path, data: dict[str, Any], key: str) -> tuple[int, str] | N
     except FileNotFoundError:
         return common
     for folder in worktrees:
+        if folder.is_file():          # Finder's .DS_Store: reading below a file is not "not found" on Linux and macOS (W318)
+            continue
         legacy = folder / _SEEN_FILE
         old = _value(_read_seen(legacy), key, legacy)
         if old is not None and (common is None or old[0] > common[0] or (old[0] == common[0] and old != common)):
             raise repolog.LogError(
-                f"A linked worktree has a newer or conflicting log record in {legacy}. "
-                f"Preserve both records and compare the verified history with {path} before continuing"
+                f"A linked worktree has a newer or conflicting log record in {legacy}: it saw entry {old[0]}, and {path} has "
+                f"{'none' if common is None else f'entry {common[0]}'}. Only a 0.12 release candidate wrote such a record. First compare this clone "
+                "with 'git ls-remote <url>', run outside any repository. Then rename that file, which may cover several remotes, and for each "
+                "remote run 'git fetch --no-prune' before anything that prunes (not the refused command, if that was a fetch or a pull)"
             )
     return common
 
