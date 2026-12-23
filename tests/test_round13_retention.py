@@ -703,7 +703,8 @@ class InterruptedCopy(unittest.TestCase):
                 os.replace(replacement, target)
                 raise OSError(errno.ENOSPC, "full")
 
-            with patch.object(store, "os", Mock(wraps=os)) as system, patch.object(shutil, "copyfileobj", replace_then_fail):
+            with patch.object(store, "os", Mock(wraps=os)) as system, patch.object(shutil, "copyfileobj", replace_then_fail), \
+                    patch.object(store, "_rename_new", return_value=None):
                 system.name = "posix"
                 system.link.side_effect = OSError(errno.EOPNOTSUPP, "no links")
                 for k in ("O_WRONLY", "O_CREAT", "O_EXCL", "O_BINARY"):
