@@ -1857,6 +1857,85 @@ class PayloadHistoryReadTests(_PayloadFixture):
     # -- the state the delete decision rests on (REVIEW.af9e9e1 T2.1, T2.2, T8.1) -------
 
 
+class CleanupReadsEveryRefOfTheLog(_PayloadFixture):
+    """W310, W317: the fetch names what the log names, so a ref outside heads and tags, or two refs that differ in case only,
+    neither stop the cleanup nor lose what they hold."""
+
+    def cleanup_twice(self) -> None:
+        self.age_objects()
+        for _ in range(2):
+            rc, out, err = self.gc("--payload-delete")
+            self.assertEqual(rc, 0, out + err)
+
+    def test_a_ref_outside_heads_and_tags_keeps_what_it_holds(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        only = os.urandom(5000)
+        (self.src / "only-there.bin").write_bytes(only)
+        self.assertEqual(self.snapshot("--branch", "other")[0], 0)
+        self.set_ref("refs/notes/keep", self.remote_ref("refs/heads/other"))
+        self.drop_ref("refs/heads/other")
+        kept = self.object_key(only)
+        self.cleanup_twice()
+        self.assertIn(kept, self.server_files())
+
+    def test_two_branches_that_differ_in_case_only(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        only = os.urandom(5000)
+        (self.src / "only-there.bin").write_bytes(only)
+        self.assertEqual(self.snapshot("--branch", "other")[0], 0)
+        first = [tip for ref, tip in self.head().state.refs.items() if ref != "refs/heads/other"]
+        self.set_ref("refs/heads/Other", first[0])
+        kept = self.object_key(only)
+        self.cleanup_twice()
+        self.assertIn(kept, self.server_files())
+
+    def test_a_ref_name_with_a_quote_a_hash_and_other_letters(self):
+        """The names go into a config file, where each of these means something."""
+        self.assertEqual(self.snapshot()[0], 0)
+        tip = next(iter(self.head().state.refs.values()))
+        self.set_ref('refs/heads/a"#;\u00e9', tip)
+        self.cleanup_twice()
+
+    def test_the_report_that_reads_only_the_vault_ignores_the_vaults_own_remote_refs(self):
+        """It fetches nothing, so what lies under the vault's ``refs/remotes/remote/`` is not one of the log's refs."""
+        self.assertEqual(self.snapshot()[0], 0)
+        _git(self.vault, "update-ref", "refs/remotes/remote/main", "HEAD")
+        history = snap.payload_gc_run._hashes_in_history(None, self.vault, wanted=dict(self.head().state.refs))
+        self.assertEqual(history.tips, {})
+        self.assertEqual(len(history.hashes), 2)
+
+    def test_two_tags_that_differ_in_case_with_pruning_of_tags_switched_on(self):
+        """``fetch.pruneTags`` adds ``refs/tags/*`` to a fetch of a named remote, which brings the names back."""
+        self.assertEqual(self.snapshot()[0], 0)
+        tip = next(iter(self.head().state.refs.values()))
+        self.set_ref("refs/tags/v1", tip)
+        self.set_ref("refs/tags/V1", tip)
+        pruning = {"GIT_CONFIG_COUNT": "2", "GIT_CONFIG_KEY_0": "fetch.prune", "GIT_CONFIG_VALUE_0": "true",
+                   "GIT_CONFIG_KEY_1": "fetch.pruneTags", "GIT_CONFIG_VALUE_1": "true"}
+        with unittest.mock.patch.dict(self.env, pruning):
+            self.cleanup_twice()
+
+    def test_a_ref_that_vanishes_before_the_fetch_stops_the_cleanup(self):
+        """git refuses a named ref that is not there, so no set of used files is built without it."""
+        self.assertEqual(self.snapshot()[0], 0)
+        real = snap.payload_gc_run._name_the_refs
+        with unittest.mock.patch.object(snap.payload_gc_run, "_name_the_refs",
+                                        lambda repo, remote, refs: real(repo, remote, [*refs, "refs/heads/gone"])):
+            rc, out, err = self.gc("--payload-delete")
+        self.assertEqual(rc, 1, out + err)
+        self.assertIn("failed", err)
+
+    def test_verify_checks_the_objects_of_every_ref(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        (self.src / "only-there.bin").write_bytes(os.urandom(5000))
+        self.assertEqual(self.snapshot("--branch", "other")[0], 0)
+        self.set_ref("refs/notes/keep", self.remote_ref("refs/heads/other"))
+        self.drop_ref("refs/heads/other")
+        rc, out, err = self.run_tool("payload", "verify", "all", "--remote", self.remote)
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("verifying 3 of 3 object(s)", out)
+
+
 class LostRefConsentTests(_PayloadFixture):
     """A consent to lose a snapshot ref names what is lost (design round 52).  Until 0.10.10 the flag a
     scheduled ``--payload-keep`` job must carry also accepted a deleted branch."""

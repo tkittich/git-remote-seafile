@@ -195,12 +195,30 @@ class _History(NamedTuple):
     lost_paths: tuple[str, ...] = ()  #: paths only the commits --payload-keep leaves out hold
 
 
+def _name_the_refs(repo: Path, remote: str, refs: "list[str]") -> "tuple[str, dict[str, str]]":
+    """Configure the scratch *repo* to fetch exactly *refs*, each into a numbered local ref, and say which number is which.
+
+    The log's own names, not a glob: a ref outside ``refs/heads`` and ``refs/tags`` holds large files too, and two names that
+    differ in case only cannot both be files on Windows or macOS (W310, W317).  Written to the config, so no name goes on a
+    command line."""
+    def quoted(text: str) -> str:
+        return '"' + text.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+    lines = ['[remote "grs-history"]', f"\turl = {quoted(remote)}"]
+    lines += [f"\tfetch = {quoted(f'+{ref}:refs/remotes/remote/{n}')}" for n, ref in enumerate(refs)]
+    with (repo / "config").open("ab") as config:
+        config.write(("\n".join(lines) + "\n").encode("utf-8", "surrogateescape"))
+    return "grs-history", {f"refs/remotes/remote/{n}": ref for n, ref in enumerate(refs)}
+
+
 def _hashes_in_history(
     remote: str | None, vault: Path | None, keep: int | None = None,
     seen: dict[str, str] | None = None, want_lost: bool = True, newest: bool = False,
+    wanted: "dict[str, str] | None" = None,
 ) -> _History:
     """Every payload object referenced from every ref of *remote* and, when given, of
-    the local *vault* (which must be one).  *seen* is the ref tips the last
+    the local *vault* (which must be one).  *wanted* is the refs of the log the caller read; ``None`` is a repository in the
+    old format, which has no log, so its branches and tags are asked for.  *seen* is the ref tips the last
     --payload-delete run saw: any that the remote no longer contains are reported.
     With ``remote=None`` only the vault is read: nothing is downloaded.  ``newest``
     (with ``keep=1``) asks what the newest snapshots need, not what to keep: a vault
@@ -222,7 +240,12 @@ def _hashes_in_history(
         # (with no free-space check) to answer a question git can ask in place.
         in_place = remote is None and vault is not None
         repo = (vault / ".git") if in_place and vault is not None else payload_history._scratch_history_repo(td)
-        if remote is not None:
+        named: "dict[str, str]" = {}
+        if remote is not None and wanted != {}:
+            source, specs_of = remote, ["+refs/heads/*:refs/remotes/remote/*", "+refs/tags/*:refs/remotes/remote-tags/*"]
+            if wanted is not None:
+                source, named = _name_the_refs(repo, remote, sorted(wanted))
+                specs_of = []
             # What is deleted is decided from this fetch, so the helper must not
             # advertise a subset of the refs: a ref it can only warn about and
             # skip makes that branch's objects look unreferenced.
@@ -231,8 +254,8 @@ def _hashes_in_history(
             try:
                 gitrun.git(
                     repo, None,
-                    ["fetch", "-q", "--no-tags", remote,
-                     "+refs/heads/*:refs/remotes/remote/*", "+refs/tags/*:refs/remotes/remote-tags/*"],
+                    # --no-prune-tags: a user's fetch.pruneTags adds refs/tags/* to a fetch of a named remote (W310).
+                    ["fetch", "-q", "--no-tags", "--no-prune-tags", source, *specs_of],
                     cwd=Path(td), status=f"fetching the history of {remote}", stall_limit=None,
                 )
             finally:
@@ -261,7 +284,10 @@ def _hashes_in_history(
                          "refs/remotes/remote/", "refs/remotes/remote-tags/"], cwd=Path(td),
         ).stdout.splitlines():
             oid, _, name = line.partition(" ")
-            if name.startswith("refs/remotes/remote-tags/"):
+            if wanted is not None:
+                if name in named:          # reading the vault alone lists the vault's own refs, which are none of the log's
+                    tips[named[name]] = oid
+            elif name.startswith("refs/remotes/remote-tags/"):
                 tips["refs/tags/" + name[len("refs/remotes/remote-tags/"):]] = oid
             elif name.startswith("refs/remotes/remote/"):
                 tips["refs/heads/" + name[len("refs/remotes/remote/"):]] = oid
@@ -359,7 +385,10 @@ def payload_verify(
     client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
     rid = payload_upload._api(lambda: client.get_repo_id(library), f"finding library {library!r}")
     _require_room_for_history(client, rid, base[: -len("/payload")], allow_low_disk)
-    history = _hashes_in_history(remote, vault, 1, want_lost=False, newest=True)
+    from git_remote_seafile import repolog
+    head = payload_upload._api(lambda: repolog.read_head(client, rid, base[: -len("/payload")]), "reading the repository's log")
+    wanted = None if head is None or head.seq < 0 else head.state.refs
+    history = _hashes_in_history(remote, vault, 1, want_lost=False, newest=True, wanted=wanted)
     sizes, manifests = history.hashes, history.manifests
     if manifests == 0:
         raise common.SnapshotError("found no payload manifest in the newest snapshot of the remote")
@@ -525,7 +554,7 @@ def payload_gc(
                 stored[name] = size if isinstance(size, int) and not isinstance(size, bool) else 0
             else:
                 unnamed += 1
-    history = _hashes_in_history(None if from_vault else remote, vault, keep, seen)
+    history = _hashes_in_history(None if from_vault else remote, vault, keep, seen, wanted=state.refs)
     # The refs could have gone A -> B -> A around the fetch. Checking only the parent at commit misses B.
     if delete and history.tips != state.refs:
         raise common.SnapshotError("the history fetched for cleanup differs from the repository's starting refs. Nothing was taken out of use. Run again")
@@ -573,7 +602,7 @@ def payload_gc(
     if missing:
         print(f"Warning: {len(missing)} object(s) named by a manifest are NOT on the server; "
               f"the snapshots that need them cannot be restored")
-    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False, newest=True).hashes)
+    needed_now = missing and missing & set(_hashes_in_history(None if from_vault else remote, vault, keep=1, want_lost=False, newest=True, wanted=state.refs).hashes)
     if needed_now:
         print(f"Warning: the newest snapshot of a branch needs {len(needed_now)} of them")
     print(payload_guards.verification_note(client, rid, base))
