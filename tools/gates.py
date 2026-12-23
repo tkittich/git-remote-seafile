@@ -250,6 +250,27 @@ def _tests_naming(stem: str, root: Path) -> set[str]:
     return found
 
 
+def _blob_used_by_snapshot(root: Path) -> set[str]:
+    """The blob modules the snapshot tool reaches: those it imports, and what they import from the same package (W325: an edit
+    of ``blob/store.py`` ran no restore test, though restore places its files with it)."""
+    package = root / "git_remote_seafile"
+    wanted: list[str] = []
+    for path in sorted((package / "snapshot").glob("*.py")):
+        wanted += re.findall(r"from \.\.blob import (\w+)", path.read_text(encoding="utf-8"))
+    found: set[str] = set()
+    while wanted:
+        stem = wanted.pop()
+        source = package / "blob" / f"{stem}.py"
+        if stem in found or not source.exists():
+            continue
+        found.add(stem)
+        text = source.read_text(encoding="utf-8")
+        for names in re.findall(r"^\s*from \. import ([\w ,]+)", text, re.MULTILINE):
+            wanted += [part.split()[0] for part in names.split(",") if part.strip()]
+        wanted += re.findall(r"^\s*from \.(\w+) import", text, re.MULTILINE)
+    return found
+
+
 def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
     """The test modules the changed *paths* can reach; ``None`` means the whole suite.
 
@@ -277,6 +298,8 @@ def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
                 # which mapped an edit of blob/cli.py to the *helper's* tests and none of the blob ones (review R7 Gemini P4).
                 modules.update(_blob_tests(root))
                 modules.update({"test_entry_points", "test_docs_consistency"})
+                if stem in _blob_used_by_snapshot(root):
+                    modules.update(_SNAPSHOT_TESTS)
                 continue
             if path.startswith("git_remote_seafile/snapshot/"):
                 modules.update(_SNAPSHOT_TESTS)

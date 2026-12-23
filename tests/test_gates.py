@@ -82,6 +82,13 @@ class TestTheChangedMap(unittest.TestCase):
         self.assertIn("test_soak", soak)
         self.assertNotIn("test_lfs", soak)
 
+    def test_a_blob_module_the_snapshot_tool_uses_runs_the_restore_tests(self):
+        """W325: restore places its files with ``blob/store.py``, and an edit there ran no restore test."""
+        for path in ("git_remote_seafile/blob/store.py", "git_remote_seafile/blob/cache.py", "git_remote_seafile/blob/refs.py"):
+            with self.subTest(path=path):
+                self.assertIn("test_snapshot_payload", gates.suite_for_changes([path]))
+        self.assertNotIn("test_snapshot_payload", gates.suite_for_changes(["git_remote_seafile/blob/overlay_gc.py"]))
+
     def test_documents_alone_run_no_suite(self):
         self.assertEqual(gates.suite_for_changes(["README.md", "DESIGN.md", "notes.txt"]), [])
 

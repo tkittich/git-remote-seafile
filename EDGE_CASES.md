@@ -902,6 +902,7 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W322 | R17 review of W310 (B, T) · A ref deleted between the log read and the fetch fails report-only payload gc and payload verify (the fetch names it). | Documented limit: nothing is changed, and running again works. No test of the race; a named ref that is absent is tested. |
 | W323 | R17 review of W307 (B, T) · On Windows, sfblob get fails if a scanner holds its staged file without delete sharing: nothing is placed and get has no short retry, unlike restore. | Documented limit: it fails loudly and running again works. Not worse than before. Read only; no test. |
 | W324 | R17 review of W307 (V, Z) · The W307 fix let the O_EXCL guard's test return before reaching the guard on Linux and macOS, so its mutation would survive; the Windows gate cannot see a posix-only row. | Fixed 2026-12-23 before commit; the test was seen red with the guard removed on Linux. Test: `test_blob_round6b.FetchTests`. |
+| W325 | R17 W307 gate (V, Z) · `gates --changed` ran no snapshot test for a change under blob/, though restore places files with blob/store.py. | Fixed 2026-12-23: the blob modules the snapshot tool reaches select its tests. Test: `test_gates.TestTheChangedMap`. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 
