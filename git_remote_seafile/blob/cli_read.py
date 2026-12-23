@@ -436,6 +436,8 @@ def _view_warning(st: "ov.Store", p: Printer) -> None:
     if st.unreadable_names() or st.missing_layers():
         p.view_incomplete = True
         p.note("Warning: the store view is incomplete. A record is missing or unreadable and a newer file or a deletion may be missing. Run sfblob status")
+    if st.lost_layers():          # not "incomplete": a person accepted the loss, so ``get --overwrite`` runs, and is told
+        p.note("Warning: a layer of this store is recorded as lost: a file or a deletion only it held is not here, and an older version of a file may show")
     if st.too_new:
         p.note("Warning: this store holds records written by a newer version (in " + ", ".join(sorted(st.too_new_in)) + "); files they name are not shown and not restored: upgrade git-remote-seafile")
         p.view_incomplete = True

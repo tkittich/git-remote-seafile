@@ -68,14 +68,18 @@ def _gate(writer: OverlayWriter, *, repairing: bool = False) -> ov.Store:
     return require_known_format(writer.read_store(), repairing=repairing)
 
 
-def require_known_format(st: ov.Store, *, repairing: bool = False) -> ov.Store:
+def require_known_format(st: ov.Store, *, repairing: bool = False, for_freeing: bool = False) -> ov.Store:
     """Check the very view used to authorize a change, including a migration with no layers."""
     if st.too_new:                             # a record of a later format: the store is only read, nothing is written into it
         raise OpsRefusal("too-new", "this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade git-remote-seafile to change it")
     # An unreadable delete can make a migrated name seem live, so even
     # a freshly proved listing cannot release a pin. Keep repair reachable.
-    if st.missing_layers() or (not repairing and st.unreadable_names()):
-        raise OpsRefusal("incomplete-view", "the store history is incomplete. Check the library history before changing it")
+    # What releases a protection (a 0.11 pin) is as strict as ``free``; the repair is what makes the store whole, so it is not asked for that first (W303).
+    if for_freeing:
+        if st.lost_layers() or st.invalid_total() or st.missing_layers(for_freeing=True):
+            raise OpsRefusal("incomplete-view", "the store history is incomplete, so nothing that protects an object is released. Run 'sfblob status'")
+    elif not repairing and (st.missing_layers() or st.unreadable_names()):
+        raise OpsRefusal("incomplete-view", "the store history is incomplete. Run 'sfblob status': it names the way out")
     return st
 
 

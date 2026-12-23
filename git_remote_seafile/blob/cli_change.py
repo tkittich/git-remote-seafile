@@ -51,7 +51,9 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     freed = overlay_ops.freed_by(st, paths, layers, wait)
     count = sum(1 for x in view if any(x == t or x.startswith(t + "/") for t in paths)) + sum(len(ov.files_of(x)) for x in st.valid_layers() if x.id in layers)
     what_all = ", ".join([*paths, *[f"layer {i[:12]}" for i in layers]])
-    plan = f"delete {what_all}: {_n(count, 'file')}; the bytes only they hold ({_size(freed)}) may be freed after {_show_wait(wait)}"
+    stuck = bool(st.lost_layers())          # nothing is freed while a layer recorded as lost is away, so no line promises it
+    fate = "stay: nothing is freed while a layer recorded as lost is not back" if stuck else f"may be freed after {_show_wait(wait)}"
+    plan = f"delete {what_all}: {_n(count, 'file')}; the bytes only they hold ({_size(freed)}) {fate}"
     if args.yes or args.dry_run or m.confirm is None:
         p.line(f"store {name}: {plan}")                                  # with a question the plan is the question: printed once
     if args.dry_run:
@@ -78,7 +80,9 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.line(f"NOT deleted: {what} is still in the view after the delete was written twice (a layer listed before it still shows it): run " + (f"`sfblob ls --at {d.target[:12]}`" if d.layer else f"`sfblob ls {_quote(what)}`") + " and try again")
         out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "retried": d.retried, "proved": d.proved, "tied": d.tied, "undone": d.undone})
     can_free, why_not = hk_mod.history_allows(store.client.get_history_limit(store.repo_id), wait)
-    if not can_free:
+    if stuck:
+        p.line("nothing is freed while a layer recorded as lost is not back")
+    elif not can_free:
         p.line(f"the bytes cannot be freed from this account yet: {why_not}")           # never a date for a promise nothing keeps
     else:
         p.line(f"nothing is freed by itself: `sfblob free` frees the space, from {overlay_ops.iso(min(d.free_after for d in done) + ov.DRIFT)} at the earliest")

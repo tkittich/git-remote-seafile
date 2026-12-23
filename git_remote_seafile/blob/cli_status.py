@@ -176,20 +176,43 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     """Delete by exact name the unreadable files whose names are ours (they stop all freeing): never a name that does not parse (a later version may own it)."""
     ours = [x for x in doc["invalid"] if x["ours"]]
     left = [x for x in doc["invalid"] if not x["ours"]]
+    writer: OverlayWriter = doc["_writer"]
+    st = writer.read_store()
+    copies = {x["path"]: layer for x in left for layer in st.missing_layers() if layer in x["path"]}          # a renamed or conflicted copy of a missing layer
     for x in left:
-        p.note(f"Note: {x['path']} is not a name this version knows: left alone")
-    if not ours:
+        if x["path"] in copies:
+            p.note(f"Note: {x['path']} looks like a copy of the missing layer {copies[x['path']][:12]}: rename it back in the library's web interface; it is not recorded as lost")
+        else:
+            p.note(f"Note: {x['path']} is not a name this version knows: left alone. Delete it in the library's web interface; nothing is freed while it is there")
+    lost = [x for x in _gone_for_good(st, ours) if x not in copies.values()]
+    if not ours and not lost:
         p.line("  nothing to repair")
         return 0
     for x in ours:
         p.line(f"  unreadable: {x['path']} ({_size(x['size'])})")
-    writer: OverlayWriter = doc["_writer"]
+    for layer in lost:
+        p.line(f"  lost: layer {layer[:12]} is not there. Look in the library's history and trash first: recorded as lost, the store works again, files and deletions "
+               "only that layer held stay out of it, and nothing is freed until it is back")
+    if any(parsed[0] == "layer" and parsed[2] not in lost and parsed[2] not in st.given_up() for parsed in (fmt.parse_path(x["path"]) for x in ours) if parsed is not None):
+        p.line("  no later put is known to be built on a damaged layer: if it was a recent put, put those files again")
     require_write(doc["_store"])                                        # before a dry run too: it must not predict a success the real run refuses
     if dry_run:
-        p.line(f"  would delete {_n(len(ours), 'unreadable file')} by name")
+        p.line(f"  would delete {_n(len(ours), 'unreadable file')} by name and record {_n(len(lost), 'layer')} as lost")
         return 0
     _gate_or_refuse(writer)
-    _ask(m, f"delete {_n(len(ours), 'unreadable file')} by name?", yes)
+    deletion = f"delete {_n(len(ours), 'unreadable file')} by name" if ours else ""
+    record = f"record {_n(len(lost), 'layer')} as lost" if lost else ""
+    _ask(m, f"{' and '.join(x for x in (record, deletion) if x)}?", yes)
+    for x in ours:              # a file that reads after all is no loss: looked at again before anything is recorded
+        parsed = fmt.parse_path(x["path"])
+        if parsed is not None and parsed[2] in lost and _still_unreadable(writer, x) not in ("", "it is gone"):
+            lost.remove(parsed[2])
+    for layer in lost:          # before the file goes: a run stopped between the two leaves the record, not a loss nobody remembers
+        st = writer.read_store()
+        writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": st.next_seq(), "name": "lost", "value": layer, "machine": m.label, "needs": ["lost-layer"]})
+    if lost:
+        doc["recorded"] = lost
+        p.line(f"  recorded {_n(len(lost), 'layer')} as lost")
     deleted = 0
     for x in ours:
         why = _still_unreadable(writer, x)                              # read again, past every cache: a delete is not decided by one transfer
@@ -207,6 +230,17 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
         p.line(f"  deleted {x['path']}")
         deleted += 1
     return deleted
+
+
+def _gone_for_good(st: Any, unreadable: "list[dict[str, Any]]") -> "list[str]":
+    """The missing layers the repair offers to record as lost: one a counted layer is built on, or one whose damaged file is here.  One that only this machine
+    remembers is left to ``--accept-revert`` (a library put back on purpose looks the same), unless the store has a loss of the first kind: then it goes with it, or
+    a chain of lost layers could never be recorded."""
+    built_on = {parent for x in st.valid_layers() for parent in x.obj["parents"]}
+    damaged = {parsed[2] for parsed in (fmt.parse_path(x["path"]) for x in unreadable) if parsed is not None and parsed[0] == "layer"}
+    missing = st.missing_layers()
+    proven = missing & (built_on | damaged)
+    return sorted(missing if proven or st.lost_layers() else proven)
 
 
 def _only_late(st: Any, pick: "list[Any]") -> "list[str]":
@@ -235,10 +269,13 @@ def _dismiss_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_
     if valid == 0 or 2 * len(unreplaced) > valid + len(unreplaced):
         raise Refusal("late-layers", f"{len(unreplaced)} of {valid + len(unreplaced)} layers are listed after their own date: that is a store that was copied or synced, not puts that were killed",
                       "restore the store from the library's history, or ask for help: nothing was changed")
+    if not pick:          # every late layer has one built on it: an empty layer would dismiss nothing
+        return 0
     require_write(store)
     for line in _only_late(st, pick):
         p.line(line)
-    p.line(f"  {_n(len(pick), 'late layer')} would stop being counted; what only they name is freed after the store's wait")
+    after = "nothing is freed while a layer recorded as lost is not back" if st.lost_layers() else "what only they name is freed after the store's wait"
+    p.line(f"  {_n(len(pick), 'late layer')} would stop being counted; {after}")
     if dry_run:
         return 0
     _gate_or_refuse(writer)
@@ -333,7 +370,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         p.line(f"  {_n(doc['files'], 'file')}, {_size(doc['bytes'])} in {_n(doc['layers'], 'layer')}" + (f"; largest: {', '.join(f'{k} {_size(v)}' for k, v in doc['largest'])}" if doc["largest"] else ""))
         now_ts = overlay_ops.server_now(doc["_store"], doc["_st"])
         for r in doc["deleted"]:
-            space = f"; quota back after {overlay_ops.iso(r['space_back'])} at the earliest" if r["space_back"] else ""
+            stuck = bool(doc["_st"].lost_layers())          # then no line below may promise freeing
+            space = "; nothing is freed while a layer is lost" if stuck else f"; quota back after {overlay_ops.iso(r['space_back'])} at the earliest" if r["space_back"] else ""
             if r["undo_until"] < now_ts:
                 p.line(f"  deleted: {r['target']} (the undo window ended {overlay_ops.iso(r['undo_until'])}{space})")
             else:
@@ -349,6 +387,9 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             p.note(f"Note: {doc['history_note']}")
         if doc["due"]["objects"]:
             how = ": `sfblob free` frees them" if doc["history_ok"] else ""
+            allowed, why_not = doc["_st"].verdict(None, layers_seen=doc["_st"].layers_seen)
+            if allowed != "free":          # not said to be freeable while ``free`` refuses
+                how = f": not now, {why_not}"
             if pins_mod.read_all(doc["_store"]):                  # the same meaning of "has pins" as the housekeeper's: an empty pin folder is none
                 how = ": they stay while the store has 0.11 pins (remove them once no 0.11 machine uses this store: the guide, section 7)"
             p.line(f"  due to free now: {_n(doc['due']['objects'], 'object')} ({_size(doc['due']['bytes'])}){how}")
@@ -356,11 +397,12 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if hidden:
             p.note(f"Note: {_n(hidden, 'record')} of this store {'is' if hidden == 1 else 'are'} listed after {'its' if hidden == 1 else 'their'} own date (was the store copied or synced?): "
                    "what they name is not shown, and is kept: `free` never removes it")
-        if doc["dead_runs"]:
+        stuck = bool(doc["_st"].lost_layers())
+        if doc["dead_runs"] and not stuck:
             p.line(f"  {_n(doc['dead_runs'], 'freeing run')} ended without finishing; the next `sfblob free` takes over what is left")
-        if doc["pending_expired"]:
+        if doc["pending_expired"] and not stuck:
             p.line(f"  {_n(doc['pending_expired'], 'put')} that never finished (`sfblob free` removes their bytes once a week has passed)")
-        if doc["staging"]["folders"]:
+        if doc["staging"]["folders"] and not stuck:
             p.line(f"  {_n(doc['staging']['folders'], 'staging folder')} ({_size(doc['staging']['bytes'])}) of a put that is running or did not finish: `sfblob free` removes one once its put is gone")
         if doc["too_new"]:
             p.note("Warning: this store was written by a newer version: this one only reads it")
@@ -394,18 +436,22 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             wrong = wrong or bool(problems)
             doc["problems"] = problems
         if args.repair:
-            doc["dismissed"] = _dismiss_late(m, p, doc, bool(args.yes), bool(args.dry_run))          # what stops freeing: unreadable files (below) and puts that were killed after they landed too late
-            doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))
+            doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))          # first: a lost layer is recorded before anything is written on top of the store
+            doc["dismissed"] = _dismiss_late(m, p, doc, bool(args.yes), bool(args.dry_run))          # and puts that were killed after they landed too late
             if doc["repaired"] and doc["repaired"] >= len(bad) and not doc.get("problems"):
                 wrong = False                                                   # everything that was wrong was unreadable files, and they are gone: the run's exit says so
         # Forgetting the cache on purpose cannot restore a missing parent.
         history = doc["_st"]
         if args.accept_revert and not args.dry_run:
             history.layers_seen = frozenset()
-        missing = history.missing_layers()
+        missing = history.missing_layers() - set(doc.get("recorded", ()))
+        given_up = history.lost_layers() | set(doc.get("recorded", ()))
+        if given_up:
+            doc["lost_layers"] = len(given_up)
+            p.note(f"Note: {_n(len(given_up), 'layer')} of this store recorded as lost and not back: files only it held are not shown, and nothing is freed")
         if missing:
             doc["missing_layers"] = len(missing)
-            p.line(f"  PROBLEM: {len(missing)} previously seen or referenced layer(s) missing. Preserve local copies and check the library history")
+            p.line(f"  PROBLEM: {len(missing)} previously seen or referenced layer(s) missing. Preserve local copies and check the library history. For one that is gone for good: sfblob status --repair. If that offers nothing, or the library was put back on purpose: sfblob status --accept-revert")
             # An explicit acknowledgement can succeed even though it
             # cannot recreate a parent. Subsequent reads still report it.
             if not args.accept_revert or args.verify or args.deep:

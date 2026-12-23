@@ -381,7 +381,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             view0 = st0.view_entries()
             beat.set(f"reading {_n(len(plan.specs), 'file')}, {_size(plan.bytes)}")
             known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
-            incomplete = st0.unreadable_names() or bool(st0.missing_layers())
+            incomplete = st0.unreadable_names() or bool(st0.missing_layers() or st0.lost_layers())
             if incomplete:          # the shortcut would call a file stored on the word of an older version of it
                 p.note("Warning: the store view is incomplete, so this put stores what it was given instead of answering from the view. Run sfblob status")
             if not incomplete and _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, view0, plan):

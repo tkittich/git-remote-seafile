@@ -103,6 +103,18 @@ sfblob status --repair        # removes records that cannot be read, never one t
 
 `status` never stops on several stores. It prints the next command to type when something needs doing. After the library was restored to an older state on purpose (a Seafile "restore"), `status --accept-revert` tells this machine to forget the layers it had seen.
 
+**A lost or damaged layer.** Each put is one record, a *layer*. When one that later puts are built on is gone or damaged, changes to the store are refused. Look in
+the library's history and trash first: put back as it was, the layer is read again. Otherwise `sfblob status --repair` asks once, records the layer as lost (and deletes
+a damaged file), and the store works again, with two costs for as long as the layer is not back:
+
+- files and deletions that only it held are not there, so an older version of a file may show (`ls` and `get` warn);
+- **nothing is freed.** To get the space back, make a new store and put what you want to keep.
+
+A git-remote-seafile without this feature reads such a store as written by a newer version: it neither writes to it nor frees from it.
+
+A layer only this machine remembers is not offered: that is what a library put back on purpose looks like (`--accept-revert`). A file that is not the tool's, such as
+`desktop.ini` under `layers/` or `deletes/`, only stops freeing: delete it in the library's web interface (one whose name carries a record's id is a copy of it: rename it back instead).
+
 ## 6. A library you share
 
 **Only the library's owner frees bytes.** On Seafile CE an account with a read-write share can `put`, `delete` and `get`, but the library's history length and trash listing answer only the owner, so `free` from that account says the history length is unknown and frees nothing (that is the safe answer); run it from the owner's account. On Seafile Professional a non-owner is refused writes, and a department (group-owned) library is refused with its reason.

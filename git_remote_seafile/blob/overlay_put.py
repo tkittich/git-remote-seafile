@@ -835,7 +835,7 @@ class OverlayWriter:
                         if any(self._stale_matters(n, seq) or self._too_new(n, self._missing.get(n)) for n in names):
                             held = self._with_missing(st)
                             raise _Restart("stale")
-                    gone = st.layers_seen - {x.id for x in st.valid_layers()}
+                    gone = st.layers_seen - {x.id for x in st.valid_layers()} - st.given_up()
                     if gone:                                     # proved: the witness root showed no layer this read missed (a lagging replica restarts above), so the library lost layers this machine saw
                         raise StoreError(f"{len(gone)} layer(s) this machine saw are no longer listed: the library may have been reverted; if it was on purpose, run "
                                          "`sfblob status --accept-revert` (this machine forgets the layers it has seen) and put again")

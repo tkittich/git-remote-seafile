@@ -31,7 +31,7 @@ HEX = re.compile(r"^[0-9a-f]{64}$")
 NONCE = re.compile(r"^[0-9a-f]{16}$")
 MACHINE = re.compile(r"^[A-Za-z0-9._-]{1,32}$")
 SETTING_NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
-KNOWN_NEEDS: set = set()                 # feature names this version understands (``needs`` in a record); empty in v1
+KNOWN_NEEDS: set = {"lost-layer"}        # feature names this version understands (``needs`` in a record); one without them reads the record as a later version's
 OUR_FOLDERS = ("layers", "pending", "deletes", "settings")
 #: The order a reader lists them in (draft section 4 rule 5): ``pending/`` first, so a put that finishes between two listings is seen as a pending file or as a layer,
 #: never as neither.  ``OUR_FOLDERS`` is the layout list and is not an order of reading.

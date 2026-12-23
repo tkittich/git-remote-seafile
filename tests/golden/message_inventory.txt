@@ -15,6 +15,7 @@ blob/cli_put.py:cmd_put | Warning | p.note | the layer is stored, but
 blob/cli_put.py:cmd_put | Warning | p.note | the store view is incomplete,
 blob/cli_put.py:cmd_put | Warning | p.note | {} | x2
 blob/cli_read.py:_fetch | Note | p.note | {}: the object had been
+blob/cli_read.py:_view_warning | Warning | p.note | a layer of this store
 blob/cli_read.py:_view_warning | Warning | p.note | the store view is incomplete.
 blob/cli_read.py:_view_warning | Warning | p.note | this store holds records written
 blob/cli_read.py:cmd_get | Hint | p.note | check your network connection and
@@ -36,8 +37,10 @@ blob/cli_setup.py:cmd_migrate | Note | p.note | pins that name objects the
 blob/cli_setup.py:cmd_migrate | Note | p.note | {}
 blob/cli_setup.py:cmd_migrate.write | Note | p.note | {}/ was not written: {}
 blob/cli_status.py:_repair | Note | p.note | {} is not a name
+blob/cli_status.py:_repair | Note | p.note | {} looks like a copy
 blob/cli_status.py:cmd_status | Note | p.note | the library was restored to
 blob/cli_status.py:cmd_status | Note | p.note | {}
+blob/cli_status.py:cmd_status | Note | p.note | {} of this store recorded
 blob/cli_status.py:cmd_status | Note | p.note | {} of this store {}
 blob/cli_status.py:cmd_status | Warning | p.note | this store was written by
 blob/opening.py:quota_warning | Warning | value | these files are up to

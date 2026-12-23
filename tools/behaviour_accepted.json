@@ -18,5 +18,21 @@
    "fetch in linked=0"
   ],
   "why": "W309: fixed, the checkpoint installed the pack where git never looks"
+ },
+ "store:layers_lost_oldest": {
+  "base": [
+   "status=0",
+   "put=0",
+   "ls=0",
+   "delete=0"
+  ],
+  "new": [
+   "status=1",
+   "status --repair=0",
+   "put=0",
+   "ls=0",
+   "delete=0"
+  ],
+  "why": "W303: a lost parent layer is now said by status, and --repair records it; rc12 did not notice it"
  }
 }

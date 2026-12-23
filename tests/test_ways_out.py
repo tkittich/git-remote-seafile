@@ -16,12 +16,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import scenarios  # noqa: E402
 
 #: case -> the EDGE_CASES row that records why there is no way out
-KNOWN = {
-    "layers_cut_oldest": "W303",
-    "layers_lost_oldest": "W303",
-    "layers_stranger_oldest": "W303",
-    "deletes_stranger_oldest": "W303",
-}
+KNOWN: "dict[str, str]" = {}
 
 
 class EveryDamagedStoreHasAWayOut(unittest.TestCase):

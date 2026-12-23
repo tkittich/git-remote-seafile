@@ -92,7 +92,7 @@ def _pin_proof(sess: Session, view: overlay.Store, pin: str, files: dict[str, li
     pending = _pin_witness(writer, view)
 
     def check(root: freshness.Listing) -> overlay.Store:
-        latest = overlay_ops.require_known_format(writer.read_proved(root))
+        latest = overlay_ops.require_known_format(writer.read_proved(root), for_freeing=True)
         folder = freshness.pin_view(store, root, pin)
         current = pins.files_listed(store, pin, list(folder.entries))
         # Only the files we started with can be removed. A concurrently
@@ -130,7 +130,7 @@ def _forget_pins(p: Printer, sess: Session) -> None:
     if not held:
         return
     present = gcreport.scan(store).objects
-    view = overlay_ops.require_known_format(overlay_ops.proved_read(sess.writer))
+    view = overlay_ops.require_known_format(overlay_ops.proved_read(sess.writer), for_freeing=True)
     named = {v[0] for v in view.view_entries().values()}
     for pin in sorted(held):
         files = pins.files_of(store, pin)

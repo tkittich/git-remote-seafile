@@ -14,6 +14,7 @@ live to when a second delete is written after the first one's wait has passed: B
 
 from __future__ import annotations
 
+import re
 import math
 from dataclasses import dataclass, field
 from collections.abc import Iterator
@@ -29,6 +30,8 @@ DRIFT = settings.DRIFT                # one definition
 CLOCK_SANITY = 6 * 3600
 _FOLDER = {"layer": "layers", "pending": "pending", "delete": "deletes", "undo": "deletes", "setting": "settings"}
 
+
+_AN_ID = re.compile(r"[0-9a-f]{64}")
 
 class UnknownLayer(ValueError):
     """``--at ID`` named a layer that is not a valid layer of this store (unknown, or listed after its deadline)."""
@@ -167,15 +170,25 @@ class Store:
         return sorted((x for x in self.layers if x.mtime <= x.obj["expires"]), key=lambda x: x.key)
 
     def unreadable_names(self) -> bool:
-        """Invalid replicas with a valid sibling are already excluded by load."""
-        return bool(self.invalid.get("layers") or self.invalid.get("deletes"))
+        """A file that may be a record, unread: its name carries a record id.  A stray ``desktop.ini`` names nothing, and stops freeing only (``verdict``).
+        Invalid replicas with a valid sibling are already excluded by load."""
+        return any(path.startswith(("layers/", "deletes/")) and _AN_ID.search(path) for path, _size, _listed in self.invalid_files)
 
-    def missing_layers(self) -> set[str]:
-        """A late upload never counted unless a previous read or a child says it did."""
+    def given_up(self) -> "set[str]":
+        """Layer ids a person recorded as lost (``status --repair``, W303): a ``lost`` setting names each.  Reading and writing go on without them; freeing does not."""
+        return {x.obj["value"] for x in self.settings if x.obj["name"] == "lost" and isinstance(x.obj["value"], str)}
+
+    def lost_layers(self) -> "set[str]":
+        """Recorded as lost and still not back."""
+        return self.given_up() - {x.id for x in self.valid_layers()}
+
+    def missing_layers(self, *, for_freeing: bool = False) -> set[str]:
+        """A late upload never counted unless a previous read or a child says it did.  One recorded as lost is not missing, except to whatever frees."""
         valid = self.valid_layers()
         expected = {parent for x in valid for parent in x.obj["parents"]}
         expected.update(self.layers_seen)
-        return expected.difference(x.id for x in valid)
+        missing = expected.difference(x.id for x in valid)
+        return missing if for_freeing else missing - self.given_up()
 
     def late_layers(self) -> "list[Rec]":
         return [x for x in self.layers if x.mtime > x.obj["expires"]]
@@ -447,10 +460,12 @@ class Store:
         late = sum(1 for x in lates if x.id not in known)
         if valid < cache_valid_layers:
             return "refuse", f"{valid} valid layers listed, {cache_valid_layers} known before"
+        if self.lost_layers():          # recorded on one machine, it stops freeing on all of them, remembered there or not
+            return "refuse", f"{len(self.lost_layers())} layer(s) recorded as lost are not back, so nothing is freed"
         gone = set(layers_seen) - {x.id for x in self.valid_layers()}          # the ids, not the count: a revert followed by a new put keeps the count
         if gone:
             return "refuse", f"{len(gone)} layer(s) this machine saw are no longer listed (a library reverted?); nothing is freed until that is accepted"
-        if self.missing_layers():
+        if self.missing_layers(for_freeing=True):
             return "refuse", "a missing parent or previously observed layer makes the store incomplete"
         if late and (valid == 0 or late > max(5, (valid + late) // 20)):
             return "refuse", f"{late} of {valid + late} layers are listed after their expires (a store copied by upload or sync loses its timestamps)"
