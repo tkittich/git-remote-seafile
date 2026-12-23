@@ -160,7 +160,7 @@ def _verify(m: Machine, p: Printer, doc: "dict[str, Any]", deep: bool, subset: "
 
 def _gate_or_refuse(writer: OverlayWriter) -> None:
     try:
-        overlay_ops._gate(writer)
+        overlay_ops._gate(writer, repairing=True)
     except overlay_ops.OpsRefusal as exc:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
 
@@ -398,6 +398,18 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             doc["repaired"] = _repair(m, p, doc, bool(args.yes), bool(args.dry_run))
             if doc["repaired"] and doc["repaired"] >= len(bad) and not doc.get("problems"):
                 wrong = False                                                   # everything that was wrong was unreadable files, and they are gone: the run's exit says so
+        # Forgetting the cache on purpose cannot restore a missing parent.
+        history = doc["_st"]
+        if args.accept_revert and not args.dry_run:
+            history.layers_seen = frozenset()
+        missing = history.missing_layers()
+        if missing:
+            doc["missing_layers"] = len(missing)
+            p.line(f"  PROBLEM: {len(missing)} previously seen or referenced layer(s) missing. Preserve local copies and check the library history")
+            # An explicit acknowledgement can succeed even though it
+            # cannot recreate a parent. Subsequent reads still report it.
+            if not args.accept_revert or args.verify or args.deep:
+                wrong = True
         problem = problem or wrong
         docs.append({k: v for k, v in doc.items() if not k.startswith("_")})
     roots = m.roots.load()

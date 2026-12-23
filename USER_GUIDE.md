@@ -750,6 +750,8 @@ A push that stores a file over 100 MiB in git itself (not through LFS) says so a
 
 `git-remote-seafile` implements the official **Git LFS Custom Transfer Agent** protocol. You can store multi-gigabyte models, datasets, or video assets in Seafile while keeping Git repository history fast and light.
 
+**Keep an independently verified copy.** An upload can reuse an object with the expected name and size without reading it back. A damaged object of the same size can therefore survive a successful push. Downloads check the content hash. For a recovery check, fetch the affected objects into a separate empty LFS cache and compare the bytes with the expected object IDs. If they differ, preserve the good local copy and the damaged store. Recover from verified backup data or use a separate destination. Repeating the push may skip the same object again.
+
 ### 11.1 Configure Git LFS in Your Repository
 **The easy way:** in the repository, run `git-remote-seafile lfs-setup`. It reads the library from the repository's `seafile://` remote (or from a URL you pass), writes the settings below, and is safe to run again, which is also how you repoint LFS after the remote moves. If the repository has other remotes it leaves `lfs.standalonetransferagent` alone and warns (see the warning below); `git config lfs.standalonetransferagent seafile` sets it if you mean that. It also warns when `git-remote-seafile` is not on `PATH` or Git LFS is not installed, and `doctor`, run inside the repository, warns when the LFS settings still name a library the repository's remote no longer does.
 
@@ -816,6 +818,8 @@ For teams, or CI runners that push at the same time, there is no lock and nothin
 - **A stale clone is told so.** `git push` of a branch that moved says `stale info` as with any remote; `--force-with-lease` works.
 - **Several accounts** on one library work the same way. A reader with read-only access can clone and fetch; a push needs write permission.
 - **The log never goes back unseen.** Each clone remembers the newest entry it has seen (`.git/seafile-log-seen.json`). If the repository is later at an earlier entry (a folder restored from a backup or from the library's history), the clone refuses with "put back to an earlier state". If that was on purpose: `git-remote-seafile doctor <url> --accept-rollback`.
+
+- **An unreadable final entry stops publication.** Clone and fetch also stop. Outside a Git repository, a diagnostic listing may show an earlier, incomplete state with a warning. Use [RUNBOOK §2](RUNBOOK.md) before any recovery or rollback decision.
 - **Old versions cannot write by mistake.** `upgrade` leaves a marker that makes versions 0.3 to 0.11 fail on the repository instead of writing into it.
 
 

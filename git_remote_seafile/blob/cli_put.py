@@ -99,6 +99,7 @@ def anchor_len(parts: "list[str]") -> int:
 def _excluded(patterns: "list[str]", rel: str, stored: str, matched: "set[str]") -> bool:
     """``put --exclude PATTERN``, the same rules as ``git seafile-snapshot`` (round 3, C9): a bare name is a file or folder of that name at any depth, a path is a prefix, ``*`` and ``?`` match,
     case and Unicode form do not matter, and a leading ``/`` means the top of the folder being put.  Matched against the path below that folder and against the stored name."""
+    from ..snapshot.prewrite import TypedAnchoredExclude
     from ..snapshot.stage import exclude_matches
     hits = []
     for pattern in patterns:                                             # every one is tried: a pattern is judged by whether it did anything
@@ -106,7 +107,11 @@ def _excluded(patterns: "list[str]", rel: str, stored: str, matched: "set[str]")
         if forward.startswith("/"):
             top_only = unicodedata.normalize("NFC", forward.strip("/")).casefold()
             below = unicodedata.normalize("NFC", rel).casefold()
-            if top_only and (below == top_only or below.startswith(top_only + "/")):
+            # Keep the existing folded literal match. Only the path below the put root
+            # participates in a typed anchored glob, never its stored prefix.
+            glob = any(ch in top_only for ch in "*?[")
+            if top_only and (below == top_only or below.startswith(top_only + "/")
+                             or (glob and exclude_matches(rel, TypedAnchoredExclude(forward.strip("/"), pattern)))):
                 hits.append(pattern)
         elif exclude_matches(rel, pattern) or exclude_matches(stored, pattern):
             hits.append(pattern)
@@ -376,7 +381,10 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             view0 = st0.view_entries()
             beat.set(f"reading {_n(len(plan.specs), 'file')}, {_size(plan.bytes)}")
             known = hash_all([sp.source for sp in plan.specs if sp.source is not None])
-            if _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, view0, plan):
+            incomplete = st0.unreadable_names() or bool(st0.missing_layers())
+            if incomplete:          # the shortcut would call a file stored on the word of an older version of it
+                p.note("Warning: the store view is incomplete, so this put stores what it was given instead of answering from the view. Run sfblob status")
+            if not incomplete and _already_there(view0, plan, known, st0.reading()[1]) and not _put_in_flight(store, st0) and _objects_listed(writer, view0, plan):
                 p.line(f"store {name}: already there: nothing new to store ({_n(len(plan.specs), 'file')}, {_size(plan.bytes)})")
                 p.result({"store": name, "files": len(plan.specs), "bytes": plan.bytes, "already_there": True, "layer": None, "skipped": plan.skipped})
                 return 0

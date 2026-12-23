@@ -12,7 +12,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from test_overlay_cli import ADDRESS, _Cli  # noqa: E402
 
-from git_remote_seafile.blob import overlay_cli, overlay_migrate, overlay_put, pins, refs  # noqa: E402
+from git_remote_seafile.blob import overlay, overlay_cli, overlay_migrate, overlay_put, pins, refs  # noqa: E402
 from git_remote_seafile.blob import store as store_mod  # noqa: E402
 
 
@@ -357,7 +357,7 @@ class TheWayFrom011(_Old):
         x = self.old_put("x.txt", b"pinned bytes")
         pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])
         self.ok("upgrade")
-        unnamed = mock.Mock(view_entries=lambda: {})
+        unnamed = overlay.Store()
         with mock.patch("git_remote_seafile.blob.gcreport.scan", return_value=mock.Mock(objects={})), \
                 mock.patch("git_remote_seafile.blob.overlay_ops.proved_read", return_value=unnamed):
             _code, out, err = self.sf("upgrade", "--forget-pins")
@@ -397,7 +397,7 @@ class TheWayFrom011(_Old):
     def test_a_pin_with_an_object_no_name_holds_is_kept(self):
         x = self.old_put("x.txt", b"pinned bytes")
         pins.write(self.store, "keep", [refs.full(f"sha256:{x}")])
-        empty = mock.Mock(view_entries=lambda: {})
+        empty = overlay.Store()
         with mock.patch("git_remote_seafile.blob.overlay_ops.proved_read", return_value=empty):
             code, out, err = self.sf("upgrade", "--forget-pins")
         self.assertIn("the pin keep is kept, because it holds 1 object with no name yet", out + err)
@@ -415,5 +415,7 @@ class TheWayFrom011(_Old):
             return found
 
         with mock.patch.object(pins, "files_of", read_then_another_pins):
-            self.ok("upgrade", "--forget-pins")
+            out = self.ok("upgrade", "--forget-pins")
+        self.assertNotIn("forgot the 0.11 pin", out)
+        self.assertIn("other pin files remain", out)
         self.assertEqual([k.rsplit("/", 1)[1] for k in self.pin_files()], ["added-meanwhile.refs"])

@@ -41,6 +41,16 @@ class AnAmbiguousFolderBesideATrackedTwin(_Source):
         with patch.object(stage, "source_tracked_paths", return_value=[".gitignore", "Build/make.py"]):
             exclude = self.settings()
         self.assertFalse(stage.is_left_out("Build/make.py", exclude), "a committed file was left out")
+        # The literal matcher alone protects the other spelling. Check the
+        # actual directory too, where a case-insensitive disk holds the file.
+        self.assertFalse(stage.is_left_out("build/make.py", exclude))
+
+    def test_a_nested_repository_with_only_uncommitted_work_is_kept(self):
+        inner = self.src / "build"
+        inner.mkdir()
+        init_repo(inner, dict(os.environ))
+        (inner / "deploy.sh").write_bytes(b"echo deploy\n")
+        self.assertFalse(stage.is_left_out("build/deploy.sh", self.settings()))
 
     def test_the_folder_is_still_left_out_when_nothing_tracked_matches(self):
         (self.src / "build").mkdir()

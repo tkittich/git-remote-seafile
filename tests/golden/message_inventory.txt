@@ -12,16 +12,18 @@ blob/cli_put.py:cmd_put | Note | p.note | what the store holds could
 blob/cli_put.py:cmd_put | Note | p.note | {}
 blob/cli_put.py:cmd_put | Note | p.note | {} is
 blob/cli_put.py:cmd_put | Warning | p.note | the layer is stored, but
+blob/cli_put.py:cmd_put | Warning | p.note | the store view is incomplete,
 blob/cli_put.py:cmd_put | Warning | p.note | {} | x2
 blob/cli_read.py:_fetch | Note | p.note | {}: the object had been
-blob/cli_read.py:_newer_warning | Warning | p.note | this store holds records written
+blob/cli_read.py:_view_warning | Warning | p.note | the store view is incomplete.
+blob/cli_read.py:_view_warning | Warning | p.note | this store holds records written
 blob/cli_read.py:cmd_get | Hint | p.note | check your network connection and
 blob/cli_read.py:cmd_get | Note | p.note | some folder times were not
 blob/cli_read.py:cmd_get | Note | p.note | the empty folder {}/ is
 blob/cli_read.py:cmd_get | Note | p.note | the server did not say | x2
 blob/cli_read.py:cmd_get | Note | p.note | {} written by {} {}
 blob/cli_read.py:cmd_get | Note | p.note | {}: its stored time is
-blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept,
+blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept, | x2
 blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept:
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy an earlier run
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy is not checked
@@ -250,6 +252,7 @@ refs.py:iter_refs | Warning | stderr | {}
 refs.py:iter_refs | Warning | stderr | {}; the refs not reached
 refs.py:iter_refs._unreadable | Warning | stderr | {}; it is not advertised
 remote2.py:_clone_dir | Note | stderr | git will not read the
+remote2.py:read_log | Warning | stderr | serving an older state for
 report.py:<module> | Error | value | 
 report.py:<module> | Warning | value | 
 report.py:CommandReport.error | Error | value | {}

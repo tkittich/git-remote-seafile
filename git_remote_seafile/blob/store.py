@@ -123,7 +123,7 @@ def _sha256_and_size(path: Path) -> "tuple[str, int]":
     return digest.hexdigest(), size
 
 
-def place_new(temp: Path, target: Path) -> bool:
+def place_new(temp: Path, target: Path, *, atomic_only: bool = False) -> bool:
     """Give *temp* the name *target* unless something already has it; one act, so nothing is replaced in a window.
 
     A hard link refuses a taken name atomically.  On a volume without hard links (FAT, some shares): Windows renames,
@@ -141,6 +141,8 @@ def place_new(temp: Path, target: Path) -> bool:
             except FileExistsError:
                 return False
             return True
+        if atomic_only:          # an interrupted restore must not leave a partial destination under its final name
+            raise
         try:
             fd = os.open(target, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0), 0o644)
         except FileExistsError:
@@ -150,9 +152,9 @@ def place_new(temp: Path, target: Path) -> bool:
                 shutil.copyfileobj(src, dst, 1 << 20)
                 dst.flush()
                 os.fsync(dst.fileno())
-        except BaseException:
-            target.unlink(missing_ok=True)
-            raise
+        except OSError as exc:
+            # Once the handle closes the name may already belong to someone else.
+            raise OSError(exc.errno, f"copy failed ({exc}). Check {target} for a partial copy") from exc
     temp.unlink()
     return True
 

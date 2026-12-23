@@ -34,7 +34,7 @@ from .overlay_put import OverlayWriter  # noqa: F401  (the probes use it)
 from .cli_change import (cmd_delete, cmd_undo)  # noqa: F401
 from .cli_common import (EXIT_PARTIAL, EXIT_TRANSPORT, EXIT_USAGE, Machine, Printer, STORE_SETTINGS, _AGE, _DURATION, _SUBSET, _ask, _ask_on_a_terminal, _candidates, _folds_case, _me, _modifier_of, _name_of, _pure, _quota_full, _quote, _rescue, _rescue_any, _save, _setting_now, _sha256, _show_wait, _size, _store_made_by_011, _view_at, _what, _who_wrote, account_of, default_label, parse_duration)  # noqa: F401
 from .cli_put import (_Plan, _already_there, _check_child, _excluded, _hides, _is_place, _plan_put, _put_in_flight, anchor_len, cmd_put, replaced_versions)  # noqa: F401
-from .cli_read import (_Target, _destination, _fetch, _ls_history, _prefetch_small, _resolve, _restore_rel, _under, cmd_cat, cmd_get, cmd_ls)  # noqa: F401
+from .cli_read import (_Target, _destination, _fetch, _ls_history, _prefetch_small, _resolve, _restore_rel, paths_under as _under, cmd_cat, cmd_get, cmd_ls)  # noqa: F401
 from .cli_setup import (cmd_config, cmd_free, cmd_init, cmd_migrate, cmd_root)  # noqa: F401
 from .cli_status import (_address_011, _paths, _repair, _staging, _store_status, _subset_of, _verify, cmd_status)  # noqa: F401
 
@@ -174,11 +174,15 @@ def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO
         _refuse_what_would_be_ignored(args)
         m.dry_run = bool(args.dry_run)
         code = command.run(m, p, args)
+        if code == 0 and p.view_incomplete:          # every way out of ls, get and cat, including a search or a dry run
+            code = EXIT_PARTIAL
         for why in sorted({m.no_cache, *(c.blind for c in m.open_caches)} - {""}):
             p.note(f"Warning: this machine cannot check whether the library was reverted: {why}")
         p.finish(code)
         return code
     except Refusal as r:
+        if p.view_incomplete and r.code == "not-found":
+            r = Refusal("incomplete-view", "cannot confirm whether that name is stored in the unreadable history", "sfblob status")
         if not r.diagnosed and lost_connection(r):      # a handler worded it: the exit is still the network's
             r = Refusal("transport", r.reason, "check your network connection and run the same command again", EXIT_TRANSPORT)
         p.refusal(r)

@@ -297,7 +297,7 @@ real data**, even to test. Read-only commands (`payload verify`, report-only
 - **Soak the file store before a release candidate.** `python tools/soak.py [days]` (the old `tools/soak_blob.py` drove commands 0.12
   removed) runs two machines and two accounts on one store through the real command paths against the stub, moving its clock a day
   at a time, and asserts after every step that no object a valid layer names is lost, nothing frees inside a wait, and every
-  tombstone is accounted for. There are no field users, so this is the test that stands in for them.
+  tombstone is accounted for. There are only a few users, too few to find these in use, so this test stands in for them.
 - **A fix that closes a shape gets a guard that does not need to know the sites.** Naming
   siblings by hand missed some three rounds running (X10 → Y2 → Z8; Y4 → Z2, Z3). Prefer a
   test that fails for the *next* site too: the vault config compared byte for byte after

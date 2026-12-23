@@ -222,9 +222,9 @@ class ForgetTests(Gc2Case):
         seen = []
         real = gc2._delete
 
-        def watch(client, rid, path, report):
+        def watch(client, rid, path, report, *, before=None):
             seen.append((path, self.head().state.retired))          # what the log says at the moment of each delete
-            return real(client, rid, path, report)
+            return real(client, rid, path, report, before=before)
 
         from unittest.mock import patch
         with patch.object(gc2, "_delete", watch):
@@ -289,11 +289,11 @@ class ForgetTests(Gc2Case):
         real = gc2._delete
         calls = []
 
-        def flaky(client, rid, path, report):
+        def flaky(client, rid, path, report, *, before=None):
             calls.append(path)
             if len(calls) == 1:
                 return False                                       # the first delete of the run fails
-            return real(client, rid, path, report)
+            return real(client, rid, path, report, before=before)
 
         from unittest.mock import patch
         with patch.object(gc2, "_delete", flaky):
@@ -308,8 +308,8 @@ class ForgetTests(Gc2Case):
     def test_a_list_file_that_could_not_be_deleted_is_said(self):
         real = gc2._delete
 
-        def no_list_file(client, rid, path, report):
-            return False if "/lists2/" in path else real(client, rid, path, report)
+        def no_list_file(client, rid, path, report, *, before=None):
+            return False if "/lists2/" in path else real(client, rid, path, report, before=before)
 
         from unittest.mock import patch
         with patch.object(gc2, "_delete", no_list_file):

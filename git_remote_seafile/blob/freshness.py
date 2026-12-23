@@ -83,6 +83,35 @@ def fresh_root(store: "Store", witness: "str | None" = None) -> Listing:
     return root
 
 
+def pin_view(store: "Store", root: Listing, pin: str) -> Listing:
+    """A missing folder cannot prove that its previously observed files are safe to remove."""
+    parent = _child(store, root, PINS, "the pins folder")
+    return _child(store, parent, pin, "the pin folder")
+
+
+def remaining_pin_files(store: "Store", root: Listing, pin: str) -> set[str]:
+    """A server can omit empty directories. Require absence in a witnessed parent."""
+    if root.entry(PINS) is None:
+        return set()
+    parent = _child(store, root, PINS, "the pins folder")
+    if parent.entry(pin) is None:
+        return set()
+    folder = _child(store, parent, pin, "the pin folder")
+    return {str(e.get("name")) for e in folder.entries if e.get("type") != "dir"}
+
+
+def any_object_copy(store: "Store", root: Listing, wanted: set[str]) -> bool:
+    """Include numbered copies, tombstones and unknown spellings. List each fan-out folder once."""
+    if wanted and root.entry("blobs") is not None:
+        blobs = _child(store, root, "blobs", "the blobs folder")
+        for xx in {digest[:2] for digest in wanted}:
+            if blobs.entry(xx) is not None:
+                fanout = _child(store, blobs, xx, "the object folder")
+                if any(name[:64] in wanted for name in fanout.names()):
+                    return True
+    return False
+
+
 def pins_view(store: "Store", root: Listing) -> "dict[str, Listing]":
     """Every pin folder's listing, each proved against its parent's id.  No ``pins/`` folder in a proved root is no pins."""
     if root.entry(PINS) is None:

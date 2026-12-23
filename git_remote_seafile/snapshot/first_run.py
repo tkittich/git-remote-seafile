@@ -121,9 +121,13 @@ def _directory_bytes(path: str, deadline: float) -> int | None:
 def tracked_why(tracked: "list[str]", pattern: Any) -> "str | None":
     """Why *pattern* (what a default would drop) is kept because of the source's own repository, or ``None``: it tracks a path the matcher would drop, or it cannot be told what it tracks.
     The matcher is the one that will leave it out: case and Unicode form included (round 8, R5-4d; round 10, R10-4)."""
-    if isinstance(pattern, prewrite.AnchoredExclude) and not isinstance(pattern, prewrite.TypedAnchoredExclude):
-        pattern = prewrite.TypedAnchoredExclude(str(pattern), str(pattern))          # the exclude itself names its own spelling (round 12, P5-5), but a tracked case twin still keeps the folder: kept is never narrower
-    held = next((path for path in tracked if embedded.unknown_scope(path) is None and path != embedded.CANNOT_TELL and stage.exclude_matches(path, pattern)), None)
+    literal = isinstance(pattern, prewrite.AnchoredExclude) and not isinstance(pattern, prewrite.TypedAnchoredExclude)
+    if literal:
+        # A tracked case or Unicode twin still keeps the folder, but its spelling
+        # must never go through the typed-pattern parser (round 13).
+        pattern = prewrite.literal_exclude(embedded._skip_key(pattern))
+    held = next((path for path in tracked if embedded.unknown_scope(path) is None and path != embedded.CANNOT_TELL
+                 and stage.exclude_matches(embedded._skip_key(path) if literal else path, pattern)), None)
     if held is None:          # cannot tell what is tracked means keep (round 9, Opus); of a folder only: what is dropped in and around it, not in the whole source (round 12, W204)
         for item in tracked:
             scope = embedded.unknown_scope(item)

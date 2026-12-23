@@ -40,7 +40,7 @@ WRITE_SUPPORTED = 1
 SHARD_SIZE = 1000
 #: A head is a few tens of kilobytes; this only bounds what a planted file can make a reader hold.
 MAX_ENTRY_BYTES = 64 * 1024 * 1024
-#: A log of at most this many entries, all of them damaged, is a creation that failed and not a repository that lost its state.
+#: Inspect a short unreadable prefix for recovery. It is never proof of an empty repository.
 VOID_ONLY_MAX = 3
 #: How often :func:`commit` starts again after another writer took the number.
 COMMIT_TRIES = 50
@@ -525,8 +525,7 @@ def read_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | No
     found = reader.newest_at_or_below(top, shards[0] * SHARD_SIZE)
     if found is None:
         if top < VOID_ONLY_MAX:
-            # Every write so far was damaged on its way (a repository whose creation failed): there is no state yet, and the numbers
-            # used stay used.  Found by the random writers of tests/test_log_random.py: this used to make the repository unusable for good.
+            # An interrupted first write and damage after publication can look identical.
             return Head(seq=-1, digest="", state=State(), top=top)
         raise LogDamaged(f"no log entry of {repo_path} can be read, and {top + 1} are there")
     seq, digest, parent, state = found
@@ -588,17 +587,33 @@ def signs_of_a_log(client: SeafileClient, repo_id: str, repo_path: str) -> "tupl
 
 def void_with_material(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
     """For a head with no readable entry (``seq`` -1): the old layout an ``upgrade`` moved aside, else ``None``.  A reader must then say so and never show an empty repository (round 3, F4);
-    ``upgrade`` finishes it.  A pack without an entry is only what a first push that stopped leaves, and the next push goes on (round 4, F6)."""
+    A moved folder may supply recovery evidence. Its presence or absence never authorizes a write past a damaged tail."""
     base = repo_path.rstrip("/")
     found = client.list_dir_checked(repo_id, base or "/", fresh=True) or []
     aside = sorted(str(e.get("name")) for e in found if str(e.get("name")).startswith("refs.pre2-"))
     return aside[0] if aside else None
 
 
+def ambiguous_tail(head: Head) -> str:
+    """A readable prefix can help recovery, but cannot attest to the missing final state."""
+    if head.seq == head.top and head.seq >= 0:
+        return ""
+    prefix = f"the last readable entry is {head.seq}" if head.seq >= 0 else "no entry is readable"
+    return (f"unreadable final log entry {head.top} ({prefix}). An interrupted upload and damage after a successful write "
+            "cannot be distinguished. Stop writers and restore a verified library backup, or recover into a new repository "
+            "from a complete independent copy. Do not delete log entries")
+
+
+def require_resolved(head: Head | None) -> None:
+    if head is not None and (problem := ambiguous_tail(head)):
+        raise LogDamaged(problem)
+
+
 def writer_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | None":
     """``read_head`` for code that is about to **change or delete** something: refuses a repository whose entries ask writers for a version above ``WRITE_SUPPORTED``.  Every deleter
     and writer goes through this (or ``commit``), so a later version's files are never judged "unnamed" by a version that cannot read where it names them (F1, round 3)."""
     head = read_head(client, repo_id, repo_path)
+    require_resolved(head)
     if head is not None and head.state.write > WRITE_SUPPORTED:
         raise NewerFormat(f"this repository asks writers for version {head.state.write} and this git-remote-seafile writes version {WRITE_SUPPORTED}: "
                           "upgrade git-remote-seafile to change or clean it")
@@ -638,10 +653,14 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
 
     ``OutcomeUnknown`` when that cannot be told.  Success is never inferred from the upload's reply.
     """
+    require_resolved(parent)
     seq = 0 if parent is None else parent.top + 1
     parent_id = "" if parent is None else parent.digest
     _check(parent_id, state)
     data = encode(seq, parent_id, state, os.urandom(16).hex())
+    # A rejected read-back would strand the entire log behind an entry no client can read.
+    if len(data) > MAX_ENTRY_BYTES:
+        raise LogError(f"log entry exceeds the reader limit ({len(data)} bytes, maximum {MAX_ENTRY_BYTES}). No entry was uploaded")
     folder, _, name = entry_path(repo_path, seq).rpartition("/")
     sent_error = ""
     refused: "int | None" = None
@@ -779,6 +798,7 @@ def commit(
     numbered = sum(1 for p in inspect.signature(change).parameters.values() if p.default is p.empty) >= 2
     for _attempt in range(tries):
         parent = read_head(client, repo_id, repo_path)
+        require_resolved(parent)          # before a callback can stage any changes, including after a lost race
         if parent is not None and parent.state.write > WRITE_SUPPORTED:
             raise NewerFormat(f"this repository asks writers for version {parent.state.write} and this git-remote-seafile writes version {WRITE_SUPPORTED}: "
                               "upgrade it to write (reading and cloning still work)")
@@ -803,6 +823,6 @@ def commit(
 
 
 __all__: list[Any] = [
-    "FORMAT", "SHARD_SIZE", "Head", "inflate", "writer_head", "void_with_material", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
+    "FORMAT", "SHARD_SIZE", "Head", "inflate", "ambiguous_tail", "require_resolved", "writer_head", "void_with_material", "LogDamaged", "LogError", "LogRolledBack", "NewerFormat", "OutcomeUnknown",
     "FloorPassed", "Listed", "entry_at", "start_of", "Pack", "packs_below_floor", "RETIRED_KINDS", "Retired", "State", "append", "check_not_rolled_back", "commit", "encode", "entry_path", "log_dir", "read_head",
 ]

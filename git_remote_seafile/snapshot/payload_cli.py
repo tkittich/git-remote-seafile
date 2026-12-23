@@ -67,7 +67,7 @@ def add_payload_arguments(parser: Any) -> None:
         const="auto",
         default=None,
         help="payload mode: files bypass git; they are hashed (SHA-256) and uploaded to "
-        "Seafile by hash under <path>/payload/objects, and the snapshot records a manifest "
+        "Seafile by hash, and the snapshot records a manifest "
         "instead. With no value, or 'auto': files of 64 MiB or more, plus files of 4 MiB or "
         "more that do not compress. With SIZE (e.g. 64M, 1G): files of at least SIZE. "
         "Needs a seafile:// remote; a restore downloads and verifies them. Default: what "

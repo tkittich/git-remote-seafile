@@ -13,7 +13,7 @@ import unittest
 
 TESTS = pathlib.Path(__file__).resolve().parent
 ROOT = TESTS.parent
-CLASSES = [*string.ascii_uppercase, "AA", "AB", "AC"]
+CLASSES = [*string.ascii_uppercase, "AA", "AB", "AC", "AD"]
 CLASSES.remove("W")          # there is no class W
 
 #: class -> (files whose tests fail for a new instance, what they do not cover; "" when a person is the only check)
@@ -46,6 +46,7 @@ ENFORCED: "dict[str, tuple[tuple[str, ...], str]]" = {
     "AA": ((), "a list standing in for a boundary: review"),
     "AB": (("tests/test_default_excludes_round10.py", "tests/test_upgrade_refusals.py"), "the sibling sites already named; a sibling nobody listed is review"),
     "AC": (("tests/test_lockout_note.py",), "the lock-out note over every combination of its facts; another message that depends on several facts is review"),
+    "AD": (("tests/test_log_gone.py", "tests/test_gc2.py", "tests/test_round13_retention.py"), "marked repositories, pack and payload retirement, fetched tip identity. New derived facts need review"),
 }
 #: classes a person is the only check of.  Only down.
 ONLY_REVIEW = 12

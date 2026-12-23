@@ -435,6 +435,8 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
     except repolog.LogError as ex:
         newest = None
         report.note(f"the repository's log cannot be read yet ({ex})")
+    if newest is not None and (tail_problem := repolog.ambiguous_tail(newest)):
+        return fail(tail_problem)
     if newest is not None and newest.state.write > repolog.WRITE_SUPPORTED:          # nothing below this may write (no probe, no history change)
         return fail(f"this repository was written by a newer git-remote-seafile (it asks writers for version {newest.state.write}): this one can only read it; upgrade to change or check it")
 

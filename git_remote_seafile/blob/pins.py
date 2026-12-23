@@ -62,7 +62,14 @@ def write(store: "Store", name: str, wanted: "list[refs.Ref]") -> str:
 
 def files_of(store: "Store", name: str) -> "dict[str, list[refs.Ref]]":
     """Each file of one pin with the references it names, for a caller that must remove exactly what it has read."""
-    inside = store._list(pin_folder(store, name), fresh=True)
+    inside = store._list_or_none(pin_folder(store, name), fresh=True)
+    if inside is None:
+        raise StoreError(f"could not confirm the contents of pin {name}")
+    return files_listed(store, name, inside)
+
+
+def files_listed(store: "Store", name: str, inside: list[dict[str, Any]]) -> dict[str, list[refs.Ref]]:
+    """Read the exact files in a caller's listing, without replacing a proved listing by a new one."""
     return {str(e.get("name")): _read_pin_files(store, name, [e]) for e in inside if e.get("type") != "dir"}
 
 

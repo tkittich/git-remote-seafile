@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import fnmatch
 import os
-import re
 import time
 import stat
 import sys
@@ -393,7 +392,7 @@ def unknown_scope(item: str) -> "str | None":
 
 def scopes_meet(scope: str, path: str) -> bool:
     """Whether leaving *path* out could drop something inside the folder *scope*: the same folder, one inside it, or one that holds it.  Case is not told apart (a keep is never narrower)."""
-    a, b = (re.sub(r"\[([*?\[])\]", r"\1", p).strip("/").casefold() for p in (scope, path))
+    a, b = _skip_key(scope), _skip_key(path)
     return a == b or a.startswith(b + "/") or b.startswith(a + "/")
 
 

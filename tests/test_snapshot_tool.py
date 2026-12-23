@@ -3684,6 +3684,10 @@ class BareRunTests(_SnapshotFixture):
     def test_default_excludes_keep_a_repository_that_lives_inside_node_modules(self):
         """Round 8 (R5-4c): ``node_modules`` was skipped by the walk, and a checkout in it was dropped with the rest."""
         self._repo_with(self.code / "node_modules" / "my-pkg", index_js="module.exports = 1\n")
+        # A second directory guard keeps the package even when the walk
+        # forgets its files. Check the paths Git actually gave the walk.
+        from git_remote_seafile.snapshot import embedded
+        self.assertIn("node_modules/my-pkg/index_js", embedded.embedded_tracked_paths_walk(self.code))
         rc, out, err = self.run_tool("--source", self.code, "--vault", self.vault, "--default-excludes")
         self.assertEqual(rc, 0, err)
         self.assertIn("node_modules/my-pkg/index_js", self.tree())
@@ -7382,7 +7386,7 @@ class LinkAndPlacementTests(unittest.TestCase):
 
         with _tf.TemporaryDirectory() as td:
             scratch, dest = pathlib.Path(td), pathlib.Path(td) / "out.bin"
-            with unittest.mock.patch.object(snap.os, "replace", side_effect=PermissionError(13, "refused")):
+            with unittest.mock.patch.object(snap.payload_restore.blob_store, "place_new", side_effect=PermissionError(13, "refused")):
                 why = snap._download_verified(Client(), "rid", "/p", dest, item, scratch)
             self.assertIn("could not place", why)
             self.assertEqual(len(downloads), 1)

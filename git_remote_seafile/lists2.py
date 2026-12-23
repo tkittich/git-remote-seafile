@@ -25,6 +25,9 @@ def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, s
                extra: "dict[str, list[str]] | None" = None) -> "tuple[str, str]":
     """Upload a list of *names* (and *extra* lists of strings under other keys), read it back, and return ``(file name, SHA-256 of its bytes)``."""
     data = repolog.canonical_json({"format": 2, "names": sorted(names), **(extra or {})}).encode("ascii")
+    # Count the serialized bytes, including escaping and fields outside the name list.
+    if len(data) > MAX_LIST_BYTES:
+        raise SeafileAPIError(f"{kind} list exceeds the reader limit ({len(data)} bytes, maximum {MAX_LIST_BYTES}). This list was not uploaded")
     digest = hashlib.sha256(data).hexdigest()
     name = f"{kind}-{start}-{os.urandom(4).hex()}"
     folder = f"{repo_path.rstrip('/')}/{FOLDER}"

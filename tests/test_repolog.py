@@ -208,19 +208,19 @@ class UnreliableServerTests(Base):
                 self.commit("refs/heads/main", B)
         self.assertEqual(self.head().state.refs["refs/heads/main"], B, "it had landed: the next look sees which")
 
-    def test_a_damaged_write_is_passed_over_and_its_number_not_used_again(self):
+    def test_a_damaged_write_stops_the_retry_at_the_same_number(self):
         self.commit("refs/heads/main", A)
-        self.stub.faults["corrupt_upload"] = "/log/"            # stored cut short, and listed at that size
-        won = self.commit("refs/heads/main", B)
-        self.assertEqual(won.seq, 2)
-        self.assertEqual(self.head().state.refs["refs/heads/main"], B)
-        self.assertEqual(self.log_names(), [self.path(0), self.path(1), self.path(2)])
-
-    def test_a_creation_whose_first_write_was_damaged_is_written_on(self):
         self.stub.faults["corrupt_upload"] = "/log/"
-        won = self.commit("refs/heads/main", A)          # entry 0 is stored damaged; the writer goes on at 1
-        self.assertEqual(won.seq, 1)
-        self.assertEqual(self.head().state.refs, {"refs/heads/main": A})
+        with self.assertRaisesRegex(repolog.LogDamaged, "unreadable final log"):
+            self.commit("refs/heads/main", B)
+        self.assertEqual(self.log_names(), [self.path(0), self.path(1)])
+        self.assertEqual(self.head().state.refs["refs/heads/main"], A)
+
+    def test_a_creation_whose_first_write_was_damaged_is_not_extended(self):
+        self.stub.faults["corrupt_upload"] = "/log/"
+        with self.assertRaisesRegex(repolog.LogDamaged, "unreadable final log"):
+            self.commit("refs/heads/main", A)
+        self.assertEqual(self.log_names(), [self.path(0)])
 
     def test_a_log_of_nothing_but_damaged_entries_is_empty_only_while_it_is_short(self):
         for seq in range(repolog.VOID_ONLY_MAX):

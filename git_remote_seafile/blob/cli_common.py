@@ -42,6 +42,7 @@ class Printer:
 
     def __init__(self, as_json: bool, out: TextIO, err: TextIO) -> None:
         self.json, self.out, self.err = as_json, out, err
+        self.view_incomplete = False
         self.lines: "list[str]" = []
         self.notes: "list[str]" = []
         self._noted: "set[str]" = set()
@@ -71,18 +72,24 @@ class Printer:
         if self.json:
             self._doc: "dict[str, Any] | None" = payload               # written by ``finish`` once the exit code is known
 
+    def _details(self) -> "dict[str, Any]":
+        details: dict[str, Any] = {"messages": self.notes} if self.notes else {}
+        if self.view_incomplete:
+            details["view_incomplete"] = True
+        return details
+
     def finish(self, code: int) -> None:
         """The one JSON document of a command that did not refuse: ``ok`` says whether the exit code is 0 (round 27, Gemini Cut 2 #5: ``status --verify`` with a missing object, a partial ``get`` and a
         failed ``undo`` said ``"ok": true`` beside a non-zero exit)."""
         doc = getattr(self, "_doc", None)
         if self.json and doc is not None:
-            said = {"messages": self.notes} if self.notes else {}
+            said = self._details()
             self.out.write(json.dumps({"schema": 1, "ok": code == 0, **doc, **said}, sort_keys=True) + "\n")
             self._doc = None
 
     def refusal(self, r: Refusal) -> None:
         if self.json:
-            said = {"messages": self.notes} if self.notes else {}
+            said = self._details()
             self.out.write(json.dumps({"schema": 1, "ok": False, "code": r.code, "reason": r.reason, "hint": r.hint, **said}, sort_keys=True) + "\n")
         else:
             self.err.write(f"Error: {_shown(r.reason)}\n" + (f"Hint: {_shown(r.hint)}\n" if r.hint else ""))

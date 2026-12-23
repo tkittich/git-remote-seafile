@@ -25,6 +25,7 @@ NOT_ADVICE = {"<cmd>", "<command>", "<that", "is", "requires", "lists"}
 
 #: command (with its options) -> the test that damages something and runs the command against it
 CURES = {
+    "sfblob status --verify --deep": "test_overlay_leftovers.ProvedCopyMoves.test_preserve_numbered_copy_beside_a_damaged_plain_file",
     "git-remote-seafile repair": "test_command_outcomes.Outcomes.test_repair_with_a_pack_gone_from_a_clone_that_has_it",
     "git-remote-seafile upgrade": "test_upgrade2.TakeInTests.test_what_an_old_client_wrote_after_the_upgrade_is_kept_under_a_side_name_and_pushing_goes_on",
     "git-remote-seafile doctor --accept-rollback": "test_helper_log.RefusalTests.test_accepting_the_rollback_lets_the_clone_go_on_and_says_what_it_accepted",

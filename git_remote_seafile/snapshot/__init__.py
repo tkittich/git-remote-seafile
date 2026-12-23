@@ -258,6 +258,14 @@ _OWNER = _export()
 class _ReadOnly(types.ModuleType):
     """Setting a name here changes no caller: the name lives in the module that defines it."""
 
+    def __getattribute__(self, name: str) -> object:
+        # A cached platform handle or configuration flag may be initialized after
+        # import. Follow the defining module just as the package's own callers do.
+        owner = _OWNER.get(name)
+        if owner is not None:
+            return getattr(sys.modules[f"{__name__}.{owner}"], name)
+        return super().__getattribute__(name)
+
     def __setattr__(self, name: str, value: object) -> None:
         if name in _OWNER:
             raise AttributeError(

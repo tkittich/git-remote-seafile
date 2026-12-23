@@ -55,6 +55,48 @@ class TheSignsOfALog(unittest.TestCase):
 class AnUnparseableLockThatIsYoungWhenItIsMovedAside(unittest.TestCase):
     """Round 12, P3-9 (G1 survived): the age is judged again on the file moved aside, so a run that just wrote its lock is not removed."""
 
+    def test_a_suspended_creator_keeps_the_guard(self):
+        from git_remote_seafile.blob import cache
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vault = pathlib.Path(tmp)
+            locked = []
+            write = os.write
+
+            def paused(fd, data):
+                # A suspended writer can exceed any grace period. On Windows
+                # the open file itself can also prevent an unlink.
+                with (vault / "seafile-snapshot.reclaim").open("a+b") as guard:
+                    try:
+                        cache._try_lock(guard.fileno())
+                    except OSError:
+                        locked.append(True)
+                return write(fd, data)
+
+            with patch.object(os, "write", paused), VaultLock(vault):
+                self.assertEqual(locked, [True])
+
+    def test_two_reclaimers_must_not_unlink_a_new_holder(self):
+        from git_remote_seafile.blob import cache
+
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = VaultLock(pathlib.Path(tmp))
+            lock.path.write_bytes(b"old 23 gone")
+            with (lock.path.parent / "seafile-snapshot.reclaim").open("a+b") as held:
+                cache._try_lock(held.fileno())
+                self.assertFalse(lock._remove_if_still(("old", 23, "gone")))
+                self.assertEqual(lock.path.read_bytes(), b"old 23 gone")
+            self.assertTrue(lock._remove_if_still(("old", 23, "gone")))
+
+    def test_no_hard_link_needed_to_preserve_a_different_holder(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            lock = VaultLock(pathlib.Path(tmp))
+            lock.path.write_bytes(b"other 19 running")
+            with patch.object(os, "link", side_effect=PermissionError):
+                self.assertFalse(lock._remove_if_still(("old", 23, "gone")))
+                self.assertTrue(lock.path.exists())
+                self.assertEqual(lock.path.read_bytes(), b"other 19 running")
+
     def test_it_is_linked_back_and_not_reclaimed(self):
         with tempfile.TemporaryDirectory() as tmp:
             lock = VaultLock(pathlib.Path(tmp))

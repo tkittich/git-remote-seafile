@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+from unittest.mock import patch
 import pathlib
 import sys
 import unittest
@@ -153,6 +155,148 @@ class TheNumberedCopies(_Left):
         code, out, err = self.sf("free")
         self.assertIn("freed 1 duplicate(s)", out + err)
         self.assertNotIn(self.key(sha) + " (1)", self.stub.files[self.rid])
+
+
+class ProvedCopyMoves(_Left):
+    def setUp(self):
+        super().setUp()
+        self.sha = hashlib.sha256(b"alpha").hexdigest()
+        self.plain = self.key(self.sha)
+        self.files = self.stub.files[self.rid]
+
+    def move_aside(self, suffix):
+        copy = self.plain + suffix
+        self.files[copy] = self.files.pop(self.plain)
+        self.stub.touch(self.rid, copy, self.plain)
+        return copy
+
+    def swept(self):
+        return any(json.loads(data).get("swept", False) for path, data in self.files.items() if path.endswith(".done"))
+
+    def refused(self, suffix, *extra):
+        copy = self.move_aside(suffix)
+        self.stub.faults["rename_lost"] = suffix
+        code, out, err = self.sf("free", *extra)
+        self.assertNotIn("rename_lost", self.stub.faults)
+        self.assertNotIn(self.plain, self.files)
+        self.assertEqual(self.files.get(copy), b"alpha")
+        self.assertFalse(self.swept())
+        self.assertEqual(code, 1)
+        message = json.loads(out)["stopped"] if extra else out + err
+        self.assertIn("could not confirm", message)
+        self.assertIn("sfblob free", message)
+        self.assertNotIn("verified 1 object", out + err)
+        code, out, err = self.sf("free")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("verified 1 object", err)
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+        self.assertTrue(self.swept())
+
+    def check_only_good_copy(self, suffix):
+        self.move_aside(" (1)")
+        self.seed(self.plain + suffix, b"wrong")
+        code, out, err = self.sf("free")
+        self.assertEqual(code, 0, out + err)
+        self.assertTrue(any(self.sha in path and data == b"alpha" for path, data in self.files.items()))
+        self.assertNotIn("delete them", err)
+        self.assertNotIn("nothing needs", err)
+        self.assertIn("keep every copy", err)
+        self.assertIn("status --verify --deep", err)
+
+    def test_preserve_numbered_copy_beside_a_damaged_plain_file(self):
+        self.check_only_good_copy("")
+        code, out, err = self.sf("status", "--verify", "--deep")
+        self.assertNotEqual(code, 0, out + err)
+        self.assertIn("PROBLEM", out + err)
+
+    def test_preserve_numbered_copy_beside_a_damaged_tombstone(self):
+        self.check_only_good_copy(".gc-deadbeef")
+        code, out, err = self.sf("status", "--verify", "--deep")
+        self.assertNotEqual(code, 0, out + err)
+        self.assertIn("PROBLEM", out + err)
+
+    def test_a_dup_move_that_did_not_land_is_retried(self):
+        self.refused(".dup-0000aaaa-7")
+
+    def test_a_numbered_move_that_did_not_land_is_retried(self):
+        self.refused(" (1)", "--json")
+
+    def test_an_unconfirmed_aside_is_retried_before_the_week_is_out(self):
+        other = self.plain + " (1)"
+        self.seed(other, b"alpha")
+        self.stub.faults["rename_lost"] = " (1)"
+        code, out, err = self.sf("free")
+        self.assertIn(other, self.files)
+        self.assertFalse(self.swept())
+        self.assertEqual(code, 1, out + err)
+        self.ok("free")
+        self.assertNotIn(other, self.files)
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+
+    def test_a_lost_reply_after_the_move_is_not_a_failed_rescue(self):
+        suffix = ".dup-0000aaaa-7"
+        self.move_aside(suffix)
+        self.stub.faults["rename_answer_lost"] = suffix
+        code, out, err = self.sf("free")
+        self.assertNotIn("rename_answer_lost", self.stub.faults)
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("verified 1 object", err)
+        self.assertTrue(self.swept())
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+
+    def test_a_move_that_lands_numbered_is_not_a_rescue(self):
+        suffix = ".dup-0000aaaa-7"
+        self.move_aside(suffix)
+        self.stub.faults["rename_lands_copy"] = suffix
+        code, out, err = self.sf("free")
+        self.assertNotIn(self.plain, self.files)
+        self.assertFalse(self.swept())
+        self.assertEqual(code, 1, out + err)
+        self.assertIn(b"alpha", self.files.values())
+        self.ok("free")
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+
+    def concurrent(self, other):
+        copy = self.move_aside(" (1)")
+        real = self.store.client.rename_entry_result
+
+        def restore(repo, path, new_name):
+            if path == copy:
+                self.seed(self.plain, other)
+            return real(repo, path, new_name)
+
+        with patch.object(self.store.client, "rename_entry_result", restore):
+            return self.sf("free")
+
+    def test_a_concurrent_restoration_is_verified_without_credit_for_the_rename(self):
+        code, out, err = self.concurrent(b"alpha")
+        self.assertEqual(code, 0, out + err)
+        self.assertEqual(self.files.get(self.plain), b"alpha")
+        self.assertIn("verified 1 object", err)
+        self.assertNotIn("gave 1 object", err)
+
+    def test_a_different_file_of_the_same_size_under_the_plain_name_is_not_proof(self):
+        code, out, err = self.concurrent(b"wrong")
+        self.assertEqual(self.files.get(self.plain), b"wrong")
+        self.assertEqual(code, 1, out + err)
+        self.assertFalse(self.swept())
+        self.assertIn(b"alpha", self.files.values())
+
+    def test_auto_stops_before_quarantining_anything_else_on_an_unproved_move(self):
+        from git_remote_seafile.blob import overlay_hk as hk
+        self.ok("delete", "b.txt", "--yes")
+        self.stub.clock += 100 * 86400
+        copy = self.move_aside(".dup-0000aaaa-7")
+        self.stub.faults["rename_lost"] = ".dup-"
+        run = hk.Housekeeper(self.store, "m1", mode="auto", local_now=self.now)
+        report = run.report()
+        self.assertIn(hashlib.sha256(b"bravo").hexdigest(), report.due)
+        self.assertIn("could not confirm", report.refused)
+        self.assertFalse(run.swept)
+        self.assertFalse(report.tombstoned)
+        self.assertFalse(report.deleted)
+        self.assertEqual(self.files.get(copy), b"alpha")
+        self.assertFalse(self.swept())
 
 
 class TheStagingFolderIsSeen(_Left):

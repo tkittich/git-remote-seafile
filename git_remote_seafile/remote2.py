@@ -2,15 +2,17 @@
 
 ``repolog`` is the log itself.  This module is what the git remote helper does with it: it reads the
 head, refuses one that went backwards from what this clone has seen, advertises the refs the head
-holds, and names the packs the head lists so that ``fetch`` downloads exactly those.  Nothing here writes
-to the server.
+holds, and names the packs the head lists so that ``fetch`` downloads exactly those.  Only accepting a rollback writes to the server, to restart retention.
 """
 
 from __future__ import annotations
 
 import json
 import os
+import re
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -27,13 +29,13 @@ _SEEN_FILE = "seafile-log-seen.json"
 def _clone_dir() -> "Path | None":
     """This clone's ``.git``, or ``None`` outside one (``git ls-remote <url>`` has no clone to remember in)."""
     try:
-        return get_git_dir()
+        return get_git_dir(common=True)
     except GitError as exc:
         from .snapshot.gitrun import repository_at
 
+        if os.environ.get("GIT_DIR"):          # the working folder need not be inside this repository
+            raise repolog.LogError(f"git cannot read the repository here, so whether the log went back cannot be checked: {exc}") from exc
         if repository_at(Path.cwd()):          # there is one and git will not read it
-            if os.environ.get("GIT_DIR"):          # git handed it to us: it is the clone this run is for, and going on would drop the rollback check without a word
-                raise repolog.LogError(f"git cannot read the repository here, so whether the log went back cannot be checked: {exc}") from exc
             # otherwise it is only the folder the command was typed in (``git ls-remote <url>`` from another account's checkout): not a reason to stop
             sys.stderr.write("Note: git will not read the repository in this folder, so nothing it has seen is compared with the log.\n")
         return None          # no clone: nothing to remember, and nothing to compare with
@@ -59,28 +61,96 @@ def _read_seen(path: Path) -> dict[str, Any]:
     return data
 
 
-def load_seen(git_dir: Path, repo_id: str, repo_path: str) -> "tuple[int, str] | None":
-    """The ``(number, id)`` of the newest log head this clone has seen for this repository."""
-    value = _read_seen(git_dir / _SEEN_FILE).get(_key(repo_id, repo_path))
-    if value is None:
+def _value(data: dict[str, Any], key: str, path: Path) -> tuple[int, str] | None:
+    if key not in data:
         return None
-    if not (isinstance(value, list) and len(value) == 2 and isinstance(value[0], int) and isinstance(value[1], str)):
-        raise repolog.LogError(f"{git_dir / _SEEN_FILE} holds a value this version does not write for this repository")
+    value = data[key]
+    if not (isinstance(value, list) and len(value) == 2 and type(value[0]) is int and value[0] >= 0
+            and isinstance(value[1], str) and re.fullmatch("[0-9a-f]{64}", value[1])):
+        raise repolog.LogError(f"{path} holds a value this version does not write for this repository")
     return value[0], value[1]
+
+
+def _observed(path: Path, data: dict[str, Any], key: str) -> tuple[int, str] | None:
+    """Earlier candidates recorded observations in each linked worktree separately.
+
+    Never silently prefer a lower common mark or overwrite evidence in another
+    worktree. A legacy disagreement needs reconciliation before acceptance too.
+    """
+    common = _value(data, key, path)
+    try:
+        worktrees = list((path.parent / "worktrees").iterdir())
+    except FileNotFoundError:
+        return common
+    for folder in worktrees:
+        legacy = folder / _SEEN_FILE
+        old = _value(_read_seen(legacy), key, legacy)
+        if old is not None and (common is None or old[0] > common[0] or (old[0] == common[0] and old != common)):
+            raise repolog.LogError(
+                f"A linked worktree has a newer or conflicting log record in {legacy}. "
+                f"Preserve both records and compare the verified history with {path} before continuing"
+            )
+    return common
+
+
+def load_seen(git_dir: Path, repo_id: str, repo_path: str) -> tuple[int, str] | None:
+    """The newest log head this clone has seen for this repository."""
+    path = git_dir / _SEEN_FILE
+    return _observed(path, _read_seen(path), _key(repo_id, repo_path))
+
+
+_CHANGED = "This clone's record changed during rollback acceptance. Check the repository again before accepting."
+
+
+def _record(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head | None, *, accepting: tuple[int, str] | None = None, advertising: bool = False) -> None:
+    # One lock per dictionary, not per remote. Keep the inode across replacements and
+    # let the kernel release the lock even if the helper is killed during the write.
+    from .blob import cache
+
+    path = git_dir / _SEEN_FILE
+    key = _key(repo_id, repo_path)
+    with (git_dir / (_SEEN_FILE + ".lock")).open("a+b") as lock:
+        deadline = time.monotonic() + 5
+        while True:
+            try:
+                cache._try_lock(lock.fileno())
+                break
+            except (PermissionError, BlockingIOError) as exc:
+                if time.monotonic() >= deadline:
+                    raise repolog.LogError(f"could not lock {path} to record this clone's log head ({exc})") from exc
+                time.sleep(0.02)
+        data = _read_seen(path)
+        old = _observed(path, data, key)
+        if accepting is not None:
+            if old != accepting:
+                raise repolog.LogError(_CHANGED)
+        elif old is not None and head is not None:
+            if old[0] == head.seq and old[1] != head.digest:
+                raise repolog.LogRolledBack(f"this clone has already seen a different log entry at {head.seq}")
+            if advertising and old[0] > head.seq:
+                raise repolog.LogRolledBack(f"this clone has seen entry {old[0]} since this listing began. Retry the fetch")
+            if old[0] >= head.seq:
+                return
+        if head is None:
+            assert accepting is not None
+            del data[key]
+        else:
+            data[key] = [head.seq, head.digest]
+        temp = tempfile.NamedTemporaryFile(dir=git_dir, prefix=_SEEN_FILE + ".", suffix=".tmp", delete=False)
+        try:
+            with temp:
+                temp.write(json.dumps(data, sort_keys=True).encode("ascii"))
+                temp.flush()
+                os.fsync(temp.fileno())
+            os.replace(temp.name, path)
+        except OSError:
+            Path(temp.name).unlink(missing_ok=True)
+            raise
 
 
 def remember_seen(git_dir: Path, repo_id: str, repo_path: str, head: repolog.Head) -> None:
     """Record *head* as seen, never replacing a newer one."""
-    path = git_dir / _SEEN_FILE
-    data = _read_seen(path)
-    key = _key(repo_id, repo_path)
-    old = data.get(key)
-    if isinstance(old, list) and old and isinstance(old[0], int) and old[0] > head.seq:
-        return
-    data[key] = [head.seq, head.digest]
-    temp = path.with_name(f"{_SEEN_FILE}.{os.getpid()}.tmp")
-    temp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8", newline="\n")
-    os.replace(temp, path)
+    _record(git_dir, repo_id, repo_path, head)
 
 
 def remember_head(helper: Any, head: repolog.Head) -> None:
@@ -90,18 +160,6 @@ def remember_head(helper: Any, head: repolog.Head) -> None:
         remember_seen(git_dir, helper.repo_id, helper.repo_path, head)
 
 
-def forget_seen(git_dir: Path, repo_id: str, repo_path: str) -> bool:
-    """Make this clone accept whatever the log holds now (``accept-rollback``).  ``True`` if it remembered something."""
-    path = git_dir / _SEEN_FILE
-    data = _read_seen(path)
-    if data.pop(_key(repo_id, repo_path), None) is None:
-        return False
-    temp = path.with_name(f"{_SEEN_FILE}.{os.getpid()}.tmp")
-    temp.write_text(json.dumps(data, sort_keys=True), encoding="utf-8", newline="\n")
-    os.replace(temp, path)
-    return True
-
-
 def read_log(helper: Any) -> "repolog.Head | None":
     """The repository's log head, or ``None`` for a repository that has none (format 1, or nothing yet).
 
@@ -109,11 +167,11 @@ def read_log(helper: Any) -> "repolog.Head | None":
     """
     client, repo_id, repo_path = helper.client, helper.repo_id, helper.repo_path
     head = repolog.read_head(client, repo_id, repo_path)
-    if head is not None and head.seq < 0:
-        material = repolog.void_with_material(client, repo_id, repo_path)
-        if material:
-            raise repolog.LogDamaged(f"the log of {repo_path} has no entry that can be read, and {material} is there: this is not an empty repository. "
-                                     "Run `git-remote-seafile upgrade <url>` again (it finishes what a stopped upgrade began)")
+    if head is not None and (problem := repolog.ambiguous_tail(head)):
+        if head.seq < 0 or os.environ.get("SEAFILE_STRICT_REFS") == "1":
+            raise repolog.LogDamaged(problem)
+        sys.stderr.write(f"Warning: serving an older state for recovery only. {problem}\n")
+        sys.stderr.flush()
     if head is None:
         later, aside = repolog.signs_of_a_log(client, repo_id, repo_path)
         if later:
@@ -138,32 +196,54 @@ def accept_rollback(helper: Any) -> str:
     if seen is None:
         return "This clone has not seen this repository's log: there is nothing to accept."
     head = repolog.read_head(helper.client, helper.repo_id, helper.repo_path)
-    forget_seen(git_dir, helper.repo_id, helper.repo_path)
-    if head is None or head.seq < 0:
+    if head is None:
+        _record(git_dir, helper.repo_id, helper.repo_path, None, accepting=seen)
         return f"This clone had seen entry {seen[0]}; the repository has no log now, and this clone accepts that."
-    remember_seen(git_dir, helper.repo_id, helper.repo_path, head)
+    repolog.require_resolved(head)          # acceptance cannot make an unreadable tail safe
     text = f"This clone had seen entry {seen[0]}; the repository is at entry {head.seq}, and this clone accepts that."
-    if head.state.retired:
-        # Design 3.6.8: the first entry after a restore records every retired list as added now, so the month starts again (a restore keeps file times, and a
-        # restored list could otherwise look old enough at once).
+    eligible = sum(r.kind != "damaged" for r in head.state.retired)
+    accepted = head
+    if eligible:
         from dataclasses import replace
 
-        def restart(state: "repolog.State | None", seq: int) -> "repolog.State":
+        def restart(state: repolog.State | None, seq: int) -> repolog.State:
+            # started_from pins the digest. This also excludes a newer entry on top
+            # of it, including an unchanged state written under a different number.
+            if seq != head.seq + 1 or state != head.state:
+                raise repolog.LogError("the repository changed during rollback acceptance")
+            if load_seen(git_dir, helper.repo_id, helper.repo_path) != seen:
+                raise repolog.LogError(_CHANGED)
             assert state is not None
-            # a list that was being deleted goes back to waiting its month: the restored library may name files it lists
-            return replace(state, retired=tuple(replace(r, since=seq, kind="removed" if r.kind == "deleting" else r.kind) for r in state.retired))
+            # A restore keeps file times. Even a replacement must wait its month,
+            # while a damaged list never authorizes deletion (design 3.6.8).
+            return replace(state, retired=tuple(r if r.kind == "damaged" else replace(r, since=seq, kind="removed") for r in state.retired))
 
         try:
-            won = repolog.commit(helper.client, helper.repo_id, helper.repo_path, restart, started_from=repolog.start_of(head))
-            text += f" The month of {len(head.state.retired)} retired list(s) starts again at entry {won.seq}."
-        except (repolog.LogError, SeafileAPIError, OSError) as exc:          # scan V12: a warning with exit 0, and a later gc deletes what the restored library needs
-            raise repolog.PartlyDone(f"{text} The month of the retired lists could not be restarted ({exc}); an account that can write should run this command too, "
-                                     "or a gc may delete old files that the restored library still needs") from exc
+            accepted = repolog.commit(helper.client, helper.repo_id, helper.repo_path, restart, started_from=repolog.start_of(head))
+            text += f" The month of {eligible} retired list(s) starts again at entry {accepted.seq}."
+        except (repolog.LogError, SeafileAPIError, OSError) as exc:
+            raise repolog.LogError(f"The month of the retired lists could not be restarted ({exc}). This clone has not accepted the rollback. "
+                                   "An account that can write should restart the wait before gc runs") from exc
+    try:
+        _record(git_dir, helper.repo_id, helper.repo_path, accepted, accepting=seen)
+    except (repolog.LogError, OSError) as exc:
+        if eligible:
+            raise repolog.PartlyDone(f"The month restarted at entry {accepted.seq}, but this clone could not record its acceptance ({exc})") from exc
+        raise
     return text
 
 
 def list_refs(helper: Any, head: repolog.Head, for_push: bool = False) -> None:
-    """Write the ref advertisement for *head* (what ``list`` answers), then remember the head as seen."""
+    """Check and record the observation before sending any part of the listing."""
+    git_dir = _clone_dir()
+    if not for_push and (problem := repolog.ambiguous_tail(head)) and (git_dir is not None or os.environ.get("GIT_DIR")):
+        # A concurrent writer can create a tag after even the last empty ref
+        # scan. Git only identifies a clone *after* list, too late to allow it.
+        raise repolog.LogDamaged(f"{problem}. An older listing could remove local refs. Only inspect the listing outside a Git repository")
+    # Between read_log and list another helper may have published a tag.
+    # Even the blank terminator of a stale list can let Git prune that tag.
+    if git_dir is not None and head.seq >= 0:
+        _record(git_dir, helper.repo_id, helper.repo_path, head, advertising=True)
     state = head.state
     refs = dict(sorted(state.refs.items()))
     helper._refs_cache = dict(refs)
@@ -179,9 +259,6 @@ def list_refs(helper: Any, head: repolog.Head, for_push: bool = False) -> None:
         out.write(f"@{state.head} HEAD\n")
     out.write("\n")
     out.flush()
-    git_dir = _clone_dir()
-    if git_dir is not None and head.seq >= 0:
-        remember_seen(git_dir, helper.repo_id, helper.repo_path, head)
 
 
 def listed_packs(helper: Any, head: repolog.Head) -> "tuple[str, dict[str, dict[str, Any]], dict[str, str]]":

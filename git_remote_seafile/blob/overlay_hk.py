@@ -75,6 +75,7 @@ class Report:
     refused_deletes: int = 0                 # deletes the server refused (each is in ``notes``): ``free`` must not end in "nothing is due" and exit 0
     keep: "frozenset[str]" = frozenset()                    # the objects the proved keep set holds (the audit of slice 3a drops a tombstone whose object is in it)
     tombstoned: "list[str]" = field(default_factory=list)   # slice 2: objects renamed to ``<sha>.gc-<run>`` this run (before the rescue)
+    still_present: "set[str]" = field(default_factory=set)  # settled under both names, possibly an adopted copy
     rescued: "list[str]" = field(default_factory=list)      # ... and renamed back because a reading names them
     adopted: "list[str]" = field(default_factory=list)      # ... tombstones of a provably dead run taken over
     dropped: bool = False                                    # objects of the batch were gone by the time of the settle: another run took them

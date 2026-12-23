@@ -135,6 +135,15 @@ def _listed_names(client: SeafileClient, repo_id: str, base: str, state: repolog
     return out
 
 
+def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.Head) -> Callable[[], None]:
+    """A restore between requests invalidates the decision even inside one folder (R13-01)."""
+    def check() -> None:
+        current = repolog.writer_head(client, repo_id, base)
+        repolog.check_not_rolled_back(client, repo_id, base, current, (observed.seq, observed.digest))
+
+    return check
+
+
 def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, now: "float | None" = None,
            say: Callable[[str], None] = lambda text: None, folders: bool = True) -> None:
     """Delete what retired lists name once they are old enough, and drop a list only after a fresh listing shows everything it named gone.
@@ -200,6 +209,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     live_objects: "set[str] | None" = None
     settled: "dict[str, set[str]]" = {}          # list -> names that need no delete (left alone on purpose)
     batches: "dict[str, list[str]]" = {}          # folder -> the file names to delete from it, sent a folder at a time
+    check = _recheck(client, repo_id, base, marked)
     for item in work:
         settled[item.name] = set()
         for name in lists[item.name]:
@@ -232,14 +242,12 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
                 settled[item.name].add(name)
                 continue
             if name.endswith("/"):
-                if _delete(client, repo_id, f"{base}/{name}", report):
+                if _delete(client, repo_id, f"{base}/{name}", report, before=check):
                     report.deleted += 1
             else:
                 folder, _, last = f"{base}/{name}".rpartition("/")
                 batches.setdefault(folder, []).append(last)
-    started = repolog.start_of(marked)
-    report.deleted += _delete_batches(client, repo_id, batches, report,
-                                      before=lambda: repolog.check_not_rolled_back(client, repo_id, base, repolog.read_head(client, repo_id, base), started) if started else None)          # design 3.6.8: between batches
+    report.deleted += _delete_batches(client, repo_id, batches, report, before=check)
     # A fresh listing of each folder touched decides what is gone.
     listings: "dict[str, set[str] | None]" = {}          # None: the folder could not be listed, so every name in it counts as still there
 
@@ -272,13 +280,13 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         return replace(parent, retired=tuple(r for r in parent.retired if r.name not in done), taken_in=tuple(t for t in parent.taken_in if t not in emptied))
 
     try:
-        repolog.commit(client, repo_id, base, drop, started_from=repolog.start_of(marked))
+        dropped = repolog.commit(client, repo_id, base, drop, started_from=repolog.start_of(marked))
     except repolog.OutcomeUnknown as exc:
         report.note(str(exc))
         return
     for item in finished:
         report.forgotten += 1
-        if not _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{item.name}", report):
+        if not _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{item.name}", report, before=_recheck(client, repo_id, base, dropped)):
             report.note(f"the list file {item.name} could not be deleted; the sweep removes it once the floor has passed it")
     say(f"Forgot {report.forgotten} retired list(s), deleted {report.deleted} file(s).")
 
@@ -298,10 +306,10 @@ def _delete_batches(client: SeafileClient, repo_id: str, batches: "dict[str, lis
             report.note(f"{folder} could not be listed ({exc}); nothing in it was deleted in this run")
             continue
         wanted = [n for n in leaves if n in files]
-        if before is not None:
-            before()                                        # a library put back under this run stops it here (LogRolledBack)
         for start in range(0, len(wanted), DELETE_BATCH):
             chunk = wanted[start:start + DELETE_BATCH]
+            if before is not None:
+                before()
             try:
                 client.batch_delete_files(repo_id, folder, chunk)
                 sent += len(chunk)
@@ -310,8 +318,10 @@ def _delete_batches(client: SeafileClient, repo_id: str, batches: "dict[str, lis
     return sent
 
 
-def _delete(client: SeafileClient, repo_id: str, path: str, report: "Report") -> bool:
+def _delete(client: SeafileClient, repo_id: str, path: str, report: "Report", *, before: "Callable[[], None] | None" = None) -> bool:
     """Delete one file, or one ``refs.pre2-`` folder; ``True`` when it is gone (a name that was already gone counts).  A delete that fails is said in *report*, once."""
+    if before is not None:
+        before()          # outside the delete error handler: rollback stops the entire run
     try:
         if path.endswith("/"):
             client.delete_entry(repo_id, path.rstrip("/"))
@@ -336,7 +346,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
     if _listed_names(client, repo_id, base, head.state) is None:
         report.note("a retired list could not be read, so nothing was forgotten or swept in this run")
         return
-    _sweep_lost_entries(client, repo_id, base, head.top, report)          # needs no floor and no clock: a copy of a lost race is never read
+    _sweep_lost_entries(client, repo_id, base, head.top, report, before=_recheck(client, repo_id, base, head))          # needs no floor and no clock: a copy of a lost race is never read
     clocks = _Clocks.read(client, now)
     low = max(0, head.seq - SWEEP_WINDOW)
     if clocks.server == float("-inf"):          # only a floor raised earlier still stands
@@ -376,6 +386,7 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         return
     for names in lists.values():
         retired_names |= set(names)          # whole repository paths: `payload/objects/ab/<sha>` is not `payload2/ab/<sha>` (round 12, P2-1: class P)
+    check = _recheck(client, repo_id, base, head)
     for entry in client.list_dir(repo_id, f"{base}/objects/pack2", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
         match = _START.search(numbering.original_of(name) or name)          # ``<pack> (1).idx``: what a retried upload leaves; judged by the upload it copies
@@ -384,22 +395,22 @@ def sweep(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *
         if match is None and _OLD_NAME_COPY.fullmatch(numbering.original_of(name) or ""):
             # ``pack-<hash> (1).pack``: a numbered copy of what ``upgrade`` copied under the old name (a lost answer on the copy, two upgrades at once).  No entry or list ever names a
             # numbered name, and no reader opens one, so it is judged by nothing but what it is (round 12, P2-11: it carried no start number, so the sweep above never took it).
-            if _delete(client, repo_id, f"{base}/objects/pack2/{name}", report):
+            if _delete(client, repo_id, f"{base}/objects/pack2/{name}", report, before=check):
                 report.swept += 1
             continue
         if not match:
             continue
-        if guard <= int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}", report):
+        if guard <= int(match.group(1)) < head.state.floor and _delete(client, repo_id, f"{base}/objects/pack2/{name}", report, before=check):
             report.swept += 1
-    _sweep_large_files(client, repo_id, base, head.state, retired_names, report, guard)
+    _sweep_large_files(client, repo_id, base, head.state, retired_names, report, guard, before=check)
     if folders:          # a folder is deleted whole: not by an account that may not see all of the library (W15; round 4, F3)
-        _sweep_temporaries(client, repo_id, base, head.state.floor, report)
+        _sweep_temporaries(client, repo_id, base, head.state.floor, report, before=check)
 
 
 _NUMBERED_ENTRY = re.compile(r"(\d{10}) \([1-9][0-9]*\)")
 
 
-def _sweep_lost_entries(client: SeafileClient, repo_id: str, base: str, top: int, report: Report) -> None:
+def _sweep_lost_entries(client: SeafileClient, repo_id: str, base: str, top: int, report: Report, *, before: "Callable[[], None] | None" = None) -> None:
     """Delete ``0000000012 (1)``: the copy a writer leaves in the log when it lost the race for entry 12 (round 12, P1-10).  No reader opens a numbered name and no list names one, and the
     plain entry it copies is there (a number above the head is left alone).  Only the newest two folders are looked at: a lost race is at the head."""
     shard = top // repolog.SHARD_SIZE
@@ -413,7 +424,7 @@ def _sweep_lost_entries(client: SeafileClient, repo_id: str, base: str, top: int
         names = {str(e.get("name", "")) for e in found or [] if isinstance(e, dict) and e.get("type") != "dir"}
         for name in sorted(names):
             match = _NUMBERED_ENTRY.fullmatch(name)
-            if match and match.group(1) in names and int(match.group(1)) <= top and _delete(client, repo_id, f"{folder}/{name}", report):
+            if match and match.group(1) in names and int(match.group(1)) <= top and _delete(client, repo_id, f"{folder}/{name}", report, before=before):
                 report.swept += 1
 
 
@@ -423,7 +434,7 @@ def _sweep_lost_entries(client: SeafileClient, repo_id: str, base: str, top: int
 _TEMPORARY = re.compile(r"(\d+)-[0-9a-zA-Z._-]+")
 
 
-def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: int, report: Report) -> None:
+def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: int, report: Report, *, before: "Callable[[], None] | None" = None) -> None:
     """Delete the temporaries of a copy that did not finish (``payload2.copy_under_new_names``) whose start is below the floor: no entry can name a file in one, and the name is never used again."""
     folder_path = f"{base}/{payload2.TEMP_FOLDER}"
     try:
@@ -436,11 +447,11 @@ def _sweep_temporaries(client: SeafileClient, repo_id: str, base: str, floor: in
         match = _TEMPORARY.fullmatch(numbering.original_of(name) or name)          # a numbered copy goes by the rule of the upload it copies
         if not match or int(match.group(1)) >= floor:
             continue
-        if _delete(client, repo_id, f"{folder_path}/{name}" + ("/" if entry.get("type") == "dir" else ""), report):
+        if _delete(client, repo_id, f"{folder_path}/{name}" + ("/" if entry.get("type") == "dir" else ""), report, before=before):
             report.swept += 1
 
 
-def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report, guard: int = 0) -> None:
+def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "repolog.State", retired_names: "set[str]", report: Report, guard: int = 0, *, before: "Callable[[], None] | None" = None) -> None:
     """Delete large-file uploads and index files that no entry names and that started below the floor (3.6.6)."""
     try:
         named = {n for names in payload2.read_listing(client, repo_id, base, state.indexes).names.values() for n in names}
@@ -457,14 +468,14 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
             parsed = payload2.parse_name(numbering.original_of(name) or name)
             if parsed is None or name in named or f"{payload2.FOLDER}/{prefix}/{name}" in retired_names or entry.get("type") == "dir":
                 continue
-            if guard <= parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}", report):
+            if guard <= parsed[1] < state.floor and _delete(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}/{name}", report, before=before):
                 report.swept += 1
     live_lists = {i.name for i in state.indexes} | {r.name for r in state.retired} | ({state.seen.name} if state.seen else set())          # a list file the head names (an index, any retired list) is never swept
     for entry in client.list_dir(repo_id, f"{base}/{lists2.FOLDER}", fresh=True):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
         match = re.fullmatch(r"(?:index|removed|replaced|retired|damaged|deleting|seen)-(\d+)-[0-9a-f]{8}", numbering.original_of(name) or name)
         if match and name not in live_lists and f"{lists2.FOLDER}/{name}" not in retired_names and guard <= int(match.group(1)) < state.floor \
-                and _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{name}", report):
+                and _delete(client, repo_id, f"{base}/{lists2.FOLDER}/{name}", report, before=before):
             report.swept += 1
 
 

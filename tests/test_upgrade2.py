@@ -79,6 +79,53 @@ class UpgradeCase(unittest.TestCase):
         format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/heads/main", "refs/heads/side", "refs/tags/v1"])
 
 
+class RepairTypeTests(UpgradeCase):
+    def _restore_pack(self, retired):
+        self.client.upload_file(self.rid, f"{REPO}/refs/heads", "tree", (self.sha("HEAD^{tree}") + "\n").encode(), replace=True)
+        self.upgrade()
+        if retired:
+            gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10**12, max_pack_bytes=None, say=lambda t: None)
+            self.assertTrue(self.head().state.retired)
+        for pack in self.head().state.packs:
+            del self.files[f"{REPO}/objects/pack2/{pack.name}"]
+        done = run_helper(["repair", URL], self.src, self.env, check=False)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+        self.assertIn("do not name commits", done.stdout + done.stderr)
+        self.assertEqual(self.head().state.broken, ("refs/heads/tree",))
+
+    def test_local_pack_cannot_repair_a_tree_branch(self):
+        self._restore_pack(False)
+
+    def test_retired_pack_cannot_repair_a_tree_branch(self):
+        self._restore_pack(True)
+
+    def test_repair_preserves_non_commit_branch_diagnosis_until_replaced(self):
+        from git_remote_seafile import doctor2, repair2
+
+        run_git(["tag", "-a", "annotated", "-m", "annotation"], self.src, self.env)
+        format1.push(self.client, self.rid, REPO, self.src, self.env, ["refs/tags/annotated"])
+        for name, rev in [("heads/tree", "HEAD^{tree}"), ("heads/blob", "HEAD:README.txt"),
+                          ("heads/tag", "annotated"), ("tags/tree", "HEAD^{tree}")]:
+            folder, leaf = name.split("/")
+            self.client.upload_file(self.rid, f"{REPO}/refs/{folder}", leaf, (self.sha(rev) + "\n").encode(), replace=True)
+        self.upgrade()
+        args = self.client, self.rid, REPO
+        invalid = ("refs/heads/blob", "refs/heads/tag", "refs/heads/tree")
+        self.assertEqual(self.head().state.broken, invalid)
+        before = self.head().seq
+        for dry in (False, True):
+            result = repair2.repair(*args, dry_run=dry)
+            self.assertFalse(result.succeeded)
+            self.assertIn("do not name commits", result)
+            self.assertEqual(self.head().state.broken, invalid)
+            self.assertEqual(self.head().seq, before)
+            self.assertTrue(any(level == "warn" and "invalid branch targets" in text and "refs/heads/tree" in text for level, text in doctor2.check(*args)))
+        run_git(["push", "--force", "origin", *("main:" + n for n in invalid)], self.src, self.env)
+        self.assertTrue(repair2.repair(*args).succeeded)
+        self.assertFalse(self.head().state.broken)
+        run_git(["clone", "--mirror", URL, str(self.work / f"mirror-{self.tag}")], self.src, self.env)
+
+
 class SetAsideByAnOldCleanup(UpgradeCase):
     """0.10's cleanup moved what no ref reached to ``objects/aside/``; a branch brought back afterwards is still whole there."""
 
@@ -286,6 +333,17 @@ class UpgradeTests(UpgradeCase):
         self.assertTrue(any("already missing objects" in line for line in said))
         self.assertTrue(any(p.startswith(f"{REPO}/refs/") for p in self.files), "nothing was moved: the old refs are still where they were")
         self.assertFalse(any(p.startswith(f"{REPO}/log/") for p in self.files))
+
+
+class CaseTwinsOfOneSource(UpgradeCase):
+    def test_two_names_the_old_repository_already_holds_both_keep_their_names(self):
+        main, side = self.sha("main"), self.sha("side")
+        key = next(path for path in self.files if path.endswith("refs/heads/main"))
+        self.files[key[:-4] + "Main"] = (side + "\n").encode()          # a Linux client can push both
+        self.upgrade()
+        refs = self.head().state.refs
+        self.assertEqual((refs.get("refs/heads/main"), refs.get("refs/heads/Main")), (main, side), refs)
+        self.assertEqual([name for name in refs if "from-old-client" in name], [])
 
 
 class RerunTests(UpgradeCase):
@@ -708,38 +766,56 @@ class DeadEndTests(UpgradeCase):
         self.assertIn("recorded as broken", said)
         self.assertTrue(self.head().state.broken)
 
-    def test_a_damaged_first_entry_is_finished_by_upgrading_again(self):
+    def test_a_damaged_first_entry_blocks_repeating_an_upgrade(self):
         self.upgrade()
-        [entry] = [p for p in self.files if p.startswith(f"{REPO}/log/")]
-        self.files[entry] = b"damaged on the way\n"
+        entry = repolog.entry_path(REPO, 0)
+        valid = self.files[entry]
+        self.files[entry] = b"damaged"
+        snapshot = self.files.copy()
+        from git_remote_seafile import upgrade2
+        with self.assertRaisesRegex(upgrade2.UpgradeError, "unreadable final log"):
+            upgrade2.describe(self.client, self.rid, REPO)
         listing = run_git(["ls-remote", "origin"], self.src, self.env, check=False)
-        self.assertIn("upgrade <url>", listing.stderr)
-        again = self.upgrade()
-        self.assertNotIn("nothing to do", again.stdout)
+        self.assertIn("unreadable final log", listing.stderr)
+        again = self.upgrade(check=False)
+        self.assertNotEqual(again.returncode, 0)
+        self.assertIn("unreadable final log", again.stderr + again.stdout)
+        self.assertEqual(self.files, snapshot)
+        self.files[entry] = valid
         self.assertEqual(run_git(["ls-remote", "origin"], self.src, self.env, check=False).returncode, 0)
         self.assertIn("refs/heads/main", self.head().state.refs)
 
-    def test_doctor_names_the_command_that_finishes_a_stopped_upgrade_and_it_does(self):
+    def test_doctor_reports_the_damaged_log_until_verified_restore(self):
         from git_remote_seafile import doctor2
         self.upgrade()
-        [entry] = [p for p in self.files if p.startswith(f"{REPO}/log/")]
-        self.files[entry] = b"damaged on the way\n"
+        entry = repolog.entry_path(REPO, 0)
+        valid = self.files[entry]
+        self.files[entry] = b"damaged"
         said = doctor2.check(self.client, self.rid, REPO)
-        self.assertTrue(any(level == "FAIL" and "git-remote-seafile upgrade" in text for level, text in said), said)
-        self.upgrade()
+        self.assertTrue(any(level == "FAIL" and "unreadable final log" in text for level, text in said), said)
+        self.files[entry] = valid
         self.assertFalse([t for level, t in doctor2.check(self.client, self.rid, REPO) if level == "FAIL"])
 
-    def test_a_first_push_whose_entry_was_damaged_is_followed_by_the_next_push(self):
+    def test_first_push_damage_is_not_hidden_by_a_fresh_writer(self):
         url = "seafile://testlib/brand-new"
         run_git(["push", url, "main"], self.src, self.env)
         entry = repolog.entry_path("/brand-new", 0)
-        self.files[entry] = b"damaged on the way\n"
-        for seen in (self.src / ".git").glob("seafile-log-seen*"):          # as a machine that never read the entry
-            seen.unlink()
-        commit_file(self.src, "later.txt", "later\n", "later", self.env)
-        run_git(["push", url, "main"], self.src, self.env)
-        self.assertIn("refs/heads/main", repolog.read_head(self.client, self.rid, "/brand-new").state.refs)
+        self.files[entry] = b"damaged"
+        from git_remote_seafile import remote2
+        from types import SimpleNamespace
+        from unittest.mock import patch
 
+        helper = SimpleNamespace(client=self.client, repo_id=self.rid, repo_path="/brand-new")
+        with patch.object(remote2, "_clone_dir", return_value=None), patch.dict("os.environ", SEAFILE_STRICT_REFS="0"):
+            with self.assertRaisesRegex(repolog.LogDamaged, "unreadable final log"):
+                remote2.read_log(helper)
+        fresh = init_repo(self.work / "fresh-after-damage", self.env)
+        commit_file(fresh, "later.txt", "later", "later", self.env)
+        before = self.files.copy()
+        result = run_git(["push", url, "main"], fresh, self.env, check=False)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("unreadable final log", result.stderr)
+        self.assertEqual(self.files, before)
 
     def test_a_vault_with_more_names_than_one_list_file_holds_upgrades(self):
         """Every list file is split (round 4, F2): a model of the 64 MiB wall at a small scale."""

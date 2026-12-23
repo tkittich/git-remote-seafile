@@ -12,7 +12,21 @@ from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Sessio
                               require_write, session_of)
 from .cli_common import (EXIT_PARTIAL, Machine, Printer, _ask, _candidates, _quote, _show_wait, _size, _what)
 from .cli_put import (_is_place)
-from .cli_read import (_resolve)
+from .cli_read import _resolve, paths_under
+
+
+def _delete_paths(m: Machine, entry: dict[str, Any], view: dict[str, Any], folders: dict[str, int], requested: list[str]) -> list[str]:
+    """Resolve every path before changing the store. Only files are eligible."""
+    known: "dict[str, Any]" = {**dict.fromkeys(folders), **view}
+    paths: "list[str]" = []
+    for typed in requested:
+        tgt = _resolve(m, entry, known, typed)
+        if tgt.name == "" or _is_place(tgt.name):
+            raise Refusal("whole-place", f"{typed} is the top of a place: name what to delete", "sfblob ls   (lists what is stored)")
+        if not paths_under(view, tgt.name):
+            raise Refusal("empty-folder", f"{typed} has no files to delete. Folder metadata stays in the store")
+        paths.append(tgt.name)
+    return paths
 
 
 def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
@@ -21,16 +35,11 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     require_write(store)
     writer = sess.writer
     st = writer.read_store()
-    view = st.view_entries()
-    paths: "list[str]" = []
+    view, folders = st.reading()
     layers: "list[str]" = []
     if args.at and args.paths:
         raise Refusal("usage", "--at takes a layer id and no path", "sfblob delete --at ID")
-    for typed in args.paths:
-        tgt = _resolve(m, entry, view, typed)
-        if tgt.name == "" or _is_place(tgt.name):
-            raise Refusal("whole-place", f"{typed} is the top of a place: name what to delete", "sfblob ls   (lists what is stored)")
-        paths.append(tgt.name)
+    paths = _delete_paths(m, entry, view, folders, args.paths)
     if args.at:
         try:
             layers.append(overlay_ops.resolve_layer(st, args.at))

@@ -77,6 +77,10 @@ class RandomLogTests(unittest.TestCase):
                     result = ("won", won.seq)
                 except repolog.OutcomeUnknown:
                     result = ("unknown", None)
+                except repolog.LogDamaged as exc:
+                    result = ("stopped", None)
+                    if "unreadable final log" not in str(exc):
+                        outcomes.append((f"{ref}!{exc}", "error", None))
                 except repolog.LogError as exc:
                     result = ("failed", None)
                     outcomes.append((f"{ref}!{exc}", "error", None))
@@ -97,6 +101,10 @@ class RandomLogTests(unittest.TestCase):
         assert head is not None
         errors = [o for o in outcomes if o[1] == "error"]
         self.assertEqual(errors, [], f"seed {seed}: a writer met a log error")
+        if any(kind == "stopped" for _ref, kind, _num in outcomes):
+            self.assertLess(head.seq, head.top, "a tail refusal needs a real damaged slot")
+            self.assertEqual(head.top, max(int(p.rsplit("/", 1)[1]) for p in self.stub.files[rid]
+                                           if p.startswith(f"{REPO}/log/") and p.rsplit("/", 1)[1].isdigit()))
         final = set(head.state.refs)
         won = [(ref, number) for ref, kind, number in outcomes if kind == "won"]
         for ref, number in won:

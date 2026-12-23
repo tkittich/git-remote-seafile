@@ -3,6 +3,7 @@ from __future__ import annotations
 import errno
 import re
 from .. import git_util
+from ..blob import store as blob_store
 
 import json
 import os
@@ -174,7 +175,8 @@ def _download_verified(
         # folder is removed with the run, and a rerun fetches again either way.
         for tries in range(5):
             try:
-                os.replace(part, dest)
+                if not blob_store.place_new(part, dest, atomic_only=True):
+                    raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(dest))
                 return None
             except PermissionError as exc:
                 last = f"could not place the downloaded file: {type(exc).__name__}: {exc}"

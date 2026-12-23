@@ -146,6 +146,9 @@ class FenceCopyTests(Base):
         r = run_git(["push", "origin", "main"], self.src, self.env, check=False)
         self.assertEqual(r.returncode, 0, r.stderr[-400:])
         self.assertEqual(fence2.strays(self.client, self.rid, REPO), [])
+        # Ignoring every name also passes the positive half of this test.
+        self.files[f"{REPO}/refs/heads/older"] = (self.side_tip + "\n").encode()
+        self.assertEqual(fence2.strays(self.client, self.rid, REPO), ["refs/heads/older"])
 
     def test_a_numbered_copy_of_the_ticket_blocks_upgrade_take_in(self):
         self.client.upload_file(self.rid, f"{REPO}/{fence2.TICKET_FOLDER}", f"{fence2.TICKET_NONCE}.json", fence2.ticket_body(), replace=False)
@@ -217,6 +220,15 @@ class UpgradeStrayFileTests(unittest.TestCase):
 
 
 class RestoreUnderPushTests(Base):
+    def test_rollback_refuses_even_when_no_pack_is_missing(self):
+        old = self.head()
+        repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        started = self.head()
+        del self.files[repolog.entry_path(REPO, started.seq)]
+        with self.assertRaises(repolog.LogRolledBack):
+            repolog.commit(self.client, self.rid, REPO, lambda s: s, started_from=(started.seq, started.digest))
+        self.assertEqual(self.head().digest, old.digest)
+
     def test_a_push_in_flight_across_a_library_restore_names_a_pack_the_restore_removed(self):
         repolog.commit(self.client, self.rid, REPO, lambda s: s)          # e.g. a gc witness entry: changes no ref
         head = self.head()

@@ -365,7 +365,7 @@ class RestoreRetryTests(unittest.TestCase):
     def test_a_placement_that_fails_keeps_the_verified_file_and_fails_that_one_file(self):
         from unittest.mock import patch
         client = self.client([self.append(OBJECT)])
-        with patch.object(self.restore.os, "replace", side_effect=PermissionError("WinError 32")), \
+        with patch.object(self.restore.blob_store, "place_new", side_effect=PermissionError("WinError 32")), \
                 patch.object(self.restore.time, "sleep"):
             why = self.restore._download_verified(client, "rid", "/o/x", self.dest, self.item, self.scratch)
         self.assertIn("could not place", why or "")
@@ -374,16 +374,16 @@ class RestoreRetryTests(unittest.TestCase):
     def test_a_placement_held_for_a_moment_succeeds_after_a_retry(self):
         from unittest.mock import patch
         client = self.client([self.append(OBJECT)])
-        real = self.restore.os.replace
+        real = self.restore.blob_store.place_new
         calls = {"n": 0}
 
-        def flaky(src: object, dst: object) -> None:
+        def flaky(src: Path, dst: Path, **kwargs: bool) -> bool:
             calls["n"] += 1
             if calls["n"] < 3:
                 raise PermissionError("WinError 32")
-            real(src, dst)  # type: ignore[arg-type]
+            return real(src, dst, **kwargs)
 
-        with patch.object(self.restore.os, "replace", side_effect=flaky), patch.object(self.restore.time, "sleep"), \
+        with patch.object(self.restore.blob_store, "place_new", side_effect=flaky), patch.object(self.restore.time, "sleep"), \
                 patch.object(self.restore, "_retries_a_held_placement", return_value=True):
             why = self.restore._download_verified(client, "rid", "/o/x", self.dest, self.item, self.scratch)
         self.assertIsNone(why)

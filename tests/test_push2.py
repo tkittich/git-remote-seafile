@@ -76,6 +76,47 @@ class PushCase(unittest.TestCase):
         self.once(lambda path: "upload-link" in path and "objects/pack2" in path, what)
 
 
+class PhysicalHistoryTests(PushCase):
+    def _roundtrip(self, replace, incremental=False):
+        if incremental:
+            self.push("origin", "main")
+            commit_file(self.src, "middle", "middle\n", "middle", self.env)
+        commit_file(self.src, "end", "end\n", "end", self.env)
+        run_git(["tag", "-a", "-m", "version", "version"], self.src, self.env)
+        expected = run_git(["rev-list", "--objects", "version"], self.src, self.env).stdout.splitlines()
+        if replace:
+            # Keep the advertised tip an ancestor on incremental pushes so
+            # Git itself sends the update. The middle commit must survive.
+            run_git(["replace", "--graft", "HEAD", *(["HEAD~2"] if incremental else [])], self.src, self.env)
+        else:
+            (self.src / ".git/info/grafts").write_bytes((self.sha("HEAD") + "\n").encode())
+        sent = self.push("origin", "main", "version", check=False)
+        self.assertEqual(sent.returncode, 0, sent.stderr)
+        dst = self.work / f"mirror-{self.tag}"
+        got = run_git(["clone", "--mirror", f"seafile://testlib{REPO}", str(dst)], self.work, self.env, check=False)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        check = run_git(["fsck", "--full"], dst, self.env, check=False)
+        self.assertEqual(check.returncode, 0, check.stderr)
+        self.assertCountEqual(run_git(["rev-list", "--objects", "version"], dst, self.env).stdout.splitlines(), expected)
+
+    def test_ignore_replacements(self):
+        self._roundtrip(True)
+
+    def test_ignore_grafts(self):
+        self._roundtrip(False)
+
+    def test_incremental_ancestry_is_physical(self):
+        self._roundtrip(True, incremental=True)
+
+    def test_sha256_grafts(self):
+        self.env = dict(self.env, GIT_DEFAULT_HASH="sha256")
+        self.src = init_repo(self.work / f"sha256-{self.tag}", self.env)
+        commit_file(self.src, "README.txt", "one\n", "first", self.env)
+        self.assertEqual(len(self.sha("HEAD")), 64)
+        run_git(["remote", "add", "origin", f"seafile://testlib{REPO}"], self.src, self.env)
+        self._roundtrip(False)
+
+
 class CreateAndUpdateTests(PushCase):
     def test_the_first_push_makes_the_repository_in_format_2_and_it_clones_back(self):
         self.push("-u", "origin", "main")

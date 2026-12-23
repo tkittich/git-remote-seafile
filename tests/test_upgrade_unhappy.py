@@ -393,6 +393,18 @@ class TheSingleLockFile(Unhappy):
         self.go()
         self.assertEqual(self.files[self.lock], fence2.LOCK_BODY)
 
+    def test_a_failed_whole_library_dry_run_exits_nonzero(self):
+        self.files[self.lock] = b"not json"
+        done = run_helper(["upgrade", "seafile://testlib", "--all", "--dry-run"], self.src, self.env, check=False)
+        self.assertIn("would not go through", done.stdout)
+        self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
+
+    def test_the_single_file_is_taken_before_the_move(self):
+        # put_back repairs the file after the move. Observing it only at
+        # the end misses an unprotected rename.
+        upgrade2._wait_for_old_clients(self.client, self.rid, REPO, self.said.append, sleep=self.fail)
+        self.assertEqual(self.files.get(self.lock), fence2.LOCK_BODY)
+
     def test_a_live_one_is_waited_for(self):
         self.files[self.lock] = self.held()
         waited: "list[float]" = []

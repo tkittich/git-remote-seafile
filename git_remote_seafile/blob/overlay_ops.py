@@ -58,16 +58,24 @@ class Undone:
     note: str = ""
 
 
-def _gate(writer: OverlayWriter) -> ov.Store:
+def _gate(writer: OverlayWriter, *, repairing: bool = False) -> ov.Store:
     """What every change to the store asks first; the store it read, so the caller does not read it twice."""
     writer.store.check_root(create=False)
     writer.store.require_writable()
     risk = writer.client.hidden_history_risk(writer.repo, "objects", lost_raises=True) if hasattr(writer.client, "hidden_history_risk") else None
     if risk:
         raise OpsRefusal("risk", risk)
-    st = writer.read_store()
+    return require_known_format(writer.read_store(), repairing=repairing)
+
+
+def require_known_format(st: ov.Store, *, repairing: bool = False) -> ov.Store:
+    """Check the very view used to authorize a change, including a migration with no layers."""
     if st.too_new:                             # a record of a later format: the store is only read, nothing is written into it
         raise OpsRefusal("too-new", "this store holds a record of a later format (" + ", ".join(sorted(st.too_new_in)) + "); upgrade git-remote-seafile to change it")
+    # An unreadable delete can make a migrated name seem live, so even
+    # a freshly proved listing cannot release a pin. Keep repair reachable.
+    if st.missing_layers() or (not repairing and st.unreadable_names()):
+        raise OpsRefusal("incomplete-view", "the store history is incomplete. Check the library history before changing it")
     return st
 
 

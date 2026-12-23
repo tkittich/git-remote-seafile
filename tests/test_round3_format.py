@@ -154,11 +154,11 @@ class AnEmptyLogWithAnOldLayoutBesideItIsNotAnEmptyRepository(_Log):
         self.client.upload_file(self.rid, f"{REPO}/refs.pre2-abcd0123/heads", "main", b"a" * 40, replace=False)
         self.assertEqual(repolog.void_with_material(self.client, self.rid, REPO), "refs.pre2-abcd0123")
 
-    def test_the_first_entry_of_an_upgrade_is_written_again_when_entry_zero_is_a_damaged_file(self):
-        self.put(0, b"not an entry\n")
-        won = repolog.commit(self.client, self.rid, REPO, lambda parent: repolog.State(refs={"refs/heads/main": "a" * 40}))
-        self.assertEqual(won.seq, 1)
-        self.assertEqual(repolog.read_head(self.client, self.rid, REPO).state.refs, {"refs/heads/main": "a" * 40})
+    def test_a_damaged_first_entry_is_not_a_blank_upgrade_target(self):
+        self.put(0, b"not an entry\\n")
+        with self.assertRaisesRegex(repolog.LogDamaged, "unreadable final log"):
+            repolog.commit(self.client, self.rid, REPO, lambda parent: repolog.State(refs={"refs/heads/main": "a" * 40}))
+        self.assertEqual(repolog.read_head(self.client, self.rid, REPO).top, 0)
 
 
 class RepairDeletesOnlyWhatIsNotARecord(unittest.TestCase):

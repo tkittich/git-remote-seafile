@@ -236,6 +236,13 @@ def run_git(
     """
     if isinstance(timeout, _TimeoutUnset):
         timeout = get_git_timeout()
+    # A local graft or replacement can hide a real parent from both the pack
+    # and the payload walk. Keep this clone's object store and shallow boundary,
+    # but always walk the objects a fresh clone will receive (round 13, R13-03).
+    env = dict(os.environ if env is None else env)
+    env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    env["GIT_GRAFT_FILE"] = ""          # unsetting it would read .git/info/grafts
+    env.pop("GIT_SHALLOW_FILE", None)
     try:
         return _communicate(["git"] + args, input_bytes, timeout, renew, env=env)
     except subprocess.TimeoutExpired:
@@ -254,12 +261,12 @@ def lines(text: str) -> "list[str]":
     return text.split("\n")[:-1] if text.endswith("\n") else text.split("\n")
 
 
-def get_git_dir() -> Path:
-    """Return the absolute path to the .git directory of the current repository."""
-    out, err, code = run_git(["rev-parse", "--git-dir"])
+def get_git_dir(*, common: bool = False) -> Path:
+    """The worktree's Git directory, or the shared one for state that protects shared refs."""
+    out, err, code = run_git(["rev-parse", "--git-common-dir" if common else "--git-dir"])
     if code != 0:
         raise GitError(f"Not inside a git repository: {err.decode('utf-8', errors='replace')}")
-    p = Path(out.decode("utf-8").strip())
+    p = Path(os.fsdecode(out.removesuffix(b"\n")))
     if not p.is_absolute():
         p = Path.cwd() / p
     return p.resolve()
@@ -842,7 +849,7 @@ def objects_may_be_incomplete() -> bool:
             return True
         if os.environ.get("GIT_ALTERNATE_OBJECT_DIRECTORIES", "").strip():
             return True
-        if (get_git_dir() / "objects" / "info" / "alternates").is_file():
+        if (get_git_dir(common=True) / "objects" / "info" / "alternates").is_file():
             return True
         return has_promisor_remote()
     except Exception:
@@ -1038,7 +1045,8 @@ def install_packfile(
     until it is known-good.
     """
     git_dir = get_git_dir()
-    pack_dir = git_dir / "objects" / "pack"
+    # A linked worktree has its own git directory and no objects of its own: a pack installed there is never read.
+    pack_dir = get_git_dir(common=True) / "objects" / "pack"
     pack_dir.mkdir(parents=True, exist_ok=True)
 
     # Name the repository explicitly, as filter_existing_objects does.  git

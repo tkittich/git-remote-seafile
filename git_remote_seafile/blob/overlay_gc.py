@@ -32,6 +32,7 @@ import json
 import os
 import re
 import threading
+from contextlib import suppress
 from dataclasses import dataclass, field
 from collections.abc import Callable
 from typing import TYPE_CHECKING, Any, NewType
@@ -163,6 +164,8 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
         collected = not (sweep and report.mode == "auto" and (report.blocked or report.disagreement))          # a run that was to look at the numbered copies and was blocked did not sweep: its done body must not say so (round 12, F6)
         if sweep and report.mode == "auto" and not report.blocked and not report.disagreement:
             collected = _collect_copies(hk, report, out, inventory, share_clock(1 / 3))      # BACKLOG 11e, in the weekly sweep
+            if report.refused:                                   # no follow-up quarantine on an unproved move
+                return out
         for xx, names in inventory.items():
             for n in sorted(names):
                 m = recover.TOMBSTONE.match(n)
@@ -262,6 +265,9 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
     if out.dropped:
         out.notes.append(f"{len(out.dropped)} object(s) were neither under their name nor quarantined (an earlier run freed them, or they were never uploaded): left out, e.g. {out.dropped[0][:12]}")
     out.tombstoned = [h for h in batch if state[h].tombs]
+    # A tombstone may be an adoption alone. Keep it in the inventory but
+    # never credit a new quarantine while the original is still listed.
+    report.still_present = {h for h in out.tombstoned if state[h].own}
     out.adopted = [s for _, s in adopted if state[s].tombs]
     unlanded = {r for s, r in out.adopted_from if s not in set(out.adopted)}      # an adoption rename that was answered and did not land (or whose object is gone): the tombstone may still be under the dead run's suffix
     if unlanded:
@@ -490,6 +496,18 @@ def _is_the_object(hk: "Housekeeper", path: str, sha: str) -> bool:
 COPY_READ_LIMIT = 256 * 1024 * 1024
 
 
+def _confirmed_moves(hk: "Housekeeper", run: str, xx: str, renamed: "set[str]", aside: "set[str]", out_of_time: "Callable[[], bool]") -> "dict[str, dict[str, Any]]":
+    """After the sends, prove each requested landing. A competing writer can have supplied the plain file, even one of the right size."""
+    after = hk.writer.proved_entries(_root_showing(hk, _settle_witness(hk, run)), xx)
+    if not aside.issubset(after):                         # each target was unique to this run and has not yet been handed to the duplicate collector
+        raise StoreError("a numbered copy is not listed under its requested name")
+    for sha in sorted(renamed):
+        if (sha not in after or out_of_time() or int(after[sha].get("size") or 0) > COPY_READ_LIMIT
+                or not _is_the_object(hk, f"{hk.store.blob_dir(sha)}/{sha}", sha)):
+            raise StoreError("an object could not be verified under its own name")
+    return after
+
+
 def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", inventory: "dict[str, dict[str, dict[str, Any]]]", out_of_time: "Callable[[], bool]") -> bool:
     """**Numbered copies ``<sha> (N)`` in ``blobs/``.**  The server makes one when two writes meet a taken name; no writer relies on it.  Nothing is ever deleted *by the name the server
     gave* (round 33: a delete or a repeated delete of ``<sha> (1)`` can land on a newer file of that name).  The protocol (``Q-Copy``, ISSUES_0.12 A10, model-checked over every interleaving
@@ -521,24 +539,27 @@ def _collect_copies(hk: "Housekeeper", report: "Report", out: "Outcome", invento
             spare.extend(sorted_.spare)
             complete = complete and sorted_.complete
             if renamed or aside or any(_DUP.fullmatch(n) for n in entries):         # the listing after what was sent decides, through a witness written after the sends
-                after = hk.writer.proved_entries(_root_showing(hk, _settle_witness(hk, report.run)), xx)
-                restored += sum(1 for sha in renamed if sha in after)
+                after = _confirmed_moves(hk, report.run, xx, renamed, aside, out_of_time)
+                restored += len(renamed)
                 done = _decide_dups(hk, after, out_of_time)
-                restored, freed, freed_bytes = restored + done.restored, freed + done.freed, freed_bytes + done.freed_bytes
+                freed, freed_bytes = freed + done.freed, freed_bytes + done.freed_bytes
                 kept.extend(done.kept)
                 complete = complete and done.complete
-        except freshness.NotFresh:
+                if done.renamed:                           # the witness above predates any .dup- rescue
+                    _confirmed_moves(hk, report.run, xx, done.renamed, set(), out_of_time)
+                    restored += len(done.renamed)
+        except (SeafileAPIError, StoreError) as exc:
+            report.refused = f"could not confirm the numbered copies in blobs/{xx} ({exc}). Run 'sfblob free' again"
             complete = False
-        except (SeafileAPIError, StoreError):
-            complete = False                                        # a failed request is not a finished sweep
+            break
     _say_copies(out, restored, freed, freed_bytes, kept, spare)
     return complete
 
 
 @dataclass
 class _Sorted:
-    renamed: "list[str]" = field(default_factory=list)       # objects whose only file was renamed back onto its name
-    aside: int = 0                                           # numbered copies renamed to a ``.dup-`` name of their own
+    renamed: "set[str]" = field(default_factory=set)         # requested plain names, still to be proved
+    aside: "set[str]" = field(default_factory=set)           # requested one-use names
     spare: "list[str]" = field(default_factory=list)         # copies left as they are
     counter: int = 0
     complete: bool = True
@@ -559,8 +580,10 @@ def _sort_copies(hk: "Housekeeper", report: "Report", out: "Outcome", entries: "
         if sha in entries or sha in got.renamed or _tombs(entries, sha) or sha not in report.keep:
             if not _tombs(entries, sha) and entries.get(sha, {}).get("type") != "dir":          # beside a listed ``<sha>`` or not: the copy is set aside, and ``_decide_dup`` judges it from a proved listing
                 got.counter += 1
-                client.rename_entry_result(store.repo_id, path, f"{sha}.dup-{report.run}-{got.counter}")           # the answer is a hint: the listing after says what landed
-                got.aside += 1
+                target = f"{sha}.dup-{report.run}-{got.counter}"
+                got.aside.add(target)
+                with suppress(SeafileAPIError, StoreError):       # only the witnessed listing decides, including when the reply was lost
+                    client.rename_entry_result(store.repo_id, path, target)
             else:
                 got.spare.append(path)
             continue
@@ -571,14 +594,15 @@ def _sort_copies(hk: "Housekeeper", report: "Report", out: "Outcome", entries: "
         if not _is_the_object(hk, path, sha):
             got.spare.append(path)
             continue
-        client.rename_entry_result(store.repo_id, path, sha)
-        got.renamed.append(sha)
+        got.renamed.add(sha)
+        with suppress(SeafileAPIError, StoreError):
+            client.rename_entry_result(store.repo_id, path, sha)
     return got
 
 
 @dataclass
 class _DupsDone:
-    restored: int = 0
+    renamed: "set[str]" = field(default_factory=set)
     freed: int = 0
     freed_bytes: int = 0
     kept: "list[str]" = field(default_factory=list)
@@ -595,12 +619,14 @@ def _decide_dups(hk: "Housekeeper", after: "dict[str, dict[str, Any]]", out_of_t
         if out_of_time():
             done.complete = False
             break
+        if d.group(1) in done.renamed:                  # the same stale absence must not send another copy onto the same name
+            continue
         verdict = _decide_dup(hk, after, name, d.group(1))
         if verdict == "freed":
             done.freed += 1
             done.freed_bytes += int(after[name].get("size") or 0)
-        elif verdict == "restored":
-            done.restored += 1
+        elif verdict == "sent":
+            done.renamed.add(d.group(1))
         else:
             done.kept.append(f"{hk.store.blob_dir(d.group(1))}/{name}")
     return done
@@ -608,18 +634,19 @@ def _decide_dups(hk: "Housekeeper", after: "dict[str, dict[str, Any]]", out_of_t
 
 def _say_copies(out: "Outcome", restored: int, freed: int, freed_bytes: int, kept: "list[str]", spare: "list[str]") -> None:
     if restored:
-        out.notes.append(f"numbered copies in blobs/: gave {restored} object(s) back their name")
+        out.notes.append(f"numbered copies in blobs/: verified {restored} object(s) under their own name")
     if freed:
         out.notes.append(f"numbered copies in blobs/: freed {freed} duplicate(s), {freed_bytes:,} bytes, after the object under its own name was proved")
-    if kept:
-        out.notes.append(f"{len(kept)} numbered copy(ies) in blobs/ were set aside as <sha>.dup-... and kept: neither they nor a file under the object's own name could be proved to hold the object (each run looks again; if this stays, delete them in the web interface), for example {kept[0]}")
-    if spare:
-        out.notes.append(f"{len(spare)} numbered copy(ies) in blobs/ that nothing needs are left (to free the space, delete them in the web interface), for example {spare[0]}")
+    if kept or spare:
+        # Even a plain file of the right size can be corrupt. The copy beside
+        # it or beside a tombstone may be the only good one.
+        out.notes.append(f"{len(kept) + len(spare)} numbered copy(ies) in blobs/ remain, for example {(kept or spare)[0]}. "
+                         "For recovery, keep every copy and check the stored bytes with `sfblob status --verify --deep`")
 
 
 def _decide_dup(hk: "Housekeeper", after: "dict[str, dict[str, Any]]", name: str, sha: str) -> str:
-    """One ``<sha>.dup-<run>-<k>`` the proved listing *after* shows: ``"freed"`` (deleted by its own name, because ``<sha>`` is listed with the same file id or hashes right), ``"restored"``
-    (renamed onto the name that was gone, after it hashed right) or ``"kept"``.  The name is unique, so a delete that is sent twice can only meet this file."""
+    """One ``<sha>.dup-<run>-<k>`` the proved listing *after* shows: ``"freed"`` (deleted by its own name, because ``<sha>`` is listed with the same file id or hashes right), ``"sent"``
+    (requested its own name after it hashed right, to be proved afterwards) or ``"kept"``.  The name is unique, so a delete that is sent twice can only meet this file."""
     store, client = hk.store, hk.client
     dup, own = after[name], after.get(sha)
     dup_path, own_path = f"{store.blob_dir(sha)}/{name}", f"{store.blob_dir(sha)}/{sha}"
@@ -633,8 +660,9 @@ def _decide_dup(hk: "Housekeeper", after: "dict[str, dict[str, Any]]", name: str
             return "freed"
         if _tombs(after, sha) or int(dup.get("size") or 0) > COPY_READ_LIMIT or not _is_the_object(hk, dup_path, sha):
             return "kept"
-        client.rename_entry_result(store.repo_id, dup_path, sha)
-        return "restored"
+        with suppress(SeafileAPIError, StoreError):
+            client.rename_entry_result(store.repo_id, dup_path, sha)
+        return "sent"
     except (SeafileAPIError, StoreError):
         return "kept"
 

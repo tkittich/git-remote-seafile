@@ -78,6 +78,12 @@ class PackageNamespaceTests(unittest.TestCase):
                 with self.subTest(module=module, name=name):
                     self.assertIs(getattr(snap, name), getattr(real, name))
 
+    def test_lazy_exports_follow_their_owners(self):
+        for mod, key in [(snap.gitrun, "_OWNER_GIT_TIMEOUT"), (snap.lock, "_KERNEL32")]:
+            value = object()
+            with unittest.mock.patch.object(mod, key, value):
+                self.assertIs(getattr(snap, key), value)
+
     def test_a_patch_of_the_package_namespace_is_refused_and_names_the_module_to_patch(self):
         with self.assertRaises(AttributeError) as caught:
             unittest.mock.patch.object(snap, "git", lambda *a, **k: None).start()

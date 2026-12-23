@@ -38,11 +38,8 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
         return None
     out: list[tuple[str, str]] = []
     state = head.state
-    if head.seq < 0:
-        aside = repolog.void_with_material(client, repo_id, base)
-        if aside:
-            return [("FAIL", f"the log has no entry that can be read, and {aside} is there: an upgrade stopped half way; run 'git-remote-seafile upgrade <url>' again")]
-        return [("warn", "the log has no readable entry yet (the first write was damaged); the next push goes on")]
+    if problem := repolog.ambiguous_tail(head):
+        return [("FAIL", problem)]
     out.append(("ok", f"the log is at entry {head.seq}: {len(state.refs)} branch(es) and tag(s), {len(state.packs)} packfile(s)"))
     if state.write <= repolog.WRITE_SUPPORTED:
         try:
@@ -77,7 +74,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
     elif state.retired:
         out.append(("ok", f"{len(state.retired)} retired list(s), all readable"))
     if state.broken:
-        out.append(("warn", f"{len(state.broken)} ref(s) are recorded as missing objects: {', '.join(state.broken[:5])}"))
+        out.append(("warn", f"{len(state.broken)} ref(s) are recorded as broken (missing objects or invalid branch targets): {', '.join(state.broken[:5])}"))
     if state.lost:
         out.append(("warn", f"{len(state.lost)} large file(s) are recorded as lost"))
     strays = fence2.strays(client, repo_id, base, state.taken_in)

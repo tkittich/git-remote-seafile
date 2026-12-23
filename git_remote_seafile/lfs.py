@@ -224,11 +224,9 @@ class LFSTransferAgent:
             })
             return
 
-        # Name + size is the whole check, deliberately: the remote path is derived from the
-        # content hash (OID), so a file already stored under that name at that size is the same
-        # object for practical purposes.  Verifying content would cost a full download -- exactly
-        # what this skip exists to avoid.  A corrupted same-size leftover is accepted collateral;
-        # delete it server-side to force a re-upload.
+        # Reuse avoids downloading every existing object. A matching size
+        # cannot detect equal-length damage. Downloads verify the hash.
+        # Preserve independent copies during recovery (USER_GUIDE section 11).
         state = self._classify(parent_dir, filename, local_size)
         if state == "damaged":
             # Only bytes that hash to the oid may overwrite it (fable-C3: the damaged copy can be

@@ -467,6 +467,7 @@ def push(helper: Any, specs: list[str], reported: set[str], proto_error: Callabl
     config_cap = _max_pack_bytes(helper)
     for _attempt in range(REBUILDS):
         head = remote2.read_log(helper)
+        repolog.require_resolved(head)          # before the fence, server probe and pack upload
         helper._log, helper._log_read = head, True
         state = None if head is None else head.state
         judged = _judge(helper, head, specs, reported, proto_error,
@@ -575,7 +576,9 @@ def _object_format(updates: list[Update]) -> str:
 
 def _head(base: repolog.State, refs: dict[str, str], applied: list[Update]) -> str:
     """HEAD stays; in a repository that had no branch it becomes the first branch pushed."""
-    if base.refs or (base.head in refs):
+    # A tag-only initial push leaves the default placeholder behind. Preserve any
+    # selected non-default branch and an existing branch choice even if it is deleted now.
+    if base.head in refs or base.head != repolog.State.head or any(n.startswith("refs/heads/") for n in base.refs):
         return base.head
     first = next((u.dst for u in applied if u.local and u.dst.startswith("refs/heads/") and is_valid_ref_name(u.dst)), None)
     return first or base.head

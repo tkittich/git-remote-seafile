@@ -5,6 +5,8 @@ import os
 import socket
 import sys
 import time
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 from . import common
@@ -271,41 +273,35 @@ class VaultLock:
         mine = machine_token()
         return len(parts) > 3 and mine is not None and not lock_from_here(parts[3], mine)
 
+    @contextmanager
+    def _reclaim_guard(self) -> Iterator[None]:
+        from ..blob import cache
+
+        with (self.path.parent / "seafile-snapshot.reclaim").open("a+b") as guard:
+            cache._try_lock(guard.fileno())
+            yield
+
     def _remove_if_still(self, holder: "tuple[str, int, str | None] | None") -> bool:
-        """Remove the lock file only if it is still the one that was judged dead.
-
-        Two runs that start together over one stale lock both read the dead holder; the first reclaims
-        and takes the lock, and a plain ``unlink`` by the second then removed the first's *live* file
-        and both held the lock (POSIX; review c305b0a fable-S1-8).  The file is moved aside by an atomic
-        rename, read again, and deleted only if it still names the dead holder; otherwise it is linked
-        back and the reclaim is refused.  A sharing violation is a "not this time", not a crash.
-
-        *holder* ``None`` is a file that was judged **unparseable and old enough**: it is deleted only if, moved aside, it is still unparseable and still that old (round 12, P3-9: that
-        branch deleted by name after its age check, so two runs over an empty stale lock both held it on POSIX).
+        """Serialize stale removals and compare in place. Moving a live file
+        leaves its name free for a third writer, and some volumes cannot
+        link it back at all. A creator still needs exclusive creation.
+        Never remove the guard file. A process dying releases the kernel lock.
         """
-        aside = self.path.with_name(f"{self.path.name}.stale.{os.getpid()}")
         try:
-            os.replace(self.path, aside)
-        except OSError:
-            return False
-        try:
-            text = aside.read_text(encoding="utf-8", errors="replace").strip().split()
-            if holder is None:
-                same = (len(text) < 2 or not text[1].isdigit()) and time.time() - aside.stat().st_mtime >= common._UNPARSEABLE_LOCK_GRACE_SECONDS
-            else:
-                same = len(text) >= 2 and (text[0], int(text[1]), text[2] if len(text) > 2 else None) == holder
+            with self._reclaim_guard():
+                text = self.path.read_text(encoding="utf-8", errors="replace").split()
+                if holder is None:
+                    same = (len(text) < 2 or not text[1].isdigit()) and time.time() - self.path.stat().st_mtime >= common._UNPARSEABLE_LOCK_GRACE_SECONDS
+                else:
+                    same = len(text) >= 2 and (text[0], int(text[1]), text[2] if len(text) > 2 else None) == holder
+                    if same and self._from_elsewhere():
+                        return False
+                if not same:
+                    return False
+                self.path.unlink()
+                return True
         except (OSError, ValueError):
-            same = False
-        if not same:
-            try:
-                os.link(aside, self.path)       # fails if a third run has already taken the name
-            except OSError:
-                pass
-        try:
-            aside.unlink()
-        except OSError:
-            pass
-        return same
+            return False
 
     def _reclaim_if_stale(self) -> bool:
         holder = self._holder()
@@ -353,8 +349,12 @@ class VaultLock:
     def __enter__(self) -> "VaultLock":
         for attempt in (1, 2):
             try:
-                self._fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-                break
+                # A creator can be suspended past the grace period before
+                # recording its identity. Do not let a reclaimer pass it.
+                with self._reclaim_guard():
+                    self._fd = os.open(self.path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                    self._record_holder()
+                    return self
             except FileExistsError:
                 if attempt == 2 or not self._reclaim_if_stale():
                     holder = self._holder()
@@ -371,8 +371,12 @@ class VaultLock:
                         f"If you are certain that run is dead, delete the lock "
                         f"file and retry."
                     ) from None
-        else:  # pragma: no cover - the loop always breaks or raises
-            raise common.SnapshotError(f"could not take the lock: {self.path}")
+            except OSError as exc:
+                raise common.SnapshotError(f"could not take the lock: {self.path} ({exc})") from exc
+        raise common.SnapshotError(f"could not take the lock: {self.path}")  # pragma: no cover
+
+    def _record_holder(self) -> None:
+        assert self._fd is not None
         token = process_start_token(os.getpid())
         # The machine goes fourth, so only after a start time: an older version reads the third
         # word as one.
@@ -396,7 +400,6 @@ class VaultLock:
             raise common.SnapshotError(
                 f"could not record the lock holder in {self.path}: {exc}"
             ) from exc
-        return self
 
     def __exit__(self, *exc: object) -> None:
         if self._fd is not None:

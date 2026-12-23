@@ -364,6 +364,6 @@ def _ensure_local_branch(repo: Path, branch: str) -> None:
     if have.returncode == 0:
         return
     gitrun._run(
-        ["git", "-C", str(repo), "branch", branch, f"origin/{branch}"],
+        ["git", "-C", str(repo), "branch", branch, f"refs/remotes/origin/{branch}"],
         stdout=subprocess.PIPE, stderr=subprocess.PIPE,
     )

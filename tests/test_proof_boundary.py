@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT))
 from git_remote_seafile.blob import freshness, proof  # noqa: E402
 
 #: each one sorts folders inside one attempt or one sweep (keep the others, mark this one); none of them takes a new root to try the same thing again
-ALLOWED = {("overlay_gc.py", "attempt"): 1, ("overlay_gc.py", "_collect_copies"): 1}
+ALLOWED = {("overlay_gc.py", "attempt"): 1}
 
 
 def retry_handlers(source: str) -> "list[str]":

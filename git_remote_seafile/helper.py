@@ -1074,7 +1074,7 @@ class RemoteHelper:
                     except Exception:
                         pass
 
-            git_dir = get_git_dir()
+            git_dir = get_git_dir(common=True)
             local_pack_dir = git_dir / "objects" / "pack"
             local_packs = {p.name for p in local_pack_dir.glob("pack-*.pack")} if local_pack_dir.is_dir() else set()
             # What this clone has already fetched from this destination.  The
@@ -1100,7 +1100,7 @@ class RemoteHelper:
                 """
                 nonlocal entries_by_name, pack_files, local_packs, pack_hashes
                 if self._log is not None:          # a merge since our look replaced packs: read the log again
-                    self._log = repolog.read_head(self.client, self.repo_id, self.repo_path)
+                    self._log = remote2.read_log(self)
                 _folder, entries_by_name, pack_hashes = self._remote_packs()
                 pack_files = [name for name in entries_by_name if name.endswith(".pack")]
                 local_packs = {p.name for p in local_pack_dir.glob("pack-*.pack")} if local_pack_dir.is_dir() else set()

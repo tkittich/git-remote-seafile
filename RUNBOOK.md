@@ -63,7 +63,13 @@ No lock exists, so there is nothing to release. `lock-status` and `unlock` were 
 
 ## 2. The Repository Was Put Back to an Earlier State
 
+**An unreadable final log entry needs a different recovery procedure.** The last upload might have stopped early, or a change that succeeded might have been damaged later. Stop writers and cleanup. Keep the library, local clones and backup copies intact. Do not delete, edit or renumber log files. Rollback acceptance cannot resolve this condition.
+
+If an earlier state is readable, only inspect its refs with `git ls-remote <url>` from outside any Git repository. Expect a warning. Fetch and clone both stop because a partial listing can cause Git to prune local refs. Compare the listing with independent records of expected refs and check payload and LFS contents separately. Restore a verified library backup as a unit or rebuild into a separate repository from a complete independent copy. Verify a new restore before switching users. With no readable prefix, use the independent copies directly.
+
 **Symptom.** A fetch, pull or push says the repository `was put back to an earlier state` (or replaced, or its folder is gone), naming the entry this clone has seen and the newest one now.
+
+Linked worktrees share one observation file and lock in the common Git directory. If an earlier candidate left a newer or conflicting record in a linked worktree, stop all writers. Preserve the common file and every linked record along with the refs. Compare them with verified library history before reconciliation. A fresh independent clone of a verified complete repository avoids reusing conflicting local state. Keep local-only commits and tags separately. Do not run a pruning fetch concurrently with a push or another local ref update. A change after the helper's final observation can still race with Git.
 
 **Cause.** Each clone remembers the newest log entry it has seen (`.git/seafile-log-seen.json`) and will not take an older state silently: a folder restored from a backup or from the library's history, a folder moved or renamed, or a library recreated looks exactly like this. Nothing was fetched and no branch was pruned.
 

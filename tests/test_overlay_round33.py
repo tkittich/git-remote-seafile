@@ -66,6 +66,12 @@ class PinsStopFreeing(_Old):
         self.assertIn(h, self.objects())
 
     def test_a_pin_written_after_the_decision_sends_the_tombstones_back(self):
+        self._late_pin(adoption=False)
+
+    def test_adopting_an_old_copy_does_not_mean_the_due_object_moved(self):
+        self._late_pin(adoption=True)
+
+    def _late_pin(self, *, adoption: bool):
         self.store.lock()                                   # a store the overlay frees from
         self.write("x.txt", b"same bytes")
         self.ok("put", "x.txt")
@@ -83,10 +89,40 @@ class PinsStopFreeing(_Old):
                 root = hk.writer.fresh_root()
             return real(hk, root)
 
-        with unittest.mock.patch.object(overlay_hk.Housekeeper, "pins_held", pin_then_look):
-            self.sf("free")
+        report = overlay_hk.Housekeeper.report
+        if adoption:
+            path = f"{self.store.root}/blobs/{h[:2]}/{h}"
+            old = path + ".gc-1234567890abcdef00"
+            self.stub.files[self.rid][old] = self.stub.files[self.rid][path]
+            self.stub.touch(self.rid, old)
+            self.stub.clock += 10 * 86400  # make an orphan sweep due
+            rename = client_mod.SeafileClient.rename_entry_result
+
+            def miss_original(client, repo_id, source, target):
+                if source == path:
+                    raise client_mod.SeafileAPIError("the original was never moved")
+                return rename(client, repo_id, source, target)
+
+            patcher = unittest.mock.patch.object(client_mod.SeafileClient, "rename_entry_result", miss_original)
+            patcher.start()
+            self.addCleanup(patcher.stop)
+
+        def slow_report(hk):
+            result = report(hk)
+            self.assertEqual(result.adopted, [h] if adoption else [])
+            self.assertEqual(result.rescued, [] if adoption else [h])
+            self.stub.clock += 3700     # even when time is up a rename undone in this run freed nothing
+            return result
+
+        with unittest.mock.patch.object(overlay_hk.Housekeeper, "pins_held", pin_then_look), \
+                unittest.mock.patch.object(overlay_hk.Housekeeper, "report", slow_report):
+            code, out, err = self.sf("free", "--max-time", "1h", "--json")
         self.assertGreaterEqual(len(calls), 2, "the run must have reached its re-read")
         self.assertIn(h, self.objects())
+        self.assertEqual(code, 1, out + err)
+        doc = json.loads(out)
+        self.assertIn("made no progress", doc["stopped"])
+        self.assertEqual([r["left"] for r in doc["runs"]], [1])
 
 
 class TheConfirmWitness(_Cli):

@@ -166,6 +166,17 @@ class Store:
         """A layer counts only if it was listed at or before the ``expires`` it relied on (every reader ignores a late one)."""
         return sorted((x for x in self.layers if x.mtime <= x.obj["expires"]), key=lambda x: x.key)
 
+    def unreadable_names(self) -> bool:
+        """Invalid replicas with a valid sibling are already excluded by load."""
+        return bool(self.invalid.get("layers") or self.invalid.get("deletes"))
+
+    def missing_layers(self) -> set[str]:
+        """A late upload never counted unless a previous read or a child says it did."""
+        valid = self.valid_layers()
+        expected = {parent for x in valid for parent in x.obj["parents"]}
+        expected.update(self.layers_seen)
+        return expected.difference(x.id for x in valid)
+
     def late_layers(self) -> "list[Rec]":
         return [x for x in self.layers if x.mtime > x.obj["expires"]]
 
@@ -439,6 +450,8 @@ class Store:
         gone = set(layers_seen) - {x.id for x in self.valid_layers()}          # the ids, not the count: a revert followed by a new put keeps the count
         if gone:
             return "refuse", f"{len(gone)} layer(s) this machine saw are no longer listed (a library reverted?); nothing is freed until that is accepted"
+        if self.missing_layers():
+            return "refuse", "a missing parent or previously observed layer makes the store incomplete"
         if late and (valid == 0 or late > max(5, (valid + late) // 20)):
             return "refuse", f"{late} of {valid + late} layers are listed after their expires (a store copied by upload or sync loses its timestamps)"
         if now is None:                                 # the checks that need no run file yet (a housekeeper asks before it writes one)

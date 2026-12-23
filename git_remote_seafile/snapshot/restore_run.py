@@ -56,7 +56,7 @@ def _unrepresentable_paths(repo: Path, rev: str) -> list[str]:
 
 
 def _checkout_around(
-    repo: Path, rev: str, skipped: list[str], *, detach: bool, selection: "restore_only.Selection | None" = None,
+    repo: Path, rev: str, skipped: list[str], *, branch: str | None, selection: "restore_only.Selection | None" = None,
 ) -> None:
     """Check *rev* out without the paths in *skipped*.
 
@@ -79,8 +79,8 @@ def _checkout_around(
         )
     drop = set(skipped)
     entries = bytearray()
-    #: With a selection the index is still the whole tree (so ``git status`` is clean and a commit deletes
-    #: nothing); the entries outside it are marked skip-worktree and only the selected ones are written.
+    # Only unrepresentable names are omitted. Git sees these as staged deletions,
+    # including names outside a selection, so the caller must report all of them.
     hidden = bytearray()
     written = bytearray()
     for entry in listing.stdout.split(b"\0"):
@@ -94,8 +94,8 @@ def _checkout_around(
         entries += fields[0] + b" " + fields[2] + b"\t" + path + b"\0"
         if selection is not None:
             (written if name in selection.git_selected else hidden).extend(path + b"\0")
-    point = (["update-ref", "--no-deref", "HEAD", rev] if detach
-             else ["symbolic-ref", "HEAD", f"refs/heads/{rev}"])
+    point = (["update-ref", "--no-deref", "HEAD", rev] if branch is None
+             else ["symbolic-ref", "HEAD", f"refs/heads/{branch}"])
     steps: "list[tuple[list[str], bytes | None]]" = [
         (["read-tree", "--empty"], None),
         (["update-index", "-z", "--add", "--index-info"], bytes(entries)),
@@ -171,8 +171,10 @@ def links_written_as_text(repo: Path, rev: str, mismatched: list[str]) -> list[s
     return found
 
 
-def _prepare_rev(repo: Path, rev: str, *, detach: bool) -> None:
-    """Refuse a revision that reads as a git option; make the branch local so ``branch~3`` resolves."""
+def _checkout(
+    repo: Path, rev: str, *, detach: bool = False, only: "list[str] | None" = None,
+) -> "tuple[str, list[str], restore_only.Selection | None]":
+    """Use one commit for the listing, checkout and proof. Keep the branch name only for symbolic HEAD."""
     from . import restore_names
     if rev.startswith("-"):
         # A remote ref is a file the library writer controls, and a name like
@@ -183,47 +185,27 @@ def _prepare_rev(repo: Path, rev: str, *, detach: bool) -> None:
             f"cannot check out {rev!r}: the name reads as a git option. "
             "Restore a differently named branch, or pass a commit id"
         )
-    if not detach:
-        restore_names._ensure_local_branch(repo, rev)
+    branch = None if detach else rev
+    if branch is not None:
+        restore_names._ensure_local_branch(repo, branch)
+        resolved = payload_restore.in_restored(repo, "rev-parse", "--verify", f"refs/heads/{branch}^{{commit}}")
+        if not resolved:
+            raise common.SnapshotError(f"cannot resolve '{branch}' in the vault")
+        rev = resolved
 
-
-def _checkout_selection(repo: Path, rev: str, selection: "restore_only.Selection", *, detach: bool) -> list[str]:
-    """Check out only *selection*; return the selected paths that could not be written.
-
-    Every path the volume cannot hold is left out of the index (git refuses the whole tree for one), but only
-    those inside the selection are reported.
-    """
-    _prepare_rev(repo, rev, detach=detach)
-    unholdable = _unrepresentable_paths(repo, rev)
-    _checkout_around(repo, rev, unholdable, detach=detach, selection=selection)
-    return [path for path in unholdable if selection.contains_path(path)]
-
-
-def _checkout_for(
-    repo: Path, rev: str, detach: bool, only: "list[str] | None"
-) -> "tuple[list[str], restore_only.Selection | None]":
-    """The whole checkout, or with ``--only`` the selection's: values are checked before anything is written (R3)."""
-    if not only:
-        return _checkout(repo, rev, detach=detach), None
-    _prepare_rev(repo, rev, detach=detach)
-    selection = restore_only.select(repo, rev, only)
-    count = len(selection.git_selected) + len(selection.payload_selected)
-    print(f"restoring {count} of {len(selection.tree) + selection.payload_total} path(s): "
-          + ", ".join(value.path for value in selection.values))
-    return _checkout_selection(repo, rev, selection, detach=detach), selection
-
-
-def _checkout(repo: Path, rev: str, *, detach: bool = False) -> list[str]:
-    """Check *rev* out; return the paths that could not be written (names this OS cannot hold)."""
-    _prepare_rev(repo, rev, detach=detach)
+    selection = restore_only.select(repo, rev, only) if only else None
+    if selection is not None:
+        count = len(selection.git_selected) + len(selection.payload_selected)
+        print(f"restoring {count} of {len(selection.tree) + selection.payload_total} path(s): "
+              + ", ".join(value.path for value in selection.values))
     skipped = _unrepresentable_paths(repo, rev)
-    if skipped:
-        _checkout_around(repo, rev, skipped, detach=detach)
-        return skipped
-    args = ["git", "-C", str(repo), "-c", "core.longpaths=true", "checkout", "-f"]
-    if detach:
-        args.append("--detach")
-    args.append(rev)
+    if skipped or selection is not None:
+        # Git cannot put an NTFS-invalid name in the index safely. An
+        # accidental commit of the partial index must not advance the branch.
+        _checkout_around(repo, rev, skipped, branch=None if skipped else branch, selection=selection)
+        return rev, skipped, selection
+
+    args = ["git", "-C", str(repo), "-c", "core.longpaths=true", "checkout", "-f", "--detach", rev]
     proc = gitrun._run(
         args,
         text=True,
@@ -238,7 +220,9 @@ def _checkout(repo: Path, rev: str, *, detach: bool = False) -> list[str]:
         raise common.SnapshotError(
             f"checkout of '{rev}' failed (rc={proc.returncode})\n{proc.stdout.strip()}"
         )
-    return []
+    if branch is not None:
+        gitrun.git(repo / ".git", repo, ["symbolic-ref", "HEAD", f"refs/heads/{branch}"], cwd=repo)
+    return rev, [], None
 
 
 def verify_restore(repo: Path, rev: str, skip: "set[str] | None" = None) -> list[str]:
@@ -582,8 +566,6 @@ def _restore(
     # (``git branch``), and only the requested revision is checked out --
     # checking the branch out first would write the whole tree twice.
     target = branch
-    verified_rev = branch
-    selection: "restore_only.Selection | None" = None
     if ref and ref != branch:
         restore_names._ensure_local_branch(into, branch)      # for a revision named from it: snapshot~3
         proc = gitrun._run(
@@ -599,11 +581,10 @@ def _restore(
                 f"cannot resolve '{ref}' in the vault\n{proc.stderr.strip()}"
             )
         sha = proc.stdout.strip()
-        unholdable, selection = _checkout_for(into, sha, True, only)
+        verified_rev, unholdable, selection = _checkout(into, sha, detach=True, only=only)
         target = f"{ref} ({sha[:12]})"
-        verified_rev = sha
     else:
-        unholdable, selection = _checkout_for(into, branch, False, only)
+        verified_rev, unholdable, selection = _checkout(into, branch, only=only)
     if unholdable:
         shown = "\n".join(f"  {path}" for path in unholdable[:10])
         more = f"\n  ... and {len(unholdable) - 10} more" if len(unholdable) > 10 else ""
@@ -614,8 +595,8 @@ def _restore(
         )
         print(
             f"\nWarning: {len(unholdable)} file(s) in this snapshot have names {holder} cannot hold "
-            f"and were not restored:\n{shown}{more}\n{elsewhere} to get them; "
-            "everything else was restored and is verified below."
+            f"and were not restored:\n{shown}{more}\n{elsewhere} to get them.\n"
+            "These paths are staged for deletion even outside a selection. HEAD is detached to protect the branch. Do not commit in this clone."
         )
 
     # The snapshot-time warning about embedded repositories is years and
@@ -644,18 +625,16 @@ def _restore(
     # Git stores no timestamps; the record the snapshot wrote (if it wrote one)
     # puts them back.  After the checkout and before the byte check, which
     # reads content only and so is not affected.
-    applied, skipped = (
-        mtimes.apply_recorded_mtimes(into) if selection is None
-        else mtimes.apply_recorded_mtimes(into, rev=verified_rev, skip=selection.unselected)
-    )
+    unselected = selection.unselected if selection is not None else set()
+    omitted = set(unholdable) | unselected
+    applied, skipped = mtimes.apply_recorded_mtimes(into, rev=verified_rev, skip=omitted)
     if applied or skipped:
         print(f"restored the modification time of {applied} file(s)"
               + (f" ({skipped} could not be set)" if skipped else ""))
 
     # A restore that differs from the snapshot is not a restore, and the
     # autocrlf class of bug is invisible to `git status` -- so check the bytes.
-    unselected = selection.unselected if selection is not None else set()
-    mismatched = verify_restore(into, verified_rev, set(unholdable) | unselected)
+    mismatched = verify_restore(into, verified_rev, omitted)
     as_text = links_written_as_text(into, verified_rev, mismatched)
     if as_text:
         shown = "\n".join(f"  {path}" for path in as_text[:10])
@@ -723,10 +702,11 @@ def _restore(
         runreport.RUN_FACTS["left_out"] = True
     print(
         (f"verified byte-exact for the {selection.file_count} selected file(s) (not the whole snapshot), against "
-         if selection is not None
+         if selection is not None and not partial
          else "verified byte-exact for the files written, against " if partial
          else "verified byte-exact against ") + (
-            verified_rev[:12] if re.fullmatch(r"[0-9a-f]{40,64}", verified_rev) else verified_rev)
+            verified_rev if not re.fullmatch(r"[0-9a-f]{40,64}", verified_rev)
+            else verified_rev[:12] if ref else f"{branch} ({verified_rev[:12]})")          # the branch asked for, never cut, and the commit that was checked
         + (f" ({len(unholdable)} unrepresentable name(s) excluded)" if unholdable else "")
         + (f" ({len(as_text)} link(s) written as text)" if as_text else "")
         + (f" ({skipped} large file(s) not restored)" if skipped else "")

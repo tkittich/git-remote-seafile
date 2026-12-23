@@ -8,9 +8,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from .. import numbering
 from ..client import SeafileAPIError
-from . import freshness, names, overlay_hk as hk_mod, overlay_ops, settings as settings_mod
+from . import freshness, names, overlay, overlay_hk as hk_mod, overlay_ops, overlay_put, refs, settings as settings_mod
 from . import record as record_mod
 from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
@@ -74,6 +73,55 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
 
 
 # ---- migrate ------------------------------------------------------------------------------------------------------------------------------------------
+def _pin_witness(writer: overlay_put.OverlayWriter, view: overlay.Store) -> overlay_put.Written:
+    try:
+        seq = view.next_seq()
+    except ValueError as exc:
+        raise StoreError(str(exc)) from None
+    pending, _ = writer.write_pending(seq, [], overlay_put.DEFAULT_TTL)
+    return pending
+
+
+def _pin_proof(sess: Session, view: overlay.Store, pin: str, files: dict[str, list[refs.Ref]], gone: set[str]) -> overlay.Store:
+    """One root for every fact that allows these exact pin files to go.
+    Matching child IDs alone also match a replica from before a delete.
+    A normal empty pending record witnesses this read and expires normally.
+    """
+    from . import pins
+    writer, store = sess.writer, sess.store
+    pending = _pin_witness(writer, view)
+
+    def check(root: freshness.Listing) -> overlay.Store:
+        latest = overlay_ops.require_known_format(writer.read_proved(root))
+        folder = freshness.pin_view(store, root, pin)
+        current = pins.files_listed(store, pin, list(folder.entries))
+        # Only the files we started with can be removed. A concurrently
+        # added file stays, even if it has exactly the same references.
+        if any(current.get(name) != wanted for name, wanted in files.items()):
+            raise StoreError(f"the files of pin {pin} changed during upgrade. The pin is kept")
+        if freshness.any_object_copy(store, root, gone):
+            raise StoreError(f"an object of pin {pin} appeared during upgrade. The pin is kept")
+        return latest
+
+    return writer.descend(check, writer.witness(pending))
+
+
+def _remove_pin_files(sess: Session, view: overlay.Store, pin: str, files: dict[str, list[refs.Ref]]) -> set[str]:
+    from . import pins
+    removed = pins.remove(sess.store, pin, only=set(files))
+    # The root that authorized deletion predates the requests. A newer
+    # witness distinguishes an empty listing from an old replica.
+    pending = _pin_witness(sess.writer, view)
+
+    def listed(root: freshness.Listing) -> set[str]:
+        return freshness.remaining_pin_files(sess.store, root, pin)
+
+    remaining = sess.writer.descend(listed, sess.writer.witness(pending))
+    if not removed or files.keys() & remaining:
+        raise StoreError(f"could not confirm removal of the original files of pin {pin}")
+    return remaining
+
+
 def _forget_pins(p: Printer, sess: Session) -> None:
     """Remove each 0.11 pin whose every object has a name in a proved read: the pin then protects nothing the names do not, and while one is listed nothing in the store is ever freed."""
     from . import gcreport, overlay_ops, pins
@@ -82,7 +130,8 @@ def _forget_pins(p: Printer, sess: Session) -> None:
     if not held:
         return
     present = gcreport.scan(store).objects
-    named = {v[0] for v in overlay_ops.proved_read(sess.writer).view_entries().values()}
+    view = overlay_ops.require_known_format(overlay_ops.proved_read(sess.writer))
+    named = {v[0] for v in view.view_entries().values()}
     for pin in sorted(held):
         files = pins.files_of(store, pin)
         unnamed = [r for wanted in files.values() for r in wanted if r.hex in present and r.hex not in named]
@@ -93,7 +142,23 @@ def _forget_pins(p: Printer, sess: Session) -> None:
         if not all(_really_gone(store, r) for r in gone.values()):
             p.note(f"Note: the pin {pin} is kept: the store's listing did not show all it names, and that could not be confirmed; run `sfblob upgrade` again")
             continue
-        pins.remove(store, pin, only=set(files))          # one a 0.11 machine added meanwhile stays
+        view = _pin_proof(sess, view, pin, files, set(gone))
+        still_named = {v[0] for v in view.view_entries().values()}
+        lost = {r.hex for wanted in files.values() for r in wanted if r.hex in named and r.hex not in still_named}
+        named = still_named
+        if lost:
+            p.note(f"Note: the pin {pin} is kept, because it holds {_n(len(lost), 'object')} with no name yet; run `sfblob upgrade` again")
+            continue
+        try:
+            remaining = _remove_pin_files(sess, view, pin, files)
+        except (StoreError, SeafileAPIError) as exc:
+            # A lost response or failed post-check does not undo a delete.
+            # Keep the original cause so transport failures still exit 3.
+            raise StoreError(f"the original files of pin {pin} may already have been removed. "
+                             f"Keep other writers stopped while checking the pin. {exc}") from exc
+        if remaining:
+            p.line(f"removed the original files of pin {pin}, but other pin files remain")
+            continue
         p.line(f"forgot the 0.11 pin {pin}: every file it kept has a name" if not gone
                else f"forgot the 0.11 pin {pin}: {_n(len(gone), 'object')} it named are not in the store, and every other has a name")
 
@@ -103,7 +168,8 @@ def _really_gone(store: Store, ref: Any) -> bool:
     folder = store.blob_dir(ref.hex)
     listed = store.client.list_dir_checked(store.repo_id, folder, fresh=True)
     if listed is not None:          # a tombstone or a numbered copy is still the object (round 8, W167 row 2)
-        return not any(entry.get("name") == ref.hex or numbering.original_of(str(entry.get("name", ""))) == ref.hex for entry in listed)
+        # Every recoverable spelling begins with the full hash. Unknown suffixes also keep the pin.
+        return not any(str(entry.get("name", "")).startswith(ref.hex) for entry in listed)
     above = store.client.list_dir_checked(store.repo_id, folder.rsplit("/", 1)[0], fresh=True)
     return above is not None and not any(entry.get("name") == ref.hex[:2] for entry in above)
 
@@ -148,7 +214,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     name, store = sess.name, sess.store
     sess.require_write()                                                # before a dry run too: it must not predict a success the real run refuses
     store.check_root(create=False)
-    st = sess.writer.read_store()
+    st = overlay_ops.require_known_format(sess.writer.read_store())
     for given in args.record:                                           # a flag typed on the command line is checked strictly: a typo must not write sha256- names with exit 0
         try:
             record_mod.parse(Path(given).read_text(encoding="utf-8"))
@@ -206,9 +272,10 @@ def _stop_and_name_again(p: Printer, store: Store, sess: Any, args: argparse.Nam
     """Stop 0.11 machines writing, then name once more what one added meanwhile; a pass that fails is said with the way to finish it, because the store is locked now and a plain rerun names nothing more
     (round 8, W167 row 1)."""
     from . import overlay_migrate
+    overlay_ops.require_known_format(overlay_ops.proved_read(sess.writer))
     store.lock()
     before = len(failed)
-    write(overlay_migrate.make_plan(store, sess.writer.read_store(), [Path(x) for x in args.record], every=True))
+    write(overlay_migrate.make_plan(store, overlay_ops.require_known_format(sess.writer.read_store()), [Path(x) for x in args.record], every=True))
     if len(failed) > before:
         p.note("Note: the store is now stopped for 0.11 machines, but the last naming pass did not finish: run `sfblob upgrade --name-all` to name what is left")
 
@@ -234,7 +301,10 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             deleted = len(report.deleted)
             total_objects += deleted
             total_bytes += report.freed_bytes
-            left = max(len(report.due) - len(report.tombstoned), 0)
+            # A late pin can send every new tombstone back. Retrying those
+            # renames until the deadline used to turn no progress into success.
+            moved = len(set(report.tombstoned).difference(report.rescued, report.still_present))
+            left = max(len(report.due) - moved, 0)
             runs.append({"run": report.run, "due": len(report.due), "deleted": deleted, "bytes": report.freed_bytes, "left": left})
             p.line(f"run {len(runs)}: freed {_n(deleted, 'object')} ({_size(report.freed_bytes)}); {left} still due" + (f"; {report.refused}" if report.refused else ""))
             for note in report.notes:
@@ -243,7 +313,7 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
             if report.refused or report.blocked:
                 why = report.refused or report.blocked_why or "a guard refused"
                 break
-            progress = deleted + len(report.tombstoned)          # what was deleted, or newly set aside: taking back its own leftovers is not progress (round 12, F1: a refused delete looped to --max-time and exited 0)
+            progress = deleted + moved          # what was deleted, or newly set aside: taking back its own leftovers is not progress (round 12, F1: a refused delete looped to --max-time and exited 0)
             if not report.due and not progress:
                 break
             if progress == 0:

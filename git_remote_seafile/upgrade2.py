@@ -16,7 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Callable
 
@@ -53,9 +53,9 @@ def _tree(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
     while stack:
         rel = stack.pop()
         listed = client.list_dir_checked(repo_id, f"{folder}/{rel}".rstrip("/"), fresh=True)
-        if listed is None and rel:          # a folder its parent listed that answers "not found" is a read that failed, not an empty folder (class D; round 12, P2-4)
+        if listed is None:          # a folder its parent listed that answers "not found" is a read that failed, not an empty folder (class D; round 12, P2-4)
             raise UpgradeError(f"{folder}/{rel} is listed and could not be read: run the upgrade again")
-        for name, kind in sorted({e["name"]: e.get("type", "file") for e in (listed or []) if isinstance(e, dict)}.items()):
+        for name, kind in sorted({e["name"]: e.get("type", "file") for e in listed if isinstance(e, dict)}.items()):
             path = f"{rel}/{name}".lstrip("/")
             if fence2.is_marker(name):
                 continue
@@ -163,6 +163,12 @@ class _Walk:
     def is_ancestor(self, older: str, newer: str) -> bool:
         if self.bare is None:
             return False
+        # merge-base peels tags. A branch written by an old client may
+        # itself hold a tag object whose annotation would disappear.
+        types = run_git_checked(["-C", str(self.bare), "cat-file", "--batch-check=%(objecttype)"], self.env,
+                                input=f"{older}\n{newer}\n", text=True, capture_output=True)
+        if git_lines(types.stdout) != ["commit", "commit"]:
+            return False
         done = run_git_checked(["-C", str(self.bare), "merge-base", "--is-ancestor", older, newer], self.env, capture_output=True, check=False)
         return done.returncode == 0
 
@@ -173,9 +179,24 @@ Walk = _Walk          # public for the commands that check a repository against 
 def _side_stem(name: str, taken: "set[str]") -> str:
     """*name*, or, when it sits inside a ref that is taken, the same with the folders from that ref down folded into one: no suffix gets a name out from inside a ref."""
     parts = name.split("/")
+    folded = {ref.casefold() for ref in taken}
     for i in range(1, len(parts)):
-        if "/".join(parts[:i]) in taken:
-            return "/".join(parts[:i - 1] + ["-".join(parts[i - 1:])])
+        if "/".join(parts[:i]).casefold() in folded:
+            name = "/".join(parts[:i - 1] + ["-".join(parts[i - 1:])])
+            break
+    # Leave room for -from-old-client, the collision number and Git's
+    # .lock on a 255-byte volume. A 200-byte retained prefix still broke
+    # update-ref on Windows once the clone's own path was counted (W283).
+    leaf = name.rsplit("/", 1)[-1]
+    if len(name.encode("utf-8")) > 128:
+        # A ref may be just refs/<leaf>, or its first directory may
+        # itself be long. Never turn the existing leaf into a directory.
+        pieces = name.split("/")
+        parent = "/".join(pieces[:2]) if len(pieces) > 2 and len(pieces[1].encode()) <= 24 else "refs"
+        import hashlib
+        digest = hashlib.sha256(name.encode("utf-8")).hexdigest()[:16]
+        short = leaf.encode("utf-8")[:64].decode("utf-8", errors="ignore")
+        return f"{parent}/{short}-{digest}"
     return name
 
 
@@ -183,30 +204,62 @@ def _side_name(name: str, taken: "set[str]") -> str:
     """``<name>-from-old-client``, numbered when that is taken, and never a name git could not hold beside a ref of the log."""
     base = f"{_side_stem(name, taken)}-from-old-client"
     candidate, n = base, 1
-    while candidate in taken or any(t.startswith(candidate + "/") or candidate.startswith(t + "/") for t in taken):
+    folded = {ref.casefold() for ref in taken}
+    while candidate.casefold() in folded or any(t.startswith(candidate.casefold() + "/") for t in folded):
         n += 1
         candidate = f"{base}-{n}"
     return candidate
 
 
+def _survey_refs(client: SeafileClient, repo_id: str, base: str, folders: list[str]) -> dict[str, dict[str, str]]:
+    """Retain the source identity even when several old clients wrote the same ref."""
+    return {folder: _refs_of(_tree(client, repo_id, f"{base}/{folder}")) for folder in folders}
+
+
+def _after_move(client: SeafileClient, repo_id: str, base: str, folders: list[str], moved: str | None,
+                before: dict[str, dict[str, str]], facts: _Facts) -> list[dict[str, str]]:
+    after = _survey_refs(client, repo_id, base, folders)
+    # Compare both observations separately. Merging dictionaries would
+    # let a replacement between the two reads mask the original ID.
+    for original, refs in [*before.items(), ("refs", facts.before_move)]:
+        folder = moved if original == "refs" else original
+        current = after.get(folder, {}) if folder else {}
+        for name, sha in refs.items():
+            if current.get(name) != sha:
+                raise UpgradeError(f"A ref the survey read changed or disappeared ({original}, {name}). "
+                                   "Nothing was written to the log. Run the upgrade again")
+    return list(after.values())
+
+
+def _check_sources(client: SeafileClient, repo_id: str, base: str, folders: list[str], sources: list[dict[str, str]]) -> None:
+    """Every moved folder is about to be retired as a whole. Recheck even on a log retry."""
+    for folder, source in zip(folders, sources, strict=True):
+        if _refs_of(_tree(client, repo_id, f"{base}/{folder}")) != source:
+            raise UpgradeError(f"{folder} changed during upgrade. The old refs are kept. Run the upgrade again.")
+
+
 def _merge_sources(sources: "list[dict[str, str]]", walk: _Walk) -> "tuple[dict[str, str], dict[str, str]]":
-    """``(refs, side refs)``: the first source's values; another's different value wins if it is a descendant, else it goes to a side name."""
+    """``(refs, side refs)``: only direct branch commits can fast-forward. Preserve distinct tag IDs."""
     refs: dict[str, str] = {}
-    side: dict[str, str] = {}
+    # A third machine may have moved the same name aside again. Each divergent value needs its own ref.
+    side: set[tuple[str, str]] = set()
     for source in sources:
         for name, sha in source.items():
             have = refs.get(name)
-            if have is None and any(other.startswith(name + "/") or name.startswith(other + "/") for other in refs):          # git cannot hold both: kept under another name
-                side[name] = sha
+            # Two names one source already holds both of stay as they are: moving one would rename the default branch over a twin that never clashed there.
+            if have is None and any(other.casefold() == name.casefold() or other.casefold().startswith(name.casefold() + "/") or name.casefold().startswith(other.casefold() + "/") for other in refs if other not in source):
+                side.add((name, sha))
             elif have is None or have == sha:
                 refs[name] = sha
+            elif not name.startswith("refs/heads/"):
+                side.add((name, sha))          # a tag names an exact object, even on the same line of history
             elif walk.is_ancestor(have, sha):
                 refs[name] = sha
             elif not walk.is_ancestor(sha, have):
-                side[name] = sha
+                side.add((name, sha))
     taken = set(refs)
     placed: dict[str, str] = {}
-    for name, sha in sorted(side.items()):
+    for name, sha in sorted(side):
         target = _side_name(name, taken | set(placed))
         placed[target] = sha
     return refs, placed
@@ -502,8 +555,12 @@ def _rename_refs(client: SeafileClient, repo_id: str, base: str, facts: "_Facts 
     root = _names(client, repo_id, base)
     if "refs" not in root:
         return None
-    if not _tree(client, repo_id, f"{base}/refs"):
+    tree = _tree(client, repo_id, f"{base}/refs")
+    if not tree:
         return None
+    if facts is not None:
+        # An old client's last write may be visible only on this read.
+        facts.before_move = _refs_of(tree)
     new = f"refs.pre2-{os.urandom(4).hex()}"
     try:
         client.rename_dir(repo_id, f"{base}/refs", new)
@@ -543,7 +600,9 @@ def git_folder(client: SeafileClient, repo_id: str, base: str) -> "str | None":
 def describe(client: SeafileClient, repo_id: str, base: str) -> "tuple[str, list[str]]":
     """``(state, lines)``: ``"upgraded"``, ``"old"``, ``"empty"`` or ``"strays"``, and what to tell the person first."""
     head = repolog.read_head(client, repo_id, base)
-    if head is not None and head.seq >= 0:          # a log with no readable entry is what a stopped upgrade or first push left, and is finished below
+    if head is not None and (problem := repolog.ambiguous_tail(head)):
+        raise UpgradeError("not started: " + problem)
+    if head is not None:
         found = fence2.strays(client, repo_id, base, head.state.taken_in)
         if found:
             return "strays", [f"This repository is in format 2, and an older version of git-remote-seafile wrote into it ({', '.join(found[:3])})."]
@@ -614,6 +673,7 @@ class _Facts:
     own_ticket: bool = False          # this run put the ticket (else an earlier run did, or another machine's is going on)
     refs_moved: bool = False          # the old branch files were renamed, by this run or a stopped one
     has_backup: bool = False          # a complete copy of the old folder is beside the repository
+    before_move: dict[str, str] = field(default_factory=dict)
 
 
 def _lock_out(client: SeafileClient, repo_id: str, base: str, say: Callable[[str], None], sleep: Callable[[float], None], facts: _Facts) -> None:
@@ -640,12 +700,12 @@ class _Survey:
 
 
 def _survey(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[str], None], allow_low_disk: bool, no_backup: bool, root: "dict[str, str]", pre2: "list[str]",
-            packs: "dict[str, int]", idx: "dict[str, int]", sources: "list[Any]", tmp: Path) -> _Survey:
+            packs: "dict[str, int]", idx: "dict[str, int]", sources: list[dict[str, str]], tmp: Path) -> _Survey:
     """Every packfile and every branch read, and every refusal that is made before the lock-out ticket (the dry run makes them all too).  Writes nothing."""
     walk = _Walk(client, repo_id, tmp)
     say("Reading every packfile and checking every branch...")
     walk.add(f"{base}/objects/pack", packs, idx)
-    seen_refs, seen_side = _merge_sources([_refs_of(source) for source in sources], walk)
+    seen_refs, seen_side = _merge_sources(sources, walk)
     aside, aside_idx = _from_aside(client, repo_id, base, walk, {**seen_refs, **seen_side}, allow_low_disk)
     if aside:
         say("Some branches are missing objects: the packs that the cleanup of an older version had set aside are taken back with the others.")
@@ -720,10 +780,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
                            + "\nRemove them (RUNBOOK.md section 4) and run the upgrade again.")
     packs, idx = _packs(client, repo_id, f"{base}/objects/pack")
     pre2 = sorted(n for n in root if n.startswith("refs.pre2-"))
-    sources = [_tree(client, repo_id, f"{base}/{folder}") for folder in (["refs"] if "refs" in root else []) + pre2]
-    seen_before = {f"{rel}" for source in sources for rel in source}          # what the survey read: what is read again after the rename must hold every one of them (P2-4)
-    for source in sources:
-        _refs_of(source)          # a stray file under refs/ stops the upgrade here, before the lock and the rename that cannot be undone (F7 of the 0.12 review)
+    seen_before = _survey_refs(client, repo_id, base, (["refs"] if "refs" in root else []) + pre2)
     if not allow_low_disk:
         short = scratch_shortfall(scratch_needed(sum(packs.values()) + sum(idx.values())))
         if short:
@@ -737,7 +794,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         except SeafileAPIError:
             facts.has_backup = False
     try:
-        survey = _survey(client, repo_id, base, say=say, allow_low_disk=allow_low_disk, no_backup=no_backup, root=root, pre2=pre2, packs=packs, idx=idx, sources=sources, tmp=tmp)
+        survey = _survey(client, repo_id, base, say=say, allow_low_disk=allow_low_disk, no_backup=no_backup, root=root, pre2=pre2, packs=packs, idx=idx, sources=list(seen_before.values()), tmp=tmp)
         walk, seen_refs, seen_side, aside, aside_idx = survey.walk, survey.seen_refs, survey.seen_side, survey.aside, survey.aside_idx
         warnings, backup_bytes, old_payload = survey.warnings, survey.backup_bytes, survey.old_payload
         if check_only:
@@ -755,8 +812,8 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
 
         def not_overtaken(also: "str | None" = None) -> None:
             """Another machine that upgraded, or is upgrading, this repository since this one looked at it: its folder is no longer the old one, and a copy of it is no way back."""
-            now = repolog.read_head(client, repo_id, base)
-            if now is not None and now.seq >= 0:
+            now = repolog.writer_head(client, repo_id, base)
+            if now is not None:
                 raise _AlreadyUpgraded()
             if sorted(n for n in _names(client, repo_id, base) if n.startswith("refs.pre2-") and n != also) != pre2:
                 raise _Overtaken("another machine is upgrading this repository now: wait for it to finish, then run `doctor`")
@@ -798,11 +855,7 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
             walk.add(f"{base}/objects/pack", late_packs, late_idx)
             packs, idx = late_packs, late_idx
         folders = pre2 + ([moved] if moved else [])
-        trees = [_tree(client, repo_id, f"{base}/{f}") for f in folders]
-        missing = sorted(seen_before - {rel for tree in trees for rel in tree})
-        if missing:          # a listing that answered "not found" once, or a push that deleted a branch inside the window: either way entry 0 must not be written on less than was seen
-            raise UpgradeError(f"{len(missing)} branch or tag file(s) the survey read ({missing[0]}...) are not there now; nothing was written to the log: run the upgrade again")
-        sources = [_refs_of(tree) for tree in trees]
+        sources = _after_move(client, repo_id, base, folders, moved, seen_before, facts)
         if not sources or not any(sources):
             if packs:
                 raise UpgradeError("the repository has packfiles and no branch or tag: this is not an upgrade the helper can judge; run 'git-remote-seafile doctor <url>'.")
@@ -835,10 +888,11 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         def first_entry(parent: "repolog.State | None", seq: int) -> repolog.State:
             if parent is not None:
                 raise _AlreadyUpgraded()                # another machine wrote a good entry first
+            _check_sources(client, repo_id, base, folders, sources)
             return replace(entry, retired=tuple(replace(r, since=seq) for r in entry.retired))          # number 1 when entry 0 was stored damaged: `at` is stamped on a record of this entry's number
 
         try:
-            repolog.commit(client, repo_id, base, first_entry, started_from=None)          # no earlier entry to start from; the commit loop: an entry stored damaged is written again on the next number, never taken for a lost race
+            repolog.commit(client, repo_id, base, first_entry, started_from=None)          # a damaged first entry blocks publication until recovery
         except _AlreadyUpgraded:
             return "Another machine finished the upgrade first: nothing more to do here."
         except repolog.LogError as exc:          # entry 0 may be there, or a newer version's: nothing to restore or delete before a look at the log (round 10 review, F1; an unknown outcome is one of these)
@@ -869,14 +923,14 @@ def upgrade(client: SeafileClient, repo_id: str, repo_path: str, *, say: Callabl
         remove_tree(tmp)
 
 
-def _take_in_preflight(client: SeafileClient, repo_id: str, base: str, allow_low_disk: bool) -> repolog.Head:
+def _take_in_preflight(client: SeafileClient, repo_id: str, base: str, allow_low_disk: bool) -> tuple[repolog.Head, dict[str, dict[str, str]]]:
     """Everything the take-in refuses, asked before its ticket and before ``--dry-run`` answers: the log it works on, the refs it will read, the disk it will fill, the old locks it must wait for."""
     head = repolog.writer_head(client, repo_id, base)
     if head is None:
         raise UpgradeError("this repository has no log yet: run `git-remote-seafile upgrade <url>` first")
     before = _names(client, repo_id, base)
-    for folder in (["refs"] if "refs" in before else []) + [n for n in before if n.startswith("refs.pre2-") and n not in head.state.taken_in]:
-        _refs_of(_tree(client, repo_id, f"{base}/{folder}"))          # a stray file under refs/ stops the take-in here, before the lock and the rename (round 3: the check `upgrade` has made since F7)
+    folders = (["refs"] if "refs" in before else []) + [n for n in before if n.startswith("refs.pre2-") and n not in head.state.taken_in]
+    surveyed = _survey_refs(client, repo_id, base, folders)
     coming, coming_idx = _packs(client, repo_id, f"{base}/objects/pack")          # always: it refuses a name that is no pack's before the lock, with or without --allow-low-disk (round 11, Opus O6)
     held = _names_with_sizes(client, repo_id, f"{base}/{PACK2}")
     to_copy = sum(s for n, s in coming.items() if held.get(n) != s) + sum(s for n, s in coming_idx.items() if held.get(n) != s)
@@ -892,22 +946,23 @@ def _take_in_preflight(client: SeafileClient, repo_id: str, base: str, allow_low
     stuck = fence2.old_locks(client, repo_id, base).problem
     if stuck:
         raise UpgradeError(f"not started: {stuck}")
-    return head
+    return head, surveyed
 
 
 def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[str], None], sleep: Callable[[float], None],
              allow_low_disk: bool) -> str:
     """Take in what an older version wrote into a repository in format 2: its refs become ``<name>-from-old-client``."""
-    head = _take_in_preflight(client, repo_id, base, allow_low_disk)
-    _lock_out(client, repo_id, base, say, sleep, _Facts())
-    moved = _rename_refs(client, repo_id, base)
+    head, seen_before = _take_in_preflight(client, repo_id, base, allow_low_disk)
+    facts = _Facts()
+    _lock_out(client, repo_id, base, say, sleep, facts)
+    moved = _rename_refs(client, repo_id, base, facts)
     for line in fence2.put_back(client, repo_id, base):
         say(f"Wrote {line}.")
     root = _names(client, repo_id, base)
     folders = sorted(n for n in root if n.startswith("refs.pre2-") and n not in head.state.taken_in)
     if moved and moved not in folders:
         folders.append(moved)
-    sources = [_refs_of(_tree(client, repo_id, f"{base}/{f}")) for f in folders]
+    sources = _after_move(client, repo_id, base, folders, moved, seen_before, facts)
     old_packs, old_idx = _packs(client, repo_id, f"{base}/objects/pack")
     live = {p.name for p in head.state.packs}          # by what the log names, not by what the folder holds: a retired copy still in objects/pack2 is no part of the log (round 10, R10-1)
     new_packs = {n: s for n, s in old_packs.items() if n not in live}
@@ -918,7 +973,9 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         known = {p.name: p.size for p in head.state.packs}
         walk.add(f"{base}/{PACK2}", known, {})
         walk.hashes.update({p.name: p.sha256 for p in head.state.packs})
-        added = {name: sha for source in sources for name, sha in source.items()}
+        originals = sorted({(name, sha) for source in sources for name, sha in source.items()})
+        # Reachability uses values only. Names must not collapse two histories before the pack walk.
+        added = {sha: sha for _, sha in originals}
         # A pack an earlier upgrade took in, which `gc` has since merged away, is still in objects/pack for a month: its objects are in the log, so it is copied again only if a value needs it.
         before = _taken_packs(client, repo_id, base, head.state, say)
         again = {n: new_packs.pop(n) for n in sorted(new_packs) if n in before}
@@ -937,11 +994,13 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
                 walk.hashes[new] = walk.hashes[old]          # the bytes are the same; the name is new
         # Side names are made from the ORIGINAL ref name, inside `change`, against the log as it is then: a second take-in at the same moment must
         # not add a second side ref, or one with a doubled suffix (second review round, A6).
-        originals = [(name, sha) for name, sha in sorted(added.items()) if head.state.refs.get(name) != sha]
-        broken_values = {sha for _name, sha in originals if walk.incomplete({"value": sha})} | {sha for name, sha in originals if walk.not_a_commit({name: sha})}          # judged by value: the final names are known only in `change`
+        incomplete = set(walk.incomplete(added))
+        branches = {f"refs/heads/{sha}": sha for name, sha in originals if name.startswith("refs/heads/")}
+        wrong_kind = {branches[name] for name in walk.not_a_commit(branches)}
+        broken_pairs = {(name, sha) for name, sha in originals if sha in incomplete or (name.startswith("refs/heads/") and sha in wrong_kind)}
         copied = {**fresh_packs, **aside_fresh}
         packs = tuple(repolog.Pack(n, copied[n], walk.hashes[n]) for n in sorted(copied))
-        indexes, lost, adopted_names, old_payload = _take_in_old_payload(client, repo_id, base, walk, head, sorted({sha for _n, sha in originals} - broken_values), say)          # a broken value has no readable manifests
+        indexes, lost, adopted_names, old_payload = _take_in_old_payload(client, repo_id, base, walk, head, sorted({sha for name, sha in originals if (name, sha) not in broken_pairs}), say)          # a broken value has no readable manifests
         old_files = sorted([f"objects/pack/{n}" for n in (*new_packs, *new_idx)] + [f"{f}/" for f in folders] + old_payload)          # what was taken in is retired like what `upgrade` takes in: `gc` removes it after a month
         retired_lists = lists2.write_lists(client, repo_id, base, "removed", head.top + 1, old_files)
         placed: dict[str, str] = {}
@@ -958,7 +1017,9 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
                 # the counterpart of push's check that what it built on is still reached).  Nothing is written; the next run walks the log as it is.
                 raise _LogMoved()
             refs = dict(state.refs)
+            _check_sources(client, repo_id, base, folders, sources)
             chosen: dict[str, str] = {}
+            broken_names: set[str] = set()
             for original, sha in originals:
                 stems = "|".join(re.escape(s) for s in {original, _side_stem(original, set(refs))})
                 side_of = re.compile(f"(?:{stems})-from-old-client(?:-\\d+)?")
@@ -966,6 +1027,8 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
                     continue          # the value is the ref now, or a side ref already holds it (another take-in got there first)
                 final = _side_name(original, set(refs) | set(chosen))
                 chosen[final] = sha
+                if (original, sha) in broken_pairs:
+                    broken_names.add(final)
             refs.update(chosen)
             placed.clear()
             placed.update(chosen)
@@ -975,7 +1038,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
                 indexes=state.indexes + tuple(i for i in indexes if i not in state.indexes),
                 retired=state.retired + lists2.retired(retired_lists, "removed", seq),
                 lost=tuple(sorted((set(state.lost) - {n[:64] for n in adopted_names}) | set(lost))),          # bytes found now are no longer lost
-                broken=tuple(sorted(set(state.broken) | {final for final, sha in chosen.items() if sha in broken_values})),
+                broken=tuple(sorted(set(state.broken) | broken_names)),
                 taken_in=tuple(sorted(set(state.taken_in) | set(folders))))
 
         try:

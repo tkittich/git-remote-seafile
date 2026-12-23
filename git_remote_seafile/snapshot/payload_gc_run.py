@@ -526,6 +526,9 @@ def payload_gc(
             else:
                 unnamed += 1
     history = _hashes_in_history(None if from_vault else remote, vault, keep, seen)
+    # The refs could have gone A -> B -> A around the fetch. Checking only the parent at commit misses B.
+    if delete and history.tips != state.refs:
+        raise common.SnapshotError("the history fetched for cleanup differs from the repository's starting refs. Nothing was taken out of use. Run again")
     sizes_by_hash, commits, manifests = history.hashes, history.commits, history.manifests
     referenced = set(sizes_by_hash)
     if keep is not None:

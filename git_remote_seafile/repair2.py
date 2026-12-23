@@ -173,7 +173,7 @@ def _scratch_objects(walk: Walk) -> "set[str]":
 
 
 def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog.State, good: "list[repolog.Pack]", tmp: Path, usable: Walk,
-                  incomplete: "list[str]", head: repolog.Head, say: "Callable[[str], None]") -> "tuple[list[str], list[repolog.Pack]]":
+                  incomplete: "list[str]", invalid: set[str], head: repolog.Head, say: "Callable[[str], None]") -> "tuple[list[str], list[repolog.Pack]]":
     """Refs whose missing objects are in a packfile the log has retired but not yet forgotten: the objects they need are packed out of it under a new name (never the retired name, whose
     delete may be on its way).  Returns ``(the refs repaired, the new packs)``.  Retired lists that cannot be read, and packs that are gone, are simply not a source."""
     folder = f"{base}/{remote2.PACK_FOLDER}"
@@ -217,6 +217,7 @@ def _from_retired(client: SeafileClient, repo_id: str, base: str, state: repolog
         fixed.append(name)
     if not fixed or not (needed - have):
         return [], []
+    invalid.update(salvage.not_a_commit({n: state.refs[n] for n in fixed}))
     out = tmp / "from-retired"
     out.mkdir()
     run_git_checked(["-C", str(salvage.bare), "pack-objects", str(out / "pack")], salvage.env, input="".join(f"{o}\n" for o in sorted(needed - have)), capture_output=True, text=True)
@@ -243,6 +244,10 @@ class Told(str):
     @property
     def succeeded(self) -> bool:
         return self.outcome in (CLEAN, FIXED)
+
+
+def _invalid_note(invalid: set[str]) -> str:
+    return f"{NOT_REPAIRED} these branches do not name commits: {', '.join(sorted(invalid))}. Replace them with the intended commits or delete the invalid branches."
 
 
 def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool = False, max_pack_bytes: "int | None" = None,
@@ -301,20 +306,28 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         (tmp / "u").mkdir()
         usable.add(folder, {p.name: p.size for p in state.packs if p.name not in bad}, {})
         incomplete = usable.incomplete(good_refs)
-        if not bad and not incomplete and state.broken:
-            names = sorted(state.broken)
+        # A complete walk proves reachability, not that Git can install the
+        # ref. Apply upgrade's branch check to each source of objects (R13-12).
+        invalid = set(usable.not_a_commit(good_refs))
+        if not bad and not incomplete and (state.broken or invalid):
+            names = sorted(set(state.broken) | invalid)
+            if invalid and (dry_run or set(state.broken) == invalid):
+                return Told(index_note + _invalid_note(invalid), PARTIAL)
             if dry_run:
                 return Told(index_note + f"Every branch and tag can be read to the end, but {len(names)} ref(s) are still recorded as broken ({', '.join(names[:3])}); repair would clear that record.", WOULD_FIX)
 
             def clear(parent: "repolog.State | None", seq: int) -> repolog.State:
                 assert parent is not None
                 judged = {n for n in names if parent.refs.get(n) == state.refs.get(n)}          # a ref someone has pushed to since was not looked at: it stays recorded
-                return replace(parent, broken=tuple(n for n in parent.broken if n not in judged))
+                broken = (set(parent.broken) - judged) | (invalid & judged)
+                return replace(parent, broken=tuple(sorted(broken)))
 
             try:
                 won = repolog.commit(client, repo_id, base, clear, started_from=repolog.start_of(head))
             except repolog.OutcomeUnknown as exc:
                 raise UpgradeError(str(exc)) from exc
+            if invalid:
+                return Told(index_note + _invalid_note(invalid), PARTIAL)
             return Told(index_note + (f"Every packfile is there and every branch and tag can be read to the end; the record of {len(names)} broken ref(s) "
                                       f"({', '.join(names[:3])}) is cleared, log at entry {won.seq}."), FIXED)
         if not bad and not incomplete:
@@ -322,9 +335,11 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
                        else "Every packfile the log names is there and every branch and tag can be read to the end: nothing to repair.")
             return Told(index_note + nothing, (WOULD_FIX if dry_run else FIXED) if index_note else CLEAN)          # a dry run that has something to set aside or list again has work to do
         if dry_run:
+            if invalid:
+                index_note += _invalid_note(invalid) + " "
             return Told(index_note + (f"{len(bad)} packfile(s) are missing or damaged ({', '.join(bad[:3])}); {len(incomplete)} ref(s) cannot be read to the end"
                         f" ({', '.join(incomplete[:5])}). Run it again without --dry-run, in a clone that has the objects."), WOULD_FIX)
-        salvaged, salvaged_packs = _from_retired(client, repo_id, base, state, [p for p in state.packs if p.name not in bad], tmp, usable, incomplete, head, say)
+        salvaged, salvaged_packs = _from_retired(client, repo_id, base, state, [p for p in state.packs if p.name not in bad], tmp, usable, incomplete, invalid, head, say)
         incomplete = [n for n in incomplete if n not in salvaged]
         try:
             git_dir = get_git_dir()
@@ -335,7 +350,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         if incomplete and run_git(["rev-parse", "--is-shallow-repository"])[0].decode().strip() == "true":
             raise UpgradeError("this clone is shallow: it would repair with part of the history; run 'git fetch --unshallow' first")
         have = _scratch_objects(usable)
-        repaired: list[str] = list(salvaged)
+        repaired = [n for n in salvaged if n not in invalid]
         still: list[str] = []
         needed: set[str] = set()
         for name in incomplete:
@@ -345,7 +360,10 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
                 still.append(name)
                 continue
             needed |= {line.split()[0] for line in git_util.lines(walked[0].decode()) if line.strip()}
-            repaired.append(name)
+            if name.startswith("refs/heads/") and push2._object_type(tip) != "commit":
+                invalid.add(name)
+            else:
+                repaired.append(name)
         new_packs: list[repolog.Pack] = list(salvaged_packs)
         if needed - have:
             staging = Path(tempfile.mkdtemp(prefix="grs-repair-", dir=str(git_dir)))
@@ -370,7 +388,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             retired = parent.retired + lists2.retired(damaged_lists, "damaged", seq)
             # only what this run judged on the values it read: a ref someone has pushed to since is neither cleared nor marked
             unchanged = {n for n, v in state.refs.items() if parent.refs.get(n) == v}
-            broken = (set(parent.broken) - (set(repaired) & unchanged)) | (set(still) & unchanged)
+            broken = (set(parent.broken) - (set(repaired) & unchanged)) | ((set(still) | invalid) & unchanged)
             return replace(parent, packs=kept + tuple(new_packs), retired=retired, broken=tuple(sorted(broken)))          # every other field is carried, those of a later version's pruning too
 
         try:
@@ -383,7 +401,9 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             parts.append(f"{len(damaged)} damaged packfile(s) were taken out of use and are kept (never deleted).")
         if still:
             parts.append(f"{NOT_REPAIRED} {', '.join(still)} (this clone does not have their objects either). Deleting or replacing those branches still works.")
-        return Told(" ".join(parts), PARTIAL if still else FIXED)
+        if invalid:
+            parts.append(_invalid_note(invalid))
+        return Told(" ".join(parts), PARTIAL if still or invalid else FIXED)
     finally:
         remove_tree(tmp)
 
