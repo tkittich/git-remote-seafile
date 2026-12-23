@@ -109,6 +109,7 @@ a damaged file), and the store works again, with two costs for as long as the la
 
 - files and deletions that only it held are not there, so an older version of a file may show (`ls` and `get` warn);
 - **nothing is freed.** To get the space back, make a new store and put what you want to keep.
+- a `delete` made meanwhile also covers files under those names that only the lost layer holds: once it is back, `free` may free them.
 
 A git-remote-seafile without this feature reads such a store as written by a newer version: it neither writes to it nor frees from it.
 

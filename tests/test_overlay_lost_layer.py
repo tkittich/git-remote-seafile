@@ -240,5 +240,58 @@ class LostLayer(_Cli):
         self.assertNotIn(self.middle, self.files())
 
 
+    # -- what the second review found -----------------------------------------------------------------------------------------------------------
+    def test_a_delete_while_a_layer_is_lost_says_it_covers_what_that_layer_holds(self):
+        self.lose(self.middle)
+        self.ok("status", "--repair", "--yes")
+        out = self.ok("delete", "docs", "--yes")
+        self.assertIn("only a lost layer holds", out)
+
+    def test_a_file_that_reads_on_the_second_look_proves_no_loss_for_the_others(self):
+        self.machine.cache_dir = self.work / "meta"
+        self.ok("status")
+        newest = sorted(self.layers(), key=lambda k: k.rsplit("/", 1)[-1])[-1]
+        self.lose(newest)
+        self.files()[self.middle] = self.files()[self.middle][:-1]
+        self.stub.touch(self.rid, self.middle)
+        with patch.object(cli_status, "_still_unreadable", lambda writer, found: "it reads now"):
+            self.sf("status", "--repair", "--yes")
+        self.assertEqual(self.recorded(), set())
+
+    def test_a_layer_only_this_machine_remembers_is_marked_as_perhaps_removed_on_purpose(self):
+        self.machine.cache_dir = self.work / "meta"
+        self.ok("status")
+        first, _middle, newest = sorted(self.layers(), key=lambda k: k.rsplit("/", 1)[-1])
+        self.lose(first)          # the middle one is built on it: proved
+        self.lose(newest)         # nothing is built on it: only this machine remembers it
+        out = "".join(self.sf("status", "--repair", "--dry-run")[1:])
+        self.assertEqual(out.count("removed it on purpose"), 1, out)
+
+    def test_a_copy_of_a_recorded_layer_is_to_be_renamed_back(self):
+        data, listed = self.lose(self.middle)
+        self.ok("status", "--repair", "--yes")
+        renamed = self.middle + " (SFConflict a@b 2026)"
+        self.files()[renamed] = data
+        self.stub.touch(self.rid, renamed)
+        code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertIn("rename it back", out + err)
+        self.assertNotIn("Delete it", out + err)
+
+    def test_a_late_layer_is_not_said_to_be_absent(self):
+        self.stub.clock = (self.stub.clock or 1000) + 400 * 86400
+        self.stub.birth[(self.rid, self.middle)] = self.stub.clock
+        self.stub.touch(self.rid, self.middle)
+        code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertIn("listed too late to count", out + err)
+        self.assertNotIn("is not there", out + err)
+
+    def test_the_dry_run_records_no_more_than_the_real_run(self):
+        self.files()[self.middle] = self.files()[self.middle][:-1]
+        self.stub.touch(self.rid, self.middle)
+        with patch.object(cli_status, "_still_unreadable", lambda writer, found: "it downloads short"):
+            code, out, err = self.sf("status", "--repair", "--dry-run")
+        self.assertNotIn("record 1 layer", out + err)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -81,7 +81,8 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         out_docs.append({"target": d.target, "layer": d.layer, "record": d.record.id, "undo_until": int(d.undo_until), "free_after": int(d.free_after), "hidden": d.hidden, "retried": d.retried, "proved": d.proved, "tied": d.tied, "undone": d.undone})
     can_free, why_not = hk_mod.history_allows(store.client.get_history_limit(store.repo_id), wait)
     if stuck:
-        p.line("nothing is freed while a layer recorded as lost is not back")
+        p.line("nothing is freed while a layer recorded as lost is not back. This delete also covers files under these names that only a lost layer holds: once it is back, "
+               "`sfblob free` may free them without asking again")
     elif not can_free:
         p.line(f"the bytes cannot be freed from this account yet: {why_not}")           # never a date for a promise nothing keeps
     else:

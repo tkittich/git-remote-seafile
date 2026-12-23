@@ -178,20 +178,18 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     left = [x for x in doc["invalid"] if not x["ours"]]
     writer: OverlayWriter = doc["_writer"]
     st = writer.read_store()
-    copies = {x["path"]: layer for x in left for layer in st.missing_layers() if layer in x["path"]}          # a renamed or conflicted copy of a missing layer
-    for x in left:
-        if x["path"] in copies:
-            p.note(f"Note: {x['path']} looks like a copy of the missing layer {copies[x['path']][:12]}: rename it back in the library's web interface; it is not recorded as lost")
-        else:
-            p.note(f"Note: {x['path']} is not a name this version knows: left alone. Delete it in the library's web interface; nothing is freed while it is there")
-    lost = [x for x in _gone_for_good(st, ours) if x not in copies.values()]
+    proven, lost = _losses(p, writer, st, ours, left)
     if not ours and not lost:
         p.line("  nothing to repair")
         return 0
     for x in ours:
         p.line(f"  unreadable: {x['path']} ({_size(x['size'])})")
+    late = {x.id for x in st.late_layers()}
     for layer in lost:
-        p.line(f"  lost: layer {layer[:12]} is not there. Look in the library's history and trash first: recorded as lost, the store works again, files and deletions "
+        gone = "is listed too late to count" if layer in late else "is not there"
+        if layer not in proven:
+            gone += " (only this machine remembers it: if you removed it on purpose, answer no and run `sfblob status --accept-revert`)"
+        p.line(f"  lost: layer {layer[:12]} {gone}. Look in the library's history and trash first: recorded as lost, the store works again, files and deletions "
                "only that layer held stay out of it, and nothing is freed until it is back")
     if any(parsed[0] == "layer" and parsed[2] not in lost and parsed[2] not in st.given_up() for parsed in (fmt.parse_path(x["path"]) for x in ours) if parsed is not None):
         p.line("  no later put is known to be built on a damaged layer: if it was a recent put, put those files again")
@@ -203,10 +201,6 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     deletion = f"delete {_n(len(ours), 'unreadable file')} by name" if ours else ""
     record = f"record {_n(len(lost), 'layer')} as lost" if lost else ""
     _ask(m, f"{' and '.join(x for x in (record, deletion) if x)}?", yes)
-    for x in ours:              # a file that reads after all is no loss: looked at again before anything is recorded
-        parsed = fmt.parse_path(x["path"])
-        if parsed is not None and parsed[2] in lost and _still_unreadable(writer, x) not in ("", "it is gone"):
-            lost.remove(parsed[2])
     for layer in lost:          # before the file goes: a run stopped between the two leaves the record, not a loss nobody remembers
         st = writer.read_store()
         writer.write_record("setting", {"v": 1, "kind": "setting", "nonce": writer.token(), "seq": st.next_seq(), "name": "lost", "value": layer, "machine": m.label, "needs": ["lost-layer"]})
@@ -232,7 +226,22 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     return deleted
 
 
-def _gone_for_good(st: Any, unreadable: "list[dict[str, Any]]") -> "list[str]":
+def _losses(p: Printer, writer: OverlayWriter, st: Any, ours: "list[dict[str, Any]]", left: "list[dict[str, Any]]") -> "tuple[set[str], list[str]]":
+    """What the repair would record as lost (and which of it is proved, not only remembered), with a line for every file that is left alone."""
+    copies = {x["path"]: layer for x in left for layer in st.missing_layers(for_freeing=True) if layer in x["path"]}          # a renamed or conflicted copy of a missing layer
+    for x in left:
+        if x["path"] in copies:
+            p.note(f"Note: {x['path']} looks like a copy of the missing layer {copies[x['path']][:12]}: rename it back in the library's web interface; it is not recorded as lost")
+        else:
+            p.note(f"Note: {x['path']} is not a name this version knows: left alone. Delete it in the library's web interface; nothing is freed while it is there")
+    looked = {x["path"]: _still_unreadable(writer, x) for x in ours}          # read again first: a file that reads after all proves no loss, in a dry run too
+    reads = {parsed[2] for parsed in (fmt.parse_path(x) for x, w in looked.items() if w not in ("", "it is gone")) if parsed is not None}
+    proven, lost = _gone_for_good(st, [x for x in ours if looked[x["path"]] in ("", "it is gone")])
+    lost = [x for x in lost if x not in copies.values() and x not in reads]
+    return proven, lost
+
+
+def _gone_for_good(st: Any, unreadable: "list[dict[str, Any]]") -> "tuple[set[str], list[str]]":
     """The missing layers the repair offers to record as lost: one a counted layer is built on, or one whose damaged file is here.  One that only this machine
     remembers is left to ``--accept-revert`` (a library put back on purpose looks the same), unless the store has a loss of the first kind: then it goes with it, or
     a chain of lost layers could never be recorded."""
@@ -240,7 +249,7 @@ def _gone_for_good(st: Any, unreadable: "list[dict[str, Any]]") -> "list[str]":
     damaged = {parsed[2] for parsed in (fmt.parse_path(x["path"]) for x in unreadable) if parsed is not None and parsed[0] == "layer"}
     missing = st.missing_layers()
     proven = missing & (built_on | damaged)
-    return sorted(missing if proven or st.lost_layers() else proven)
+    return proven, sorted(missing if proven or st.lost_layers() else proven)
 
 
 def _only_late(st: Any, pick: "list[Any]") -> "list[str]":
