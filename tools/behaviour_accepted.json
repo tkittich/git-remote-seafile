@@ -1,0 +1,22 @@
+{
+ "git:damaged_last_entry": {
+  "base": [
+   "clone=0",
+   "push=128"
+  ],
+  "new": [
+   "clone=128",
+   "push=128"
+  ],
+  "why": "W275: a listing that could let git prune is refused; the way to read the history is W311"
+ },
+ "git:fetch_in_linked_worktree": {
+  "base": [
+   "fetch in linked=1"
+  ],
+  "new": [
+   "fetch in linked=0"
+  ],
+  "why": "W309: fixed, the checkpoint installed the pack where git never looks"
+ }
+}

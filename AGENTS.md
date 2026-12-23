@@ -318,6 +318,10 @@ real data**, even to test. Read-only commands (`payload verify`, report-only
   staging routes shared the respelling that dropped a sharp-s file (Y1), so the route
   comparison could not see it.
 
+- **Two checks for what a fix breaks** (2026-12-23). `python tools/behaviour_diff.py` plays `tests/scenarios.py` on the last review checkpoint and on the tree:
+  every changed exit code is either listed with its reason in `tools/behaviour_accepted.json` or is a find. `tests/test_ways_out.py` asks that every damaged state
+  can be left by following the printed advice. A new guard, refusal or damaged state gets a scenario there. Neither sees a silent loss that leaves every command
+  exiting 0 (W313): that still needs a test that reads the bytes.
 - **Stop rule.** A round is run per release, with the snapshot tool's parts split between reviewers
   (review-prompt.md, Part E, "Slices"). Stop commissioning rounds when two consecutive rounds find no
   LOSS and no CORRUPT; keep running the stub-level fault and round-trip tests instead
