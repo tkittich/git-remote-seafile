@@ -81,6 +81,49 @@ Linked worktrees share one observation file and lock in the common Git directory
 
 A path that has no log at all (a new, empty path) is an empty repository to a clone that never saw it, and the same path to a clone that did is this refusal.
 
+### The newest log entry cannot be read
+
+**Symptom.** Fetch, clone and push are refused with `unreadable final log entry N`. An older state is not served to git, because git prunes from what it is shown.
+
+**What to do.** Stop everyone writing, and change or delete nothing in the library. If the library's history or a backup holds the repository as it was, restore that. Otherwise recover what is readable into a new repository:
+
+1. In an empty folder outside any repository, list the last readable state (it warns that it is older):
+
+       git ls-remote <url> > refs.txt
+
+2. In the web interface, download the repository's `objects/pack2` folder (it arrives as a zip; unpack it). If the server will not zip a folder that large, download the files one by one or with a sync client.
+3. Make an empty repository. Add `--object-format=sha256` if the ids in `refs.txt` are 64 characters long.
+
+       git init --bare recovered.git
+
+4. Copy every `.pack` file from the download into `recovered.git/objects/pack`, and index each one:
+
+       git -C recovered.git index-pack objects/pack/<name>.pack
+
+   A pack left half-uploaded fails here: move it out and go on. Step 5 refuses an id that is missing. Quote a name with spaces.
+
+5. For each line of `refs.txt` that names a `refs/...` and does not end in `^{}`, set a ref under `refs/recovered/`. For `refs/heads/main`:
+
+       git -C recovered.git update-ref refs/recovered/heads/main <id>
+
+6. Look for what the listing lacks:
+
+       git -C recovered.git fsck --full --no-reflogs
+
+   A `dangling commit` may be the push whose entry was damaged, or something deleted on purpose. Read it (`git -C recovered.git log <id>`) before giving it a name.
+7. **Ask everyone who uses the repository before publishing.** The listing is the state before the last push: if that push deleted a branch or tag or rewrote one, the old state is back and nothing dangles. Their clones, and the last writer's, are the best record of what was lost. To add a lost push, set its ref with `update-ref` as in step 5.
+8. Push what is right to a **new** path, leave the damaged one as it is, and point every clone at the new address (`git remote set-url`). All branches and tags:
+
+       git -C recovered.git push <new url> "refs/recovered/heads/*:refs/heads/*" "refs/recovered/tags/*:refs/tags/*"
+
+   Compare `git ls-remote <new url>` with `refs.txt`.
+
+Limits:
+
+- With no readable entry there are no names, only dangling commits.
+- Git LFS files are stored separately (`lfs/`): the push above does not carry them. An ordinary clone holds only the versions it has checked out: collect the rest (`git lfs fetch --all`, or the `lfs/` folder itself) before the old folder is given up, then `git lfs push --all <remote>` from that clone.
+- A snapshot vault with large files (`payload2/`): the push is refused, because the new path has none of them. Keep `recovered.git` and the old folder, and start a new vault at the new path with `git seafile-snapshot` from the source folder. For an older version, `git -C recovered.git show <commit>:.seafile-payload/manifest.json` gives each file's SHA-256, and its name in `payload2/` begins with it.
+
 ---
 
 ## 3. Damaged or Missing Packs

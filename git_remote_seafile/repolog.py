@@ -601,7 +601,7 @@ def ambiguous_tail(head: Head) -> str:
     prefix = f"the last readable entry is {head.seq}" if head.seq >= 0 else "no entry is readable"
     return (f"unreadable final log entry {head.top} ({prefix}). An interrupted upload and damage after a successful write "
             "cannot be distinguished. Stop writers and restore a verified library backup, or recover into a new repository "
-            "from a complete independent copy. Do not delete log entries")
+            "from a complete independent copy (RUNBOOK section 2, 'The newest log entry cannot be read'). Do not delete log entries")
 
 
 def require_resolved(head: Head | None) -> None:
