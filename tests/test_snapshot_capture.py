@@ -371,6 +371,39 @@ class OldFormatRemoteTests(_Fixture):
         self.assertFalse([k for k in self.stub.files[rid] if "/payload2/" in k], "nothing was uploaded")
 
 
+class PreviewFirstTests(_Fixture):
+    """W369: a preview staged before the vault was made byte-exact, and the next run stored what the preview had converted."""
+
+    def stored(self, rel: str) -> bytes:
+        return subprocess.run(["git", "-C", str(self.vault), "cat-file", "blob", f"snapshot:{rel}"], check=True, capture_output=True).stdout
+
+    def tree(self) -> None:
+        self.write(".gitattributes", b"* text=auto\n")
+        self.write("dos.txt", b"one\r\ntwo\r\n")
+
+    def test_a_preview_before_the_first_snapshot_changes_no_byte(self):
+        self.tree()
+        rc, out, err = self.snapshot("--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.stored("dos.txt"), b"one\r\ntwo\r\n")
+
+    def test_a_vault_an_older_preview_had_converted_is_read_again_once(self):
+        self.tree()
+        from git_remote_seafile.snapshot import vault_store
+        with unittest.mock.patch.object(vault_store, "ensure_byte_exact", lambda *a, **k: None):          # what 0.10's preview did
+            rc, out, err = self.snapshot("--dry-run")
+        self.assertEqual(rc, 0, out + err)
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("rebuilding the vault index", out)
+        self.assertEqual(self.stored("dos.txt"), b"one\r\ntwo\r\n")
+        self.write("more.txt")
+        rc, out, err = self.snapshot()
+        self.assertNotIn("rebuilding the vault index", out)
+
+
 class ExcludeAnchorTests(_Fixture):
     """Ported from the 0.10 line (2026-12-12)."""
 

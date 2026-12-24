@@ -308,6 +308,26 @@ def ensure_byte_exact(
         attributes.write_text(existing + BYTE_EXACT_ATTRIBUTES, encoding="utf-8")
 
 
+#: Set once a vault's index is known to have been staged byte for byte.
+INDEX_CHECKED_KEY = "snapshot.indexchecked"
+
+
+def rebuild_index_if_asked_or_due(vault: Path, git_dir: Path, vault_config: "dict[str, list[str]]", *, asked: bool) -> None:
+    """Drop the vault's index, so that staging reads every file again: with ``--rebuild-index``, and once for a vault from before 0.12.
+
+    The git-side audit: an edit that left the stat cache's fields untouched (a memory-mapped writer, a volume with no change time) is caught by the bytes.  A preview that was a vault's
+    first run staged before the vault was made byte-exact, and every run since kept what it staged (W369).
+    """
+    index = git_dir / "index"
+    checked = bool(vault_config.get(INDEX_CHECKED_KEY))
+    if index.exists() and (asked or not checked):
+        index.unlink()
+        print("rebuilding the vault index: every git-stored file is re-read"
+              + ("" if asked else " (once: a `--dry-run` before a vault's first snapshot could leave files stored converted)"))
+    if not checked:
+        gitrun.git(git_dir, vault, ["config", INDEX_CHECKED_KEY, "true"], cwd=vault)
+
+
 #: Off only in tests that set ``core.ignorecase`` by hand to run the folding code on a
 #: case-sensitive disk; a real run always lets the source decide.
 _SOURCE_CASE_PROBE = True

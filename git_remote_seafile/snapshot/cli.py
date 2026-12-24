@@ -223,6 +223,8 @@ def run_command(args: argparse.Namespace) -> int:
             # beats a commit-tree traceback), read-only: a dry run writes nothing
             vault_store.ensure_identity(vault, source, vault_config=vault_config,
                             write_identity=False)
+            # The one thing a preview does write: it stages, and a later run takes what it staged as it is, converted line endings and LFS pointers included (W369).
+            vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
             vault_store.note_case_rule_unapplied(vault, source, vault_config, exclude)
             if not args.no_object_compression:
                 profile.choose_profile(vault, git_dir, source, exclude, vault_config, write=False,
@@ -233,13 +235,7 @@ def run_command(args: argparse.Namespace) -> int:
         if not args.dry_run:
             with lock.VaultLock(git_dir):
                 profile.sweep_temp_packs(git_dir)
-                if args.rebuild_index:
-                    # The git-side audit: without index entries, staging reads
-                    # and re-hashes every file, so an edit that left the stat
-                    # cache's fields untouched (a memory-mapped writer, a
-                    # volume with no change time) is caught by the bytes.
-                    (git_dir / "index").unlink(missing_ok=True)
-                    print("rebuilding the vault index: every git-stored file is re-read")
+                vault_store.rebuild_index_if_asked_or_due(vault, git_dir, vault_config, asked=args.rebuild_index)
         # Before a byte is staged: a tree the volume cannot hold must be refused
         # now, not discovered when the disk fills (a dry run stages too).
         staging_expect = profile.check_free_space(

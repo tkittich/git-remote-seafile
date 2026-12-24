@@ -25,6 +25,8 @@ git-remote-seafile upgrade seafile://<library> --all
 
 ## Coming from 0.10
 
+**Snapshot vaults: was a vault's first run a `--dry-run`?** Then 0.10 may have stored files with Windows line endings converted, and Git LFS files as their small pointers, while `restore --verify` still said byte-exact. 0.12 reads every git-stored file again on its first real run on each vault, once, so new snapshots are right; **older snapshots of such a vault stay wrong**.
+
 For anyone on 0.10.0 to 0.10.24. 0.12 changes how a repository is stored, so **every machine moves together** and each repository is converted once.
 
 ### How to upgrade

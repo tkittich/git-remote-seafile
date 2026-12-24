@@ -556,6 +556,8 @@ M = [
     ('git_remote_seafile/repolog.py', '    if data.endswith(b"\\n\\r"):', '    if False:', 'tests.test_repolog'),
     ('git_remote_seafile/client.py', 'return f"----GRSBoundary{uuid.uuid4().hex[:16 + secrets.randbelow(17)]}"', 'return f"----GRSBoundary{uuid.uuid4().hex}"', 'tests.test_repolog'),
     ('git_remote_seafile/lists2.py', '            if attempt == LIST_TRIES:\n                raise\n            continue', '            raise', 'tests.test_repolog'),
+    ('git_remote_seafile/snapshot/cli.py', '            vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)\n            vault_store.note_case_rule_unapplied', '            vault_store.note_case_rule_unapplied', 'tests.test_snapshot_capture.PreviewFirstTests.test_a_preview_before_the_first_snapshot_changes_no_byte'),
+    ('git_remote_seafile/snapshot/vault_store.py', '    if index.exists() and (asked or not checked):', '    if index.exists() and asked:', 'tests.test_snapshot_capture.PreviewFirstTests.test_a_vault_an_older_preview_had_converted_is_read_again_once'),
 ]
 
 def main() -> None:

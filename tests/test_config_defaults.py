@@ -28,6 +28,7 @@ UNSET_MEANS: "dict[str, str]" = {
     "core.quotepath": "git's default; only written",
     "core.longpaths": "git's default; only written",
     "core.splitindex": "false; only written, for one run",
+    "snapshot.indexchecked": "false: the vault index is rebuilt once",
     "core.ignorestat": "false; only written",
     "core.hookspath": "no hooks; only written",
     "core.checkstat": "git's default; only written",
