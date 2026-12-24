@@ -521,6 +521,8 @@ M = [
     ('git_remote_seafile/upgrade2.py', 'for other in refs if other not in source):', 'for other in refs):', 'tests.test_upgrade2.CaseTwinsOfOneSource.test_two_names_the_old_repository_already_holds_both_keep_their_names'),
     ('git_remote_seafile/blob/cli_put.py', 'if not incomplete and _already_there(', 'if _already_there(', 'tests.test_overlay_incomplete.IncompleteHistory.test_put_does_not_say_already_there_from_an_incomplete_view'),
     ('git_remote_seafile/git_util.py', 'pack_dir = get_git_dir(common=True) / "objects" / "pack"', 'pack_dir = get_git_dir() / "objects" / "pack"', 'tests.test_rollback_memory.FetchInALinkedWorktree.test_the_pack_goes_where_git_reads_it'),
+    ('git_remote_seafile/snapshot/restore_run.py', 'else f"{branch} ({verified_rev[:12]})")', 'else f"{branch[:12]} ({verified_rev[:12]})")', 'tests.test_snapshot_tool.RestoreVerificationTests.test_the_verified_line_names_a_long_branch_in_full'),
+    ('git_remote_seafile/snapshot/payload_restore.py', 'return NotFetched(last)          # fetched and right, but not placed here', 'return None          # fetched and right, but not placed here', 'tests.test_snapshot_tool.LinkAndPlacementTests.test_a_download_that_verified_is_not_fetched_again_because_it_could_not_be_placed', 'error_ok'),
 ]
 
 only = sys.argv[1:]
