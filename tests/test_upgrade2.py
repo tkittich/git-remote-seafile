@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import pathlib
 import sys
 import time
@@ -14,8 +15,9 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import format1  # noqa: E402
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import fence2, gc2, lists2, repolog, upgrade2  # noqa: E402
-from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile import client_dirs, fence2, gc2, lists2, payload2, repair2, repolog, upgrade2  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
+from git_remote_seafile.snapshot import payload_history  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
 REPO = "/old"
@@ -40,7 +42,7 @@ class UpgradeCase(unittest.TestCase):
         self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
         self.rid = self.client.get_repo_id("testlib")
         self.files = self.stub.files.setdefault(self.rid, {})
-        self.tag = self.id().rsplit(".", 1)[-1]
+        self.tag = self.id().rsplit(".", 1)[-1] + getattr(self, "suffix", "")
         self.src = init_repo(self.work / f"src-{self.tag}", self.env)
         commit_file(self.src, "README.txt", "one\n", "first", self.env)
         run_git(["remote", "add", "origin", URL], self.src, self.env)
@@ -648,7 +650,7 @@ class TakeInGuards(UpgradeCase):
     def test_a_large_file_folder_that_cannot_be_listed_records_nothing_as_lost(self):
         from git_remote_seafile.client import SeafileAPIError
         self.old_push()
-        real = self.client.list_dir
+        real = self.client.list_dir_checked
 
         def fails(repo_id, path, *a, **k):
             if path.endswith("/payload/objects"):
@@ -656,10 +658,79 @@ class TakeInGuards(UpgradeCase):
             return real(repo_id, path, *a, **k)
 
         before = self.head().seq
-        with patch.object(self.client, "list_dir", fails), self.assertRaises(upgrade2.UpgradeError) as caught:
+        with patch.object(self.client, "list_dir_checked", fails), self.assertRaises(upgrade2.UpgradeError) as caught:
             self.take_in()
         self.assertIn("nothing was recorded as lost", str(caught.exception))
         self.assertEqual(self.head().seq, before)
+
+
+class AFolderAnsweredMissingOnceTests(UpgradeCase):
+    """W370: every folder listing of a whole upgrade is answered "not found" in turn.  The upgrade stops, or ends as if nothing had happened."""
+
+    def outcome(self):
+        state = self.head().state
+        listed = payload2.read_listing(self.client, self.rid, REPO, state.indexes).hashes() if state.indexes else set()
+        return sorted(state.refs.items()), len(state.packs), state.lost, sorted(listed)
+
+    def run_with_a_missed_listing(self, miss: int):
+        """``(how many listings there were, the path answered "not found", whether it ran to the end)``."""
+        self.tearDown()
+        self.suffix = f"-{miss}"          # a source repository of its own
+        self.setUp()
+        self._vault_with([b"aaaa", b"bbbb"], [b"aaaa", b"bbbb"])
+        real = client_dirs._DirectoryMixin.list_dir_listing
+        count, missed = [0], [""]
+
+        def once(client, repo_id, path="/", *, fresh=False):
+            listing = real(client, repo_id, path, fresh=fresh)
+            if listing is not None:
+                if count[0] == miss:
+                    missed[0] = path
+                    listing = None
+                count[0] += 1
+            return listing
+
+        with patch.object(client_dirs._DirectoryMixin, "list_dir_listing", once):
+            try:
+                upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+            except (upgrade2.UpgradeError, SeafileAPIError):
+                return count[0], missed[0], False
+        return count[0], missed[0], True
+
+    def test_no_listing_answered_missing_changes_what_the_upgrade_makes(self):
+        total, _, done = self.run_with_a_missed_listing(-1)
+        self.assertTrue(done)
+        sound = self.outcome()[1:]
+        self.assertEqual(sound[1], ())
+        wrong = []
+        for miss in range(total):
+            _, path, done = self.run_with_a_missed_listing(miss)
+            if done and self.outcome()[1:] != sound:
+                wrong.append((miss, path, self.outcome()[1:]))
+        self.assertEqual(wrong, [])
+
+
+class UsersDefaultObjectFormatTests(UpgradeCase):
+    """W371: ``init.defaultObjectFormat=sha256`` in the user's settings made every pack of a sha1 repository look damaged."""
+
+    def test_upgrade_gc_and_repair_do_not_call_a_sound_pack_damaged(self):
+        config = self.work / f"gitconfig-{self.tag}"
+        config.write_text("[init]\n\tdefaultObjectFormat = sha256\n[user]\n\tname = t\n\temail = t@example.invalid\n", encoding="utf-8")
+        with patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config), "GIT_CONFIG_NOSYSTEM": "1"}):
+            upgrade2.upgrade(self.client, self.rid, REPO, say=lambda text: None)
+            self.assertEqual((self.head().state.object_format, self.head().state.broken), ("sha1", ()))
+            run_git(["switch", "-q", "-c", "gone"], self.src, self.env)          # something for `gc --full` to remove, or it never builds its proof
+            commit_file(self.src, "gone.txt", "gone\n", "gone", self.env)
+            run_git(["push", "-q", "origin", "gone"], self.src, self.env)
+            run_git(["push", "-q", "origin", ":gone"], self.src, self.env)
+            for run in (lambda rep: gc2.merge_small(self.client, self.rid, REPO, rep, threshold=1, freeze_bytes=10**12, max_pack_bytes=None, say=lambda text: None),
+                        lambda rep: gc2.full(self.client, self.rid, REPO, rep)):
+                report = gc2.Report()
+                run(report)
+                self.assertNotIn("damaged", str(report))
+            self.assertIn("nothing to repair", repair2.repair(self.client, self.rid, REPO))
+            history = payload_history._scratch_history_repo(tempfile.mkdtemp(dir=self.work), self.src)          # payload gc's, filled from a sha1 repository
+            self.assertEqual(run_git(["rev-parse", "--show-object-format"], history, self.env).stdout.strip(), "sha1")
 
 
 class InFlightTests(UpgradeCase):

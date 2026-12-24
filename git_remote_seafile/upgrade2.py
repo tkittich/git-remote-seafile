@@ -42,8 +42,20 @@ class UpgradeError(RuntimeError):
     """The upgrade cannot go on; what it says is true of the repository as found, and nothing it did can hurt."""
 
 
+def _listed(client: SeafileClient, repo_id: str, folder: str) -> "list[dict[str, Any]]":
+    """The entries of *folder*; empty only when its parent does not list it.  A folder that answers "not found" while its parent lists it is a read that failed: read as empty,
+    ``upgrade`` left packs behind, or recorded large files that are there as lost, or dropped them without a word (class D, W370; round 12, P2-4)."""
+    listed = client.list_dir_checked(repo_id, folder, fresh=True)
+    if listed is not None:
+        return listed
+    parent, _, name = folder.rstrip("/").rpartition("/")
+    if name and any(isinstance(e, dict) and e.get("name") == name for e in _listed(client, repo_id, parent or "/")):
+        raise UpgradeError(f"{folder} is listed and could not be read: run the command again")
+    return []
+
+
 def _names(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
-    return {e["name"]: e.get("type", "file") for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict)}
+    return {e["name"]: e.get("type", "file") for e in _listed(client, repo_id, folder) if isinstance(e, dict)}
 
 
 def _tree(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, str]":
@@ -88,7 +100,7 @@ def _packs(client: SeafileClient, repo_id: str, folder: str) -> "tuple[dict[str,
     """``({pack name: size}, {index name: size})`` of the folder, without the placeholder."""
     packs: dict[str, int] = {}
     idx: dict[str, int] = {}
-    for entry in client.list_dir(repo_id, folder, fresh=True):
+    for entry in _listed(client, repo_id, folder):
         name = entry.get("name", "") if isinstance(entry, dict) else ""
         if name.startswith(_PLACEHOLDER) or entry.get("type") == "dir":
             continue
@@ -416,16 +428,23 @@ def _copy_packs_under_new_names(client: SeafileClient, repo_id: str, base: str, 
 _OLD_OBJECT = re.compile(r"^[0-9a-f]{64}(?:\.gc-[0-9a-f]{16})?$")
 
 
-def _old_payload_sizes(client: SeafileClient, repo_id: str, base: str) -> "dict[str, int]":
-    """``{name: size}`` of the large files an older version stored (``payload/objects``), for the preview before the lock; empty when there are none."""
-    sizes: "dict[str, int]" = {}
+def _old_objects(client: SeafileClient, repo_id: str, base: str) -> "dict[str, dict[str, int]]":
+    """``{two-hex folder: {name: size}}`` of the large files an older version stored (``payload/objects``), set-aside ``.gc-`` copies too."""
+    found: "dict[str, dict[str, int]]" = {}
     old_root = f"{base}/payload/objects"
-    for entry in client.list_dir(repo_id, old_root, fresh=True):
+    for entry in _listed(client, repo_id, old_root):
         prefix = entry.get("name", "") if isinstance(entry, dict) else ""
         if re.fullmatch(r"[0-9a-f]{2}", prefix) and entry.get("type") == "dir":
-            sizes.update({e["name"]: _listed_size(e) for e in client.list_dir(repo_id, f"{old_root}/{prefix}", fresh=True)
-                          if isinstance(e, dict) and e.get("type") != "dir" and _OLD_OBJECT.match(str(e.get("name", "")))})
-    return sizes
+            names = {e["name"]: _listed_size(e) for e in _listed(client, repo_id, f"{old_root}/{prefix}")
+                     if isinstance(e, dict) and e.get("type") != "dir" and _OLD_OBJECT.match(str(e.get("name", "")))}
+            if names:
+                found[prefix] = names
+    return found
+
+
+def _old_payload_sizes(client: SeafileClient, repo_id: str, base: str) -> "dict[str, int]":
+    """``{name: size}`` of the same, for the preview before the lock; empty when there are none."""
+    return {name: size for names in _old_objects(client, repo_id, base).values() for name, size in names.items()}
 
 
 def _needed_and_lost(walk: "_Walk", tips: "list[str]", held: "set[str]") -> "tuple[str, ...]":
@@ -498,15 +517,7 @@ def _take_in_payload(client: SeafileClient, repo_id: str, base: str, walk: "_Wal
     nothing new ever takes (3.4).  Reruns skip what is already there at its size; a copy that did not land stops the upgrade.
     """
     old_root = f"{base}/payload/objects"
-    found: dict[str, dict[str, int]] = {}
-    for entry in client.list_dir(repo_id, old_root, fresh=True):
-        prefix = entry.get("name", "") if isinstance(entry, dict) else ""
-        if not re.fullmatch(r"[0-9a-f]{2}", prefix) or entry.get("type") != "dir":
-            continue
-        names = {e["name"]: _listed_size(e) for e in client.list_dir(repo_id, f"{old_root}/{prefix}", fresh=True)
-                 if isinstance(e, dict) and e.get("type") != "dir" and _OLD_OBJECT.match(str(e.get("name", "")))}
-        if names:
-            found[prefix] = names
+    found = _old_objects(client, repo_id, base)
     if not found:
         return (), (), []
     total = sum(len(v) for v in found.values())
@@ -546,7 +557,7 @@ listed_size = _listed_size
 
 
 def _names_with_sizes(client: SeafileClient, repo_id: str, folder: str) -> "dict[str, int]":
-    return {e["name"]: _listed_size(e) for e in client.list_dir(repo_id, folder, fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
+    return {e["name"]: _listed_size(e) for e in _listed(client, repo_id, folder) if isinstance(e, dict) and e.get("type") != "dir"}
 
 
 def _object_format(refs: "dict[str, str]", packs: "dict[str, int]") -> str:
@@ -1110,18 +1121,10 @@ def _take_in_old_payload(client: SeafileClient, repo_id: str, base: str, walk: "
     names (``payload2.copy_under_new_names``: the old name would start below a floor that a sweep may have raised) and listed in an index; what they need and
     nobody holds is recorded as lost in the same entry.  ``(index or None, lost hashes, the new names, the old paths that were copied)``."""
     old_root = f"{base}/payload/objects"
-    found: "dict[str, dict[str, int]]" = {}
     try:
-        top = client.list_dir(repo_id, old_root, fresh=True)
+        found = _old_objects(client, repo_id, base)
     except SeafileAPIError as exc:          # a listing that fails is not an empty folder: it would record every large file the history needs as lost
         raise UpgradeError(f"{old_root} could not be listed ({exc}); nothing was recorded as lost: run the command again") from exc
-    for entry in top:
-        prefix = entry.get("name", "") if isinstance(entry, dict) else ""
-        if re.fullmatch(r"[0-9a-f]{2}", prefix) and entry.get("type") == "dir":
-            names = {e["name"]: _listed_size(e) for e in client.list_dir(repo_id, f"{old_root}/{prefix}", fresh=True)
-                     if isinstance(e, dict) and e.get("type") != "dir" and _OLD_OBJECT.match(str(e.get("name", "")))}
-            if names:
-                found[prefix] = names
     if not tips or walk.bare is None:
         return (), (), [], []
     bare = walk.bare

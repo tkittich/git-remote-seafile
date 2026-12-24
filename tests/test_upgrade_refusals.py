@@ -57,6 +57,7 @@ TABLE: "dict[tuple[str, str], tuple[str, str]]" = {
     ("_copy_packs_under_new_names", "pack file(s) could not be copied to a ne"): ("rerun", "copies again under new names; the originals are untouched, the staging folder is swept later"),
     ("_copy_packs", "the server refused to copy the packs ("): ("rerun", "copies only what is not there yet"),
     ("_copy_packs", "copied file(s) are not in"): ("rerun", "copies only what is not there yet"),
+    ("_listed", "is listed and could not be read: run the"): ("rerun", "nothing is decided from a folder that was not read"),
     ("_take_in_payload", "the server refused to copy the large fil"): ("rerun", "copies only what is not there yet"),
     ("_take_in_payload", "copied large file(s) are not in payload2"): ("rerun", "copies only what is not there yet"),
     ("_rename_refs", "the server did not move refs/ aside as a"): ("rerun", "the move is repeated or found done"),

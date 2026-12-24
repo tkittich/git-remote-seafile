@@ -14,7 +14,7 @@ from pathlib import Path
 from typing import Any
 
 from .client import SeafileAPIError, SeafileClient
-from .git_util import run_git_checked
+from .git_util import hash_env, run_git_checked
 from .packs import fetch_pack_artifact
 from .units import format_bytes
 
@@ -202,10 +202,8 @@ def init_scratch(tmp: Path, pack_names: list[str], scratch_env: dict[str, str], 
     format signal available before any pack is read.
     """
     bare_repo = tmp / "bare.git"
-    init_cmd = ["init", "--bare"]
-    if (object_format or detect_object_format(pack_names)) == "sha256":          # the log records the format; a name is only a spelling, and format 2 names end in -<start>-<8 hex> (round 12, P2-2)
-        init_cmd.append("--object-format=sha256")
-    run_git_checked(init_cmd + [str(bare_repo)], scratch_env, check=True, capture_output=True)
+    wanted = object_format or detect_object_format(pack_names)          # the log records the format; a name is only a spelling, and format 2 names end in -<start>-<8 hex> (round 12, P2-2)
+    run_git_checked(["init", "--bare", str(bare_repo)], hash_env(scratch_env, wanted), check=True, capture_output=True)
     local_pack_dir = bare_repo / "objects" / "pack"
     local_pack_dir.mkdir(parents=True, exist_ok=True)
     return bare_repo, local_pack_dir

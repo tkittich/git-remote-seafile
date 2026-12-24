@@ -61,12 +61,6 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ('snapshot/placement.py', 'probe_link'): (2, 'made'),
     ('snapshot/placement.py', 'sweep_probe_debris'): (1, 'nothing'),
     ('upgrade2.py', '_just_pushed'): (1, 'nothing'),
-    ('upgrade2.py', '_names'): (1, 'nothing'),
-    ('upgrade2.py', '_names_with_sizes'): (1, 'not held'),
-    ('upgrade2.py', '_old_payload_sizes'): (2, 'nothing'),
-    ('upgrade2.py', '_packs'): (1, 'nothing'),
-    ('upgrade2.py', '_take_in_old_payload'): (2, 'nothing'),
-    ('upgrade2.py', '_take_in_payload'): (2, 'nothing'),
     ('upgrade_all.py', 'find'): (2, 'nothing'),
 }
 

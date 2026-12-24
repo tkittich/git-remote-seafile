@@ -311,6 +311,12 @@ def clean_git_env() -> dict[str, str]:
     return env
 
 
+def hash_env(env: "dict[str, str]", object_format: str) -> "dict[str, str]":
+    """*env* for a ``git init`` whose repository must use *object_format*: the user's ``init.defaultObjectFormat`` must not decide what a scratch repository can read
+    (with sha256 there, every pack of a sha1 repository was reported damaged, W371).  A variable, not ``--object-format``: git 2.20 has no such option."""
+    return {**env, "GIT_DEFAULT_HASH": object_format}
+
+
 def run_git_checked(
     args: list[str], env: dict[str, str], **kwargs: Any
 ) -> subprocess.CompletedProcess[Any]:

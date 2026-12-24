@@ -29,6 +29,7 @@ UNSET_MEANS: "dict[str, str]" = {
     "core.longpaths": "git's default; only written",
     "core.splitindex": "false; only written, for one run",
     "snapshot.indexchecked": "false: the vault index is rebuilt once",
+    "extensions.objectformat": "sha1, as git reads an absent one",
     "core.ignorestat": "false; only written",
     "core.hookspath": "no hooks; only written",
     "core.checkstat": "git's default; only written",

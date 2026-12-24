@@ -588,7 +588,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
     from pathlib import Path
 
     from . import push2, remote2
-    from .git_util import remove_tree, run_git_checked
+    from .git_util import hash_env, remove_tree, run_git_checked
     from .upgrade2 import UpgradeError, Walk
 
     base = repo_path.rstrip("/")
@@ -649,7 +649,7 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
         proof = Walk(client, repo_id, tmp / "proof", head.state.object_format)
         (tmp / "proof").mkdir()
         proof.bare, proof.local = (tmp / "proof" / "bare.git"), (tmp / "proof" / "bare.git" / "objects" / "pack")
-        run_git_checked(["init", "--bare"] + (["--object-format=sha256"] if head.state.object_format == "sha256" else []) + [str(proof.bare)], proof.env, capture_output=True)
+        run_git_checked(["init", "--bare", str(proof.bare)], hash_env(proof.env, head.state.object_format), capture_output=True)
         for pack_path in live_files:
             for part in (pack_path, pack_path.with_suffix(".idx")):
                 shutil.copyfile(part, proof.local / part.name)

@@ -239,7 +239,7 @@ def _hashes_in_history(
         # scratch repository copied the whole vault into the temp directory
         # (with no free-space check) to answer a question git can ask in place.
         in_place = remote is None and vault is not None
-        repo = (vault / ".git") if in_place and vault is not None else payload_history._scratch_history_repo(td)
+        repo = (vault / ".git") if in_place and vault is not None else payload_history._scratch_history_repo(td, vault)
         named: "dict[str, str]" = {}
         if remote is not None and wanted != {}:
             source, specs_of = remote, ["+refs/heads/*:refs/remotes/remote/*", "+refs/tags/*:refs/remotes/remote-tags/*"]

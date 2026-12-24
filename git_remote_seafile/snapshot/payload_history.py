@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -12,7 +13,7 @@ from . import payload_manifest
 from . import payload_upload
 
 
-def _scratch_history_repo(td: str) -> Path:
+def _scratch_history_repo(td: str, vault: "Path | None" = None) -> Path:
     """A bare scratch repository in *td* that git will not run maintenance in.
 
     ``git fetch`` otherwise may start ``gc --auto`` / ``maintenance`` in the
@@ -20,9 +21,12 @@ def _scratch_history_repo(td: str) -> Path:
     macOS as "Directory not empty").
     """
     repo = Path(td) / "history.git"
+    # The vault's own object format, where there is one: it is what is fetched into this repository (W371).
+    fmt = None if vault is None else gitrun.git(vault / ".git", None, ["config", "--get", "extensions.objectformat"], cwd=vault, check=False).stdout.strip() or "sha1"
     made = gitrun._run(
         ["git", "init", "-q", "--bare", str(repo)],
         text=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+        env=None if fmt is None else git_util.hash_env({k: v for k, v in os.environ.items() if k not in gitrun._REPO_ENV_VARS}, fmt),
     )
     if made.returncode != 0:
         raise common.SnapshotError(f"could not create a scratch repository: {made.stderr.strip()}")
