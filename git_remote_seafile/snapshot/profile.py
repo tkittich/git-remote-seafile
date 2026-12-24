@@ -165,7 +165,7 @@ def _walk_sizes(
         dirnames[:] = [d for d in dirnames if _keep(d)]
         for name in filenames:
             full = os.path.join(dirpath, name)
-            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            rel = payload_restore.below(full, root).replace(os.sep, "/")
             if excludes and stage.is_left_out(rel, excludes):
                 continue
             if (skip and rel in skip) or payload_manifest.not_text(rel):

@@ -44,6 +44,17 @@ def extended_path(path: Path) -> Path:
     return Path(prefix + text)
 
 
+def below(path: str, root: "str | Path") -> str:
+    """``os.path.relpath`` for a *path* that a walk of *root* gave.  On Windows ``relpath`` asks what a name means, and
+    a file called ``nul`` is the device to it: it raised, and no snapshot of that tree was ever taken (W343)."""
+    if os.name != "nt":
+        return os.path.relpath(path, root)
+    top = os.path.join(os.path.abspath(root), "")
+    if os.path.join(path, "") == top:
+        return "."
+    return path[len(top):] if path.startswith(top) else os.path.relpath(path, root)
+
+
 def walk_long(root: "Path | str", onerror: "Callable[[OSError], Any] | None" = None) -> Any:
     """``os.walk(root)``, but a directory past 260 characters is entered on every Windows.
 

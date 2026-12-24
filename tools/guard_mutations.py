@@ -526,6 +526,10 @@ M = [
     ('git_remote_seafile/snapshot/gitrun.py', '    if cmd and cmd[0] == "git" and kwargs.get("text"):', '    if False:', 'tests.test_snapshot_capture.CarriageReturnTests.test_git_output_keeps_a_carriage_return'),
     ('git_remote_seafile/snapshot/profile.py', 'if (skip and rel in skip) or payload_manifest.not_text(rel):', 'if skip and rel in skip:', 'tests.test_snapshot_capture.NotTextNameTests', 'nt', 'error_ok'),
     ('git_remote_seafile/snapshot/embedded.py', '    if lost:\n        print(', '    if False:\n        print(', 'tests.test_snapshot_capture.NotTextNameTests', 'nt'),
+    ('git_remote_seafile/snapshot/branches.py', '"--no-tags", "--no-recurse-submodules", remote,', '"--no-tags", remote,', 'tests.test_snapshot_capture.StuckSnapshotTests.test_a_broken_gitmodules_in_the_tree_does_not_stop_the_next_snapshot'),
+    ('git_remote_seafile/snapshot/gitrun.py', '("core.splitIndex", "false"), ("index.skipHash", "false"),', '', 'tests.test_snapshot_capture.StuckSnapshotTests.test_a_machine_that_skips_the_index_hash_does_not_store_an_empty_tree'),
+    ('git_remote_seafile/snapshot/payload_restore.py', '    if os.name != "nt":\n        return os.path.relpath(path, root)\n', '    if True:\n        return os.path.relpath(path, root)\n', 'tests.test_snapshot_capture.StuckSnapshotTests.test_a_file_named_nul_is_left_out_and_said', 'nt', 'error_ok'),
+    ('git_remote_seafile/snapshot/payload_upload.py', '            reserved_by_git.append(rel)\n            continue\n', '            pass\n', 'tests.test_snapshot_capture.StuckSnapshotTests.test_a_large_file_under_a_dot_git_look_alike_does_not_refuse_the_whole_restore'),
 ]
 
 only = sys.argv[1:]

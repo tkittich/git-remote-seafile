@@ -307,6 +307,57 @@ class NotTextNameTests(_Fixture):
         self.assertIn("keep.txt", self.vault_files())
 
 
+class StuckSnapshotTests(_Fixture):
+    """Trees and settings that stopped every snapshot, or made one that could not be restored (W341-W344)."""
+
+    def test_a_large_file_under_a_dot_git_look_alike_does_not_refuse_the_whole_restore(self):
+        self.write("keep.bin", b"k" * 5000)
+        self.write("work/.GIT/big.bin", b"x" * 5000)
+        self.write("work/.GIT/small.txt")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("work/.GIT/big.bin", out + err)
+        self.assertIn("work/.GIT/small.txt", out + err)
+        rc, out, err, into = self.restore("out")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "keep.bin").read_bytes(), b"k" * 5000)
+
+    def test_a_broken_gitmodules_in_the_tree_does_not_stop_the_next_snapshot(self):
+        self.write(".gitmodules", b'[submodule "x\n')
+        self.write("a.txt")
+        self.assertEqual(self.snapshot()[0], 0)
+        self.write("b.txt")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("b.txt", self.vault_files())
+
+    def test_a_machine_that_skips_the_index_hash_does_not_store_an_empty_tree(self):
+        path = self.case / "global.gitconfig"
+        path.write_text("[user]\n\tname = t\n\temail = t@example.invalid\n[core]\n\tsplitIndex = true\n[index]\n\tskipHash = true\n",
+                        encoding="utf-8", newline="\n")
+        self.env = {**self.env, "GIT_CONFIG_GLOBAL": str(path)}
+        self.write("a.txt")
+        for extra in ((), ("--exclude", "zzz")):
+            self.write("b.txt", str(extra).encode())
+            rc, out, err = self.snapshot(*extra)
+            self.assertEqual(rc, 0, out + err)
+            self.assertLessEqual({"a.txt", "b.txt"}, set(self.vault_files()))
+
+    @unittest.skipUnless(os.name == "nt", "nul is a device name only on Windows")
+    def test_a_file_named_nul_is_left_out_and_said(self):
+        self.write("keep.txt")
+        self.write("sub/keep.txt")
+        for rel in ("nul", "sub/nul"):
+            with open("\\\\?\\" + str(self.src / "x")[:-1] + rel.replace("/", "\\"), "wb") as f:
+                f.write(b"n" * 5000)
+        self.addCleanup(lambda: [os.unlink("\\\\?\\" + str(self.src / "x")[:-1] + r) for r in ("nul", "sub\\nul")])
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("nul", out + err)
+        self.assertNotIn("Traceback", out + err)
+        self.assertIn("sub/keep.txt", self.vault_files())
+
+
 class ExcludeAnchorTests(_Fixture):
     """Ported from the 0.10 line (2026-12-12)."""
 

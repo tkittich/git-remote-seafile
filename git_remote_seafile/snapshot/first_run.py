@@ -193,7 +193,7 @@ def default_exclude_candidates(source: Path, tracked: "list[str] | None" = None)
     found: list[tuple[str, str | None]] = []
     root = str(source)
     for dirpath, dirnames, filenames in payload_restore.walk_long(root):
-        rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
         if rel != "." and ("pyvenv.cfg" in filenames or os.path.basename(dirpath).lower() in _DEFAULT_NAMES):
             found.append((rel, why_kept(source, rel, tracked)))
             dirnames[:] = []
@@ -207,7 +207,7 @@ def folders_named_like(source: Path, pattern: str) -> "str | None":
     import fnmatch
     root = str(source)
     for dirpath, dirnames, _files in payload_restore.walk_long(root):
-        rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
         for d in dirnames:
             if fnmatch.fnmatchcase(d.lower(), pattern.lower()):
                 return d if rel == "." else f"{rel}/{d}"

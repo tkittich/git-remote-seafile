@@ -918,6 +918,10 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W338 | R17-4 (D, I) · Fourth review · repairing a damaged undo record applies the delete again with no word, and `free` then deletes the restored file. Fixed: an undo is written twice, as two different files, so one damaged one changes nothing. LIMIT: with both damaged the repair says to run `sfblob undo` again first. | Fixed; limit. |
 | W339 | FR-S1 (I, D) · Fifth review · a snapshot read git's output in Python's text mode, which turns a carriage return into a newline: a file with one in its name was left out, or kept its old content, and the restore said verified. Fixed: every git child is read as bytes and decoded without touching line ends. | Fixed. |
 | W340 | FR-S2 (I, D) · Fifth review · a Windows name that is not valid text (half a surrogate pair) was left out by git without a word, and a large one ended the run in a traceback. Fixed: such names are left out, listed in a warning. | Fixed. |
+| W341 | FR-S4 (X) · Fifth review · a broken .gitmodules in the source stopped every later snapshot: git read it while fetching the vault's history. Fixed: the fetch asks for no submodules. | Fixed. |
+| W342 | FR-S6 (I, D) · Fifth review · a machine with core.splitIndex and index.skipHash set made an empty snapshot. Fixed: both are pinned off for every git child of a run. | Fixed. |
+| W343 | FR-S5 (X) · Fifth review · a file called nul in the tree ended every snapshot in a traceback: os.path.relpath reads it as the device. Fixed for every walk of the tree (payload_restore.below). | Fixed. |
+| W344 | FR-S3 (I) · Fifth review · a large file under .GIT or git~2 was captured, and the restore then refused every large file. Fixed: capture leaves such names out and lists them. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

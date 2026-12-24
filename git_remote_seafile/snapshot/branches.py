@@ -92,7 +92,7 @@ def fetch_remote_tip(
     proc = gitrun.git(
         git_dir,
         work_tree,
-        ["fetch", "--quiet", "--no-tags", remote, f"refs/heads/{branch}"],
+        ["fetch", "--quiet", "--no-tags", "--no-recurse-submodules", remote, f"refs/heads/{branch}"],
         cwd=work_tree,
         check=False,
         # The no-progress watchdog and heartbeat, not the plain wall clock: a vault that takes over ten

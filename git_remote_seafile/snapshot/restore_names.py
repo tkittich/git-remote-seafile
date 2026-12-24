@@ -207,7 +207,7 @@ def names_on_disk(repo: Path) -> "set[str] | None":
         for folder, dirs, files in payload_restore.walk_long(root, onerror=fail):
             if folder == root and git_dir in dirs:
                 dirs.remove(git_dir)
-            base = os.path.relpath(folder, root)
+            base = payload_restore.below(folder, root)
             links = [d for d in dirs if _islink(os.path.join(folder, d))]
             for entry in [*files, *links]:
                 text = entry.decode("utf-8", errors="surrogateescape") if isinstance(entry, bytes) else entry

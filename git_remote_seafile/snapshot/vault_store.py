@@ -388,7 +388,7 @@ def folder_with_case_pair(source: Path, excludes: "list[str] | tuple[str, ...]" 
     from . import payload_restore, prewrite, stage
     root = str(source)
     for dirpath, dirnames, filenames in payload_restore.walk_long(root):
-        rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
+        rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
         rel = "" if rel == "." else rel + "/"
         names: dict[str, str] = {}
         keep: list[str] = []

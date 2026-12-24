@@ -580,6 +580,7 @@ _REPO_ENV_VARS = (
 _PINNED_GIT_CONFIG = (
     ("core.fsmonitor", ""), ("core.untrackedCache", "false"),
     ("core.ignoreStat", "false"), ("core.checkStat", "default"),
+    ("core.splitIndex", "false"), ("index.skipHash", "false"),
 )
 #: The environment the tool was started in, for the one command that is the user's own: the push of
 #: the source repository, whose hooks must run.

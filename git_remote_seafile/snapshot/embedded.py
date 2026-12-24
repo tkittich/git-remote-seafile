@@ -57,7 +57,7 @@ def _files_of_repository(
             # The directory that could not be opened, so --exclude on it (as the error says) can match it.
             named = os.fspath(err.filename) if getattr(err, "filename", None) else ""
             try:
-                rel = os.path.relpath(named, root).replace(os.sep, "/") if named else ""
+                rel = payload_restore.below(named, root).replace(os.sep, "/") if named else ""
             except ValueError:
                 rel = ""
             unreadable.append(
@@ -70,7 +70,7 @@ def _files_of_repository(
             full = os.path.join(dirpath, name)
             if name == ".git":
                 continue
-            if excludes and stage.is_left_out(f"{prefix}/{os.path.relpath(full, root)}".replace(os.sep, "/"), excludes):
+            if excludes and stage.is_left_out(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"), excludes):
                 continue  # left out on purpose: do not open it, and do not fail on it (gemini-S1-2)
             try:
                 is_link = os.path.islink(payload_restore.extended_path(Path(full)))
@@ -82,14 +82,14 @@ def _files_of_repository(
                 # long-path support) read so dropped the folder and everything under it with
                 # exit 0 (fable-G0.2).  A real vanish is also reported; running again settles it.
                 if unreadable is not None:
-                    unreadable.append(f"{prefix}/{os.path.relpath(full, root)}".replace(os.sep, "/"))
+                    unreadable.append(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"))
                 continue
             if is_link:
-                found.append(f"{prefix}/{os.path.relpath(full, root)}".replace(os.sep, "/"))
+                found.append(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"))
             elif not is_reparse:
                 keep.append(name)
             elif junctions is not None:
-                junctions.append(f"{prefix}/{os.path.relpath(full, root)}".replace(os.sep, "/"))          # not followed, and not silent either
+                junctions.append(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"))          # not followed, and not silent either
         dirnames[:] = keep
         for name in filenames:
             if name == ".git":  # a submodule's or linked worktree's pointer file
@@ -97,7 +97,7 @@ def _files_of_repository(
             full = os.path.join(dirpath, name)
             if _is_special_file(full):  # git skips a FIFO or socket; update-index refuses one (fable-S1-7)
                 continue
-            found.append(f"{prefix}/{os.path.relpath(full, root)}".replace(os.sep, "/"))
+            found.append(f"{prefix}/{payload_restore.below(full, root)}".replace(os.sep, "/"))
     return found
 
 
@@ -258,7 +258,7 @@ def say_names_that_are_not_text(work_tree: Path, excludes: list[str]) -> bool:
     lost: list[str] = []
     root = str(work_tree)
     for dirpath, dirnames, filenames in payload_restore.walk_long(root):
-        under = os.path.relpath(dirpath, root).replace(os.sep, "/") + "/" if dirpath != root else ""
+        under = payload_restore.below(dirpath, root).replace(os.sep, "/") + "/" if dirpath != root else ""
         lost += [under + name + "/" for name in dirnames if payload_manifest.not_text(name)]
         dirnames[:] = [d for d in dirnames if d != ".git" and not payload_manifest.not_text(d)]
         lost += [under + name for name in filenames if payload_manifest.not_text(name)]
@@ -456,7 +456,7 @@ def embedded_tracked_paths_walk(source: Path, budget: float = 8.0) -> list[str]:
             found.append(CANNOT_TELL)
             break
         if dirpath != root and payload_restore.extended_path(Path(dirpath) / ".git").exists():
-            rel = os.path.relpath(dirpath, root).replace(os.sep, "/")
+            rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
             found.extend(_from_the_root(rel, _tracked_of_nested(Path(dirpath), rel)))
         dirnames[:] = [name for name in dirnames if name != ".git"]
     return found

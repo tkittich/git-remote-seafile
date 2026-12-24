@@ -250,9 +250,13 @@ def find_payload_files(
     from . import payload_restore
     found: dict[str, Candidate] = {}
     placeholders: list[str] = []
+    reserved_by_git: list[str] = []
     floor = _AUTO_LOWER if auto else min_size
     for size, rel in profile._walk_sizes(source, excludes):
         if rel == PAYLOAD_RESERVED_DIR or rel.startswith(PAYLOAD_RESERVED_DIR + "/"):
+            continue
+        if payload_manifest.looks_like_git(rel):
+            reserved_by_git.append(rel)
             continue
         try:
             st = os.lstat(payload_restore.extended_path(source / rel))
@@ -286,6 +290,7 @@ def find_payload_files(
         mode = "100755" if st.st_mode & stat.S_IXUSR else "100644"
         found[rel] = (st.st_size, payload_mtime(st.st_mtime_ns), mode, st.st_ino, st.st_dev,
                       payload_guards.change_time_ns(source / rel, st))
+    payload_manifest.say_reserved_by_git(reserved_by_git)
     if placeholders:
         shown = ", ".join(placeholders[:5]) + (" ..." if len(placeholders) > 5 else "")
         raise common.SnapshotError(

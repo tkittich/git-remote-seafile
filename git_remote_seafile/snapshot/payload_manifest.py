@@ -148,6 +148,21 @@ def _component_is_git(part: str) -> bool:
     return folded == ".git" or re.fullmatch(r"git~[0-9]+", folded) is not None
 
 
+def looks_like_git(rel: str) -> bool:
+    """A name git takes for its own folder without being spelled ``.git``: ``.GIT``, ``git~1``.  A restore refuses a
+    manifest that reaches one, so capture must not take it (W344)."""
+    return any(part != ".git" and _component_is_git(part) for part in rel.split("/"))
+
+
+def say_reserved_by_git(paths: list[str]) -> None:
+    if paths:
+        print(
+            f"\nWarning: {len(paths)} file(s) are under a name git keeps for its own folder (.GIT, git~1) and were not "
+            "captured:\n  " + "\n  ".join(paths[:10]) + (f"\n  ... and {len(paths) - 10} more" if len(paths) > 10 else "")
+            + "\nRename the folder to include them, or --exclude them to stop this warning."
+        )
+
+
 def not_text(name: str) -> bool:
     """A Windows name that is not valid text (half a surrogate pair, as a cut emoji leaves).  git for Windows cannot
     open it and says nothing, and nothing can record it.  Elsewhere such a str stands for a name's raw bytes."""
