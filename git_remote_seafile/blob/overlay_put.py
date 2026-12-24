@@ -145,6 +145,17 @@ def sha256_file(path: Path) -> "tuple[str, int]":
     return h.hexdigest(), n
 
 
+def _refuse_to_cover_newer_work(st: "ov.Store", since: int, hashed: "list[tuple[FileSpec, str, int]]") -> None:
+    """A put that starts again because its layer was late or lost takes a new, higher ``seq``: hours later that put it above everything done meanwhile, and hid it (W381).
+    Raises when someone has put other bytes at, or deleted, one of its paths since the first claim (``since``)."""
+    mine = {spec.path: digest for spec, digest, _ in hashed}
+    covered = {path for layer in st.valid_layers() if layer.obj["seq"] >= since for path, digest in ov.files_of(layer).items() if path in mine and mine[path] != digest}
+    covered |= {path for d in st.deletes if d.obj["seq"] >= since and d.obj["path"] is not None for path in mine if ov.under(path, d.obj["path"])}
+    if covered:
+        raise StoreError(f"not stored: while this put was starting again, others put or deleted {len(covered)} of its paths (first: {sorted(covered)[0]}), "
+                         "and storing it now would cover their newer work; run put again if yours should replace it")
+
+
 def tree_of(specs: "list[tuple[FileSpec, str, int]]", complete: "list[str]", folders: "dict[str, int] | None" = None) -> "dict[str, Any]":
     """The layer's ``tree`` object per folder from ``(spec, hash, size)`` rows, the folders the layer is complete for and the *folders* it read (path -> mtime_ns; empty ones too).  A duplicate path, or a file and a folder of one name,
     raises ``StoreError`` here, before anything is written."""
@@ -797,6 +808,7 @@ class OverlayWriter:
         written, late = ledger.pending, ledger.late             # every pending file this put wrote; the late layers to remove
         previous: "Written | None" = None
         held: "ov.Store | None" = None                          # D78: after a stale restart, the first read plus the records the witness root showed and it had missed
+        first_seq = 0
         try:
             for attempt in range(1, attempts + 1):
                 result.attempts = attempt
@@ -821,6 +833,9 @@ class OverlayWriter:
                     seq, parents = st.next_seq(), st.tips()
                 except ValueError as exc:
                     raise StoreError(str(exc)) from None
+                if {"late", "lost"} & set(result.restarts):
+                    _refuse_to_cover_newer_work(st, first_seq, hashed)
+                first_seq = first_seq or seq
                 pending, expires = self.write_pending(seq, objects, ttl, written=written)
                 self.delete_copies(previous, written)            # only now: the new file is read back
                 previous = None

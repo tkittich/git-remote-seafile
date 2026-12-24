@@ -570,6 +570,7 @@ M = [
     ('git_remote_seafile/repair2.py', '        _present(client, repo_id, base)          # before anything', '        pass          # before anything', 'tests.test_repair2.Repair2Tests.test_a_missing_pack_or_list_folder_is_not_everything_lost'),
     ('git_remote_seafile/repair2.py', '    candidates = {prefix: _one_of_each(names) for prefix, names in candidates.items()}\n', '', 'tests.test_repair2.Repair2Tests.test_copies_a_killed_rebuild_left_are_not_copied_again'),
     ('git_remote_seafile/upgrade2.py', ' or any(i not in state.indexes for i in head.state.indexes):', ':', 'tests.test_upgrade2.TakeInGuards.test_a_take_in_writes_nothing_if_a_cleanup_replaced_the_indexes_meanwhile'),
+    ('git_remote_seafile/blob/overlay_put.py', '                    _refuse_to_cover_newer_work(st, first_seq, hashed)\n', '                    pass\n', 'tests.test_overlay_put.TheLostAndCutWrites.test_a_late_put_does_not_land_on_top_of_what_others_did_meanwhile'),
 ]
 
 def main() -> None:

@@ -186,6 +186,28 @@ class TheLostAndCutWrites(_WithAWriter):
         self.assertEqual(st.view(), {"docs/a.txt": out["r"].objects[0]})
         self.assertEqual(st.pending, [])
 
+    def test_a_late_put_does_not_land_on_top_of_what_others_did_meanwhile(self):
+        """W381: the retry took a new number and hid the newer file."""
+        hold = self.stub.pause("UPLOAD", "/layers/", once=True)
+
+        def late_put():
+            try:
+                return self.writer.put([self.spec])
+            except StoreError as exc:
+                return str(exc)
+
+        t, out = self.in_background(late_put)
+        self.assertTrue(hold.reached.wait(10))
+        person = op.OverlayWriter(self.store, "person", ttl=100, now=lambda: float(self.stub.clock or 0))
+        newer = self.work / "newer.txt"
+        newer.write_bytes(b"newer")
+        theirs = person.put([op.FileSpec("docs/a.txt", newer, 2)])
+        self.stub.clock = 5000
+        hold.release()
+        t.join(30)
+        self.assertIn("cover their newer work", str(out["r"]))
+        self.assertEqual(self.writer.read_store().view(), {"docs/a.txt": theirs.objects[0]})
+
     def test_a_layer_that_landed_with_its_answer_lost_is_stored_not_failed(self):
         self.stub.faults["upload_lost_answer"] = "/layers/"
         r = self.writer.put([self.spec])

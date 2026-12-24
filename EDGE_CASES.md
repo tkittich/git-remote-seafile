@@ -958,6 +958,7 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W378 | LA-5 (D) · Listing audit · a missing `lists2/` or pack folder read as every file damaged or lost. Fixed: `repair` stops before writing. | Fixed. |
 | W379 | CO-C3 (F) · Concurrency audit · a killed index rebuild left copies that the next one copied again, doubling each time. Fixed: one of each content. | Fixed. |
 | W380 | CO-C4 (A) · Concurrency audit · a take-in wrote its entry after a large-file cleanup had taken an object it needed out of the indexes. Fixed: it stops if an index it read is gone. | Fixed. |
+| W381 | FS-F2 (A) · File-store audit · a `put` restarting hours later, its layer late, took a new number and landed above what others had put or deleted meanwhile. Fixed: it stops and says so. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 
