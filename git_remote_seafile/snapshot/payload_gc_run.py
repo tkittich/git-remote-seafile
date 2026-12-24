@@ -420,7 +420,9 @@ def payload_verify(
                 print(payload_upload._progress_line(checked, total_bytes, now - started, "checked"), flush=True)
     if bad:
         shown = "\n  ".join(bad[:20])
-        raise common.SnapshotError(f"{len(bad)} of {len(chosen)} sampled object(s) are damaged:\n  {shown}")
+        raise common.SnapshotError(f"{len(bad)} of {len(chosen)} sampled object(s) are damaged:\n  {shown}\n"
+                                   f"If the source still has these files, delete each object under {base} in the web interface (its name is the hash), "
+                                   "then take a new snapshot: it uploads them again.")
     print(f"verified {len(chosen)} object(s): every sampled object matches its SHA-256")
     payload_guards.record_verification(client, rid, base, len(chosen), len(shas))
     runreport.RUN_FACTS.update(checked=len(chosen), objects=len(shas), damaged=0)

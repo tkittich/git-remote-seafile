@@ -468,11 +468,15 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
     elif format_2:
         return report.finish()
 
+    from . import doctor2
     import uuid
 
     PROBE_BYTES = b"git-seafile doctor"
     probe = f".git-seafile-doctor-{uuid.uuid4().hex[:8]}"
     try:
+        problem = doctor2.store_here(helper.client, helper.repo_id, helper.repo_path)
+        if problem:
+            return fail(problem)
         helper.client.upload_file(helper.repo_id, helper.repo_path, probe, PROBE_BYTES, replace=True)
         landed = helper.client.get_file_bytes(helper.repo_id, f"{helper.repo_path}/{probe}")
         helper.client.delete_entry(helper.repo_id, f"{helper.repo_path}/{probe}")
@@ -558,6 +562,8 @@ def _next_step(helper: "RemoteHelper", url: str, old_format: bool = False) -> st
     if broken:          # a plain clone and a fetch of every ref fail on a ref whose objects are missing (round 12, P2-6): say so, and the two ways in
         return (f"Next: {len(broken)} ref(s) are recorded as missing objects ({', '.join(broken[:3])}), so a plain 'git clone' fails; clone one good branch with "
                 f"'git clone --single-branch -b <branch> {mask_url(url)}', then run 'git-remote-seafile repair {mask_url(url)}' in that clone")
+    if head is not None and head.state.indexes:          # a snapshot vault: a clone leaves out the large files
+        return f"Next: git seafile-snapshot restore --remote {mask_url(url)} --into <new folder>   (a 'git clone' leaves out the large files)"
     if existing:
         return f"Next: git clone {mask_url(url)}   (or, in a clone you have: git remote add origin {mask_url(url)})"
     return f"Next: git remote add origin {mask_url(url)} && git push -u origin <branch>"

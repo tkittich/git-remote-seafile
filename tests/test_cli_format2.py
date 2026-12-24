@@ -138,7 +138,7 @@ class DoctorNextStepTests(unittest.TestCase):
         helper = type("H", (), {"client": None, "repo_id": "r", "repo_path": "/p"})()
         with patch("git_remote_seafile.cli.repolog.read_head", return_value=None):
             self.assertIn("git remote add origin U", cli._next_step(helper, "U"))
-        with patch("git_remote_seafile.cli.repolog.read_head", return_value=object()):
+        with patch("git_remote_seafile.cli.repolog.read_head", return_value=type("Head", (), {"seq": 0, "state": type("S", (), {"broken": (), "indexes": ()})()})()):
             self.assertIn("git clone U", cli._next_step(helper, "U"))
         with patch("git_remote_seafile.cli.repolog.read_head", side_effect=OSError("down")):
             text = cli._next_step(helper, "U")

@@ -243,10 +243,10 @@ python tools/seafile_doctor.py errors    # the client's sync-error table, decode
 python tools/seafile_doctor.py conflicts # the *SFConflict* residue, by month
 python tools/seafile_doctor.py churn     # re-commit / upload cycles per day
 python tools/seafile_doctor.py identity  # machine-identity history
+```
 
 `report` runs libs, identity, errors, conflicts and churn (not `where`,
 which needs a path argument).
-```
 
 It copies the client's databases to a temporary directory before opening them,
 so a running client is never blocked or torn, and it never writes anything back.

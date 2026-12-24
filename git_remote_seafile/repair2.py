@@ -424,7 +424,7 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
         parts = [index_note.strip()] if index_note else []
-        parts += [f"Repaired {len(repaired)} ref(s): {len(new_packs)} packfile(s) uploaded from this clone, log at entry {won.seq}."]
+        parts += [f"Repaired {len(repaired)} ref(s): {len(new_packs)} packfile(s) written, log at entry {won.seq}."]
         if damaged:
             parts.append(f"{len(damaged)} damaged packfile(s) were taken out of use and are kept (never deleted).")
         if still:

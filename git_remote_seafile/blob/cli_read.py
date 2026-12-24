@@ -40,7 +40,7 @@ def paths_under(view: "dict[str, Any]", name: str, home: bool = True) -> "list[s
     return sorted(p for p in view if p == name or p.startswith(pre))
 
 
-def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed: str) -> _Target:
+def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed: str, at: "str | None" = None) -> _Target:
     contents = typed.endswith("/") or typed.endswith("\\") or typed == "."
     trimmed = typed.rstrip("/\\") if typed not in ("/", "\\") else ""
     absolute = m.realpath(os.path.join(m.cwd(), typed))
@@ -55,7 +55,7 @@ def _resolve(m: Machine, entry: "dict[str, Any]", view: "dict[str, Any]", typed:
         return _Target(typed, "", "name", None, True, True)
     if paths_under(view, nm):
         return _Target(typed, nm, "name", None, contents)
-    raise Refusal("not-found", f"{typed} is not in the store", f"sfblob ls {_quote(typed.rstrip('/').rstrip(chr(92)))}   (searches the names for it; `sfblob ls` lists what is stored)")
+    raise Refusal("not-found", f"{typed} is not in the store" + (f" as it was at {at}" if at else ""), f"sfblob ls {_quote(typed.rstrip('/').rstrip(chr(92)))}   (searches the names for it; `sfblob ls` lists what is stored)")
 
 
 def _restore_rel(stored: str, name: str, contents: bool) -> "list[str]":
@@ -222,7 +222,7 @@ def _get_to_stdout(m: Machine, p: Printer, args: argparse.Namespace, sess: Any) 
         st = sess.writer.read_store()
         _view_warning(st, p)
         view, _folders = reading_at(st, args.at, overlay_ops.server_now(store, st))
-        tgt = _resolve(m, sess.entry, view, typed)
+        tgt = _resolve(m, sess.entry, view, typed, args.at)
         matched = paths_under(view, tgt.name, home=not tgt.top)
         if matched != [tgt.name]:
             raise Refusal("one-file", f"{typed} is {'a folder' if matched else 'not stored'}: -o - writes one file", "sfblob ls " + _quote(typed))
@@ -265,7 +265,7 @@ def cmd_get(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     same_spelling: "set[str]" = set()
     folds: "dict[str, bool]" = {}                                              # per destination folder: its volume decides whether two names are one
     times = _FolderTimes()
-    plans = [(typed, _resolve(m, entry, known, typed)) for typed in args.paths]           # every typed word is resolved before anything is written
+    plans = [(typed, _resolve(m, entry, known, typed, args.at)) for typed in args.paths]           # every typed word is resolved before anything is written
     place: "placement.Placement | None" = None
     apart_count: "dict[str, int]" = {}
     me = placement.account(store)                                                            # who wrote what is worked out for every get: -o DIR chooses the place, never the execute bit

@@ -254,6 +254,17 @@ def _why_the_file(path: Path, server: str) -> "str | None":
     return None
 
 
+def _has_console() -> bool:
+    """Windows answers ``isatty`` yes for ``NUL``, and ``getpass`` then waits on a console nobody types into."""
+    if sys.platform != "win32":
+        return True
+    import ctypes
+    import msvcrt
+
+    mode = ctypes.c_uint32()
+    return bool(ctypes.windll.kernel32.GetConsoleMode(ctypes.c_void_p(msvcrt.get_osfhandle(sys.stdin.fileno())), ctypes.byref(mode)))
+
+
 def run_login(
     args: list[str],
     *,
@@ -285,7 +296,7 @@ def run_login(
         else:
             server_arg = arg
     if interactive is None:
-        interactive = sys.stdin.isatty()
+        interactive = sys.stdin.isatty() and _has_console()
     if not interactive:
         report.error(
             "login asks for your password, which needs a terminal. For a script or CI set "

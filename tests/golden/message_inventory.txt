@@ -223,6 +223,7 @@ lfs_setup.py:run_lfs_setup | Note | stdout | keeping {}.direction = {}
 lfs_setup.py:run_lfs_setup | Note | stdout | keeping {}.path = {}
 lfs_setup.py:run_lfs_setup | Note | stdout | lfs.standalonetransferagent was {}; it is
 lfs_setup.py:run_lfs_setup | Note | stdout | the LFS destination was {};
+lfs_setup.py:run_lfs_setup | Warning | stdout | Git LFS is installed but
 lfs_setup.py:run_lfs_setup | Warning | stdout | Git LFS itself is not
 lfs_setup.py:run_lfs_setup | Warning | stdout | git-remote-seafile is not on your
 lfs_setup.py:run_lfs_setup | Warning | stdout | lfs.standalonetransferagent is already 'seafile' here,

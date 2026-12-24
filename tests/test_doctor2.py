@@ -69,6 +69,19 @@ class Doctor2Tests(unittest.TestCase):
         self.assertNotEqual(done.returncode, 0)
         self.assertIn("missing or the wrong size", done.stdout)
 
+    def test_an_sfblob_store_takes_no_git_repository(self):
+        from git_remote_seafile.blob.store import MARKER
+        self.files["/blobs/" + MARKER] = b"{}"
+        url = "seafile://testlib/blobs"
+        done = run_helper(["doctor", url], self.work, self.env, check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn("is an sfblob store", done.stdout)
+        run_git(["remote", "add", "store", url], self.src, self.env)
+        pushed = run_git(["push", "store", "main"], self.src, self.env, check=False)
+        self.assertNotEqual(pushed.returncode, 0)
+        self.assertIn("takes no git repository", pushed.stderr)
+        self.assertEqual([p for p in self.files if p.startswith("/blobs/") and not p.endswith(MARKER)], [])
+
     def test_a_write_by_an_older_version_is_a_failure_and_names_upgrade(self):
         self.files[f"{REPO}/refs/heads/late"] = b"a" * 40 + b"\n"
         done = self.doctor(check=False)

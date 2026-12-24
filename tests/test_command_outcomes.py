@@ -193,6 +193,7 @@ class Outcomes(unittest.TestCase):
         gc2.merge_small(self.client, self.rid, REPO, gc2.Report(), threshold=1, freeze_bytes=10**12, max_pack_bytes=None, say=lambda t: None)
         for item in self.head().state.retired:
             del self.files[f"{REPO}/lists2/{item.name}"]
+        self.stub.dirs.setdefault(self.rid, set()).add(f"{REPO}/lists2")          # as Seafile: a folder stays when its last file goes
 
     def run_command(self, *args: str, cwd: "pathlib.Path | None" = None) -> None:
         """Run ``git-remote-seafile *args`` and compare (or record) its code, stdout and stderr under this test's name."""

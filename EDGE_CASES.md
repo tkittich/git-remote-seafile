@@ -984,6 +984,11 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W404 | SN-9a (D) · Snapshot audit · times before 1970 were dropped silently. Fixed: said. | Fixed. |
 | W405 | SN-9b (D) · Snapshot audit · a WSL link on NTFS stopped the run with no advice. Fixed: named, with the way on. | Fixed. |
 | W406 | SN-9c (D) · Snapshot audit · a plain text file named `.git` made its folder be called a repository. Fixed. | Fixed. |
+| W407 | WT3 (D) · New-user walk-through · a clone on a second machine could not fetch LFS files, and `lfs-setup` said nothing when `git lfs install` was never run, so tracked files went into git whole. Fixed: warning, and the second-machine steps in the guide. | Fixed. |
+| W408 | WT4 (D) · New-user walk-through · a damaged pack of the right size sent the person to `doctor`, which checks sizes only and said all was well. Fixed: the message names `repair`, and `doctor` says what it checks. | Fixed. |
+| W409 | WT5 (F) · New-user walk-through · `git push` into an `sfblob` store was accepted, and `doctor` suggested it. Fixed: both refuse a folder holding the store marker, before anything is written. | Fixed. |
+| W410 | WT6/WT7 (D) · New-user walk-through · no documented repair of a damaged large file or store object, and the store guide promised that any deleted object is brought back from the trash. Fixed: the steps are printed and written, the promise narrowed. | Fixed. |
+| W411 | WT-low (D) · New-user walk-through · `login` with input from `NUL` waited for ever on Windows; `doctor` sent a snapshot vault to `git clone`, which leaves out the large files; `get --at` said a file was not in the store; `repair` said objects came from this clone when they came from retired packs; dead link and stray text in the guides. Fixed. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

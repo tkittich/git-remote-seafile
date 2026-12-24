@@ -55,6 +55,16 @@ class TestLfsSetup(_Repo):
         self.assertEqual(self.cfg("lfs.standalonetransferagent"), "seafile")
         self.assertIn("now stores large files in seafile://code/proj", out)
 
+    def test_lfs_installed_but_not_switched_on_is_said(self):
+        git(self.repo, "remote", "add", "origin", "seafile://code/proj")
+        if git(self.repo, "lfs", "version").returncode != 0:
+            self.skipTest("git-lfs is not installed")
+        _rc, out, err = self.setup_lfs()
+        self.assertIn("installed but not switched on", out + err)
+        git(self.repo, "config", "filter.lfs.process", "git-lfs filter-process")
+        _rc, out, err = self.setup_lfs()
+        self.assertNotIn("installed but not switched on", out + err)
+
     def test_a_path_set_by_hand_is_kept_and_another_agent_is_named(self):
         git(self.repo, "remote", "add", "origin", "seafile://code/proj")
         git(self.repo, "config", "lfs.customtransfer.seafile.path", "C:/venv/git-remote-seafile.exe")

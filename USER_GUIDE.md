@@ -712,7 +712,7 @@ Tip: Run 'git-remote-seafile gc seafile://...' to merge them.
 Before 0.12 the helper merged inside the push (`seafile.autogc`). That setting is gone.
 
 
-### 10.4 Multiple Commits, Rollbacks, Branching & Performance Impact
+### 10.3 Multiple Commits, Rollbacks, Branching & Performance Impact
 
 Understanding how `git-remote-seafile` handles complex Git workflows and remote compaction:
 
@@ -773,7 +773,7 @@ git commit -m "chore: configure Git LFS for Seafile"
 ```
 
 > [!WARNING]
-> **`lfs.standalonetransferagent` applies to *every* remote, and the destination library is a second setting.** That one line tells Git LFS to use `seafile://code/myproject` for all LFS transfers in this repository, regardless of which Git remote you are pushing to. In a dual-remote setup (§3.3, §8.5), `git push github main` sends the commits to GitHub and the **large files to Seafile** — so the GitHub side holds LFS pointers whose objects it does not have, and a clone from GitHub cannot resolve them.
+> **`lfs.standalonetransferagent` applies to *every* remote, and the destination library is a second setting.** That one line tells Git LFS to use `seafile://code/myproject` for all LFS transfers in this repository, regardless of which Git remote you are pushing to. In a dual-remote setup (§8.5), `git push github main` sends the commits to GitHub and the **large files to Seafile** — so the GitHub side holds LFS pointers whose objects it does not have, and a clone from GitHub cannot resolve them.
 >
 > If this repository has more than one remote, scope the agent to the Seafile server rather than applying it unconditionally:
 > ```bash
@@ -783,6 +783,17 @@ git commit -m "chore: configure Git LFS for Seafile"
 > The URL is matched with `git config --get-urlmatch`, so it is the **LFS API server URL**, not the remote's name. Leave the `lfs.customtransfer.seafile.*` settings in place — they define the agent this scoped key selects.
 >
 > Two things the snippet above does not say. First, `lfs.customtransfer.seafile.args` names the destination library a **second** time, so changing the push remote does not update it; a stale library name there surfaces only when a large file is actually transferred. Second, `lfs.customtransfer.seafile.concurrent` defaults to `true`, so Git LFS runs several agent processes at once — safe here, because each process gets its own scratch directory and transfers a disjoint set of objects, and the LFS path takes no repository lock.
+
+Run `git lfs install` once on each machine first. Without it `git lfs track` reports success and the files go into git whole.
+
+**A second machine.** A plain clone cannot fetch the large files, because the settings above live in the repository that was cloned, not in the clone. Clone without them, then set up and fetch:
+```bash
+GIT_LFS_SKIP_SMUDGE=1 git clone seafile://code/myproject
+cd myproject
+git-remote-seafile lfs-setup
+git lfs pull
+```
+In PowerShell, set `$env:GIT_LFS_SKIP_SMUDGE = "1"` before the clone and remove it afterwards. After a clone that failed with `Clone succeeded, but checkout failed`, run `git-remote-seafile lfs-setup` in it and then `git restore --source=HEAD :/`.
 
 ### 11.2 Push and Pull Normally
 ```bash

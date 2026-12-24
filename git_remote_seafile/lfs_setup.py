@@ -188,5 +188,7 @@ def run_lfs_setup(rest: list[str]) -> int:
     _ver, lfs_code = _git("lfs", "version")
     if lfs_code != 0:
         report.warn("Git LFS itself is not installed; get it from https://git-lfs.com, then 'git lfs install'.")
+    elif not _git("config", "--get", "filter.lfs.process")[0]:          # without it `git lfs track` succeeds and the file goes into git whole
+        report.warn("Git LFS is installed but not switched on for your account, so tracked files would go into git whole; run 'git lfs install' once.")
     report.say("Next: git lfs track \"*.bin\"   (use your own patterns), then git add .gitattributes")
     return report.finish()

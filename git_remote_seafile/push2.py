@@ -563,7 +563,16 @@ def _fail_all(specs: list[str], helper: Any, why: "dict[str, str]", proto_error:
 
 
 def _ready_to_write(helper: Any, head: "repolog.Head | None", specs: list[str], reported: set[str], proto_error: Callable[[str, object], None]) -> bool:
-    """What only a real push does before the refs are judged: keep older versions out (fence2) by writing back what is missing, and try the server before a first push."""
+    """What only a real push does before the refs are judged: refuse an sfblob store, keep older versions out (fence2) by writing back what is missing, and try the server before a first push."""
+    if head is None:          # before the fence, which would write into the store
+        from . import doctor2
+
+        problem = doctor2.store_here(helper.client, helper.repo_id, helper.repo_path)
+        if problem is not None:
+            for spec in specs:
+                proto_error(helper._spec_destination(spec), problem)
+                reported.add(helper._spec_destination(spec))
+            return False
     for what in fence2.put_back(helper.client, helper.repo_id, helper.repo_path):          # before any refusal: an old version that got in may go on deleting until the fence is whole
         if head is not None:
             sys.stderr.write(f"Note: {what} was missing from this repository and has been written again.\n")

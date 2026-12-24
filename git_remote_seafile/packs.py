@@ -307,7 +307,7 @@ def fetch_and_install_pack(
             if _sha256_of(staged_pack) != expected_sha256:
                 raise SeafileAPIError(
                     f"Packfile {pack_name} does not match the hash the repository log records for it, so it was not "
-                    "installed. Retry the fetch; if it stays, run 'git-remote-seafile doctor <url>' to diagnose."
+                    "installed. Retry the fetch; if it stays, run 'git-remote-seafile repair <url>' in a clone that has these commits."
                 )
 
         # A missing or truncated index is regenerable locally; only a size

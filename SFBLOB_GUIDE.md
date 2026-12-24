@@ -40,7 +40,7 @@ sfblob put photos/ notes.txt        # stores what is new; says "already there" w
 sfblob ls                           # what is stored, newest view
 sfblob ls photos                    # one folder
 sfblob get photos/2019 -o restore/  # restores it there; without -o, to where it came from (a file outside your home needs -o)
-sfblob get a.jpg -o copy.jpg        # one file: a path that does not exist yet is the file's new name (end it with / to make a folder)
+sfblob get photos/a.jpg -o c.jpg    # one file: a path that does not exist yet is the file's new name (end it with / to make a folder)
 sfblob get photos/a.jpg --at 2d     # as it was two days ago (an age, a date or a layer id)
 ```
 
@@ -80,7 +80,7 @@ sfblob free                          # frees the space of deletes whose wait is 
 
 **Only `sfblob free` frees space.** No other command deletes anything from the library. After the wait, `status` says how much is `due to free now`, and `sfblob free` frees it, run after run until nothing is due (it stops after an hour by default: `--max-time 2h` to go on longer, `--max-time 20min` to stop sooner, Ctrl-C any time; a delete the server refuses ends it with exit 1; a run that is cut short is taken over by the next). A script or a scheduled task can run `sfblob free --max-time 20min` every day.
 
-A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name with a suffix (`<sha>.gc-...`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that went missing, and check it against its hash first.
+A run renames the due objects aside, reads everything again, **brings back any object something now names**, and only then deletes what is left, by exact name. The deleted file goes to the **library's trash**: that is your safety net. The trash lists it by its hash name with a suffix (`<sha>.gc-...`), not by the name you gave it, so do not restore it by hand there: `sfblob get NAME` or `sfblob status --verify` brings it back for you. `get` and `status --verify` look in the trash and restore an object that `free` deleted, and check it against its hash first. An object deleted by hand in the web interface, or as damaged, they do not restore: they say so, and you restore it there (`blobs/<first two letters of the hash>/`), then run `sfblob status --verify`.\n\n**A damaged object, with a good copy of the file on your disk.** `put` says `already there`, because the name and size still match. Delete the object in the web interface, touch the file (so it is read again), and `put` it again.
 
 For that net to exist, `free` frees nothing unless **all** of these hold, and says which does not:
 

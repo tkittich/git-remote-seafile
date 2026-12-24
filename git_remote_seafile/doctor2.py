@@ -25,6 +25,15 @@ def _log_size(client: SeafileClient, repo_id: str, base: str) -> "tuple[int, int
     return files, total
 
 
+def store_here(client: SeafileClient, repo_id: str, repo_path: str) -> "str | None":
+    """Why git must not write into *repo_path*: it is an ``sfblob`` store (a push there was accepted, and ``doctor`` suggested it)."""
+    from .blob.store import MARKER
+
+    if any(e.get("name") == MARKER for e in client.list_dir_checked(repo_id, repo_path or "/", fresh=True) or [] if isinstance(e, dict)):
+        return f"{repo_path or '/'} is an sfblob store (it holds {MARKER}), so it takes no git repository: push to another folder"
+    return None
+
+
 def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[str, str]] | None":
     """``[(level, text)]`` with level ``ok``, ``warn`` or ``FAIL``; ``None`` when the repository has no log (it is not in format 2)."""
     base = repo_path.rstrip("/")
@@ -61,7 +70,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
     if bad:
         out.append(("FAIL", f"{len(bad)} packfile(s) the log names are missing or the wrong size, for example {bad[0]}: run 'git-remote-seafile repair <url>'"))
     else:
-        out.append(("ok", "every packfile the log names is there at its size"))
+        out.append(("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
     unreadable = []
     listed: list[repolog.Listed | repolog.Retired] = [*state.retired, *state.indexes, *([state.seen] if state.seen else [])]
     for item in listed:
