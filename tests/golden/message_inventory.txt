@@ -333,6 +333,7 @@ snapshot/payload_manifest.py:build_manifest | Note | stdout | {} file(s) were ha
 snapshot/payload_manifest.py:build_manifest.hash_one | Note | stdout | {} was deleted while the
 snapshot/payload_manifest.py:fs_clock_probe | Note | note | the source is on a
 snapshot/payload_manifest.py:say_reserved_by_git | Warning | stdout | {} file(s) are under a
+snapshot/payload_manifest.py:say_reserved_folder_files | Warning | stdout | {} file(s) are in {},
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | could not compare the other
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run could not
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run wrote {}.
