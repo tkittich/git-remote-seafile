@@ -178,6 +178,25 @@ class Repair2Tests(unittest.TestCase):
                 else:
                     os.environ["GIT_DIR"] = before
 
+    def test_a_missing_pack_or_list_folder_is_not_everything_lost(self):
+        """W378."""
+        self.damaged_index_over((f"{'ab' * 32}-1-deadbeef", b"aaaa"))
+        for folder in ("objects/pack2", "lists2"):
+            with self.subTest(folder):
+                before = dict(self.files)
+                plain, checked = self.folder_that_cannot_be_read(folder)
+                with plain, checked, self.assertRaisesRegex(upgrade2.UpgradeError, "could not be read"):
+                    repair2.repair(self.client, self.rid, REPO)
+                self.assertEqual(self.files, before, "nothing was written")
+
+    def test_copies_a_killed_rebuild_left_are_not_copied_again(self):
+        """W379."""
+        from git_remote_seafile import payload2
+        a = "ab" * 32
+        self.damaged_index_over((f"{a}-1-deadbeef", b"aaaa"), (f"{a}-9-0badc0de", b"aaaa"))
+        self.repair()
+        self.assertEqual(len(payload2.read_listing(self.client, self.rid, REPO, self.head().state.indexes).names[a]), 1)
+
     def test_an_index_is_rebuilt_over_copies_under_new_names_and_the_old_objects_are_untouched(self):
         """Second review round A3: a repair never names a file that exists but that no entry names (its delete may be on its way)."""
         from git_remote_seafile import payload2
@@ -261,6 +280,7 @@ class Repair2Tests(unittest.TestCase):
         """Review of the classes D, I, N, T (W156): every ``gc`` refused for good, and ``repair`` said there was nothing to repair."""
         from git_remote_seafile import gc2, repair2
         self._merged()
+        self.stub.dirs.setdefault(self.rid, set()).add(f"{REPO}/lists2")          # a server keeps a folder whose last file goes
         for item in self.head().state.retired:
             del self.files[f"{REPO}/lists2/{item.name}"]
         stopped = gc2.gc(self.client, self.rid, REPO)

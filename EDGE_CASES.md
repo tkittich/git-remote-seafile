@@ -954,6 +954,10 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W374 | SN-S1b (J) · Snapshot audit · a name that is not valid text inside a nested repository ended the run in a traceback. Fixed: warned and left out, as elsewhere. | Fixed. |
 | W375 | SN-S3 (S) · Snapshot audit · a top folder `.SEAFILE-PAYLOAD` was captured, then made restore refuse the whole snapshot. Fixed: capture and restore share one test. | Fixed. |
 | W376 | SN-S5 (D) · Snapshot audit · a user's files in `.seafile-payload` were left out without a word. Fixed: they are named. | Fixed. |
+| W377 | LA-6 (D) · Listing audit · a name the listing did not show was dropped from the index at once; had the listing only missed it, the file was swept as named by nothing. Fixed: it waits the month like any unused one. | Fixed. |
+| W378 | LA-5 (D) · Listing audit · a missing `lists2/` or pack folder read as every file damaged or lost. Fixed: `repair` stops before writing. | Fixed. |
+| W379 | CO-C3 (F) · Concurrency audit · a killed index rebuild left copies that the next one copied again, doubling each time. Fixed: one of each content. | Fixed. |
+| W380 | CO-C4 (A) · Concurrency audit · a take-in wrote its entry after a large-file cleanup had taken an object it needed out of the indexes. Fixed: it stops if an index it read is gone. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

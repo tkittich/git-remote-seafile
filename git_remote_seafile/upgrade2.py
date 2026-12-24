@@ -1030,7 +1030,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
             if not fresh_folders:
                 raise _AlreadyTakenIn()
             now = {p.name for p in state.packs}
-            if any(p.name not in now for p in head.state.packs):
+            if any(p.name not in now for p in head.state.packs) or any(i not in state.indexes for i in head.state.indexes):          # a large-file cleanup replaces indexes (W380)
                 # The walk judged which values are whole against the packs the log named when it began.  A `gc --full` since has taken packs out of the log
                 # (what it merged or no ref reaches), and a side ref recorded now could rest on objects that only such a pack held (round 11, Opus O7;
                 # the counterpart of push's check that what it built on is still reached).  Nothing is written; the next run walks the log as it is.
@@ -1065,7 +1065,7 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         except _AlreadyTakenIn:
             return "Already taken in: another machine did it first, nothing more to do here."
         except _LogMoved:
-            raise UpgradeError("the repository's packfiles changed while this ran (a gc took some out of the log), so what was judged whole may no longer be: nothing was written; run the command again") from None
+            raise UpgradeError("the repository's packfiles changed while this ran (a gc took some out of the log,  or a large-file cleanup replaced its indexes), so what was judged whole may no longer be: nothing was written; run the command again") from None
         except repolog.OutcomeUnknown as exc:
             raise UpgradeError(str(exc)) from exc
         except repolog.LogError as exc:          # the repository is in format 2 already: the ticket is never to be deleted, and there is nothing to restore

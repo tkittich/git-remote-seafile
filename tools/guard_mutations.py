@@ -328,7 +328,7 @@ M = [
     ("git_remote_seafile/cli.py", '    if state != "old":', "    if True:", "tests.test_doctor_old_format.DoctorOnAnOldRepository.test_an_old_repository_is_told_to_upgrade_and_the_advice_works"),
     ("git_remote_seafile/snapshot/remote_ops.py", ' and not getattr(proc, "stderr_echoed", False)', "", "tests.test_snapshot_tool.PushRaceTests.test_a_refused_push_says_so_once_and_does_not_blame_a_race"),
     ("git_remote_seafile/upgrade2.py", "    full = quota_short(client, to_copy)", "    full = None", "tests.test_upgrade2.TakeInGuards.test_the_quota_is_asked_before_the_lock_like_the_upgrade_does"),
-    ("git_remote_seafile/upgrade2.py", "            if any(p.name not in now for p in head.state.packs):", "            if False:", "tests.test_upgrade2.TakeInGuards.test_a_gc_that_takes_a_pack_out_of_the_log_while_the_take_in_walks_stops_it_before_it_writes"),
+    ("git_remote_seafile/upgrade2.py", "if any(p.name not in now for p in head.state.packs) or", "if", "tests.test_upgrade2.TakeInGuards.test_a_gc_that_takes_a_pack_out_of_the_log_while_the_take_in_walks_stops_it_before_it_writes"),
     ("git_remote_seafile/snapshot/payload_restore.py", "            if not resumed:", "            if False:", "tests.test_snapshot_payload.PayloadBasicsTests.test_an_object_every_copy_of_which_is_wrong_is_read_once_not_four_times"),
     ("git_remote_seafile/snapshot/payload_restore.py", "    whole = not (left_out or not_on_disk or changed or diff is None or skipped)", "    whole = not (left_out or skipped)", "tests.test_snapshot_capture.ResumedRestoreTests.test_a_continued_restore_says_what_differs_and_does_not_call_itself_complete"),
     ('git_remote_seafile/snapshot/first_run.py', '        foreign = not_part_of_a_virtualenv(source, rel)', '        foreign = []', 'tests.test_default_excludes_round10.APlanted.test_a_project_folder_that_python_m_venv_was_run_in_is_kept'),
@@ -566,6 +566,10 @@ M = [
     ('git_remote_seafile/snapshot/embedded.py', 'and not payload_manifest.not_text(path)', 'and True', 'tests.test_snapshot_capture.SilentlyLeftOutTests.test_a_name_that_is_not_text_in_a_nested_repository_does_not_crash'),
     ('git_remote_seafile/snapshot/stage.py', 'and not payload_manifest.is_reserved_folder(path)', 'and True', 'tests.test_snapshot_capture.ReservedFolderTests.test_another_spelling_is_left_out_with_a_warning_and_the_snapshot_restores'),
     ('git_remote_seafile/snapshot/payload_manifest.py', '    if lost:\n        print(\n            f"\\nWarning: {len(lost)} file(s) are in', '    if False:\n        print(\n            f"\\nWarning: {len(lost)} file(s) are in', 'tests.test_snapshot_capture.ReservedFolderTests.test_a_users_file_in_it_is_named'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', 'for n in unused | gone_unused)', 'for n in unused)', 'tests.test_snapshot_payload'),
+    ('git_remote_seafile/repair2.py', '        _present(client, repo_id, base)          # before anything', '        pass          # before anything', 'tests.test_repair2.Repair2Tests.test_a_missing_pack_or_list_folder_is_not_everything_lost'),
+    ('git_remote_seafile/repair2.py', '    candidates = {prefix: _one_of_each(names) for prefix, names in candidates.items()}\n', '', 'tests.test_repair2.Repair2Tests.test_copies_a_killed_rebuild_left_are_not_copied_again'),
+    ('git_remote_seafile/upgrade2.py', ' or any(i not in state.indexes for i in head.state.indexes):', ':', 'tests.test_upgrade2.TakeInGuards.test_a_take_in_writes_nothing_if_a_cleanup_replaced_the_indexes_meanwhile'),
 ]
 
 def main() -> None:

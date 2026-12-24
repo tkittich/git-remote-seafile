@@ -117,6 +117,10 @@
 | **W374** | Round 17 fix (J) | Snapshot audit · a name that is not valid text inside a nested repository ended the run in a traceback. Fixed: warned and left out, as elsewhere. | — | Open | 0.12 hold |
 | **W375** | Round 17 fix (S) | Snapshot audit · a top folder `.SEAFILE-PAYLOAD` was captured, then made restore refuse the whole snapshot. Fixed: capture and restore share one test. | — | Open | 0.12 hold |
 | **W376** | Round 17 fix (D) | Snapshot audit · a user's files in `.seafile-payload` were left out without a word. Fixed: they are named. | — | Open | 0.12 hold |
+| **W377** | Round 17 fix (D) | Listing audit · a name the listing did not show was dropped from the index at once; had the listing only missed it, the file was swept as named by nothing. Fixed: it waits the month like any unused one. | — | Open | 0.12 hold |
+| **W378** | Round 17 fix (D) | Listing audit · a missing `lists2/` or pack folder read as every file damaged or lost. Fixed: `repair` stops before writing. | — | Open | 0.12 hold |
+| **W379** | Round 17 fix (F) | Concurrency audit · a killed index rebuild left copies that the next one copied again, doubling each time. Fixed: one of each content. | — | Open | 0.12 hold |
+| **W380** | Round 17 fix (A) | Concurrency audit · a take-in wrote its entry after a large-file cleanup had taken an object it needed out of the indexes. Fixed: it stops if an index it read is gone. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

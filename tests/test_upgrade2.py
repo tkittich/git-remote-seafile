@@ -579,6 +579,23 @@ class TakeInGuards(UpgradeCase):
         self.assertIn(f"{REPO}/refs/heads/late", self.files)
         self.assertFalse([p for p in self.files if p.startswith(f"{REPO}/refs.pre2-") and p.endswith("/late")])
 
+    def test_a_take_in_writes_nothing_if_a_cleanup_replaced_the_indexes_meanwhile(self):
+        """W380: the take-in counted on large files the indexes named, and a cleanup had since taken them out of use."""
+        from dataclasses import replace
+        self._vault_with([b"aaaa"], [b"aaaa"])
+        self.old_push()
+        self.assertTrue(self.head().state.indexes)
+        real = lists2.write_lists
+
+        def cleanup_meanwhile(*args, **kwargs):
+            written = real(*args, **kwargs)
+            repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=()))
+            return written
+
+        with patch.object(upgrade2.lists2, "write_lists", cleanup_meanwhile), self.assertRaisesRegex(upgrade2.UpgradeError, "replaced its indexes"):
+            self.take_in()
+        self.assertNotIn("refs/heads/late", self.head().state.refs)
+
     def test_every_pack_a_take_in_copies_lands_beside_an_index_of_the_same_stem(self):
         """Round 11 mutation M4 survived: a pack and its index copied under different fresh stems left a pack git cannot use."""
         self.old_push()

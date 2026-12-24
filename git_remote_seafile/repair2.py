@@ -26,7 +26,7 @@ from .upgrade2 import UpgradeError, Walk, listed_size
 NOT_REPAIRED = "Not repaired:"
 
 def _present(client: SeafileClient, repo_id: str, base: str) -> "dict[str, int]":
-    return {e["name"]: listed_size(e) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
+    return {e["name"]: listed_size(e) for e in _listed_folder(client, repo_id, f"{base}/{remote2.PACK_FOLDER}") if isinstance(e, dict) and e.get("type") != "dir"}
 
 
 class CannotTell(UpgradeError):
@@ -73,6 +73,9 @@ def _judge_pack(client: SeafileClient, repo_id: str, base: str, pack: repolog.Pa
 def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "Iterable[Any]") -> "list[Any]":          # anything with a ``name`` and a ``sha256``: a list file the head names, or a retired one
     """Those of the list files the head names that cannot be read and hash-checked.  A failed *read* of the server is an error, not damage."""
     bad: list[repolog.Listed] = []
+    lists = tuple(lists)
+    if lists:
+        _listed_folder(client, repo_id, f"{base.rstrip('/')}/{lists2.FOLDER}")          # the folder gone is not every list in it damaged (W378)
     for listed in lists:
         for _look in range(2):                                          # judged on two complete reads, like a pack
             try:
@@ -89,11 +92,11 @@ def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "Iterable
 
 
 def _listed_folder(client: SeafileClient, repo_id: str, path: str) -> "list[Any]":
-    """What a folder that is there holds.  "It is not there" is not "it is empty": an index built from that would leave its files to ``gc`` (W363)."""
+    """What a folder that is there holds.  "It is not there" is not "it is empty": an index built from that would leave its files to ``gc`` (W363), and a missing pack folder is not every pack lost (W378)."""
     entries = client.list_dir_checked(repo_id, path, fresh=True)
     if entries is None:
-        raise UpgradeError(f"the folder {path} could not be read (moved or deleted in the web interface, or the server is behind), so the index was not rebuilt and nothing was changed: "
-                           "restore it from the library's trash if it was deleted, then run repair again")
+        raise UpgradeError(f"the folder {path} could not be read (moved or deleted in the web interface, or the server is behind), so nothing was changed: "
+                           "restore it from the library's trash if it was deleted (if it is gone for good, make an empty folder of that name), then run repair again")
     return entries
 
 
@@ -102,6 +105,12 @@ def _fan_out_folders(client: SeafileClient, repo_id: str, base: str) -> "list[st
     held = _listed_folder(client, repo_id, f"{base}/{payload2.FOLDER}")
     there = {e.get("name") for e in held if isinstance(e, dict) and e.get("type") == "dir"}
     return [f"{n:02x}" for n in range(256) if f"{n:02x}" in there]
+
+
+def _one_of_each(names: "dict[str, int]") -> "dict[str, int]":
+    """One name for each content and size: a rebuild that was killed left its copies beside the originals, and copying both doubled them every time, until the quota refused (W379)."""
+    kept = {(payload2.parse_name(name)[0], size): name for name, size in sorted(names.items())}          # type: ignore[index]
+    return {name: size for (_sha, size), name in kept.items()}
 
 
 def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, bad: "list[repolog.Listed]") -> repolog.Head:
@@ -126,6 +135,7 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
             parsed = payload2.parse_name(name) if isinstance(name, str) else None
             if parsed is not None and entry.get("type") != "dir" and f"{payload2.FOLDER}/{prefix}/{name}" not in retired_now:
                 candidates.setdefault(prefix, {})[name] = listed_size(entry)          # a listing without a size stops the rebuild: an object left out of the new index is one `gc` takes for named by nothing (round 10, R10-11)
+    candidates = {prefix: _one_of_each(names) for prefix, names in candidates.items()}
     short = upgrade2.quota_short(client, sum(size for names in candidates.values() for size in names.values()))          # the take-in asks before it copies (round 11, O5); the rebuild copied every object with no look (round 12, P2-9)
     if short:
         raise UpgradeError(f"not started: {short.replace('the upgrade copies', 'the rebuild copies')}. Free space first; nothing was changed")
@@ -277,6 +287,8 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
         for what in fence2.put_back(client, repo_id, repo_path):
             say(f"{what} was missing from this repository and has been written again")
     state = head.state
+    if state.packs:
+        _present(client, repo_id, base)          # before anything is written: a missing pack folder stops the whole repair, not half of it (W378)
     index_note = ""
     broken_retired = _unreadable(client, repo_id, base, list(state.retired))          # every kind: a damaged list that is gone stopped gc for good as well (round 8, R5-8)
     if broken_retired:          # first: the rebuild below, and every gc, read the retired lists

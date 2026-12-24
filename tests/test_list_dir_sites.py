@@ -48,7 +48,6 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ('refs.py', '_listing'): (2, 'nothing'),
     ('refs.py', 'iter_refs'): (2, 'nothing'),
     ('repair2.py', '_from_retired'): (1, 'not held'),
-    ('repair2.py', '_present'): (1, 'not held'),
     ('servertest.py', 'write_once_problem'): (1, 'nothing'),
     ('snapshot/payload_cli.py', 'payload_store_line'): (2, 'nothing'),
     ('snapshot/payload_gc_run.py', '_refs_the_helper_cannot_see'): (1, 'nothing'),

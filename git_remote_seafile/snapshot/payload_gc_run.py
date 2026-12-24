@@ -633,7 +633,8 @@ def payload_gc(
         return runreport.EXIT_WARNINGS if needed_now else 0          # the newest backup cannot be restored whole
     start = head.top + 1
     keep_names = sorted(named - unused - gone_unused)
-    retire_paths = sorted(f"{payload2.FOLDER}/{n[:2]}/{n}" for n in unused)
+    # A name the listing does not show goes the same way, a month's wait and all: were the listing short, the file would be there, and dropped from the index it was swept as named by nothing (W377).
+    retire_paths = sorted(f"{payload2.FOLDER}/{n[:2]}/{n}" for n in unused | gone_unused)
     old_indexes = [f"{lists2.FOLDER}/{listed.name}" for listed in state.indexes]
     new_seen = state.seen
     if recorded != history.tips:

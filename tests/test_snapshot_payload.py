@@ -4318,6 +4318,17 @@ if __name__ == "__main__":
     unittest.main()
 
 
+class AListingThatMissesAFile(_PayloadFixture):
+    def test_a_name_the_listing_does_not_show_waits_the_month_like_any_unused_one(self):
+        """W377: dropped from the index at once, a file the listing had only missed was named by nothing and swept."""
+        self.assertEqual(self.snapshot()[0], 0)
+        key = self.orphan()
+        del self.stub.files[REPO_ID][key]
+        rc, out, err = self.gc("--payload-delete")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual(self.aside(key), [key])
+
+
 class KeptBranchTests(_PayloadFixture):
     """What a run sets aside because another machine got there first goes to the remote with its large files (round 7, W82): the advice to push it by hand could not work."""
 

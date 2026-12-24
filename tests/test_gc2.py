@@ -465,6 +465,7 @@ class MergeTests(unittest.TestCase):
         self.client = SeafileClient(server_url=self.stub.base_url, token="e2e-token")
         self.rid = self.client.get_repo_id("testlib")
         self.files = self.stub.files.setdefault(self.rid, {})
+        self.stub.dirs.setdefault(self.rid, set()).add(f"{REPO}/lists2")          # a server keeps a folder whose last file goes
         self.src = init_repo(self.work / f"src-{self.id().rsplit('.', 1)[-1]}", self.env)
         run_git(["remote", "add", "origin", URL], self.src, self.env)
         for i in range(5):
