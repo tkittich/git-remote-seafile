@@ -141,6 +141,12 @@
 | **W398** | Round 17 fix (D) | File-store audit · with `layers/` moved on the web, a machine new to the store called it empty. Fixed: warned. | — | Open | 0.12 hold |
 | **W399** | Round 17 fix (D) | File-store audit · undoing a folder said it was back with a file under it still hidden, and a put's hint promised an undo past its window. Fixed: said. | — | Open | 0.12 hold |
 | **W400** | Round 17 fix (D) | File-store audit · `get` said only "not in the store" for an object deleted by hand and still in the trash. Fixed: it says where. | — | Open | 0.12 hold |
+| **W401** | Round 17 fix (D) | Snapshot audit · a file beside a folder differing only in case stopped a Windows restore for good. Fixed: reported as a difference. | — | Open | 0.12 hold |
+| **W402** | Round 17 fix (D) | Snapshot audit · a symlink `.gitmodules` or a file under a git-like name stopped every run. Fixed: left out and said. | — | Open | 0.12 hold |
+| **W403** | Round 17 fix (D) | Snapshot audit · a vault on a volume without permission bits lost execute bits without a word. Fixed: warned. | — | Open | 0.12 hold |
+| **W404** | Round 17 fix (D) | Snapshot audit · times before 1970 were dropped silently. Fixed: said. | — | Open | 0.12 hold |
+| **W405** | Round 17 fix (D) | Snapshot audit · a WSL link on NTFS stopped the run with no advice. Fixed: named, with the way on. | — | Open | 0.12 hold |
+| **W406** | Round 17 fix (D) | Snapshot audit · a plain text file named `.git` made its folder be called a repository. Fixed. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

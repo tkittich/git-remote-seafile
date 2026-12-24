@@ -978,6 +978,12 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W398 | FS-F4 (D) · File-store audit · with `layers/` moved on the web, a machine new to the store called it empty. Fixed: warned. | Fixed. |
 | W399 | FS-F8 (D) · File-store audit · undoing a folder said it was back with a file under it still hidden, and a put's hint promised an undo past its window. Fixed: said. | Fixed. |
 | W400 | FS-F7 (D) · File-store audit · `get` said only "not in the store" for an object deleted by hand and still in the trash. Fixed: it says where. | Fixed. |
+| W401 | SN-4 (D) · Snapshot audit · a file beside a folder differing only in case stopped a Windows restore for good. Fixed: reported as a difference. | Fixed. |
+| W402 | SN-8 (D) · Snapshot audit · a symlink `.gitmodules` or a file under a git-like name stopped every run. Fixed: left out and said. | Fixed. |
+| W403 | SN-7 (D) · Snapshot audit · a vault on a volume without permission bits lost execute bits without a word. Fixed: warned. | Fixed. |
+| W404 | SN-9a (D) · Snapshot audit · times before 1970 were dropped silently. Fixed: said. | Fixed. |
+| W405 | SN-9b (D) · Snapshot audit · a WSL link on NTFS stopped the run with no advice. Fixed: named, with the way on. | Fixed. |
+| W406 | SN-9c (D) · Snapshot audit · a plain text file named `.git` made its folder be called a repository. Fixed. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

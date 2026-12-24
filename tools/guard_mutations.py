@@ -590,6 +590,11 @@ M = [
     ('git_remote_seafile/blob/overlay_put.py', '        self._warn_if_layers_are_gone(st)\n', '', 'tests.test_overlay_put.AStoreWhoseLayersAreGone'),
     ('git_remote_seafile/blob/cli_change.py', '            if still:\n                p.note', '            if False:\n                p.note', 'tests.test_overlay_cli_delete.AnUndoOfAFolderWithEarlierDeletes'),
     ('git_remote_seafile/blob/recover.py', '    if by_hand and not back:', '    if False:', 'tests.test_overlay_reuse'),
+    ('git_remote_seafile/snapshot/restore_run.py', 'return os.path.lexists(where) and (os.path.islink(where) or not os.path.isdir(where))', 'return os.path.lexists(where)', 'tests.test_snapshot_tool.RestoreVerificationTests.test_the_byte_check_names_a_file_whose_name_a_folder_holds'),
+    ('git_remote_seafile/snapshot/stage.py', '            candidates = [path for path in candidates if path not in set(refused)]\n', '', 'tests.test_snapshot_capture.OddSourcesTests'),
+    ('git_remote_seafile/snapshot/mtimes.py', '    if early:          #', '    if False:          #', 'tests.test_snapshot_capture.OddSourcesTests'),
+    ('git_remote_seafile/snapshot/gitrun.py', 'if unopened and re.search(r"open\\(.*\\): Function not implemented", detail):', 'if False:', 'tests.test_snapshot_capture.SmallNoteTests'),
+    ('git_remote_seafile/snapshot/embedded.py', 'or os.path.isfile(dot_git) and not _points_at_a_repository(str(dot_git))):', '):', 'tests.test_snapshot_capture.OddSourcesTests'),
 ]
 
 def main() -> None:

@@ -697,5 +697,54 @@ class RestoreTests(_Fixture):
         self.assertIn("disk is full", str(ctx.exception))
 
 
+class OddSourcesTests(_Fixture):
+    def test_a_name_git_refuses_is_left_out_and_said_instead_of_stopping_every_run(self):
+        """W402."""
+        self.write("keep.txt")
+        self.write("sub/git~1", b"mine\n")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("a name git keeps for its own folder", out + err)
+        self.assertIn("keep.txt", self.vault_files())
+
+    def test_a_text_file_named_dot_git_is_not_called_a_repository(self):
+        """W406."""
+        from git_remote_seafile.snapshot import embedded
+        self.write("notes/.git", b"just some notes\n")
+        self.write("clone/.git", b"gitdir: ../elsewhere\n")
+        report = [("notes", 1), ("clone", 1)]
+        self.assertEqual(embedded.not_repositories(self.src, report), [("notes", 1)])
+
+    def test_a_time_before_1970_is_said(self):
+        """W404."""
+        self.write("old.txt")
+        try:
+            os.utime(self.src / "old.txt", (-1000, -1000))
+        except (OSError, OverflowError):
+            self.skipTest("this filesystem cannot hold such a time")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("have a time before 1970", out + err)
+
+
+class SmallNoteTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "Windows has no execute bit to lose")
+    def test_a_vault_that_keeps_no_execute_bit_is_said(self):
+        """W403."""
+        import io
+
+        from git_remote_seafile.snapshot import vault_store
+        with unittest.mock.patch("sys.stderr", io.StringIO()) as err:
+            vault_store.say_if_modes_are_lost({"core.filemode": ["false"]})
+        self.assertIn("keeps no execute permission", err.getvalue())
+
+    def test_a_link_windows_cannot_read_is_named_with_the_way_on(self):
+        """W405."""
+        from git_remote_seafile.snapshot import common, gitrun
+        failed = subprocess.CompletedProcess(["git"], 128, "", "error: open(\"a/link\"): Function not implemented\nerror: unable to index file 'a/link'\nfatal: adding files failed")
+        with unittest.mock.patch.object(gitrun, "_run", return_value=failed), self.assertRaisesRegex(common.SnapshotError, "is a link Windows cannot read"):
+            gitrun.git(pathlib.Path("g"), pathlib.Path("w"), ["add", "-A"], cwd=pathlib.Path("."))
+
+
 if __name__ == "__main__":
     unittest.main()

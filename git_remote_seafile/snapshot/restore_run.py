@@ -365,8 +365,11 @@ def verify_restore(repo: Path, rev: str, skip: "set[str] | None" = None) -> list
         # the folder ``D/``) fails the whole batch.  Name those as differences, so a collision
         # is reported as one and the rest is still verified; with every path present the
         # failure is real and raised below (review 9fe723f, gemini C1/E2).
-        here = [(path, sha) for path, sha in zip(paths, expected, strict=True)
-                if os.path.lexists(payload_restore.extended_path(repo / path.decode("utf-8", errors="surrogateescape")))]
+        def a_file_there(path: bytes) -> bool:          # a folder under the name is not the file: a file ``BUILD`` beside ``build/`` on Windows stopped the restore (W401)
+            where = payload_restore.extended_path(repo / path.decode("utf-8", errors="surrogateescape"))
+            return os.path.lexists(where) and (os.path.islink(where) or not os.path.isdir(where))
+
+        here = [(path, sha) for path, sha in zip(paths, expected, strict=True) if a_file_there(path)]
         if len(here) < len(paths):
             there = {path for path, _ in here}
             absent = [path.decode("utf-8", errors="surrogateescape") for path in paths if path not in there]

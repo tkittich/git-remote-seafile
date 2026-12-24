@@ -828,6 +828,9 @@ def git(
                 f"\n{unopened.group(1)} could not be opened: another program may hold it open, or this account may not read it. Nothing was snapshotted. "
                 f"Close what holds it and run again, or leave it out on purpose with --exclude '{unopened.group(1)}'."
             )
+        if unopened and re.search(r"open\(.*\): Function not implemented", detail):          # a link made by WSL on an NTFS folder (W405)
+            hint = (f"\n{unopened.group(1)} is a link Windows cannot read (WSL makes such links on NTFS folders). Nothing was snapshotted. "
+                    f"Leave it out with --exclude '{unopened.group(1)}', or snapshot from WSL.")
         raise common.SnapshotError(
             f"git {' '.join(args)} failed (rc={proc.returncode})\n{detail}{hint}"
         )

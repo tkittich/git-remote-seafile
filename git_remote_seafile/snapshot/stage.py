@@ -355,6 +355,13 @@ def build_snapshot(
                 )
         if os.name == "nt":
             candidates, nested = embedded.leave_out_unaddressable(candidates, nested, unreadable)
+        from . import payload_restore
+        # git refuses these names, and a ``.gitmodules`` that is a link: left in, ``git add`` stopped every run (W402)
+        refused = [path for path in candidates if payload_manifest.looks_like_git(path)
+                   or path.rsplit("/", 1)[-1].lower() == ".gitmodules" and os.path.islink(payload_restore.extended_path(work_tree / path))]
+        if refused:
+            payload_manifest.say_reserved_by_git(refused)
+            candidates = [path for path in candidates if path not in set(refused)]
         excluded = [path for path in candidates if is_left_out(path, excludes)]
         excluded_set = set(excluded)
         # Payload files are not excluded in the user's sense -- they are

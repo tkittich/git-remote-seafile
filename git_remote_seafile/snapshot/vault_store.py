@@ -497,6 +497,14 @@ def note_case_rule_unapplied(vault: Path, source: Path,
               file=sys.stderr, flush=True)
 
 
+def say_if_modes_are_lost(vault_config: "dict[str, list[str]]") -> None:
+    """A vault on a volume without permission bits (``/mnt/c``, exFAT) has ``core.filemode=false``: every script then restored without its execute bit, and nothing said so (W403)."""
+    value = vault_config.get("core.filemode")
+    if os.name != "nt" and value and not _config_bool(value):
+        print("Warning: the volume the vault is on keeps no execute permission (git set core.filemode=false), so scripts in this snapshot restore as not executable. "
+              "Keep the vault on a volume that does (--vault), or set 'git config core.filemode true' in it if that volume does after all.", file=sys.stderr, flush=True)
+
+
 def ensure_case_rule(vault: Path, git_dir: Path, source: Path,
                      vault_config: dict[str, list[str]] | None = None,
                      excludes: "list[str] | tuple[str, ...]" = ()) -> None:

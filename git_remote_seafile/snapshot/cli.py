@@ -213,6 +213,7 @@ def run_command(args: argparse.Namespace) -> int:
             vault_store.ensure_identity(vault, source, vault_config=vault_config)
             vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
             vault_store.ensure_case_rule(vault, git_dir, source, vault_config, exclude)
+            vault_store.say_if_modes_are_lost(vault_config)
             if args.no_object_compression:
                 profile.apply_large_payload_profile(vault, git_dir)
             else:

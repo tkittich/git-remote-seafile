@@ -316,6 +316,7 @@ snapshot/guards.py:check_paths_are_unsynced | Note | stderr | {} ({}) is inside 
 snapshot/guards.py:check_paths_are_unsynced | Warning | stderr | --allow-synced overrides the synced-folder guard
 snapshot/guards.py:matched_synced_libraries | Warning | stderr | could not check for Seafile-synced
 snapshot/mtimes.py:apply_recorded_mtimes | Warning | stderr | the record of file times
+snapshot/mtimes.py:record_mtimes_in_index | Note | stderr | {} file(s) have a time
 snapshot/payload_cli.py:conversion_warning | Notice | value | payload mode is on by
 snapshot/payload_cli.py:publish_payload | Warning | stdout | {} payload file(s) changed while
 snapshot/payload_cli.py:run_payload_step | Note | stdout | the payload hash cache was
@@ -381,6 +382,7 @@ snapshot/status.py:status_command | Warning | stderr | the branch of this vault
 snapshot/status.py:status_command | Warning | stdout | {} director{} could not be
 snapshot/vault_store.py:_case_pair_note | Note | value | the folder {} holds both
 snapshot/vault_store.py:note_case_rule_unapplied | Note | stderr | A real run sets core.ignorecase
+snapshot/vault_store.py:say_if_modes_are_lost | Warning | stderr | the volume the vault is
 upgrade2.py:_add_what_reads | Note | say | {}. It is left where
 upgrade2.py:_take_in | Warning | value | {} large file(s) they need
 upgrade2.py:_take_in | Warning | value | {} of them are missing

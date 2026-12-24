@@ -201,9 +201,18 @@ def not_repositories(work_tree: Path, report: "list[tuple[str, int]]") -> list[t
     found = []
     for path, count in report:
         dot_git = payload_restore.extended_path(work_tree / path / ".git")
-        if os.path.isdir(dot_git) and not os.path.lexists(payload_restore.extended_path(work_tree / path / ".git" / "HEAD")):
+        if (os.path.isdir(dot_git) and not os.path.lexists(payload_restore.extended_path(work_tree / path / ".git" / "HEAD"))
+                or os.path.isfile(dot_git) and not _points_at_a_repository(str(dot_git))):          # a text file somebody named .git (W406)
             found.append((path, count))
     return found
+
+
+def _points_at_a_repository(dot_git: str) -> bool:
+    try:
+        with open(dot_git, "rb") as handle:
+            return handle.read(8) == b"gitdir: "
+    except OSError:
+        return True          # not known: left as a repository
 
 
 def embedded_note(report: list[tuple[str, int]]) -> str:

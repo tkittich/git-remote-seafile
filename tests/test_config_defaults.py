@@ -21,6 +21,7 @@ UNSET_MEANS: "dict[str, str]" = {
     "core.compression": "git's default (-1); the profile sets it, and compares for 0 only",
     "core.bigfilethreshold": "git's default (512 MiB); the profile compares with the value it sets",
     "core.autocrlf": "false: the snapshot sets it and reads it back",
+    "core.filemode": "git's default, true: only a value that says false is warned about (W403)",
     "core.untrackedcache": "git's default; only written",
     "core.symlinks": "true unless the volume cannot: only written for a probe",
     "core.fsmonitor": "off: only written",

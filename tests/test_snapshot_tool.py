@@ -2844,6 +2844,19 @@ class RestoreNameLimitTests(_SnapshotFixture):
         self.assertEqual(
             snap.classify_missing_names(["d/a.txt", "D/b.txt"], {"d/a.txt", "d/b.txt"}), ([], []))
 
+    def test_the_byte_check_names_a_file_whose_name_a_folder_holds(self):
+        """W401: ``BUILD`` beside ``build/`` on a volume that folds case; the restore stopped and could not be continued."""
+        repo = self.tmp / "folder-for-file"
+        repo.mkdir()
+        _git(repo, "init", "-q")
+        for name, body in (("keep.txt", b"keep"), ("BUILD", b"rules")):
+            (repo / name).write_bytes(body)
+        _git(repo, "add", ".")
+        _git(repo, "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-q", "-m", "c")
+        (repo / "BUILD").unlink()
+        (repo / "BUILD").mkdir()
+        self.assertEqual(snap.verify_restore(repo, "HEAD"), ["BUILD"])
+
     def test_the_byte_check_names_a_path_that_is_not_there_instead_of_failing_the_batch(self):
         """Gemini C1 (review 9fe723f): a folder that ignores case kept the file ``d`` and lost
         ``D/a.txt``; ``hash-object`` then failed the whole batch and the restore died with
@@ -4735,6 +4748,7 @@ class IncrementalStagingTests(_SnapshotFixture):
             "AA24: walk_long itself walks the extended-length form",
         ("payload_manifest.py", "return os.stat(name).st_mtime_ns"): "a probe file the tool just made in the vault",
         ("first_run.py", "with os.scandir(stack.pop()) as entries:"): "AA24: an advisory size, not a capture",
+        ("restore_run.py", "return os.path.lexists(where) and"): "W401: where is extended_path(), the line above",
     }
 
     def test_no_module_stats_or_opens_a_source_path_in_its_plain_form(self):
