@@ -523,6 +523,9 @@ M = [
     ('git_remote_seafile/git_util.py', 'pack_dir = get_git_dir(common=True) / "objects" / "pack"', 'pack_dir = get_git_dir() / "objects" / "pack"', 'tests.test_rollback_memory.FetchInALinkedWorktree.test_the_pack_goes_where_git_reads_it'),
     ('git_remote_seafile/snapshot/restore_run.py', 'else f"{branch} ({verified_rev[:12]})")', 'else f"{branch[:12]} ({verified_rev[:12]})")', 'tests.test_snapshot_tool.RestoreVerificationTests.test_the_verified_line_names_a_long_branch_in_full'),
     ('git_remote_seafile/snapshot/payload_restore.py', 'return NotFetched(last)          # fetched and right, but not placed here', 'return None          # fetched and right, but not placed here', 'tests.test_snapshot_tool.LinkAndPlacementTests.test_a_download_that_verified_is_not_fetched_again_because_it_could_not_be_placed', 'error_ok'),
+    ('git_remote_seafile/snapshot/gitrun.py', '    if cmd and cmd[0] == "git" and kwargs.get("text"):', '    if False:', 'tests.test_snapshot_capture.CarriageReturnTests.test_git_output_keeps_a_carriage_return'),
+    ('git_remote_seafile/snapshot/profile.py', 'if (skip and rel in skip) or payload_manifest.not_text(rel):', 'if skip and rel in skip:', 'tests.test_snapshot_capture.NotTextNameTests', 'nt', 'error_ok'),
+    ('git_remote_seafile/snapshot/embedded.py', '    if lost:\n        print(', '    if False:\n        print(', 'tests.test_snapshot_capture.NotTextNameTests', 'nt'),
 ]
 
 only = sys.argv[1:]

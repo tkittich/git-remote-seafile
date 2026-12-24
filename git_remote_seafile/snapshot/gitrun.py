@@ -344,6 +344,24 @@ def _run(
     sub = _git_subcommand(cmd)
     if sub is not None and sub not in _READS_NO_REF:
         _TIP_READS.clear()
+    how: "dict[str, Any]" = {"status": status, "measure_dir": measure_dir, "stall_limit": stall_limit,
+                            "expect_bytes": expect_bytes, "live_stderr": live_stderr}
+    if cmd and cmd[0] == "git" and kwargs.get("text"):
+        return _as_text(cmd, **how, **kwargs)
+    return _spawn(cmd, **how, **kwargs)
+
+
+def _spawn(
+    cmd: list[str],
+    *,
+    status: "str | None",
+    measure_dir: "Path | None",
+    stall_limit: "float | None | _UnsetStall",
+    expect_bytes: int,
+    live_stderr: bool,
+    **kwargs: Any,
+) -> subprocess.CompletedProcess[Any]:
+    """The child itself, under the watch :func:`_run` describes."""
     if live_stderr:
         return _run_live(
             cmd, status=status, measure_dir=measure_dir, stall_limit=stall_limit,
@@ -403,6 +421,23 @@ def _run(
     return subprocess.CompletedProcess(cmd, proc.returncode, out, err)
 
 
+def _as_text(cmd: list[str], **kwargs: Any) -> subprocess.CompletedProcess[Any]:
+    """:func:`_spawn` for a caller that wants str.  Never ``text=True`` on the pipe itself: Python's text mode turns a
+    carriage return into a newline, and a carriage return is a legal byte of a file name, so ``ls-files -z`` named a
+    file that is not there and the snapshot left it out, or kept its old content, and said nothing (W339)."""
+    kwargs.pop("text")
+    encoding = kwargs.pop("encoding", None) or "utf-8"
+    errors = kwargs.pop("errors", None) or "strict"
+    if kwargs.get("input") is not None:
+        kwargs["input"] = kwargs["input"].encode(encoding, errors)
+    done = _spawn(cmd, **kwargs)
+    if isinstance(done.stdout, bytes):
+        done.stdout = done.stdout.decode(encoding, errors)
+    if isinstance(done.stderr, bytes):          # messages, not names: the line ends are made plain
+        done.stderr = done.stderr.decode(encoding, errors).replace("\r\n", "\n")
+    return done
+
+
 def _run_live(
     cmd: list[str],
     *,
@@ -433,7 +468,8 @@ def _run_live(
 
     def _pump() -> None:
         try:
-            for raw in proc.stderr:      # type: ignore[union-attr]
+            for said in proc.stderr:      # type: ignore[union-attr]
+                raw = said.decode("utf-8", "surrogateescape").replace("\r\n", "\n") if isinstance(said, bytes) else said
                 collected.append(raw)
                 sys.stderr.write(raw)    # the tap under --json; the term otherwise
                 sys.stderr.flush()

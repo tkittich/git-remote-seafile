@@ -916,6 +916,8 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W336 | R17-4 (I, X) · Fourth review · a copy of a late or dismissed layer was to be renamed onto a name that is taken, and stopped freeing. Fixed: rename only when no file is at the record's own name. | Fixed. |
 | W337 | R17-4 (X) · Fourth review · a damaged layer the repair leaves alone was told to run the repair again for ever, hiding why. Fixed: the reason is shown first. | Fixed. |
 | W338 | R17-4 (D, I) · Fourth review · repairing a damaged undo record applies the delete again with no word, and `free` then deletes the restored file. Fixed: an undo is written twice, as two different files, so one damaged one changes nothing. LIMIT: with both damaged the repair says to run `sfblob undo` again first. | Fixed; limit. |
+| W339 | FR-S1 (I, D) · Fifth review · a snapshot read git's output in Python's text mode, which turns a carriage return into a newline: a file with one in its name was left out, or kept its old content, and the restore said verified. Fixed: every git child is read as bytes and decoded without touching line ends. | Fixed. |
+| W340 | FR-S2 (I, D) · Fifth review · a Windows name that is not valid text (half a surrogate pair) was left out by git without a word, and a large one ended the run in a traceback. Fixed: such names are left out, listed in a warning. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

@@ -249,6 +249,30 @@ def _junction_filter(work_tree: Path) -> Any:
     return behind
 
 
+def say_names_that_are_not_text(work_tree: Path, excludes: list[str]) -> bool:
+    """Warn of every Windows name that is not valid text: git leaves it out without a word (W340).  True when a
+    folder is among them: git may then complain of a folder under a spelling that is not there."""
+    from . import payload_manifest, payload_restore, stage
+    if os.name != "nt":
+        return False
+    lost: list[str] = []
+    root = str(work_tree)
+    for dirpath, dirnames, filenames in payload_restore.walk_long(root):
+        under = os.path.relpath(dirpath, root).replace(os.sep, "/") + "/" if dirpath != root else ""
+        lost += [under + name + "/" for name in dirnames if payload_manifest.not_text(name)]
+        dirnames[:] = [d for d in dirnames if d != ".git" and not payload_manifest.not_text(d)]
+        lost += [under + name for name in filenames if payload_manifest.not_text(name)]
+    lost = [rel for rel in lost if not stage.is_left_out(rel.rstrip("/"), excludes)]
+    if lost:
+        print(
+            f"\nWarning: {len(lost)} path(s) have names that are not valid text (half an emoji, or another cut character) "
+            "and were not captured:\n  " + "\n  ".join(ascii(rel) for rel in lost[:10])
+            + (f"\n  ... and {len(lost) - 10} more" if len(lost) > 10 else "")
+            + "\nRename them to include them, or --exclude them to stop this warning."
+        )
+    return any(rel.endswith("/") for rel in lost)
+
+
 def leave_out_unaddressable(
     candidates: list[str], nested: list[str], unreadable: list[str],
 ) -> tuple[list[str], list[str]]:

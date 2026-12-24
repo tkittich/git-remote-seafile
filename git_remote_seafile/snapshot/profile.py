@@ -145,7 +145,7 @@ def _walk_sizes(
     that is itself a repository), and excluded paths are skipped, so the
     decision describes what will actually be staged.
     """
-    from . import stage, payload_restore
+    from . import stage, payload_restore, payload_manifest
     found: list[tuple[int, str]] = []
     root = str(source)
 
@@ -168,7 +168,7 @@ def _walk_sizes(
             rel = os.path.relpath(full, root).replace(os.sep, "/")
             if excludes and stage.is_left_out(rel, excludes):
                 continue
-            if skip and rel in skip:
+            if (skip and rel in skip) or payload_manifest.not_text(rel):
                 continue
             try:
                 st = os.lstat(payload_restore.extended_path(Path(full)))

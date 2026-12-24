@@ -296,6 +296,7 @@ def build_snapshot(
     # what the tree is.  Paths behind a junction are left out and reported; that
     # needs the candidate list, hence the filtered route on Windows.
     behind_junction = embedded._junction_filter(work_tree) if os.name == "nt" else None
+    folders_not_text = embedded.say_names_that_are_not_text(work_tree, excludes)
     filtered = bool(excludes or skip_paths or reserved or probe_debris or behind_junction)
     excluded: list[str] = []
     unreadable: list[str] = prewrite.unstattable_entries(git_dir, work_tree)
@@ -475,7 +476,7 @@ def build_snapshot(
 
     unreadable = [
         d for d in dict.fromkeys(unreadable)
-        if not is_left_out(d, excludes)
+        if not is_left_out(d, excludes) and not (folders_not_text and prewrite.lstat_says(work_tree / d) == "gone")
     ]
     if unreadable:
         raise common.SnapshotError(

@@ -264,6 +264,49 @@ class ResumedRestoreTests(_Fixture):
         self.assertFalse((into / "big.bin").exists())
 
 
+class CarriageReturnTests(_Fixture):
+    """W339: a carriage return is a legal byte of a file name, and git's output must reach the tool as git wrote it."""
+
+    def test_git_output_keeps_a_carriage_return(self):
+        self.write("a.txt")
+        self.source_git("init", "-q")
+        said = subprocess.run(["git", "-C", str(self.src), "hash-object", "-w", "--stdin"], input=b"one\rtwo\r\nthree\n", check=True, capture_output=True)
+        read = snap.git(self.src / ".git", None, ["cat-file", "blob", said.stdout.decode().strip()], cwd=self.src).stdout
+        self.assertEqual(read, "one\rtwo\r\nthree\n")
+
+    @unittest.skipIf(os.name == "nt", "NTFS takes no carriage return in a name")
+    def test_a_file_whose_name_has_a_carriage_return_is_stored_and_followed(self):
+        self.write("notes\r", b"version 1")
+        self.write("gone\r", b"delete me")
+        self.write("keep.txt")
+        rc, out, err = self.snapshot("--exclude", "node_modules")
+        self.assertEqual(rc, 0, out + err)
+        self.write("notes\r", b"version 2, edited")
+        (self.src / "gone\r").unlink()
+        rc, out, err = self.snapshot("--exclude", "node_modules")
+        self.assertEqual(rc, 0, out + err)
+        held = subprocess.run(["git", "-C", str(self.vault), "ls-tree", "-r", "-z", "--name-only", "snapshot"], check=True, capture_output=True).stdout.split(b"\0")
+        self.assertIn(b"notes\r", held)
+        self.assertNotIn(b"gone\r", held)
+        self.assertEqual(subprocess.run(["git", "-C", str(self.vault), "cat-file", "blob", "snapshot:notes\r"], check=True, capture_output=True).stdout, b"version 2, edited")
+
+
+@unittest.skipUnless(os.name == "nt", "a name that is not valid text is a Windows name")
+class NotTextNameTests(_Fixture):
+    def test_a_name_that_is_not_valid_text_is_said_and_nothing_crashes(self):
+        """W340: the small one vanished without a word, the large one ended the run in a traceback."""
+        self.write("keep.txt")
+        self.write("a\ud800.txt")
+        self.write("b\ud800.bin", b"x" * 5000)
+        self.write("d\ud800/inside.txt")
+        rc, out, err = self.snapshot("--payload-min-size", "1000")
+        self.assertEqual(rc, 0, out + err)
+        for name in ("a\\ud800.txt", "b\\ud800.bin", "d\\ud800/"):
+            self.assertIn(name, out + err)
+        self.assertIn("not valid text", out + err)
+        self.assertIn("keep.txt", self.vault_files())
+
+
 class ExcludeAnchorTests(_Fixture):
     """Ported from the 0.10 line (2026-12-12)."""
 

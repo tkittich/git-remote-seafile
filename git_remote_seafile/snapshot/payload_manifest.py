@@ -148,6 +148,18 @@ def _component_is_git(part: str) -> bool:
     return folded == ".git" or re.fullmatch(r"git~[0-9]+", folded) is not None
 
 
+def not_text(name: str) -> bool:
+    """A Windows name that is not valid text (half a surrogate pair, as a cut emoji leaves).  git for Windows cannot
+    open it and says nothing, and nothing can record it.  Elsewhere such a str stands for a name's raw bytes."""
+    if os.name != "nt" or name.isascii():
+        return False
+    try:
+        name.encode("utf-8")
+    except UnicodeEncodeError:
+        return True
+    return False
+
+
 def path_security_problem(rel: str) -> str | None:
     """Why *rel* may never be written by a restore, or ``None``.
 
