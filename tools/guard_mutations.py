@@ -540,6 +540,9 @@ M = [
     ('git_remote_seafile/blob/cli_status.py', 'if date == math.inf and not (kind == "late" and key in picked)}', 'if not (kind == "late" and key in picked)}', 'tests.test_sfblob_dismiss_late.DismissLate.test_a_file_a_deleted_name_also_holds_is_listed_as_given_up'),
     ('git_remote_seafile/blob/cli_status.py', '    ours = _not_of_a_running_put(p, doc["_store"], st, ours)\n', '', 'tests.test_overlay_lost_layer.LostLayer.test_a_damaged_pending_file_of_a_put_that_may_still_run_stays'),
     ('git_remote_seafile/blob/cli_status.py', "; once its undo window has ended, restore this file from the library's history instead", '', 'tests.test_overlay_lost_layer.LostLayer.test_deleting_a_damaged_undo_says_the_delete_applies_again'),
+    ('git_remote_seafile/upgrade2.py', 'raise _Damaged(f"the packfile', 'raise RuntimeError(f"the packfile', 'tests.test_upgrade2.DamagedPacks.test_the_upgrade_names_the_damaged_pack', 'error_ok'),
+    ('git_remote_seafile/upgrade2.py', '        _add_what_reads(walk, f"{base}/objects/pack", new_packs, new_idx, say)\n', '        walk.add(f"{base}/objects/pack", new_packs, new_idx)\n', 'tests.test_upgrade2.DamagedPacks.test_a_take_in_goes_on_past_a_new_pack_that_is_damaged_and_keeps_it'),
+    ('git_remote_seafile/cli.py', ' (not if you went back and an older version now uses that folder)', '', 'tests.test_upgrade_unhappy'),
 ]
 
 only = sys.argv[1:]

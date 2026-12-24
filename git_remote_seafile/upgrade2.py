@@ -101,6 +101,10 @@ def _packs(client: SeafileClient, repo_id: str, folder: str) -> "tuple[dict[str,
     return packs, idx
 
 
+class _Damaged(UpgradeError):
+    """A packfile that downloaded whole and cannot be indexed."""
+
+
 class _Walk:
     """Every pack downloaded into a scratch repository, for the hashes the log records and for checking which refs are complete."""
 
@@ -120,9 +124,14 @@ class _Walk:
         for name, size in sorted(packs.items()):
             if name in self.hashes:
                 continue
-            problem = fetch_and_verify_pack_pair(
-                self.client, self.repo_id, folder, name, size, idx.get(name[:-5] + ".idx"), self.local, self.bare, self.env,
-                lambda done, total: None, op="upgrade")
+            try:
+                problem = fetch_and_verify_pack_pair(
+                    self.client, self.repo_id, folder, name, size, idx.get(name[:-5] + ".idx"), self.local, self.bare, self.env,
+                    lambda done, total: None, op="upgrade")
+            except RuntimeError as exc:          # W355
+                (self.local / name).unlink(missing_ok=True)
+                raise _Damaged(f"the packfile {folder.strip('/')}/{name} is damaged and cannot be read ({exc}). Restore that file from the library's history, "
+                               "or move it out of the folder in the web interface, then run the command again") from exc
             if problem is not None:
                 raise UpgradeError(f"{name}: {problem}")
             digest = hashlib.sha256()
@@ -980,10 +989,9 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         before = _taken_packs(client, repo_id, base, head.state, say)
         again = {n: new_packs.pop(n) for n in sorted(new_packs) if n in before}
         again_idx = {n: new_idx.pop(n) for n in sorted(new_idx) if n[:-4] + ".pack" in again}
-        if new_packs:
-            walk.add(f"{base}/objects/pack", new_packs, new_idx)
+        _add_what_reads(walk, f"{base}/objects/pack", new_packs, new_idx, say)
         if again and walk.incomplete(added):
-            walk.add(f"{base}/objects/pack", again, again_idx)
+            _add_what_reads(walk, f"{base}/objects/pack", again, again_idx, say)
             new_packs, new_idx = {**new_packs, **again}, {**new_idx, **again_idx}
         start = head.top + 1          # the entry that will name the copies
         made, fresh_packs, fresh_idx = _copy_packs_under_new_names(client, repo_id, base, new_packs, new_idx, start=start)
@@ -1060,6 +1068,17 @@ def _take_in(client: SeafileClient, repo_id: str, base: str, *, say: Callable[[s
         return text + f" The log is at entry {won.seq}."
     finally:
         remove_tree(tmp)
+
+
+def _add_what_reads(walk: "_Walk", folder: str, packs: "dict[str, int]", idx: "dict[str, int]", say: "Callable[[str], None]") -> None:
+    """Add each of an older version's new packs, leaving out (of *packs* too: it is then neither copied nor retired) one that is damaged.  One such pack stopped every take-in,
+    and with it every push; what needed it is recorded as broken instead."""
+    for name, size in sorted(packs.items()):
+        try:
+            walk.add(folder, {name: size}, idx)
+        except _Damaged as exc:
+            say(f"Note: {exc}. It is left where it is and not taken in; a branch or tag that needs it is recorded as broken.")
+            del packs[name]
 
 
 def _taken_packs(client: SeafileClient, repo_id: str, base: str, state: repolog.State, say: "Callable[[str], None] | None" = None) -> "set[str]":

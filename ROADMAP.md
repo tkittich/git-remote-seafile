@@ -95,6 +95,8 @@
 | **W352** | Round 17 fix (I, D) | Fifth review · status --repair said no file was only in the late layers when a delete had hidden the other name of one. Fixed: listed. | — | Open | 0.12 hold |
 | **W353** | Round 17 fix (X, D) | Fifth review · status --repair deleted a damaged pending file of a put still running; `free` then deleted its objects and the put said stored. Fixed: left alone until past any put's lease. LIMIT: freeing waits up to a week for such a file. | — | Open | 0.12 hold |
 | **W354** | Round 17 fix (X) | Fifth review · the advice for a damaged undo record could not be followed after the undo window. Fixed: it says to restore the file from the library's history then. | — | Open | 0.12 hold |
+| **W355** | Round 17 fix (X) | Fifth review · one damaged packfile ended `upgrade` in a traceback that did not name it, and after the upgrade blocked every push. Fixed: it is named; a take-in leaves it where it is and goes on. | — | Open | 0.12 hold |
+| **W356** | Round 17 fix (I) | Fifth review · after going back to the old version, doctor said to delete the .pre-0.12 copy that was then in use. Fixed: the note says not then. LIMIT: the tool cannot tell that the copy is in use. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

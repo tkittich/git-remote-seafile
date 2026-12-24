@@ -355,7 +355,7 @@ def _mention_backup(helper: RemoteHelper, report: CommandReport) -> None:
         for copied, complete in backup.copies(helper.client, helper.repo_id, helper.repo_path):
             size = backup.total(backup.tree(helper.client, helper.repo_id, copied))
             what = "the copy from before the upgrade is still" if complete else "a partial copy that a stopped upgrade left is"
-            report.note(f"{what} at '{copied.strip('/')}' ({size:,} bytes of the quota): delete it when you are satisfied.")
+            report.note(f"{what} at '{copied.strip('/')}' ({size:,} bytes of the quota): delete it when you are satisfied (not if you went back and an older version now uses that folder).")
     except SeafileAPIError as ex:
         report.warn(f"the copy from before the upgrade could not be looked for ({ex}).")
 

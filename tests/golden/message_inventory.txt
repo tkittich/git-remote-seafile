@@ -99,6 +99,7 @@ cli.py:_gc_format_2 | Warning | stdout | {}
 cli.py:_in_format_2 | Error(bare) | stderr | Could not look at {}: | x2
 cli.py:_in_format_2 | Error(bare) | stderr | there is nothing at {}
 cli.py:_in_format_2 | Error(bare) | stderr | {}
+cli.py:_in_format_2 | Error(bare) | stderr | {} did nothing: {}
 cli.py:_main | Error | stderr | no such option '{}' for
 cli.py:_main | Error | stderr | the {} command takes no
 cli.py:_main | Error | stderr | {}
@@ -299,6 +300,7 @@ snapshot/embedded.py:deeper_exclude_note | Note | lines.append | --exclude {} al
 snapshot/embedded.py:embedded_note | Note | value | these paths are embedded git
 snapshot/embedded.py:inline_embedded_repositories | Warning | stdout | {} folder(s) inside a nested
 snapshot/embedded.py:leave_out_unaddressable | Warning | stdout | {} path(s) have a name
+snapshot/embedded.py:say_names_that_are_not_text | Warning | stdout | {} path(s) have names that
 snapshot/first_run.py:warn_about_secrets | Warning | stdout | {} captured path(s) look like
 snapshot/gitrun.py:_typed_seconds | Warning | stderr | {}={} is not a positive
 snapshot/gitrun.py:repository_at | Warning | stderr | {} names no repository that
@@ -330,6 +332,7 @@ snapshot/payload_manifest.py:build_manifest | Note | stdout | {} file(s) are on 
 snapshot/payload_manifest.py:build_manifest | Note | stdout | {} file(s) were hashed again | x2
 snapshot/payload_manifest.py:build_manifest.hash_one | Note | stdout | {} was deleted while the
 snapshot/payload_manifest.py:fs_clock_probe | Note | note | the source is on a
+snapshot/payload_manifest.py:say_reserved_by_git | Warning | stdout | {} file(s) are under a
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | could not compare the other
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run could not
 snapshot/payload_restore.py:_end_continued_restore | Warning | stdout | the first run wrote {}.
@@ -368,6 +371,7 @@ snapshot/status.py:status_command | Warning | stderr | the branch of this vault
 snapshot/status.py:status_command | Warning | stdout | {} director{} could not be
 snapshot/vault_store.py:_case_pair_note | Note | value | the folder {} holds both
 snapshot/vault_store.py:note_case_rule_unapplied | Note | stderr | A real run sets core.ignorecase
+upgrade2.py:_add_what_reads | Note | say | {}. It is left where
 upgrade2.py:_take_in | Warning | value | {} large file(s) they need
 upgrade2.py:_take_in | Warning | value | {} of them are missing
 upgrade2.py:_taken_packs | Note | say | the retired list {} cannot

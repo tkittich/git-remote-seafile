@@ -355,7 +355,7 @@ class CopiesAStoppedRunLeft(Unhappy):
         done = run_helper(["doctor", URL], self.src, self.env, check=False)
         self.assertIn("a partial copy that a stopped upgrade left is at 'old.pre-0.12'", done.stdout)
         self.assertIn("the copy from before the upgrade is still at 'old.pre-0.12-2'", done.stdout)
-        self.assertIn("bytes of the quota): delete it when you are satisfied.", done.stdout)
+        self.assertIn("bytes of the quota): delete it when you are satisfied (not if you went back", done.stdout)          # W356
 
 
 class TheRepositoryIsStillThere(Unhappy):

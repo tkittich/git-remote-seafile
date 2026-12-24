@@ -451,6 +451,42 @@ class TakeInTests(UpgradeCase):
         self.assertTrue(any(n.startswith("refs.pre2-") for n in body), body)
 
 
+class DamagedPacks(UpgradeCase):
+    """W355: a pack that cannot be indexed ended the run in a traceback that did not name it, and after the upgrade blocked every push."""
+
+    def damaged_copy(self) -> "tuple[str, bytes]":
+        pack = next(k for k in sorted(self.files) if k.startswith(f"{REPO}/objects/") and k.endswith(".pack"))
+        data = bytearray(self.files[pack])
+        data[len(data) // 2] ^= 0xFF
+        return pack, bytes(data)
+
+    def test_the_upgrade_names_the_damaged_pack(self):
+        pack, data = self.damaged_copy()
+        self.files[pack] = data
+        self.files.pop(pack[:-5] + ".idx", None)
+        done = self.upgrade(check=False)
+        self.assertNotEqual(done.returncode, 0)
+        self.assertIn(pack.rsplit("/", 1)[-1], done.stdout + done.stderr)
+        self.assertNotIn("Traceback", done.stderr)
+
+    def test_a_take_in_goes_on_past_a_new_pack_that_is_damaged_and_keeps_it(self):
+        self.upgrade()
+        _, data = self.damaged_copy()
+        late = f"{REPO}/objects/pack/pack-{'d' * 40}.pack"
+        self.files[late] = data
+        self.files[f"{REPO}/refs/heads/late"] = self.sha("side").encode() + b"\n"
+        done = self.upgrade(check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+        self.assertIn(f"pack-{'d' * 40}.pack", done.stdout + done.stderr)
+        self.assertIn(late, self.files)
+        head = self.head()
+        self.assertIn("refs/heads/late-from-old-client", head.state.refs)
+        retired = [n for r in head.state.retired for n in lists2.read_list(self.client, self.rid, REPO, r.name, r.sha256)]
+        self.assertNotIn(f"objects/pack/pack-{'d' * 40}.pack", retired, "what was not taken in is not for gc to delete")
+        commit_file(self.src, "c.txt", "three\n", "third", self.env)
+        run_git(["push", "origin", "main"], self.src, self.env)
+
+
 class ATakeInAfterGcMergedTheOldPacksAway(UpgradeCase):
     """The old packs stay in ``objects/pack`` for a month; a take-in copied every one the log no longer had under its old name (W167)."""
 

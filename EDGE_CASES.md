@@ -932,6 +932,8 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W352 | FR-B2 (I, D) · Fifth review · status --repair said no file was only in the late layers when a delete had hidden the other name of one. Fixed: listed. | Fixed. |
 | W353 | FR-B3 (X, D) · Fifth review · status --repair deleted a damaged pending file of a put still running; `free` then deleted its objects and the put said stored. Fixed: left alone until past any put's lease. LIMIT: freeing waits up to a week for such a file. | Fixed; limit. |
 | W354 | FR-B4 (X) · Fifth review · the advice for a damaged undo record could not be followed after the undo window. Fixed: it says to restore the file from the library's history then. | Fixed. |
+| W355 | FR-U1 (X) · Fifth review · one damaged packfile ended `upgrade` in a traceback that did not name it, and after the upgrade blocked every push. Fixed: it is named; a take-in leaves it where it is and goes on. | Fixed. |
+| W356 | FR-D3 (I) · Fifth review · after going back to the old version, doctor said to delete the .pre-0.12 copy that was then in use. Fixed: the note says not then. LIMIT: the tool cannot tell that the copy is in use. | Fixed; limit. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 
