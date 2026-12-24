@@ -178,7 +178,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     left = [x for x in doc["invalid"] if not x["ours"]]
     writer: OverlayWriter = doc["_writer"]
     st = writer.read_store()
-    proven, lost = _losses(p, writer, st, ours, left)
+    proven, lost, damaged = _losses(p, writer, st, ours, left)
     if not ours and not lost:
         p.line("  nothing to repair")
         return 0
@@ -186,12 +186,12 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
         p.line(f"  unreadable: {x['path']} ({_size(x['size'])})")
     late = {x.id for x in st.late_layers()}
     for layer in lost:
-        gone = "is listed too late to count" if layer in late else "is not there"
+        gone = "is damaged" if layer in damaged else "is listed too late to count" if layer in late else "is not there"
         if layer not in proven:
             gone += " (only this machine remembers it: if you removed it on purpose, answer no and run `sfblob status --accept-revert`)"
         p.line(f"  lost: layer {layer[:12]} {gone}. Look in the library's history and trash first: recorded as lost, the store works again, files and deletions "
                "only that layer held stay out of it, and nothing is freed until it is back")
-    if any(parsed[0] == "layer" and parsed[2] not in lost and parsed[2] not in st.given_up() for parsed in (fmt.parse_path(x["path"]) for x in ours) if parsed is not None):
+    if damaged - {parent for x in st.valid_layers() for parent in x.obj["parents"]}:
         p.line("  no later put is known to be built on a damaged layer: if it was a recent put, put those files again")
     require_write(doc["_store"])                                        # before a dry run too: it must not predict a success the real run refuses
     if dry_run:
@@ -226,8 +226,8 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     return deleted
 
 
-def _losses(p: Printer, writer: OverlayWriter, st: Any, ours: "list[dict[str, Any]]", left: "list[dict[str, Any]]") -> "tuple[set[str], list[str]]":
-    """What the repair would record as lost (and which of it is proved, not only remembered), with a line for every file that is left alone."""
+def _losses(p: Printer, writer: OverlayWriter, st: Any, ours: "list[dict[str, Any]]", left: "list[dict[str, Any]]") -> "tuple[set[str], list[str], set[str]]":
+    """What the repair would record as lost, which of it is proved (not only remembered) and which has its damaged file here, with a line for every file that is left alone."""
     copies = {x["path"]: layer for x in left for layer in st.missing_layers(for_freeing=True) if layer in x["path"]}          # a renamed or conflicted copy of a missing layer
     for x in left:
         if x["path"] in copies:
@@ -236,20 +236,22 @@ def _losses(p: Printer, writer: OverlayWriter, st: Any, ours: "list[dict[str, An
             p.note(f"Note: {x['path']} is not a name this version knows: left alone. Delete it in the library's web interface; nothing is freed while it is there")
     looked = {x["path"]: _still_unreadable(writer, x) for x in ours}          # read again first: a file that reads after all proves no loss, in a dry run too
     reads = {parsed[2] for parsed in (fmt.parse_path(x) for x, w in looked.items() if w not in ("", "it is gone")) if parsed is not None}
-    proven, lost = _gone_for_good(st, [x for x in ours if looked[x["path"]] in ("", "it is gone")])
+    proven, lost, damaged = _gone_for_good(st, [x for x in ours if looked[x["path"]] in ("", "it is gone")])
     lost = [x for x in lost if x not in copies.values() and x not in reads]
-    return proven, lost
+    return proven, lost, damaged & set(lost)
 
 
-def _gone_for_good(st: Any, unreadable: "list[dict[str, Any]]") -> "tuple[set[str], list[str]]":
-    """The missing layers the repair offers to record as lost: one a counted layer is built on, or one whose damaged file is here.  One that only this machine
-    remembers is left to ``--accept-revert`` (a library put back on purpose looks the same), unless the store has a loss of the first kind: then it goes with it, or
-    a chain of lost layers could never be recorded."""
+def _gone_for_good(st: Any, unreadable: "list[dict[str, Any]]") -> "tuple[set[str], list[str], set[str]]":
+    """The layers the repair offers to record as lost.  Every one whose damaged file is here, built on or not: the repair deletes that file, and without a record
+    a later ``free`` deletes what it named (W313).  A missing one that a counted layer is built on.  One that only this machine remembers is left to
+    ``--accept-revert`` (a library put back on purpose looks the same), unless the store has a loss of the first two kinds: then it goes with it, or a chain of lost
+    layers could never be recorded."""
     built_on = {parent for x in st.valid_layers() for parent in x.obj["parents"]}
     damaged = {parsed[2] for parsed in (fmt.parse_path(x["path"]) for x in unreadable) if parsed is not None and parsed[0] == "layer"}
+    damaged -= {x.id for x in st.valid_layers()} | st.given_up()
     missing = st.missing_layers()
-    proven = missing & (built_on | damaged)
-    return proven, sorted(missing if proven or st.lost_layers() else proven)
+    proven = (missing & built_on) | damaged
+    return proven, sorted(missing | proven if proven or st.lost_layers() else proven), damaged
 
 
 def _only_late(st: Any, pick: "list[Any]") -> "list[str]":
@@ -420,7 +422,7 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         if bad:
             for x in bad[:5]:
                 p.line(f"  unreadable file: {x['path']} ({_size(x['size'])}, listed {overlay_ops.iso(x['listed'])})")
-            p.line("  next: sfblob status --repair   (deletes the unreadable files that are ours, by name, after a yes)")
+            p.line("  next: sfblob status --repair   (records a damaged layer as lost and deletes the unreadable files that are ours, by name, after a yes)")
         if args.accept_revert:
             cache = doc["_writer"].cache
             if cache is None:

@@ -238,6 +238,7 @@ class LostLayer(_Cli):
         code, out, err = self.sf("status", "--repair", "--yes")
         self.assertNotIn("recent put", out + err)
         self.assertNotIn(self.middle, self.files())
+        self.assertEqual(len([x for x in self.writer.read_store().settings if x.obj["name"] == "lost"]), 1, "not recorded twice")
 
 
     # -- what the second review found -----------------------------------------------------------------------------------------------------------
@@ -291,6 +292,26 @@ class LostLayer(_Cli):
         with patch.object(cli_status, "_still_unreadable", lambda writer, found: "it downloads short"):
             code, out, err = self.sf("status", "--repair", "--dry-run")
         self.assertNotIn("record 1 layer", out + err)
+
+    # -- W313: a damaged layer nothing is built on -----------------------------------------------------------------------------------------------
+    def test_a_damaged_newest_layer_is_recorded_so_what_it_named_is_not_freed(self):
+        newest = sorted(self.layers(), key=lambda k: k.rsplit("/", 1)[-1])[-1]
+        data, listed = self.files()[newest], self.stub.birth.get((self.rid, newest))
+        self.files()[newest] = data[:-1]
+        self.stub.touch(self.rid, newest)
+        out = self.ok("status", "--repair", "--yes")
+        self.assertIn("is damaged", out)
+        self.assertIn("recent put", out)
+        self.assertEqual(len(self.recorded()), 1)
+        self.assertNotIn(newest, self.files())
+        self.ok("delete", "docs", "--yes")
+        self.stub.clock = (self.stub.clock or 1000) + 400 * 86400
+        code, out, err = self.sf("free")
+        self.assertNotEqual(code, 0, out + err)
+        self.assertTrue(self.stored(b"two"), "what only the damaged layer named is still there")
+        self.bring_back(newest, (data, listed))
+        self.assertEqual(self.writer.read_store().lost_layers(), set())
+        self.assertNotIn("recorded as lost", "".join(self.sf("ls")[1:]))
 
 
 if __name__ == "__main__":

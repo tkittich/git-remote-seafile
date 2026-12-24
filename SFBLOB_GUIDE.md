@@ -98,14 +98,14 @@ sfblob status                 # every store of this machine: how it is and what 
 sfblob status --verify        # reads the store and says what is missing or damaged
 sfblob status --verify --deep # re-reads the bytes from the server and hashes them
 sfblob status --verify --deep --subset 3/30   # a big store: only the 3rd of 30 parts (by hash), so day K of N covers every object once
-sfblob status --repair        # removes records that cannot be read, never one that is well formed but of a later version, and dismisses puts that were killed after they landed too late with one empty layer, so `free` can go on (refused for a copied store); --yes skips the questions
+sfblob status --repair        # records a damaged or gone layer as lost (below), removes records that cannot be read, never one that is well formed but of a later version, and dismisses puts that were killed after they landed too late with one empty layer, so `free` can go on (refused for a copied store); --yes skips the questions
 ```
 
 `status` never stops on several stores. It prints the next command to type when something needs doing. After the library was restored to an older state on purpose (a Seafile "restore"), `status --accept-revert` tells this machine to forget the layers it had seen.
 
-**A lost or damaged layer.** Each put is one record, a *layer*. When one that later puts are built on is gone or damaged, changes to the store are refused. Look in
-the library's history and trash first: put back as it was, the layer is read again. Otherwise `sfblob status --repair` asks once, records the layer as lost (and deletes
-a damaged file), and the store works again, with two costs for as long as the layer is not back:
+**A lost or damaged layer.** Each put is one record, a *layer*. When one is damaged, or one that later puts are built on is gone, look in the library's history and
+trash first: put back as it was, the layer is read again. Otherwise `sfblob status --repair` asks once, records the layer as lost (and deletes a damaged file), and the
+store works again, with two costs for as long as the layer is not back:
 
 - files and deletions that only it held are not there, so an older version of a file may show (`ls` and `get` warn);
 - **nothing is freed.** To get the space back, make a new store and put what you want to keep.
@@ -113,7 +113,7 @@ a damaged file), and the store works again, with two costs for as long as the la
 
 A git-remote-seafile without this feature reads such a store as written by a newer version: it neither writes to it nor frees from it.
 
-A layer only this machine remembers is not offered: that is what a library put back on purpose looks like (`--accept-revert`). A file that is not the tool's, such as
+A damaged layer is recorded even when nothing is built on it (the newest put, say): put those files again. A layer only this machine remembers is not offered: that is what a library put back on purpose looks like (`--accept-revert`). A file that is not the tool's, such as
 `desktop.ini` under `layers/` or `deletes/`, only stops freeing: delete it in the library's web interface (one whose name carries a record's id is a copy of it: rename it back instead).
 
 ## 6. A library you share
