@@ -37,6 +37,7 @@ CURES = {
     "sfblob upgrade --name-all": "test_overlay_migrate.TheMigration.test_a_naming_pass_after_the_lock_that_failed_is_said_and_name_all_finishes_it",
     "sfblob upgrade --forget-pins": "test_overlay_migrate.TheWayFrom011.test_the_pins_stay_unless_asked_and_go_once_their_files_have_names",
     "sfblob free": "test_overlay_cli_delete.AnUndoListedLate.test_it_still_keeps_the_bytes_when_free_runs",
+    "sfblob undo": "test_overlay_lost_layer.LostLayer.test_deleting_a_damaged_undo_says_the_delete_applies_again",
 }
 #: looking, setting up, and ordinary work: nothing is damaged when they are advised
 EVERYDAY = {"git-remote-seafile " + w for w in ("doctor", "gc", "gc --help", "lfs-setup", "login", "login --store")} | {

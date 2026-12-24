@@ -397,6 +397,12 @@ class LostLayer(_Cli):
         self.ok("undo", "only.txt")
         self.damage(next(k for k in self.files() if k.endswith(".undo")))
         self.assertIn("run `sfblob undo` again", self.ok("status", "--repair", "--yes"))
+        self.assertNotIn("only.txt", self.ok("ls"))          # the delete applies again
+        self.ok("undo", "only.txt")                          # and the advised command cures it
+        self.stub.clock = (self.stub.clock or 1000) + 400 * 86400
+        self.sf("free")
+        self.assertIn("only.txt", self.ok("ls"))
+        self.assertTrue(self.stored(b"only in this layer"))
 
 
 if __name__ == "__main__":
