@@ -922,6 +922,11 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W342 | FR-S6 (I, D) · Fifth review · a machine with core.splitIndex and index.skipHash set made an empty snapshot. Fixed: both are pinned off for every git child of a run. | Fixed. |
 | W343 | FR-S5 (X) · Fifth review · a file called nul in the tree ended every snapshot in a traceback: os.path.relpath reads it as the device. Fixed for every walk of the tree (payload_restore.below). | Fixed. |
 | W344 | FR-S3 (I) · Fifth review · a large file under .GIT or git~2 was captured, and the restore then refused every large file. Fixed: capture leaves such names out and lists them. | Fixed. |
+| W345 | FR-G1 (X) · Fifth review · two first pushes at once, one SHA-1 and one SHA-256, left a repository nobody could clone. Fixed: the object format is checked again on the log the entry is built on. | Fixed. |
+| W346 | FR-G2 (X, D) · Fifth review · an annotated tag deleted and collected while it was pushed again left a ref to a missing object. Fixed: only a commit counts as held by being an ancestor of a ref. | Fixed. |
+| W347 | FR-G4 (X) · Fifth review · a push without force could move a tag another person made meanwhile. Fixed: refused as already existing. | Fixed. |
+| W348 | FR-G3 (X, I) · Fifth review · gc, repair and set-head did not ask the clone's memory, so they wrote on a restored library and gc deleted by its old dates. Fixed: they refuse as a push does. LIMIT: not asked of a log whose newest entry is damaged. | Fixed; limit. |
+| W349 | FR-G5 (X) · Fifth review · gc --full failed on a repository with no branch or tag left. Fixed. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

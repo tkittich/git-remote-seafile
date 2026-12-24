@@ -9,9 +9,9 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
+from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git, run_helper  # noqa: E402
 
-from git_remote_seafile import fence2, push2, repolog  # noqa: E402
+from git_remote_seafile import fence2, gc2, push2, repolog  # noqa: E402
 from git_remote_seafile.client import SeafileClient  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -474,6 +474,79 @@ class RefusalAndRaceTests(PushCase):
         dst = self.clone("full")
         self.assertEqual(run_git(["rev-parse", "HEAD"], dst, self.env).stdout.strip(), self.sha("main"))
         run_git(["fsck", "--connectivity-only"], dst, self.env)
+
+
+class PushRaceTests(PushCase):
+    """Two writers that each looked before the other landed (W345 to W347)."""
+
+    def mirror_is_sound(self) -> None:
+        dst = self.work / f"mirror-{self.tag}"
+        got = run_git(["clone", "--mirror", f"seafile://testlib{REPO}", str(dst)], self.work, self.env, check=False)
+        self.assertEqual(got.returncode, 0, got.stderr)
+        check = run_git(["fsck", "--full"], dst, self.env, check=False)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+
+    def test_two_first_pushes_of_two_object_formats_leave_a_repository_that_clones(self):
+        other = self.work / f"sha256-{self.tag}"
+        other.mkdir()
+        run_git(["init", "-q", "--object-format=sha256", "-b", "main", "."], other, self.env)
+        commit_file(other, "a.txt", "x\n", "first", self.env)
+        self.during_pack_upload(lambda: run_git(["push", f"seafile://testlib{REPO}", "main:refs/heads/other"], other, self.env))
+        done = self.push("origin", "main", check=False)
+        self.assertNotEqual(done.returncode, 0, done.stderr)
+        self.assertIn("object format", done.stderr)
+        self.assertEqual(sorted(self.head().state.refs), ["refs/heads/other"])
+        self.mirror_is_sound()
+
+    def test_a_tag_object_moved_out_of_use_while_it_is_pushed_again_is_sent_again(self):
+        run_git(["tag", "-a", "-m", "v1", "v1"], self.src, self.env)
+        self.push("origin", "main", "v1")
+        bob = self.clone("bob")
+        commit_file(self.src, "b.txt", "b\n", "b", self.env)
+
+        def race() -> None:
+            run_git(["push", "origin", ":refs/tags/v1"], bob, self.env)
+            gc2.gc(self.client, self.rid, REPO, full_run=True)
+
+        self.during_pack_upload(race)
+        done = self.push("origin", "main", "v1:refs/tags/release", check=False)
+        self.assertEqual(done.returncode, 0, done.stderr)
+        self.mirror_is_sound()
+
+    def test_a_tag_another_person_made_meanwhile_is_not_moved_without_force(self):
+        self.push("origin", "main")
+        bob = self.clone("bob")
+        first = self.sha("main")
+        commit_file(self.src, "b.txt", "b\n", "b", self.env)
+        run_git(["tag", "v1"], self.src, self.env)
+        run_git(["tag", "v1", first], bob, self.env)
+        looked: list[str] = []
+        fired: list[int] = []
+
+        def count(path: str) -> bool:          # never fires: only counts the log listings
+            if "/log" in path and "dir" in path:
+                looked.append(path)
+            return False
+
+        def fire() -> None:          # after git has its list of refs, before the helper reads the log again
+            fired.append(1)
+            run_git(["push", "origin", "v1"], bob, self.env)
+
+        self.stub.get_hooks.append((count, lambda: None))
+        self.stub.get_hooks.append((lambda path: len(looked) > 2 and not fired, fire))
+        done = self.push("origin", "v1", check=False)
+        self.assertTrue(fired, "the race did not happen")
+        self.assertEqual(self.head().state.refs.get("refs/tags/v1"), first, done.stderr)
+        self.assertNotEqual(done.returncode, 0)
+
+
+class NothingLeftTests(PushCase):
+    def test_gc_full_of_a_repository_with_no_branch_left_is_not_an_error(self):
+        """W349"""
+        self.push("origin", "main")
+        self.push("origin", ":main")
+        done = run_helper(["gc", "--full", f"seafile://testlib{REPO}"], self.src, self.env, check=False)
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
 
 
 class SettingsTests(unittest.TestCase):

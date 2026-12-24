@@ -530,6 +530,11 @@ M = [
     ('git_remote_seafile/snapshot/gitrun.py', '("core.splitIndex", "false"), ("index.skipHash", "false"),', '', 'tests.test_snapshot_capture.StuckSnapshotTests.test_a_machine_that_skips_the_index_hash_does_not_store_an_empty_tree'),
     ('git_remote_seafile/snapshot/payload_restore.py', '    if os.name != "nt":\n        return os.path.relpath(path, root)\n', '    if True:\n        return os.path.relpath(path, root)\n', 'tests.test_snapshot_capture.StuckSnapshotTests.test_a_file_named_nul_is_left_out_and_said', 'nt', 'error_ok'),
     ('git_remote_seafile/snapshot/payload_upload.py', '            reserved_by_git.append(rel)\n            continue\n', '            pass\n', 'tests.test_snapshot_capture.StuckSnapshotTests.test_a_large_file_under_a_dot_git_look_alike_does_not_refuse_the_whole_restore'),
+    ('git_remote_seafile/push2.py', '            raise _Rebuild()          # a first push of the other object format', '            pass          # a first push of the other object format', 'tests.test_push2.PushRaceTests.test_two_first_pushes_of_two_object_formats_leave_a_repository_that_clones'),
+    ('git_remote_seafile/push2.py', 'if _object_type(tip) != "commit" or not any(is_ancestor(tip, v) for v in local):', 'if not any(is_ancestor(tip, v) for v in local):', 'tests.test_push2.PushRaceTests.test_a_tag_object_moved_out_of_use_while_it_is_pushed_again_is_sent_again'),
+    ('git_remote_seafile/push2.py', 'if remote and remote != local and dst.startswith("refs/tags/") and not force and not leased:', 'if False:', 'tests.test_push2.PushRaceTests.test_a_tag_another_person_made_meanwhile_is_not_moved_without_force'),
+    ('git_remote_seafile/cli.py', '            remote2.read_log(helper)', '            pass', 'tests.test_rollback_memory.Acceptance.test_gc_and_set_head_refuse_a_log_that_was_put_back'),
+    ('git_remote_seafile/gc2.py', '            if not ids:          # no branch or tag is left: nothing is live\n                return []\n', '', 'tests.test_push2.NothingLeftTests'),
 ]
 
 only = sys.argv[1:]

@@ -913,6 +913,13 @@ def _in_format_2(url: str, what: str, report: CommandReport) -> "RemoteHelper | 
             return None
         report.error(_OLD_FORMAT.format(url=mask_url(url)), prefix=False)
         return None
+    try:          # not of a log with a damaged newest entry: `repair` is what mends that
+        if not repolog.ambiguous_tail(head):
+            from . import remote2
+            remote2.read_log(helper)
+    except (repolog.LogError, SeafileAPIError, OSError) as ex:
+        report.error(f"{what} did nothing: {ex}", prefix=False)
+        return None
     return helper
 
 

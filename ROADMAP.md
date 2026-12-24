@@ -85,6 +85,11 @@
 | **W342** | Round 17 fix (I, D) | Fifth review · a machine with core.splitIndex and index.skipHash set made an empty snapshot. Fixed: both are pinned off for every git child of a run. | — | Open | 0.12 hold |
 | **W343** | Round 17 fix (X) | Fifth review · a file called nul in the tree ended every snapshot in a traceback: os.path.relpath reads it as the device. Fixed for every walk of the tree (payload_restore.below). | — | Open | 0.12 hold |
 | **W344** | Round 17 fix (I) | Fifth review · a large file under .GIT or git~2 was captured, and the restore then refused every large file. Fixed: capture leaves such names out and lists them. | — | Open | 0.12 hold |
+| **W345** | Round 17 fix (X) | Fifth review · two first pushes at once, one SHA-1 and one SHA-256, left a repository nobody could clone. Fixed: the object format is checked again on the log the entry is built on. | — | Open | 0.12 hold |
+| **W346** | Round 17 fix (X, D) | Fifth review · an annotated tag deleted and collected while it was pushed again left a ref to a missing object. Fixed: only a commit counts as held by being an ancestor of a ref. | — | Open | 0.12 hold |
+| **W347** | Round 17 fix (X) | Fifth review · a push without force could move a tag another person made meanwhile. Fixed: refused as already existing. | — | Open | 0.12 hold |
+| **W348** | Round 17 fix (X, I) | Fifth review · gc, repair and set-head did not ask the clone's memory, so they wrote on a restored library and gc deleted by its old dates. Fixed: they refuse as a push does. LIMIT: not asked of a log whose newest entry is damaged. | — | Open | 0.12 hold |
+| **W349** | Round 17 fix (X) | Fifth review · gc --full failed on a repository with no branch or tag left. Fixed. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

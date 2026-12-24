@@ -13,7 +13,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from e2e_harness import commit_file, init_repo, run_git  # noqa: E402
+from e2e_harness import commit_file, init_repo, run_git, run_helper  # noqa: E402
 from test_gc2 import DAY, REPO, URL, Gc2Case  # noqa: E402
 from git_remote_seafile import gc2, lists2, remote2, repolog  # noqa: E402
 
@@ -235,6 +235,16 @@ class Acceptance(Gc2Case):
         with patch.object(remote2, "_clone_dir", return_value=folder), self.assertRaisesRegex(repolog.LogError, "could not be restarted"):
             remote2.accept_rollback(helper)
         self.assertEqual(remote2.load_seen(folder, self.rid, REPO), seen)
+
+    def test_gc_and_set_head_refuse_a_log_that_was_put_back(self):
+        """W348: they wrote on a restored log this clone had seen further, and gc deleted by its old dates."""
+        self.start()
+        before = dict(self.files)
+        for command in (["gc", URL], ["set-head", URL, "main"], ["repair", URL]):
+            done = run_helper(command, self.src, self.env, check=False)
+            self.assertNotEqual(done.returncode, 0, (command, done.stdout, done.stderr))
+            self.assertIn("--accept-rollback", done.stdout + done.stderr, command)
+        self.assertEqual(self.files, before)
 
     def test_cannot_restart_a_newer_entry(self):
         args, folder, helper = self.start()

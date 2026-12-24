@@ -628,6 +628,8 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
         def pack_of(ids: "set[str]", name: str) -> "list[Path]":
             out = tmp / name
             out.mkdir()
+            if not ids:          # no branch or tag is left: nothing is live
+                return []
             cmd = ["-C", str(walk.bare), "pack-objects", str(out / "pack")] + ([f"--max-pack-size={max_pack_bytes}"] if max_pack_bytes else [])
             run_git_checked(cmd, walk.env, input="\n".join(sorted(ids)) + "\n", text=True, capture_output=True)
             return sorted(out.glob("pack-*.pack"))

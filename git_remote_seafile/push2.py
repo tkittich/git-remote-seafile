@@ -127,6 +127,9 @@ def _decide(helper: Any, state: "repolog.State | None", specs: list[str]) -> "tu
             refused[dst] = (f"the remote repository holds {wanted} objects and this repository is "
                             f"{_FORMAT_OF_WIDTH.get(len(local), '?')}; push to a remote of the same object format")
             continue
+        if remote and remote != local and dst.startswith("refs/tags/") and not force and not leased:
+            refused[dst] = "already exists"          # made meanwhile: git refused this before it asked, had it been there
+            continue
         if remote and not force and not leased:
             if not HEX_SHA_RE.fullmatch(remote):
                 refused[dst] = "fetch first"
@@ -193,7 +196,8 @@ def _tips_still_reachable(tips: "set[str]", state: repolog.State) -> bool:
         if tip in values:
             continue
         try:
-            if not any(is_ancestor(tip, v) for v in local):
+            # A tag object is held only by a ref that names it: "ancestor" asks about the commit it points at.
+            if _object_type(tip) != "commit" or not any(is_ancestor(tip, v) for v in local):
                 return False
         except GitError:
             return False
@@ -444,6 +448,8 @@ class _Entry:
                     held[upd.dst] = upd.local
         if not applied or (self.atomic and self.stale):
             raise _NothingToWrite()
+        if any(u.local and _FORMAT_OF_WIDTH.get(len(u.local)) != base.object_format for u in applied):
+            raise _Rebuild()          # a first push of the other object format landed meanwhile; planned again, it is refused
         # Also when this push sends no pack: its commit may have been left out because a ref that held it has gone since (a
         # `gc --full` then moves its objects out of use, and the ref written here would name what the repository no longer has).
         if any(u.local for u in applied) and not _tips_still_reachable(self.exclude, base):
