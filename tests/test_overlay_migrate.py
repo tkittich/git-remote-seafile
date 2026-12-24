@@ -286,6 +286,36 @@ class TheRound27Findings(_Old):
         self.assertIn("a.txt  5 bytes", self.ok("ls", "migrated/_unpinned/sub", "--long"), "the first file keeps the name it has (it was replaced by the second before)")
         self.assertIn(f"sha256-{two[:12]}", self.ok("ls", "migrated/_unpinned"), "the second took its hash name")
 
+    def test_a_second_run_without_the_record_keeps_the_names(self):
+        """W350: the pin's folder was rebuilt from the pin alone, and every name a record gave became ``sha256-``."""
+        a, b = self.old_put("a.txt", b"alpha"), self.old_put("b.txt", b"bravo")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        self.ok("upgrade", "--record", str(self.record_for("photos/a.txt", a)))
+        self.unlock()
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a), refs.parse("sha256:" + b)])          # 0.11 added to the pin since
+        self.ok("upgrade")
+        self.assertIn("a.txt", self.ok("ls", "migrated/trip/photos"))
+        listing = self.ok("ls", "migrated/trip")
+        self.assertIn(f"sha256-{b[:12]}", listing)
+        self.assertNotIn(f"sha256-{a[:12]}", listing)
+
+    def test_a_record_given_later_still_names_the_files(self):
+        a = self.old_put("a.txt", b"alpha")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        self.ok("upgrade")
+        self.ok("upgrade", "--record", str(self.record_for("photos/a.txt", a)))
+        self.assertIn("a.txt", self.ok("ls", "migrated/trip/photos"))
+        self.assertNotIn(f"sha256-{a[:12]}", self.ok("ls", "migrated/trip"))
+
+    def test_a_file_put_into_a_migrated_folder_stays_through_a_second_run(self):
+        a = self.old_put("a.txt", b"alpha")
+        pins.write(self.store, "trip", [refs.parse("sha256:" + a)])
+        self.ok("upgrade")
+        self.write("migrated/trip/mine.txt", b"mine")
+        self.ok("put", "migrated/trip/mine.txt")
+        self.ok("upgrade")
+        self.assertIn("mine.txt", self.ok("ls", "migrated/trip"))
+
     def test_a_record_with_a_file_and_a_folder_of_one_name_does_not_abort_the_migration(self):
         a, b = self.old_put("a.txt", b"alpha"), self.old_put("b.txt", b"bravo")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a), refs.parse("sha256:" + b)])

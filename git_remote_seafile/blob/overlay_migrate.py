@@ -45,8 +45,8 @@ class Plan:
         return sum(len(layer.files) for layer in self.layers)
 
 
-def _names_from(records: "list[Path]", store: Store, notes: "list[str]") -> "dict[str, str]":
-    """hash -> a store path, from the record files given and then this machine's put log (a record file wins; later rows of the log win over earlier ones)."""
+def _names_from(records: "list[Path]", store: Store, notes: "list[str]", recorded: "set[str] | None" = None) -> "dict[str, str]":
+    """hash -> a store path, from the record files given and then this machine's put log (a record file wins; later rows of the log win over earlier ones).  *recorded* gets the hashes a record names."""
     names: "dict[str, str]" = {}
     for log_row in putlog.search(store.cache, None, notes):
         ref, where = log_row.get("ref"), log_row.get("path")
@@ -71,6 +71,8 @@ def _names_from(records: "list[Path]", store: Store, notes: "list[str]") -> "dic
             continue
         for entry in entries:
             names[entry.ref.hex] = entry.path
+            if recorded is not None:
+                recorded.add(entry.ref.hex)
     return names
 
 
@@ -92,6 +94,13 @@ def _short(h: str, taken: "set[str]") -> str:
     return f"sha256-{h}"
 
 
+def _named_before(view: "dict[str, tuple[str, int, int, bool]]", folder: str, recorded: "set[str]") -> "dict[str, tuple[str, int, int, bool]]":
+    """What *folder* holds already, by the name below it.  A later run keeps every one of them (W350: rebuilt from the pin alone, a run without the record renamed each file to ``sha256-``, and dropped
+    what was put there since); only a ``sha256-`` name gives way to a record given now."""
+    have = {path[len(folder) + 1:]: entry for path, entry in view.items() if path.startswith(folder + "/")}
+    return {leaf: entry for leaf, entry in have.items() if not (entry[0] in recorded and leaf.startswith(f"sha256-{entry[0][:12]}"))}
+
+
 def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | None" = None) -> Plan:
     """What would be written, from the store as it is now: pins read strictly (a vanished pin stops the plan), object sizes from the whole ``blobs/`` listing, and the view of the overlay
     to tell what is already named.  *every* (default: while the store is not locked) names under ``_unpinned/`` every object no ``migrated/`` name holds, **also one another layer or a
@@ -100,16 +109,22 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
     plan = Plan()
     report = gcreport.scan(store)
     held = pins.read_all(store, strict=True)
-    names = _names_from(records, store, plan.notes)
+    recorded: "set[str]" = set()
+    names = _names_from(records, store, plan.notes, recorded)
     view = st.view_entries()
     if UNPINNED in held:
         plan.notes.append(f"a pin is called {UNPINNED!r}, the name the migration uses for objects no pin holds: its objects are migrated under it as any pin's")
     for name, wanted in sorted(held.items()):
-        files: "dict[str, tuple[str, int]]" = {}
-        taken: "set[str]" = set()
+        before = _named_before(view, f"{PREFIX}/{name}", recorded)
+        files = {f"{PREFIX}/{name}/{leaf}": (entry[0], entry[1]) for leaf, entry in before.items()}
+        meta = {f"{PREFIX}/{name}/{leaf}": (entry[2], entry[3]) for leaf, entry in before.items()}
+        taken = set(before)
+        named_there = {entry[0] for entry in before.values()}
         for ref in dict.fromkeys(r.hex for r in wanted):
             if ref not in report.objects:
                 plan.holes.append((name, ref))
+                continue
+            if ref in named_there:
                 continue
             leaf = names.get(ref)
             if leaf is None or _clash(leaf, taken):
@@ -121,7 +136,7 @@ def make_plan(store: Store, st: Any, records: "list[Path]", *, every: "bool | No
         if not files:
             plan.empty_pins.append(name)
             continue
-        plan.layers.append(Layer(f"{PREFIX}/{name}", files))
+        plan.layers.append(Layer(f"{PREFIX}/{name}", files, meta=meta))
     under = {v[0] for p, v in view.items() if p.startswith(f"{PREFIX}/")}
     loose = [h for h in report.unused if h not in under] if every else []
     earlier = {p: (v[0], v[1]) for p, v in view.items() if p.startswith(f"{PREFIX}/{UNPINNED}/")}      # what an earlier run named: the layer is complete for the folder, so it must name them again
