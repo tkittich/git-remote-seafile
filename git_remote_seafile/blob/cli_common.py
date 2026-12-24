@@ -155,7 +155,10 @@ def _who_wrote(store: Store, st: Any, path: str, h: str) -> "tuple[str, str, int
 
 
 def _ask_on_a_terminal(question: str) -> bool:
-    return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    try:
+        return input(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    except EOFError:          # Windows reports the NUL device as a terminal: no answer is a no (W361)
+        return False
 
 
 @dataclass

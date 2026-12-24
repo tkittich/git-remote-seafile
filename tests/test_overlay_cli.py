@@ -451,6 +451,13 @@ class ARefusedDeleteIsNotNothingDue(_Cli):
         self.assertIn("a delete was refused, so something that was to go is still there", out + err)
 
 
+class NobodyToAsk(unittest.TestCase):
+    def test_an_end_of_input_is_a_no(self):
+        """W361: Windows calls the NUL device a terminal, and the prompt ended in a traceback."""
+        with patch("builtins.input", side_effect=EOFError):
+            self.assertFalse(cli_common._ask_on_a_terminal("Go?"))
+
+
 class OutsideHome(_Cli):
     def setUp(self) -> None:
         super().setUp()

@@ -412,6 +412,14 @@ class DamagedLogTests(Base):
         with self.assertRaisesRegex(repolog.NewerFormat, "upgrade git-remote-seafile"):
             self.head()
 
+    def test_a_field_name_with_control_characters_is_shown_escaped(self):
+        """W360: a name from the server went to the terminal as it was."""
+        self.written_by_hand(**{"\x1b]0;x\x07": 1})
+        with self.assertRaises(repolog.NewerFormat) as seen:
+            self.head()
+        self.assertIn("\\x1b]0;x\\x07", str(seen.exception))
+        self.assertNotIn("\x1b", str(seen.exception))
+
     def test_an_entry_with_a_field_this_version_does_not_know_says_to_upgrade(self):
         self.written_by_hand(shallow=[])
         with self.assertRaisesRegex(repolog.NewerFormat, "fields this version does not know"):

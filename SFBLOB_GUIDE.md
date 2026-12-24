@@ -199,7 +199,7 @@ An otherwise successful partial read exits 4. JSON includes `"ok": false` and `"
 
 ### Known limits
 
-- A store copied by upload or sync loses its timestamps, and `free` then refuses. The guard cannot see every such copy: a store made before this version with no history to speak of, or a re-upload of only a few of the newest records, may pass. Do not copy a store by hand; use the library's own history or `migrate`.
+- A store copied by upload or sync loses its timestamps, and `free` then refuses. The guard cannot see every such copy: a store made before this version with no history to speak of, or a re-upload of only a few of the newest records, may pass. Do not copy a store by hand; use the library's own history.
 
 What the tool does not do, or does only within bounds. Where a number is given it was measured on a Seafile CE 13.0.29 container on a fast local disk; a real server will be slower.
 

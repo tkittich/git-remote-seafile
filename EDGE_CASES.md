@@ -936,6 +936,10 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W356 | FR-D3 (I) · Fifth review · after going back to the old version, doctor said to delete the .pre-0.12 copy that was then in use. Fixed: the note says not then. LIMIT: the tool cannot tell that the copy is in use. | Fixed; limit. |
 | W357 | FR-D6 (X) · Fifth review · a snapshot to a remote still in the old format uploaded every large file again on every run, then the push refused. Fixed: refused before anything is uploaded. | Fixed. |
 | W358 | FR-D2 (I) · Fifth review · a bare `sfblob ls` listed only what came from home, which read as the whole store. Fixed: it names the other top folders. | Fixed. |
+| W359 | FR-M1 (S) · Fifth review · a password typed inside the URL was written to the once-a-day notice record in the home folder. Fixed: the key is the masked URL. | Fixed. |
+| W360 | FR-M2 (S) · Fifth review · a writer name or an unknown field name from the log went to the terminal with its control characters. Fixed: escaped. | Fixed. |
+| W361 | FR-M3 (I) · Fifth review · an sfblob question answered by the NUL device on Windows ended in a traceback. Fixed: no answer is a no. | Fixed. |
+| W362 | FR-M4 (I) · Fifth review · wording that could not be followed: run `sfblob upgrade` once more (does nothing: `--name-all`), `migrate` in the guide, wrong RUNBOOK section numbers, and a lock-out note that restored the branches from the older copy. Fixed. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

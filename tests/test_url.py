@@ -351,6 +351,24 @@ class TestNoticeRateLimit(unittest.TestCase):
             self.assertTrue(helper._notice_due("u", now=1000.0 + 86401))
 
 
+    def test_the_once_a_day_record_holds_no_password(self):
+        """W359: the key of the once-a-day record was the URL as typed, password and all."""
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+
+        from git_remote_seafile import helper
+        url = "seafile://https://me:hunter2@host.example/lib/repo"
+        remote = helper.RemoteHelper.__new__(helper.RemoteHelper)
+        remote.raw_url, remote.remote_name = url, "origin"
+        remote._log = mock.Mock(state=mock.Mock(packs=[mock.Mock(size=1)] * 100))
+        with tempfile.TemporaryDirectory() as home, mock.patch.object(Path, "home", return_value=Path(home)), mock.patch("sys.stderr"):
+            remote._gc_advice()
+            kept = (Path(home) / ".git-seafile-notices.json").read_text(encoding="utf-8")
+        self.assertIn("host.example", kept)
+        self.assertNotIn("hunter2", kept)
+
+
 
 class TestBackslashesInThePath(unittest.TestCase):
     """The collision guard compares the forward-slash form, so a backslash must not reach it."""

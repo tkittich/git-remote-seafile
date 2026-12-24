@@ -5,6 +5,7 @@ from __future__ import annotations
 from .upgrade2 import UpgradeError, listed_size
 from . import fence2, lists2, remote2, repolog
 from .client import SeafileAPIError, SeafileClient
+from .report import shown
 
 
 def _log_size(client: SeafileClient, repo_id: str, base: str) -> "tuple[int, int]":
@@ -54,7 +55,7 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[tuple[st
         out.append(("warn", f"the size of the log could not be read ({exc})"))
     writers = repolog.recent_writers(client, repo_id, base)
     if writers:
-        out.append(("ok", f"written lately by: {', '.join(writers)}"))
+        out.append(("ok", f"written lately by: {shown(', '.join(writers))}"))
     sizes = {e["name"]: listed_size(e) for e in client.list_dir(repo_id, f"{base}/{remote2.PACK_FOLDER}", fresh=True) if isinstance(e, dict) and e.get("type") != "dir"}
     bad = [p.name for p in state.packs if sizes.get(p.name) != p.size]
     if bad:

@@ -99,6 +99,10 @@
 | **W356** | Round 17 fix (I) | Fifth review · after going back to the old version, doctor said to delete the .pre-0.12 copy that was then in use. Fixed: the note says not then. LIMIT: the tool cannot tell that the copy is in use. | — | Open | 0.12 hold |
 | **W357** | Round 17 fix (X) | Fifth review · a snapshot to a remote still in the old format uploaded every large file again on every run, then the push refused. Fixed: refused before anything is uploaded. | — | Open | 0.12 hold |
 | **W358** | Round 17 fix (I) | Fifth review · a bare `sfblob ls` listed only what came from home, which read as the whole store. Fixed: it names the other top folders. | — | Open | 0.12 hold |
+| **W359** | Round 17 fix (S) | Fifth review · a password typed inside the URL was written to the once-a-day notice record in the home folder. Fixed: the key is the masked URL. | — | Open | 0.12 hold |
+| **W360** | Round 17 fix (S) | Fifth review · a writer name or an unknown field name from the log went to the terminal with its control characters. Fixed: escaped. | — | Open | 0.12 hold |
+| **W361** | Round 17 fix (I) | Fifth review · an sfblob question answered by the NUL device on Windows ended in a traceback. Fixed: no answer is a no. | — | Open | 0.12 hold |
+| **W362** | Round 17 fix (I) | Fifth review · wording that could not be followed: run `sfblob upgrade` once more (does nothing: `--name-all`), `migrate` in the guide, wrong RUNBOOK section numbers, and a lock-out note that restored the branches from the older copy. Fixed. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

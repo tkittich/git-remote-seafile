@@ -867,7 +867,7 @@ class RemoteHelper:
             sys.stderr.flush()
         config = RemoteConfig.load(self.remote_name)
         small = [p.size for p in state.packs if p.size < config.freeze_bytes]
-        if len(small) < config.gc_threshold or not _notice_due(self.raw_url):
+        if len(small) < config.gc_threshold or not _notice_due(mask_url(self.raw_url)):          # the key is written to a file in the home folder (W359)
             return
         sys.stderr.write(
             f"\nNotice: Remote repository has {len(small)} small packfiles (threshold: "

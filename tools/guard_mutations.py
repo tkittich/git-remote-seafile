@@ -545,6 +545,9 @@ M = [
     ('git_remote_seafile/cli.py', ' (not if you went back and an older version now uses that folder)', '', 'tests.test_upgrade_unhappy'),
     ('git_remote_seafile/snapshot/payload_cli.py', '        _refuse_an_old_format(client, rid, base, remote)', '        pass', 'tests.test_snapshot_capture.OldFormatRemoteTests'),
     ('git_remote_seafile/blob/cli_read.py', '    if not shown and any(stored.startswith("+") for stored in known):\n        p.line(', '    if False:\n        p.line(', 'tests.test_overlay_cli.OutsideHome.test_a_bare_ls_says_what_is_stored_outside_home'),
+    ('git_remote_seafile/helper.py', '_notice_due(mask_url(self.raw_url))', '_notice_due(self.raw_url)', 'tests.test_url.TestNoticeRateLimit'),
+    ('git_remote_seafile/repolog.py', "({shown(', '.join(sorted(extra)))}): ", "({', '.join(sorted(extra))}): ", 'tests.test_repolog'),
+    ('git_remote_seafile/blob/cli_common.py', '    except EOFError:          # Windows reports the NUL device', '    except ImportError:          # Windows reports the NUL device', 'tests.test_overlay_cli.NobodyToAsk'),
 ]
 
 only = sys.argv[1:]

@@ -657,7 +657,7 @@ def _lockout_note(client: SeafileClient, repo_id: str, base: str, *, own: bool, 
     if refs_moved and not backup:          # the branches are in refs.pre2-*; only finishing brings them into the log
         return f"{lead}. Do not delete {ticket}: the branch files were moved to {base}/refs.pre2-* and no complete backup copy is beside the repository, so only finishing the upgrade puts them in the log"
     if refs_moved:
-        lift = (f"to let older versions in without finishing, restore the branches (the backup copy beside the repository holds them), then delete {ticket} in the library's web interface")
+        lift = (f"to let older versions in without finishing, restore the branches by moving the files in {base}/refs.pre2-* back into {base}/refs (they are the branches as they were when older versions were stopped; the backup copy beside the repository may be older), then delete {ticket} in the library's web interface")
     else:
         lift = f"to let them in without finishing, delete {ticket} in the library's web interface"
     guard = "" if own else "; while another machine is upgrading, leave the file"

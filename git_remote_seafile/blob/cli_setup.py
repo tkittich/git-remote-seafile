@@ -249,7 +249,7 @@ def cmd_migrate(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if not failed and not store.locked:
         # Everything is named: keep 0.11 writers out, then name once more what a 0.11 machine added while this ran (one already past its marker check can still be writing).
         _stop_and_name_again(p, store, sess, args, write, failed)
-        p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob upgrade` once more if one was)")
+        p.line("0.11 machines can still read this store and can no longer write to it (stop any that is writing now, and run `sfblob upgrade --name-all` once more if one was)")
     if args.forget_pins and not failed:
         _forget_pins(p, sess)
     if plan.holes:

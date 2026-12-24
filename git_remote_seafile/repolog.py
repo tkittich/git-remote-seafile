@@ -29,6 +29,7 @@ from .client import SeafileAPIError, SeafileClient
 from .git_util import HEX_SHA_RE
 from .packs import is_valid_pack_name
 from .refs import is_valid_ref_name
+from .report import shown
 
 FORMAT = 2
 #: What this version can read and write.  An entry says the oldest reader (``read``) and writer (``write``) it allows; a later version that adds a
@@ -337,7 +338,7 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
         extra = set(body) - _FIELDS
         if extra and write <= WRITE_SUPPORTED:
             # A field this version does not know, in an entry that says an older writer may write it: not something any writer produces.
-            raise NewerFormat(f"log entry {seq} has fields this version does not know ({', '.join(sorted(extra))}): "
+            raise NewerFormat(f"log entry {seq} has fields this version does not know ({shown(', '.join(sorted(extra)))}): "
                               "upgrade git-remote-seafile to use this repository")
 
         def of_writers(build: Callable[[], Any], default: Any) -> Any:          # a field only writers act on: a newer one's shape of it is left empty, and this version refuses to write

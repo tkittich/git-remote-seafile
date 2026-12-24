@@ -376,7 +376,7 @@ Checks everything a first push depends on, in order, and stops at the first fail
 ```bash
 git-remote-seafile doctor seafile://code/myproject
 ```
-It reports the login, **how the URL was interpreted** (server, library, path), the safety guards, a write-and-delete probe inside the repository path, and a walk of that path for **Seafile conflict copies** (a copy under `refs/` stops `gc` for good; the check lists them and fails until they are resolved, [RUNBOOK §5](RUNBOOK.md)). With no URL it checks only the login.
+It reports the login, **how the URL was interpreted** (server, library, path), the safety guards, a write-and-delete probe inside the repository path, and a walk of that path for **Seafile conflict copies** (a copy under `refs/` stops `gc` for good; the check lists them and fails until they are resolved, [RUNBOOK §4](RUNBOOK.md)). With no URL it checks only the login.
 
 ```bash
 git-remote-seafile doctor seafile://code/myproject --create-library
@@ -422,7 +422,7 @@ git config --global seafile.gittimeout 1800
 >
 > **Retired keys.** `seafile.locktimeout`, `seafile.locklease`, `seafile.locksettle` (there is no lock since 0.12), `seafile.gcmaxmib` and `seafile.autogc` (a push merges nothing; plain `gc` merges) are no longer settings. A value still present in your git config is ignored.
 
-**`seafile.gittimeout` is read from the trusted scope only** — the environment, or the system and global git config. A repository shipping it in its own `.git/config` is ignored, because a repository that could raise a safety ceiling is a repository that has taken away the protection it exists to provide. See [RUNBOOK.md](RUNBOOK.md) §7 for what the timeout bounds and when to raise it.
+**`seafile.gittimeout` is read from the trusted scope only** — the environment, or the system and global git config. A repository shipping it in its own `.git/config` is ignored, because a repository that could raise a safety ceiling is a repository that has taken away the protection it exists to provide. See [RUNBOOK.md](RUNBOOK.md) §8 for what the timeout bounds and when to raise it.
 
 **`seafile.forcefilehost`** deserves a note. Seafile returns a short-lived URL for every file transfer, and there are three cases to tell apart:
 
@@ -867,7 +867,7 @@ The table below covers the common failures. For a repository that is unreadable,
 | `git clone` of a repository with a 4 GiB+ file never finishes (Windows) | Git for Windows with `core.autocrlf=true` (its default) cannot check out a blob of 4 GiB or more: measured, a 5 GiB blob stalled a clone for 240 s+, and `git add` of such a file silently *truncates* it (5 GiB became 1 GiB) | `git clone -c core.autocrlf=false <url>`; for files this large set `core.autocrlf=false` *before* `git add`, or use the snapshot tool, which always stages byte-exact. The helper prints a warning when it sees such a pack. |
 | `HTTP 401 Unauthorized` | Invalid or expired token | Run `git-remote-seafile login` to sign in again (or `git-remote-seafile doctor` to see which credentials are in use). |
 | `Could not find Seafile credentials for '…'` | `SEAFILE_TOKEN` was set without `SEAFILE_SERVER`, so it was ignored | Set `SEAFILE_SERVER` alongside the token. A token is only sent to the server it names — see [SECURITY.md](SECURITY.md). |
-| `Warning: the server refused an upload of … (HTTP 413)` (or `the connection was closed`) | A reverse proxy's request-size limit (nginx `client_max_body_size`) is smaller than the pack | Nothing to do: the push removes what it uploaded, rebuilds in smaller packs and goes on, up to six times. After a 413 it keeps four fifths of the size that worked as `remote.<name>.seafilegcmaxpackmib` in that repository and says so in a `Notice:`. If the push gives up, the limit is below 4 MiB and the proxy needs raising ([RUNBOOK.md](RUNBOOK.md) section 2). |
+| `Warning: the server refused an upload of … (HTTP 413)` (or `the connection was closed`) | A reverse proxy's request-size limit (nginx `client_max_body_size`) is smaller than the pack | Nothing to do: the push removes what it uploaded, rebuilds in smaller packs and goes on, up to six times. After a 413 it keeps four fifths of the size that worked as `remote.<name>.seafilegcmaxpackmib` in that repository and says so in a `Notice:`. If the push gives up, the limit is below 4 MiB and the proxy needs raising ([RUNBOOK.md](RUNBOOK.md) section 6). |
 | `login`: `Error: http://… is plain HTTP` | `login` will not send a password unencrypted | Use the server's `https://` address. |
 | `HTTP 403 Forbidden` on push | Read-only library permissions | Ensure your Seafile account has Read-Write permission on the target library. |
 | `Failed to get download link for /<path>/HEAD: HTTP 403` (or `HTTP 500` with an HTML page) on the **first** push to a new path | Seafile Professional answers a file read under a folder that does not exist with 403 (one level missing) or a 500 page (two or more); Community Edition answers 404 (issue 6, measured on Pro 13.0.29). Later versions ask for the folder's listing and treat a missing folder as "not there yet". A 403 that remains means the account may not read that folder. | Upgrade. If the message still appears, check the library's and the folder's permissions, then run `git-remote-seafile doctor <url>` and add its output to the issue. |
