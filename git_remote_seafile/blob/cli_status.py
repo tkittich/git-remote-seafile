@@ -187,7 +187,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     if any(x["path"].startswith("settings/") for x in ours):
         p.line("  a damaged setting may have recorded a lost layer: if `status` ever said one was, restore this file from the library's history before `sfblob free`")
     if any(x["path"].endswith(".undo") for x in ours):
-        p.line("  a damaged undo: the delete it cancelled applies again once this file is gone, so run `sfblob undo` again before `sfblob free`")
+        p.line("  a damaged undo: unless its second copy is there, the delete it cancelled applies again once this file is gone. Look in `sfblob ls`, and run `sfblob undo` again before `sfblob free`")
     late = {x.id for x in st.late_layers()}
     for layer in lost:
         gone = "is damaged" if layer in damaged else "is listed too late to count" if layer in late else "is not there"

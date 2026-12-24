@@ -341,6 +341,10 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
             res.late = True
             res.note = too_late
             continue
+        twin = writer.write_record("undo", {**obj, "nonce": writer.token(), "seq": seq})          # twice, as two different files: one damaged one must not bring the delete back (W338)
+        seq += 1
+        if twin.listed > deadline:
+            writer.delete_copies(twin)
         written.append((res, w, rec, wanted))
     if written:
         try:

@@ -392,10 +392,26 @@ class LostLayer(_Cli):
         self.assertIn("(it downloads short)", out)
         self.assertNotIn("run `sfblob status --repair` again", out)
 
-    def test_deleting_a_damaged_undo_says_the_delete_applies_again(self):
+    def undone(self) -> "list[str]":
         self.ok("delete", "only.txt", "--yes")
         self.ok("undo", "only.txt")
-        self.damage(next(k for k in self.files() if k.endswith(".undo")))
+        return [k for k in self.files() if k.endswith(".undo")]
+
+    def test_one_damaged_undo_record_loses_nothing(self):
+        """W338: an undo is written twice, as two different files, so one damaged one needs nothing from the person, even after the undo window."""
+        first, second = self.undone()
+        self.assertNotEqual(self.files()[first], self.files()[second], "identical files are one object on a Seafile server")
+        self.damage(first)
+        self.stub.clock = (self.stub.clock or 1000) + 400 * 86400
+        self.ok("status", "--repair", "--yes")
+        self.assertNotIn(first, self.files())
+        self.ok("free")
+        self.assertIn("only.txt", self.ok("ls"))
+        self.assertTrue(self.stored(b"only in this layer"))
+
+    def test_deleting_a_damaged_undo_says_the_delete_applies_again(self):
+        for key in self.undone():
+            self.damage(key)
         self.assertIn("run `sfblob undo` again", self.ok("status", "--repair", "--yes"))
         self.assertNotIn("only.txt", self.ok("ls"))          # the delete applies again
         self.ok("undo", "only.txt")                          # and the advised command cures it
