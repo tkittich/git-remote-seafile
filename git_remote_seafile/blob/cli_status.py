@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import gzip
 import json
+import math
 import zlib
 
 import argparse
@@ -172,22 +173,36 @@ def _delete_by_name(writer: OverlayWriter, path: str) -> bool:
     return writer.client.get_file_bytes(writer.repo, folder, max_bytes=fmt.MAX_COMPRESSED) is not None
 
 
+def _not_of_a_running_put(p: Printer, store: Any, st: Any, ours: "list[dict[str, Any]]") -> "list[dict[str, Any]]":
+    """*ours* without the pending files a put may still be working under: its pending file is all that keeps what it uploaded, so it goes only once no put's lease can reach it (W353)."""
+    if not any(x["path"].startswith("pending/") for x in ours):
+        return ours
+    now = overlay_ops.server_now(store, st)
+    young = [x for x in ours if x["path"].startswith("pending/") and now <= x["listed"] + settings_mod.TTL_CAP + ov.DRIFT]
+    for x in young:
+        p.line(f"  left alone: {x['path']} (a put may still be running under it: run this again after {overlay_ops.iso(x['listed'] + settings_mod.TTL_CAP + ov.DRIFT)}; nothing is freed until then)")
+    return [x for x in ours if x not in young]
+
+
 def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: bool = False) -> int:
     """Delete by exact name the unreadable files whose names are ours (they stop all freeing): never a name that does not parse (a later version may own it)."""
     ours = [x for x in doc["invalid"] if x["ours"]]
     left = [x for x in doc["invalid"] if not x["ours"]]
     writer: OverlayWriter = doc["_writer"]
     st = writer.read_store()
+    every = len(ours)
+    ours = _not_of_a_running_put(p, doc["_store"], st, ours)
+    waiting = every - len(ours)
     proven, lost, damaged = _losses(p, writer, st, ours, left)
     if not ours and not lost:
-        p.line("  nothing to repair")
+        p.line("  nothing to repair" if not waiting else "  nothing else to repair now")
         return 0
     for x in ours:
         p.line(f"  unreadable: {x['path']} ({_size(x['size'])})")
     if any(x["path"].startswith("settings/") for x in ours):
         p.line("  a damaged setting may have recorded a lost layer: if `status` ever said one was, restore this file from the library's history before `sfblob free`")
     if any(x["path"].endswith(".undo") for x in ours):
-        p.line("  a damaged undo: unless its second copy is there, the delete it cancelled applies again once this file is gone. Look in `sfblob ls`, and run `sfblob undo` again before `sfblob free`")
+        p.line("  a damaged undo: unless its second copy is there, the delete it cancelled applies again once this file is gone. Look in `sfblob ls`, and run `sfblob undo` again before `sfblob free`; once its undo window has ended, restore this file from the library's history instead")
     late = {x.id for x in st.late_layers()}
     for layer in lost:
         gone = "is damaged" if layer in damaged else "is listed too late to count" if layer in late else "is not there"
@@ -272,7 +287,8 @@ def _gone_for_good(st: Any, unreadable: "list[dict[str, Any]]") -> "tuple[set[st
 
 def _only_late(st: Any, pick: "list[Any]") -> "list[str]":
     """What no counted layer names and these late ones do: the files a dismissal gives up, so the person agrees to names and sizes, not to a number (round 4, F10)."""
-    kept = {ent[0] for layer in st.valid_layers() for ent in ov.entries_of(layer).values()}
+    picked = {layer.id for layer in pick}
+    kept = {h for h, kind, key, date in st.entry_dates() if date == math.inf and not (kind == "late" and key in picked)}          # a name a delete hid keeps nothing (W352)
     lost = {path: ent[1] for layer in pick for path, ent in ov.entries_of(layer).items() if ent[0] not in kept}
     if not lost:
         return ["  no file is only in these layers"]
@@ -301,7 +317,7 @@ def _dismiss_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_
     require_write(store)
     for line in _only_late(st, pick):
         p.line(line)
-    after = "nothing is freed while a layer recorded as lost is not back" if st.lost_layers() else "what only they name is freed after the store's wait, unless a layer is recorded as lost"
+    after = "nothing is freed while a layer recorded as lost is not back" if st.lost_layers() else "what only they name is freed by the next `sfblob free`, unless a layer is recorded as lost (the library's history is then the way back)"
     p.line(f"  {_n(len(pick), 'late layer')} would stop being counted; {after}")
     if dry_run:
         return 0

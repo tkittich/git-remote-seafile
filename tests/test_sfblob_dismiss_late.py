@@ -47,6 +47,33 @@ class DismissLate(_Cli):
         self.assertIn("copied or synced", out + err)
         self.assertEqual(self.stub.files[self.rid], before)
 
+    def test_it_says_the_next_free_frees_it_and_that_is_so(self):
+        """W351: it promised "after the store's wait", and ``free`` deleted at once."""
+        self.seed(8, 6)
+        code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("freed by the next `sfblob free`", out)
+        self.assertNotIn("after the store's wait", out)
+
+    def test_a_file_a_deleted_name_also_holds_is_listed_as_given_up(self):
+        """W352: ``delete`` had hidden the other name, and the repair said no file was only in the late layers."""
+        self.ok("init", ADDRESS)
+        for name in ("a.txt", "b.txt", "c.txt"):
+            self.write(name, name.encode())
+            self.ok("put", name)
+        self.write("same.txt", b"the same bytes")
+        self.ok("put", "same.txt")
+        self.ok("delete", "same.txt", "--yes")
+        self.write("copy.txt", b"the same bytes")
+        before = {k for k in self.stub.files[self.rid] if "/layers/" in k}
+        self.ok("put", "copy.txt")
+        for key in {k for k in self.stub.files[self.rid] if "/layers/" in k} - before:
+            self.stub.birth[(self.rid, key)] = 9_000_000
+        self.stub.clock = 9_000_100
+        code, out, err = self.sf("status", "--repair", "--dry-run")
+        self.assertIn("copy.txt", out, out + err)
+        self.assertNotIn("no file is only in these layers", out)
+
     def test_a_dry_run_writes_nothing(self):
         self.seed(8, 6)
         before = dict(self.stub.files[self.rid])

@@ -321,6 +321,18 @@ class LostLayer(_Cli):
         self.files()[key] = self.files()[key][:-1]
         self.stub.touch(self.rid, key)
 
+    def test_a_damaged_pending_file_of_a_put_that_may_still_run_stays(self):
+        """W353: the repair deleted it, ``free`` then deleted the objects under the put, and the put said stored."""
+        key = f"{self.store.root}/pending/0000009999-{'a' * 64}"
+        self.files()[key] = b"\x00 damaged"
+        self.stub.touch(self.rid, key)
+        out = self.sf("status", "--repair", "--yes")[1]
+        self.assertIn("left alone", out)
+        self.assertIn(key, self.files())
+        self.stub.clock += 9 * 86400
+        self.sf("status", "--repair", "--yes")
+        self.assertNotIn(key, self.files())
+
     def test_a_layer_that_was_not_recorded_is_not_deleted(self):
         """The first look can be a short transfer: nothing is recorded then, so the file has to stay."""
         key = self.newest()
@@ -412,7 +424,9 @@ class LostLayer(_Cli):
     def test_deleting_a_damaged_undo_says_the_delete_applies_again(self):
         for key in self.undone():
             self.damage(key)
-        self.assertIn("run `sfblob undo` again", self.ok("status", "--repair", "--yes"))
+        said = self.ok("status", "--repair", "--yes")
+        self.assertIn("run `sfblob undo` again", said)
+        self.assertIn("once its undo window has ended, restore this file", said)          # W354
         self.assertNotIn("only.txt", self.ok("ls"))          # the delete applies again
         self.ok("undo", "only.txt")                          # and the advised command cures it
         self.stub.clock = (self.stub.clock or 1000) + 400 * 86400

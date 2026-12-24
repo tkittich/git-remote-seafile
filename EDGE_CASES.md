@@ -927,6 +927,11 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W347 | FR-G4 (X) · Fifth review · a push without force could move a tag another person made meanwhile. Fixed: refused as already existing. | Fixed. |
 | W348 | FR-G3 (X, I) · Fifth review · gc, repair and set-head did not ask the clone's memory, so they wrote on a restored library and gc deleted by its old dates. Fixed: they refuse as a push does. LIMIT: not asked of a log whose newest entry is damaged. | Fixed; limit. |
 | W349 | FR-G5 (X) · Fifth review · gc --full failed on a repository with no branch or tag left. Fixed. | Fixed. |
+| W350 | FR-D1 (I, D) · Fifth review · a second `sfblob upgrade` without the record rebuilt each migrated folder from the pin: names became sha256-, and files put there since left the listing. Fixed: what a migrated folder holds is kept; only a sha256- name gives way to a record. LIMIT: a file deleted from a migrated folder comes back on a second upgrade, since the pin still holds it. | Fixed; limit. |
+| W351 | FR-B1 (I) · Fifth review · status --repair said what a dismissed late layer named is freed after the store's wait; `free` frees it at once. Fixed: the message says so. | Fixed. |
+| W352 | FR-B2 (I, D) · Fifth review · status --repair said no file was only in the late layers when a delete had hidden the other name of one. Fixed: listed. | Fixed. |
+| W353 | FR-B3 (X, D) · Fifth review · status --repair deleted a damaged pending file of a put still running; `free` then deleted its objects and the put said stored. Fixed: left alone until past any put's lease. LIMIT: freeing waits up to a week for such a file. | Fixed; limit. |
+| W354 | FR-B4 (X) · Fifth review · the advice for a damaged undo record could not be followed after the undo window. Fixed: it says to restore the file from the library's history then. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

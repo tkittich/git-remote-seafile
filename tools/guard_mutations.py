@@ -535,6 +535,11 @@ M = [
     ('git_remote_seafile/push2.py', 'if remote and remote != local and dst.startswith("refs/tags/") and not force and not leased:', 'if False:', 'tests.test_push2.PushRaceTests.test_a_tag_another_person_made_meanwhile_is_not_moved_without_force'),
     ('git_remote_seafile/cli.py', '            remote2.read_log(helper)', '            pass', 'tests.test_rollback_memory.Acceptance.test_gc_and_set_head_refuse_a_log_that_was_put_back'),
     ('git_remote_seafile/gc2.py', '            if not ids:          # no branch or tag is left: nothing is live\n                return []\n', '', 'tests.test_push2.NothingLeftTests'),
+    ('git_remote_seafile/blob/overlay_migrate.py', '        before = _named_before(view, f"{PREFIX}/{name}", recorded)', '        before = {}', 'tests.test_overlay_migrate.TheRound27Findings.test_a_second_run_without_the_record_keeps_the_names'),
+    ('git_remote_seafile/blob/cli_status.py', 'is freed by the next `sfblob free`, unless', "is freed after the store's wait, unless", 'tests.test_sfblob_dismiss_late.DismissLate.test_it_says_the_next_free_frees_it_and_that_is_so'),
+    ('git_remote_seafile/blob/cli_status.py', 'if date == math.inf and not (kind == "late" and key in picked)}', 'if not (kind == "late" and key in picked)}', 'tests.test_sfblob_dismiss_late.DismissLate.test_a_file_a_deleted_name_also_holds_is_listed_as_given_up'),
+    ('git_remote_seafile/blob/cli_status.py', '    ours = _not_of_a_running_put(p, doc["_store"], st, ours)\n', '', 'tests.test_overlay_lost_layer.LostLayer.test_a_damaged_pending_file_of_a_put_that_may_still_run_stays'),
+    ('git_remote_seafile/blob/cli_status.py', "; once its undo window has ended, restore this file from the library's history instead", '', 'tests.test_overlay_lost_layer.LostLayer.test_deleting_a_damaged_undo_says_the_delete_applies_again'),
 ]
 
 only = sys.argv[1:]

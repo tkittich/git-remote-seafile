@@ -320,6 +320,7 @@ class TheStatusIsHonest(_R24):
         name = f"pending/0000000009-{'a' * 64}"
         self.stub.files[self.rid][f"{self.store.root}/{name}"] = b"not a record"
         self.stub.birth[(self.rid, f"{self.store.root}/{name}")] = 1000
+        self.stub.clock = 9 * 86400          # past any put's lease: a younger one is left alone
         code, out, _e = self.sf("status", "--repair", "--yes", "--dry-run")
         self.assertIn("would delete 1 unreadable file by name", out)
         self.assertIn(f"{self.store.root}/{name}", self.stub.files[self.rid])
