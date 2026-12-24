@@ -103,6 +103,7 @@
 | **W360** | Round 17 fix (S) | Fifth review · a writer name or an unknown field name from the log went to the terminal with its control characters. Fixed: escaped. | — | Open | 0.12 hold |
 | **W361** | Round 17 fix (I) | Fifth review · an sfblob question answered by the NUL device on Windows ended in a traceback. Fixed: no answer is a no. | — | Open | 0.12 hold |
 | **W362** | Round 17 fix (I) | Fifth review · wording that could not be followed: run `sfblob upgrade` once more (does nothing: `--name-all`), `migrate` in the guide, wrong RUNBOOK section numbers, and a lock-out note that restored the branches from the older copy. Fixed. | — | Open | 0.12 hold |
+| **W363** | Round 17 fix (A) | Listing audit · `repair` rebuilt the large-file index from a listing that read an unreadable folder as empty; the next `gc` deleted its files. Fixed: an unreadable folder stops the rebuild, and the rebuilt index keeps `gc` off everything older. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

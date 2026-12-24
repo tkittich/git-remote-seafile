@@ -88,6 +88,22 @@ def _unreadable(client: SeafileClient, repo_id: str, base: str, lists: "Iterable
     return bad
 
 
+def _listed_folder(client: SeafileClient, repo_id: str, path: str) -> "list[Any]":
+    """What a folder that is there holds.  "It is not there" is not "it is empty": an index built from that would leave its files to ``gc`` (W363)."""
+    entries = client.list_dir_checked(repo_id, path, fresh=True)
+    if entries is None:
+        raise UpgradeError(f"the folder {path} could not be read (moved or deleted in the web interface, or the server is behind), so the index was not rebuilt and nothing was changed: "
+                           "restore it from the library's trash if it was deleted, then run repair again")
+    return entries
+
+
+def _fan_out_folders(client: SeafileClient, repo_id: str, base: str) -> "list[str]":
+    """The large-file folders that are there, ``00`` to ``ff``."""
+    held = _listed_folder(client, repo_id, f"{base}/{payload2.FOLDER}")
+    there = {e.get("name") for e in held if isinstance(e, dict) and e.get("type") == "dir"}
+    return [f"{n:02x}" for n in range(256) if f"{n:02x}" in there]
+
+
 def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repolog.Head, bad: "list[repolog.Listed]") -> repolog.Head:
     """Replace unreadable indexes by one that lists every well-formed object the large-file folders hold, **under new names** (design 3.8).
 
@@ -104,9 +120,8 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
         except (SeafileAPIError, ValueError) as exc:
             raise UpgradeError(f"the retired list {item.name} cannot be read ({exc}), so the index is not rebuilt now: nothing it names may be adopted unread; run repair again") from exc
     candidates: "dict[str, dict[str, int]]" = {}          # fan-out folder -> {name: size}
-    for n in range(256):
-        prefix = f"{n:02x}"
-        for entry in client.list_dir(repo_id, f"{base}/{payload2.FOLDER}/{prefix}", fresh=True):
+    for prefix in _fan_out_folders(client, repo_id, base):
+        for entry in _listed_folder(client, repo_id, f"{base}/{payload2.FOLDER}/{prefix}"):
             name = entry.get("name", "") if isinstance(entry, dict) else ""
             parsed = payload2.parse_name(name) if isinstance(name, str) else None
             if parsed is not None and entry.get("type") != "dir" and f"{payload2.FOLDER}/{prefix}/{name}" not in retired_now:
@@ -121,7 +136,8 @@ def _rebuild_indexes(client: SeafileClient, repo_id: str, base: str, head: repol
         sys.stderr.flush()
     new_indexes = payload2.write_indexes(client, repo_id, base, start, sorted(adopted))
     gone = {item.name for item in bad}
-    damaged = lists2.write_list(client, repo_id, base, "damaged", start, [f"{lists2.FOLDER}/{name}" for name in sorted(gone)])
+    # A folder moved away altogether looks like one that was never there, and what is in it would be swept once it came back: `gc` sweeps nothing that started below this entry (W363).
+    damaged = lists2.write_list(client, repo_id, base, "damaged", start, [f"{lists2.FOLDER}/{name}" for name in sorted(gone)], extra={"unread_before": [str(start)]})
 
     def change(parent: "repolog.State | None", seq: int) -> repolog.State:
         assert parent is not None

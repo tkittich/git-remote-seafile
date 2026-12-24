@@ -455,7 +455,11 @@ class NobodyToAsk(unittest.TestCase):
     def test_an_end_of_input_is_a_no(self):
         """W361: Windows calls the NUL device a terminal, and the prompt ended in a traceback."""
         with patch("builtins.input", side_effect=EOFError):
-            self.assertFalse(cli_common._ask_on_a_terminal("Go?"))
+            try:
+                said = cli_common._ask_on_a_terminal("Go?")
+            except EOFError:
+                self.fail("the end of input was not taken as a no")
+        self.assertFalse(said)
 
 
 class OutsideHome(_Cli):

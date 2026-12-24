@@ -940,6 +940,7 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W360 | FR-M2 (S) · Fifth review · a writer name or an unknown field name from the log went to the terminal with its control characters. Fixed: escaped. | Fixed. |
 | W361 | FR-M3 (I) · Fifth review · an sfblob question answered by the NUL device on Windows ended in a traceback. Fixed: no answer is a no. | Fixed. |
 | W362 | FR-M4 (I) · Fifth review · wording that could not be followed: run `sfblob upgrade` once more (does nothing: `--name-all`), `migrate` in the guide, wrong RUNBOOK section numbers, and a lock-out note that restored the branches from the older copy. Fixed. | Fixed. |
+| W363 | FR-L1 (A) · Listing audit · `repair` rebuilt the large-file index from a listing that read an unreadable folder as empty; the next `gc` deleted its files. Fixed: an unreadable folder stops the rebuild, and the rebuilt index keeps `gc` off everything older. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

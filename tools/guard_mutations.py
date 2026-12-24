@@ -548,6 +548,8 @@ M = [
     ('git_remote_seafile/helper.py', '_notice_due(mask_url(self.raw_url))', '_notice_due(self.raw_url)', 'tests.test_url.TestNoticeRateLimit'),
     ('git_remote_seafile/repolog.py', "({shown(', '.join(sorted(extra)))}): ", "({', '.join(sorted(extra))}): ", 'tests.test_repolog'),
     ('git_remote_seafile/blob/cli_common.py', '    except EOFError:          # Windows reports the NUL device', '    except ImportError:          # Windows reports the NUL device', 'tests.test_overlay_cli.NobodyToAsk'),
+    ('git_remote_seafile/repair2.py', '    if entries is None:\n        raise UpgradeError(f"the folder {path} could not be read', '    if entries is None:\n        return []\n        raise UpgradeError(f"the folder {path} could not be read', 'tests.test_repair2.Repair2Tests.test_an_index_is_not_rebuilt_without_a_folder_that_cannot_be_read'),
+    ('git_remote_seafile/repair2.py', ', extra={"unread_before": [str(start)]})\n\n    def change', '\n    )\n\n    def change', 'tests.test_repair2.Repair2Tests.test_a_rebuilt_index_tells_gc_to_sweep_nothing_older_than_itself'),
 ]
 
 only = sys.argv[1:]

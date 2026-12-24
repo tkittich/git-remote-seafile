@@ -99,13 +99,14 @@ class Repair2Tests(unittest.TestCase):
         index = payload2.write_index(self.client, self.rid, REPO, head.top + 1, [])
         repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, indexes=(index,)), started_from=repolog.start_of(head))
         self.files[f"{REPO}/lists2/{self.head().state.indexes[0].name}"] = b"bad"
-        real = self.client.list_dir
+        real = self.client.list_dir_checked
 
         def without_sizes(repo_id, path, *a, **k):
-            return [{k2: v for k2, v in e.items() if k2 != "size"} if isinstance(e, dict) else e for e in real(repo_id, path, *a, **k)]
+            found = real(repo_id, path, *a, **k)
+            return found if found is None or "/payload2/" not in path else [{k2: v for k2, v in e.items() if k2 != "size" or e.get("type") == "dir"} if isinstance(e, dict) else e for e in found]
 
         before = dict(self.files)
-        with patch.object(self.client, "list_dir", without_sizes), self.assertRaises(upgrade2.UpgradeError):
+        with patch.object(self.client, "list_dir_checked", without_sizes), self.assertRaises(upgrade2.UpgradeError):
             repair2.repair(self.client, self.rid, REPO)
         self.assertEqual(self.files, before, "nothing was written")
 
@@ -126,6 +127,32 @@ class Repair2Tests(unittest.TestCase):
         repolog.commit(self.client, self.rid, REPO, lambda state: replace(state, indexes=state.indexes + (listed,)))
         del self.files[f"{REPO}/lists2/{listed.name}"]
         return listed
+
+    def folder_that_cannot_be_read(self, folder):
+        """The server answers 404 for *folder* though its parent lists it (a lagging server, or moved in the web interface a moment ago)."""
+        plain, checked = self.client.list_dir, self.client.list_dir_checked
+        at = lambda path: path.rstrip("/") == f"{REPO}/{folder}"
+        return (patch.object(self.client, "list_dir", lambda r, p, *a, **k: [] if at(p) else plain(r, p, *a, **k)),
+                patch.object(self.client, "list_dir_checked", lambda r, p, *a, **k: None if at(p) else checked(r, p, *a, **k)))
+
+    def test_an_index_is_not_rebuilt_without_a_folder_that_cannot_be_read(self):
+        """W363: the rebuilt index left the folder's files out, and the next ``gc`` deleted them as named by nothing."""
+        self.damaged_index_over((f"{'ab' * 32}-1-deadbeef", b"aaaa"), (f"{'cd' * 32}-1-cafebabe", b"bbbbbb"))
+        for folder in ("payload2/ab", "payload2"):
+            with self.subTest(folder):
+                before = dict(self.files)
+                plain, checked = self.folder_that_cannot_be_read(folder)
+                with plain, checked, self.assertRaisesRegex(upgrade2.UpgradeError, "could not be read"):
+                    repair2.repair(self.client, self.rid, REPO)
+                self.assertEqual(self.files, before, "nothing was written")
+
+    def test_a_rebuilt_index_tells_gc_to_sweep_nothing_older_than_itself(self):
+        """W363: a folder moved away altogether looks like one that was never there, so what the rebuild did not see is kept."""
+        from git_remote_seafile import gc2
+        self.damaged_index_over((f"{'ab' * 32}-1-deadbeef", b"aaaa"))
+        top = self.head().top
+        repair2.repair(self.client, self.rid, REPO)
+        self.assertGreater(gc2._unread_before(self.client, self.rid, REPO, self.head().state), top)
 
     def test_an_index_is_rebuilt_over_copies_under_new_names_and_the_old_objects_are_untouched(self):
         """Second review round A3: a repair never names a file that exists but that no entry names (its delete may be on its way)."""
