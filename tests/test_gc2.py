@@ -692,6 +692,22 @@ class FullTests(unittest.TestCase):
         dst = self.work / f"clone2-{self.tag}"
         run_git(["clone", URL, str(dst)], self.work, self.env)
 
+    def test_nothing_is_moved_while_a_branch_cannot_be_read_to_the_end(self):
+        """W365: the walk stopped at the gap, so the branch's older history looked unused and was moved aside, to be deleted a month later."""
+        from dataclasses import replace
+        for name in ("b.txt", "c.txt"):
+            commit_file(self.src, name, name + "\n", name, self.env)
+            run_git(["push", "origin", "main"], self.src, self.env)
+        head = self.head()
+        middle = head.state.packs[-2].name
+        repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, packs=tuple(p for p in s.packs if p.name != middle), broken=("refs/heads/main",)),
+                       started_from=repolog.start_of(head))
+        before = self.head().seq
+        report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+        self.assertEqual(report.moved, 0)
+        self.assertTrue(any("cannot be read to the end" in note for note in report.notes), report.notes)
+        self.assertEqual(self.head().seq, before, "no entry was written")
+
     def test_when_every_object_is_reached_nothing_changes(self):
         gc2.gc(self.client, self.rid, REPO, full_run=True)
         before = len(self.head().state.retired)

@@ -154,6 +154,30 @@ class Repair2Tests(unittest.TestCase):
         repair2.repair(self.client, self.rid, REPO)
         self.assertGreater(gc2._unread_before(self.client, self.rid, REPO, self.head().state), top)
 
+    def test_repair_stops_if_a_cleanup_took_a_pack_it_counted_on(self):
+        """W364: only the damaged packs were looked for in the parent, and a ``gc --full`` in between had moved the older history aside."""
+        from dataclasses import replace
+        self.lose_the_newest_pack()
+        real = lists2.write_lists
+
+        def cleanup_meanwhile(*args, **kwargs):
+            written = real(*args, **kwargs)
+            head = self.head()
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, packs=s.packs[1:]), started_from=repolog.start_of(head))
+            return written
+
+        with patch.object(repair2.lists2, "write_lists", cleanup_meanwhile), patch("os.getcwd", return_value=str(self.src)):
+            before = os.environ.get("GIT_DIR")
+            os.environ["GIT_DIR"] = str(self.src / ".git")
+            try:
+                with self.assertRaisesRegex(upgrade2.UpgradeError, "run repair again"):
+                    repair2.repair(self.client, self.rid, REPO)
+            finally:
+                if before is None:
+                    del os.environ["GIT_DIR"]
+                else:
+                    os.environ["GIT_DIR"] = before
+
     def test_an_index_is_rebuilt_over_copies_under_new_names_and_the_old_objects_are_untouched(self):
         """Second review round A3: a repair never names a file that exists but that no entry names (its delete may be on its way)."""
         from git_remote_seafile import payload2

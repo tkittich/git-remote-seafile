@@ -550,58 +550,67 @@ M = [
     ('git_remote_seafile/blob/cli_common.py', '    except EOFError:          # Windows reports the NUL device', '    except ImportError:          # Windows reports the NUL device', 'tests.test_overlay_cli.NobodyToAsk'),
     ('git_remote_seafile/repair2.py', '    if entries is None:\n        raise UpgradeError(f"the folder {path} could not be read', '    if entries is None:\n        return []\n        raise UpgradeError(f"the folder {path} could not be read', 'tests.test_repair2.Repair2Tests.test_an_index_is_not_rebuilt_without_a_folder_that_cannot_be_read'),
     ('git_remote_seafile/repair2.py', ', extra={"unread_before": [str(start)]})\n\n    def change', '\n    )\n\n    def change', 'tests.test_repair2.Repair2Tests.test_a_rebuilt_index_tells_gc_to_sweep_nothing_older_than_itself'),
+    ('git_remote_seafile/repair2.py', 'if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:', 'if False:', 'tests.test_repair2.Repair2Tests.test_repair_stops_if_a_cleanup_took_a_pack_it_counted_on'),
+    ('git_remote_seafile/gc2.py', '"--missing=print", "--stdin"', '"--missing=allow-any", "--stdin"', 'tests.test_gc2.FullTests.test_nothing_is_moved_while_a_branch_cannot_be_read_to_the_end'),
+    ('git_remote_seafile/blob/overlay_put.py', '                    self.cache.note_layers({layer.id})', '                    pass', 'tests.test_overlay_lost_layer.LostLayer.test_the_loss_of_the_layer_just_put_is_noticed'),
 ]
 
-only = sys.argv[1:]
-problems: list[str] = []
-for n, (path, old, new, test, *flags) in enumerate(M):
-    if only and str(n) not in only:
-        continue
-    if not os.path.exists(path):
-        print(n, "STALE: the file is gone (remove the row)", path)
-        problems.append(f"{n} stale")
-        continue
-    src = open(path, encoding="utf-8", newline="").read()
-    raw = src.replace("\r\n", "\n")
-    if raw.count(old) == 0 and os.path.basename(path) == "client.py":          # client.py was split into parts (client_credentials, client_files, ...): follow the guard
-        moved = [os.path.join(os.path.dirname(path), f) for f in sorted(os.listdir(os.path.dirname(path))) if f.startswith("client_") and f.endswith(".py")]
-        homes = [m for m in moved if open(m, encoding="utf-8", newline="").read().replace("\r\n", "\n").count(old) == 1]
-        if len(homes) == 1:
-            path = homes[0]
-            src = open(path, encoding="utf-8", newline="").read()
-            raw = src.replace("\r\n", "\n")
-            print(n, "moved to", path)
-    if raw.count(old) != 1:
-        print(n, "STALE: the pattern matches", raw.count(old), "times, need 1:", old[:60])
-        problems.append(f"{n} stale")
-        continue
-    try:
-        open(path, "w", encoding="utf-8", newline="").write(raw.replace(old, new))
-        try:
-            r = subprocess.run([sys.executable, "-m", "unittest", test], capture_output=True, text=True, timeout=60 if "hangs" in flags else 300)
-        except subprocess.TimeoutExpired:          # without the guard the code loops for ever (a row that says so), or something else is stuck
-            print(n, "RED (hang, reviewed)" if "hangs" in flags else "TIMEOUT: the guard may not be what failed", test.split(".")[-1][:70])
-            if "hangs" not in flags:
-                problems.append(f"{n} timeout")
+def main() -> None:
+    only = sys.argv[1:]
+    problems: list[str] = []
+    for n, (path, old, new, test, *flags) in enumerate(M):
+        if only and str(n) not in only:
             continue
-        tail = [l for l in (r.stderr or "").splitlines() if l.startswith(("OK", "FAILED"))]
-        red = r.returncode != 0
-        errored = red and bool(tail) and "errors=" in tail[0] and "failures=" not in tail[0]
-        other_platform = ("posix" in flags and os.name == "nt") or ("nt" in flags and os.name != "nt")
-        if red and not errored:
-            label = "RED"
-        elif red:
-            # The mutation made the code raise where the test is not looking: only a row that says so (error_ok) counts.
-            label = "RED (error, reviewed)" if "error_ok" in flags else "ERROR: the guard may not be what failed"
-            if "error_ok" not in flags:
-                problems.append(f"{n} error")
-        elif other_platform or ("skipped" in (tail[0] if tail else "")):
-            label = "SKIPPED (another platform)" if other_platform else "SKIPPED"
-        else:
-            label = "GREEN <-- survived"
-            problems.append(f"{n} survived")
-        print(n, label, test.split(".")[-1][:70], tail[:1])
-    finally:
-        open(path, "w", encoding="utf-8", newline="").write(src)
-print("problems:", problems or "none")
-sys.exit(1 if problems else 0)
+        if not os.path.exists(path):
+            print(n, "STALE: the file is gone (remove the row)", path)
+            problems.append(f"{n} stale")
+            continue
+        src = open(path, encoding="utf-8", newline="").read()
+        raw = src.replace("\r\n", "\n")
+        if raw.count(old) == 0 and os.path.basename(path) == "client.py":          # client.py was split into parts (client_credentials, client_files, ...): follow the guard
+            moved = [os.path.join(os.path.dirname(path), f) for f in sorted(os.listdir(os.path.dirname(path))) if f.startswith("client_") and f.endswith(".py")]
+            homes = [m for m in moved if open(m, encoding="utf-8", newline="").read().replace("\r\n", "\n").count(old) == 1]
+            if len(homes) == 1:
+                path = homes[0]
+                src = open(path, encoding="utf-8", newline="").read()
+                raw = src.replace("\r\n", "\n")
+                print(n, "moved to", path)
+        if raw.count(old) != 1:
+            print(n, "STALE: the pattern matches", raw.count(old), "times, need 1:", old[:60])
+            problems.append(f"{n} stale")
+            continue
+        try:
+            open(path, "w", encoding="utf-8", newline="").write(raw.replace(old, new))
+            try:
+                r = subprocess.run([sys.executable, "-m", "unittest", test], capture_output=True, text=True, timeout=60 if "hangs" in flags else 300)
+            except subprocess.TimeoutExpired:          # without the guard the code loops for ever (a row that says so), or something else is stuck
+                print(n, "RED (hang, reviewed)" if "hangs" in flags else "TIMEOUT: the guard may not be what failed", test.split(".")[-1][:70])
+                if "hangs" not in flags:
+                    problems.append(f"{n} timeout")
+                continue
+            tail = [l for l in (r.stderr or "").splitlines() if l.startswith(("OK", "FAILED"))]
+            red = r.returncode != 0
+            errored = red and bool(tail) and "errors=" in tail[0] and "failures=" not in tail[0]
+            other_platform = ("posix" in flags and os.name == "nt") or ("nt" in flags and os.name != "nt")
+            if red and not errored:
+                label = "RED"
+            elif red:
+                # The mutation made the code raise where the test is not looking: only a row that says so (error_ok) counts.
+                label = "RED (error, reviewed)" if "error_ok" in flags else "ERROR: the guard may not be what failed"
+                if "error_ok" not in flags:
+                    problems.append(f"{n} error")
+            elif other_platform or ("skipped" in (tail[0] if tail else "")):
+                label = "SKIPPED (another platform)" if other_platform else "SKIPPED"
+            else:
+                label = "GREEN <-- survived"
+                problems.append(f"{n} survived")
+            print(n, label, test.split(".")[-1][:70], tail[:1])
+        finally:
+            open(path, "w", encoding="utf-8", newline="").write(src)
+    print("problems:", problems or "none")
+    sys.exit(1 if problems else 0)
+
+
+# Every row rewrites a source file while it runs: importing this module must do nothing (W367).
+if __name__ == "__main__":
+    main()

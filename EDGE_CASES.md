@@ -941,6 +941,10 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W361 | FR-M3 (I) · Fifth review · an sfblob question answered by the NUL device on Windows ended in a traceback. Fixed: no answer is a no. | Fixed. |
 | W362 | FR-M4 (I) · Fifth review · wording that could not be followed: run `sfblob upgrade` once more (does nothing: `--name-all`), `migrate` in the guide, wrong RUNBOOK section numbers, and a lock-out note that restored the branches from the older copy. Fixed. | Fixed. |
 | W363 | FR-L1 (A) · Listing audit · `repair` rebuilt the large-file index from a listing that read an unreadable folder as empty; the next `gc` deleted its files. Fixed: an unreadable folder stops the rebuild, and the rebuilt index keeps `gc` off everything older. | Fixed. |
+| W364 | FR-C1 (A) · Concurrency audit · `repair` said it had repaired after a `gc --full` running at the same time moved aside the history it counted on. Fixed: it stops and asks for a rerun. | Fixed. |
+| W365 | FR-C2 (A) · Concurrency audit · `gc --full` moved aside, to be deleted, the older history of a branch recorded as broken. Fixed: nothing is moved while a branch cannot be read to the end. | Fixed. |
+| W366 | FR-F1 (A) · File-store audit · the machine that made a `put` did not remember its own record; if it vanished, `free` could delete the bytes unnoticed. Fixed. | Fixed. |
+| W367 | FR-T1 (H) · Importing `tools/guard_mutations.py` ran it, rewriting source files; stopping it left one mutated. Fixed: it runs only as a program. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

@@ -479,6 +479,12 @@ def _sweep_large_files(client: SeafileClient, repo_id: str, base: str, state: "r
             report.swept += 1
 
 
+def _cannot_tell_what_is_unused(broken: "list[str]") -> str:
+    named = f" ({', '.join(broken[:3])}{' and more' if len(broken) > 3 else ''})" if broken else ""
+    return (f"a branch or tag cannot be read to the end{named}, so nothing was moved: what is older than the gap could not be told from what nothing uses. "
+            "Run 'git-remote-seafile repair <url>' in a clone that has it, or delete that branch, then run gc --full again")
+
+
 def merge_small(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *, threshold: int, freeze_bytes: int,
                 max_pack_bytes: "int | None" = None, say: Callable[[str], None] = lambda text: None) -> None:
     """Merge the small packs into one: a union by object id with no reachability, so no object can drop out.
@@ -615,11 +621,15 @@ def full(client: SeafileClient, repo_id: str, repo_path: str, report: Report, *,
         sound = {n: s for n, s in state.refs.items() if n not in state.broken}
         everything = set(run_git_checked(["-C", str(walk.bare), "cat-file", "--batch-all-objects", "--batch-check=%(objectname)"], walk.env,
                                          capture_output=True, text=True).stdout.split())
-        # A broken ref keeps whatever of it exists (design 3.6.7): `repair` may need it. So every tip counts, and what is missing is allowed.
+        # A broken ref keeps whatever of it exists (design 3.6.7): `repair` may need it.
         tips = sorted(t for t in set(state.refs.values()) if t in everything)
-        reach = run_git_checked(["-C", str(walk.bare), "rev-list", "--objects", "--missing=allow-any", "--stdin"], walk.env,
+        reach = run_git_checked(["-C", str(walk.bare), "rev-list", "--objects", "--missing=print", "--stdin"], walk.env,
                                 input="\n".join(tips) + "\n", capture_output=True, text=True)
-        live = {line.split()[0] for line in git_util.lines(reach.stdout) if line.strip()}
+        walked = [line.split()[0] for line in git_util.lines(reach.stdout) if line.strip()]
+        if len(tips) < len(set(state.refs.values())) or any(name.startswith("?") for name in walked):          # past a gap, "unused" and "older than the gap" look the same (W365)
+            report.note(_cannot_tell_what_is_unused(sorted(state.broken)))
+            return
+        live = set(walked)
         unreachable = everything - live
         if not unreachable:
             say("Every object in the repository is reached by a branch or tag: nothing to move.")

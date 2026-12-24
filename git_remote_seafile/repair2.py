@@ -398,8 +398,8 @@ def repair(client: SeafileClient, repo_id: str, repo_path: str, *, dry_run: bool
             assert parent is not None
             if repolog.packs_below_floor(new_packs, parent.floor):
                 raise UpgradeError("the floor rose above a new pack while this ran (3.6.6); run repair again")
-            if not set(damaged) <= {p.name for p in parent.packs}:
-                raise UpgradeError("another repair or gc already took a damaged packfile out of use while this ran; run repair again")
+            if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:          # every pack counted on, not only the damaged ones: a `gc --full` in between moves history aside (W364)
+                raise UpgradeError("another repair or gc took a packfile out of use while this ran; run repair again")
             kept = tuple(p for p in parent.packs if p.name not in damaged)
             retired = parent.retired + lists2.retired(damaged_lists, "damaged", seq)
             # only what this run judged on the values it read: a ref someone has pushed to since is neither cleared nor marked

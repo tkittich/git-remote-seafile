@@ -21,6 +21,13 @@ def _rows() -> "list[tuple]":
 
 
 class TheRowsStillMatch(unittest.TestCase):
+    def test_importing_the_tool_changes_no_file(self):
+        """W367: it ran its rows on import, and a run stopped partway left a source file mutated."""
+        tree = ast.parse((ROOT / "tools" / "guard_mutations.py").read_text(encoding="utf-8"))
+        runs = [type(node).__name__ for node in tree.body
+                if isinstance(node, (ast.For, ast.While, ast.Try, ast.With, ast.Expr)) and not (isinstance(node, ast.Expr) and isinstance(node.value, ast.Constant))]
+        self.assertEqual(runs, [], "move it into main()")
+
     def test_every_pattern_matches_once_and_every_test_exists(self):
         problems: "list[str]" = []
         for n, (path, old, _new, test, *_flags) in enumerate(_rows()):

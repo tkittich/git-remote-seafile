@@ -865,6 +865,8 @@ class OverlayWriter:
                     previous = pending
                     continue
                 self.delete_copies(pending, written)
+                if self.cache is not None:          # its own layer too: lost before the next command read it, nobody would notice and `free` could take the bytes (W366)
+                    self.cache.note_layers({layer.id})
                 result.outcome, result.layer, result.seq = "stored", layer, seq
                 paths = [s.path for s, _, _ in hashed]
                 try:                                             # the put is stored: a failing look for a delete made during it is a note, never a failed put

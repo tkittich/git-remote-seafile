@@ -160,7 +160,7 @@ gc2.py:full | Note | stdout | a packfile could not be
 gc2.py:full | Note | stdout | a packfile does not hash
 gc2.py:full | Note | stdout | nothing was moved: {}
 gc2.py:full | Note | stdout | the live packs would not
-gc2.py:full | Note | stdout | {}
+gc2.py:full | Note | stdout | {} | x2
 gc2.py:full | Note | stdout | {} could not be read
 gc2.py:merge_small | Note | stdout | a small pack does not
 gc2.py:merge_small | Note | stdout | nothing was merged: {}

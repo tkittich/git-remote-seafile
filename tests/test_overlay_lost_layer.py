@@ -60,6 +60,16 @@ class LostLayer(_Cli):
         code, out, err = self.sf("delete", "docs/b", "--yes")
         return code != 0 and "incomplete" in out + err
 
+    def test_the_loss_of_the_layer_just_put_is_noticed(self):
+        """W366: the machine that made a layer did not remember it until it had read the store again."""
+        self.machine.cache_dir = self.work / "meta"
+        before = set(self.layers())
+        self.write("late.txt", b"the newest put")
+        self.ok("put", "late.txt")
+        (newest,) = set(self.layers()) - before
+        self.lose(newest)
+        self.assertTrue(self.locked())
+
     # -- the way out ------------------------------------------------------------------------------------------------------------------------------
     def test_a_lost_parent_is_recorded_and_the_store_works_again(self):
         self.lose(self.middle)
