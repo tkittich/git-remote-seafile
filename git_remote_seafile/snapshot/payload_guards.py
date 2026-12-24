@@ -264,9 +264,8 @@ def change_time_ns(path: Path, st: os.stat_result) -> int:
     "ctime" all unchanged and the cache vouched for the old hash (measured on
     NTFS, Python 3.14).  NTFS keeps a real change time, reachable through
     ``GetFileInformationByHandleEx(FileBasicInfo)``; it moved in the same
-    experiment.  Where it cannot be read the creation time is returned, which is
-    what the key held before -- a cache entry written then differs in this field
-    and is hashed once more, deliberately.
+    experiment.  Where it cannot be read on Windows the answer is 0, which the
+    racy-clock guards take as "this volume's change time says nothing".
     """
     from . import payload_restore
     if os.name != "nt":
@@ -299,18 +298,18 @@ def change_time_ns(path: Path, st: os.stat_result) -> int:
             str(payload_restore.extended_path(path)), 0x80, 7, None, 3, 0x02000000 | 0x00200000, None
         )
         if handle is None or handle == wintypes.HANDLE(-1).value:
-            return st.st_ctime_ns
+            return 0          # not the creation time: it never moves, and would vouch for a same-size rewrite; 0 makes the guards doubt it
         try:
             info = _Basic()
             if not kernel32.GetFileInformationByHandleEx(
                 handle, 0, ctypes.byref(info), ctypes.sizeof(info)
             ):
-                return st.st_ctime_ns
+                return 0
             return int(info.ChangeTime) * 100
         finally:
             kernel32.CloseHandle(handle)
     except Exception:
-        return st.st_ctime_ns
+        return 0
 
 
 def change_time_is_not_its_own(ctime_ns: int, mtime_ns: int) -> bool:

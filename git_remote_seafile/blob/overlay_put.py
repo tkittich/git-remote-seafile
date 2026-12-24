@@ -12,10 +12,8 @@ This is the first code that writes to a server.  It is the **core of one put**, 
 4. the witness: root listing (``oid``) -> ``pending/`` shows the file; and the top two shards of ``layers/`` and ``deletes/`` through the same root: a record there that the
    read of step 2 did not see means that read was stale, and the put starts again;
 5. **proved presence**: ``blobs/`` and each fan-out folder through the same chain; ``Store.put`` per object with that listing (never its 30-second cache);
-6. **renew inside the object loop** when half the ``ttl`` has passed on the local clock: a renewal is a new write with its own listed time; **one listed after the previous
-   file's ``expires`` is a new pending file**: witness again, recheck presence of every object (the corpus row ``renewal_trusted_after_the_old_expiry``); the old file is
-   deleted only after that;
-7. before the layer: if the local clock says the deadline is near, renew (the clock only *avoids* a write: a wrong clock costs a renewal, never a loss);
+6. the pending file is **never renewed**: its ``ttl`` (24 hours, ``settings.LEASE``) is the whole put's time, and every object is read back;
+7. before the layer: the deadline is judged by the listed time of the layer, below;
 8. write the layer and **list it**: its listed time must be at or before ``expires``; a late layer is ignored by every reader, the put starts again and deletes the late
    layer once the retry lands; a layer reported ok and not listed (or listed at another size) is written again;
 9. delete every copy of the pending file; say stored.
@@ -23,7 +21,7 @@ This is the first code that writes to a server.  It is the **core of one put**, 
 The outcome has three states: ``stored``, ``not stored`` and ``unknown`` (a write may have landed: its answer was lost and the folder does not show it yet; the pending file
 is **kept** and expires on its own).  Every other failure deletes the put's pending files by exact name.
 
-No clock decides a deadline: every deadline is judged by a **listed time** of a write-once file (the one deadline rule); the local clock decides only *when to renew*.
+No clock decides a deadline: every deadline is judged by a **listed time** of a write-once file (the one deadline rule).
 
 Not in this slice (the plan): ``delete``, ``undo``, housekeeping, the cache (``read_store`` reads every record), bindings and names, the commands.
 """

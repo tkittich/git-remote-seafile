@@ -211,7 +211,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 - **Seafile limits an account to 3,000 requests a minute**, shared by all its machines. A big job is slowed to that rate, not stopped.
 - **Bringing an object back from the trash** reads only the newest 10,000 deleted items.
 - **Very large files:** uploads were tried to 5 GiB; much larger files are untried.
-- **One `put` has 24 hours.** A `put` that takes longer stores nothing that counts (it says so), and `free` elsewhere may delete what it uploaded: put a very large tree in several parts.
+- **One `put` has 24 hours.** A `put` that takes longer starts again, and stores nothing if someone else put or deleted one of those names meanwhile (it says so); `free` elsewhere may delete what it uploaded in between: put a very large tree in several parts.
 
 **Who can free space**
 - **Only the library's owner frees bytes.** On Seafile CE an account with a read-write share can `put`, `delete` and `get`, but nothing is ever freed from that account. On Seafile Professional a non-owner is refused writes, and department (group-owned) libraries are refused.

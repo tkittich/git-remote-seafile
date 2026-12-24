@@ -29,6 +29,17 @@ def _delete_paths(m: Machine, entry: dict[str, Any], view: dict[str, Any], folde
     return paths
 
 
+def _under(view: "dict[str, Any]", paths: "list[str]") -> "dict[str, Any]":
+    return {x: v for x, v in view.items() if any(x == t or x.startswith(t + "/") for t in paths)}
+
+
+def _ask_to_delete(m: Machine, writer: Any, view: "dict[str, Any]", paths: "list[str]", question: str, yes: bool) -> None:
+    """Ask, then look again: the delete hides what is there when it is written, not what was asked about."""
+    _ask(m, question, yes)
+    if paths and not yes and _under(writer.read_store().reading()[0], paths) != _under(view, paths):
+        raise Refusal("changed", "what you named changed while the question was open, so nothing was deleted", "run the same command again")
+
+
 def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     sess = open_session(m, args.store)
     name, entry, store = sess.name, sess.entry, sess.store
@@ -59,7 +70,7 @@ def cmd_delete(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if args.dry_run:
         p.result({"store": name, "paths": paths, "layers": layers, "dry_run": True, "freed_bytes": freed})
         return 0
-    _ask(m, f"store {name}: {plan}?", bool(args.yes))
+    _ask_to_delete(m, writer, view, paths, f"store {name}: {plan}?", bool(args.yes))
     try:
         done = overlay_ops.delete(writer, paths=paths, layers=layers, machine=m.label)
     except overlay_ops.OpsRefusal as exc:

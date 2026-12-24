@@ -1,9 +1,6 @@
-"""The commands of the overlay store (BLOB_FOR_A_PERSON.md section 3, draft 12; names: BLOB_NAMES.md).  **First slice: ``init``, ``root``, ``put``, ``get``, ``ls``**: what ``put X`` then ``get X`` needs.
-``delete``, ``undo``, ``status``, ``config`` and ``verify`` follow (they write delete and undo records and read the housekeeper's state).
+"""The commands of the overlay store (BLOB_FOR_A_PERSON.md section 3, draft 12; names: BLOB_NAMES.md).
 
-It is **not yet the default** ``sfblob``: 0.11's verbs keep their meaning in ``cli.py`` until the release switches (the new verbs replace ``put``/``get``/``ls``/``status`` and the 0.11 ones move under ``raw``).
-It is reachable as ``python -m git_remote_seafile.blob.overlay_cli`` and every effect on the machine goes through a ``Machine`` (home, shell flavor, config folder, how a store is opened), so the
-tests run the real commands on the stub with no network and no real home folder.
+These are ``sfblob``'s commands.  Every effect on the machine goes through a ``Machine`` (home, shell flavor, config folder, how a store is opened), so the tests run the real commands on the stub with no network and no real home folder.
 
 Refusals are ``Refusal(code, reason, hint, exit_code)``: plain output is ``Error: <reason>`` and ``Hint: <hint>`` (the hint is a command that works), ``--json`` is one document with ``"schema": 1``
 and ``"ok": false``.  Exit codes: 0 done, 1 a refusal, 2 a usage error, 4 a part of a ``get`` could not be restored."""

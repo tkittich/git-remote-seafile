@@ -59,6 +59,19 @@ class TheDeleteAndUndo(_Cli):
         self.assertIn("Hint: run it again with --yes", err)
         self.assertEqual(self.sf("delete", "a.txt", "--yes")[0], 0)
 
+    def test_a_file_put_into_the_folder_while_the_question_is_open_is_not_deleted(self):
+        self.put("docs/a.txt")
+
+        def answer(_question):
+            self.put("docs/b.txt", b"arrived meanwhile")
+            return True
+
+        self.machine.confirm = answer
+        code, _o, err = self.sf("delete", "docs")
+        self.assertEqual(code, 1)
+        self.assertIn("changed while the question was open", err)
+        self.assertEqual(sorted(self.view()), ["docs/a.txt", "docs/b.txt"])
+
     def test_undo_brings_it_back_and_get_restores_it(self):
         f = self.put("docs/a.txt", b"back to life")
         f.unlink()

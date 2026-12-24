@@ -989,6 +989,8 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W409 | WT5 (F) · New-user walk-through · `git push` into an `sfblob` store was accepted, and `doctor` suggested it. Fixed: both refuse a folder holding the store marker, before anything is written. | Fixed. |
 | W410 | WT6/WT7 (D) · New-user walk-through · no documented repair of a damaged large file or store object, and the store guide promised that any deleted object is brought back from the trash. Fixed: the steps are printed and written, the promise narrowed. | Fixed. |
 | W411 | WT-low (D) · New-user walk-through · `login` with input from `NUL` waited for ever on Windows; `doctor` sent a snapshot vault to `git clone`, which leaves out the large files; `get --at` said a file was not in the store; `repair` said objects came from this clone when they came from retired packs; dead link and stray text in the guides. Fixed. | Fixed. |
+| W412 | H8 (D) · a file whose change time Windows would not give was keyed by its creation time, which never moves, so a same-size rewrite with the time put back was vouched for. Fixed: 0, which the racy-clock guards doubt. | Fixed. |
+| W413 | FS-del (B) · `sfblob delete FOLDER` hid files another run put there while the question was open. Fixed: the names are read again after the answer, and a change refuses. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

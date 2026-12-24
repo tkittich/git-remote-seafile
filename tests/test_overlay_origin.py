@@ -34,6 +34,7 @@ class TheGuard(unittest.TestCase):
         a = layer(1, [], 100)
         b = layer(2, [a[2]], 10_000)
         self.assertEqual(verdict((a, 500), (b, 600)), "refuse")
+        self.assertIn("listed after its expires", ov.load([(made[0], at, made[1]) for made, at in ((a, 500), (b, 600))]).verdict(None)[1])
 
     def test_a_born_late_layer_is_nobodys_parent_and_refuses_nothing(self):
         late = layer(1, [], 100)

@@ -792,6 +792,10 @@ makes the contrast real rather than assumed.
 machine gives new files (often `0644` and `0755`): set them again before using
 keys. A vault on a volume without permission bits keeps none, and a run says so.
 
+A file rewritten in the instant between the run staging it and recording its time
+is stored with the old bytes and the new time. The next run sees the difference
+and stores the new bytes.
+
 **A vault on a share used by two machines keeps a crashed run's lock.** The
 vault lock (`seafile-snapshot.lock` in the vault's git directory) is reclaimed
 when its holder is dead *on the same host*; another host cannot tell a dead
