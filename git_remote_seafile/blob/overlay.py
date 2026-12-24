@@ -31,7 +31,7 @@ CLOCK_SANITY = 6 * 3600
 _FOLDER = {"layer": "layers", "pending": "pending", "delete": "deletes", "undo": "deletes", "setting": "settings"}
 
 
-_AN_ID = re.compile(r"[0-9a-f]{64}")
+AN_ID = re.compile(r"[0-9a-f]{64}")
 
 class UnknownLayer(ValueError):
     """``--at ID`` named a layer that is not a valid layer of this store (unknown, or listed after its deadline)."""
@@ -172,7 +172,7 @@ class Store:
     def unreadable_names(self) -> bool:
         """A file that may be a record, unread: its name carries a record id.  A stray ``desktop.ini`` names nothing, and stops freeing only (``verdict``).
         Invalid replicas with a valid sibling are already excluded by load."""
-        return any(path.startswith(("layers/", "deletes/")) and _AN_ID.search(path) for path, _size, _listed in self.invalid_files)
+        return any(path.startswith(("layers/", "deletes/")) and AN_ID.search(path) for path, _size, _listed in self.invalid_files)
 
     def given_up(self) -> "set[str]":
         """Layer ids a person recorded as lost (``status --repair``, W303): a ``lost`` setting names each.  Reading and writing go on without them; freeing does not."""

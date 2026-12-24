@@ -237,7 +237,7 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
 def _losses(p: Printer, writer: OverlayWriter, st: Any, ours: "list[dict[str, Any]]", left: "list[dict[str, Any]]") -> "tuple[set[str], list[str], set[str]]":
     """What the repair would record as lost, which of it is proved (not only remembered) and which has its damaged file here, with a line for every file that is left alone."""
     valid = {x.id for x in st.valid_layers()}
-    copies = {x["path"]: found[0] for x in left if x["path"].startswith("layers/") for found in [ov._AN_ID.findall(x["path"])] if found and found[0] not in valid}          # renamed or conflicted
+    copies = {x["path"]: found[0] for x in left if x["path"].startswith("layers/") for found in [ov.AN_ID.findall(x["path"])] if found and found[0] not in valid}          # renamed or conflicted
     for x in left:
         if x["path"] in copies:
             p.note(f"Note: {x['path']} looks like a copy of layer {copies[x['path']][:12]}: do not delete it, rename it back in the library's web interface")
