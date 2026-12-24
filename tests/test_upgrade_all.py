@@ -5,6 +5,7 @@ from __future__ import annotations
 import pathlib
 import sys
 import unittest
+from unittest import mock
 from unittest.mock import patch
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -13,7 +14,9 @@ import format1  # noqa: E402
 from e2e_harness import commit_file, init_repo, run_git, run_helper  # noqa: E402
 from test_upgrade2 import REPO, URL, UpgradeCase  # noqa: E402
 
-from git_remote_seafile import doctor2, repolog, upgrade2, upgrade_all  # noqa: E402
+from git_remote_seafile import backup, doctor2, repolog, upgrade2, upgrade_all  # noqa: E402
+from git_remote_seafile.client import SeafileClient  # noqa: E402
+
 
 ALL = "seafile://testlib"
 OTHER = "/team/other"
@@ -148,6 +151,24 @@ class WhatGoesWrongInTheMiddle(TwoRepositories):
             failed, said = self.run_all()
         self.assertEqual(failed, 2)
         self.assertIn("was converted and then did not check: it has no log after the upgrade", said)
+
+
+class AFolderThatCannotBeRead(TwoRepositories):
+    def test_a_listed_folder_that_answers_not_found_stops_the_search(self):
+        """W384: its repository was left out, not named as skipped, and the exit code was 0."""
+        real = SeafileClient.list_dir_checked
+        for gone in (OTHER, f"{OTHER}/objects"):
+            with self.subTest(gone=gone), mock.patch.object(SeafileClient, "list_dir_checked", lambda c, rid, p, gone=gone, **kw: None if p == gone else real(c, rid, p, **kw)):
+                with self.assertRaisesRegex(upgrade2.UpgradeError, "could not be read"):
+                    upgrade_all.find(self.client, self.rid)
+
+
+class AnEmptyCopy(UpgradeCase):
+    def test_a_folder_that_lists_nothing_is_not_copied_and_marked_complete(self):
+        """W385."""
+        with mock.patch.object(backup, "tree", return_value={}), self.assertRaisesRegex(backup.BackupError, "nothing to copy"):
+            backup.copy(self.client, self.rid, REPO, say=lambda line: None)
+        self.assertEqual(backup.copies(self.client, self.rid, REPO), [])
 
 
 if __name__ == "__main__":

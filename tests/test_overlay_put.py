@@ -8,6 +8,7 @@ import sys
 import threading
 import unicodedata
 import unittest
+from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
@@ -400,6 +401,21 @@ class TheRetriedUpload(_WithAWriter):
         self.assertEqual(len(ov.load([(c, 1, data) for c in w2.copies]).pending), 1)
         self.writer.delete_copies(w2)
         self.assertEqual(self.writer.read_store().pending, [])
+
+
+class AStoreThatIsNoLongerThere(_WithAWriter):
+    def test_put_does_not_start_a_new_store_where_this_machine_had_one(self):
+        """W383: the folder was renamed in the web interface, and the next ``put`` made a nearly empty store under the old name."""
+        cache = mock.Mock()
+        cache.seen_layers.return_value = (3, {"a", "b", "c"})
+        writer = op.OverlayWriter(self.store, "m1", ttl=100, now=lambda: 1000.0)
+        writer.cache = cache
+        for name in list(self.files()):
+            del self.stub.files[self.rid][name]
+        self.store._marker_checked = False
+        with self.assertRaisesRegex(StoreError, "holds no store now"):
+            writer.put([self.spec])
+        self.assertEqual(self.files(), {})
 
 
 if __name__ == "__main__":

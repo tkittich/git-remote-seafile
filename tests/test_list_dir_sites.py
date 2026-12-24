@@ -60,7 +60,6 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ('snapshot/placement.py', 'probe_link'): (2, 'made'),
     ('snapshot/placement.py', 'sweep_probe_debris'): (1, 'nothing'),
     ('upgrade2.py', '_just_pushed'): (1, 'nothing'),
-    ('upgrade_all.py', 'find'): (2, 'nothing'),
 }
 
 

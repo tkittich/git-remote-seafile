@@ -571,6 +571,10 @@ M = [
     ('git_remote_seafile/repair2.py', '    candidates = {prefix: _one_of_each(names) for prefix, names in candidates.items()}\n', '', 'tests.test_repair2.Repair2Tests.test_copies_a_killed_rebuild_left_are_not_copied_again'),
     ('git_remote_seafile/upgrade2.py', ' or any(i not in state.indexes for i in head.state.indexes):', ':', 'tests.test_upgrade2.TakeInGuards.test_a_take_in_writes_nothing_if_a_cleanup_replaced_the_indexes_meanwhile'),
     ('git_remote_seafile/blob/overlay_put.py', '                    _refuse_to_cover_newer_work(st, first_seq, hashed)\n', '                    pass\n', 'tests.test_overlay_put.TheLostAndCutWrites.test_a_late_put_does_not_land_on_top_of_what_others_did_meanwhile'),
+    ('git_remote_seafile/blob/gcreport.py', 'if folder in at_root else', 'if False else', 'tests.test_overlay_migrate.TheMigration.test_a_blobs_folder_that_cannot_be_listed_stops_the_upgrade_before_it_locks_the_store'),
+    ('git_remote_seafile/blob/overlay_put.py', 'known=self.cache is not None and self.cache.seen_layers()[0] > 0', 'known=False', 'tests.test_overlay_put.AStoreThatIsNoLongerThere'),
+    ('git_remote_seafile/upgrade_all.py', 'upgrade2._listed(client, repo_id, f"{folder}/objects")', 'client.list_dir(repo_id, f"{folder}/objects", fresh=True)', 'tests.test_upgrade_all.AFolderThatCannotBeRead'),
+    ('git_remote_seafile/backup.py', '    if not before:          # an empty copy', '    if False:          # an empty copy', 'tests.test_upgrade_all.AnEmptyCopy'),
 ]
 
 def main() -> None:

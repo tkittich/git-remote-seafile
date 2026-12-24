@@ -138,6 +138,17 @@ class TheMigration(_Old):
         self.assertEqual(sorted(p.read_bytes() for p in dest.rglob("sha256-*")), [b"alpha", b"bravo"])
         self.assertTrue(any(c[:12] in line for line in self.ok("ls", "migrated/_unpinned").splitlines()))
 
+    def test_a_blobs_folder_that_cannot_be_listed_stops_the_upgrade_before_it_locks_the_store(self):
+        """W382: read as empty, nothing was named and the store was then locked."""
+        self.old_put("a.txt", b"alpha")
+        from git_remote_seafile.blob.store import Store
+        real = Store._list_or_none
+        with mock.patch.object(Store, "_list_or_none", lambda s, path, **kw: None if path.endswith("/blobs") else real(s, path, **kw)):
+            code, out, err = self.sf("upgrade")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("nothing is decided", out + err)
+        self.assertNotIn("migrated", self.ok("ls"))
+
     def test_the_pins_are_not_touched_so_a_0_11_client_still_works(self):
         a = self.old_put("a.txt", b"alpha")
         pins.write(self.store, "trip", [refs.parse("sha256:" + a)])

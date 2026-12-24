@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from . import pins
 from .store import MARKER
@@ -54,13 +54,19 @@ def scan(store: "Store") -> Report:
         report.pins[name] = len({r.hex for r in wanted})          # as ``pin ls`` counts: a reference named twice is one
         report.pinned.update(r.hex for r in wanted)
     # D2: whatever else is in the store's own folders is reported once and left alone.
+    at_root: "set[str]" = set()
     for entry in store._list(store.root or "/"):
         name = str(entry.get("name", ""))
+        at_root.add(name)
         if name in _NEWER_ROOT:
             report.newer.append(name)
         elif name not in ("blobs", "pins", MARKER) and not _MARKER_COPY.fullmatch(name):
             report.foreign.append(name)
-    for entry in store._list(f"{store.root}/pins"):
+
+    def of(folder: str) -> "list[dict[str, Any]]":          # a folder the root listed is never read as empty: ``upgrade`` would name no file and then lock the store (W382)
+        return store._list_listed(f"{store.root}/{folder}") if folder in at_root else store._list(f"{store.root}/{folder}")
+
+    for entry in of("pins"):
         name = str(entry.get("name", ""))
         if entry.get("type") != "dir":
             report.foreign.append(f"pins/{name}")
@@ -68,7 +74,7 @@ def scan(store: "Store") -> Report:
             for inner in store._list_listed(f"{store.root}/pins/{name}"):
                 if inner.get("type") == "dir":
                     report.foreign.append(f"pins/{name}/{inner.get('name', '')}")
-    for fan in sorted(store._list(f"{store.root}/blobs"), key=lambda e: str(e.get("name", ""))):
+    for fan in sorted(of("blobs"), key=lambda e: str(e.get("name", ""))):
         fan_name = str(fan.get("name", ""))
         if fan.get("type") != "dir" or not _FANOUT.fullmatch(fan_name):
             report.foreign.append(f"blobs/{fan_name}")

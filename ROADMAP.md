@@ -122,6 +122,10 @@
 | **W379** | Round 17 fix (F) | Concurrency audit · a killed index rebuild left copies that the next one copied again, doubling each time. Fixed: one of each content. | — | Open | 0.12 hold |
 | **W380** | Round 17 fix (A) | Concurrency audit · a take-in wrote its entry after a large-file cleanup had taken an object it needed out of the indexes. Fixed: it stops if an index it read is gone. | — | Open | 0.12 hold |
 | **W381** | Round 17 fix (A) | File-store audit · a `put` restarting hours later, its layer late, took a new number and landed above what others had put or deleted meanwhile. Fixed: it stops and says so. | — | Open | 0.12 hold |
+| **W382** | Round 17 fix (D) | File-store audit · a `blobs/` listing that answered not found made `sfblob upgrade` name no file and then lock the store. Fixed: a folder the root lists is never read as empty. | — | Open | 0.12 hold |
+| **W383** | Round 17 fix (A) | File-store audit · a `put` into a store renamed in the web interface started a second, nearly empty one. Fixed: a machine that has stored there refuses. | — | Open | 0.12 hold |
+| **W384** | Round 17 fix (D) | Upgrade audit · a folder `upgrade --all` could not list was left out, unnamed, with exit 0. Fixed: the search stops and says which. | — | Open | 0.12 hold |
+| **W385** | Round 17 fix (D) | Upgrade audit · a source that listed as empty gave an empty copy marked complete. Fixed: no copy, and it says so. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

@@ -87,6 +87,8 @@ def copy(client: Any, repo_id: str, folder: str, *, skip: "tuple[str, ...]" = ()
     is marked complete and raises when what was copied is not what should be kept."""
     folder = folder.rstrip("/")
     before = tree(client, repo_id, folder, skip)
+    if not before:          # an empty copy matches an empty listing, and was marked complete (W385)
+        raise BackupError(f"{folder or 'the library'} listed nothing to copy, so no copy was made: run the command again")
     parent = _places(folder, 1)[0]
     taken = {str(e["name"]) for e in _listing(client, repo_id, parent)}
     # after the highest there is, so that the newest copy always has the highest number

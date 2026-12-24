@@ -308,7 +308,7 @@ class Store:
     def _marker_names(self, entries: "list[dict[str, Any]]") -> "list[str]":
         return [str(e.get("name")) for e in entries if str(e.get("name", "")) == MARKER]
 
-    def check_root(self, *, create: bool) -> None:
+    def check_root(self, *, create: bool, known: bool = False) -> None:
         """A root is used only when it carries a store's marker; ``put`` may adopt an empty or missing folder."""
         if self._marker_checked:
             return
@@ -321,6 +321,9 @@ class Store:
                 self._read_marker()
                 self._marker_checked = True
                 return
+            if known:          # ``put`` of a machine that has stored here: a second, nearly empty store must not appear in place of one renamed or removed (W383)
+                raise StoreError(f"{self.root or '/'} holds no store now (no {MARKER}), and this machine has stored into it: if it was renamed or moved, use its new "
+                                 "address; to start a new store here on purpose, run `sfblob init <address>`")
             if not create:
                 raise StoreError(
                     f"{self.root or '/'} is not a blob store (no {MARKER}); put something in it first with `put`")
