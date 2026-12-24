@@ -313,6 +313,65 @@ class LostLayer(_Cli):
         self.assertEqual(self.writer.read_store().lost_layers(), set())
         self.assertNotIn("recorded as lost", "".join(self.sf("ls")[1:]))
 
+    # -- what the third review found: the repair deletes no layer it has not recorded --------------------------------------------------------------
+    def newest(self) -> str:
+        return sorted(self.layers(), key=lambda k: k.rsplit("/", 1)[-1])[-1]
+
+    def damage(self, key: str) -> None:
+        self.files()[key] = self.files()[key][:-1]
+        self.stub.touch(self.rid, key)
+
+    def test_a_layer_that_was_not_recorded_is_not_deleted(self):
+        """The first look can be a short transfer: nothing is recorded then, so the file has to stay."""
+        key = self.newest()
+        self.damage(key)
+        looks = iter(["it downloads short"])
+        with patch.object(cli_status, "_still_unreadable", lambda writer, found: next(looks, "")):
+            self.sf("status", "--repair", "--yes")
+        self.assertIn(key, self.files())
+        self.ok("status", "--repair", "--yes")
+        self.assertNotIn(key, self.files())
+        self.assertEqual(len(self.recorded()), 1)
+
+    def test_a_damaged_layer_with_a_copy_is_recorded_and_the_copy_is_to_be_renamed_back(self):
+        key = self.newest()
+        renamed = key + " (SFConflict a@b 2026)"
+        self.files()[renamed] = self.files()[key]
+        self.stub.touch(self.rid, renamed)
+        self.damage(key)
+        code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertIn("rename it back", out + err)
+        self.assertNotIn("Delete it", out + err)
+        self.assertEqual(len(self.recorded()), 1)
+
+    def test_the_only_copy_of_a_newest_layer_is_not_to_be_deleted(self):
+        """Nothing is built on it and no machine remembers it: it is still a record."""
+        key = self.newest()
+        self.files()[key + " (SFConflict a@b 2026)"] = self.files().pop(key)
+        self.stub.touch(self.rid, key)
+        code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertIn("rename it back", out + err)
+        self.assertNotIn("Delete it", out + err)
+
+    def test_a_damaged_layer_that_was_already_dismissed_is_just_deleted(self):
+        key = self.newest()
+        self.stub.clock = (self.stub.clock or 1000) + 400 * 86400
+        self.stub.birth[(self.rid, key)] = self.stub.clock
+        self.stub.touch(self.rid, key)
+        self.assertIn("dismissed", self.ok("status", "--repair", "--yes"))
+        self.damage(key)
+        self.ok("status", "--repair", "--yes")
+        self.assertNotIn(key, self.files())
+        self.assertEqual(self.recorded(), set())
+
+    def test_deleting_a_damaged_setting_says_it_may_have_recorded_a_loss(self):
+        key = self.newest()
+        self.damage(key)
+        self.ok("status", "--repair", "--yes")
+        setting = next(k for k in self.files() if "/settings/" in k and b'"lost"' in self.files()[k])
+        self.damage(setting)
+        self.assertIn("may have recorded a lost layer", self.ok("status", "--repair", "--yes"))
+
 
 if __name__ == "__main__":
     unittest.main()

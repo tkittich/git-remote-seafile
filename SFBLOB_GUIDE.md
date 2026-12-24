@@ -114,7 +114,9 @@ store works again, with two costs for as long as the layer is not back:
 A git-remote-seafile without this feature reads such a store as written by a newer version: it neither writes to it nor frees from it.
 
 A damaged layer is recorded even when nothing is built on it (the newest put, say): put those files again. A layer only this machine remembers is not offered: that is what a library put back on purpose looks like (`--accept-revert`). A file that is not the tool's, such as
-`desktop.ini` under `layers/` or `deletes/`, only stops freeing: delete it in the library's web interface (one whose name carries a record's id is a copy of it: rename it back instead).
+`desktop.ini` under `layers/` or `deletes/`, only stops freeing: delete it in the library's web interface (one whose name carries a record's id is a copy of it: do not delete it, rename it back).
+Two limits: a damaged record that only dismissed late puts, or a put that itself landed too late, stops freeing like any other; and if the file holding a `lost` record
+is damaged too, restore it from the library's history before `free` (the repair warns).
 
 ## 6. A library you share
 

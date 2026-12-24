@@ -184,6 +184,8 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
         return 0
     for x in ours:
         p.line(f"  unreadable: {x['path']} ({_size(x['size'])})")
+    if any(x["path"].startswith("settings/") for x in ours):
+        p.line("  a damaged setting may have recorded a lost layer: if `status` ever said one was, restore this file from the library's history before `sfblob free`")
     late = {x.id for x in st.late_layers()}
     for layer in lost:
         gone = "is damaged" if layer in damaged else "is listed too late to count" if layer in late else "is not there"
@@ -207,8 +209,14 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     if lost:
         doc["recorded"] = lost
         p.line(f"  recorded {_n(len(lost), 'layer')} as lost")
+    st = writer.read_store()
+    done_with = st.given_up() | st.replaced_layers()          # no layer file goes before what it named is recorded as lost, or was replaced
     deleted = 0
     for x in ours:
+        parsed = fmt.parse_path(x["path"])
+        if parsed is not None and parsed[0] == "layer" and parsed[2] not in done_with:
+            p.line(f"  left alone: {x['path']} (not recorded as lost: run `sfblob status --repair` again)")
+            continue
         why = _still_unreadable(writer, x)                              # read again, past every cache: a delete is not decided by one transfer
         if why:
             p.line(f"  left alone: {x['path']} ({why})")
@@ -228,16 +236,17 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
 
 def _losses(p: Printer, writer: OverlayWriter, st: Any, ours: "list[dict[str, Any]]", left: "list[dict[str, Any]]") -> "tuple[set[str], list[str], set[str]]":
     """What the repair would record as lost, which of it is proved (not only remembered) and which has its damaged file here, with a line for every file that is left alone."""
-    copies = {x["path"]: layer for x in left for layer in st.missing_layers(for_freeing=True) if layer in x["path"]}          # a renamed or conflicted copy of a missing layer
+    valid = {x.id for x in st.valid_layers()}
+    copies = {x["path"]: found[0] for x in left if x["path"].startswith("layers/") for found in [ov._AN_ID.findall(x["path"])] if found and found[0] not in valid}          # renamed or conflicted
     for x in left:
         if x["path"] in copies:
-            p.note(f"Note: {x['path']} looks like a copy of the missing layer {copies[x['path']][:12]}: rename it back in the library's web interface; it is not recorded as lost")
+            p.note(f"Note: {x['path']} looks like a copy of layer {copies[x['path']][:12]}: do not delete it, rename it back in the library's web interface")
         else:
             p.note(f"Note: {x['path']} is not a name this version knows: left alone. Delete it in the library's web interface; nothing is freed while it is there")
     looked = {x["path"]: _still_unreadable(writer, x) for x in ours}          # read again first: a file that reads after all proves no loss, in a dry run too
     reads = {parsed[2] for parsed in (fmt.parse_path(x) for x, w in looked.items() if w not in ("", "it is gone")) if parsed is not None}
     proven, lost, damaged = _gone_for_good(st, [x for x in ours if looked[x["path"]] in ("", "it is gone")])
-    lost = [x for x in lost if x not in copies.values() and x not in reads]
+    lost = [x for x in lost if x not in reads and (x in damaged or x not in copies.values())]          # a damaged one is recorded even so: its file goes
     return proven, lost, damaged & set(lost)
 
 
@@ -248,7 +257,7 @@ def _gone_for_good(st: Any, unreadable: "list[dict[str, Any]]") -> "tuple[set[st
     layers could never be recorded."""
     built_on = {parent for x in st.valid_layers() for parent in x.obj["parents"]}
     damaged = {parsed[2] for parsed in (fmt.parse_path(x["path"]) for x in unreadable) if parsed is not None and parsed[0] == "layer"}
-    damaged -= {x.id for x in st.valid_layers()} | st.given_up()
+    damaged -= {x.id for x in st.valid_layers()} | st.given_up() | st.replaced_layers()          # a replaced layer counts for nothing
     missing = st.missing_layers()
     proven = (missing & built_on) | damaged
     return proven, sorted(missing | proven if proven or st.lost_layers() else proven), damaged
