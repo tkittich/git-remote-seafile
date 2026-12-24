@@ -949,6 +949,11 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W369 | WT-2 (C) · Walk-through on a real server · a `--dry-run` as a vault's first run staged before the vault was byte-exact; later snapshots kept converted line endings and LFS pointers, and verify said byte-exact. Also in 0.10. Fixed: a preview protects the vault first, and each vault's index is rebuilt once. | Fixed. |
 | W370 | FR-D1 (D) · Design review · a folder of `payload/objects` or `objects/pack` answered "not found" once during `upgrade` was read as empty: large files recorded as lost or dropped without a word. Fixed: a folder its parent lists is never read as empty. | Fixed. |
 | W371 | FR-D2 (Q) · Design review · `init.defaultObjectFormat=sha256` in the user's settings made `upgrade`, `gc` and `repair` call every sound pack damaged. Fixed: scratch repositories name their format. | Fixed. |
+| W372 | SN-S1 (D) · Snapshot audit · git leaves out a path it will not store (`git~1`) with exit 0 when `update-index` is given it, as for the files of a nested repository: the run succeeded without the file. Fixed: the run stops and names it. | Fixed. |
+| W373 | SN-S2 (Q) · Snapshot audit · a user's `core.trustctime=false` kept a rewrite of the same size and time from being read again. Fixed: pinned for every run. | Fixed. |
+| W374 | SN-S1b (J) · Snapshot audit · a name that is not valid text inside a nested repository ended the run in a traceback. Fixed: warned and left out, as elsewhere. | Fixed. |
+| W375 | SN-S3 (S) · Snapshot audit · a top folder `.SEAFILE-PAYLOAD` was captured, then made restore refuse the whole snapshot. Fixed: capture and restore share one test. | Fixed. |
+| W376 | SN-S5 (D) · Snapshot audit · a user's files in `.seafile-payload` were left out without a word. Fixed: they are named. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

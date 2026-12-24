@@ -4729,8 +4729,6 @@ class IncrementalStagingTests(_SnapshotFixture):
         ("gitrun.py", "for dirpath, _dirnames, filenames in os.walk(path):"): "the vault's own folder",
         ("gitrun.py", "total += os.stat(os.path.join(dirpath, name)).st_size"): "the vault's own folder",
         ("vault_store.py", "with os.scandir(folder) as it:"): "the case probe near the source root (depth 64 entries)",
-        ("stage.py", "reserved = (work_tree / payload_upload.PAYLOAD_RESERVED_DIR).exists()"):
-            "a fixed name directly under the tree root",
         ("payload_restore.py", "yield from os.walk(root, onerror=onerror)"):
             "AA24: walk_long off Windows, where the path form does not matter",
         ("payload_restore.py", "for dirpath, dirnames, filenames in os.walk(long_root, onerror=onerror):"):

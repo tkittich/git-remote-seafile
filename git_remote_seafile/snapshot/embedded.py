@@ -149,7 +149,7 @@ def inline_embedded_repositories(
     The index is written with ``update-index`` rather than ``add`` because
     ``add`` goes through the same directory scan that refuses to look inside.
     """
-    from . import payload_restore
+    from . import payload_manifest, payload_restore
     links = embedded_repositories(git_dir, work_tree)
     for extra in extra_dirs or ():
         if extra not in links and not any(_one_directory(work_tree, extra, link) for link in links):
@@ -169,7 +169,10 @@ def inline_embedded_repositories(
             path for path in files
             if not stage.is_left_out(path, excludes)
             and not skipped(path)
+            and not payload_manifest.not_text(path)          # said for the whole tree by say_names_that_are_not_text; handed to git it ended the run in a traceback (W374)
         ]
+        if os.name == "nt":
+            files = leave_out_unaddressable(files, [], unreadable if unreadable is not None else [])[0]
         for start in range(0, len(files), stage._INDEX_BATCH):
             batch = files[start : start + stage._INDEX_BATCH]
             gitrun.git(

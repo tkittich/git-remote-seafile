@@ -561,6 +561,11 @@ M = [
     ('git_remote_seafile/upgrade2.py', '        raise UpgradeError(f"{folder} is listed and could not be read: run the command again")\n    return []', '        return []\n    return []', 'tests.test_upgrade2.AFolderAnsweredMissingOnceTests'),
     ('git_remote_seafile/git_util.py', 'return {**env, "GIT_DEFAULT_HASH": object_format}', 'return {**env}', 'tests.test_upgrade2.UsersDefaultObjectFormatTests'),
     ('git_remote_seafile/snapshot/payload_history.py', 'env=None if fmt is None else', 'env=None if True else', 'tests.test_upgrade2.UsersDefaultObjectFormatTests'),
+    ('git_remote_seafile/snapshot/gitrun.py', '    if args[:1] == ["update-index"]:\n        _refuse_ignored_paths(proc.stderr)\n', '', 'tests.test_snapshot_capture.SilentlyLeftOutTests.test_a_path_git_will_not_store_in_a_nested_repository_stops_the_run'),
+    ('git_remote_seafile/snapshot/gitrun.py', '("core.trustctime", "true"),', '("core.trustctime", "false"),', 'tests.test_snapshot_capture.SilentlyLeftOutTests.test_the_users_trustctime_setting_does_not_reach_a_run'),
+    ('git_remote_seafile/snapshot/embedded.py', 'and not payload_manifest.not_text(path)', 'and True', 'tests.test_snapshot_capture.SilentlyLeftOutTests.test_a_name_that_is_not_text_in_a_nested_repository_does_not_crash'),
+    ('git_remote_seafile/snapshot/stage.py', 'and not payload_manifest.is_reserved_folder(path)', 'and True', 'tests.test_snapshot_capture.ReservedFolderTests.test_another_spelling_is_left_out_with_a_warning_and_the_snapshot_restores'),
+    ('git_remote_seafile/snapshot/payload_manifest.py', '    if lost:\n        print(\n            f"\\nWarning: {len(lost)} file(s) are in', '    if False:\n        print(\n            f"\\nWarning: {len(lost)} file(s) are in', 'tests.test_snapshot_capture.ReservedFolderTests.test_a_users_file_in_it_is_named'),
 ]
 
 def main() -> None:

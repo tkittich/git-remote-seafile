@@ -286,9 +286,9 @@ def build_snapshot(
     An embedded repository is captured as its files (:func:`inline_embedded_repositories`);
     each one is appended to ``embedded_report``.
     """
-    from . import embedded, payload_guards, mtimes, payload_manifest, payload_upload
+    from . import embedded, payload_guards, mtimes, payload_manifest
     prewrite.release_links_that_became_files(git_dir, work_tree)
-    reserved = (work_tree / payload_upload.PAYLOAD_RESERVED_DIR).exists()
+    reserved = payload_manifest.say_reserved_folder_files(work_tree)
     # A clock probe a killed run left at the root must not be captured.
     probe_debris = any(payload_manifest.is_clock_probe_debris(p.name) for p in work_tree.glob(payload_manifest._PROBE_PREFIX + "*"))
     # Windows: git follows a junction and the walks that decide payload and
@@ -367,8 +367,7 @@ def build_snapshot(
             path for path in candidates
             if path not in excluded_set
             and not skipped(path)
-            and path != payload_upload.PAYLOAD_RESERVED_DIR
-            and not path.startswith(payload_upload.PAYLOAD_RESERVED_DIR + "/")
+            and not payload_manifest.is_reserved_folder(path)
             and not payload_manifest.is_clock_probe_debris(path)
         ]
         kept_set = set(kept)

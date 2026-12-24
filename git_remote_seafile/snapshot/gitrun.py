@@ -15,6 +15,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from .. import git_util
 from . import common
 
 
@@ -580,6 +581,7 @@ _REPO_ENV_VARS = (
 _PINNED_GIT_CONFIG = (
     ("core.fsmonitor", ""), ("core.untrackedCache", "false"),
     ("core.ignoreStat", "false"), ("core.checkStat", "default"),
+    ("core.trustctime", "true"),          # off, a rewrite of the same size that kept its time was never read again (W373)
     ("core.splitIndex", "false"), ("index.skipHash", "false"),
 )
 #: The environment the tool was started in, for the one command that is the user's own: the push of
@@ -683,6 +685,16 @@ def ask_repository(path: Path, args: list[str], *, no: "tuple[int, ...]" = (), o
                                "so the run stops; make `git -C <that folder> status` work, then run again")
 
 
+def _refuse_ignored_paths(stderr: "str | None") -> None:
+    """``update-index`` leaves out a path git will not store (``git~1``, ``.git.``), says so on stderr and exits 0: the file was missing from the snapshot and the run succeeded (W372)."""
+    ignored = [line[len("Ignoring path "):] for line in git_util.lines(stderr or "") if line.startswith("Ignoring path ")]
+    if ignored:
+        raise common.SnapshotError(
+            f"git will not store {len(ignored)} path(s), so no snapshot is made without them:\n  " + "\n  ".join(ignored[:10])
+            + (f"\n  ... and {len(ignored) - 10} more" if len(ignored) > 10 else "")
+            + "\nRename them, or leave them out on purpose with --exclude.")
+
+
 def git(
     git_dir: Path,
     work_tree: Path | None,
@@ -778,6 +790,8 @@ def git(
         expect_bytes=expect_bytes,
         live_stderr=live_stderr,
     )
+    if args[:1] == ["update-index"]:
+        _refuse_ignored_paths(proc.stderr)
     if check and proc.returncode != 0:
         detail = (proc.stderr or proc.stdout).strip()
         hint = ""

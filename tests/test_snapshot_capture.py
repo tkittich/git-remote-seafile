@@ -404,6 +404,65 @@ class PreviewFirstTests(_Fixture):
         self.assertNotIn("rebuilding the vault index", out)
 
 
+class SilentlyLeftOutTests(_Fixture):
+    """W372-W374: files of a tree left out, or left old, by a run that succeeded."""
+
+    def nested(self, rel: str) -> None:
+        self.write(f"{rel}/kept.txt")
+        for args in (("init", "-q"), ("add", "kept.txt"), ("commit", "-qm", "c")):
+            subprocess.run(["git", "-C", str(self.src / rel), "-c", "user.name=t", "-c", "user.email=t@example.invalid", *args], check=True, capture_output=True)
+
+    @unittest.skipUnless(os.name == "nt", "git refuses this name where NTFS could read it as .git")
+    def test_a_path_git_will_not_store_in_a_nested_repository_stops_the_run(self):
+        self.nested("lib")
+        self.write("lib/sub/git~1", b"mine\n")
+        rc, out, err = self.snapshot()
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("git~1", out + err)
+        rc, out, err = self.snapshot("--exclude", "git~1")
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("lib/kept.txt", self.vault_files())
+
+    @unittest.skipUnless(os.name == "nt", "a name that is not valid text is a Windows name")
+    def test_a_name_that_is_not_text_in_a_nested_repository_does_not_crash(self):
+        self.nested("lib")
+        self.write("lib/a\ud800.txt")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn("not valid text", out + err)
+        self.assertIn("lib/kept.txt", self.vault_files())
+
+    def test_the_users_trustctime_setting_does_not_reach_a_run(self):
+        from git_remote_seafile.snapshot import gitrun
+        config = self.src.parent / "untrusting"
+        config.write_text("[core]\n\ttrustctime = false\n", encoding="utf-8")
+        with unittest.mock.patch.dict(os.environ, {"GIT_CONFIG_GLOBAL": str(config)}), gitrun.pinned_git_environment():
+            said = subprocess.run(["git", "config", "--get", "core.trustctime"], check=True, capture_output=True, text=True).stdout.strip()
+        self.assertEqual(said, "true")
+
+
+class ReservedFolderTests(_Fixture):
+    """W375, W376: the folder of the tool's own records, under another spelling or holding the user's files."""
+
+    def test_another_spelling_is_left_out_with_a_warning_and_the_snapshot_restores(self):
+        self.write("keep.txt")
+        self.write(".SEAFILE-PAYLOAD/notes.txt", b"mine\n")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn(".SEAFILE-PAYLOAD/notes.txt", out)
+        self.assertNotIn(".SEAFILE-PAYLOAD/notes.txt", self.vault_files())
+        rc, out, err, into = self.restore("into")
+        self.assertEqual(rc, 0, out + err)
+        self.assertEqual((into / "keep.txt").read_bytes(), b"x\n")
+
+    def test_a_users_file_in_it_is_named(self):
+        self.write("keep.txt")
+        self.write(".seafile-payload/diary.txt")
+        rc, out, err = self.snapshot()
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn(".seafile-payload/diary.txt", out)
+
+
 class ExcludeAnchorTests(_Fixture):
     """Ported from the 0.10 line (2026-12-12)."""
 

@@ -175,6 +175,34 @@ def not_text(name: str) -> bool:
     return False
 
 
+def is_reserved_folder(rel: str) -> bool:
+    """Whether *rel* is, or is under, the folder this tool keeps its records in, by any spelling a restore takes for it.  One answer for capture and restore: capture compared the
+    name exactly and restore did not, so a ``.SEAFILE-PAYLOAD`` was snapshotted and then refused the whole restore (W375)."""
+    from . import payload_upload
+    return rel.split("/")[0].translate(_HFS_IGNORABLE).rstrip(". ").casefold() == payload_upload.PAYLOAD_RESERVED_DIR
+
+
+def say_reserved_folder_files(work_tree: Path) -> bool:
+    """Whether the source holds such a folder; warn of every file in it that this tool did not put there, since none is captured (W376)."""
+    from . import payload_restore, payload_upload
+    folders = [p for p in work_tree.iterdir() if is_reserved_folder(p.name)]
+    own = {payload_upload.PAYLOAD_MANIFEST, payload_upload.PAYLOAD_README, f"{payload_upload.PAYLOAD_RESERVED_DIR}/mtimes.json"}
+    lost: list[str] = []
+    for folder in folders:
+        for dirpath, _dirs, names in payload_restore.walk_long(str(folder)):
+            under = payload_restore.below(dirpath, str(work_tree)).replace(os.sep, "/")
+            lost += [f"{under}/{name}" for name in names if f"{under}/{name}" not in own]
+        if not folder.is_dir():
+            lost.append(folder.name)
+    if lost:
+        print(
+            f"\nWarning: {len(lost)} file(s) are in {payload_upload.PAYLOAD_RESERVED_DIR}, the folder this tool keeps its own records in, and were not captured:\n  "
+            + "\n  ".join(sorted(lost)[:10]) + (f"\n  ... and {len(lost) - 10} more" if len(lost) > 10 else "")
+            + "\nMove them elsewhere to have them captured."
+        )
+    return bool(folders)
+
+
 def path_security_problem(rel: str) -> str | None:
     """Why *rel* may never be written by a restore, or ``None``.
 
@@ -193,7 +221,7 @@ def path_security_problem(rel: str) -> str | None:
             return "is absolute or has an empty, '.' or '..' component"
         if _component_is_git(part):
             return "reaches .git"
-    if parts[0].translate(_HFS_IGNORABLE).rstrip(". ").casefold() == payload_upload.PAYLOAD_RESERVED_DIR:
+    if is_reserved_folder(parts[0]):
         return f"is inside the reserved {payload_upload.PAYLOAD_RESERVED_DIR} directory"
     return None
 

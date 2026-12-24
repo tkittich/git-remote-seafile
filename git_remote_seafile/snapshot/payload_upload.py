@@ -253,7 +253,7 @@ def find_payload_files(
     reserved_by_git: list[str] = []
     floor = _AUTO_LOWER if auto else min_size
     for size, rel in profile._walk_sizes(source, excludes):
-        if rel == PAYLOAD_RESERVED_DIR or rel.startswith(PAYLOAD_RESERVED_DIR + "/"):
+        if payload_manifest.is_reserved_folder(rel):
             continue
         if payload_manifest.looks_like_git(rel):
             reserved_by_git.append(rel)
