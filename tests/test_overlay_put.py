@@ -3,6 +3,7 @@ rule, the proved presence, the claim from names, the late layer, the cleanup (DE
 
 from __future__ import annotations
 
+import io
 import pathlib
 import sys
 import threading
@@ -436,6 +437,25 @@ class AnOvertakenPut(_WithAWriter):
         self.writer.put([self.spec], complete=("docs",))
         r = self.writer.put([self.second()], complete=("docs",))
         self.assertEqual([n for n in r.notes if "shows instead" in n], [])
+
+
+class AStoreWhoseLayersAreGone(_WithAWriter):
+    def test_a_machine_new_to_the_store_is_warned_not_told_it_is_empty(self):
+        """W398."""
+        self.writer.put([self.spec])
+        for name in [n for n in self.files() if "/layers/" in n]:
+            del self.stub.files[self.rid][name]
+        other = op.OverlayWriter(self.store, "m2", ttl=100, now=lambda: float(self.stub.clock or 0))
+        with mock.patch("sys.stderr", io.StringIO()) as err:
+            other.read_store()
+            other.read_store()
+        self.assertEqual(err.getvalue().count("lists no layer, so it reads as empty"), 1)
+
+    def test_a_new_store_is_not_warned_about(self):
+        with mock.patch("sys.stderr", io.StringIO()) as err:
+            self.writer.put([self.spec])
+            self.writer.read_store()
+        self.assertEqual(err.getvalue(), "")
 
 
 if __name__ == "__main__":

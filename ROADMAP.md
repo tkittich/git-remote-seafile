@@ -138,6 +138,9 @@
 | **W395** | Round 17 fix (D) | Handler audit · an `accounts.db` that could not be read said only that no login was found. Fixed: it is named. | — | Open | 0.12 hold |
 | **W396** | Round 17 fix (D) | Handler audit · a failed read of the verify record printed "never verified". Fixed. | — | Open | 0.12 hold |
 | **W397** | Round 17 fix (D) | Handler audit · a synced-library check that could not run was silent. Fixed: said. | — | Open | 0.12 hold |
+| **W398** | Round 17 fix (D) | File-store audit · with `layers/` moved on the web, a machine new to the store called it empty. Fixed: warned. | — | Open | 0.12 hold |
+| **W399** | Round 17 fix (D) | File-store audit · undoing a folder said it was back with a file under it still hidden, and a put's hint promised an undo past its window. Fixed: said. | — | Open | 0.12 hold |
+| **W400** | Round 17 fix (D) | File-store audit · `get` said only "not in the store" for an object deleted by hand and still in the trash. Fixed: it says where. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

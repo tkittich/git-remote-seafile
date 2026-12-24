@@ -587,6 +587,9 @@ M = [
     ('git_remote_seafile/client_credentials.py', '                    self._accounts_db_note = f', '                    _unused = f', 'tests.test_swallowed_errors.AnAccountsDatabaseThatCannotBeRead'),
     ('git_remote_seafile/snapshot/payload_guards.py', '        return None\n    return data if isinstance(data, dict) else None', '        return {}\n    return data if isinstance(data, dict) else None', 'tests.test_swallowed_errors.NotesThatSaidNever'),
     ('git_remote_seafile/snapshot/payload_guards.py', '        return f"Warning: could not check whether the Seafile client', '        return None and f"Warning: could not check whether the Seafile client', 'tests.test_swallowed_errors.NotesThatSaidNever'),
+    ('git_remote_seafile/blob/overlay_put.py', '        self._warn_if_layers_are_gone(st)\n', '', 'tests.test_overlay_put.AStoreWhoseLayersAreGone'),
+    ('git_remote_seafile/blob/cli_change.py', '            if still:\n                p.note', '            if False:\n                p.note', 'tests.test_overlay_cli_delete.AnUndoOfAFolderWithEarlierDeletes'),
+    ('git_remote_seafile/blob/recover.py', '    if by_hand and not back:', '    if False:', 'tests.test_overlay_reuse'),
 ]
 
 def main() -> None:

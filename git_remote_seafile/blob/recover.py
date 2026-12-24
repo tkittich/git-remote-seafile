@@ -140,6 +140,7 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
         return False
     folder = f"{store.root}/blobs/{sha[:2]}"
     hits: "list[dict]" = []
+    by_hand = False          # listed under the plain hash: deleted in the web interface, or a damaged one a put removed; a person decides (W400)
     scan_stat: "str | None" = None
     for _page in range(1, TRASH_MAX_PAGES + 1):                           # the newest first; the server answers 50 an item page whatever per_page says and does not filter by path (CE 13.0.29: a 2,000-file delete left the first 700 beyond 10 pages)
         # The next page is named by the ``scan_stat`` the last answer carried; a ``page`` number is ignored (CE 13.0.29: every page answered the first chunk, and a delete of 1,200 files in
@@ -154,13 +155,19 @@ def restore_from_trash(store: "Store", sha: str) -> bool:
             m = TOMBSTONE.match(str(i.get("obj_name", ""))) if isinstance(i, dict) else None
             if m and m.group(1) == sha and not i.get("is_dir") and i.get("commit_id"):
                 hits.append(i)
+            by_hand = by_hand or isinstance(i, dict) and str(i.get("obj_name", "")) == sha
         scan_stat = data.get("scan_stat") if isinstance(data, dict) else None
         if not (isinstance(data, dict) and data.get("more") and scan_stat):
             break
     else:                                                                # the ceiling, not the end of the trash: said, so "not found" is not read as "gone"
         sys.stderr.write(f"Note: the library's trash was read to its limit ({TRASH_MAX_PAGES * 50:,} items) without finding {sha[:12]}; it may still be deeper in the trash: restore it in the web interface\n")
         sys.stderr.flush()
-    return any(_revert_one(store, folder, sha, hit) for hit in hits[:TRASH_TRIES])        # an entry that does not hash right does not end the search
+    back = any(_revert_one(store, folder, sha, hit) for hit in hits[:TRASH_TRIES])        # an entry that does not hash right does not end the search
+    if by_hand and not back:
+        sys.stderr.write(f"Note: the library's trash holds a file named {sha[:12]}... that was deleted by hand or because it was damaged: restore `blobs/{sha[:2]}/` from the trash "
+                         "in the web interface, then `sfblob status --verify`\n")
+        sys.stderr.flush()
+    return back
 
 
 def _revert_one(store: "Store", folder: str, sha: str, hit: dict) -> bool:

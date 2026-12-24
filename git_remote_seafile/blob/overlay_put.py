@@ -33,6 +33,7 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+import sys
 import time
 import unicodedata
 from dataclasses import dataclass, field, replace
@@ -221,6 +222,7 @@ class OverlayWriter:
         self._pending_listing: "freshness.Listing | None" = None   # the ``pending/`` listing the witness proved through ``last_root`` (reused by the stale-read check, D77)
         self.hasher: "Callable[[list[Path]], dict[Path, tuple[str, int]]] | None" = None    # the sources' hashes, with a cache of what cannot have changed (BACKLOG 11n); ``None``: read every file
         self.notes: "list[str]" = []                          # what the person should be told after the put
+        self._said_no_layers = False
         self.new_objects: "dict[str, int]" = {}               # digest -> size of what this put found absent and stored
         self.status: "Callable[[str], None]" = lambda _text: None      # what the put is doing now, for a progress line
         self.uploaded = False                                  # this put uploaded at least one object
@@ -310,7 +312,22 @@ class OverlayWriter:
         st.files, st.folder_ids, st.layers_seen = files, ids, seen_before
         if self.cache is not None:
             self.cache.note_layers({x.id for x in st.valid_layers()})
+        self._warn_if_layers_are_gone(st)
         return st
+
+    def _warn_if_layers_are_gone(self, st: ov.Store) -> None:
+        """Records and objects and not one layer: ``layers/`` was moved or deleted in the web interface, and a machine new to the store read it as empty (W398).  Said, never refused:
+        a 0.11 store whose first ``put`` stopped looks the same.  A machine that remembers layers has the guard of ``put`` instead."""
+        if self._said_no_layers or st.layers or st.pending or st.layers_seen or not (st.deletes or st.setting("origin")):
+            return
+        if any(path.startswith("layers/") for path, _, _ in st.invalid_files) or st.lost_layers():
+            return
+        blobs = self.store.list_folder(f"{self.store.root}/blobs")
+        if blobs is None or not blobs.entries:
+            return
+        self._said_no_layers = True
+        sys.stderr.write("Warning: this store has records and stored objects but lists no layer, so it reads as empty: was its `layers` folder moved or deleted in the web "
+                         "interface? Restore it from the library's trash before putting anything (a store from 0.11 is read after `sfblob upgrade`).\n")
 
     def _prefetch(self, folder: str, entries: "Iterable[dict[str, Any]]") -> None:
         """Cold record reads by zip (cache stage 2): the files of *folder* whose bodies neither this writer nor the cache has, **when there are at least ``ZIP_MIN`` of them**, come in zip tasks
@@ -818,6 +835,7 @@ class OverlayWriter:
                 else:
                     st, from_held = self.read_store(), False
                     if not (st.layers or st.undos or st.too_new or st.setting("origin")):          # a new store: say when it began, before its first layer (``Store.verdict``)
+                        self._said_no_layers = True          # the origin written now is this put's own: nothing was here before it to have been moved
                         self.write_record("setting", {"v": 1, "kind": "setting", "nonce": self.token(), "seq": st.next_seq(), "name": "origin", "value": self.token(), "machine": self.machine})
                         st = self.read_store()
                 if st.too_new:                                   # a later format: read-only (an unreadable file under pending/ or settings/ only stops *freeing*)

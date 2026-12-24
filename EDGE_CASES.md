@@ -975,6 +975,9 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W395 | HA-H5 (D) · Handler audit · an `accounts.db` that could not be read said only that no login was found. Fixed: it is named. | Fixed. |
 | W396 | HA-H6 (D) · Handler audit · a failed read of the verify record printed "never verified". Fixed. | Fixed. |
 | W397 | HA-H7 (D) · Handler audit · a synced-library check that could not run was silent. Fixed: said. | Fixed. |
+| W398 | FS-F4 (D) · File-store audit · with `layers/` moved on the web, a machine new to the store called it empty. Fixed: warned. | Fixed. |
+| W399 | FS-F8 (D) · File-store audit · undoing a folder said it was back with a file under it still hidden, and a put's hint promised an undo past its window. Fixed: said. | Fixed. |
+| W400 | FS-F7 (D) · File-store audit · `get` said only "not in the store" for an object deleted by hand and still in the trash. Fixed: it says where. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

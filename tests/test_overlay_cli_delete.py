@@ -479,5 +479,20 @@ class APartialDeleteOrUndo(_Cli):
         self.assertIn("x.txt", self.writer.read_store().view_entries())
 
 
+class AnUndoOfAFolderWithEarlierDeletes(_Cli):
+    def test_it_says_what_is_still_hidden_under_it(self):
+        """W399: "back: p (1 file)", and not a word that ``p/a`` is still hidden."""
+        self.ok("init", ADDRESS)
+        self.machine.confirm = lambda q: True
+        for name in ("p/a", "p/b"):
+            self.write(name, name.encode())
+        self.ok("put", "p")
+        self.ok("delete", "p/a", "--yes")
+        self.ok("delete", "p", "--yes")
+        code, out, err = self.sf("undo", "p")
+        self.assertEqual(code, 0, err)
+        self.assertIn("made under it earlier still stands (first: p/a)", out + err)
+
+
 if __name__ == "__main__":
     unittest.main()

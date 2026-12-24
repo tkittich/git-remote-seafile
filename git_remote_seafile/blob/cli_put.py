@@ -427,7 +427,7 @@ def cmd_put(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if len(plan.skipped) > 5:
         p.note(f"Note: and {len(plan.skipped) - 5} more were skipped, as symlinks or as things that are not regular files")
     if result.hidden_by:
-        p.note(f"Warning: the layer is stored, but a delete made while this put ran hides {_n(len(result.hidden_by), 'record')} of it: sfblob undo brings it back")
+        p.note(f"Warning: the layer is stored, but a delete made while this put ran hides {_n(len(result.hidden_by), 'record')} of it: sfblob undo brings it back while its window is open (`sfblob ls --deleted`); after that, put it again")
     layer = result.layer.id if result.layer else ""
     p.line(f"layer {layer[:12]}   (the id of this put)")
     p.result({"store": name, "files": len(plan.specs), "bytes": total, "new_bytes": new_bytes, "layer": layer, "skipped": plan.skipped, "names": [s.path for s in plan.specs]})

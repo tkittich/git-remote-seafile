@@ -4,8 +4,10 @@ Run with ``unittest``, not pytest."""
 from __future__ import annotations
 
 import pathlib
+import io
 import sys
 import unittest
+import unittest.mock
 from unittest import mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
@@ -148,8 +150,10 @@ class TheTrash(_Cli):
 
     def test_a_trash_item_under_the_objects_own_name_is_never_brought_back(self):
         calls = self.serve_trash(name=self.sha)                                       # an object a put deleted because it was damaged
-        self.assertFalse(recover.restore_from_trash(self.store, self.sha))
+        with unittest.mock.patch("sys.stderr", io.StringIO()) as err:
+            self.assertFalse(recover.restore_from_trash(self.store, self.sha))
         self.assertEqual(calls, [])
+        self.assertIn("that was deleted by hand or because it was damaged", err.getvalue())          # W400: "not in the store" alone, with the bytes in the trash
 
     def test_a_reverted_file_that_does_not_hash_to_the_name_is_removed_again(self):
         self.serve_trash(payload=b"wrong!!!")
