@@ -372,6 +372,32 @@ class LostLayer(_Cli):
         self.damage(setting)
         self.assertIn("may have recorded a lost layer", self.ok("status", "--repair", "--yes"))
 
+    def test_a_copy_of_a_layer_that_is_still_there_may_be_deleted(self):
+        """Its original is at its own name (here dismissed), so there is nothing to rename it to."""
+        key = self.newest()
+        self.stub.clock = (self.stub.clock or 1000) + 400 * 86400
+        self.stub.birth[(self.rid, key)] = self.stub.clock
+        self.stub.touch(self.rid, key)
+        self.ok("status", "--repair", "--yes")
+        self.files()[key + " (SFConflict a@b 2026)"] = self.files()[key]
+        self.stub.touch(self.rid, key)
+        code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertIn("Delete it", out + err)
+        self.assertNotIn("rename it back", out + err)
+
+    def test_a_layer_left_alone_says_why_it_cannot_be_cleared(self):
+        self.damage(self.newest())
+        with patch.object(cli_status, "_still_unreadable", lambda writer, found: "it downloads short"):
+            code, out, err = self.sf("status", "--repair", "--yes")
+        self.assertIn("(it downloads short)", out)
+        self.assertNotIn("run `sfblob status --repair` again", out)
+
+    def test_deleting_a_damaged_undo_says_the_delete_applies_again(self):
+        self.ok("delete", "only.txt", "--yes")
+        self.ok("undo", "only.txt")
+        self.damage(next(k for k in self.files() if k.endswith(".undo")))
+        self.assertIn("run `sfblob undo` again", self.ok("status", "--repair", "--yes"))
+
 
 if __name__ == "__main__":
     unittest.main()

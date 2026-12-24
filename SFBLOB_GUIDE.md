@@ -117,6 +117,7 @@ A damaged layer is recorded even when nothing is built on it (the newest put, sa
 `desktop.ini` under `layers/` or `deletes/`, only stops freeing: delete it in the library's web interface (one whose name carries a record's id is a copy of it: do not delete it, rename it back).
 Two limits: a damaged record that only dismissed late puts, or a put that itself landed too late, stops freeing like any other; and if the file holding a `lost` record
 is damaged too, restore it from the library's history before `free` (the repair warns).
+The same goes for a damaged `undo`: once the repair removes it, the delete applies again, so run `undo` again before `free`.
 
 ## 6. A library you share
 

@@ -186,6 +186,8 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
         p.line(f"  unreadable: {x['path']} ({_size(x['size'])})")
     if any(x["path"].startswith("settings/") for x in ours):
         p.line("  a damaged setting may have recorded a lost layer: if `status` ever said one was, restore this file from the library's history before `sfblob free`")
+    if any(x["path"].endswith(".undo") for x in ours):
+        p.line("  a damaged undo: the delete it cancelled applies again once this file is gone, so run `sfblob undo` again before `sfblob free`")
     late = {x.id for x in st.late_layers()}
     for layer in lost:
         gone = "is damaged" if layer in damaged else "is listed too late to count" if layer in late else "is not there"
@@ -209,17 +211,22 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
     if lost:
         doc["recorded"] = lost
         p.line(f"  recorded {_n(len(lost), 'layer')} as lost")
+    return _delete_unreadable(p, writer, ours)
+
+
+def _delete_unreadable(p: Printer, writer: OverlayWriter, ours: "list[dict[str, Any]]") -> int:
+    """Delete them one by one, by exact name; how many went."""
     st = writer.read_store()
     done_with = st.given_up() | st.replaced_layers()          # no layer file goes before what it named is recorded as lost, or was replaced
     deleted = 0
     for x in ours:
-        parsed = fmt.parse_path(x["path"])
-        if parsed is not None and parsed[0] == "layer" and parsed[2] not in done_with:
-            p.line(f"  left alone: {x['path']} (not recorded as lost: run `sfblob status --repair` again)")
-            continue
         why = _still_unreadable(writer, x)                              # read again, past every cache: a delete is not decided by one transfer
         if why:
             p.line(f"  left alone: {x['path']} ({why})")
+            continue
+        parsed = fmt.parse_path(x["path"])
+        if parsed is not None and parsed[0] == "layer" and parsed[2] not in done_with:
+            p.line(f"  left alone: {x['path']} (not recorded as lost: run `sfblob status --repair` again)")
             continue
         try:
             still = _delete_by_name(writer, x["path"])
@@ -236,8 +243,8 @@ def _repair(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_run: b
 
 def _losses(p: Printer, writer: OverlayWriter, st: Any, ours: "list[dict[str, Any]]", left: "list[dict[str, Any]]") -> "tuple[set[str], list[str], set[str]]":
     """What the repair would record as lost, which of it is proved (not only remembered) and which has its damaged file here, with a line for every file that is left alone."""
-    valid = {x.id for x in st.valid_layers()}
-    copies = {x["path"]: found[0] for x in left if x["path"].startswith("layers/") for found in [ov.AN_ID.findall(x["path"])] if found and found[0] not in valid}          # renamed or conflicted
+    there = {x.id for x in st.layers}          # read from their own name: nothing to rename a copy to
+    copies = {x["path"]: found[0] for x in left if x["path"].startswith("layers/") for found in [ov.AN_ID.findall(x["path"])] if found and found[0] not in there}          # renamed or conflicted
     for x in left:
         if x["path"] in copies:
             p.note(f"Note: {x['path']} looks like a copy of layer {copies[x['path']][:12]}: do not delete it, rename it back in the library's web interface")
@@ -294,7 +301,7 @@ def _dismiss_late(m: Machine, p: Printer, doc: "dict[str, Any]", yes: bool, dry_
     require_write(store)
     for line in _only_late(st, pick):
         p.line(line)
-    after = "nothing is freed while a layer recorded as lost is not back" if st.lost_layers() else "what only they name is freed after the store's wait"
+    after = "nothing is freed while a layer recorded as lost is not back" if st.lost_layers() else "what only they name is freed after the store's wait, unless a layer is recorded as lost"
     p.line(f"  {_n(len(pick), 'late layer')} would stop being counted; {after}")
     if dry_run:
         return 0
