@@ -97,6 +97,8 @@
 | **W354** | Round 17 fix (X) | Fifth review · the advice for a damaged undo record could not be followed after the undo window. Fixed: it says to restore the file from the library's history then. | — | Open | 0.12 hold |
 | **W355** | Round 17 fix (X) | Fifth review · one damaged packfile ended `upgrade` in a traceback that did not name it, and after the upgrade blocked every push. Fixed: it is named; a take-in leaves it where it is and goes on. | — | Open | 0.12 hold |
 | **W356** | Round 17 fix (I) | Fifth review · after going back to the old version, doctor said to delete the .pre-0.12 copy that was then in use. Fixed: the note says not then. LIMIT: the tool cannot tell that the copy is in use. | — | Open | 0.12 hold |
+| **W357** | Round 17 fix (X) | Fifth review · a snapshot to a remote still in the old format uploaded every large file again on every run, then the push refused. Fixed: refused before anything is uploaded. | — | Open | 0.12 hold |
+| **W358** | Round 17 fix (I) | Fifth review · a bare `sfblob ls` listed only what came from home, which read as the whole store. Fixed: it names the other top folders. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

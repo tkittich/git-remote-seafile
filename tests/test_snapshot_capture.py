@@ -358,6 +358,19 @@ class StuckSnapshotTests(_Fixture):
         self.assertIn("sub/keep.txt", self.vault_files())
 
 
+class OldFormatRemoteTests(_Fixture):
+    def test_a_remote_still_in_the_old_format_is_refused_before_anything_is_uploaded(self):
+        """W357: every run sent every large file again and the push then refused."""
+        rid = payload.REPO_ID
+        base = "/" + self.remote.split("testlib/", 1)[1]
+        self.stub.files.setdefault(rid, {})[f"{base}/refs/heads/other"] = b"0" * 39 + b"1\n"
+        self.write("big.bin", b"x" * 5000)
+        rc, out, err = self.snapshot()
+        self.assertNotEqual(rc, 0, out + err)
+        self.assertIn("upgrade", out + err)
+        self.assertFalse([k for k in self.stub.files[rid] if "/payload2/" in k], "nothing was uploaded")
+
+
 class ExcludeAnchorTests(_Fixture):
     """Ported from the 0.10 line (2026-12-12)."""
 

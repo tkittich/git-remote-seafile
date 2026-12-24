@@ -456,6 +456,16 @@ class OutsideHome(_Cli):
         super().setUp()
         self.ok("init", ADDRESS)
 
+    def test_a_bare_ls_says_what_is_stored_outside_home(self):
+        """W358: it listed the home level alone, which read as the whole store."""
+        self.write("at-home.txt")
+        self.ok("put", "at-home.txt")
+        self.ok("put", str(self.write("work/x.bin", b"xbytes", base=self.elsewhere)))
+        out = self.ok("ls")
+        self.assertIn("at-home.txt", out)
+        self.assertIn("came from outside home: `sfblob ls /`", out)
+        self.assertNotIn("outside home", self.ok("ls", "/"))
+
     def test_a_drive_outside_home_is_stored_as_abs_with_a_note_and_comes_back_by_its_path(self):     # S2
         f = self.write("work/x.bin", b"xbytes", base=self.elsewhere)
         code, out, err = self.sf("put", str(f))

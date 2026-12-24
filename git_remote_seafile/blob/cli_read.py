@@ -521,8 +521,15 @@ def cmd_ls(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if base and args.long and not p.view_incomplete:
         freed = overlay_ops.freed_by(st, [base], [], overlay_ops.store_wait(st))
         p.line(f"deleting {base} frees {_size(freed)} of the library's quota once its wait is over; the server's disk follows its own history expiry")
+    _say_outside_home(p, known, shown=bool(base or top))
     p.result({"store": name, "entries": sorted(kids)})
     return 0
+
+
+def _say_outside_home(p: Printer, known: "dict[str, Any]", *, shown: bool) -> None:
+    """The home level alone read as the whole store (W358).  It still lists none of the tool's forms (``+abs``, ``+work``): it says where they are."""
+    if not shown and any(stored.startswith("+") for stored in known):
+        p.line("some files here came from outside home: `sfblob ls /` lists everything")
 
 
 def _ls_history(m: Machine, p: Printer, entry: "dict[str, Any]", st: Any, name: str, typed: "str | None") -> int:

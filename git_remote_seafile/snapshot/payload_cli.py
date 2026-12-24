@@ -6,7 +6,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from . import common
 from . import gitrun
@@ -17,6 +17,9 @@ from . import payload_manifest
 from . import payload_upload
 from . import payload_gc_run
 from . import payload_restore
+
+if TYPE_CHECKING:
+    from ..client import SeafileClient
 
 
 # -- Payload command line (see 75_payload.py) --------------------------------------
@@ -445,6 +448,18 @@ def payload_store_line(remote: str) -> str:
             + checked)
 
 
+def _refuse_an_old_format(client: "SeafileClient", rid: str, base: str, remote: str) -> None:
+    from .. import repolog, upgrade2
+    base = payload_upload.repo_of(base)          # what `payload_location` gave is its payload folder
+    try:
+        old = repolog.read_head(client, rid, base) is None and upgrade2.describe(client, rid, base)[0] == "old"
+    except (repolog.LogError, upgrade2.UpgradeError) as exc:
+        raise common.SnapshotError(f"nothing was uploaded: {exc}") from exc
+    if old:
+        raise common.SnapshotError(f"nothing was uploaded: {remote} is in the old format, which this version does not write. Run 'git-remote-seafile upgrade {remote}' once "
+                                   "(update every machine that uses it first), then snapshot again")
+
+
 def publish_payload(
     remote: str,
     source: Path,
@@ -480,6 +495,7 @@ def publish_payload(
     todo = {sha: item for sha, item in by_sha.items() if held.get(sha) != item["size"]}
     todo_bytes = sum(item["size"] for item in todo.values())
     if todo:
+        _refuse_an_old_format(client, rid, base, remote)          # before a byte is sent: the push that follows would refuse (W357)
         payload_guards.payload_preflight(client, rid, todo_bytes)
     if dry_run:
         return len(todo), todo_bytes

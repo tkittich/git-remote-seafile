@@ -934,6 +934,8 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W354 | FR-B4 (X) · Fifth review · the advice for a damaged undo record could not be followed after the undo window. Fixed: it says to restore the file from the library's history then. | Fixed. |
 | W355 | FR-U1 (X) · Fifth review · one damaged packfile ended `upgrade` in a traceback that did not name it, and after the upgrade blocked every push. Fixed: it is named; a take-in leaves it where it is and goes on. | Fixed. |
 | W356 | FR-D3 (I) · Fifth review · after going back to the old version, doctor said to delete the .pre-0.12 copy that was then in use. Fixed: the note says not then. LIMIT: the tool cannot tell that the copy is in use. | Fixed; limit. |
+| W357 | FR-D6 (X) · Fifth review · a snapshot to a remote still in the old format uploaded every large file again on every run, then the push refused. Fixed: refused before anything is uploaded. | Fixed. |
+| W358 | FR-D2 (I) · Fifth review · a bare `sfblob ls` listed only what came from home, which read as the whole store. Fixed: it names the other top folders. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

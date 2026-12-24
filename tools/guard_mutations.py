@@ -543,6 +543,8 @@ M = [
     ('git_remote_seafile/upgrade2.py', 'raise _Damaged(f"the packfile', 'raise RuntimeError(f"the packfile', 'tests.test_upgrade2.DamagedPacks.test_the_upgrade_names_the_damaged_pack', 'error_ok'),
     ('git_remote_seafile/upgrade2.py', '        _add_what_reads(walk, f"{base}/objects/pack", new_packs, new_idx, say)\n', '        walk.add(f"{base}/objects/pack", new_packs, new_idx)\n', 'tests.test_upgrade2.DamagedPacks.test_a_take_in_goes_on_past_a_new_pack_that_is_damaged_and_keeps_it'),
     ('git_remote_seafile/cli.py', ' (not if you went back and an older version now uses that folder)', '', 'tests.test_upgrade_unhappy'),
+    ('git_remote_seafile/snapshot/payload_cli.py', '        _refuse_an_old_format(client, rid, base, remote)', '        pass', 'tests.test_snapshot_capture.OldFormatRemoteTests'),
+    ('git_remote_seafile/blob/cli_read.py', '    if not shown and any(stored.startswith("+") for stored in known):\n        p.line(', '    if False:\n        p.line(', 'tests.test_overlay_cli.OutsideHome.test_a_bare_ls_says_what_is_stored_outside_home'),
 ]
 
 only = sys.argv[1:]
