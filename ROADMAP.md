@@ -130,6 +130,14 @@
 | **W387** | Round 17 fix (D) | File-store audit · a delete failing partway printed only the error. Fixed: it names what was already deleted. | — | Open | 0.12 hold |
 | **W388** | Round 17 fix (D) | File-store audit · an undo whose second copy failed reported failure with the file back. Fixed: a note. | — | Open | 0.12 hold |
 | **W389** | Round 17 fix (A) | File-store audit · `--accept-revert` without `--store` forgot every store's memory, so a real loss went unnoticed. Fixed: one store at a time. | — | Open | 0.12 hold |
+| **W390** | Round 17 fix (D) | Handler audit · a failed packfile listing, or a failed hidden-refs check, dropped its warning; a push could make a moved repository anew. Fixed: warned. | — | Open | 0.12 hold |
+| **W391** | Round 17 fix (D) | Handler audit · `upgrade` whose check could not run, or found no log, exited 0. Fixed: it fails. | — | Open | 0.12 hold |
+| **W392** | Round 17 fix (D) | Handler audit · `upgrade --all` reported a converted repository as not converted when only the check failed. Fixed: said apart. | — | Open | 0.12 hold |
+| **W393** | Round 17 fix (D) | Handler audit · a large-file folder listing that failed read as "not there": a second copy, or "nothing was stored" for a stored object. Fixed: looked twice, then said. | — | Open | 0.12 hold |
+| **W394** | Round 17 fix (D) | Handler audit · cleanup forgot a retired list when a folder of its files answered not found. Fixed: the list stays. | — | Open | 0.12 hold |
+| **W395** | Round 17 fix (D) | Handler audit · an `accounts.db` that could not be read said only that no login was found. Fixed: it is named. | — | Open | 0.12 hold |
+| **W396** | Round 17 fix (D) | Handler audit · a failed read of the verify record printed "never verified". Fixed. | — | Open | 0.12 hold |
+| **W397** | Round 17 fix (D) | Handler audit · a synced-library check that could not run was silent. Fixed: said. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

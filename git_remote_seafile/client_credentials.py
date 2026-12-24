@@ -293,6 +293,7 @@ class _CredentialsMixin(ClientHost):
                 try:
                     row = self._account_row(con)
                 except LookupError:
+                    self._accounts_db_note = f"{db_path} could not be read (the Seafile client may be writing it: try again)"          # W395
                     continue
             if row and row[0] and (row[1] or not require_token):
                 # The account's URL is the one the desktop client works with,
@@ -340,6 +341,8 @@ class _CredentialsMixin(ClientHost):
                     f"{config_path} holds a token but no \"server\", so the token was "
                     "not used: a token is only sent to the server it names"
                 )
+            if getattr(self, "_accounts_db_note", ""):
+                skipped.append(self._accounts_db_note)
             if getattr(self, "_git_credential_note", ""):
                 skipped.append(self._git_credential_note)
             detail = " (" + "; ".join(skipped) + ")" if skipped else ""

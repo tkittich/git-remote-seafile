@@ -579,6 +579,14 @@ M = [
     ('git_remote_seafile/blob/overlay_ops.py', '            if not out:\n                raise\n', '            raise\n', 'tests.test_overlay_cli_delete.APartialDeleteOrUndo'),
     ('git_remote_seafile/blob/overlay_ops.py', 'writer.notes.append(f"Note: {res.target} is back', 'raise StoreError(f"Note: {res.target} is back', 'tests.test_overlay_cli_delete.APartialDeleteOrUndo'),
     ('git_remote_seafile/blob/cli_status.py', 'if args.accept_revert and len(chosen) > 1:', 'if False:', 'tests.test_overlay_cli_status.TheRevertOfOneStore'),
+    ('git_remote_seafile/helper.py', '            empty = bool(tracked)\n', '            empty = False\n', 'tests.test_swallowed_errors.TheWarningsAboutWhatIsNotListed'),
+    ('git_remote_seafile/cli.py', '        return False          # exit 0 reads', '        return True          # exit 0 reads', 'tests.test_swallowed_errors.AnUpgradeNobodyVerified'),
+    ('git_remote_seafile/upgrade_all.py', '            if converted_it:          # only', '            if False:          # only', 'tests.test_upgrade_all'),
+    ('git_remote_seafile/lfs.py', '                    return "unknown"\n', '                    return "none"\n', 'tests.test_swallowed_errors.ALargeFileFolderThatCannotBeListed'),
+    ('git_remote_seafile/gc2.py', 'for e in _listed(client, repo_id, key or "/")', 'for e in client.list_dir(repo_id, key, fresh=True)', 'tests.test_gc2.ForgetIsNotGuessing.test_a_folder_that_cannot_be_listed_afterwards_keeps_the_list'),
+    ('git_remote_seafile/client_credentials.py', '                    self._accounts_db_note = f', '                    _unused = f', 'tests.test_swallowed_errors.AnAccountsDatabaseThatCannotBeRead'),
+    ('git_remote_seafile/snapshot/payload_guards.py', '        return None\n    return data if isinstance(data, dict) else None', '        return {}\n    return data if isinstance(data, dict) else None', 'tests.test_swallowed_errors.NotesThatSaidNever'),
+    ('git_remote_seafile/snapshot/payload_guards.py', '        return f"Warning: could not check whether the Seafile client', '        return None and f"Warning: could not check whether the Seafile client', 'tests.test_swallowed_errors.NotesThatSaidNever'),
 ]
 
 def main() -> None:

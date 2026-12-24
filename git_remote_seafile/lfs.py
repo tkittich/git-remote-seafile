@@ -79,6 +79,7 @@ class LFSTransferAgent:
         self.repo_path = repo_path.rstrip("/")
         self.lfs_dir = f"{self.repo_path}/lfs"
         self._may_write: "str | None" = None
+        self._unlisted = ""          # why the last listing of an object's folder failed
         if isinstance(client, SeafileClient):
             client.layout_root = self.repo_path
         tmp_parent: Path | None = None
@@ -157,19 +158,28 @@ class LFSTransferAgent:
     def _classify(self, parent_dir: str, filename: str, size: int) -> str:
         """What the object's name holds now, from one listing: ``ok`` (a file at *size*), ``dir`` (a folder), ``damaged`` (a file at another size) or ``none``.
 
-        A listing that fails says ``none``: the caller then publishes under a name of its own, which
-        never overwrites anything (a doubt is not read as damage).
+        A listing that fails twice says ``unknown``: read as ``none`` it uploaded a second copy of an object already there, and told the person of one just stored
+        that nothing was (W393).
         """
-        try:
-            entries = self.client.list_dir(self.repo_id, parent_dir)
-        except Exception:
-            return "none"
+        for last in (False, True):
+            try:
+                entries = self.client.list_dir(self.repo_id, parent_dir)
+                break
+            except Exception as exc:          # noqa: BLE001 - said by the caller
+                if last:
+                    self._unlisted = str(exc)
+                    return "unknown"
         for entry in entries if isinstance(entries, list) else []:
             if isinstance(entry, dict) and entry.get("name") == filename:
                 if entry.get("type") == "dir":
                     return "dir"
                 return "ok" if entry.get("size") == size else "damaged"
         return "none"
+
+    def _not_looked(self, oid: str) -> None:
+        (Path(self._temp_dir.name) / (oid + ".repair")).unlink(missing_ok=True)
+        self._send_json({"event": "complete", "oid": oid,
+                         "error": {"code": 500, "message": f"whether the object is already stored could not be checked ({self._unlisted}); nothing was uploaded, push again"}})
 
     def _newer_repository(self) -> str:
         """Why nothing may be uploaded (a newer version writes this repository, or its log cannot be read), or ``""``; asked once a run."""
@@ -228,6 +238,9 @@ class LFSTransferAgent:
         # cannot detect equal-length damage. Downloads verify the hash.
         # Preserve independent copies during recovery (USER_GUIDE section 11).
         state = self._classify(parent_dir, filename, local_size)
+        if state == "unknown":
+            self._not_looked(oid)
+            return
         if state == "damaged":
             # Only bytes that hash to the oid may overwrite it (fable-C3: the damaged copy can be
             # the only one); the hash takes a while, so the name is judged again afterwards.
@@ -256,6 +269,9 @@ class LFSTransferAgent:
                 return
             state = self._classify(parent_dir, filename, local_size)
 
+        if state == "unknown":
+            self._not_looked(oid)
+            return
         if state == "ok":
             (Path(self._temp_dir.name) / (oid + ".repair")).unlink(missing_ok=True)
             self._send_progress(oid, local_size, local_size)
@@ -331,6 +347,8 @@ class LFSTransferAgent:
             repair_copy.unlink(missing_ok=True)
             if temp is not None:
                 self._drop_part(parent_dir, temp)      # the rename did not happen: only our own part file is left
+            if after == "unknown":
+                raise RuntimeError(f"the object was uploaded and could not be confirmed ({self._unlisted}): push again")
             if after != "ok":
                 raise RuntimeError(
                     f"the server accepted the upload but does not list {filename} as a file of "

@@ -123,18 +123,26 @@ def run(client: Any, repo_id: str, url: str, start: str, *, say: Callable[[str],
         return len(failed)
     if confirm is not None and not confirm(f"Convert {len(old)} repositories? Every machine that uses them must be on 0.12 first."):
         raise upgrade2.UpgradeError("not started: nothing was changed (answer y, or add --yes to run it without a terminal)")
+    unchecked: "list[str]" = []          # converted, and the look afterwards failed or found something wrong
     for number, folder in enumerate(old, 1):
         say(f"[{number}/{len(old)}] {url}{folder}")
+        converted_it = False
         try:
             say(upgrade2.upgrade(client, repo_id, folder, say=say, confirm=confirm, no_backup=no_backup))
+            converted_it = True
             checked = doctor2.check(client, repo_id, folder)          # ``None``: there is no log, so nothing was converted (the single ``upgrade`` calls that an error)
             bad = ["it has no log after the upgrade"] if checked is None else [text for level, text in checked if level == "FAIL"]
             if bad:
-                failed.append(url + folder)
+                unchecked.append(url + folder)
                 say(f"Error: {url}{folder} was converted and then did not check: {bad[0]}")
         except Exception as exc:          # noqa: BLE001 - said, counted, and the next one still runs
-            failed.append(url + folder)
-            say(f"Error: {url}{folder} was not converted: {exc}")
+            if converted_it:          # only the look after it failed: not "was not converted" (W392)
+                unchecked.append(url + folder)
+                say(f"Error: {url}{folder} was converted, but could not be checked afterwards ({exc}): run 'git-remote-seafile doctor {url}{folder}'")
+            else:
+                failed.append(url + folder)
+                say(f"Error: {url}{folder} was not converted: {exc}")
     converted = len(old) - sum(1 for name in failed if name[len(url):] in old)
-    say(f"{converted} of {len(old)} converted." + (f" Not converted: {', '.join(failed)}. Run the same command again when that is put right." if failed else ""))
-    return len(failed)
+    again = " Run the same command again when that is put right." if failed or unchecked else ""
+    say(f"{converted} of {len(old)} converted." + (f" Not converted: {', '.join(failed)}." if failed else "") + (f" Converted, but to be checked: {', '.join(unchecked)}." if unchecked else "") + again)
+    return len(failed) + len(unchecked)

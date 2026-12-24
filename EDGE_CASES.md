@@ -967,6 +967,14 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W387 | FS-F5a (D) · File-store audit · a delete failing partway printed only the error. Fixed: it names what was already deleted. | Fixed. |
 | W388 | FS-F5b (D) · File-store audit · an undo whose second copy failed reported failure with the file back. Fixed: a note. | Fixed. |
 | W389 | FS-F6 (A) · File-store audit · `--accept-revert` without `--store` forgot every store's memory, so a real loss went unnoticed. Fixed: one store at a time. | Fixed. |
+| W390 | HA-H1 (D) · Handler audit · a failed packfile listing, or a failed hidden-refs check, dropped its warning; a push could make a moved repository anew. Fixed: warned. | Fixed. |
+| W391 | HA-H2 (D) · Handler audit · `upgrade` whose check could not run, or found no log, exited 0. Fixed: it fails. | Fixed. |
+| W392 | HA-H3 (D) · Handler audit · `upgrade --all` reported a converted repository as not converted when only the check failed. Fixed: said apart. | Fixed. |
+| W393 | HA-H4 (D) · Handler audit · a large-file folder listing that failed read as "not there": a second copy, or "nothing was stored" for a stored object. Fixed: looked twice, then said. | Fixed. |
+| W394 | HA-L7 (D) · Handler audit · cleanup forgot a retired list when a folder of its files answered not found. Fixed: the list stays. | Fixed. |
+| W395 | HA-H5 (D) · Handler audit · an `accounts.db` that could not be read said only that no login was found. Fixed: it is named. | Fixed. |
+| W396 | HA-H6 (D) · Handler audit · a failed read of the verify record printed "never verified". Fixed. | Fixed. |
+| W397 | HA-H7 (D) · Handler audit · a synced-library check that could not run was silent. Fixed: said. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

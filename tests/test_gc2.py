@@ -100,18 +100,20 @@ class ForgetIsNotGuessing(Gc2Case):
         from unittest.mock import patch
 
         from git_remote_seafile.client import SeafileAPIError
-        real, calls = SeafileClient.list_dir, []
+        real = SeafileClient.list_dir_checked
 
-        def fails_the_second_look(client, repo_id, path, *a, **k):
+        def fails_the_look(client, repo_id, path, *a, **k):
             if path.endswith("/objects/pack"):
-                calls.append(1)
-                if len(calls) > 1:
-                    raise SeafileAPIError("HTTP 502")
+                raise SeafileAPIError("HTTP 502")
             return real(client, repo_id, path, *a, **k)
 
-        with patch.object(SeafileClient, "list_dir", fails_the_second_look):
-            gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.later())
-        self.assertTrue(self.head().state.retired, "what cannot be seen to be gone is counted as there")
+        def not_found(client, repo_id, path, *a, **k):          # W394: a folder its parent lists, answering "not found", is not an empty one
+            return None if path.endswith("/objects/pack") else real(client, repo_id, path, *a, **k)
+
+        for answer in (fails_the_look, not_found):
+            with self.subTest(answer=answer.__name__), patch.object(SeafileClient, "list_dir_checked", answer):
+                gc2.forget(self.client, self.rid, REPO, gc2.Report(), now=self.later())
+                self.assertTrue(self.head().state.retired, "what cannot be seen to be gone is counted as there")
 
     def test_a_library_put_back_between_two_folders_stops_before_the_next_delete(self):
         from unittest.mock import patch

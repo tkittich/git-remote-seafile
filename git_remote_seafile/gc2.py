@@ -256,7 +256,8 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
         key = f"{base}/{folder}" if folder else base
         if key not in listings:
             try:
-                listings[key] = {str(e.get("name")) for e in client.list_dir(repo_id, key, fresh=True) if isinstance(e, dict)}
+                from .upgrade2 import _listed          # a folder its parent lists is never read as empty: the list was forgotten with its files there (W394)
+                listings[key] = {str(e.get("name")) for e in _listed(client, repo_id, key or "/") if isinstance(e, dict)}
             except Exception as exc:
                 report.note(f"{key} could not be listed ({type(exc).__name__}: {exc}); what it held is counted as still there, so the list stays")
                 listings[key] = None

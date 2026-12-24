@@ -634,11 +634,12 @@ def _verify_upgrade(helper: Any, url: str, report: CommandReport) -> bool:
     from . import doctor2
     try:
         found = doctor2.check(helper.client, helper.repo_id, helper.repo_path)
-        if found is None:
-            raise RuntimeError("no log is there to check")
     except Exception as ex:          # noqa: BLE001 - the upgrade is done; only the look after it failed
         report.warn(f"the upgrade is done, but the repository could not be checked afterwards ({ex}); run 'git-remote-seafile doctor {url}'")
-        return True
+        return False          # exit 0 reads as verified to a script (W391)
+    if found is None:
+        report.verdict(f"the repository has no log after the upgrade: run 'git-remote-seafile doctor {url}'", ok=False)
+        return False
     late = [text for level, text in found if level == "FAIL" and "an older version wrote into this repository" in text]          # an old client's push during the upgrade: run it again
     for text in late:
         report.warn(text)

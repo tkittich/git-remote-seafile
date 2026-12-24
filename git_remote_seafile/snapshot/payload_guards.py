@@ -137,8 +137,8 @@ def synced_payload_library_note(rid: str) -> str | None:
     try:
         import git_remote_seafile.safety as _safety
         libraries = _safety.discover_local_synced_libraries()
-    except Exception:
-        return None
+    except Exception as exc:          # noqa: BLE001 - said: silence reads as "it is not synced here" (W397)
+        return f"Warning: could not check whether the Seafile client here syncs the library holding the payload ({exc})."
     for lib in libraries:
         if lib.get("repo_id") == rid and lib.get("auto_sync", True):
             return (
@@ -185,13 +185,14 @@ def restore_space_problem(
 # -- server-side markers ----------------------------------------------------------
 
 
-def _read_json_marker(client: Any, rid: str, base: str, name: str) -> dict[str, Any]:
+def _read_json_marker(client: Any, rid: str, base: str, name: str) -> "dict[str, Any] | None":
+    """The marker; ``{}`` when there is none, ``None`` when it could not be read."""
     try:
         text = client.get_file_text(rid, f"{base}/{name}")
         data = json.loads(text) if text else {}
-    except Exception:
-        return {}
-    return data if isinstance(data, dict) else {}
+    except Exception:          # noqa: BLE001 - said by the caller: read as none it printed "never verified" (W396)
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def _write_json_marker(client: Any, rid: str, base: str, name: str, data: dict[str, Any]) -> bool:
@@ -229,6 +230,8 @@ def record_verification(client: Any, rid: str, base: str, checked: int, total: i
 
 def verification_note(client: Any, rid: str, base: str) -> str:
     data = _read_json_marker(client, rid, base, _VERIFIED_NAME)
+    if data is None:
+        return "last payload verify: the record of it could not be read"
     at = data.get("at")
     if isinstance(at, bool) or not isinstance(at, int):
         return "last payload verify: never (stored objects are not re-checked by a snapshot run)"

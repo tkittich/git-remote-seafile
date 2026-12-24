@@ -33,7 +33,6 @@ SITES: "dict[tuple[str, str], tuple[int, str]]" = {
     ('gc2.py', '_delete_batches'): (1, 'nothing'),
     ('gc2.py', '_entry_times'): (1, 'nothing'),
     ('gc2.py', '_sweep_large_files'): (3, 'nothing'),
-    ('gc2.py', 'present'): (1, 'not held'),
     ('gc2.py', 'sweep'): (1, 'nothing'),
     ('helper.py', '_pack_hash_width'): (1, 'nothing'),
     ('helper.py', '_remote_hash_width'): (1, 'nothing'),

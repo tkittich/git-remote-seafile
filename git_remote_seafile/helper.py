@@ -343,6 +343,29 @@ class RemoteHelper:
             self._history_risk = (risk if isinstance(risk, str) and risk else None,)
         return self._history_risk[0]
 
+    def _warn_if_made_anew(self) -> None:
+        """A push to a path that holds nothing while this clone tracks its branches."""
+        # A push to that same empty path still goes ahead -- it is how a deleted
+        # repository is made again -- but if the folder was only *moved*, it creates a
+        # one-branch repository at the old path, after which the guard above never
+        # fires and other clones' `fetch --prune` drop the branches not pushed again
+        # (review 06cc623, opus A1).  So it is said, once, before anything is written.
+        tracked = remote_tracking_refs(self.remote_name)
+        try:
+            empty = tracked and not self._repository_has_objects()
+        except Exception as exc:          # not knowing is not "it has packfiles": the warning was dropped, and the push made a moved repository anew (W390)
+            sys.stderr.write(f"Warning: whether {self.library_name}:{self.repo_path} holds packfiles could not be checked ({exc}).\n")
+            empty = bool(tracked)
+        if empty:
+            sys.stderr.write(
+                f"Warning: {self.library_name}:{self.repo_path} holds nothing, but this "
+                f"clone tracks branches from remote '{self.remote_name}' (for example "
+                f"{tracked[0]}): this push creates the repository anew. If it was moved "
+                f"on the server, stop and point the remote at it instead: git remote "
+                f"set-url {self.remote_name} <url>.\n"
+            )
+            sys.stderr.flush()
+
     def _repository_has_objects(self) -> bool:
         """True if the remote already holds at least one packfile: in either layout (the old one's folder, or the log's)."""
         return (check_remote_has_packs(self.client, self.repo_id, self._full_path("objects/pack"))
@@ -371,7 +394,8 @@ class RemoteHelper:
         try:
             missing = sorted(tracked_remote_names(self.remote_name) - advertised)
             risk = self.client.hidden_history_risk(self.repo_id) if missing else None
-        except Exception:
+        except Exception as exc:          # noqa: BLE001 - said, because a ``fetch --prune`` acts on what is not listed (W390)
+            sys.stderr.write(f"Warning: could not check whether refs this clone tracks are hidden from this account ({exc}): do not fetch with --prune now.\n")
             return
         if not (missing and isinstance(risk, str) and risk):
             return
@@ -657,26 +681,8 @@ class RemoteHelper:
             self._warn_if_tracked_refs_may_be_hidden({name for name, _ in discovered_refs})
             write_advertised_refs(self.remote_name, self.raw_url, [name for name, _ in discovered_refs])
 
-        # A push to that same empty path still goes ahead -- it is how a deleted
-        # repository is made again -- but if the folder was only *moved*, it creates a
-        # one-branch repository at the old path, after which the guard above never
-        # fires and other clones' `fetch --prune` drop the branches not pushed again
-        # (review 06cc623, opus A1).  So it is said, once, before anything is written.
         if not listed_any and for_push and not head_content:
-            tracked = remote_tracking_refs(self.remote_name)
-            try:
-                empty = tracked and not self._repository_has_objects()
-            except Exception:
-                empty = False
-            if empty:
-                sys.stderr.write(
-                    f"Warning: {self.library_name}:{self.repo_path} holds nothing, but this "
-                    f"clone tracks branches from remote '{self.remote_name}' (for example "
-                    f"{tracked[0]}): this push creates the repository anew. If it was moved "
-                    f"on the server, stop and point the remote at it instead: git remote "
-                    f"set-url {self.remote_name} <url>.\n"
-                )
-                sys.stderr.flush()
+            self._warn_if_made_anew()
 
         # 2. Read HEAD symbolic ref.  The target is validated before it is
         # echoed because this line goes straight to git's stdout: a HEAD file

@@ -120,6 +120,7 @@ cli.py:_upgrade_all | Error(bare) | stderr | this changes every repository of
 cli.py:_upgrade_all | Error(bare) | stderr | {}
 cli.py:_verify_upgrade | Warning | stdout | the upgrade is done, but
 cli.py:_verify_upgrade | Warning | stdout | {} | x2
+cli.py:_verify_upgrade | [FAIL] | stdout | the repository has no log
 cli.py:_verify_upgrade | [FAIL] | stdout | {}
 cli.py:_verify_upgrade | [ok] | stdout | checked: the log, its lists
 cli.py:main | Error | stderr | interrupted: the run was stopped
@@ -191,6 +192,9 @@ helper.py:RemoteHelper._note_defaulted_path | Note | stderr | {} names no path, 
 helper.py:RemoteHelper._report_safety_block | Error | stderr | [git-remote-seafile PRE-FLIGHT SAFETY BLOCK]
 helper.py:RemoteHelper._report_safety_warnings | Notice | stderr | [git-remote-seafile NOTICE] {}
 helper.py:RemoteHelper._say_ignored | Note | stderr | seafile:// remotes do not support
+helper.py:RemoteHelper._warn_if_made_anew | Warning | stderr | whether {}:{} holds packfiles could
+helper.py:RemoteHelper._warn_if_made_anew | Warning | stderr | {}:{} holds nothing, but this
+helper.py:RemoteHelper._warn_if_tracked_refs_may_be_hidden | Warning | stderr | could not check whether refs
 helper.py:RemoteHelper._warn_if_tracked_refs_may_be_hidden | Warning | stderr | {} ref(s) this clone tracks
 helper.py:RemoteHelper._warn_without_history | Warning | stderr | this library keeps no history,
 helper.py:RemoteHelper.cmd_fetch | Error | stderr | fetch failed: {}
@@ -199,7 +203,6 @@ helper.py:RemoteHelper.cmd_fetch.download_missing | Warning | stderr | ignoring 
 helper.py:RemoteHelper.cmd_fetch.download_retrying | Note | stderr | {} Re-listing the remote pack
 helper.py:RemoteHelper.cmd_list | Warning | stderr | ignoring malformed HEAD target {}
 helper.py:RemoteHelper.cmd_list | Warning | stderr | listing the remote refs failed
-helper.py:RemoteHelper.cmd_list | Warning | stderr | {}:{} holds nothing, but this
 helper.py:RemoteHelper.cmd_push | Error | stderr | push failed: {}
 helper.py:RemoteHelper.cmd_push | Error | stderr | push refused: {}.
 helper.py:RemoteHelper.run | Error | stderr | git-remote-seafile: unsupported helper command '{}'
@@ -328,6 +331,7 @@ snapshot/payload_guards.py:_write_json_marker | Warning | stderr | could not wri
 snapshot/payload_guards.py:_write_json_marker | Warning | stderr | {} did not read back
 snapshot/payload_guards.py:lost_note | Warning | value | the repository records {} large
 snapshot/payload_guards.py:quota_note | Warning | value | this run {} {} but
+snapshot/payload_guards.py:synced_payload_library_note | Warning | value | could not check whether the
 snapshot/payload_guards.py:synced_payload_library_note | Warning | value | the library holding the payload
 snapshot/payload_guards.py:warn_if_newer_tool | Warning | stderr | the snapshot this run builds
 snapshot/payload_manifest.py:build_manifest | Note | stdout | {} file(s) are on a
@@ -384,5 +388,6 @@ upgrade2.py:upgrade | Warning | say | {}. | x2
 upgrade2.py:upgrade | Warning | value | {} large file(s) that old
 upgrade2.py:upgrade | Warning | value | {} ref(s) were already missing
 upgrade_all.py:run | Error | say | {}{} was converted and then
+upgrade_all.py:run | Error | say | {}{} was converted, but could
 upgrade_all.py:run | Error | say | {}{} was not converted: {}
 upgrade_all.py:run | Warning | say | {}: free space first

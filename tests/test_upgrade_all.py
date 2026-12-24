@@ -140,6 +140,14 @@ class WhatGoesWrongInTheMiddle(TwoRepositories):
         self.assertIn(f"{ALL}{REPO} was not converted: the server refused", said)
         self.assertIn("1 of 2 converted.", said)
 
+    def test_a_check_that_fails_after_converting_does_not_say_not_converted(self):
+        """W392."""
+        with patch.object(doctor2, "check", side_effect=OSError("HTTP 503")):
+            failed, said = self.run_all()
+        self.assertEqual(failed, 2)
+        self.assertIn("was converted, but could not be checked afterwards (HTTP 503)", said)
+        self.assertIn("2 of 2 converted. Converted, but to be checked: ", said)
+
     def test_a_converted_repository_that_does_not_check_is_reported(self):
         with patch.object(doctor2, "check", return_value=[("FAIL", "a packfile the log names is missing")]):
             failed, said = self.run_all()
