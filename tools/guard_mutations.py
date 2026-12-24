@@ -553,6 +553,9 @@ M = [
     ('git_remote_seafile/repair2.py', 'if not {p.name for p in state.packs} <= {p.name for p in parent.packs}:', 'if False:', 'tests.test_repair2.Repair2Tests.test_repair_stops_if_a_cleanup_took_a_pack_it_counted_on'),
     ('git_remote_seafile/gc2.py', '"--missing=print", "--stdin"', '"--missing=allow-any", "--stdin"', 'tests.test_gc2.FullTests.test_nothing_is_moved_while_a_branch_cannot_be_read_to_the_end'),
     ('git_remote_seafile/blob/overlay_put.py', '                    self.cache.note_layers({layer.id})', '                    pass', 'tests.test_overlay_lost_layer.LostLayer.test_the_loss_of_the_layer_just_put_is_noticed'),
+    ('git_remote_seafile/repolog.py', '    if data.endswith(b"\\n\\r"):', '    if False:', 'tests.test_repolog'),
+    ('git_remote_seafile/client.py', 'return f"----GRSBoundary{uuid.uuid4().hex[:16 + secrets.randbelow(17)]}"', 'return f"----GRSBoundary{uuid.uuid4().hex}"', 'tests.test_repolog'),
+    ('git_remote_seafile/lists2.py', '            if attempt == LIST_TRIES:\n                raise\n            continue', '            raise', 'tests.test_repolog'),
 ]
 
 def main() -> None:

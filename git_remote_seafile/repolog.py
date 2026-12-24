@@ -302,6 +302,8 @@ def _decode(data: bytes, seq: int) -> tuple[str, str, State]:
             raise NewerFormat(f"log entry {seq} is {exc}: upgrade git-remote-seafile to use this repository") from exc
         except ValueError:
             raise _Void() from None
+    if data.endswith(b"\n\r"):          # the server's upload parser can store one CR too many, and an entry cannot be written again: its own checksum says it is whole (W368)
+        data = data[:-1]
     lines = data.split(b"\n")
     if len(lines) != 3 or lines[2] or hashlib.sha256(lines[0]).hexdigest().encode("ascii") != lines[1]:
         raise _Void()
@@ -674,6 +676,8 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
         refused = status if isinstance(status, int) and 400 <= status < 500 and status != 429 else None          # an answer that says "no" (read-only share, quota, too large): not a lost answer
     try:
         stored = client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
+        if stored == data + b"\r":
+            stored = data          # the server stored one CR too many; `_decode` reads it the same (W368)
         if stored is not None and stored != data:          # ours read back damaged once, or somebody else's: the second read says which
             first, stored = stored, client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
             if stored != data and stored != first:

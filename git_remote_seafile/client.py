@@ -7,6 +7,7 @@ import difflib
 import hashlib
 import io
 import os
+import secrets
 from pathlib import Path
 import re
 import sys
@@ -180,10 +181,21 @@ REFUSED_BODY_MODULUS = 512
 REFUSED_BODY_RESIDUE = 2
 
 
+def _new_boundary() -> str:
+    """A boundary of a length of its own each time, so that a retry, or the same command run again, ends the server's network reads elsewhere (W368)."""
+    return f"----GRSBoundary{uuid.uuid4().hex[:16 + secrets.randbelow(17)]}"
+
+
+def _length_is_unsafe(total: int, boundary: str) -> bool:
+    """Whether a body of *total* bytes can end a server read where its upload parser goes wrong: 2 past (only the final CRLF arrives: a 400), or ``len(boundary) + 7`` past
+    (between the CR and the LF before the closing boundary: the file is stored one byte long)."""
+    return total % REFUSED_BODY_MODULUS in (REFUSED_BODY_RESIDUE, len(boundary) + 7)
+
+
 def _multipart_parts(fields: "dict[str, str]", parts: "list[tuple[str, bytes]]") -> "tuple[str, bytes]":
     """``(content type, body)`` of one POST with several ``file`` parts, **framed so its length is never one the server refuses** (the rule of :class:`StreamingMultipartFile`: the boundary is
     lengthened until the body is not 2 past a multiple of 512)."""
-    base = f"----GRSBoundary{uuid.uuid4().hex}"
+    base = _new_boundary()
     body = b""
     for pad in range(16):
         boundary = base + "0" * pad
@@ -197,7 +209,7 @@ def _multipart_parts(fields: "dict[str, str]", parts: "list[tuple[str, bytes]]")
             chunks += [head.encode("utf-8"), data, b"\r\n"]
         chunks.append(f"--{boundary}--\r\n".encode("utf-8"))
         body = b"".join(chunks)
-        if len(body) % REFUSED_BODY_MODULUS != REFUSED_BODY_RESIDUE:
+        if not _length_is_unsafe(len(body), boundary):
             break
     return f"multipart/form-data; boundary={boundary}", body
 
@@ -220,7 +232,7 @@ class StreamingMultipartFile:
         progress_callback: Any = None,
         boundary_pad: int = 0,
     ):
-        base_boundary = boundary or f"----GRSBoundary{uuid.uuid4().hex}"
+        base_boundary = boundary or _new_boundary()
         self.boundary = base_boundary
         self.file_obj = file_obj
         self.file_size = file_size
@@ -244,7 +256,7 @@ class StreamingMultipartFile:
             self.boundary = base_boundary if boundary is not None else base_boundary + "0" * pad
             self.header, self.footer = self._frame(fields, file_field, filename)
             self.total_len = len(self.header) + file_size + len(self.footer)
-            if boundary is not None or self.total_len % REFUSED_BODY_MODULUS != REFUSED_BODY_RESIDUE:
+            if boundary is not None or not _length_is_unsafe(self.total_len, self.boundary):
                 break
         self.pad_used = pad          # a retry starts above it: the same length would repeat the same read splits
         self._pos = 0

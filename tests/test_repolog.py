@@ -14,7 +14,7 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from e2e_harness import SeafileStub  # noqa: E402
 
-from git_remote_seafile import repolog  # noqa: E402
+from git_remote_seafile import lists2, repolog  # noqa: E402
 from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 
 REPO = "/repo"
@@ -411,6 +411,35 @@ class DamagedLogTests(Base):
         self.written_by_hand(format=3)
         with self.assertRaisesRegex(repolog.NewerFormat, "upgrade git-remote-seafile"):
             self.head()
+
+    def test_an_entry_the_server_stored_one_byte_long_is_written_and_read(self):
+        """W368: one push in a few thousand left an entry no client could read, and the repository with it."""
+        self.stub.faults["store_long_for"] = "/log/"
+        self.written_by_hand_long()
+        self.assertEqual(self.head().seq, 1)
+
+    def written_by_hand_long(self):          # two entries, each stored long
+        repolog.commit(self.client, self.rid, REPO, lambda s: repolog.State(refs={"refs/heads/main": "a" * 40}))
+        repolog.commit(self.client, self.rid, REPO, lambda s: s)
+        self.assertTrue(all(v.endswith(b"\r") for k, v in self.stub.files[self.rid].items() if "/log/" in k), "the fault is there")
+
+    def test_a_list_file_stored_one_byte_long_is_sent_again(self):
+        """W368."""
+        self.stub.faults["store_plus_one"] = True
+        name, digest = lists2.write_list(self.client, self.rid, REPO, "retired", 1, ["a"])
+        self.assertEqual(lists2.read_list(self.client, self.rid, REPO, name, digest), ["a"])
+
+    def test_the_same_upload_is_not_framed_at_the_same_length_every_time_and_never_at_a_bad_one(self):
+        """W368: a retry of the same size hit the same split again, three times of three."""
+        import io
+        from git_remote_seafile.client import StreamingMultipartFile
+        lengths = set()
+        for size in range(3000, 3600, 3):
+            framed = StreamingMultipartFile({"parent_dir": "/x", "replace": "0"}, "file", "n", io.BytesIO(), size)
+            self.assertNotIn(len(framed) % 512, (2, len(framed.boundary) + 7))
+        for _ in range(40):
+            lengths.add(len(StreamingMultipartFile({"parent_dir": "/x", "replace": "0"}, "file", "n", io.BytesIO(), 3000)))
+        self.assertGreater(len(lengths), 4)
 
     def test_a_field_name_with_control_characters_is_shown_escaped(self):
         """W360: a name from the server went to the terminal as it was."""

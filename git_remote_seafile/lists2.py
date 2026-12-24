@@ -13,12 +13,16 @@ import os
 from typing import Any
 
 from . import repolog
-from .client import SeafileAPIError, SeafileClient
+from .client import SeafileAPIError, SeafileClient, UploadCorruptedError
 from .git_util import HEX_SHA_RE
 from .refs import is_valid_ref_name
 
 FOLDER = "lists2"
 MAX_LIST_BYTES = 64 * 1024 * 1024            # about 600,000 names: a bigger file is not one this program wrote
+
+
+#: how often a list file is sent: the server can store one byte too many, and a new request is split elsewhere
+LIST_TRIES = 3
 
 
 def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, start: int, names: list[str],
@@ -29,13 +33,19 @@ def write_list(client: SeafileClient, repo_id: str, repo_path: str, kind: str, s
     if len(data) > MAX_LIST_BYTES:
         raise SeafileAPIError(f"{kind} list exceeds the reader limit ({len(data)} bytes, maximum {MAX_LIST_BYTES}). This list was not uploaded")
     digest = hashlib.sha256(data).hexdigest()
-    name = f"{kind}-{start}-{os.urandom(4).hex()}"
     folder = f"{repo_path.rstrip('/')}/{FOLDER}"
-    client.upload_file(repo_id, folder, name, data, replace=False, attempts=1)
-    stored = client.get_file_bytes(repo_id, f"{folder}/{name}", max_bytes=MAX_LIST_BYTES)
-    if stored != data:
-        raise SeafileAPIError(f"the list file {name} could not be read back as written")
-    return name, digest
+    for attempt in range(1, LIST_TRIES + 1):
+        name = f"{kind}-{start}-{os.urandom(4).hex()}"          # a new name each time: what a try left is named by nothing
+        try:
+            client.upload_file(repo_id, folder, name, data, replace=False, attempts=1)
+        except UploadCorruptedError:
+            if attempt == LIST_TRIES:
+                raise
+            continue
+        stored = client.get_file_bytes(repo_id, f"{folder}/{name}", max_bytes=MAX_LIST_BYTES)
+        if stored == data:
+            return name, digest
+    raise SeafileAPIError(f"the list file {name} could not be read back as written")
 
 
 class DamagedList(SeafileAPIError):

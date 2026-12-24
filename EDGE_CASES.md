@@ -945,6 +945,7 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W365 | FR-C2 (A) · Concurrency audit · `gc --full` moved aside, to be deleted, the older history of a branch recorded as broken. Fixed: nothing is moved while a branch cannot be read to the end. | Fixed. |
 | W366 | FR-F1 (A) · File-store audit · the machine that made a `put` did not remember its own record; if it vanished, `free` could delete the bytes unnoticed. Fixed. | Fixed. |
 | W367 | FR-T1 (H) · Importing `tools/guard_mutations.py` ran it, rewriting source files; stopping it left one mutated. Fixed: it runs only as a program. | Fixed. |
+| W368 | WT-1 (A) · Walk-through on a real server · the server can store an upload one byte long, depending on its length; a retry had the same length. A log entry hit by it could not be read by anyone and could not be written again. Fixed: the entry is read without the byte, every request has a length of its own, list files are sent again. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 
