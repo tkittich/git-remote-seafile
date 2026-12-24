@@ -889,6 +889,11 @@ class OverlayWriter:
                     after = self._read_after(st, layer)              # proved through a root that shows the layer just written
                     result.hidden_by = [d.id for d in after.deletes if d.obj["path"] is not None and (seq, layer.id) < d.key
                                         and any(ov.under(p, d.obj["path"]) for p in paths)]
+                    view = after.view()          # a quicker put of the same folder, numbered above this one, shows instead of it (W386)
+                    shown = [] if result.hidden_by else sorted(s.path for s, digest, _ in hashed if view.get(s.path) != digest)
+                    if shown and any((x.obj["seq"], x.id) > (seq, layer.id) for x in after.valid_layers()):
+                        result.notes.append(f"Warning: stored, but a put made at the same time shows instead for {len(shown)} of these paths (first: {shown[0]}): "
+                                            f"`sfblob get PATH --at {layer.id[:12]}` fetches what this put stored; put again if yours should be what shows")
                 except (StoreError, SeafileAPIError):
                     result.notes.append("could not check whether a delete made during the put hides it: run `sfblob status`")
                 return result
@@ -984,7 +989,7 @@ class OverlayWriter:
             inner = freshness._child(self.store, freshness._child(self.store, root, "layers", "the layers folder"), shard, f"layers/{shard}")
             if name not in inner.names() and not any(c.rpartition("/")[2] in inner.names() for c in layer.copies):
                 raise freshness.NotFresh("the layers folder does not show the layer written a moment ago")
-            self.stale_reads(st, root, folders=("deletes",))
+            self.stale_reads(st, root, folders=("layers", "deletes"))
             return self._with_missing(st)
 
         return proof.again(look)

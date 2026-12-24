@@ -398,6 +398,8 @@ def cmd_status(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     problem = False
     lost: "list[str]" = []                       # stores this run could not reach
     docs = []
+    if args.accept_revert and len(chosen) > 1:          # one library was put back; another store's loss must still be noticed (W389)
+        raise Refusal("usage", "--accept-revert forgets what this machine has seen, one store at a time: name it", f"sfblob status --accept-revert --store {chosen[0]}")
     for name in chosen:
         entry = stores[name]
         try:

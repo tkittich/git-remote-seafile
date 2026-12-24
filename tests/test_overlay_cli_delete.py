@@ -439,5 +439,45 @@ class ALayerListedLate(_Cli):
         self.assertIn(blob, self.stub.files[self.rid], out + err)
 
 
+class APartialDeleteOrUndo(_Cli):
+    def setUp(self) -> None:
+        super().setUp()
+        self.ok("init", ADDRESS)
+        self.machine.confirm = lambda q: True
+        for name in ("x.txt", "y.txt"):
+            self.write(name, name.encode())
+            self.ok("put", name)
+
+    def failing(self, nth: int) -> None:
+        """The *nth* ``delete``/``undo`` record written from here fails."""
+        real, seen = type(self.writer).write_record, []
+
+        def write_record(w, kind, rec):
+            if kind in ("delete", "undo"):
+                seen.append(kind)
+                if len(seen) == nth:
+                    raise store.StoreError("the write failed")
+            return real(w, kind, rec)
+
+        type(self.writer).write_record = write_record                    # type: ignore[method-assign,assignment]
+        self.addCleanup(setattr, type(self.writer), "write_record", real)
+
+    def test_a_delete_that_fails_partway_says_what_it_already_deleted(self):
+        """W387: only the error was printed, while the first path was hidden and its undo window running."""
+        self.failing(2)
+        code, out, err = self.sf("delete", "x.txt", "y.txt", "--yes")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("deleted before this failed: x.txt", out + err)
+
+    def test_an_undo_whose_second_copy_fails_has_still_brought_the_file_back(self):
+        """W388."""
+        self.ok("delete", "x.txt", "--yes")
+        self.failing(2)
+        code, out, err = self.sf("undo", "x.txt")
+        self.assertEqual(code, 0, out + err)
+        self.assertIn("is back; the second copy", out + err)
+        self.assertIn("x.txt", self.writer.read_store().view_entries())
+
+
 if __name__ == "__main__":
     unittest.main()

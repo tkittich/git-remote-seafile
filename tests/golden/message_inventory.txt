@@ -47,6 +47,8 @@ blob/opening.py:quota_warning | Warning | value | these files are up to
 blob/overlay_cli.py:machine_here | Note | stderr | {}
 blob/overlay_cli.py:run | Error | err.write | `sfblob {}` was removed in
 blob/overlay_cli.py:run | Warning | p.note | this machine cannot check whether
+blob/overlay_ops.py:undo | Note | writer.notes.append | {} is back; the second
+blob/overlay_put.py:OverlayWriter.put | Warning | result.notes.append | stored, but a put made
 blob/overlay_session.py:read_warning | Warning | p.note | {}; what is listed or
 blob/recover.py:_revert_one | Note | stderr | restoring {} from the library's
 blob/recover.py:_revert_one | Note | stderr | {}, restored from the library's

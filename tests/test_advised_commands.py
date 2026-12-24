@@ -41,7 +41,7 @@ CURES = {
 }
 #: looking, setting up, and ordinary work: nothing is damaged when they are advised
 EVERYDAY = {"git-remote-seafile " + w for w in ("doctor", "gc", "gc --help", "lfs-setup", "login", "login --store")} | {
-    "sfblob " + w for w in ("config", "delete", "get", "init", "ls", "ls --at", "ls --deleted", "ls --history", "put", "root", "status", "status --paths", "status --verify")}
+    "sfblob " + w for w in ("config", "delete", "get", "get --at", "init", "ls", "ls --at", "ls --deleted", "ls --history", "put", "root", "status", "status --paths", "status --verify")}
 
 
 def commands() -> "set[str]":

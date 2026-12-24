@@ -142,6 +142,8 @@ def cmd_undo(m: Machine, p: Printer, args: argparse.Namespace) -> int:
         return 0
     try:
         results = overlay_ops.undo(writer, targets, machine=m.label)
+        for said in writer.notes:
+            p.note(said)
     except overlay_ops.OpsRefusal as exc:
         raise Refusal(exc.code, exc.reason, exc.hint) from None
     bad = 0

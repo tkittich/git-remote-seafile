@@ -20,6 +20,7 @@ from . import overlay as ov
 from .overlay import Rec
 from .overlay_put import OverlayWriter, Written
 from .settings import DEFAULT_WAIT
+from ..client import SeafileAPIError
 from .store import StoreError
 
 ID_PREFIX = re.compile(r"^[0-9a-f]{6,64}$")
@@ -174,7 +175,13 @@ def delete(writer: OverlayWriter, *, paths: "list[str]", layers: "list[str]", ma
         rec = {"v": 1, "kind": "delete", "nonce": writer.token(), "seq": seq, "wait": wait, "machine": machine,
                "path": None if is_layer else target, "layer": target if is_layer else None}
         seq += 1
-        written = writer.write_record("delete", rec)
+        try:
+            written = writer.write_record("delete", rec)
+        except (StoreError, SeafileAPIError) as exc:
+            if not out:
+                raise
+            done = ", ".join(d.target for d in out)          # these are hidden and their undo window runs: said, not left to be found (W387)
+            raise StoreError(f"{exc}; deleted before this failed: {done} (`sfblob undo` brings them back); the rest is as it was") from exc
         freed = 0 if is_layer else unique_bytes(view, [target])
         out.append(Deleted(target, is_layer, written, wait, written.listed + wait, written.listed + wait - ov.DRIFT, freed))
     _prove_hidden(writer, out, machine, wait)
@@ -341,10 +348,13 @@ def undo(writer: OverlayWriter, targets: "list[tuple[Rec, list[str] | str]]", *,
             res.late = True
             res.note = too_late
             continue
-        twin = writer.write_record("undo", {**obj, "nonce": writer.token(), "seq": seq})          # twice, as two different files: one damaged one must not bring the delete back (W338)
+        try:
+            twin = writer.write_record("undo", {**obj, "nonce": writer.token(), "seq": seq})          # twice, as two different files: one damaged one must not bring the delete back (W338)
+            if twin.listed > deadline:
+                writer.delete_copies(twin)
+        except (StoreError, SeafileAPIError) as exc:          # the first copy is in place and counts: the files are back (W388)
+            writer.notes.append(f"Note: {res.target} is back; the second copy of its undo could not be written ({exc})")
         seq += 1
-        if twin.listed > deadline:
-            writer.delete_copies(twin)
         written.append((res, w, rec, wanted))
     if written:
         try:

@@ -231,5 +231,16 @@ class TheRevertGuard(_Cli):
         self.assertIn("this machine keeps no memory of the layers it has seen", out)
 
 
+class TheRevertOfOneStore(_Cli):
+    def test_accept_revert_with_two_stores_wants_one_named(self):
+        """W389: without ``--store`` it forgot what every store had seen."""
+        self.machine.cache_dir = self.work / "meta"
+        self.ok("init", ADDRESS)
+        self.ok("init", "seafile://other/store")
+        code, out, err = self.sf("status", "--accept-revert", "--yes")
+        self.assertNotEqual(code, 0, out)
+        self.assertIn("one store at a time", out + err)
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -126,6 +126,10 @@
 | **W383** | Round 17 fix (A) | File-store audit · a `put` into a store renamed in the web interface started a second, nearly empty one. Fixed: a machine that has stored there refuses. | — | Open | 0.12 hold |
 | **W384** | Round 17 fix (D) | Upgrade audit · a folder `upgrade --all` could not list was left out, unnamed, with exit 0. Fixed: the search stops and says which. | — | Open | 0.12 hold |
 | **W385** | Round 17 fix (D) | Upgrade audit · a source that listed as empty gave an empty copy marked complete. Fixed: no copy, and it says so. | — | Open | 0.12 hold |
+| **W386** | Round 17 fix (A) | File-store audit · a folder put overtaken by a quicker put of the same folder said stored, with its files not shown. Fixed: it says which and how to fetch them. | — | Open | 0.12 hold |
+| **W387** | Round 17 fix (D) | File-store audit · a delete failing partway printed only the error. Fixed: it names what was already deleted. | — | Open | 0.12 hold |
+| **W388** | Round 17 fix (D) | File-store audit · an undo whose second copy failed reported failure with the file back. Fixed: a note. | — | Open | 0.12 hold |
+| **W389** | Round 17 fix (A) | File-store audit · `--accept-revert` without `--store` forgot every store's memory, so a real loss went unnoticed. Fixed: one store at a time. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

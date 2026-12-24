@@ -418,5 +418,25 @@ class AStoreThatIsNoLongerThere(_WithAWriter):
         self.assertEqual(self.files(), {})
 
 
+class AnOvertakenPut(_WithAWriter):
+    def test_a_put_overtaken_by_a_quicker_one_of_the_same_folder_says_so(self):
+        """W386: "stored", exit 0, and its files were not in the view."""
+        hold = self.stub.pause("UPLOAD", "/layers/", once=True)
+        t, out = self.in_background(lambda: self.writer.put([self.spec], complete=("docs",)))
+        self.assertTrue(hold.reached.wait(10))
+        person = op.OverlayWriter(self.store, "person", ttl=100, now=lambda: float(self.stub.clock or 0))
+        person.put([self.second()], complete=("docs",))
+        person.put([self.second()], complete=("docs",))          # numbered above the held put
+        hold.release()
+        t.join(30)
+        self.assertTrue(out["r"].stored)
+        self.assertTrue(any("a put made at the same time shows instead" in n for n in out["r"].notes), out["r"].notes)
+
+    def test_a_put_nobody_overtook_says_nothing(self):
+        self.writer.put([self.spec], complete=("docs",))
+        r = self.writer.put([self.second()], complete=("docs",))
+        self.assertEqual([n for n in r.notes if "shows instead" in n], [])
+
+
 if __name__ == "__main__":
     unittest.main()

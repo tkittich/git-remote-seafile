@@ -963,6 +963,10 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W383 | FS-L4 (A) · File-store audit · a `put` into a store renamed in the web interface started a second, nearly empty one. Fixed: a machine that has stored there refuses. | Fixed. |
 | W384 | UP-L8 (D) · Upgrade audit · a folder `upgrade --all` could not list was left out, unnamed, with exit 0. Fixed: the search stops and says which. | Fixed. |
 | W385 | UP-L9 (D) · Upgrade audit · a source that listed as empty gave an empty copy marked complete. Fixed: no copy, and it says so. | Fixed. |
+| W386 | FS-F3 (A) · File-store audit · a folder put overtaken by a quicker put of the same folder said stored, with its files not shown. Fixed: it says which and how to fetch them. | Fixed. |
+| W387 | FS-F5a (D) · File-store audit · a delete failing partway printed only the error. Fixed: it names what was already deleted. | Fixed. |
+| W388 | FS-F5b (D) · File-store audit · an undo whose second copy failed reported failure with the file back. Fixed: a note. | Fixed. |
+| W389 | FS-F6 (A) · File-store audit · `--accept-revert` without `--store` forgot every store's memory, so a real loss went unnoticed. Fixed: one store at a time. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 
