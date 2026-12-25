@@ -41,6 +41,11 @@ def _clone_dir() -> "Path | None":
         return None          # no clone: nothing to remember, and nothing to compare with
 
 
+def clone_folder(git_dir: Path) -> str:
+    """The folder a person goes to for the clone whose Git directory is *git_dir* (a bare repository, as a snapshot's vault is, is that folder itself)."""
+    return str(git_dir.parent if git_dir.name == ".git" else git_dir)
+
+
 def _key(repo_id: str, repo_path: str) -> str:
     return f"{repo_id}:{repo_path.rstrip('/')}"
 
@@ -174,8 +179,8 @@ def read_log(helper: Any) -> "repolog.Head | None":
     if head is not None and (problem := repolog.ambiguous_tail(head)):
         if head.seq < 0 or os.environ.get("SEAFILE_STRICT_REFS") == "1":
             raise repolog.LogDamaged(problem)
-        sys.stderr.write(f"Warning: serving an older state for recovery only. {problem}\n")
-        sys.stderr.flush()
+    else:
+        problem = ""
     if head is None:
         later, aside = repolog.signs_of_a_log(client, repo_id, repo_path)
         if later:
@@ -184,19 +189,26 @@ def read_log(helper: Any) -> "repolog.Head | None":
             raise repolog.LogDamaged(repolog.UNFINISHED_UPGRADE_OR_LOG_GONE.format(path=repo_path))
     git_dir = _clone_dir()
     seen = None if git_dir is None else load_seen(git_dir, repo_id, repo_path)
-    if seen is not None:
-        repolog.check_not_rolled_back(client, repo_id, repo_path, head, seen)
+    if git_dir is not None and seen is not None:
+        repolog.check_not_rolled_back(client, repo_id, repo_path, head, seen, clone=clone_folder(git_dir))
+    if problem:          # said once nothing refuses it
+        sys.stderr.write(f"Warning: serving an older state for recovery only. {problem}\n")
+        sys.stderr.flush()
     return head
+
+
+_WHICH_CLONE = "in the folder its refusal names (for a snapshot that is the vault's folder, not the source folder)"
 
 
 def accept_rollback(helper: Any) -> str:
     """Make this clone take the log as it is now, after a deliberate library restore; returns what was done, for the person to read."""
     git_dir = _clone_dir()
     if git_dir is None:
-        raise repolog.LogError("this must be run inside the clone that refuses the repository")
+        raise repolog.LogError(f"this must be run inside the clone that refuses the repository, {_WHICH_CLONE}")
     seen = load_seen(git_dir, helper.repo_id, helper.repo_path)
     if seen is None:
-        return "This clone has not seen this repository's log: there is nothing to accept."
+        raise repolog.LogError(f"nothing was accepted: the clone in {clone_folder(git_dir)} has not seen the log of {helper.repo_path}, so it is not the one that refused it. "
+                               f"Run this in the clone that did, {_WHICH_CLONE}")
     head = repolog.read_head(helper.client, helper.repo_id, helper.repo_path)
     if head is None:
         _record(git_dir, helper.repo_id, helper.repo_path, None, accepting=seen)

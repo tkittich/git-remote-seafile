@@ -630,28 +630,51 @@ def writer_head(client: SeafileClient, repo_id: str, repo_path: str) -> "Head | 
     return head
 
 
+def _still_followed(reader: _Reader, seq: int, digest: str) -> "bool | None":
+    """Whether the entry after *seq* names *digest* as the one it follows: that proves the log still holds an entry which itself cannot be read.  ``None``: that one cannot be read either."""
+    try:
+        return reader.entry(seq + 1)[1] == digest
+    except (_Void, LogDamaged):
+        return None
+
+
 def check_not_rolled_back(
-    client: SeafileClient, repo_id: str, repo_path: str, head: "Head | None", seen: tuple[int, str]
+    client: SeafileClient, repo_id: str, repo_path: str, head: "Head | None", seen: tuple[int, str], *, clone: "str | None" = None
 ) -> None:
-    """Refuse a log that no longer holds *seen*, the ``(number, id)`` of a head this clone saw before."""
+    """Refuse a log that no longer holds *seen*, the ``(number, id)`` of a head seen before: by the clone in the folder *clone*, or (``None``) by the command that is running.
+
+    Only a clone remembers, so only it has something to accept, and the refusal names its folder: a snapshot's vault is not the folder the person typed the command in.  An entry that
+    cannot be *read* is damage, not a log that went back: accepting is refused for a damaged end, so it is not advised there."""
     seq, digest = seen
     if head is not None and head.seq == seq and head.digest == digest:
         return
+    who = "this command" if clone is None else "this clone"
+    accept = ("run the command again: it starts from the repository as it is now" if clone is None else
+              f"run `git-remote-seafile doctor <url> --accept-rollback` in this clone's folder, {clone}")
+    if head is not None and (problem := ambiguous_tail(head)):
+        raise LogDamaged(f"{problem}. {who[0].upper()}{who[1:]} has seen entry {seq}, "
+                         + ("which is not readable now" if seq <= head.top else "and the log ends before it: it may also have been put back to an earlier state"))
+    unreadable = False
     if head is not None and head.seq > seq:
+        reader = _Reader(client, repo_id, repo_path)
         try:
-            if _Reader(client, repo_id, repo_path).entry(seq)[0] == digest:
+            if reader.entry(seq)[0] == digest:
                 return
-        except (_Void, LogDamaged):          # an entry that is gone (a later version pruned it) cannot show that the log still holds what this clone saw
-            pass
+        except (_Void, LogDamaged):          # gone (a later version pruned it) or damaged: the entry after it may still name it
+            followed = _still_followed(reader, seq, digest)
+            if followed:
+                return
+            unreadable = followed is None
         if head.state.log_base > seq:          # a newer version pruned it: refused all the same (it cannot be checked), and called what it is
-            raise LogRolledBack(f"the log entries before {head.state.log_base} were pruned by a newer version, so this clone cannot check what it saw at entry {seq}. "
-                                "If nobody restored the library, run `git-remote-seafile doctor <url> --accept-rollback` in this clone (it also starts the month of the retired files again)")
+            raise LogRolledBack(f"the log entries before {head.state.log_base} were pruned by a newer version, so {who} cannot check what it saw at entry {seq}. "
+                                f"If nobody restored the library, {accept}" + ("" if clone is None else " (it also starts the month of the retired files again)"))
+        if unreadable:
+            raise LogRolledBack(f"log entries {seq} and {seq + 1} cannot be read, so {who} cannot check that the log still holds what it saw at entry {seq}. If nobody restored the library, {accept}")
     now = "has no log" if head is None else f"is at entry {head.seq}"
     raise LogRolledBack(
-        f"the repository {now}, and this clone has seen entry {seq}: "
+        f"the repository {now}, and {who} has seen entry {seq}: "
         + ("it has been put back to an earlier state. " if head is None or head.seq < seq else "it has been put back to an earlier state and written on again, or the log was replaced. ")
-        +
-        "If that was meant (a library restore), run `git-remote-seafile doctor <url> --accept-rollback` in this clone"
+        + f"If that was meant (a library restore), {accept}"
     )
 
 

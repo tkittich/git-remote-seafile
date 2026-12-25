@@ -255,12 +255,54 @@ class RefusalTests(Format2Case):
             self.assertIsNone(remote2._clone_dir())
         self.assertIn("git will not read the repository in this folder", said.getvalue())
 
-    def test_accepting_in_a_clone_that_has_seen_nothing_says_there_is_nothing_to_accept(self):
+    def test_accepting_in_a_clone_that_has_seen_nothing_fails_and_says_where_to_run_it(self):
         self.first_repository()
         dst = self.clone("none")
         (dst / ".git" / "seafile-log-seen.json").unlink()
-        done = run_helper(["doctor", self.url(), "--accept-rollback"], dst, self.env)
-        self.assertIn("nothing to accept", done.stdout)
+        done = run_helper(["doctor", self.url(), "--accept-rollback"], dst, self.env, check=False)
+        self.assertEqual(done.returncode, 1, done.stdout)
+        self.assertIn("nothing was accepted", done.stderr)
+        self.assertIn("in the folder its refusal names", done.stderr)
+
+    def test_the_refusal_names_the_folder_where_accepting_works(self):
+        """Walk-through of 2026-12-25, finding 6: "in this clone" was read as the folder typed in; for a snapshot the clone is the vault, a bare repository somewhere else."""
+        self.first_repository()
+        vault = self.work / f"vault-{self.id().rsplit('.', 1)[-1]}"
+        run_git(["clone", "--mirror", self.url(), str(vault)], self.work, self.env)
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.make_pack(["--all"])
+        self.publish()
+        run_git(["fetch", "origin"], vault, self.env)
+        del self.files[repolog.entry_path(REPO, 1)]
+        refused = run_git(["--git-dir", str(vault), "fetch", "origin"], self.src, self.env, check=False)          # typed in another repository, as the snapshot tool does
+        self.assertNotEqual(refused.returncode, 0)
+        self.assertIn(f"in this clone's folder, {vault.resolve()}", refused.stderr)
+        elsewhere = run_helper(["doctor", self.url(), "--accept-rollback"], self.src, self.env, check=False)
+        self.assertEqual(elsewhere.returncode, 1)
+        self.assertIn("so it is not the one that refused it", elsewhere.stderr)
+        self.assertIn(str(self.src.resolve()), elsewhere.stderr)
+        run_helper(["doctor", self.url(), "--accept-rollback"], vault, self.env)
+        run_git(["fetch", "origin"], vault, self.env)
+
+    def test_a_damaged_last_entry_this_clone_had_seen_is_damage_not_a_rollback(self):
+        """Walk-through of 2026-12-25, finding 9: it said "put back to an earlier state" and advised --accept-rollback, which then refused."""
+        self.first_repository()
+        dst = self.clone("tail")
+        commit_file(self.src, "b.txt", "two\n", "second", self.env)
+        self.make_pack(["--all"])
+        self.publish()
+        run_git(["fetch", "origin"], dst, self.env)
+        whole = self.files[repolog.entry_path(REPO, 1)]
+        self.files[repolog.entry_path(REPO, 1)] = whole[:-1]
+        for command in (["fetch", "origin"], ["push", "origin", "HEAD:refs/heads/new"]):
+            done = run_git(command, dst, self.env, check=False)
+            self.assertNotEqual(done.returncode, 0, command)
+            self.assertIn("unreadable final log entry 1", done.stderr)
+            self.assertIn("has seen entry 1, which is not readable now", done.stderr)
+            self.assertNotIn("--accept-rollback", done.stderr)
+            self.assertNotIn("serving an older state", done.stderr)
+        self.files[repolog.entry_path(REPO, 1)] = whole
+        run_git(["fetch", "origin"], dst, self.env)
 
     def test_a_clone_made_by_another_machine_does_not_stop_this_one(self):
         self.first_repository()

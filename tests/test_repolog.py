@@ -564,6 +564,48 @@ class RollbackTests(Base):
         del self.files[self.path(1)]
         self.refused(seen)
 
+    def damage(self, *numbers) -> None:
+        for number in numbers:
+            self.files[self.path(number)] = self.files[self.path(number)][:-1]
+
+    def test_a_damaged_end_is_damage_and_accepting_is_not_advised(self):
+        """Accepting refuses a damaged end, so the refusal must not send anybody there (walk-through of 2026-12-25, finding 9)."""
+        for sha in (A, B):
+            seen = self.commit("refs/heads/main", sha)
+        self.damage(1)
+        for entry, words in (((seen.seq, seen.digest), "has seen entry 1, which is not readable now"), ((7, "a" * 64), "the log ends before it")):
+            with self.subTest(entry=entry), self.assertRaises(repolog.LogDamaged) as refused:
+                repolog.check_not_rolled_back(self.client, self.rid, REPO, self.head(), entry, clone="/here")
+            self.assertIn(words, str(refused.exception))
+            self.assertNotIn("--accept-rollback", str(refused.exception))
+
+    def test_a_seen_entry_that_was_damaged_later_is_proved_by_the_one_that_follows_it(self):
+        self.commit("refs/heads/main", A)
+        seen = self.commit("refs/heads/main", B)
+        for sha in (C, A, B):
+            self.commit("refs/heads/main", sha)
+        self.damage(1)
+        repolog.check_not_rolled_back(self.client, self.rid, REPO, self.head(), (seen.seq, seen.digest))
+        with self.assertRaisesRegex(repolog.LogRolledBack, "put back to an earlier state and written on again"):
+            repolog.check_not_rolled_back(self.client, self.rid, REPO, self.head(), (seen.seq, "a" * 64))
+        self.damage(2)
+        with self.assertRaisesRegex(repolog.LogRolledBack, "log entries 1 and 2 cannot be read") as refused:
+            repolog.check_not_rolled_back(self.client, self.rid, REPO, self.head(), (seen.seq, seen.digest), clone="/here")
+        self.assertNotIn("put back", str(refused.exception))
+
+    def test_a_command_that_saw_the_log_go_back_is_told_to_run_again(self):
+        """Only a clone remembers: a run of ``gc`` or a push whose own look went stale has nothing to accept (finding 6)."""
+        self.commit("refs/heads/main", A)
+        seen = self.commit("refs/heads/main", B)
+        del self.files[self.path(1)]
+        with self.assertRaises(repolog.LogRolledBack) as refused:
+            repolog.check_not_rolled_back(self.client, self.rid, REPO, self.head(), (seen.seq, seen.digest))
+        self.assertIn("run the command again: it starts from the repository as it is now", str(refused.exception))
+        self.assertNotIn("--accept-rollback", str(refused.exception))
+        with self.assertRaises(repolog.LogRolledBack) as refused:
+            repolog.check_not_rolled_back(self.client, self.rid, REPO, self.head(), (seen.seq, seen.digest), clone="/the/vault")
+        self.assertIn("--accept-rollback` in this clone's folder, /the/vault", str(refused.exception))
+
     def test_a_log_restored_and_written_on_again_is_refused(self):
         self.commit("refs/heads/main", A)
         seen = self.commit("refs/heads/main", B)

@@ -29,10 +29,10 @@
  },
  "test_doctor_accept_rollback_of_a_repository_that_did_not_roll_back": {
   "args": "doctor <url> --accept-rollback",
-  "order": "o1",
-  "rc": 0,
-  "stderr": "",
-  "stdout": "This clone has not seen this repository's log: there is nothing to accept.\n"
+  "order": "e1",
+  "rc": 1,
+  "stderr": "Error: Could not accept the log: nothing was accepted: the clone in <path> has not seen the log of /rep, so it is not the one that refused it. Run this in the clone that did, in the folder its refusal names (for a snapshot that is the vault's folder, not the source folder)\n",
+  "stdout": ""
  },
  "test_doctor_accept_rollback_with_no_url": {
   "args": "doctor --accept-rollback",

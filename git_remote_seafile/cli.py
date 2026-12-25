@@ -48,7 +48,7 @@ _COMMANDS: tuple[tuple[str, str, str, tuple[tuple[str, str], ...]], ...] = (
        "history); on a terminal doctor asks instead"),
       ("--set-history DAYS", "Change how many days of history the library keeps (1 to 3650)"),
       ("--accept-rollback", "In a clone that refuses a repository whose log went back to an earlier state: accept it "
-                            "(after a library restore you meant to make)"))),
+                            "(after a library restore you meant to make); run it in the folder the refusal names"))),
     ("login", "git-remote-seafile login [<server>] [--user NAME] [--store credential|file]",
      "Sign in with your username and password and save the API token (no desktop client needed)",
      (("--user NAME", "The account to sign in as (asked for when omitted)"),

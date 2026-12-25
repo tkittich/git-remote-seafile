@@ -644,6 +644,10 @@ M = [
     ('git_remote_seafile/snapshot/cli.py', '        cli_checks.take_remembered_remote(args)\n', '', 'tests.test_snapshot_remembered_remote.WithoutARemote.test_each_command_takes_what_the_vault_remembers'),
     ('git_remote_seafile/snapshot/run_settings.py', 'if beside is not None and _vault_remembers(beside, folder):', 'if beside is not None:', 'tests.test_snapshot_remembered_remote.WithoutARemote.test_the_vault_of_another_tree_with_that_name_is_not_asked'),
     ('git_remote_seafile/snapshot/cli_checks.py', 'args.remembered_branch = branch or None', 'args.remembered_branch = None', 'tests.test_snapshot_remembered_remote.WithoutARemote.test_the_branch_of_the_vault_is_taken_where_the_remote_has_several'),
+    ('git_remote_seafile/repolog.py', '    if head is not None and (problem := ambiguous_tail(head)):\n        raise LogDamaged(f"{problem}. {who', '    if False and (problem := ""):\n        raise LogDamaged(f"{problem}. {who', 'tests.test_repolog.RollbackTests.test_a_damaged_end_is_damage_and_accepting_is_not_advised', 'error_ok'),
+    ('git_remote_seafile/repolog.py', '            if followed:\n                return', '            if False:\n                return', 'tests.test_repolog.RollbackTests.test_a_seen_entry_that_was_damaged_later_is_proved_by_the_one_that_follows_it', 'error_ok'),
+    ('git_remote_seafile/remote2.py', 'head, seen, clone=clone_folder(git_dir))', 'head, seen)', 'tests.test_helper_log.RefusalTests.test_the_refusal_names_the_folder_where_accepting_works'),
+    ('git_remote_seafile/remote2.py', '        raise repolog.LogError(f"nothing was accepted: ', '        return (f"nothing was accepted: ', 'tests.test_helper_log.RefusalTests.test_accepting_in_a_clone_that_has_seen_nothing_fails_and_says_where_to_run_it'),
 ]
 
 def main() -> None:

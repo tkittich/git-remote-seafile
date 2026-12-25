@@ -76,14 +76,14 @@ Linked worktrees share one observation file and lock in the common Git directory
 **What to do.**
 
 1. Find out why. Restored on purpose? Moved (then `git remote set-url <name> <new url>`)? Deleted by mistake (restore it from the library's history in the web UI)?
-2. If the earlier state is what you want: `git-remote-seafile doctor <url> --accept-rollback` in each clone, then fetch.
+2. If the earlier state is what you want: `git-remote-seafile doctor <url> --accept-rollback` in each clone, then fetch. Run it in the folder the refusal names: for a snapshot that is the vault's folder, not the source folder. Anywhere else it changes nothing and exits 1.
 3. A clone whose newer commits were lost with the rollback still has them: push again after accepting.
 
 A path that has no log at all (a new, empty path) is an empty repository to a clone that never saw it, and the same path to a clone that did is this refusal.
 
 ### The newest log entry cannot be read
 
-**Symptom.** Fetch, clone and push are refused with `unreadable final log entry N`. An older state is not served to git, because git prunes from what it is shown.
+**Symptom.** Fetch, clone and push are refused with `unreadable final log entry N`. An older state is not served to git, because git prunes from what it is shown. A clone that had already seen entry N says so; that is this damage, not a repository that was put back, and `--accept-rollback` does not apply.
 
 **What to do.** Stop everyone writing, and change or delete nothing in the library. If the library's history or a backup holds the repository as it was, restore that. Otherwise recover what is readable into a new repository:
 
