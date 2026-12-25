@@ -10,7 +10,7 @@ from __future__ import annotations
 import re
 import time
 from dataclasses import dataclass, replace
-from typing import Any, Callable
+from typing import Any, Callable, Iterable
 
 from . import fence2, git_util, lists2, numbering, payload2, repolog
 from .client import SeafileClient
@@ -145,13 +145,21 @@ def _listed_names(client: SeafileClient, repo_id: str, base: str, head: repolog.
     return head, None if bad else {item.name: out[item.name] for item in head.state.retired}
 
 
-def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.Head) -> Callable[[], None]:
-    """A restore between requests invalidates the decision even inside one folder (R13-01), and so does what an older version writes meanwhile."""
+def _recheck(client: SeafileClient, repo_id: str, base: str, observed: repolog.Head, work: "Iterable[repolog.Retired]" = ()) -> Callable[[], None]:
+    """What must still be true just before a delete: a restore between requests invalidates the decision even inside one folder (R13-01), and so does its acceptance on another machine, which
+    writes a normal entry and starts the wait of every retired list again.  *work*: the lists whose files are being deleted; each must still be judged by the entry it was aged by.  One that
+    another gc has forgotten meanwhile had all its files deleted, so it says nothing."""
+    since = {r.name: r.since for r in work}
+
     def check() -> None:
         current = repolog.writer_head(client, repo_id, base)
         repolog.check_not_rolled_back(client, repo_id, base, current, (observed.seq, observed.digest))
         assert current is not None          # a log that is gone was refused above
         fence2.require_nothing_waiting(client, repo_id, base, current.state)
+        for r in current.state.retired:
+            if since.get(r.name, r.since) != r.since:
+                raise repolog.LogError(f"the wait of the retired list {r.name} was started again while this ran (another machine accepted a library restore, at entry {r.since}), "
+                                       "so nothing more is deleted: run gc again")
 
     return check
 
@@ -192,11 +200,11 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     state = head.state
     marked = head          # the newest entry this run relies on: the one that marked its lists, once it wrote it
     if due:
-        making = {r.name for r in due}
+        making = {(r.name, r.since) for r in due}          # by the entry it was aged by too: an accepted restore starts the wait again under the same name
 
         def start(parent: "repolog.State | None") -> repolog.State:
             assert parent is not None
-            return replace(parent, retired=tuple(replace(r, kind="deleting") if r.name in making else r for r in parent.retired))
+            return replace(parent, retired=tuple(replace(r, kind="deleting") if (r.name, r.since) in making else r for r in parent.retired))
 
         try:
             marked = repolog.commit(client, repo_id, base, start, started_from=repolog.start_of(head))
@@ -219,7 +227,7 @@ def forget(client: SeafileClient, repo_id: str, repo_path: str, report: Report, 
     live_objects: "set[str] | None" = None
     settled: "dict[str, set[str]]" = {}          # list -> names that need no delete (left alone on purpose)
     batches: "dict[str, list[str]]" = {}          # folder -> the file names to delete from it, sent a folder at a time
-    check = _recheck(client, repo_id, base, marked)
+    check = _recheck(client, repo_id, base, marked, work)
     for item in work:
         settled[item.name] = set()
         for name in lists[item.name]:

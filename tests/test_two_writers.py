@@ -306,10 +306,34 @@ class ACleanupBesideAnotherCommand(_Two):
         repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, taken_in=(folder,)))
         self.assertEqual(fence2.strays(self.client, self.rid, REPO, self.listed.state.taken_in), [])
 
+    # -- a restore accepted on another machine while a gc runs ---------------------------------------
+
+    def accept(self) -> None:
+        """What ``doctor --accept-rollback`` writes: the wait of every retired list starts again."""
+        repolog.commit(self.client, self.rid, REPO, lambda s, seq: replace(s, retired=tuple(replace(r, since=seq, kind="removed") for r in s.retired)))
+
     def forget(self) -> gc2.Report:
         report = gc2.Report()
         gc2.forget(self.client, self.rid, REPO, report, now=time.time() + 100 * self.DAY)
         return report
+
+    def test_a_gc_deletes_what_is_old_enough(self):
+        self.forget()
+        self.assertNotIn(f"{REPO}/{self.orphan}", self.files)
+
+    def test_a_gc_that_marked_its_lists_stops_when_a_restore_is_accepted(self):
+        fired = self.at_request(f"/dir/?p={REPO}/objects/pack2", 1, self.accept)          # the listing just before the delete
+        with self.assertRaisesRegex(repolog.LogError, "was started again while this ran"):
+            self.forget()
+        self.assertTrue(fired)
+        self.assertIn(f"{REPO}/{self.orphan}", self.files)
+
+    def test_a_gc_marks_no_list_whose_wait_was_started_again(self):
+        fired = self.at_request(f"/upload-link/?p={REPO}/log/", 1, self.accept)          # just before the entry that marks the lists
+        self.forget()
+        self.assertTrue(fired)
+        self.assertIn(f"{REPO}/{self.orphan}", self.files)
+        self.assertEqual([r.kind for r in self.head().state.retired], ["removed"])
 
     def test_a_list_made_meanwhile_keeps_what_it_holds(self):
         """A list that was not there at the first look is read too: a name it holds is not deleted by the older list, and one that cannot be read stops the deletes."""
