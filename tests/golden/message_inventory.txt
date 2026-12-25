@@ -30,6 +30,7 @@ blob/cli_setup.py:_forget_pins | Note | p.note | the pin {} is kept:
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy an earlier run
 blob/cli_setup.py:_keep_a_way_back | Note | p.note | the copy is not checked
 blob/cli_setup.py:_keep_a_way_back | Warning | p.note | no copy is made (--no-backup):
+blob/cli_setup.py:_say_made_or_found | Note | p.note | this machine already has store
 blob/cli_setup.py:_stop_and_name_again | Note | p.note | the store is now stopped
 blob/cli_setup.py:cmd_free | Note | p.note | {}
 blob/cli_setup.py:cmd_init | Note | p.note | {}
