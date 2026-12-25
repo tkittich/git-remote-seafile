@@ -49,16 +49,26 @@ class DoctorOnAnOldRepository(unittest.TestCase):
         self.assertEqual(advised.returncode, 0, advised.stdout + advised.stderr)
 
     def test_a_new_repository_is_still_told_to_push(self):
+        self.stub.explicit_dirs = True          # as a real server: a folder is there once made, and stays when its last file goes
         url, done = self._doctor("fresh")
         self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
         self.assertIn(f"Next: git remote add origin {url} && git push -u origin <branch>", done.stdout)
         self.assertNotIn("old format", done.stdout + done.stderr)
+        self.assertIn("Note: there is no folder '/fresh' in library 'testlib'", done.stdout)
+        self.assertIn("or the address is mistyped", done.stdout)
+        self.assertNotIn("can read: 0 branch(es)", done.stdout)
+        self.assertIn("this check made the folder", done.stdout)
+        _url, again = self._doctor("fresh")
+        self.assertIn("Note: the folder '/fresh' in library 'testlib' is empty", again.stdout)
+        self.assertNotIn("this check made the folder", again.stdout)
+        self.assertEqual(again.returncode, 0)
 
     def test_a_repository_in_format_2_is_told_to_clone(self):
         run_git(["remote", "add", "origin", "seafile://testlib/new"], self.src, self.env)
         run_git(["push", "-q", "origin", "main"], self.src, self.env)
         url, done = self._doctor("new")
         self.assertIn(f"Next: git clone {url}", done.stdout)
+        self.assertNotIn("mistyped", done.stdout + done.stderr)
         self.assertNotIn("old format", done.stdout + done.stderr)
 
 

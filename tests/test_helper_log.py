@@ -141,6 +141,43 @@ class ReadTests(Format2Case):
         self.assertNotIn("origin/side", run_git(["branch", "-r"], dst, self.env).stdout)
 
 
+class AnAddressWithNoRepository(Format2Case):
+    """Walk-through of 2026-12-25, finding 7: a mistyped address cloned as an empty repository without a word.  It cannot be told from a new one, so what is there is said."""
+
+    def reads(self, url: str, words: str) -> None:
+        into = self.work / f"into-{self.id().rsplit('.', 1)[-1]}-{len(list(self.work.iterdir()))}"
+        plain = init_repo(self.work / f"{into.name}-fetch", self.env)
+        for args, cwd in ((["clone", url, str(into)], self.work), (["ls-remote", url], self.work), (["fetch", url], plain)):
+            done = run_git(args, cwd, self.env, check=False)
+            self.assertEqual(done.returncode, 128 if args[0] == "fetch" else 0, "git's own answers for an empty repository, which a new one is")
+            self.assertIn(f"Note: {words}", done.stderr, args)
+            self.assertIn("Either nothing has been pushed to this address yet (the first push makes the repository), or the address is mistyped", done.stderr)
+            self.assertEqual(done.stdout, "")
+
+    def test_no_folder_an_empty_one_and_one_with_other_files_are_told_apart(self):
+        self.stub.explicit_dirs = True          # as a real server: an empty folder is there
+        self.reads("seafile://testlib/typo", "there is no folder '/typo' in library 'testlib'")
+        self.client.mkdir_p(self.rid, "/empty")
+        self.reads("seafile://testlib/empty", "the folder '/empty' in library 'testlib' is empty")
+        for name in ("a.txt", "b.txt", "c.txt", "d.txt"):
+            self.client.upload_file(self.rid, "/docs", name, b"x", replace=False)
+        self.reads("seafile://testlib/docs", "there is no git repository in the folder '/docs' in library 'testlib', which holds a.txt, b.txt, c.txt and 1 more")
+
+    def test_an_address_that_names_only_the_library_says_which_folder_is_meant(self):
+        done = run_git(["ls-remote", "seafile://testlib"], self.work, self.env)
+        self.assertIn("there is no folder '/git-repo' in library 'testlib' (the default: seafile://testlib names no folder)", done.stderr)
+
+    def test_a_new_repository_is_cloned_and_pushed_and_then_nothing_is_said(self):
+        dst = self.clone("new")
+        self.assertIn("mistyped", self.cloned.stderr)
+        commit_file(dst, "a.txt", "one\n", "first", self.env)
+        pushed = run_git(["push", "origin", "HEAD:refs/heads/main"], dst, self.env)
+        self.assertNotIn("mistyped", pushed.stderr)
+        again = run_git(["ls-remote", "origin"], dst, self.env)
+        self.assertIn("refs/heads/main", again.stdout)
+        self.assertNotIn("mistyped", again.stderr)
+
+
 class RefusalTests(Format2Case):
     def test_a_pack_that_is_not_the_one_the_log_recorded_is_not_installed(self):
         self.first_repository()

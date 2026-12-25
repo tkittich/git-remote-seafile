@@ -461,7 +461,11 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
     old_format = False
     if format_2 is None:
         try:
-            ok(_readable_refs(helper))
+            readable = _readable_refs(helper)
+            if helper.nothing_here:          # "can read: 0 branch(es)" read as a repository that is there
+                report.note(helper.nothing_here)
+            else:
+                ok(readable)
         except Exception as ex:
             return fail(f"cannot read the repository: {ex}")
         old_format = _doctor_old_format(helper, url, report)
@@ -474,6 +478,7 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
     PROBE_BYTES = b"git-seafile doctor"
     probe = f".git-seafile-doctor-{uuid.uuid4().hex[:8]}"
     try:
+        made = not helper.client.dir_exists(helper.repo_id, helper.repo_path)
         problem = doctor2.store_here(helper.client, helper.repo_id, helper.repo_path)
         if problem:
             return fail(problem)
@@ -484,7 +489,7 @@ def _doctor(url: str | None, report: CommandReport, *, create_library: bool = Fa
         return fail(f"cannot write to {helper.repo_path}: {ex}")
     if landed != PROBE_BYTES:
         return fail(f"write probe did not round-trip cleanly in {helper.repo_path}")
-    ok(f"can write and delete in {helper.repo_path}")
+    ok(f"can write and delete in {helper.repo_path}" + (" (this check made the folder; if the address is mistyped, delete it in the web interface)" if made else ""))
     try:
         from . import servertest
         problem = servertest.write_once_problem(helper.client, helper.repo_id, helper.repo_path)

@@ -33,6 +33,7 @@ from .refs import (
     iter_refs,
     is_valid_ref_name,
 )
+from .report import shown
 from .safety import check_preflight_safety, SafetyError
 from .url import mask_url, parse_seafile_url
 from .git_util import (
@@ -244,6 +245,8 @@ class RemoteHelper:
     #: Class defaults, because several tests build a helper without ``__init__``.
     _log: "repolog.Head | None" = None
     _log_read: bool = False
+    #: What ``list`` found where it looked for a repository to read and there is none (``_what_is_there``); empty when there is one.
+    nothing_here: str = ""
 
     def __init__(self, remote_name: str, url: str, client: SeafileClient | None = None):
         self.remote_name = remote_name
@@ -409,9 +412,29 @@ class RemoteHelper:
                 self._refs_cache[ref_name] = sha
                 out.append((ref_name, sha))
 
+    def _what_is_there(self) -> str:
+        """What an address without a repository holds, for the person who reads from it.
+
+        A brand-new repository and a mistyped address are the same to the helper: refusing would stop the first,
+        and saying nothing let a clone of the second end as a success (walk-through of 2026-12-25, finding 7).
+        So what is there is said, and both readings of it."""
+        where = f"'{self.repo_path}' in library '{self.library_name}'"
+        if self.path_defaulted:
+            where += f" (the default: {mask_url(self.raw_url)} names no folder)"
+        listed = self.client.list_dir_checked(self.repo_id, self.repo_path, fresh=True)
+        if listed is None:
+            found = f"there is no folder {where}"
+        elif listed:
+            names = sorted(str(e.get("name")) for e in listed)
+            found = f"there is no git repository in the folder {where}, which holds {shown(', '.join(names[:3]))}" + (f" and {len(names) - 3} more" if len(names) > 3 else "")
+        else:
+            found = f"the folder {where} is empty"
+        return f"{found}. Either nothing has been pushed to this address yet (the first push makes the repository), or the address is mistyped"
+
     def cmd_list(self, for_push: bool = False) -> None:
         """List references on the remote Seafile repository."""
         self._refs_cache.clear()
+        self.nothing_here = ""
         self._log, self._log_read = remote2.read_log(self), True
         if self._log is not None:          # format 2: everything is in the log's head
             remote2.list_refs(self, self._log, for_push)
@@ -559,6 +582,7 @@ class RemoteHelper:
                     f"{self.remote_name} <url>; if it was deleted on purpose, forget what it "
                     f"advertised by deleting {advertised_record_path(self.remote_name)}."
                 )
+            self.nothing_here = self._what_is_there()
         if listed_any and not for_push:
             self._warn_if_tracked_refs_may_be_hidden({name for name, _ in discovered_refs})
             write_advertised_refs(self.remote_name, self.raw_url, [name for name, _ in discovered_refs])
@@ -1178,6 +1202,9 @@ class RemoteHelper:
             elif command == "list":
                 for_push = "for-push" in line
                 self.cmd_list(for_push=for_push)
+                if self.nothing_here:
+                    sys.stderr.write(f"Note: {self.nothing_here}.\n")
+                    sys.stderr.flush()
             elif command == "push":
                 push_specs = [line.removeprefix("push ").strip()]
                 # Collect all remaining push lines until empty line

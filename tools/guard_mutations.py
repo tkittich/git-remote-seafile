@@ -648,6 +648,8 @@ M = [
     ('git_remote_seafile/repolog.py', '            if followed:\n                return', '            if False:\n                return', 'tests.test_repolog.RollbackTests.test_a_seen_entry_that_was_damaged_later_is_proved_by_the_one_that_follows_it', 'error_ok'),
     ('git_remote_seafile/remote2.py', 'head, seen, clone=clone_folder(git_dir))', 'head, seen)', 'tests.test_helper_log.RefusalTests.test_the_refusal_names_the_folder_where_accepting_works'),
     ('git_remote_seafile/remote2.py', '        raise repolog.LogError(f"nothing was accepted: ', '        return (f"nothing was accepted: ', 'tests.test_helper_log.RefusalTests.test_accepting_in_a_clone_that_has_seen_nothing_fails_and_says_where_to_run_it'),
+    ('git_remote_seafile/helper.py', '            self.nothing_here = self._what_is_there()\n', '', 'tests.test_helper_log.AnAddressWithNoRepository'),
+    ('git_remote_seafile/cli.py', '            if helper.nothing_here:          #', '            if False:          #', 'tests.test_doctor_old_format.DoctorOnAnOldRepository.test_a_new_repository_is_still_told_to_push'),
 ]
 
 def main() -> None:

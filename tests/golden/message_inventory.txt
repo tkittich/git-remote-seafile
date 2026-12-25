@@ -79,6 +79,7 @@ cli.py:_cmd_upgrade | Error(bare) | stderr | this changes the repository for | x
 cli.py:_cmd_upgrade | Error(bare) | stderr | {}
 cli.py:_doctor | Hint | stdout | keep the file that holds
 cli.py:_doctor | Note | stdout | the repository's log cannot be
+cli.py:_doctor | Note | stdout | {}
 cli.py:_doctor | Warning | stdout | stopped after listing {} directories
 cli.py:_doctor | [FAIL] | stdout | {} Seafile conflict copy(ies) under
 cli.py:_doctor.fail | [FAIL] | stdout | {}
@@ -209,6 +210,7 @@ helper.py:RemoteHelper.cmd_list | Warning | stderr | listing the remote refs fai
 helper.py:RemoteHelper.cmd_push | Error | stderr | push failed: {}
 helper.py:RemoteHelper.cmd_push | Error | stderr | push refused: {}.
 helper.py:RemoteHelper.run | Error | stderr | git-remote-seafile: unsupported helper command '{}'
+helper.py:RemoteHelper.run | Note | stderr | {}.
 helper.py:_warn_if_checkout_may_stall | Warning | stderr | this repository holds a pack
 lfs.py:LFSTransferAgent.handle_upload | Note | stderr | {}
 lfs.py:LFSTransferAgent.run | Warning | stderr | git-remote-seafile lfs: ignoring a JSON
