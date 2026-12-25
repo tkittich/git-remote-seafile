@@ -399,6 +399,7 @@ upgrade2.py:_take_in | Warning | value | {} of them are missing
 upgrade2.py:_taken_packs | Note | say | the retired list {} cannot
 upgrade2.py:upgrade | Warning | say | a stopped upgrade left no
 upgrade2.py:upgrade | Warning | say | payload/gc-seen.json cannot be read, so
+upgrade2.py:upgrade | Warning | say | the backup copy at {}
 upgrade2.py:upgrade | Warning | say | {}. | x2
 upgrade2.py:upgrade | Warning | value | {} large file(s) that old
 upgrade2.py:upgrade | Warning | value | {} ref(s) were already missing
