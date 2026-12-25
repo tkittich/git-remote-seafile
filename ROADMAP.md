@@ -155,8 +155,39 @@
 | **W412** | Round 17 fix (D) | a file whose change time Windows would not give was keyed by its creation time, which never moves, so a same-size rewrite with the time put back was vouched for. Fixed: 0, which the racy-clock guards doubt. | — | Open | 0.12 hold |
 | **W413** | Round 17 fix (B) | `sfblob delete FOLDER` hid files another run put there while the question was open. Fixed: the names are read again after the answer, and a change refuses. | — | Open | 0.12 hold |
 | **W414** | Round 17 fix (E) | a user's global `init.templateDir` or `core.hooksPath` with a `reference-transaction` hook ran in the helper's scratch repositories and stopped `gc`, `repair` and `upgrade` at `git init`. Fixed: scratch git uses no templates and no hooks; a test runs the commands under a hostile global config. | — | Open | 0.12 hold |
+| **W415** | Round 17 fix (O) | since W386 the check after a put listed `layers` and its shard twice (41 requests against a budget of 40). Fixed: the check takes the listings its caller already proved. | — | Open | 0.12 hold |
 | **W416** | Round 17 fix (E) | each upload framing drew a random boundary length of its own, so since W368 a retry could be exactly as long as the refused attempt. Fixed: one base for each upload, padded above the last. | — | Open | 0.12 hold |
 | **W417** | Round 17 fix (E) | the W399 message made undo read the whole store a second time: 46 requests against a budget of 40. Fixed: it uses the read that proves what came back. | — | Open | 0.12 hold |
+| **W418** | Round 17 fix (H) | the cron recipe never backed up: a job that starts the snapshot tool by its full path left its `git` child unable to find `git-remote-seafile`. Fixed: the tool's own folder is on the child's `PATH`. | — | Open | 0.12 hold |
+| **W419** | Round 17 fix (K) | the guides did not say that a snapshot leaves out the project's own `.git`. Fixed: said where the tool is introduced. | — | Open | 0.12 hold |
+| **W420** | Round 17 fix (I) | `drill` or `restore` pointed at the code repository passed by falling back to its only branch, and reported byte-exact. Fixed: a repository that is no vault is refused. | — | Open | 0.12 hold |
+| **W421** | Round 17 fix (N) | RUNBOOK advised pushing again for a lost pack, which sends nothing. Fixed: it names `repair` in a clone that has the objects. | — | Open | 0.12 hold |
+| **W422** | Round 17 fix (I) | the warning about files a `put` hides advised `ls --at 30d`, which finds nothing. Fixed: it advises a way that finds them. | — | Open | 0.12 hold |
+| **W423** | Round 17 fix (N) | after a rollback, `--accept-rollback` from the source folder said there was nothing to accept and exited 0. Fixed: the refusal names the clone's folder, and accepting elsewhere fails. | — | Open | 0.12 hold |
+| **W424** | Round 17 fix (D) | a mistyped address looked like success (clone, ls-remote, doctor, `sfblob init`), and a store could not be forgotten. Fixed: each says that nothing is there; a store can be forgotten. | — | Open | 0.12 hold |
+| **W425** | Round 17 fix (J) | the guide's two-remote LFS key could never match and `lfs-setup` selected no agent. Fixed: the agent is selected for the `seafile://` remotes with a key Git LFS matches. | — | Open | 0.12 hold |
+| **W426** | Round 17 fix (D) | a damaged last entry, in a clone that had seen it, was also reported as a rollback. Fixed: a damaged entry is named as damage. | — | Open | 0.12 hold |
+| **W427** | Round 17 fix (N) | bare `drill`, `payload verify` and `payload gc` demanded `--remote` although the vault remembers it. Fixed. | — | Open | 0.12 hold |
+| **W428** | Round 17 fix (Q) | the Task Scheduler recipe broke for a profile path with a space. Fixed: the paths are quoted. | — | Open | 0.12 hold |
+| **W429** | Round 17 fix (D) | a mistyped vault address in `restore`/`drill` said "cannot resolve 'snapshot'" and left a partial folder. Fixed: it says nothing is there and leaves no folder. | — | Open | 0.12 hold |
+| **W430** | Round 17 fix (I) | `sfblob status --verify` without `--deep` said "verified" for a damaged object of the same size. Fixed: it says names and sizes only. | — | Open | 0.12 hold |
+| **W431** | Round 17 fix (Z) | the store guide showed a literal `\n\n`. Fixed, with a test that reads every document for one. | — | Open | 0.12 hold |
+| **W432** | Round 17 fix (J) | a misspelt command before an address (`repiar seafile://…`) was taken for git's own call and exited 0 without a word. Fixed: only a call with git's first word on stdin reaches the helper. | — | Open | 0.12 hold |
+| **W433** | Round 17 fix (H) | a guide's `bash` block used a backslash Windows path, which bash mangles. Fixed. | — | Open | 0.12 hold |
+| **W434** | Round 17 fix (D) | a failed listing after entry 0 was committed was reported as a stopped upgrade, with advice that split history when followed. Fixed: an upgrade that has its log is never called unfinished. | — | Open | 0.12 hold |
+| **W435** | Round 17 fix (A) | `gc` deleted packs that an older client's waiting branches need. Fixed: every deleter asks first that nothing waits to be taken in. | — | Open | 0.12 hold |
+| **W436** | Round 17 fix (P) | `upgrade --all` passed over a `.pre-0.12` folder by its name although the documented way back makes it a live repository. Fixed. | — | Open | 0.12 hold |
+| **W437** | Round 17 fix (N) | the advice to lift a stopped upgrade was incomplete, and the next upgrade then offered an outdated copy as the way back. Fixed. | — | Open | 0.12 hold |
+| **W438** | Round 17 fix (D) | a held lock, waiting branches and the backup listing read one false 404 as an empty folder. Fixed: a folder its parent lists is never read as empty. | — | Open | 0.12 hold |
+| **W439** | Round 17 fix (M) | large files an old version stored during the upgrade were counted nowhere. Fixed: `doctor` counts them. | — | Open | 0.12 hold |
+| **W440** | Round 17 fix (A) | a forced push or a delete overwrote a commit pushed after git listed the remote; plain git refuses. Fixed: it replaces only the value git listed. | — | Open | 0.12 hold |
+| **W441** | Round 17 fix (A) | `repair` beside a push could leave a broken ref recorded neither as checked nor as broken. Fixed: it looks again. | — | Open | 0.12 hold |
+| **W442** | Round 17 fix (E) | a push from a clock before 1970 wrote an entry that no reader accepts, with no way back. Fixed: a writer reads back what it wrote before it sends it. | — | Open | 0.12 hold |
+| **W443** | Round 17 fix (D) | `repair` beside a `gc` recorded permanent false damage, so old uploads were never swept. Fixed: it judges the newest entry. | — | Open | 0.12 hold |
+| **W444** | Round 17 fix (A) | `doctor --accept-rollback` did not stop a `gc` that had already marked its lists. Fixed: checked before each delete. LIMIT: a window of one request remains. | — | Open | 0.12 hold |
+| **W445** | Round 17 fix (D) | a normal change by another machine read as damage or "the log is gone". Fixed: the head is read again before the verdict. | — | Open | 0.12 hold |
+| **W446** | Round 17 fix (A) | `gc` did not read retired lists made after its first look, so a name one of them holds could be deleted. Fixed. | — | Open | 0.12 hold |
+| **W447** | Round 17 fix (Z) | `gates.py --changed` ran no test for a documents-only change, so a changed guide waited for a full gate. Fixed. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

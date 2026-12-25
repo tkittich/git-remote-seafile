@@ -992,8 +992,39 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W412 | H8 (D) · a file whose change time Windows would not give was keyed by its creation time, which never moves, so a same-size rewrite with the time put back was vouched for. Fixed: 0, which the racy-clock guards doubt. | Fixed. |
 | W413 | FS-del (B) · `sfblob delete FOLDER` hid files another run put there while the question was open. Fixed: the names are read again after the answer, and a change refuses. | Fixed. |
 | W414 | DR-env (E) · a user's global `init.templateDir` or `core.hooksPath` with a `reference-transaction` hook ran in the helper's scratch repositories and stopped `gc`, `repair` and `upgrade` at `git init`. Fixed: scratch git uses no templates and no hooks; a test runs the commands under a hostile global config. | Fixed. |
+| W415 | own suite (O) · since W386 the check after a put listed `layers` and its shard twice (41 requests against a budget of 40). Fixed: the check takes the listings its caller already proved. | Fixed. |
 | W416 | own suite (E) · each upload framing drew a random boundary length of its own, so since W368 a retry could be exactly as long as the refused attempt. Fixed: one base for each upload, padded above the last. | Fixed. |
 | W417 | own suite (E) · the W399 message made undo read the whole store a second time: 46 requests against a budget of 40. Fixed: it uses the read that proves what came back. | Fixed. |
+| W418 | walk 1 (H) · the cron recipe never backed up: a job that starts the snapshot tool by its full path left its `git` child unable to find `git-remote-seafile`. Fixed: the tool's own folder is on the child's `PATH`. | Fixed. |
+| W419 | walk 2 (K) · the guides did not say that a snapshot leaves out the project's own `.git`. Fixed: said where the tool is introduced. | Fixed. |
+| W420 | walk 3 (I) · `drill` or `restore` pointed at the code repository passed by falling back to its only branch, and reported byte-exact. Fixed: a repository that is no vault is refused. | Fixed. |
+| W421 | walk 4 (N) · RUNBOOK advised pushing again for a lost pack, which sends nothing. Fixed: it names `repair` in a clone that has the objects. | Fixed. |
+| W422 | walk 5 (I) · the warning about files a `put` hides advised `ls --at 30d`, which finds nothing. Fixed: it advises a way that finds them. | Fixed. |
+| W423 | walk 6 (N) · after a rollback, `--accept-rollback` from the source folder said there was nothing to accept and exited 0. Fixed: the refusal names the clone's folder, and accepting elsewhere fails. | Fixed. |
+| W424 | walk 7 (D) · a mistyped address looked like success (clone, ls-remote, doctor, `sfblob init`), and a store could not be forgotten. Fixed: each says that nothing is there; a store can be forgotten. | Fixed. |
+| W425 | walk 8 (J) · the guide's two-remote LFS key could never match and `lfs-setup` selected no agent. Fixed: the agent is selected for the `seafile://` remotes with a key Git LFS matches. | Fixed. |
+| W426 | walk 9 (D) · a damaged last entry, in a clone that had seen it, was also reported as a rollback. Fixed: a damaged entry is named as damage. | Fixed. |
+| W427 | walk 10 (N) · bare `drill`, `payload verify` and `payload gc` demanded `--remote` although the vault remembers it. Fixed. | Fixed. |
+| W428 | walk 11 (Q) · the Task Scheduler recipe broke for a profile path with a space. Fixed: the paths are quoted. | Fixed. |
+| W429 | walk 12 (D) · a mistyped vault address in `restore`/`drill` said "cannot resolve 'snapshot'" and left a partial folder. Fixed: it says nothing is there and leaves no folder. | Fixed. |
+| W430 | walk 13 (I) · `sfblob status --verify` without `--deep` said "verified" for a damaged object of the same size. Fixed: it says names and sizes only. | Fixed. |
+| W431 | walk 14 (Z) · the store guide showed a literal `\n\n`. Fixed, with a test that reads every document for one. | Fixed. |
+| W432 | walk 15 (J) · a misspelt command before an address (`repiar seafile://…`) was taken for git's own call and exited 0 without a word. Fixed: only a call with git's first word on stdin reaches the helper. | Fixed. |
+| W433 | walk 16 (H) · a guide's `bash` block used a backslash Windows path, which bash mangles. Fixed. | Fixed. |
+| W434 | upgrade 1 (D) · a failed listing after entry 0 was committed was reported as a stopped upgrade, with advice that split history when followed. Fixed: an upgrade that has its log is never called unfinished. | Fixed. |
+| W435 | upgrade 2 (A) · `gc` deleted packs that an older client's waiting branches need. Fixed: every deleter asks first that nothing waits to be taken in. | Fixed. |
+| W436 | upgrade 3 (P) · `upgrade --all` passed over a `.pre-0.12` folder by its name although the documented way back makes it a live repository. Fixed. | Fixed. |
+| W437 | upgrade 4 (N) · the advice to lift a stopped upgrade was incomplete, and the next upgrade then offered an outdated copy as the way back. Fixed. | Fixed. |
+| W438 | upgrade 5 (D) · a held lock, waiting branches and the backup listing read one false 404 as an empty folder. Fixed: a folder its parent lists is never read as empty. | Fixed. |
+| W439 | upgrade note (M) · large files an old version stored during the upgrade were counted nowhere. Fixed: `doctor` counts them. | Fixed. |
+| W440 | two writers 1 (A) · a forced push or a delete overwrote a commit pushed after git listed the remote; plain git refuses. Fixed: it replaces only the value git listed. | Fixed. |
+| W441 | two writers 2 (A) · `repair` beside a push could leave a broken ref recorded neither as checked nor as broken. Fixed: it looks again. | Fixed. |
+| W442 | two writers 3 (E) · a push from a clock before 1970 wrote an entry that no reader accepts, with no way back. Fixed: a writer reads back what it wrote before it sends it. | Fixed. |
+| W443 | two writers 4 (D) · `repair` beside a `gc` recorded permanent false damage, so old uploads were never swept. Fixed: it judges the newest entry. | Fixed. |
+| W444 | two writers 5 (A) · `doctor --accept-rollback` did not stop a `gc` that had already marked its lists. Fixed: checked before each delete. LIMIT: a window of one request remains. | Fixed; limit. |
+| W445 | two writers 6 (D) · a normal change by another machine read as damage or "the log is gone". Fixed: the head is read again before the verdict. | Fixed. |
+| W446 | two writers 3, sibling (A) · `gc` did not read retired lists made after its first look, so a name one of them holds could be deleted. Fixed. | Fixed. |
+| W447 | walk, tools (Z) · `gates.py --changed` ran no test for a documents-only change, so a changed guide waited for a full gate. Fixed. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 
