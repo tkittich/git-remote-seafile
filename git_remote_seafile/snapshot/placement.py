@@ -141,8 +141,8 @@ def placement_lines(
 # objects, because two machines on different cut-offs would move files back and
 # forth.  ``--payload-auto-ratio measure`` measures again on request.
 
-#: Each probe file is this big, and the aggregate probe runs this many at once -- the
-#: default ``--payload-jobs``.  On the real server 8 MiB was too short: a transfer of
+#: Each probe file is this big, and the aggregate probe runs this many at once -- where the
+#: search for the number of parallel uploads starts.  On the real server 8 MiB was too short: a transfer of
 #: ~0.25 s is mostly request latency, and three streams read *slower* than one.
 _PROBE_BYTES = 16 * 1024 ** 2
 _PROBE_STREAMS = 3

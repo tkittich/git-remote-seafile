@@ -184,7 +184,7 @@ def recorded_pushed_tip(git_dir: Path, work_tree: Path, branch: str, remote: str
 _KEPT_KEY = "seafilesnapshot.keptpushed"
 
 
-def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str, jobs: "int | None" = None) -> bool:
+def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str) -> bool:
     """Push the branches this vault set aside (``<branch>-kept-<id>``) that have not gone to *remote* yet, each with its large files listed, so that no machine's cleanup takes them.
     ``False`` when one could not be sent: it stays in the vault and the next run tries again."""
     refs = gitrun.git(git_dir, work_tree, ["for-each-ref", "--format=%(refname:strip=2) %(objectname)", f"refs/heads/{branch}-kept-*"], cwd=work_tree).stdout
@@ -201,7 +201,7 @@ def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str,
             named = payload_upload.manifest_of(git_dir, work_tree, tip)
             # Only what the source still holds as it was can be asked of the source; anything else that is nowhere is recorded lost, so that the branch goes (as for any older snapshot).
             manifest = None if named is None else {"files": [i for i in named["files"] if payload_upload._unchanged(work_tree, i["path"], i["size"], i["mtime_ns"])]}
-            pushed = payload_upload.verify_payload_before_push(git_dir, work_tree, remote, on_remote, tip, manifest, jobs=jobs)
+            pushed = payload_upload.verify_payload_before_push(git_dir, work_tree, remote, on_remote, tip, manifest)
             try:
                 proc = gitrun.git(git_dir, work_tree, ["push", *payload_upload.push_options(), remote, f"refs/heads/{name}:refs/heads/{name}"],
                                   cwd=work_tree, check=False, status=f"pushing {name}", live_stderr=True, stall_limit=None)
@@ -216,7 +216,7 @@ def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str,
             continue
         gitrun.git(git_dir, work_tree, ["config", "--add", _KEPT_KEY, record], cwd=work_tree, check=False)
         try:
-            payload_upload.verify_payload_after_push(work_tree, remote, manifest, pushed, jobs=jobs)
+            payload_upload.verify_payload_after_push(work_tree, remote, manifest, pushed)
         except common.SnapshotError as exc:
             print(f"Warning: on the set-aside branch {name}: {exc}", file=sys.stderr, flush=True)
             ok = False

@@ -192,6 +192,8 @@ M = [
     ("git_remote_seafile/snapshot/cli.py", "            stage.warn_unmatched(getattr(args, \"typed_excludes\", []))\n", "", "tests.test_snapshot_tool.AnExcludeThatDidNothingTests"),
     ("git_remote_seafile/snapshot/cli.py", "    stage.MATCHED.clear()\n", "", "tests.test_snapshot_tool.AnExcludeThatDidNothingTests"),
     ("git_remote_seafile/blob/cli_put.py", "        if pattern not in plan.matched:", "        if False:", "tests.test_overlay_cli.NothingAskedForIsDropped"),
+    ("git_remote_seafile/snapshot/cli_args.py", "        parser.add_argument(flag, action=_Retired,", "        dict(flag=flag, action=_Retired,", "tests.test_snapshot_unused_options.RetiredOptionTests"),
+    ("git_remote_seafile/snapshot/cli.py", "    for flag in args.retired:", "    for flag in []:", "tests.test_snapshot_unused_options.RetiredOptionTests.test_a_command_says_it_and_goes_on"),
     ("git_remote_seafile/snapshot/cli.py", "        payload_cli.warn_payload_options_without_payload(args, payload_min)\n", "", "tests.test_snapshot_tool.APayloadOptionThatDidNothingTests"),
     ("git_remote_seafile/cli.py", "            if extra is not None:", "            if False:", "tests.test_cli.TestAWordTheCommandDoesNotTakeIsRefused"),
     ("git_remote_seafile/gc2.py", "        remove_tree(tmp)\n\n\ndef full(", "        pass\n\n\ndef full(", "tests.test_gc2.MergeTests.test_a_merge_leaves_no_downloaded_pack_in_the_temporary_folder"),

@@ -289,6 +289,7 @@ snapshot/branches.py:warn_if_foreign_chain | Note | stdout | this vault is new, 
 snapshot/branches.py:warn_if_foreign_chain | Warning | stdout | this vault is new, so
 snapshot/cli.py:run_command | Error | stderr | the snapshot was taken, but
 snapshot/cli.py:run_command | Error | stderr | {} | x2
+snapshot/cli.py:run_command | Note | stderr | {} was removed in 0.12
 snapshot/cli.py:run_command | Note | stdout | {} link(s) point at a
 snapshot/cli.py:run_command | Warning | stderr | 
 snapshot/cli.py:run_command | Warning | stderr | pushing the source repo to

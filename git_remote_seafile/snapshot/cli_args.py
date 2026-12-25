@@ -219,11 +219,6 @@ def add_options(out: Declared) -> None:
         "and timestamp untouched (a memory-mapped writer on Windows, a volume with no change "
         "time) is invisible to the stat cache, and this is the audit that re-reads the bytes",
     )
-    out.add_argument(
-        "--no-repack",
-        action="store_true",
-        help="skip the automatic incremental repack that runs before a push",
-    )
 
 
 #: What each command takes as its operand, besides SOURCE: ``(dest, metavar, default, help)``.
@@ -293,6 +288,22 @@ def command_list() -> str:
     return "\n".join(lines)
 
 
+#: Options that only tuned how a run went and were taken away: flag -> (takes a value, what happens now).  Unlike :data:`REMOVED_OPTIONS` they are
+#: accepted and ignored, with a ``Note:``: nothing they asked for changes what is backed up, and refusing one would stop the scheduled task that passes it.
+RETIRED_OPTIONS: dict[str, tuple[bool, str]] = {
+    "--payload-jobs": (True, "the number of parallel uploads is found by measuring"),
+    "--no-repack": (False, "loose objects are packed before a push once they pass 256 MiB"),
+    "--payload-report-days": (True, "the report-only payload gc summary is printed at most once a week"),
+}
+
+
+class _Retired(argparse.Action):
+    """Records that a retired option was typed (``args.retired``); its value, if any, is read and dropped."""
+
+    def __call__(self, parser: Any, namespace: argparse.Namespace, values: Any, option_string: str | None = None) -> None:
+        namespace.retired = [*getattr(namespace, "retired", []), self.option_strings[0]]
+
+
 def build_parser(
     mode: str, *, suppress: bool = False, dests: dict[str, str] | None = None
 ) -> argparse.ArgumentParser:
@@ -314,6 +325,10 @@ def build_parser(
         parser, shown, table, suppress=suppress, sections=cli_checks.HelpSections(parser), operand=mode in OPERAND
     )
     add_options(out)
+    # On the parser itself, not through ``out``: they are no command's options (not in the table, not in ``--help``, never "given").
+    parser.set_defaults(retired=[])
+    for flag, (takes_value, _now) in RETIRED_OPTIONS.items():
+        parser.add_argument(flag, action=_Retired, nargs=None if takes_value else 0, dest="retired", default=argparse.SUPPRESS, help=argparse.SUPPRESS)
     for group in parser._action_groups:
         # A group none of whose options this command reads would still print its description.
         if group._group_actions and all(a.help == argparse.SUPPRESS for a in group._group_actions):

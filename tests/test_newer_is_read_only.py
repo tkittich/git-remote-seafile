@@ -113,7 +113,7 @@ class ANewerRepository(unittest.TestCase):
         todo = {hashlib.sha256(b"large").hexdigest(): {"path": big.name, "size": 5, "mtime_ns": big.stat().st_mtime_ns}}
         before = dict(self.files)
         with self.assertRaises((common.SnapshotError, repolog.NewerFormat)) as caught:
-            payload_upload._upload_all(self.client, self.rid, None, REPO + "/payload", self.work, todo, 1)
+            payload_upload._upload_all(self.client, self.rid, None, REPO + "/payload", self.work, todo)
         self.assertIn("version 2", str(caught.exception), "refused for that reason, not for another")
         self.unchanged("payload upload", before)
 

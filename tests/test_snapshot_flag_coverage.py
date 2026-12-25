@@ -1,7 +1,7 @@
 """Every option of the snapshot tool belongs to the commands that read it, and each command's table matches what it does.
 
 The review rounds kept finding a flag that one mode silently ignored (``--status --no-repack``,
-``drill --no-repack``): each fix added the flag to a hand-kept list, and the next new flag was forgotten the
+``drill --no-repack``, while that option existed): each fix added the flag to a hand-kept list, and the next new flag was forgotten the
 same way.  Since 0.11 one table (``subcommands.ALLOWED``) says what each command reads and
 ``cli_checks.options_for_other_commands`` refuses the rest, so the shape is closed by construction; this file
 checks the table against the parser and, command by command, against what ``validate_args`` accepts.
@@ -85,7 +85,7 @@ def _value(action: argparse.Action) -> list[str]:
 class TestEveryModeDecidesEveryOption(unittest.TestCase):
     def test_the_options_a_mode_accepts_are_the_listed_ones(self):
         parser = snap.build_parser("snapshot")
-        actions = [a for a in parser._actions if a.option_strings and a.dest != "help"]
+        actions = [a for a in parser._actions if a.option_strings and a.dest not in ("help", "retired")]          # retired: every mode takes it and says so (RetiredOptionTests)
         for mode, base in MODE_LINES.items():
             accepted = set()
             for action in actions:
@@ -115,14 +115,14 @@ class TestEveryModeDecidesEveryOption(unittest.TestCase):
         accepted = set()                                                  # what a run with no mode word takes
         for action in parser._actions:
             option = action.option_strings[0] if action.option_strings else ""
-            if option.startswith("--payload-"):
+            if option.startswith("--payload-") and action.dest != "retired":
                 try:
                     with contextlib.redirect_stderr(io.StringIO()):
                         snap.validate_args(snap.parse_args([option] + _value(action)))
                 except (SystemExit, snap.SnapshotError):
                     continue
                 accepted.add(option)
-        self.assertGreater(len(accepted), 4)
+        self.assertGreaterEqual(len(accepted), 4)
         said = set(snap.payload_cli.NEEDS_PAYLOAD.values()) | {"--payload-min-size"}          # the size turns the mode on and off
         self.assertEqual(sorted(accepted - said), [], "add it to payload_cli.NEEDS_PAYLOAD")
 

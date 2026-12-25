@@ -77,7 +77,6 @@ def local_snapshot_problems(args: argparse.Namespace) -> list[str]:
     if args.mode != "snapshot" or not args.no_push:
         return []
     given: tuple[tuple[str, Any], ...] = (
-        ("--payload-jobs", args.payload_jobs is not None),
         ("--payload-auto-ratio", args.payload_auto_ratio is not None),
         ("--payload-skip-changing", args.payload_skip_changing), ("--payload-rehash", args.payload_rehash),
     )

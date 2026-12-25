@@ -67,7 +67,7 @@ Your clones, remote URLs, vault folders, stored settings and login stay as they 
 | `doctor --upload-limit`, `--max-mib` | gone: a refused upload is split by itself |
 | `lfs-setup --all-remotes` | `git config lfs.standalonetransferagent ...` |
 
-A script that passes a removed name stops with exit code 2 and a message saying what to do instead. A source folder named `restore`, `drill`, `status`, `maintain`, `payload` or `snapshot` must be given as `--source NAME`.
+A script that passes a removed name stops with exit code 2 and a message saying what to do instead (the three snapshot tuning options under [What you lose](#what-you-lose) are the exception: they are ignored). A source folder named `restore`, `drill`, `status`, `maintain`, `payload` or `snapshot` must be given as `--source NAME`.
 
 ### What you lose
 
@@ -76,6 +76,7 @@ A script that passes a removed name stops with exit code 2 and a message saying 
 - **Merging during a push.** Run `gc` when a push suggests it; `seafile.autogc` is ignored.
 - **`--reset-to-remote`.** A run now keeps your own snapshots on a branch of their own and continues from the remote.
 - **`--payload-grace-days`**: large files taken out of use are deleted a month later, by rule.
+- **`--payload-jobs`, `--no-repack` and `--payload-report-days`** (snapshot tool). A command line that still passes one **runs as before**, prints a `Note:` and ignores it: scheduled tasks keep working, and you can take the option out when convenient. The number of parallel uploads is found by measuring; loose objects are packed before a push once they pass 256 MiB; the report-only `payload gc` summary is printed at most once a week (so `--payload-report-days 0` no longer turns it off).
 - **`--no-embedded-repos`** and **`--allow-gitlinks`**: a nested repository's files are always captured; leave one out with `--exclude`.
 - **Switching safety checks off:** `--allow-shared-remote`, `--allow-non-owner`, `--payload-allow-non-owner`, `--payload-no-vault`, `--allow-low-disk` of `gc` and `repair`, and `SEAFILE_SKIP_SAFETY_CHECKS`. `--allow-synced` stays.
 - **Settings:** `seafile.locktimeout`, `locklease`, `locksettle`, `gcmaxmib` and `autogc` do nothing now.
@@ -133,6 +134,7 @@ The snapshot commands are the ones you have. For `git-remote-seafile`: `check-au
 - **References and pins** as the way to keep files. Names replace them; a store with pins is freed only after `sfblob upgrade --forget-pins`.
 - **Scripting by reference** (`path`, `exists`, `stat`): use `get` and `ls`, with `--json` for scripts.
 - **Views** (`payload view`): use `restore --only PATH --into DIR`. A `<path>-view/` folder an earlier version built stays in the library and counts against its quota until you delete it.
+- **`--payload-jobs`, `--no-repack` and `--payload-report-days`**: ignored with a `Note:`, so a scheduled task that passes one goes on (details under Coming from 0.10).
 - **`--payload-keep-days`** (keeping snapshots by age): `--payload-keep N` keeps by number, and keeping every snapshot is the default. Nothing keeps by age.
 - **`--reset-to-remote`** (a run now keeps your snapshots on a branch of their own by itself), **`--no-embedded-repos`, `--allow-gitlinks`** and the options that switched safety checks off (the list under Coming from 0.10).
 - **A reference for each new file.** `put` gives no `sha256:` to keep in a script or a git file; name the file by its path. References 0.11 gave out still work.

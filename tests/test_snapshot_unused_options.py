@@ -25,19 +25,19 @@ VERIFY = ["payload", "verify", "all", "--remote", "r"]
 
 #: (mode line, mode named in the message, the options refused there with a value that parses)
 REFUSED = (
-    (DRILL, "drill", [("--payload-jobs", "2"), ("--no-payload",), ("--payload-auto-ratio", "0.5"),
-                                ("--payload-skip-changing",), ("--payload-report-days", "3")]),
-    (RESTORE, "restore", [("--payload-jobs", "2")]),
-    (["status"], "status", [("--message", "hi"), ("--allow-low-disk",), ("--payload-report-days", "3")]),
+    (DRILL, "drill", [("--no-payload",), ("--payload-auto-ratio", "0.5"),
+                                ("--payload-skip-changing",)]),
+    (RESTORE, "restore", [("--payload-rehash",)]),
+    (["status"], "status", [("--message", "hi"), ("--allow-low-disk",)]),
     (["maintain"], "maintain", [("--remote", "r"), ("--branch", "b"), ("--allow-low-disk",),
-                                    ("--payload-jobs", "2")]),
+                                    ("--payload-rehash",)]),
     (GC, "payload gc", [("--source", "s"), ("--branch", "b"), ("--code-remote", "c"), ("--default-excludes",),
-                          ("--message", "m"), ("--no-repack",), ("--no-object-compression",),
+                          ("--message", "m"), ("--no-object-compression",),
                           ("--rebuild-index",)]),
     (VERIFY, "payload verify", [("--source", "s"), ("--branch", "b"), ("--code-remote", "c"),
                                   ("--default-excludes",), ("--message", "m"),
-                                  ("--no-repack",), ("--no-object-compression",), ("--rebuild-index",)]),
-    (["--no-push"], "--no-push", [("--payload-jobs", "2"), ("--payload-auto-ratio", "0.5"),
+                                  ("--no-object-compression",), ("--rebuild-index",)]),
+    (["--no-push"], "--no-push", [("--payload-auto-ratio", "0.5"),
                                   ("--payload-skip-changing",), ("--payload-rehash",)]),
 )
 
@@ -64,9 +64,9 @@ class UnusedOptionTests(unittest.TestCase):
         self.assertNotIn("will be refused from 0.11", text)
 
     def test_a_refused_option_names_the_commands_that_read_it(self):
-        rc, text = _main(*RESTORE, "--payload-jobs", "2")
+        rc, text = _main(*RESTORE, "--payload-rehash")
         self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--payload-jobs does not apply to restore (it is an option of: snapshot)", text)
+        self.assertIn("--payload-rehash does not apply to restore (it is an option of: snapshot)", text)
         rc, text = _main("--ref", "x")
         self.assertIn("--ref does not apply to snapshot (it is an option of: restore, drill)", text)
 
@@ -84,7 +84,7 @@ class UnusedOptionTests(unittest.TestCase):
             [*GC, "--vault", "v", "--allow-low-disk", "--payload-keep", "2"],
             [*RESTORE, "--ref", "x", "--allow-low-disk"],
             ["--no-push"],
-            ["--remote", "r", "--payload-jobs", "2", "--payload-rehash", "--message", "m"],
+            ["--remote", "r", "--payload-rehash", "--message", "m"],
         ):
             with self.subTest(argv=argv):
                 snap.validate_args(snap.parse_args(argv))
@@ -99,6 +99,34 @@ class RemovedOptionTests(unittest.TestCase):
                     snap.parse_args(["--no-push", flag])
                 self.assertEqual(caught.exception.code, snap.EXIT_USAGE)
                 self.assertIn(f"{flag} was removed in 0.12", err.getvalue())
+
+class RetiredOptionTests(unittest.TestCase):
+    """The options that only tuned a run are accepted by every command and said, so that a scheduled task that passes one goes on."""
+
+    def test_every_command_takes_each_one_and_records_it(self):
+        for mode_line in (["--no-push"], DRILL, RESTORE, ["status"], ["maintain"], GC, VERIFY):
+            for flag, (takes_value, _now) in snap.cli_args.RETIRED_OPTIONS.items():
+                for spelled in ([[flag, "3"], [f"{flag}=3"]] if takes_value else [[flag]]):
+                    with self.subTest(mode=mode_line[0], option=spelled):
+                        args = snap.parse_args(mode_line + spelled)
+                        self.assertEqual(args.retired, [flag])
+                        self.assertIsNone(args.source_positional, "its value was taken for a source")
+                        snap.validate_args(args)
+
+    def test_a_command_says_it_and_goes_on(self):
+        for flag, (takes_value, now) in snap.cli_args.RETIRED_OPTIONS.items():
+            with self.subTest(option=flag):
+                rc, text = _main("restore", flag, *(["3"] if takes_value else []))          # restore without operands: its own error follows the note
+                self.assertIn(f"Note: {flag} was removed in 0.12 and does nothing: {now}", text)
+                self.assertIn("restore requires --remote", text)
+
+    def test_help_does_not_list_them(self):
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out), self.assertRaises(SystemExit):
+            snap.parse_args(["--help"])
+        self.assertIn("--remote", out.getvalue())
+        for flag in snap.cli_args.RETIRED_OPTIONS:
+            self.assertNotIn(flag, out.getvalue())
 
 
 if __name__ == "__main__":

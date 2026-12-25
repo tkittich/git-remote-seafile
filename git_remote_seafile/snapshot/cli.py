@@ -78,6 +78,9 @@ def run_command(args: argparse.Namespace) -> int:
     # non-zero without unwinding past the remember block.
     late_failure = False
 
+    for flag in args.retired:          # said, never refused: a scheduled backup that still passes one must go on (a Note, so no exit 3 either)
+        print(f"Note: {flag} was removed in 0.12 and does nothing: {cli_args.RETIRED_OPTIONS[flag][1]}. Take it out of the command line.", file=sys.stderr, flush=True)
+
     try:
         try:
             cli_checks.validate_args(args)
@@ -152,13 +155,6 @@ def run_command(args: argparse.Namespace) -> int:
             args.payload_min_size, vault, remote=remote, no_push=args.no_push,
             no_payload=args.no_payload,
         )
-        if args.payload_report_days is not None and not payload_cli.payload_by_default_possible(
-            remote, args.no_push
-        ):
-            raise common.SnapshotError(
-                "--payload-report-days needs a run that pushes to a seafile:// remote "
-                "(there is no payload store to report on here)"
-            )
         payload_ratio = payload_cli.resolve_payload_ratio(args.payload_auto_ratio, vault)
         payload_survey = payload_upload.new_survey()
         payload_min, payload_candidates, payload_rule = payload_cli.plan_payload(
@@ -314,7 +310,7 @@ def run_command(args: argparse.Namespace) -> int:
             # preview prints (file count, size, diffstat, secrets, gitlinks).
             manifest, payload_todo = payload_cli.run_payload_step(
                 git_dir, source, base, remote, payload_min, payload_candidates,
-                dry_run=args.dry_run, jobs=args.payload_jobs, rule=payload_rule,
+                dry_run=args.dry_run, rule=payload_rule,
                 ratio=payload_ratio,
                 ratio_remembered=payload_cli.vault_remembers_ratio(vault),
                 ratio_typed=args.payload_auto_ratio is not None,
@@ -457,15 +453,14 @@ def run_command(args: argparse.Namespace) -> int:
                 if base and not args.dry_run:
                     remote_ops.remember_pushed_tip(git_dir, source, branch, base, remote or "")
             else:
-                if not args.no_repack:
-                    profile.auto_incremental_repack(git_dir, source)
+                profile.auto_incremental_repack(git_dir, source)
                 # `commit or base`: when the tree is unchanged but this machine
                 # holds snapshots the remote has never seen (taken offline),
                 # there is no *new* commit to send -- the existing branch is the
                 # thing to push, and `base` is where it points.
                 pushed = payload_upload.verify_payload_before_push(
                     git_dir, source, remote, remote_tip, commit or base or "",
-                    manifest, jobs=args.payload_jobs,
+                    manifest,
                 )
                 try:
                     remote_ops.push_snapshot(
@@ -484,7 +479,7 @@ def run_command(args: argparse.Namespace) -> int:
                 if manifest is not None or pushed:
                     try:
                         payload_upload.verify_payload_after_push(
-                            source, remote, manifest, pushed, jobs=args.payload_jobs,
+                            source, remote, manifest, pushed,
                         )
                     except common.SnapshotError as exc:
                         # The push has landed; this check looks *behind* it, so
@@ -504,7 +499,7 @@ def run_command(args: argparse.Namespace) -> int:
                         )
                         late_failure = True
 
-        if remote and not args.no_push and not remote_ops.push_kept_branches(git_dir, source, remote, branch, jobs=args.payload_jobs):
+        if remote and not args.no_push and not remote_ops.push_kept_branches(git_dir, source, remote, branch):
             late_failure = True
 
         # Remember only a run that got all the way through, so the first
@@ -539,7 +534,7 @@ def run_command(args: argparse.Namespace) -> int:
         # Last, after everything the run must keep: the report is optional, and
         # an interrupt during it must not lose the settings this run earned.
         if manifest is not None and remote and not args.dry_run:
-            payload_cli.maybe_report_payload_gc(git_dir, vault, remote, args.payload_report_days)
+            payload_cli.maybe_report_payload_gc(git_dir, vault, remote)
         for note in payload_cli.END_OF_RUN_NOTES:
             if not args.json:           # under --json stdout is already the error stream
                 print(note, flush=True)

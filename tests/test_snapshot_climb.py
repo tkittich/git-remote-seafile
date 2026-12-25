@@ -140,6 +140,27 @@ class ClimberTests(unittest.TestCase):
         climber = snap._Climber(8, 1, forced=True)
         self.assertEqual((climber.level, climber.settled), (8, True))
 
+    def test_a_typed_count_retries_a_push_back_at_the_same_level(self):
+        """Triage T19: with a typed count a 502 failed the run outright.  The item is tried again and the level stays
+        the one that was typed (``sfblob``'s worker settings come this way)."""
+        refused: list[str] = []
+        said: list[str] = []
+        done: list[str] = []
+
+        def work(item: str):
+            if len(refused) < 3:
+                refused.append(item)
+                return ("throttled", "HTTP 502")
+            done.append(item)
+            return None
+
+        with unittest.mock.patch.object(snap.climb, "_THROTTLE_PAUSE_SECONDS", 0.01):
+            climber = snap.run_climbing(list("abcdef"), work, ceiling=2, meter=snap._ByteMeter(), forced=True, poll=0.01,
+                                        exhausted=lambda item, message: said.append(item), say=said.append)
+        self.assertEqual(sorted(done), list("abcdef"), "a pushed-back item was lost")
+        self.assertEqual(climber.level, 2)
+        self.assertEqual([line for line in said if "limiting this run" in line], [])
+
     def test_throttle_statuses_are_recognised_and_others_are_not(self):
         for status in (429, 502, 503, 504):
             self.assertEqual(snap.throttle_status(SeafileAPIError("x", http_status=status)), status)
@@ -215,7 +236,7 @@ class _FakeServer:
 
 
 class AdaptiveUploadTests(unittest.TestCase):
-    """``_upload_all`` with ``jobs=None`` against a fake server."""
+    """``_upload_all``, which searches for the number of uploads, against a fake server."""
 
     def setUp(self):
         self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="grs-climb-"))
@@ -234,13 +255,13 @@ class AdaptiveUploadTests(unittest.TestCase):
             patcher.start()
             self.addCleanup(patcher.stop)
 
-    def _upload(self, server: _FakeServer, jobs):
+    def _upload(self, server: _FakeServer):
         out = io.StringIO()
         fake_run = types.SimpleNamespace(start=0, note_uploaded=lambda sha, name: None)
         with unittest.mock.patch.object(snap.payload_upload, "_open_client", return_value=server), \
                 unittest.mock.patch.object(snap.payload_upload, "_session", return_value=fake_run):
             with contextlib.redirect_stdout(out):
-                snap._upload_all(server, "rid", None, "base", self.tmp, self.todo, jobs)
+                snap._upload_all(server, "rid", None, "base", self.tmp, self.todo)
         return out.getvalue()
 
     def _stored(self, server: _FakeServer) -> set[str]:
@@ -249,45 +270,22 @@ class AdaptiveUploadTests(unittest.TestCase):
 
     def test_every_object_lands_under_its_hash_and_the_run_says_it_is_measuring(self):
         server = _FakeServer()
-        said = self._upload(server, None)
+        said = self._upload(server)
         self.assertEqual(self._stored(server), set(self.todo))
         self.assertIn("found by measuring", said)
 
     def test_a_server_that_pushes_back_costs_parallelism_not_the_run(self):
         server = _FakeServer(limit=2)
-        said = self._upload(server, None)
+        said = self._upload(server)
         self.assertEqual(self._stored(server), set(self.todo), "an object was lost to a 502")
         self.assertGreater(server.pushed_back, 0, "the fake never pushed back; the test is idle")
         self.assertIn("the server pushed back", said)
         self.assertIn("limiting this run to", said)
 
-    def test_a_typed_count_is_used_exactly_and_nothing_is_measured(self):
-        server = _FakeServer()
-        said = self._upload(server, 2)
-        self.assertEqual(self._stored(server), set(self.todo))
-        self.assertLessEqual(server.peak, 2)
-        self.assertNotIn("found by measuring", said)
-
-    def test_a_typed_count_retries_a_push_back_at_the_same_level(self):
-        """Triage T19: with --payload-jobs N a 502 failed the run outright.  The object is
-        now tried again (at most twice) and the level stays the one that was typed."""
-        server = _FakeServer(refuse_first=3)
-        said = self._upload(server, 2)
-        self.assertEqual(self._stored(server), set(self.todo), "a pushed-back object was lost")
-        self.assertEqual(server.pushed_back, 3)
-        self.assertLessEqual(server.peak, 2)
-        self.assertNotIn("limiting this run to", said, "a typed count must not be lowered")
-
-    def test_a_typed_count_still_fails_when_the_push_back_never_ends(self):
-        server = _FakeServer(limit=0)
-        with self.assertRaises(snap.SnapshotError) as ctx:
-            self._upload(server, 2)
-        self.assertIn("payload upload(s) failed", str(ctx.exception))
-
     def test_a_push_back_that_never_ends_is_a_failure_after_the_tries_are_spent(self):
         server = _FakeServer(limit=0)
         with self.assertRaises(snap.SnapshotError) as ctx:
-            self._upload(server, None)
+            self._upload(server)
         self.assertIn("payload upload(s) failed", str(ctx.exception))
 
     def test_uploads_that_finish_often_still_give_the_search_a_reading(self):

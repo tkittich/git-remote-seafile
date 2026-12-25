@@ -3241,10 +3241,10 @@ class APayloadOptionThatDidNothingTests(_SnapshotFixture):
     """The command line refuses the options that contradict it; a remote or a vault that turns the mode off was not looked at (scan G4)."""
 
     def test_it_is_named_when_the_remote_leaves_large_file_mode_off(self):
-        rc, out, err = self.snapshot("--remote", self.remote, "--payload-rehash", "--payload-jobs", "4", "--payload-skip-changing", "--exit-warnings")
+        rc, out, err = self.snapshot("--remote", self.remote, "--payload-rehash", "--payload-skip-changing", "--exit-warnings")
         said = out + err
         self.assertNotIn("Warning: --payload", said)          # a note: nothing is at risk, and a standing command line repeats it
-        for flag in ("--payload-rehash", "--payload-jobs", "--payload-skip-changing"):
+        for flag in ("--payload-rehash", "--payload-skip-changing"):
             self.assertIn(f"{flag} did nothing", said)
 
 
@@ -3860,13 +3860,6 @@ class ArgumentValidationTests(unittest.TestCase):
         rc, _, err = self.run_tool("--full-repack")
         self.assertEqual(rc, snap.EXIT_USAGE)
         self.assertIn("--full-repack does not apply to snapshot", err)
-
-    def test_no_repack_does_not_apply_to_maintain(self):
-        # Housekeeping performs the repack itself; skipping it is a snapshot
-        # concern and would be silently ignored here.
-        rc, _, err = self.run_tool("maintain", "--no-repack")
-        self.assertEqual(rc, snap.EXIT_USAGE)
-        self.assertIn("--no-repack does not apply to maintain", err)
 
 
 class AutoRepackTests(_SnapshotFixture):

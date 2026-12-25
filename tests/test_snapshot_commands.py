@@ -90,7 +90,7 @@ class HelpTests(unittest.TestCase):
         self.assertEqual(rc, 0)
         for shown in ("--remote", "--into", "--ref", "--verify"):
             self.assertIn(shown, out)
-        for hidden in ("--payload-jobs", "--exclude", "--rebuild-index", "--message", "--payload-delete", "payload mode", "payload tools"):
+        for hidden in ("--payload-rehash", "--exclude", "--rebuild-index", "--message", "--payload-delete", "payload mode", "payload tools"):
             self.assertNotIn(hidden, out)
 
     def test_the_plain_help_lists_the_commands(self):

@@ -52,8 +52,7 @@ def add_payload_groups(parser: Any) -> None:
         "vault. See PAYLOAD.md.",
     )
     add_payload_arguments(mode_group)
-    add_payload_jobs_argument(mode_group)
-    add_payload_report_argument(mode_group)
+    add_payload_tuning_arguments(mode_group)
     tools_group = parser.add_argument_group(
         "payload tools: act on a remote's payload (no snapshot is taken)",
         "Each needs --remote. Reports and verification change nothing; "
@@ -100,7 +99,7 @@ def add_payload_arguments(parser: Any) -> None:
     )
 
 
-def add_payload_jobs_argument(parser: Any) -> None:
+def add_payload_tuning_arguments(parser: Any) -> None:
     parser.add_argument(
         "--payload-rehash",
         action="store_true",
@@ -117,44 +116,10 @@ def add_payload_jobs_argument(parser: Any) -> None:
         "newest earlier snapshot that has it, until --payload-keep ages that snapshot out "
         "(default: such a file is an error)",
     )
-    parser.add_argument(
-        "--payload-jobs",
-        type=int,
-        default=None,
-        metavar="N",
-        help="payload mode: upload exactly N files at once (default: found by measuring -- "
-        "starts at 3 and climbs while the aggregate rate grows, up to 16, and backs off if "
-        "the server answers 429/502/503; on one server 1 upload ran ~27 MiB/s and 12 at once "
-        "~65 MiB/s)",
-    )
-
-
-def add_payload_report_argument(parser: Any) -> None:
-    parser.add_argument(
-        "--payload-report-days",
-        type=float,
-        default=None,
-        metavar="N",
-        help="payload mode: after a run that pushes, print the report-only payload gc "
-        "summary (what is stored, in use and reclaimable) when none was printed in the last "
-        "N days (default 7; 0 never). It changes nothing on the server; payload gc "
-        "--payload-delete is still the only thing that deletes",
-    )
 
 
 def payload_conflicts(args: argparse.Namespace) -> list[str]:
     problems: list[str] = []
-    if args.payload_report_days is not None:
-        if args.no_payload or (
-            args.payload_min_size is not None and not _explicit_size(args.payload_min_size)
-        ):
-            problems.append("--payload-report-days only applies when payload mode is on")
-        if args.dry_run:
-            problems.append("--payload-report-days does not apply to --dry-run (nothing is pushed)")
-        if not (0 <= args.payload_report_days < float("inf")):
-            problems.append("--payload-report-days must be 0 or more (a finite number of days)")
-        if args.no_push:
-            problems.append("--payload-report-days only applies to a snapshot run that pushes")
     if args.no_payload and args.payload_min_size is not None:
         problems.append("--no-payload and --payload-min-size contradict each other")
     # Only a flag typed on this command line is checked here: a default or a
@@ -173,25 +138,7 @@ def payload_conflicts(args: argparse.Namespace) -> list[str]:
         ):
             problems.append("--payload-auto-ratio only applies to the auto rule "
                             "(--payload-min-size auto)")
-    if args.payload_jobs is not None:
-        if args.payload_jobs < 1:
-            problems.append("--payload-jobs must be at least 1")
-        if args.no_payload or (
-            args.payload_min_size is not None and not _explicit_size(args.payload_min_size)
-        ):
-            problems.append("--payload-jobs only applies when payload mode is on")
     return problems
-
-
-def _explicit_size(value: str) -> bool:
-    """True unless the value is a size of zero, which means "off"."""
-    text = value.strip().lower()
-    if text == "auto":
-        return True
-    try:
-        return payload_upload.parse_size(value) > 0
-    except common.SnapshotError:
-        return True  # a malformed size is reported by plan_payload with its own message
 
 
 def payload_by_default_possible(remote: str | None, no_push: bool) -> bool:
@@ -252,8 +199,8 @@ def remember_payload_value(vault: Path, value: str | None, *, dry_run: bool) -> 
 
 #: the options of a snapshot run that act only on large files: attribute -> spelling.  A new ``--payload-*`` option of a snapshot run goes here or says why not
 #: (tests/test_snapshot_flag_coverage.py).
-NEEDS_PAYLOAD = {"payload_rehash": "--payload-rehash", "payload_skip_changing": "--payload-skip-changing", "payload_jobs": "--payload-jobs",
-                 "payload_report_days": "--payload-report-days", "payload_auto_ratio": "--payload-auto-ratio"}
+NEEDS_PAYLOAD = {"payload_rehash": "--payload-rehash", "payload_skip_changing": "--payload-skip-changing",
+                 "payload_auto_ratio": "--payload-auto-ratio"}
 
 
 def warn_payload_options_without_payload(args: Any, min_size: "int | None") -> None:
@@ -466,7 +413,6 @@ def publish_payload(
     manifest: dict[str, Any],
     *,
     dry_run: bool,
-    jobs: int | None = None,
     skip_changing: bool = False,
 ) -> tuple[int, int]:
     """Make the server hold every object the manifest names.
@@ -499,10 +445,10 @@ def publish_payload(
         payload_guards.payload_preflight(client, rid, todo_bytes)
     if dry_run:
         return len(todo), todo_bytes
-    left_out = payload_upload._upload_all(client, rid, server_url, base, source, todo, jobs, skip_changing) if todo else []
+    left_out = payload_upload._upload_all(client, rid, server_url, base, source, todo, skip_changing) if todo else []
     if left_out:
         left_out, by_sha = payload_history.drop_changed_files(
-            client, rid, server_url, base, source, todo, jobs, manifest, left_out
+            client, rid, server_url, base, source, todo, manifest, left_out
         )
         manifest["snapshot"] = payload_manifest.manifest_snapshot_id(manifest["files"])
         todo = {sha: item for sha, item in todo.items() if sha in by_sha}
@@ -535,7 +481,6 @@ def run_payload_step(
     candidates: dict[str, payload_upload.Candidate],
     *,
     dry_run: bool,
-    jobs: int | None = None,
     rule: str = "size",
     ratio: float = 0.9,
     ratio_remembered: bool = False,
@@ -647,7 +592,7 @@ def run_payload_step(
     )
     try:
         todo = publish_payload(
-            remote or "", source, manifest, dry_run=dry_run, jobs=jobs,
+            remote or "", source, manifest, dry_run=dry_run,
             skip_changing=skip_changing,
         )
     finally:
@@ -684,25 +629,22 @@ def payload_summary(
 
 
 _REPORT_KEY = "snapshot.payloadgcreport"
-_DEFAULT_REPORT_DAYS = 7.0
+_REPORT_PERIOD_DAYS = 7
 
 
 def maybe_report_payload_gc(
-    git_dir: Path, vault: Path, remote: str, days: float | None, *, now: float | None = None
+    git_dir: Path, vault: Path, remote: str, *, now: float | None = None
 ) -> bool:
     """Print the report-only ``payload gc`` summary when one is due; never raises.
 
     Reclaimable space is invisible until someone asks, and a store that only
     grows is the one thing payload mode cannot fix by itself.  Asking costs a
     listing of the object directories and a history scan, so it is rationed to
-    once per *days*, and it runs after the push so a slow or failing report can
+    once per :data:`_REPORT_PERIOD_DAYS`, and it runs after the push so a slow or failing report can
     never cost a snapshot.  It deletes nothing and writes nothing but the time
     it ran, on this machine.
     """
     from . import run_settings
-    period = _DEFAULT_REPORT_DAYS if days is None else days
-    if period <= 0:
-        return False
     stamp = run_settings._read_config_key(git_dir, _REPORT_KEY)
     current = time.time() if now is None else now
     if not stamp:
@@ -715,7 +657,7 @@ def maybe_report_payload_gc(
         )
         return False
     try:
-        if stamp and current - float(stamp) < period * 86400:
+        if stamp and current - float(stamp) < _REPORT_PERIOD_DAYS * 86400:
             return False
     except ValueError:
         pass  # an unreadable stamp means "due"

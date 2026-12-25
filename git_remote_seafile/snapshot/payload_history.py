@@ -81,7 +81,7 @@ def lost_paths_line(paths: "tuple[str, ...]") -> str:
 
 def drop_changed_files(
     client: Any, rid: str, server_url: str | None, base: str, source: Path,
-    todo: dict[str, dict[str, Any]], jobs: int | None, manifest: dict[str, Any], left_out: list[str],
+    todo: dict[str, dict[str, Any]], manifest: dict[str, Any], left_out: list[str],
 ) -> tuple[list[str], dict[str, dict[str, Any]]]:
     """Take the files that changed during the upload out of *manifest*; ``(all left out, by_sha)``.
 
@@ -101,7 +101,7 @@ def drop_changed_files(
         pending = {sha: by_sha[sha] for sha in left_shas if sha in by_sha}
         if not pending:
             return every_left_out, by_sha
-        left_out = payload_upload._upload_all(client, rid, server_url, base, source, pending, jobs, True)
+        left_out = payload_upload._upload_all(client, rid, server_url, base, source, pending, True)
         every_left_out += left_out
         if not left_out:
             return every_left_out, by_sha

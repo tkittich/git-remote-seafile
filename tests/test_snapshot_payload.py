@@ -65,6 +65,11 @@ def _good_entry(**over):
     return entry
 
 
+def _one_upload_at_a_time():
+    """For a test whose fault must meet the uploads in order: the search has no room above one."""
+    return unittest.mock.patch.object(snap.climb, "_UPLOAD_MAX_JOBS", 1)
+
+
 class _PayloadFixture(unittest.TestCase):
     """Stub server, a small source tree and the helpers; holds no tests."""
 
@@ -546,7 +551,8 @@ class PayloadBasicsTests(_PayloadFixture):
             return original(client, rid, parent, name, content, *a, **kw)
 
         with unittest.mock.patch.object(SeafileClient, "upload_file", edit_in_place_then_upload):
-            rc, out, err = self.snapshot("--payload-jobs", "1")
+            with _one_upload_at_a_time():
+                rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
         self.assertIn("changed while it was being uploaded", out + err)
         files = self.server_files()
@@ -785,7 +791,8 @@ class PayloadBasicsTests(_PayloadFixture):
         (self.src / "sub" / "big2.bin").unlink()
         self._tiles()
         self.stub.faults["upload"] = 500
-        rc, out, err = self.snapshot("--payload-jobs", "1")
+        with _one_upload_at_a_time():
+            rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
         self.assertEqual(out.count("hashing ["), 3)
         cache_path = self.vault / ".git" / "payload-cache.json"
@@ -809,7 +816,8 @@ class PayloadBasicsTests(_PayloadFixture):
         for name in ("p1.bin", "p2.bin", "p3.bin"):
             (self.src / name).write_bytes(os.urandom(3000))
         with unittest.mock.patch.object(snap.payload_upload, "_PULSE_SECONDS", 0.0):
-            rc, out, err = self.snapshot("--payload-jobs", "1")
+            with _one_upload_at_a_time():
+                rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         self.assertRegex(out, r"progress: [\d.]+ \w+ of [\d.]+ \w+ uploaded \(\d+%\), \d+ MiB/s")
         self.assertIn("left", out)
@@ -830,7 +838,8 @@ class PayloadBasicsTests(_PayloadFixture):
             return False if rel == "live.bin" else real(source, rel, size, mtime_ns)
 
         with unittest.mock.patch.object(snap.payload_upload, "_unchanged", side_effect=live_file_changed):
-            rc, out, err = self.snapshot("--payload-jobs", "1")
+            with _one_upload_at_a_time():
+                rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
         text = out + err
         self.assertIn("1 payload file(s) changed while the run was in progress", text)
@@ -859,7 +868,8 @@ class PayloadBasicsTests(_PayloadFixture):
 
         with unittest.mock.patch.object(snap.payload_cli, "publish_payload", side_effect=publish_after_hashing), \
                 unittest.mock.patch("builtins.open", side_effect=open_failing_for_gone):
-            rc, out, err = self.snapshot("--payload-jobs", "1")
+            with _one_upload_at_a_time():
+                rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
         self.assertIn("gone.bin: cannot be read any more", out + err)
         self.assertEqual(self.object_count(), 2)  # the other two went up
@@ -1690,11 +1700,6 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertIn("hashed again because their size, timestamp or inode changed", out)
 
-    def test_jobs_alone_no_longer_needs_the_size_flag(self):
-        rc, out, err = self.bare("--payload-jobs", "2")
-        self.assertEqual(rc, 0, out + err)
-        self.assertEqual(self.object_count(), 2)
-
     def test_the_store_line_reports_what_the_server_holds(self):
         rc, out, err = self.bare()
         self.assertEqual(rc, 0, out + err)
@@ -1741,8 +1746,6 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
     def test_flag_combinations_that_would_be_ignored_are_refused(self):
         cases = (
             (("--vault", self.vault, "--payload-min-size", "1000", "--no-push"), "--no-push"),
-            (("--vault", self.vault, "--no-payload", "--payload-jobs", "4"),
-             "--payload-jobs only applies when payload mode is on"),
             (("--vault", self.vault, "--no-payload", "--payload-min-size", "1000"),
              "contradict each other"),
             (("restore", "--remote", self.remote, "--into", self.case / "x", "--no-payload"), "does not apply"),
@@ -1772,7 +1775,7 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
             data = os.urandom(1500 + i * 100)
             (self.src / f"par{i:02d}.bin").write_bytes(data)
             contents[f"par{i:02d}.bin"] = data
-        rc, out, err = self.snapshot("--payload-jobs", "4")
+        rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         files = self.server_files()
         for data in contents.values():
@@ -1783,12 +1786,12 @@ class PayloadDefaultAndSafeguardTests(_PayloadFixture):
         for i in range(4):
             (self.src / f"fail{i}.bin").write_bytes(os.urandom(2000))
         self.stub.faults["upload"] = 500
-        rc, out, err = self.snapshot("--payload-jobs", "3")
+        rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
         self.assertIn("payload upload(s) failed", out + err)
         self.assertIn("the next run resumes", out + err)
         del self.stub.faults["upload"]
-        rc, out, err = self.snapshot("--payload-jobs", "3")
+        rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
         self.assertEqual(self.object_count(), 6)
 
@@ -2712,7 +2715,8 @@ class PayloadRetentionTests(_PayloadFixture):
             return original(client, rid, parent, name, content, *a, **kw)
 
         with unittest.mock.patch.object(SeafileClient, "upload_file", read_edit_then_upload):
-            rc, out, err = self.snapshot("--payload-jobs", "1")
+            with _one_upload_at_a_time():
+                rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
         self.assertIn("changed while it was being uploaded", out + err)
         self.assertNotIn(self.object_key(self.big1), self.server_files())
@@ -2737,7 +2741,8 @@ class PayloadRetentionTests(_PayloadFixture):
             return original(client, rid, parent, name, content, *a, **kw)
 
         with unittest.mock.patch.object(SeafileClient, "upload_file", edit_then_read):
-            rc, out, err = self.snapshot("--payload-jobs", "1")
+            with _one_upload_at_a_time():
+                rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0, out + err)
         self.assertIn("changed while it was being uploaded", out + err)
         self.assertNotIn(self.object_key(self.big1), self.server_files())
@@ -2754,14 +2759,16 @@ class PayloadRetentionTests(_PayloadFixture):
             return original(client, rid, parent, name, content, *a, **kw)
 
         with unittest.mock.patch.object(SeafileClient, "upload_file", truncate_then_upload):
-            rc, out, err = self.snapshot("--payload-jobs", "1")
+            with _one_upload_at_a_time():
+                rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
         self.assertNotIn(self.object_key(self.big1), self.server_files())
 
     def test_an_upload_the_listing_does_not_confirm_is_an_error(self):
         # D5 step 4: an upload that reports success but that a fresh listing does not show at its size is not stored.
         with unittest.mock.patch.object(snap.payload_upload, "_stored", lambda *args, **kw: False):
-            rc, out, err = self.snapshot("--payload-jobs", "1")
+            with _one_upload_at_a_time():
+                rc, out, err = self.snapshot()
         self.assertNotEqual(rc, 0)
         self.assertIn("does not list the object under its name", out + err)
 
@@ -3703,22 +3710,6 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         # remember_settings (the remote, the branch) runs before the report too
         self.assertEqual(_git(self.vault, "config", "snapshot.remote").strip(), self.remote)
 
-    def test_report_days_is_refused_where_it_cannot_apply(self):
-        base = (self.src, "--vault", self.vault, "--remote", self.remote, "--payload-report-days", "3")
-        for extra, text in (
-            (("--no-payload",), "only applies when payload mode is on"),
-            (("--dry-run",), "does not apply to --dry-run"),
-        ):
-            rc, out, err = self.run_tool(*base, *extra)
-            self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-            self.assertIn(text, err)
-        rc, out, err = self.run_tool(
-            self.src, "--vault", self.vault, "--remote", str(self.case / "plain.git"),
-            "--payload-report-days", "3",
-        )
-        self.assertEqual(rc, 1, out + err)
-        self.assertIn("seafile:// remote", err)
-
     def test_a_preview_does_not_write_a_probe_file_into_the_source(self):
         with unittest.mock.patch.object(snap.payload_manifest, "fs_clock_probe", return_value=(0, False)) as offset:
             rc, out, err = self.bare("--dry-run")
@@ -3964,22 +3955,20 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn("payload store report", out)
 
-    def test_the_report_can_be_turned_off_and_its_flag_is_validated(self):
-        rc, out, err = self.bare("--payload-report-days", "0")
+    def test_a_scheduled_command_line_with_retired_options_still_backs_up(self):
+        """A saved task that passes one of the options removed in 0.12 goes on: it snapshots and pushes, exits 0 even under --exit-warnings, says each one once and does what a run without them does."""
+        self.assertEqual(self.bare()[0], 0)          # starts the report's clock
+        _git(self.vault, "config", "snapshot.payloadgcreport", str(time.time() - 8 * 86400))
+        (self.src / "big1.bin").write_bytes(bytes(b ^ 0x01 for b in self.big1))
+        before = self.remote_ref("refs/heads/snapshot")
+        with unittest.mock.patch.object(snap.profile, "auto_incremental_repack") as repack:
+            rc, out, err = self.bare("--payload-jobs", "4", "--no-repack", "--payload-report-days=0", "--exit-warnings")
         self.assertEqual(rc, 0, out + err)
-        self.assertNotIn("payload store report", out)
-        rc, out, err = self.bare("--payload-report-days", "-1")
-        self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        self.assertIn("--payload-report-days must be 0 or more", err)
-        for bad in ("nan", "inf"):                      # nan compared false to everything: due on every run
-            rc, out, err = self.bare("--payload-report-days", bad)
-            self.assertEqual(rc, snap.EXIT_USAGE, bad + out + err)
-            self.assertIn("--payload-report-days must be 0 or more", err)
-        rc, out, err = self.run_tool(
-            self.src, "--vault", self.vault, "--no-push", "--payload-report-days", "3"
-        )
-        self.assertEqual(rc, snap.EXIT_USAGE, out + err)
-        self.assertIn("--payload-report-days only applies", err)
+        self.assertNotEqual(self.remote_ref("refs/heads/snapshot"), before, "nothing was pushed")
+        for flag in ("--payload-jobs", "--no-repack", "--payload-report-days"):
+            self.assertEqual(err.count(f"Note: {flag} was removed in 0.12 and does nothing"), 1, err)
+        repack.assert_called_once()
+        self.assertIn("payload store report", out)
 
     def test_a_failing_report_never_fails_the_run_that_pushed(self):
         self.assertEqual(self.bare()[0], 0)   # starts the clock

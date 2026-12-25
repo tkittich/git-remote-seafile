@@ -366,13 +366,12 @@ def _require_writable(client: Any, rid: str, base: str) -> None:
 
 def _upload_all(
     client: Any, rid: str, server_url: str | None, base: str, source: Path,
-    todo: dict[str, dict[str, Any]], jobs: int | None, skip_changing: bool = False,
+    todo: dict[str, dict[str, Any]], skip_changing: bool = False,
 ) -> list[str]:
-    """Upload each object in *todo* (``sha -> manifest entry``), *jobs* at once.
+    """Upload each object in *todo* (``sha -> manifest entry``), as many at once as the link can use.
 
-    ``jobs=None`` (nothing typed) searches for the number the link can use: it
-    starts at 3, the old fixed default, and climbs while the aggregate rate
-    grows (:func:`run_climbing`).  A typed number is used exactly, as before.
+    The number is searched for: it starts at 3 and climbs while the aggregate
+    rate grows (:func:`run_climbing`).
 
     Returns the paths left out because they changed (always empty unless
     *skip_changing*, which turns "a file changed" from an error into a list the
@@ -509,16 +508,10 @@ def _upload_all(
             failed.append(text)
         return None
 
-    if jobs is None:
-        print(f"payload: uploading {len(order)} object(s) with up to {climb._UPLOAD_MAX_JOBS} parallel "
-              f"uploads, found by measuring (starting at {climb._UPLOAD_START_JOBS})", flush=True)
-        climb.run_climbing(order, one, ceiling=climb._UPLOAD_MAX_JOBS, meter=meter,
-                     exhausted=lambda _sha, msg: failed.append(msg))
-    else:
-        # A typed number is exact (DESIGN 3.5), but a push-back is still worth a second
-        # try: the object goes back in the queue, at most twice, at the same level (T19).
-        climb.run_climbing(order, one, ceiling=max(1, jobs), meter=meter, forced=True,
-                     exhausted=lambda _sha, msg: failed.append(msg))
+    print(f"payload: uploading {len(order)} object(s) with up to {climb._UPLOAD_MAX_JOBS} parallel "
+          f"uploads, found by measuring (starting at {climb._UPLOAD_START_JOBS})", flush=True)
+    climb.run_climbing(order, one, ceiling=climb._UPLOAD_MAX_JOBS, meter=meter,
+                 exhausted=lambda _sha, msg: failed.append(msg))
     if failed:
         more = (f"; {len(changed)} file(s) also changed while the run was in progress"
                 if changed else "")
@@ -554,7 +547,6 @@ def verify_payload_before_push(
     remote_tip: str | None,
     tip: str,
     manifest: dict[str, Any] | None,
-    jobs: int | None = None,
 ) -> dict[str, tuple[int, str]]:
     """Make sure every object a commit about to be pushed names is on the server.
 
@@ -621,13 +613,13 @@ def verify_payload_before_push(
     if redo:
         print(f"re-uploading {len(redo)} payload object(s) that went missing before the push",
               flush=True)
-        _upload_all(client, rid, server_url, base, source, redo, jobs)
+        _upload_all(client, rid, server_url, base, source, redo)
         after = _remote_objects(client, rid, base, {sha: item["size"] for sha, item in redo.items()})
         missing -= {sha for sha, item in redo.items() if after.get(sha) == item["size"]}
     # A copy a cleanup took out of use is still on the server for a month: bring it back (downloaded, checked, uploaded under a new name)
     # before anything is called lost.
     if missing - set(redo):
-        back = _recover_retired(client, rid, server_url, base, {sha: needed[sha] for sha in missing if sha not in redo}, jobs)
+        back = _recover_retired(client, rid, server_url, base, {sha: needed[sha] for sha in missing if sha not in redo})
         missing -= back
     # An earlier snapshot, not pushed yet, whose large file is on no server and no disk any more: the push goes on (a tip must be complete,
     # an old gap must not stop every later backup), the entry records the hash as lost, and the run ends in an error naming it (3.4).
@@ -720,7 +712,7 @@ def _list_where_it_is(client: Any, rid: str, base: str, sha: str, size: int, scr
     return False
 
 
-def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str, wanted: dict[str, int], jobs: "int | None") -> set[str]:
+def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str, wanted: dict[str, int]) -> set[str]:
     """Large files only a retired copy still holds: download each (checked against its hash and size) and upload it as a new object.
 
     Returns the hashes that are stored again.  Nothing here deletes anything; a copy that does not check out is left where it is."""
@@ -753,7 +745,7 @@ def _recover_retired(client: Any, rid: str, server_url: "str | None", base: str,
         if not todo:
             return listed_in_place
         print(f"bringing back {len(todo)} payload object(s) that a cleanup took out of use but that are still on the server", flush=True)
-        _upload_all(client, rid, server_url, base, scratch, todo, jobs)
+        _upload_all(client, rid, server_url, base, scratch, todo)
         after = _remote_objects(client, rid, base, {sha: item["size"] for sha, item in todo.items()})
         return listed_in_place | {sha for sha, item in todo.items() if after.get(sha) == item["size"]}
     finally:
@@ -775,7 +767,6 @@ def verify_payload_after_push(
     remote: str,
     manifest: dict[str, Any] | None,
     pushed: dict[str, tuple[int, str]],
-    jobs: int | None = None,
 ) -> None:
     """Look once more, after the push, for every object the pushed snapshots name.
 

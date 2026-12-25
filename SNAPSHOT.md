@@ -295,16 +295,20 @@ to 0.10.4 warned about them); since 0.11 they are refused too.
 
 | Command | Reads (beyond `--json`, `--exit-warnings`) | Refused since 0.11 (warned in 0.10.x) |
 | :--- | :--- | :--- |
-| `restore` | `--remote`, `--into`, `--branch`, `--ref`, `--only`, `--verify`, `--allow-synced`, `--allow-low-disk` | `--payload-jobs` |
-| `drill [N]` | `--remote`, `--branch`, `--ref`, `--allow-synced`, `--allow-low-disk` | `--payload-jobs`, `--no-payload`, `--payload-auto-ratio`, `--payload-skip-changing`, `--payload-report-days` |
-| `status` | `--source`, `--vault`, `--branch`, `--remote`, `--code-remote`, `--exclude`, `--default-excludes`, `--payload-min-size`, `--no-payload`, `--payload-auto-ratio`, `--allow-synced` | `--message`, `--allow-low-disk`, `--payload-report-days` |
-| `maintain` | `--source`, `--vault`, `--allow-synced`, `--no-object-compression`, `--full-repack` | `--remote`, `--branch`, `--allow-low-disk`, `--payload-jobs` |
-| `payload gc`, `payload verify [N\|all]` | `--remote`, `--vault`, `--allow-low-disk`, and the options of the command itself | `--source`, `--branch`, `--code-remote`, `--default-excludes`, `--message`, `--no-repack`, `--no-object-compression`, `--rebuild-index` |
-| `snapshot --no-push` | everything else | `--payload-jobs`, `--payload-auto-ratio`, `--payload-skip-changing`, `--payload-rehash` |
+| `restore` | `--remote`, `--into`, `--branch`, `--ref`, `--only`, `--verify`, `--allow-synced`, `--allow-low-disk` | (none of the options that still exist) |
+| `drill [N]` | `--remote`, `--branch`, `--ref`, `--allow-synced`, `--allow-low-disk` | `--no-payload`, `--payload-auto-ratio`, `--payload-skip-changing` |
+| `status` | `--source`, `--vault`, `--branch`, `--remote`, `--code-remote`, `--exclude`, `--default-excludes`, `--payload-min-size`, `--no-payload`, `--payload-auto-ratio`, `--allow-synced` | `--message`, `--allow-low-disk` |
+| `maintain` | `--source`, `--vault`, `--allow-synced`, `--no-object-compression`, `--full-repack` | `--remote`, `--branch`, `--allow-low-disk` |
+| `payload gc`, `payload verify [N\|all]` | `--remote`, `--vault`, `--allow-low-disk`, and the options of the command itself | `--source`, `--branch`, `--code-remote`, `--default-excludes`, `--message`, `--no-object-compression`, `--rebuild-index` |
+| `snapshot --no-push` | everything else | `--payload-auto-ratio`, `--payload-skip-changing`, `--payload-rehash` |
 
 Each of them ends the run before it starts with `Error: the arguments do not make sense together: --x does not apply
 to <command>` and exit 2 (`tests/test_snapshot_unused_options.py`). Drop the option; the run it was passed to never read
 it. The old mode flags and the commands are tested in `tests/test_snapshot_commands.py`.
+
+`--payload-jobs N`, `--no-repack` and `--payload-report-days N` were removed in 0.12. Every command still takes them,
+does nothing with them and prints a `Note:` (exit status unchanged, `--exit-warnings` included): they only tuned how a
+run went, so a scheduled task that passes one goes on backing up.
 
 A nested repository is always captured as its files; there is no option to record only its commit id.
 
