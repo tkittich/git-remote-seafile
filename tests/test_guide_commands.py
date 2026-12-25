@@ -25,7 +25,7 @@ ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 import format1  # noqa: E402
-from _helpers import find_bash  # noqa: E402
+from _helpers import find_bash, repository_documents  # noqa: E402
 from e2e_harness import SeafileStub, make_helper_env  # noqa: E402
 
 from git_remote_seafile import cli  # noqa: E402
@@ -462,10 +462,9 @@ class TheCheckOfTheCheck(_RunsGuides):
         self.assertNotEqual(done.returncode, 0)
 
 
-def tracked_documents() -> "list[pathlib.Path]":
-    """The documents at the top of the repository that git tracks: a note a person left beside them is not one."""
-    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "*.md"], capture_output=True, check=True).stdout.decode("utf-8")
-    return sorted(ROOT / name for name in listed.split("\0") if name and "/" not in name)
+def top_documents() -> "list[pathlib.Path]":
+    """The documents at the top of the repository (``repository_documents``: a note a person left beside them is not one)."""
+    return [p for p in repository_documents(ROOT) if p.parent == ROOT]
 
 
 class TheListsMatchTheGuides(unittest.TestCase):
@@ -478,7 +477,7 @@ class TheListsMatchTheGuides(unittest.TestCase):
         self.assertEqual(sorted(set(SETUPS) - first), [], "SETUPS names a block no guide has")
 
     def test_every_document_with_shell_blocks_is_a_guide_or_said_not_to_be(self):
-        unlisted = [p.name for p in tracked_documents() if p.name not in GUIDES and p.name not in NOT_GUIDES
+        unlisted = [p.name for p in top_documents() if p.name not in GUIDES and p.name not in NOT_GUIDES
                     and any(tag in ("bash", "sh", "shell", "console", "powershell") for tag, _ in blocks(p.read_text(encoding="utf-8")))]
         self.assertEqual(unlisted, [], "add it to GUIDES, so that its commands run, or to NOT_GUIDES with the reason")
 

@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import pathlib
 import shutil
+import subprocess
 import sys
 import unittest
 from unittest.mock import MagicMock
@@ -143,3 +144,17 @@ def make_helper(**attrs):
         setattr(helper, name, value)
     return helper
 
+
+
+def repository_documents(root: pathlib.Path) -> "list[pathlib.Path]":
+    """Every ``*.md`` the repository under *root* holds: tracked, or new and not ignored (it will be there once committed).  A person's ignored notes (``REVIEW*.md``, ``archive/``) are not.
+
+    Without git to ask (a source archive), or with an answer that lacks ``README.md``, every document under *root*: a check that looks at too much fails aloud, one that looks at nothing passes."""
+    try:
+        listed = subprocess.run(["git", "-C", str(root), "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--", "*.md"], capture_output=True)
+        names = listed.stdout.decode("utf-8").split("\0") if listed.returncode == 0 else []
+    except OSError:
+        names = []
+    if "README.md" not in names:
+        names = [p.relative_to(root).as_posix() for p in root.rglob("*.md")]
+    return [root / name for name in sorted(set(names)) if name and (root / name).is_file()]          # sorted as text: Windows compares paths without case

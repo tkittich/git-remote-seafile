@@ -15,6 +15,7 @@ import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
+from _helpers import repository_documents  # noqa: E402
 from test_overlay_hk import _WithAStore  # noqa: E402
 
 from git_remote_seafile.blob import overlay_cli  # noqa: E402
@@ -79,7 +80,9 @@ class NoEscapeShowsAsText(unittest.TestCase):
     def test_no_document_holds_a_typed_escape_outside_code(self):
         root = GUIDE.parent
         found = []
-        for doc in sorted([*root.glob("*.md"), *root.glob(".github/**/*.md")]):
+        docs = [p for p in repository_documents(root) if p.parent == root or p.relative_to(root).parts[0] == ".github"]
+        self.assertIn(GUIDE, docs)
+        for doc in docs:
             fenced = False
             for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
                 if line.lstrip().startswith("```"):
