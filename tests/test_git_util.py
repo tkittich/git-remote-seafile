@@ -936,7 +936,7 @@ class TheConfigInjectionIsScrubbedForScratchGitOnly(unittest.TestCase):
         from git_remote_seafile.git_util import clean_git_env
         with mock.patch.dict("os.environ", {"GIT_CONFIG_PARAMETERS": "'a=b'", "GIT_CONFIG_COUNT": "1"}):
             env = clean_git_env()
-        self.assertNotIn("GIT_CONFIG_PARAMETERS", env)
+        self.assertNotIn("a=b", env["GIT_CONFIG_PARAMETERS"], "the caller's is dropped; only the no-hooks pin is set")
         self.assertNotIn("GIT_CONFIG_COUNT", env)
         self.assertNotIn("GIT_CONFIG_PARAMETERS", module._REPO_ENV_VARS)
         self.assertNotIn("GIT_CONFIG_COUNT", module._REPO_ENV_VARS)

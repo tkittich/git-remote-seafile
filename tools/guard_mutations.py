@@ -597,6 +597,7 @@ M = [
     ('git_remote_seafile/doctor2.py', 'if any(e.get("name") == MARKER for e', 'if any(e.get("name") == "" for e', 'tests.test_doctor2.Doctor2Tests.test_an_sfblob_store_takes_no_git_repository'),
     ('git_remote_seafile/lfs_setup.py', 'elif not _git("config", "--get", "filter.lfs.process")[0]:', 'elif False:', 'tests.test_lfs_setup.TestLfsSetup.test_lfs_installed_but_not_switched_on_is_said'),
     ('git_remote_seafile/blob/cli_change.py', 'if paths and not yes and _under(', 'if False and _under(', 'tests.test_overlay_cli_delete.TheDeleteAndUndo.test_a_file_put_into_the_folder_while_the_question_is_open_is_not_deleted'),
+    ('git_remote_seafile/git_util.py', '    env["GIT_CONFIG_PARAMETERS"] = "\'core.hookspath=/dev/null\'"\n', '', 'tests.test_hostile_config'),
 ]
 
 def main() -> None:

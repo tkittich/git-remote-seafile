@@ -269,6 +269,10 @@ def clean_git_env() -> dict[str, str]:
     for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE"):
         env.pop(var, None)
     env["GIT_NO_REPLACE_OBJECTS"] = "1"
+    # The user's hooks and templates are for their repositories: a global ``init.templateDir`` or ``core.hooksPath`` with a
+    # ``reference-transaction`` hook stopped every ``gc``, ``repair`` and ``upgrade`` at ``git init``.
+    env["GIT_TEMPLATE_DIR"] = ""
+    env["GIT_CONFIG_PARAMETERS"] = "'core.hookspath=/dev/null'"
     return env
 
 
