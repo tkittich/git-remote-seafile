@@ -213,7 +213,7 @@ class WhatACommandDecidesFromIsNotItsOwnWording(unittest.TestCase):
         client, report = MagicMock(), gc2.Report()
         client.delete_file_checked.side_effect = SeafileAPIError("no", http_status=502)
         for name in "ab":
-            self.assertFalse(gc2._delete(client, "r", f"/{name}", report))
+            self.assertFalse(gc2._delete(client, "r", f"/{name}", report, before=lambda: None))
         self.assertEqual(len(report.notes or []), 1)
 
     def verify(self, *found: doctor2.Finding) -> "tuple[bool, str]":

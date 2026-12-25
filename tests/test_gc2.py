@@ -155,7 +155,7 @@ class NothingIsDeletedWhileAnOlderVersionsWorkWaits(Gc2Case):
         before = dict(self.files)
         done = run_helper(["gc", URL], self.work, self.env, check=False)
         self.assertEqual(done.returncode, 1, done.stdout + done.stderr)
-        self.assertIn("run 'git-remote-seafile upgrade <url>' to take it in, then run again", done.stderr)
+        self.assertIn(f"run 'git-remote-seafile upgrade {URL}' to take it in, then run again", done.stderr)
         self.assertEqual(self.files, before)
 
     def test_a_look_that_fails_deletes_nothing(self):

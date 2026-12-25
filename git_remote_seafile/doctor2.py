@@ -122,7 +122,6 @@ def check(client: SeafileClient, repo_id: str, repo_path: str) -> "list[Finding]
         out.append(Finding("FAIL", f"{len(bad)} packfile(s) the log names are missing or the wrong size, for example {bad[0]}: run 'git-remote-seafile repair <url>'"))
     else:
         out.append(Finding("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
-        out.append(Finding("ok", "every packfile the log names is there at its size (sizes only; a clone checks the contents)"))
     if unreadable:
         out.append(Finding("FAIL", f"{len(unreadable)} list file(s) cannot be read and hash-checked: {', '.join(list(unreadable.values())[:3])}; gc forgets and sweeps nothing until they are, "
                             "and a damaged large-file index stops snapshots: run 'git-remote-seafile repair <url>'"))

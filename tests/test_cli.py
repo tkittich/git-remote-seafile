@@ -33,6 +33,7 @@ class TestDoctor(unittest.TestCase):
     def _run(self, url=None, landed=b"git-seafile doctor", listing=(), **overrides):
         client = MagicMock()
         client.list_dir.return_value = list(listing)
+        client.list_dir_checked.return_value = list(listing)
         client.server_url = "https://s.example"
         client.session.get.return_value = MagicMock(status_code=200, json=lambda: {"email": "me@x"})
         client.get_file_bytes.return_value = landed

@@ -188,7 +188,7 @@ class _FakeServer:
         return True
 
     def list_dir_checked(self, rid, path, fresh=False):
-        return None                                                  # no log: nothing newer has written here
+        return [] if path == "/" else None                           # no log: nothing newer has written here
 
     def upload_file(self, rid, directory, name, reader, **_):
         with self._lock:

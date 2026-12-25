@@ -29,7 +29,7 @@ WRITERS: "dict[tuple[str, str], tuple[int, bool, str]]" = {
     ("repair2.py", "_rebuild_indexes"): (1, True, "own_entry_only: lists of large files"),
     ("repair2.py", "_set_aside_seen"): (1, True, "own_entry_only: lists of large files"),
     ("repair2.py", "_set_aside_retired"): (1, True, "own_entry_only: lists of retired files"),
-    ("repair2.py", "repair"): (2, True, "lists_again: `repolog.commit` (W180)"),
+    ("repair2.py", "_look_and_repair"): (2, True, "lists_again: `repolog.commit` (W180)"),
     ("snapshot/payload_gc_run.py", "payload_gc"): (1, True, "own_entry_only: large-file lists"),
     ("upgrade2.py", "upgrade"): (1, False, "own_entry_only: the first entry, there is no earlier head to build on; the packs it names were copied and listed in the same run"),
     ("upgrade2.py", "_take_in"): (1, True, "lists_again: `repolog.commit`"),
