@@ -41,6 +41,18 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - `doctor` no longer lists the lock settings as in force: one still set is named as unused since 0.12.
 - See [UPGRADING.md](UPGRADING.md), [USER_GUIDE.md](USER_GUIDE.md) sections 10 and 12 and [RUNBOOK.md](RUNBOOK.md).
 
+- **After the reviews of 2026-12-25** (two writers at once, the upgrade path, a new user's first day):
+  - **A forced push or a delete is refused when the branch moved, or was deleted, since git listed it**, as plain git does. It used to overwrite a commit pushed in between; fetch and push again.
+  - `gc` stops and deletes nothing when another machine accepts a library restore while it runs, or while something an older version wrote waits to be taken in (`upgrade <url>` takes it in). `repair` looks again, instead of stopping or recording damage, when another command changed the repository under it.
+  - A push from a machine whose clock is set before 1970 is refused; it used to write an entry no version could read.
+  - An upgrade that has written its log is never reported as stopped, and `upgrade --all` converts a `.pre-0.12` copy that was written to since it was made.
+  - A misspelt command before an address (`repiar` for `repair`) is refused; it exited 0 and did nothing.
+  - `drill` and `restore` of a repository that is not a snapshot vault are refused (one could report a code repository byte-exact). A mistyped address says that nothing is there.
+  - `restore`, `drill`, `payload verify` and `payload gc` use the remote the vault remembers; `--remote` is no longer needed.
+  - `doctor <url> --accept-rollback` run outside the clone that refused fails and names that clone.
+  - `lfs-setup` beside other remotes (GitHub) now selects the transfer agent for the `seafile://` remotes only; run it again where large files of a push were not reaching Seafile.
+  - A snapshot job started by the tool's full path (cron, systemd, launchd) finds `git-remote-seafile`.
+
 - `gc` gives its output packs a name of their own run: a delete from an earlier run that arrived late could remove a later pack of the same bytes.
 
 - **A full `gc` could delete the only pack holding the newest commits** when a ref was answered from an older state or written very late. It now keeps unreachable objects (`repack -k`), so it no longer removes the objects of deleted or force-pushed branches. The bug is in 0.10.7 and earlier.
