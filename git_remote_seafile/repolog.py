@@ -226,6 +226,8 @@ def _kept(holder: "dict[str, Any]") -> str:
 def encode(seq: int, parent: str, state: State, nonce: str) -> bytes:
     """One line of JSON with sorted keys, then the SHA-256 of that line.  The second line is the entry's id."""
     now = int(time.time())
+    if now < 0:          # and never 0 in its place: that says "no clock", and an age is then judged by the server's times alone
+        raise LogError("this machine's clock is set before 1970, and every change is stamped with it: set the clock right, then run the command again. Nothing was written")
     body = json.dumps(
         {
             "format": FORMAT, "read": READ_SUPPORTED, "write": WRITE_SUPPORTED, "at": now, "seq": seq, "parent": parent, "nonce": nonce,
@@ -701,6 +703,10 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
     # A rejected read-back would strand the entire log behind an entry no client can read.
     if len(data) > MAX_ENTRY_BYTES:
         raise LogError(f"log entry exceeds the reader limit ({len(data)} bytes, maximum {MAX_ENTRY_BYTES}). No entry was uploaded")
+    try:
+        _decode(data, seq)          # by the reader itself, whatever it asks for: an entry cannot be taken back, and one that no reader accepts ends the repository for every machine
+    except (_Void, LogError) as exc:
+        raise LogError(f"log entry {seq} was not sent, because it could not be read back ({exc or 'its checksum does not hold'}). Nothing was written") from exc
     folder, _, name = entry_path(repo_path, seq).rpartition("/")
     sent_error = ""
     refused: "int | None" = None

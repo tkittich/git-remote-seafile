@@ -11,15 +11,15 @@ import sys
 import tempfile
 import unittest
 from dataclasses import replace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.parse import unquote
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
 from e2e_harness import SeafileStub, commit_file, init_repo, make_helper_env, run_git  # noqa: E402
 
-from git_remote_seafile import remote2, repolog  # noqa: E402
-from git_remote_seafile.client import SeafileClient  # noqa: E402
+from git_remote_seafile import lists2, remote2, repolog  # noqa: E402
+from git_remote_seafile.client import SeafileAPIError, SeafileClient  # noqa: E402
 from git_remote_seafile.helper import RemoteHelper  # noqa: E402
 
 REPO_ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -171,6 +171,29 @@ class AForcedPushReplacesWhatGitListed(_Two):
                 self.helper_push("+mine:refs/heads/t", "+mine:refs/heads/u", atomic=atomic)
                 self.assertEqual(self.head().state.refs["refs/heads/t"], self.shas["other"])
                 self.assertEqual(self.head().state.refs["refs/heads/u"], self.shas[landed])
+
+
+class AWriterReadsBackWhatItWrites(_Two):
+    """An entry cannot be taken back, so one no reader accepts ends the repository for every machine: the reader is asked before it is sent."""
+
+    def refused(self, act, *said: str) -> None:
+        before = dict(self.files)
+        with self.assertRaises((repolog.LogError, SeafileAPIError)) as caught:
+            act()
+        for words in said:
+            self.assertIn(words, str(caught.exception))
+        self.assertEqual(self.files, before, "nothing was sent")
+
+    def test_a_clock_before_1970_writes_no_entry(self):
+        with patch.object(repolog, "time", Mock(time=lambda: -22000 * 86400.0)):          # that module alone: the server is in this process
+            self.refused(lambda: self.someone_sets("refs/heads/t", self.shas["main"]), "this machine's clock is set before 1970", "Nothing was written")
+        self.assertNotIn("refs/heads/t", self.head().state.refs)
+
+    def test_whatever_else_a_reader_refuses_writes_no_entry_and_no_list(self):
+        self.refused(lambda: repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, x="[]")), "log entry 2 was not sent", "extension")
+        self.refused(lambda: lists2.write_list(self.client, self.rid, REPO, "removed", 2, [1, 2]), "a name that is not text")          # type: ignore[list-item]
+        self.refused(lambda: lists2.write_list(self.client, self.rid, REPO, "removed", 2, [], {"x": ["1"]}), "not in a format")
+        self.refused(lambda: lists2.write_seen(self.client, self.rid, REPO, 2, {"refs/heads/a b": self.shas["main"]}), "not a commit and a ref")
 
 
 if __name__ == "__main__":
