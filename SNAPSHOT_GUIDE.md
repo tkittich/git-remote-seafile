@@ -493,7 +493,7 @@ journalctl --user -u snapshot-myproject.service        # its output
 From PowerShell, as the user whose Seafile login the job should use:
 
 ```powershell
-$run     = '/c "cd /d C:\code\myproject && %USERPROFILE%\.local\bin\git-seafile-snapshot.exe --exit-warnings >> %USERPROFILE%\snapshot-myproject.log 2>&1"'
+$run     = '/c "cd /d "C:\code\myproject" && "%USERPROFILE%\.local\bin\git-seafile-snapshot.exe" --exit-warnings >> "%USERPROFILE%\snapshot-myproject.log" 2>&1"'
 $action  = New-ScheduledTaskAction -Execute cmd.exe -Argument $run
 $trigger = New-ScheduledTaskTrigger -Daily -At 2:30am
 $settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable
@@ -502,7 +502,8 @@ Register-ScheduledTask -TaskName 'Seafile snapshot myproject' -Action $action -T
 
 `-StartWhenAvailable` runs a missed snapshot when the machine is next on. The task's *Last Run Result*
 in Task Scheduler is the exit code (`0`, `1` or `3`). The `cmd.exe /c` wrapper exists only to keep a log; without it the
-output is discarded.
+output is discarded. Keep the quotation marks round each path: a user name such as `Ann Lee` puts a space in
+`%USERPROFILE%`. (`cmd.exe` removes only the first and the last mark of what follows `/c`.)
 
 Do not point a schedule at a source inside a Seafile-synced folder: the tool refuses it, and
 [the Golden Rule](USER_GUIDE.md#2-the-golden-rule-working-tree-placement) says why.

@@ -168,6 +168,18 @@ class TheRecipesOfTheGuide(unittest.TestCase):
         self.project.mkdir(parents=True)
         self.scripts.mkdir(parents=True)
 
+    @unittest.skipUnless(os.name == "nt", "Task Scheduler and cmd.exe are Windows'")
+    def test_the_task_scheduler_recipe_with_a_space_in_the_profile_path(self):
+        run = re.search(r"^\$run\s*= '(.*)'$", _guide_block("Windows: Task Scheduler", "powershell"), re.MULTILINE)
+        self.assertIsNotNone(run)
+        argument = run.group(1).replace(r"C:\code\myproject", str(self.project)).replace("git-seafile-snapshot.exe", "git-seafile-snapshot.cmd")
+        (self.scripts / "git-seafile-snapshot.cmd").write_bytes(b"@echo in %CD% with %*\r\n@exit /b 3\r\n")
+        # The text of the task as one string: that is how Task Scheduler hands it to cmd.exe.
+        done = subprocess.run(f"cmd.exe {argument}", env={**os.environ, "USERPROFILE": str(self.home)}, capture_output=True, text=True, timeout=60)
+        self.assertEqual(done.returncode, 3, done.stdout + done.stderr)
+        log = (self.home / "snapshot-myproject.log").read_text()
+        self.assertIn(f"in {self.project} with --exit-warnings", log)
+
     @unittest.skipIf(os.name == "nt", "cron is not on Windows")
     def test_the_cron_recipe_with_a_space_in_the_home_path(self):
         line = _guide_block("Linux and macOS: cron", "cron").strip().splitlines()[-1]
