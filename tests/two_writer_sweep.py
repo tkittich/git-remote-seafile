@@ -3,6 +3,9 @@
 A is run once alone to count its requests.  Then, for each request, the server and every local folder are put back, A is started again, and just before that
 request is answered the stub runs B to its end.  Nothing here knows which request is which, so a new one is covered when it is written.
 
+A second kind of pair has no B: **the library is put back** at that request to an earlier moment of the same command (its start, just before its last write, or just after its
+first log entry), as a person restoring the library in the web interface would.  Then a fresh clone must also be able to push.
+
 What is a violation (``judge`` and ``_said_ok``): a pack or list the log names that is gone, a list recorded as damaged in a repository nobody damaged, a clone that
 fails or is not whole, a ref whose objects are missing and that the log does not say is broken, a push that said ok and is not in its ref, a large file no index lists,
 a snapshot that cannot be restored, and a command that is refused and is refused again when it is run once more.
@@ -15,6 +18,7 @@ from __future__ import annotations
 
 import argparse
 import concurrent.futures
+import copy
 import hashlib
 import pathlib
 import shutil
@@ -263,6 +267,8 @@ def _restore(w: World) -> Any:
 
 
 CLONE, RESTORE = Command(_clone), Command(_restore)
+#: not a command: the library goes back to an earlier moment of the other one
+PUT_BACK = Command(lambda w: None)
 FETCH = Command(lambda w: _whole(w, w.git("f", "fetch", "origin", check=False), w.work / "f"))
 SNAP_A, SNAP_B = _snapshot("a"), _snapshot("b")
 PGC = Command(lambda w: w.snapshot_tool("payload", "gc", "--remote", URL, "--vault", str(w.work / ("b" if (w.work / "b").exists() else "a") / "vault.git"),
@@ -299,6 +305,9 @@ PAIRS: "dict[str, tuple[Callable[[World], None], Command, Command]]" = {
     "payload_gc/payload_gc": (vault, PGC, PGC), "payload_gc/gc": (vault, PGC, GC), "gc/payload_gc": (vault, GC, PGC), "restore/payload_gc": (vault, RESTORE, PGC), "restore/gc": (vault, RESTORE, GC), "restore/snapshot": (vault, RESTORE, SNAP_A),
     "index/snapshot": (no_index, REPAIR_M, SNAP_A), "snapshot/index": (no_index, SNAP_A, REPAIR_M), "index/gc": (no_index, REPAIR_M, GC), "gc/index": (no_index, GC, REPAIR_M), "index/index": (no_index, REPAIR_M, REPAIR_M),
     "repair_whole/payload_gc": (vault, REPAIR_M, PGC), "payload_gc/repair_whole": (vault, PGC, REPAIR_M),
+    **{f"{name}/put_back": (setup, command, PUT_BACK) for name, setup, command in (
+        ("push", aged, A), ("force", aged, FORCE_A), ("delete", aged, DELETE), ("first", new, A), ("set_head", aged, SET_HEAD), ("gc", aged, GC), ("gc_full", aged, FULL),
+        ("repair_whole", aged, REPAIR), ("repair", damaged, REPAIR), ("repair_empty", damaged, REPAIR_EMPTY), ("snapshot", vault, SNAP_A), ("payload_gc", vault, PGC), ("index", no_index, REPAIR_M))},
 }
 
 
@@ -384,6 +393,49 @@ def _said_ok(w: World, commands: "list[tuple[Command, int]]") -> "list[str]":
     return bad
 
 
+def _server(w: World) -> "dict[str, Any]":
+    return {name: copy.deepcopy(getattr(w.stub, name)) for name in failure_sweep._SERVER_STATE}
+
+
+def _put_back_between(w: World, earlier: int, at: int) -> "list[Any]":
+    """Before request *at*, the server is what it was just before request *earlier*.  The list returned gets an entry when that happened."""
+    kept: "dict[str, Any]" = {}
+    done: "list[Any]" = []
+
+    def look() -> None:
+        kept.update(_server(w))
+        w.stub.beside_at, w.stub.beside = at, restore
+
+    def restore() -> None:
+        for name, value in kept.items():
+            held = getattr(w.stub, name)
+            held.clear()
+            held.update(value)
+        w.stub.listing_cache.clear()
+        done.append(True)
+
+    w.beside(earlier, look)
+    return done
+
+
+def _moments(trace: "list[str]", n: int, entry: int) -> "list[int]":
+    """The earlier requests a restore before request *n* goes back to: the first, the last write, and the one after the first log entry."""
+    writes = [m for m, request in enumerate(trace[:n - 1], 1) if not request.startswith("GET ") or "upload-link" in request]
+    return sorted({m for m in (1, writes[-1] if writes else 0, entry) if 0 < m < n})
+
+
+def _next_push_works(w: World) -> "list[str]":
+    into = w.work / "after"
+    if into.exists():
+        failure_sweep._remove(into)
+    cloned = run_git(["clone", "-q", URL, str(into)], w.work, w.env, check=False)
+    if cloned.returncode:
+        return []          # ``judge`` says what a clone does not give
+    commit_file(into, "after.txt", "after\n", "after", w.env)
+    pushed = run_git(["push", "-q", "origin", "HEAD:refs/heads/after"], into, w.env, check=False)
+    return [] if pushed.returncode == 0 else [f"the next push is refused: {pushed.stderr.strip()[-300:]}"]
+
+
 def run_pair(name: str, shard: int = 0, shards: int = 1, *, only: "Callable[[str], bool]" = lambda request: True) -> "tuple[int, list[str]]":
     """``(points run, violations)`` of one share of a pair.  *only* picks the points by the request they fall before."""
     setup, first, second = PAIRS[name]
@@ -402,6 +454,22 @@ def run_pair(name: str, shard: int = 0, shards: int = 1, *, only: "Callable[[str
         points = [n for n, request in enumerate(trace, 1) if only(request) and (n % step == 0 or "payload2/" not in request)]
         found: "list[str]" = []
         ran = 0
+        if second is PUT_BACK:
+            entry = sent + 1          # the request after the one that sends the first entry
+            for n, earlier in [(at, m) for at in points for m in _moments(trace, at, entry)][shard::shards]:
+                w.put_back()
+                happened = _put_back_between(w, earlier, n)
+                done = first.run(w)
+                w.stub.beside_at = 0
+                if not happened:
+                    continue
+                ran += 1
+                bad = [] if done.returncode != NOT_WHOLE else ["a clone, fetch or restore said ok and is not whole"]
+                bad += judge(w, damage) + _said_ok(w, [(first, done.returncode)] if n <= sent else [])
+                if not damage:
+                    bad += _next_push_works(w)
+                found += [f"{name} [#{n} {trace[n - 1][:100]}; back to before #{earlier}] exit {done.returncode}: {text}" for text in bad]
+            return ran, found
         for n in points[shard::shards]:
             w.put_back()
             others: "list[Any]" = []

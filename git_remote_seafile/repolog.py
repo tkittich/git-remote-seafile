@@ -20,6 +20,7 @@ import json
 import os
 import socket
 import re
+import sys
 import time
 from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable
@@ -858,6 +859,19 @@ def _new_packs_not_there(client: SeafileClient, repo_id: str, repo_path: str, pa
     return None
 
 
+def _still_there_after(client: SeafileClient, repo_id: str, repo_path: str, seq: int, parent: "State | None", wanted: "State") -> None:
+    """Ask once more, after the write, for what the new entry names for the first time.  The server takes no write on a condition, so a library put back between the check above and the write
+    leaves an entry naming what is gone; that is said, never passed over as done."""
+    try:
+        gone = _new_packs_not_there(client, repo_id, repo_path, parent, wanted) or _new_list_not_there(client, repo_id, repo_path, parent, wanted)
+    except SeafileAPIError as exc:          # written and read back: a listing that fails now does not undo it
+        sys.stderr.write(f"Warning: log entry {seq} was written; what it names could not be checked again ({exc})\n")
+        return
+    if gone:
+        raise OutcomeUnknown(f"log entry {seq} was written, but {gone}, which it names, was gone right after (the library was restored while this ran): "
+                             "run 'git-remote-seafile repair <url>' from a clone that has the history, then run the command again")
+
+
 def _new_list_not_there(client: SeafileClient, repo_id: str, repo_path: str, parent: "State | None", wanted: "State") -> "str | None":
     """A list *wanted* names and *parent* does not (an index, a retired list, the last cleanup's record) that is not on the server now: it was written before the entry, and a library put
     back in between took it."""
@@ -927,6 +941,7 @@ def commit(
             raise LogError(f"{nested} would sit inside another branch or tag, or contain one, which git cannot hold; nothing was written")
         won = append(client, repo_id, repo_path, parent, wanted)
         if won is not None:
+            _still_there_after(client, repo_id, repo_path, won.seq, seen, wanted)
             return won
     raise LogError(f"other writers took the next log entry {tries} times in a row: run the command again")
 

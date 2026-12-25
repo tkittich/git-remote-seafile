@@ -71,6 +71,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
 - A `git push` waits at most 15 minutes for a server whose last reply was lost (it could wait hours).
 - Control characters in stored names and server messages are shown escaped.
 - A library restored, or a second command finishing, while `push`, `gc`, `repair`, `upgrade` or a snapshot was running could leave the repository naming files that were not there, or record damaged data as sound.
+- A library restored while the log entry itself was being written is now said as an error instead of passing as done.
 
 ### Added
 - A threat model of the store (`THREAT_MODEL.md`).

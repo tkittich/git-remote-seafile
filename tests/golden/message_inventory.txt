@@ -274,6 +274,7 @@ refs.py:iter_refs | Warning | stderr | {}; the refs not reached
 refs.py:iter_refs._unreadable | Warning | stderr | {}; it is not advertised
 remote2.py:_clone_dir | Note | stderr | git will not read the
 remote2.py:read_log | Warning | stderr | serving an older state for
+repolog.py:_still_there_after | Warning | stderr | log entry {} was written;
 report.py:<module> | Error | value | 
 report.py:<module> | Warning | value | 
 report.py:CommandReport.error | Error | value | {}

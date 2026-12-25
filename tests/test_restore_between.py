@@ -6,6 +6,7 @@ written only if it still holds."""
 from __future__ import annotations
 
 import contextlib
+import io
 import pathlib
 import sys
 import unittest
@@ -22,6 +23,7 @@ import test_upgrade2
 from e2e_harness import commit_file, init_repo, run_git
 
 from git_remote_seafile import fence2, gc2, lists2, payload2, repair2, repolog, upgrade2
+from git_remote_seafile.client import SeafileAPIError
 
 DAY = 86400
 REPO = test_two_writers.REPO
@@ -91,6 +93,58 @@ class AnEntryNamesOnlyListsThatAreThere(test_two_writers._Two):
         with self.assertRaises(repolog.LogError):
             session.list_replacements()
         self.assert_all_there()
+
+
+class ARestoreAsTheEntryIsSentIsSaid(test_two_writers._Two):
+    """The server takes no write on a condition, so a restore between the last check and the write cannot be stopped.  It is looked for right after, and never passed over as done."""
+
+    def test_a_new_pack(self):
+        def change(state: Any) -> Any:
+            name = f"pack-{'cd' * 20}-9-0badf00d.pack"
+            self.client.upload_file(self.rid, f"{REPO}/objects/pack2", name, b"pack", replace=False)
+            return replace(state, packs=state.packs + (repolog.Pack(name, 4, "0" * 64),))
+
+        before = [p for p in self.files if p.startswith(f"{REPO}/objects/pack2/")]
+        real = repolog.append
+
+        def append(*a: Any, **k: Any) -> Any:
+            for path in [p for p in self.files if p.startswith(f"{REPO}/objects/pack2/") and p not in before]:
+                del self.files[path]
+            return real(*a, **k)
+
+        with patch.object(repolog, "append", append), self.assertRaisesRegex(repolog.OutcomeUnknown, "repair"):
+            repolog.commit(self.client, self.rid, REPO, change)
+
+    def test_a_new_list(self):
+        written = payload2.write_index(self.client, self.rid, REPO, 9, [payload2.object_name(SHA, 9)])
+        real = repolog.append
+
+        def append(*a: Any, **k: Any) -> Any:
+            del self.files[f"{REPO}/{lists2.FOLDER}/{written.name}"]
+            return real(*a, **k)
+
+        with patch.object(repolog, "append", append), self.assertRaisesRegex(repolog.OutcomeUnknown, "repair"):
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, indexes=s.indexes + (written,)))
+
+    def test_a_check_that_cannot_be_made_is_said_and_the_entry_stands(self):
+        written = payload2.write_index(self.client, self.rid, REPO, 9, [payload2.object_name(SHA, 9)])
+        real_append, real_list = repolog.append, self.client.list_dir_checked
+        sent: "list[int]" = []
+
+        def append(*a: Any, **k: Any) -> Any:
+            sent.append(1)
+            return real_append(*a, **k)
+
+        def listing(repo_id: str, path: str, *a: Any, **k: Any) -> Any:
+            if sent and path.endswith(f"/{lists2.FOLDER}"):
+                raise SeafileAPIError("HTTP 502")
+            return real_list(repo_id, path, *a, **k)
+
+        said = io.StringIO()
+        with patch.object(repolog, "append", append), patch.object(self.client, "list_dir_checked", listing), contextlib.redirect_stderr(said):
+            repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, indexes=s.indexes + (written,)))
+        self.assertIn("could not be checked", said.getvalue())
+        self.assertIn(written, self.head().state.indexes)
 
 
 class AListedLargeFileIsStillThere(test_two_writers._Two):

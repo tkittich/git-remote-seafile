@@ -714,6 +714,7 @@ M = [
     ('git_remote_seafile/upgrade2.py', '            payload2.require_still_there(client, repo_id, base, adopted_names, state.floor)', '            pass', 'tests.test_restore_between.ALargeFileAnUpgradeCopiedIsStillThere.test_the_entry_of_a_take_in'),
     ('git_remote_seafile/gc2.py', '(r.name, r.since) not in named or', 'False or', 'tests.test_restore_between.ACleanupDropsOnlyWhatItStillKnowsToBeGone.test_lists_started_again_meanwhile_are_not_forgotten'),
     ('git_remote_seafile/gc2.py', 'or any(present(n) for n in lists[r.name] if n not in settled[r.name])', 'or False', 'tests.test_restore_between.ACleanupDropsOnlyWhatItStillKnowsToBeGone.test_a_library_put_back_keeps_its_retired_lists'),
+    ('git_remote_seafile/repolog.py', '            _still_there_after(client, repo_id, repo_path, won.seq, seen, wanted)\n', '', 'tests.test_restore_between.ARestoreAsTheEntryIsSentIsSaid.test_a_new_pack'),
 ]
 
 def main() -> None:
