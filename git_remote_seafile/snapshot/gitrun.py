@@ -7,9 +7,11 @@ from typing import Iterator
 import os
 import signal
 import re
+import shutil
 import stat
 import subprocess
 import sys
+import sysconfig
 import threading
 import time
 from pathlib import Path
@@ -589,13 +591,58 @@ _PINNED_GIT_CONFIG = (
 _CALLER_ENVIRONMENT: dict[str, str] = {}
 
 
+def _holds_helper(folder: str) -> bool:
+    """Whether git, looking in *folder*, finds a ``git-remote-seafile`` it can run."""
+    if not folder:
+        return False
+    if os.name != "nt":
+        return shutil.which("git-remote-seafile", path=folder) is not None
+    # Git for Windows runs a script as well as an .exe, and never a .bat, which is what ``which`` would find.
+    return any(os.path.isfile(os.path.join(folder.strip('"'), name)) for name in ("git-remote-seafile", "git-remote-seafile.exe"))
+
+
+def _checkout_scripts() -> str:
+    """The launchers of a source checkout, which is where this package may be running from."""
+    return str(Path(__file__).resolve().parents[2] / "bin")
+
+
+def _own_script_folders() -> "Iterator[str]":
+    """Where the programs installed with this package can be: beside the one that was started (as uv and pipx link it, then where
+    the link leads), a checkout's ``bin``, and the interpreter's own script folders (``python -m``, a venv)."""
+    started = os.path.abspath(sys.argv[0]) if sys.argv and sys.argv[0] else ""
+    if started:
+        yield os.path.dirname(started)
+    yield _checkout_scripts()
+    if started:
+        yield os.path.dirname(os.path.realpath(started))
+    if sys.executable:          # not resolved: a venv's python is a link out of the venv
+        yield os.path.dirname(os.path.abspath(sys.executable))
+    yield sysconfig.get_path("scripts") or ""
+    yield sysconfig.get_path("scripts", f"{os.name}_user") or ""
+
+
+def path_with_helper(path: str) -> str:
+    """*path*, with the folder of this installation's own ``git-remote-seafile`` after it when no folder of it has one.
+
+    git finds a remote helper on ``PATH`` alone, and so does git-lfs its transfer agent.  A scheduler's ``PATH`` (cron: ``/usr/bin:/bin``)
+    does not name the folder uv, pipx or a venv put the programs in, so a job that named this tool in full still failed with
+    "'remote-seafile' is not a git command", every night.  Last, so that nothing else in that folder (a venv's ``python``) hides a program of the user's.
+    """
+    if any(_holds_helper(folder) for folder in path.split(os.pathsep)):
+        return path
+    for folder in _own_script_folders():
+        if _holds_helper(folder):
+            return f"{path or os.defpath}{os.pathsep}{folder}"
+    return path
+
+
 @contextlib.contextmanager
 def pinned_git_environment() -> "Iterator[None]":
-    """Every child of a run -- git, and the remote helper's git -- sees the pinned settings and no
-    replace refs or graft file, either of which would narrow what history is read."""
+    """Every child of a run -- git, and the remote helper's git -- sees the pinned settings, a ``PATH`` the remote
+    helper is on, and no replace refs or graft file, either of which would narrow what history is read."""
     saved = dict(os.environ)
     _CALLER_ENVIRONMENT.clear()
-    _CALLER_ENVIRONMENT.update(saved)
+    _CALLER_ENVIRONMENT.update(saved, PATH=path_with_helper(saved.get("PATH", "")))
     with tempfile.TemporaryDirectory(prefix="grs-no-hooks-", ignore_cleanup_errors=True) as no_hooks:
         settings = (("core.hooksPath", Path(no_hooks).as_posix()), *_PINNED_GIT_CONFIG)
         # Quoted as git's own sq_quote does: a user name with an apostrophe is in the temporary path.
@@ -603,6 +650,7 @@ def pinned_git_environment() -> "Iterator[None]":
         # Last wins, so these follow whatever the caller passed with ``git -c``.
         os.environ["GIT_CONFIG_PARAMETERS"] = " ".join(filter(None, [saved.get("GIT_CONFIG_PARAMETERS"), pinned]))
         os.environ["GIT_NO_REPLACE_OBJECTS"] = "1"
+        os.environ["PATH"] = _CALLER_ENVIRONMENT["PATH"]
         for var in ("GIT_GRAFT_FILE", "GIT_SHALLOW_FILE", "GIT_REPLACE_REF_BASE"):
             os.environ.pop(var, None)
         try:

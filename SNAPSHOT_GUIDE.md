@@ -412,7 +412,7 @@ A backup that depends on remembering to run it is not one. After the first run b
 chooses the remote, answers the exclusion question and is remembered by the vault -- a scheduled job
 is the bare command from inside the source (or `git seafile-snapshot /path/to/source` from anywhere).
 
-Three things to settle first:
+Four things to settle first:
 
 - **Credentials the job can see.** The scheduler runs as a user, often with a smaller environment than
   your shell. The Seafile desktop client's account is found automatically for that same user;
@@ -424,7 +424,14 @@ Three things to settle first:
   log shipper. The warning that a file looks like a credential is said when that set of files is new, not on every
   run, so a tree with a `.env` does not exit `3` for ever.
 - **A full path to the command.** A scheduler's `PATH` is short. `uv tool install` and `pipx install`
-  put `git-seafile-snapshot` in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows).
+  put `git-seafile-snapshot` in `~/.local/bin` (`%USERPROFILE%\.local\bin` on Windows); in a virtual
+  environment it is in `<venv>/bin` (`<venv>\Scripts`). The full path is enough: when `PATH` has no
+  `git-remote-seafile`, which git needs to reach Seafile, the tool gives its git commands the one it was
+  installed with.
+- **Git on the scheduler's `PATH`**, and `git-lfs` beside it when the job also pushes a repository that uses
+  Git LFS (`--code-remote`). A git or git-lfs from Homebrew is in `/opt/homebrew/bin` (`/usr/local/bin` on
+  an Intel Mac), which cron and launchd do not search: put `PATH=/opt/homebrew/bin:/usr/bin:/bin` on a line
+  of its own at the top of the crontab, or under `EnvironmentVariables` in a launchd job.
 
 Once a week is also a good moment for `git seafile-snapshot drill`, which restores the newest
 snapshot into a temporary directory, checks it byte for byte and deletes it ([section 4](#4-restoring-and-verifying)).
@@ -437,7 +444,12 @@ snapshot into a temporary directory, checks it byte for byte and deletes it ([se
 ```
 
 cron's `PATH` does not include `~/.local/bin`, hence the full path to the tool. Git itself must be
-on cron's `PATH` (`/usr/bin` normally is).
+on cron's `PATH` (`/usr/bin` normally is). To try the job before the night does, run its command the way
+cron will, with nothing of your shell's environment:
+
+```bash
+env -i HOME="$HOME" PATH=/usr/bin:/bin /bin/sh -c 'cd "$HOME/code/myproject" && "$HOME/.local/bin/git-seafile-snapshot" --exit-warnings'
+```
 
 ### Linux: a systemd user timer
 

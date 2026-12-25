@@ -630,6 +630,10 @@ M = [
     ('git_remote_seafile/blob/store.py', '    failure.http_status = status_of(exc)\n', '', 'tests.test_error_status.WhatAPushBackIs.test_an_error_that_wraps_one_hands_the_status_on'),
     ('git_remote_seafile/cli.py', 'if any(f.about == doctor2.BROKEN_REFS for f in found):', 'if any("recorded as missing objects" in f[1] for f in found):', 'tests.test_error_status.WhatACommandDecidesFromIsNotItsOwnWording.test_broken_refs_get_the_advice_for_broken_refs'),
     ('git_remote_seafile/cli.py', 'if f.about == doctor2.STRAYS]', 'if "an older version wrote into this repository" in f[1]]', 'tests.test_error_status.WhatACommandDecidesFromIsNotItsOwnWording.test_what_an_older_version_wrote_is_a_warning_and_a_fault_is_a_failure'),
+    ('git_remote_seafile/snapshot/gitrun.py', '        os.environ["PATH"] = _CALLER_ENVIRONMENT["PATH"]\n', '', 'tests.test_snapshot_schedule.AJobWithAShortPath.test_a_snapshot_a_restore_and_the_retention_report_find_the_helper'),
+    ('git_remote_seafile/snapshot/gitrun.py', 'PATH=path_with_helper(saved.get("PATH", ""))', 'PATH=saved.get("PATH", "")', 'tests.test_snapshot_schedule.AJobWithAShortPath.test_the_push_of_the_code_finds_it_too'),
+    ('git_remote_seafile/snapshot/gitrun.py', '    if any(_holds_helper(folder) for folder in path.split(os.pathsep)):\n        return path\n', '', 'tests.test_snapshot_schedule.WhereTheHelperIs.test_a_helper_already_on_the_path_is_left_to_win'),
+    ('git_remote_seafile/snapshot/gitrun.py', '        yield os.path.dirname(os.path.realpath(started))\n', '        pass\n', 'tests.test_snapshot_schedule.WhereTheHelperIs.test_a_link_is_followed_to_the_real_program', 'posix'),
 ]
 
 def main() -> None:
