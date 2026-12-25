@@ -833,6 +833,22 @@ class _Handler(BaseHTTPRequestHandler):
 
         return self._send(404, b"{}")
 
+    def do_PUT(self):
+        """The one PUT the client makes: the library's history length (``doctor --set-history``), which the GET then answers.  Only with the ``history_settable`` fault: without it
+        the answer is the 501 of a server that refuses, which the tests of that refusal were written against."""
+        body = self._read_body()
+        if self._swept():
+            return
+        if self._captured("PUT", body):
+            return
+        self._run_hooks("PUT")
+        if self._write_fault():
+            return
+        if not (self.stub.faults.get("history_settable") and urlparse(self.path).path.endswith("/history-limit/")):
+            return self.send_error(501, "Unsupported method ('PUT')")
+        self.stub.faults["keep_days"] = int(parse_qs(body.decode("utf-8", "replace"))["keep_days"][0])
+        self._json({"keep_days": self.stub.faults["keep_days"]})
+
     def do_DELETE(self):
         body = self._read_body()
         if self._swept():
