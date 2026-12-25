@@ -129,7 +129,9 @@ CANNOT_RUN: "dict[tuple[str, str], str]" = {
     ("SNAPSHOT_GUIDE.md", "systemctl --user enable --now snapshot-myproject.timer"): _SYSTEMD,
     ("SNAPSHOT_GUIDE.md", "systemctl --user status snapshot-myproject.service"): _SYSTEMD,
     ("SNAPSHOT_GUIDE.md", "journalctl --user -u snapshot-myproject.service"): _SYSTEMD,
-    ("SNAPSHOT_GUIDE.md", """$run     = '/c "cd /d C:\\code\\myproject && %USERPROFILE%\\.local\\bin\\git-seafile-snapshot.exe --exit-warnings >> %USERPROFILE%\\snapshot-myproject.log 2>&1"'"""): _WINDOWS,
+    ("SNAPSHOT_GUIDE.md", '$run     = \'/c "cd /d "C:\\code\\myproject" && "%USERPROFILE%\\.local\\bin\\git-seafile-snapshot.exe" --exit-warnings >> "%USERPROFILE%\\snapshot-myproject.log" 2>&1"\''): _WINDOWS,
+    ("SNAPSHOT_GUIDE.md", 'env -i HOME="$HOME" PATH=/usr/bin:/bin /bin/sh -c \'cd "$HOME/code/myproject" && "$HOME/.local/bin/git-seafile-snapshot" --exit-warnings\''):
+        "needs the tool installed under this home; test_snapshot_schedule runs the cron recipe with an empty environment",
     ("SNAPSHOT_GUIDE.md", "$action  = New-ScheduledTaskAction -Execute cmd.exe -Argument $run"): _WINDOWS,
     ("SNAPSHOT_GUIDE.md", "$trigger = New-ScheduledTaskTrigger -Daily -At 2:30am"): _WINDOWS,
     ("SNAPSHOT_GUIDE.md", "$settings = New-ScheduledTaskSettingsSet -StartWhenAvailable -RunOnlyIfNetworkAvailable"): _WINDOWS,
@@ -465,6 +467,12 @@ class TheCheckOfTheCheck(_RunsGuides):
         self.assertNotEqual(done.returncode, 0)
 
 
+def tracked_documents() -> "list[pathlib.Path]":
+    """The documents at the top of the repository that git tracks: a note a person left beside them is not one."""
+    listed = subprocess.run(["git", "-C", str(ROOT), "ls-files", "-z", "--", "*.md"], capture_output=True, check=True).stdout.decode("utf-8")
+    return sorted(ROOT / name for name in listed.split("\0") if name and "/" not in name)
+
+
 class TheListsMatchTheGuides(unittest.TestCase):
     def test_every_listed_command_is_still_in_its_guide(self):
         held = {guide: guide_blocks(guide) for guide in GUIDES}
@@ -475,7 +483,7 @@ class TheListsMatchTheGuides(unittest.TestCase):
         self.assertEqual(sorted(set(SETUPS) - first), [], "SETUPS names a block no guide has")
 
     def test_every_document_with_shell_blocks_is_a_guide_or_said_not_to_be(self):
-        unlisted = [p.name for p in sorted(ROOT.glob("*.md")) if p.name not in GUIDES and p.name not in NOT_GUIDES
+        unlisted = [p.name for p in tracked_documents() if p.name not in GUIDES and p.name not in NOT_GUIDES
                     and any(tag in ("bash", "sh", "shell", "console", "powershell") for tag, _ in blocks(p.read_text(encoding="utf-8")))]
         self.assertEqual(unlisted, [], "add it to GUIDES, so that its commands run, or to NOT_GUIDES with the reason")
 

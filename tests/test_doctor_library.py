@@ -49,6 +49,8 @@ class _Helper:
         self.client.set_history_limit.return_value = True
         self.client.get_history_limit.return_value = history
         self.cmd_list = lambda: None
+        self.nothing_here = ""
+        self.raw_url = f"seafile://{library}/git-repo"
         self.library_name = library
         self.repo_path = "/git-repo"
         self.path_defaulted = False
@@ -293,6 +295,7 @@ class TestClientLibraryCalls(unittest.TestCase):
 class PushWarnsWithoutHistoryTest(unittest.TestCase):
     def _said(self, answer) -> str:
         helper = MagicMock()
+        helper.raw_url = "seafile://lib/x"
         if isinstance(answer, Exception):
             helper.client.get_history_limit.side_effect = answer
         else:

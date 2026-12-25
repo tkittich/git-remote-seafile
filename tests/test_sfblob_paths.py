@@ -94,7 +94,7 @@ class RetiredCopiesAreBroughtBackOnlyWithRoom(unittest.TestCase):
         from git_remote_seafile import scratch
         from git_remote_seafile.snapshot import common, payload_upload
         with patch.object(scratch, "scratch_shortfall", lambda needed: "not enough room"), self.assertRaises(common.SnapshotError) as caught:
-            payload_upload._recover_retired(None, "r", None, "/x/payload", {"a" * 64: 10}, None)
+            payload_upload._recover_retired(None, "r", None, "/x/payload", {"a" * 64: 10})
         self.assertIn("cannot be brought back yet: not enough room", str(caught.exception))
 
 
