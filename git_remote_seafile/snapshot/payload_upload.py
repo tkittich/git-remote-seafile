@@ -13,7 +13,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError
+from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError, status_of
 
 from .. import git_util
 from . import common
@@ -150,7 +150,7 @@ def _api(call: Any, what: str) -> Any:
     except common.SnapshotError:
         raise
     except Exception as exc:  # SeafileAPIError, requests errors, JSON errors
-        raise common.SnapshotError(f"{what} failed: {type(exc).__name__}: {exc}") from None
+        raise common.SnapshotError(f"{what} failed: {type(exc).__name__}: {exc}", http_status=status_of(exc)) from None
 
 
 def _sha256_file(
@@ -498,7 +498,7 @@ def _upload_all(
             failed.append(f"{rel}: {exc}")
         except Exception as exc:  # SeafileAPIError, requests errors: reported once, below
             text = f"{rel}: {type(exc).__name__}: {exc}"
-            if climb.throttle_status(text):
+            if climb.throttle_status(exc):
                 try:     # the half-sent upload; best effort, the floor sweep removes it anyway
                     cleaner = getattr(local, "client", None)
                     if cleaner is not None:

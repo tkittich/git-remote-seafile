@@ -165,6 +165,22 @@ def _link_authority_is_sane(url: str) -> bool:
 _LINK_IN_ERROR = re.compile(r"url: \S+")
 
 
+def status_of(exc: "BaseException | None") -> "int | None":
+    """The HTTP status *exc* carries, or ``None``: for an error of any type (one that wraps a server's refusal hands the status on)."""
+    status = getattr(exc, "http_status", None)
+    return status if isinstance(status, int) else None
+
+
+def _connection_failed(ex: BaseException) -> bool:
+    """Whether a failed request ended without an answer (dropped, refused, timed out, a body cut short), and not over the request itself."""
+    return isinstance(ex, (SeafileConnectionError, requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError))
+
+
+def _upload_error(failure: "BaseException | None") -> "type[SeafileAPIError]":
+    """The type of the error that ends an upload whose last attempt ended in *failure* (``None``: in an answer): a lost connection stays one."""
+    return SeafileConnectionError if failure is not None and _connection_failed(failure) else SeafileAPIError
+
+
 def _never_sent(ex: BaseException) -> bool:
     """Whether *ex* proves the request never left this machine: the connection was refused, did not resolve or timed out while connecting.
 
@@ -218,10 +234,19 @@ class SeafileAuthError(Exception):
 
 
 class SeafileAPIError(Exception):
+    """A request the server refused, answered wrongly or did not answer.
+
+    A caller decides by ``http_status`` or by the type, never by the words: they quote the server, a path and a library's name, any of which can hold "404" (``tests/test_error_text_sites.py``).
+    """
+
     #: the HTTP status the server answered with, where there was an answer
     http_status: "int | None" = None
-    #: True only when the request certainly never left this machine (the connection was refused or timed out while connecting): a write may then be sent again blind
+    #: True only when the write certainly never left this machine (the connection was refused or timed out while connecting, or the link to send it to was refused): it may then be sent again blind
     never_sent: bool = False
+
+    def __init__(self, *args: Any, http_status: "int | None" = None, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.http_status = http_status
 
 
 class NotAFileError(SeafileAPIError):
@@ -272,6 +297,18 @@ class SeafilePermanentError(SeafileAPIError):
     mistake look like a flaky server.  Subclass of :class:`SeafileAPIError`, so
     every existing handler keeps working.
     """
+
+
+class LibraryNotFoundError(SeafilePermanentError):
+    """No library of that name or id is visible to this account.  *says_how_to_create*: the message already names ``--create-library``."""
+
+    def __init__(self, *args: Any, says_how_to_create: bool = False, **kwargs: Any) -> None:
+        super().__init__(*args, **kwargs)
+        self.says_how_to_create = says_how_to_create
+
+
+class AmbiguousLibraryError(SeafileAPIError):
+    """Several libraries have the name and none of them is the one this account owns."""
 
 
 class TransferAborted(Exception):

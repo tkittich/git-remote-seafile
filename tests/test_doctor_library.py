@@ -9,7 +9,7 @@ from unittest.mock import MagicMock, patch
 
 from git_remote_seafile.cli import main
 from git_remote_seafile.helper import RemoteHelper
-from git_remote_seafile.client import SeafileClient, SeafilePermanentError, SeafileAPIError
+from git_remote_seafile.client import LibraryNotFoundError, SeafileClient, SeafilePermanentError, SeafileAPIError
 from git_remote_seafile.library_setup import (
     RECOMMENDED_HISTORY_DAYS,
     history_finding,
@@ -57,7 +57,7 @@ class _Helper:
     @property
     def repo_id(self):
         if self._rid is None:
-            raise SeafilePermanentError(MISSING)
+            raise LibraryNotFoundError(MISSING)
         return self._rid
 
     @repo_id.setter
@@ -96,7 +96,7 @@ class TestCreateLibrary(unittest.TestCase):
         message = MISSING + " If it does not exist yet, create it in the Seafile web UI, or run " \
                             "'git-remote-seafile doctor <seafile://url> --create-library'."
         with patch.object(_Helper, "repo_id", property(
-                lambda self: (_ for _ in ()).throw(SeafilePermanentError(message)))):
+                lambda self: (_ for _ in ()).throw(LibraryNotFoundError(message, says_how_to_create=True)))):
             code, out, _ = run_doctor(helper)
         self.assertEqual(code, 1)
         self.assertIn("--create-library'.", out)

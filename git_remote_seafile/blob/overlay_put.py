@@ -763,7 +763,7 @@ class OverlayWriter:
             except TransferAborted:
                 return None                                      # the failure that set the event is the one to report
             except (StoreError, SeafileAPIError) as exc:
-                if climb.throttle_status(str(exc)):
+                if climb.throttle_status(exc):
                     return "throttled", str(exc)                 # the queue sends it again, with fewer in flight
                 raise
             if stored.ref.hex != digest:

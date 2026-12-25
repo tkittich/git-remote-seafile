@@ -55,6 +55,11 @@ from .client_base import (  # noqa: F401  (re-exported: the rest of the package 
     WriteRefused,
     _refuse_write,
     SeafilePermanentError,
+    LibraryNotFoundError,
+    AmbiguousLibraryError,
+    _connection_failed,
+    _upload_error,
+    status_of,
     TransferAborted,
     UploadSourceChangedError,
 )
@@ -1040,9 +1045,10 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 raise SeafilePermanentError(
                     f"Failed to list repos: HTTP {resp.status_code} ({detail}).\n"
                     "Hint: check or refresh your token with 'git-remote-seafile doctor' "
-                    "or log in again with 'git-remote-seafile login' (or the Seafile desktop client)."
+                    "or log in again with 'git-remote-seafile login' (or the Seafile desktop client).",
+                    http_status=resp.status_code,
                 )
-            raise SeafileAPIError(f"Failed to list repos: HTTP {resp.status_code} {self._said(resp.text)}")
+            raise SeafileAPIError(f"Failed to list repos: HTTP {resp.status_code} {self._said(resp.text)}", http_status=resp.status_code)
 
         repos = self._json_body(resp, "the library list")
         if not isinstance(repos, list):
@@ -1094,8 +1100,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                      "If it does not exist yet, create it in the Seafile web UI, or run "
                      "'git-remote-seafile doctor <seafile://url> --create-library'."
             )
-            raise SeafilePermanentError(
-                f"Seafile library not found: '{name_or_id}'.{hint}{available}{create}"
+            raise LibraryNotFoundError(
+                f"Seafile library not found: '{name_or_id}'.{hint}{available}{create}", says_how_to_create=bool(create)
             )
 
         if len(matches) == 1:
@@ -1124,7 +1130,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
 
         # Ambiguous tie: multiple owned libraries or multiple shared libraries with no owned library
         matching_ids = [r.get("id", "") for r in matches if r.get("id")]
-        raise SeafileAPIError(
+        raise AmbiguousLibraryError(
             f"Multiple Seafile libraries match '{name_or_id}' ({', '.join(matching_ids)}). "
             f"Please specify the library UUID in the remote URL (seafile://<uuid>/...)."
         )
@@ -1212,7 +1218,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 "on this folder. If they allow it, run 'git-remote-seafile doctor <url>' and "
                 "send its output to the issue tracker"
             )
-        return SeafileAPIError(message)
+        return SeafileAPIError(message, http_status=resp.status_code)
 
     def get_file_text(self, repo_id: str, file_path: str) -> str | None:
         """Download file and return as string, or None if not found.
@@ -1254,7 +1260,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 said = self._said(self._body_sample(file_resp), *self._link_secrets(dl_url))
                 raise SeafileAPIError(
                     f"Failed to download {clean_path}: HTTP {file_resp.status_code} "
-                    f"(GET {self._error_origin(dl_url)})" + (f" {said}" if said else "")
+                    f"(GET {self._error_origin(dl_url)})" + (f" {said}" if said else ""),
+                    http_status=file_resp.status_code,
                 )
             if max_bytes is not None:     # the streamed read counts bytes; a whole body is just decoded
                 self._refuse_encoded_body(file_resp, clean_path, dl_url)
@@ -1374,7 +1381,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             # (gemini-4-hydrogen-G0.2).
             kind = (
                 SeafileConnectionError
-                if isinstance(ex, (SeafileConnectionError, requests.ConnectionError, requests.Timeout, requests.exceptions.ChunkedEncodingError))
+                if _connection_failed(ex)
                 else SeafileAPIError
             )
             failure = kind(
@@ -1388,7 +1395,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             raise SeafileAPIError(
                 f"{method.upper()} {self._error_origin(url)} answered HTTP {resp.status_code}, "
                 f"a redirect to {self._error_origin(target) if target else 'nowhere'}; an "
-                "upload is not re-sent elsewhere. Check the server's SERVICE_URL / FILE_SERVER_ROOT"
+                "upload is not re-sent elsewhere. Check the server's SERVICE_URL / FILE_SERVER_ROOT",
+                http_status=resp.status_code,
             )
         return resp
 
@@ -1410,7 +1418,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         if resp.status_code != 200:
             raise SeafileAPIError(
                 f"Failed to read the library's head commit: HTTP {resp.status_code} {self._said(resp.text)}"
-                + _denied_hint(resp, "see")
+                + _denied_hint(resp, "see"),
+                http_status=resp.status_code,
             )
         data = self._json_body(resp, "the library information")
         head = data.get("head_commit_id") if isinstance(data, dict) else None
@@ -1435,7 +1444,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         if resp.status_code != 200:
             raise RefusedWrite(          # nothing was sent
                 f"Failed to get update link for {parent or '/'}: HTTP {resp.status_code} "
-                f"{self._said(resp.text)}" + _denied_hint(resp, "write")
+                f"{self._said(resp.text)}" + _denied_hint(resp, "write"),
+                http_status=resp.status_code,
             )
         link = self._adjust_url(resp.text.strip().strip('"'))
         url = f"{link}{'&' if '?' in link else '?'}head={quote(head, safe='')}"
@@ -1463,7 +1473,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             refused = RefusedWrite if sent.status_code < 500 else SeafileAPIError          # 441: not there at *head*
             raise refused(
                 f"Failed to update {clean_path}: HTTP {sent.status_code} (POST {self._error_origin(link)}) "
-                f"{self._said(sent.text, *self._link_secrets(link))}"
+                f"{self._said(sent.text, *self._link_secrets(link))}",
+                http_status=sent.status_code,
             )
 
     def upload_file(
@@ -1545,10 +1556,13 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             # uploads from several threads can be throttled for longer than those retries wait (Pro 13.0.29, 0.11.0 CI).
             resp = self._send_waiting_out_a_throttle(lambda: self.session.get(link_url, timeout=self.timeout))
             if resp.status_code != 200:
-                raise SeafileAPIError(
+                no_link = SeafileAPIError(
                     f"Failed to get upload link for {clean_parent}: HTTP {resp.status_code} "
-                    f"{self._said(resp.text)}" + _denied_hint(resp, "write")
+                    f"{self._said(resp.text)}" + _denied_hint(resp, "write"),
+                    http_status=resp.status_code,
                 )
+                no_link.never_sent = True
+                raise no_link
             fresh = self._adjust_url(resp.text.strip().strip('"'))
             if self.reuse_upload_links:
                 link_cache[key] = (fresh, time.monotonic())
@@ -1588,6 +1602,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
 
         up_resp = None
         last_error = ""
+        failure: "BaseException | None" = None          # what ended the last attempt, when it was an error and not an answer
         fresh_link_retry = 1
         framing = UploadFraming()
         wrong_last = False          # the last attempt was answered 200 with a stored size other than the one sent
@@ -1596,12 +1611,13 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
         while attempt + 1 < max_attempts:          # a 429 gives one more turn (below), up to three times
             attempt += 1
             wrong_last = False
+            failure = None
             if attempt:
                 time.sleep(0.3 * attempt)
                 try:
                     upload_url = _get_upload_url(True)
                 except Exception as ex:
-                    last_error = f"Failed to refresh upload link: {ex}"
+                    last_error, failure = f"Failed to refresh upload link: {ex}", ex
                     continue
             if hasattr(payload, "seek"):
                 payload.seek(start_cur)
@@ -1662,7 +1678,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
             except (WriteRefused, RefusedWrite):
                 raise          # nothing was sent, and asking again cannot change it
             except SeafileAPIError as ex:
-                last_error = str(ex)
+                last_error, failure = str(ex), ex
                 if not replace and not ex.never_sent and self._landed_after_lost_answer(repo_id, clean_parent, filename, expected_size):
                     if begin_attempt is not None:
                         payload.accept()
@@ -1728,14 +1744,13 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 # here is the difference between a working push and an opaque
                 # "HTTP 400", and the origin is enough to see it -- the path is
                 # deliberately omitted because it carries the upload token.
-                refused = SeafileAPIError(
+                raise SeafileAPIError(
                     f"Failed to upload {filename} to {clean_parent}: "
                     f"HTTP {up_resp.status_code} "
                     f"(POST {self._error_origin(upload_url)}) "
-                    f"{self._said(up_resp.text, *self._link_secrets(upload_url))}"
+                    f"{self._said(up_resp.text, *self._link_secrets(upload_url))}",
+                    http_status=up_resp.status_code,
                 )
-                refused.http_status = up_resp.status_code
-                raise refused
             if wrong_last:
                 # Not a transport failure: the server answered 200 and holds other bytes under the name.  A caller that
                 # uploaded straight onto a final name must remove it; one that chose a temporary name starts again.
@@ -1743,9 +1758,10 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                     f"Failed to upload {filename} to {clean_parent}: {last_error} "
                     f"(POST {self._error_origin(upload_url)})"
                 )
-            raise SeafileAPIError(
+            raise _upload_error(failure)(
                 f"Failed to upload {filename} to {clean_parent}: {last_error} "
-                f"(POST {self._error_origin(upload_url)})"
+                f"(POST {self._error_origin(upload_url)})",
+                http_status=status_of(failure),
             )
 
     @staticmethod
@@ -1836,7 +1852,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
 
         while offset < file_size:
             length = min(UPLOAD_CHUNK_BYTES, file_size - offset)
-            last_error = ""
+            last_error, answered = "", None
+            failure: "BaseException | None" = None
             if refresh_url is not None and time.monotonic() - issued > UPLOAD_LINK_MAX_AGE:
                 renew()
             framing = UploadFraming()
@@ -1871,7 +1888,7 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                     "Content-Range": f"bytes {offset}-{offset + length - 1}/{file_size}",
                     "Content-Disposition": f'attachment; filename="{safe_name}"',
                 }
-                resp = None
+                resp, failure = None, None
                 posted_at = time.monotonic()
                 try:
                     # No redirect is followed: a chunk is not re-sent where a 3xx points (as in _xfer), and
@@ -1882,7 +1899,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                         allow_redirects=False,
                     )
                 except requests.RequestException as ex:
-                    last_error = f"{type(ex).__name__}: {_scrub_transfer_error(ex, upload_url)}"
+                    last_error, failure = f"{type(ex).__name__}: {_scrub_transfer_error(ex, upload_url)}", ex
+                answered = None if resp is None else resp.status_code
                 if resp is not None:
                     if resp.status_code == 200:
                         last_error = ""
@@ -1930,11 +1948,12 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                         f"under a new name (POST {self._error_origin(upload_url)})"
                     )
                 if verdict == "unknown":
-                    raise SeafileAPIError(
+                    raise _upload_error(failure)(
                         f"Failed to upload {filename} to {parent_dir}: chunk bytes "
                         f"{offset}-{offset + length - 1} of {file_size}: {last_error}; and the server could not say "
                         "whether it holds the chunk, so it was not sent again (the half-sent temporary is left "
-                        f"for the collector) (POST {self._error_origin(upload_url)})"
+                        f"for the collector) (POST {self._error_origin(upload_url)})",
+                        http_status=answered,
                     )
                 if (refresh_url is not None and verdict == "absent" and refreshes < UPLOAD_LINK_REFRESHES
                         and (resp is None or resp.status_code == 403)):
@@ -1946,10 +1965,11 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 if resp is not None and resp.status_code < 500:
                     break
             if last_error:
-                raise SeafileAPIError(
+                raise _upload_error(failure)(
                     f"Failed to upload {filename} to {parent_dir}: chunk bytes "
                     f"{offset}-{offset + length - 1} of {file_size}: {last_error} "
-                    f"(POST {self._error_origin(upload_url)})"
+                    f"(POST {self._error_origin(upload_url)})",
+                    http_status=answered,
                 )
             offset += length
 
@@ -2123,7 +2143,8 @@ class SeafileClient(_CredentialsMixin, _DirectoryMixin, _FileOpsMixin):
                 said = self._said(self._body_sample(file_resp), *self._link_secrets(dl_url))
                 raise SeafileAPIError(
                     f"Failed to download {clean_path}: HTTP {file_resp.status_code} "
-                    f"(GET {self._error_origin(dl_url)})" + (f" {said}" if said else "")
+                    f"(GET {self._error_origin(dl_url)})" + (f" {said}" if said else ""),
+                    http_status=file_resp.status_code,
                 )
 
             self._refuse_encoded_body(file_resp, clean_path, dl_url)

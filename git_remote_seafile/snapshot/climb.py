@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import re
 import sys
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor, wait
 from typing import Any, Callable
+
+from ..client_base import status_of
 
 
 #: A step up in parallelism is kept only if throughput grew by this factor over
@@ -32,7 +33,7 @@ _CLIMB_SETTLE_SECONDS = 4.0
 _CLIMB_WINDOW_SECONDS = 10.0
 
 #: What a server says when it is being asked for too much at once.
-_THROTTLE_STATUS = re.compile(r"HTTP (429|502|503|504)\b")
+_THROTTLE_STATUS = frozenset({429, 502, 503, 504})
 
 #: After a push-back the queue pauses this long, and further push-backs inside
 #: this long are the same episode (several requests were in flight together).
@@ -208,10 +209,10 @@ class _ByteMeter:
             self.total += nbytes
 
 
-def throttle_status(text: str) -> "str | None":
-    """``"502"`` (or 429, 503, 504) when an error message says the server pushed back."""
-    found = _THROTTLE_STATUS.search(text)
-    return found.group(1) if found else None
+def throttle_status(exc: BaseException) -> "int | None":
+    """502 (or 429, 503, 504) when *exc* carries the status of a server that pushed back."""
+    status = status_of(exc)
+    return status if status in _THROTTLE_STATUS else None
 
 
 def env_workers(name: str, raw: str, default: int) -> "tuple[int, bool]":

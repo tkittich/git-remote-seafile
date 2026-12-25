@@ -65,6 +65,10 @@ class DeadRun(StoreError):
     """The run made a tombstone and could not prove its re-read: it ends here with no ``.done`` (its tombstones are adopted by a later run)."""
 
 
+class OutOfTime(DeadRun):
+    """The run used its time budget before every rescue was made: there is none left to rename back what it made."""
+
+
 @dataclass
 class Outcome:
     tombstoned: "list[str]" = field(default_factory=list)       # objects of the batch that now hold a tombstone of this run (before the rescue)
@@ -198,9 +202,9 @@ def quarantine(hk: "Housekeeper", report: "Report", st: ov.Store, sizes: "dict[s
     wanted = sorted(set(batch) | {s for _, s in adopted})
     try:
         return _run(hk, report, st, now, out, batch, adopted, wanted, folders, started, rename_clock)
+    except OutOfTime:
+        raise                                                           # no time to give back: a later run adopts what is left
     except DeadRun as exc:
-        if "past its time budget" in str(exc):
-            raise                                                       # no time to give back: a later run adopts what is left
         _give_back(hk, report, wanted, out, str(exc))                   # three roots that do not match: rename back what this run made and end normally
         return out
 
@@ -300,7 +304,7 @@ def _run(hk: "Housekeeper", report: "Report", st: ov.Store, now: int, out: Outco
 
     def back(xx: str, name: str, sha: str, entry: "dict[str, Any]") -> None:
         if over_budget():
-            raise DeadRun("this run is past its time budget before every rescue was made: it ends here and a later run adopts its tombstones")
+            raise OutOfTime("this run is past its time budget before every rescue was made: it ends here and a later run adopts its tombstones")
         recover._rename_back(store, f"{root_path}/blobs/{xx}", name, sha, entry, rec)
         renamed.add((xx, sha))
 

@@ -27,6 +27,8 @@ sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent.parent / "tools")
 
 import seafile_snapshot as snap  # noqa: E402
 
+from git_remote_seafile.client import SeafileAPIError  # noqa: E402
+
 try:
     from _helpers import remove_tree  # noqa: E402
 except ImportError:  # run as ``python -m unittest tests.<module>``
@@ -139,10 +141,10 @@ class ClimberTests(unittest.TestCase):
         self.assertEqual((climber.level, climber.settled), (8, True))
 
     def test_throttle_statuses_are_recognised_and_others_are_not(self):
-        self.assertEqual(snap.throttle_status("x: HTTP 502 (POST https://s) Bad Gateway"), "502")
-        self.assertEqual(snap.throttle_status("HTTP 429 slow down"), "429")
-        self.assertIsNone(snap.throttle_status("HTTP 413 too large"))
-        self.assertIsNone(snap.throttle_status("HTTP 5020 odd"))
+        for status in (429, 502, 503, 504):
+            self.assertEqual(snap.throttle_status(SeafileAPIError("x", http_status=status)), status)
+        for status in (None, 200, 403, 413, 500):
+            self.assertIsNone(snap.throttle_status(SeafileAPIError("x: HTTP 502 Bad Gateway", http_status=status)))
 
 
 class _FakeServer:
@@ -178,7 +180,7 @@ class _FakeServer:
                 self.pushed_back += 1
         try:
             if refuse:
-                raise RuntimeError(f"Failed to upload {name}: HTTP 502 (POST https://s) Bad Gateway")
+                raise SeafileAPIError(f"Failed to upload {name}: HTTP 502 (POST https://s) Bad Gateway", http_status=502)
             body = b""
             while True:
                 block = reader.read(64 * 1024)

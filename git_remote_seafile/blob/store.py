@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import Any, BinaryIO
 
 from ..listing import Listing
-from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads
+from ..client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, TransferAborted, UploadCorruptedError, UploadSourceChangedError, _server_reads, status_of
 from . import cache as cache_mod
 from . import refs
 
@@ -63,6 +63,13 @@ def _hash_lock(hex_digest: str) -> threading.Lock:
 class StoreError(Exception):
     """A store problem a person can act on (the message says what and what to do)."""
 
+    #: what the server answered, when that is what failed: a caller decides by it, never by the words
+    http_status: "int | None" = None
+
+
+class NotInStore(StoreError):
+    """No object of that name is in the store (as opposed to one that could not be read)."""
+
 
 class StoreTransportError(StoreError):
     """The server or the network failed (a dropped connection, a timeout): the command may be run again.  ``sfblob`` exits 3
@@ -83,7 +90,9 @@ def lost_connection(exc: "BaseException | None") -> bool:
 
 def _failure(what: str, exc: Exception) -> StoreError:
     from ..client import SeafileConnectionError
-    return (StoreTransportError if isinstance(exc, SeafileConnectionError) else StoreError)(what)
+    failure = (StoreTransportError if isinstance(exc, SeafileConnectionError) else StoreError)(what)
+    failure.http_status = status_of(exc)
+    return failure
 
 
 class DestinationExists(StoreError):
@@ -423,7 +432,7 @@ class Store:
         try:
             self.client.upload_file(self.repo_id, self.root or "/", MARKER, body, replace=False)
         except SeafileAPIError as exc:
-            raise StoreError(f"could not write the store marker: {exc}") from None
+            raise _failure(f"could not write the store marker: {exc}", exc) from None
         # Two first puts race: the loser's bytes land as a ``(N)`` copy and the name holds the winner's marker, so
         # the proof is "a valid marker is there", never "my bytes are".  A marker stored
         # one byte long is a CR, which is JSON whitespace and reads fine; anything that does not parse fails here.
@@ -672,7 +681,7 @@ class Store:
         except SeafileAPIError as exc:
             raise _failure(f"could not read {ref}: {exc}", exc) from None
         if not found:
-            raise StoreError(f"{ref} is not in the store")
+            raise NotInStore(f"{ref} is not in the store")
         if seen.size != size or seen.hexdigest() != ref.hex:
             raise StoreError(f"the stored bytes are not {ref} ({seen.size} of {size} bytes read)")
 
@@ -698,7 +707,7 @@ class Store:
             full = self.resolve(ref)
             size = self.stat(full)
             if size is None:
-                raise StoreError(f"{full} is not in the store")
+                raise NotInStore(f"{full} is not in the store")
             return self._fetch(full, size, keep=False, progress=progress), False
         if ref.is_full:
             hit = self.cache.lookup(ref)
@@ -712,7 +721,7 @@ class Store:
         if size is None or not ref.is_full:
             size = self.stat(full)
         if size is None:
-            raise StoreError(f"{full} is not in the store")
+            raise NotInStore(f"{full} is not in the store")
         hit = self.cache.lookup(full, size)
         if hit is not None:
             return hit, True
@@ -760,7 +769,7 @@ class Store:
                 if not self.client.download_file_to(self.repo_id, self.blob_path(full), part, progress_callback=progress,
                                                  max_bytes=size, resume_from=held):
                     part.unlink(missing_ok=True)
-                    raise StoreError(f"{full} is not in the store")
+                    raise NotInStore(f"{full} is not in the store")
                 if part.stat().st_size != size:
                     last = f"size {part.stat().st_size}, the store says {size}"
                     part.unlink(missing_ok=True)

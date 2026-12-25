@@ -308,7 +308,7 @@ class Session:
             try:
                 entries = self.client.list_dir(self.repo_id, folder, fresh=True)
             except SeafileAPIError as exc:
-                raise SeafileAPIError(f"listing {folder}: {exc}") from exc
+                raise SeafileAPIError(f"listing {folder}: {exc}", http_status=exc.http_status) from exc
             sizes = {str(e.get("name")): e.get("size") for e in entries if e.get("type") != "dir"}
             for sha in wanted:
                 if sha[:2] != prefix:

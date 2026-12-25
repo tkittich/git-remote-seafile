@@ -29,12 +29,6 @@ _ENTRIES_A_REQUEST = 100
 _LEFTOVER_SAID = False
 
 
-def _refused(message: str, status: int) -> SeafileAPIError:
-    error = SeafileAPIError(message)
-    error.http_status = status
-    return error
-
-
 def _every_batch(send: "Callable[[list[str]], None]", names: "list[str]") -> None:
     """*send* each request's worth of *names*; every one is tried (a caller that lists afterwards counts what did arrive), then the first refusal is raised."""
     first: "SeafileAPIError | None" = None
@@ -55,7 +49,7 @@ class _FileOpsMixin(ClientHost):
         taken is NOT refused: the server answers success and stores ``name (1)``."""
         status = self.rename_entry_result(repo_id, path, new_name)[0]
         if status not in (200, 201):
-            raise _refused(f"the server refused to rename {path} to {new_name}: HTTP {status}", status)
+            raise SeafileAPIError(f"the server refused to rename {path} to {new_name}: HTTP {status}", http_status=status)
 
     def rename_entry_result(self, repo_id: str, path: str, new_name: str) -> "tuple[int, str | None]":
         """Rename, and say what the server answered: ``(status, landing name)``.
@@ -114,7 +108,7 @@ class _FileOpsMixin(ClientHost):
         resp = self._send_waiting_out_a_throttle(lambda: self.session.post(
             url, data={"operation": "rename", "newname": new_name}, timeout=self.timeout, allow_redirects=False))
         if resp.status_code not in (200, 201):
-            raise _refused(f"the server refused to rename the folder {clean_path} to {new_name}: HTTP {resp.status_code} {self._said(resp.text)}", resp.status_code)
+            raise SeafileAPIError(f"the server refused to rename the folder {clean_path} to {new_name}: HTTP {resp.status_code} {self._said(resp.text)}", http_status=resp.status_code)
         self._forget_dirs_under(repo_id, clean_path)
 
     def uploaded_bytes(self, repo_id: str, parent_dir: str, file_name: str) -> "int | None":
@@ -159,7 +153,7 @@ class _FileOpsMixin(ClientHost):
             lambda: self.session.post(url, json=body, timeout=self.timeout)
         )
         if resp.status_code != 200:
-            raise _refused(f"the server refused to copy {len(names)} item(s) from {src_parent} to {dst_parent}: HTTP {resp.status_code} {self._said(resp.text)}", resp.status_code)
+            raise SeafileAPIError(f"the server refused to copy {len(names)} item(s) from {src_parent} to {dst_parent}: HTTP {resp.status_code} {self._said(resp.text)}", http_status=resp.status_code)
 
     def upload_parts(self, repo_id: str, parent_dir: str, parts: "list[tuple[str, bytes]]") -> int:
         """Several small files into one folder in **one POST** (several ``file`` parts; one library commit whatever the number: PROTOCOL F36), ``replace=0``: a taken name is stored numbered.
@@ -175,7 +169,7 @@ class _FileOpsMixin(ClientHost):
             link_url = f"{self.server_url}/api2/repos/{repo_id}/upload-link/?p={quote(clean_parent, safe='/')}"
             resp = self.session.get(link_url, timeout=self.timeout)
             if resp.status_code != 200:
-                raise SeafileAPIError(f"Failed to get upload link for {clean_parent}: HTTP {resp.status_code} {self._said(resp.text)}" + _denied_hint(resp, "write"))
+                raise SeafileAPIError(f"Failed to get upload link for {clean_parent}: HTTP {resp.status_code} {self._said(resp.text)}" + _denied_hint(resp, "write"), http_status=resp.status_code)
             url = self._adjust_url(resp.text.strip().strip('"'))
             if self.reuse_upload_links:
                 links[key] = (url, time.monotonic())
@@ -197,7 +191,7 @@ class _FileOpsMixin(ClientHost):
         body = {"src_repo_id": repo_id, "src_parent_dir": "/" + src_parent.strip("/"), "src_dirents": list(names), "dst_repo_id": repo_id, "dst_parent_dir": "/" + dst_parent.strip("/")}
         resp = self._send_waiting_out_a_throttle(lambda: self.session.post(url, json=body, timeout=self.timeout))
         if resp.status_code != 200:
-            raise _refused(f"the server refused to move {len(names)} item(s) from {src_parent} to {dst_parent}: HTTP {resp.status_code} {self._said(resp.text)}", resp.status_code)
+            raise SeafileAPIError(f"the server refused to move {len(names)} item(s) from {src_parent} to {dst_parent}: HTTP {resp.status_code} {self._said(resp.text)}", http_status=resp.status_code)
 
     def _delete_waiting_out_a_throttle(self, url: str) -> requests.Response:
         """One DELETE, again after a 429 (at most three times, each wait capped).
@@ -238,9 +232,7 @@ class _FileOpsMixin(ClientHost):
 
     def _not_done(self, what: str, resp: requests.Response) -> SeafileAPIError:
         """The error of a request the server did not carry out, with its status: a caller decides by the number, never by the words."""
-        error = SeafileAPIError(f"could not {what}: HTTP {resp.status_code} {self._said(resp.text)}" + _denied_hint(resp, "write"))
-        error.http_status = resp.status_code
-        return error
+        return SeafileAPIError(f"could not {what}: HTTP {resp.status_code} {self._said(resp.text)}" + _denied_hint(resp, "write"), http_status=resp.status_code)
 
     def delete_entry(self, repo_id: str, path: str) -> None:
         """Delete file or directory at path; raises when the server did not.  A name that is not there is answered 200."""
@@ -380,7 +372,8 @@ class _FileOpsMixin(ClientHost):
         )
         if resp.status_code not in (200, 201):
             raise SeafileAPIError(
-                f"Failed to create library '{name}': HTTP {resp.status_code} {self._said(resp.text)}"
+                f"Failed to create library '{name}': HTTP {resp.status_code} {self._said(resp.text)}",
+                http_status=resp.status_code,
             )
         try:
             body = resp.json()
@@ -413,7 +406,7 @@ class _FileOpsMixin(ClientHost):
             timeout=self.timeout,
         )
         if resp.status_code != 200:
-            raise _refused(f"the server did not accept a history of {days} days: HTTP {resp.status_code} {self._said(resp.text)}", resp.status_code)
+            raise SeafileAPIError(f"the server did not accept a history of {days} days: HTTP {resp.status_code} {self._said(resp.text)}", http_status=resp.status_code)
 
     def _forget_dirs_under(self, repo_id: str, path: str) -> None:
         """Drop the "this directory exists" memory for *path* and everything below it.

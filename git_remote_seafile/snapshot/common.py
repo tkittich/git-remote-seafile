@@ -21,4 +21,8 @@ RECOMMENDED_EXCLUDES = (
 
 
 class SnapshotError(RuntimeError):
-    """A failure the operator can act on."""
+    """A failure the operator can act on.  *http_status*: what the server answered, when that is what failed (a caller decides by it, never by the words)."""
+
+    def __init__(self, *args: object, http_status: "int | None" = None) -> None:
+        super().__init__(*args)
+        self.http_status = http_status

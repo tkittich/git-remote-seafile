@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from . import fence2, payload2, remote2, repolog
-from .client import SeafileAPIError, UploadCorruptedError
+from .client import SeafileAPIError, UploadCorruptedError, status_of
 from .config import remote_cap_key
 from .diagnose import MIB, PACK_HEADROOM, size_refusal, split_cap_bytes
 from .git_util import (
@@ -50,7 +50,7 @@ class PackTooBig(SeafileAPIError):
     """The server (or a proxy in front of it) refused an upload for its size: ``size`` bytes, ``status`` ``"413"`` or ``"reset"``."""
 
     def __init__(self, size: int, status: str, cause: BaseException) -> None:
-        super().__init__(str(cause))
+        super().__init__(str(cause), http_status=status_of(cause))
         self.size, self.status, self.cause = size, status, cause
 
 

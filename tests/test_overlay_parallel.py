@@ -149,7 +149,7 @@ class TheLargeUploadStops(_Large):
         def throttled(this, path, *a, **k):
             if pathlib.Path(path).name == "f1.bin" and not once:
                 once.append(1)
-                raise store_mod.StoreError("upload failed: HTTP 429 Too Many Requests")
+                raise store_mod._failure("upload failed", SeafileAPIError("Too Many Requests", http_status=429))
             return real(this, path, *a, **k)
 
         with unittest.mock.patch.object(store_mod.Store, "put", throttled):
@@ -169,8 +169,6 @@ class TheFanOutListings(_Cli):
         sizes = self.writer.proved_presence(digests, root)
         self.assertEqual({d: sizes.get(d) for d in digests}, {d: len(f"listing {i}") for i, d in enumerate(digests)})
 
-
-del SeafileAPIError
 
 if __name__ == "__main__":
     unittest.main()

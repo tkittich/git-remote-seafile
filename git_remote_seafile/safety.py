@@ -7,6 +7,7 @@ import os
 import sys
 from pathlib import Path
 
+from .client_base import AmbiguousLibraryError, LibraryNotFoundError, status_of
 from .git_util import get_trusted_git_config_bool, run_git
 from .seafile_paths import get_candidate_db_paths
 from .sqlite_read import open_live_sqlite_ro, read_repo_properties
@@ -262,10 +263,9 @@ def check_preflight_safety(
         try:
             target_repo_id = client.get_repo_id(library_name)
         except Exception as ex:
-            err_msg = str(ex).lower()
-            if "not found" in err_msg or "404" in err_msg:
+            if isinstance(ex, LibraryNotFoundError) or status_of(ex) == 404:
                 raise SafetyError(str(ex)) from ex
-            if "multiple libraries" in err_msg:
+            if isinstance(ex, AmbiguousLibraryError):
                 raise SafetyError(f"Ambiguous library '{library_name}': {ex}") from ex
             # Anything else is a transient failure, not an answer.  Silently
             # degrading to folder-name matching (the old behavior) reads, on a

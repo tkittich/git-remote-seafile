@@ -33,7 +33,7 @@ from git_remote_seafile.safety import (
     read_seafile_ignore_rules,
     safe_relative_to,
 )
-from git_remote_seafile.client import SeafileAPIError, SeafileClient
+from git_remote_seafile.client import AmbiguousLibraryError, SeafileAPIError, SeafileClient
 from git_remote_seafile.helper import RemoteHelper
 
 
@@ -510,7 +510,7 @@ class TestSafetyGuardrails(unittest.TestCase):
     def test_check_library_existence_ambiguous_libraries_raises_safety_error(self):
         client = MagicMock()
         client.server_url = "https://seafile.example.com"
-        client.get_repo_id.side_effect = Exception("Multiple libraries named 'code' found")
+        client.get_repo_id.side_effect = AmbiguousLibraryError("Multiple Seafile libraries match 'code'")
 
         with self.assertRaises(SafetyError) as ctx:
             check_preflight_safety(client, "code", "/myproject", push_mode=False, synced_libs=[])

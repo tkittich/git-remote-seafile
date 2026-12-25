@@ -78,6 +78,7 @@ class Report:
     kept: str = ""
     notes: "list[str] | None" = None
     waiting: "list[str] | None" = None          # said, but nothing for the person to fix: the exit code stays 0
+    said_undeletable: bool = False          # the first delete that failed was noted; the note speaks for the others
 
     def wait(self, text: str) -> None:
         if self.waiting is None:
@@ -333,7 +334,8 @@ def _delete(client: SeafileClient, repo_id: str, path: str, report: "Report", *,
         why = "it is a folder, which a person has to look at"
     except Exception as exc:          # noqa: BLE001 - said, and the next gc tries again
         why = str(exc)
-    if not any("could not be deleted and stays" in n for n in report.notes or []):
+    if not report.said_undeletable:
+        report.said_undeletable = True
         report.note(f"{path} could not be deleted and stays for the next gc ({why}); others may too")
     return False
 

@@ -58,7 +58,8 @@ class _DirectoryMixin(ClientHost):
         if resp.status_code != 200:
             raise SeafileAPIError(
                 f"Failed to list dir {clean_path}: HTTP {resp.status_code} {self._said(resp.text)}"
-                + _denied_hint(resp, "see")
+                + _denied_hint(resp, "see"),
+                http_status=resp.status_code,
             )
         data = self._json_body(resp, f"the listing of {clean_path}")
         # Normalise here, once, so no caller has to guard: a non-array response
@@ -98,7 +99,8 @@ class _DirectoryMixin(ClientHost):
         # the caller can decide about.
         raise SeafileAPIError(
             f"Failed to check dir {clean_path}: HTTP {resp.status_code} {self._said(resp.text)}"
-            + _denied_hint(resp, "see")
+            + _denied_hint(resp, "see"),
+            http_status=resp.status_code,
         )
 
     def refuse_folder(self, repo_id: str, path: str) -> None:
@@ -122,7 +124,8 @@ class _DirectoryMixin(ClientHost):
             )
         raise RefusedWrite(
             f"cannot tell whether {clean_path} is a folder (HTTP {resp.status_code} "
-            f"{self._said(resp.text)}), so nothing was written" + _denied_hint(resp, "see")
+            f"{self._said(resp.text)}), so nothing was written" + _denied_hint(resp, "see"),
+            http_status=resp.status_code,
         )
 
     def evict_known_dir(self, repo_id: str, dir_path: str) -> None:
@@ -306,5 +309,5 @@ class _DirectoryMixin(ClientHost):
 
             raise SeafileAPIError(
                 f"Failed to create directory {current}: HTTP {resp.status_code} {self._said(resp.text)}"
-                + _denied_hint(resp, "write")
+                + _denied_hint(resp, "write"), http_status=resp.status_code,
             )

@@ -32,7 +32,7 @@ def write_once_problem(client: SeafileClient, repo_id: str, folder: str) -> "str
         try:
             client.upload_file(repo_id, folder, name, second, replace=False)
         except SeafileAPIError as exc:          # only the server saying no is as good as a numbered copy: a dropped link, a full quota or a 5xx says nothing about what it would do
-            if exc.http_status not in (403, 409, 412):
+            if exc.never_sent or exc.http_status not in (403, 409, 412):          # a refused link: the second write was never tried
                 raise
         after = client.get_file_bytes(repo_id, path)
         if after != first:

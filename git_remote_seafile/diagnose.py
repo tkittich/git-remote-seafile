@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from .client_base import SeafileConnectionError, status_of
 from .refs import is_conflict_copy
 
 MIB = 1024 * 1024
@@ -64,10 +65,9 @@ RESET_MEANS_LIMIT_BYTES = 8 * MIB
 
 def size_refusal(exc: BaseException, size: int) -> str | None:
     """How a failed upload of *size* bytes reads as a body limit: ``"413"``, ``"reset"`` or None."""
-    text = str(exc)
-    if "HTTP 413" in text:
+    if status_of(exc) == 413:
         return "413"
-    if size >= RESET_MEANS_LIMIT_BYTES and "HTTP " not in text and "Connection" in text:
+    if size >= RESET_MEANS_LIMIT_BYTES and isinstance(exc, SeafileConnectionError):
         return "reset"
     return None
 

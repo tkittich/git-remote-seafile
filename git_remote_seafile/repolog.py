@@ -25,7 +25,7 @@ from dataclasses import dataclass, field, replace
 from typing import Any, Callable, Iterable
 
 from . import __version__
-from .client import SeafileAPIError, SeafileClient
+from .client import SeafileAPIError, SeafileClient, status_of
 from .git_util import HEX_SHA_RE
 from .packs import is_valid_pack_name
 from .refs import is_valid_ref_name
@@ -679,8 +679,8 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
         client.upload_file(repo_id, folder, name, data, replace=False, attempts=1)
     except (SeafileAPIError, OSError) as exc:        # requests' own errors are OSErrors
         sent_error = str(exc)                        # it may have landed all the same: the read-back says
-        status = getattr(exc, "http_status", None)
-        refused = status if isinstance(status, int) and 400 <= status < 500 and status != 429 else None          # an answer that says "no" (read-only share, quota, too large): not a lost answer
+        status = status_of(exc)
+        refused = status if status is not None and 400 <= status < 500 and status != 429 else None          # an answer that says "no" (read-only share, quota, too large): not a lost answer
     try:
         stored = client.get_file_bytes(repo_id, entry_path(repo_path, seq), max_bytes=MAX_ENTRY_BYTES)
         if stored == data + b"\r":
@@ -696,7 +696,7 @@ def append(client: SeafileClient, repo_id: str, repo_path: str, parent: "Head | 
     if stored is None:
         _refuse_a_folder_at(client, repo_id, folder, name, seq)
         if refused is not None:          # the server answered "no" and holds nothing at the name: that is a fact, and "run it again" repeated for ever (round 12, P1-5)
-            raise SeafileAPIError(f"the server refused to store log entry {seq} and nothing was written: {sent_error}")
+            raise SeafileAPIError(f"the server refused to store log entry {seq} and nothing was written: {sent_error}", http_status=refused)
         raise OutcomeUnknown(_unknown(seq, sent_error or "the server does not have it"))
     return None
 

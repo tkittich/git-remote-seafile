@@ -47,18 +47,18 @@ class UpgradeEndings(unittest.TestCase):
         self.assertNotIn("Upgraded.", out)
 
     def test_a_yes_goes_ahead_and_a_clean_look_afterwards_is_a_success(self):
-        rc, out, _err = run_upgrade(answer="y", found=[("ok", "fine")])
+        rc, out, _err = run_upgrade(answer="y", found=[doctor2.Finding("ok", "fine")])
         self.assertEqual(rc, 0, out)
         self.assertIn("[ ok ] checked: the log, its lists and every packfile it names are there", out)
 
     def test_a_look_afterwards_that_finds_a_fault_is_a_no_and_says_which(self):
-        rc, out, _err = run_upgrade("--yes", found=[("FAIL", "a packfile is gone")])
+        rc, out, _err = run_upgrade("--yes", found=[doctor2.Finding("FAIL", "a packfile is gone")])
         self.assertEqual(rc, 1)
         self.assertIn("[FAIL] a packfile is gone", out)
         self.assertNotIn("[ ok ] checked", out)
 
     def test_a_late_warning_is_said_and_does_not_fail_the_upgrade(self):
-        rc, out, err = run_upgrade("--yes", found=[("warn", "keep an eye on it")])
+        rc, out, err = run_upgrade("--yes", found=[doctor2.Finding("warn", "keep an eye on it")])
         self.assertEqual(rc, 0)
         self.assertIn("Warning: keep an eye on it", err)          # on stderr, with the other progress (round 10, R10-9)
         self.assertNotIn("Warning:", out)

@@ -1,9 +1,9 @@
 from __future__ import annotations
 
 import errno
-import re
 from .. import git_util
 from ..blob import store as blob_store
+from ..client_base import status_of
 
 import json
 import os
@@ -103,6 +103,12 @@ def candidate_paths(client: Any, rid: str, base: str, sha: str) -> "list[str]":
 _DOWNLOAD_WAITS = (0.0, 2.0, 10.0, 30.0)
 
 
+def _may_pass(exc: Exception) -> bool:
+    """Whether a failed download is a dropped or busy link, worth asking again; a refused token or a missing right answers the same for ever."""
+    status = status_of(exc)
+    return isinstance(exc, OSError) or status == 429 or (status is not None and 500 <= status < 600)
+
+
 class NotFetched(str):
     """Why a file was not fetched, when that was a failure and not an answer: it says nothing about whether the bytes are there."""
 
@@ -137,7 +143,7 @@ def _download_verified(
                 try:
                     got = client.download_file_to(rid, source_path, part, max_bytes=item["size"], resume_from=held)
                 except Exception as exc:  # noqa: BLE001 - a refused copy is not the end while another copy is named; a dropped transfer is retried and resumed by the loop below
-                    if position == len(source_paths) - 1 or isinstance(exc, (OSError, common.SnapshotError)) or re.search(r"HTTP (429|5\d\d)\b", str(exc)):
+                    if position == len(source_paths) - 1 or isinstance(exc, common.SnapshotError) or _may_pass(exc):
                         raise
                     failed = NotFetched(f"{type(exc).__name__}: {exc}")
                     part.unlink(missing_ok=True)
@@ -174,8 +180,7 @@ def _download_verified(
                 raise common.SnapshotError(f"the disk is full while downloading into {scratch.parent.parent}") from None
             last = f"{type(exc).__name__}: {exc}"
             failed = NotFetched(last)
-            # A dropped or busy link; a refused token or a missing right answers the same for ever.
-            failed_transfer = isinstance(exc, OSError) or re.search(r"HTTP (429|5\d\d)\b", last) is not None
+            failed_transfer = _may_pass(exc)
             if not failed_transfer:
                 break                                              # a refusal answers the same every time: it is not asked four times
     if verified:

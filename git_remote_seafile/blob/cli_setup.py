@@ -350,6 +350,7 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     runs: "list[dict[str, Any]]" = []
     total_objects = total_bytes = 0
     why = "nothing is due"
+    ended = "done"          # or "stopped", "time", "interrupted": *why* can hold a server's words, and the exit code is not read from them
     refused = 0
     try:
         while True:
@@ -367,27 +368,27 @@ def cmd_free(m: Machine, p: Printer, args: argparse.Namespace) -> int:
                 p.note(f"Note: {note}")
             refused += report.refused_deletes
             if report.refused or report.blocked:
-                why = report.refused or report.blocked_why or "a guard refused"
+                why, ended = report.refused or report.blocked_why or "a guard refused", "stopped"
                 break
             progress = deleted + moved          # what was deleted, or newly set aside: taking back its own leftovers is not progress (round 12, F1: a refused delete looped to --max-time and exited 0)
             if not report.due and not progress:
                 break
             if progress == 0:
-                why = "a run made no progress: see the notes above"
+                why, ended = "a run made no progress: see the notes above", "stopped"
                 break
             if clock() - started >= limit:
-                why = f"--max-time {args.max_time} reached; run `sfblob free` again for the rest"
+                why, ended = f"--max-time {args.max_time} reached; run `sfblob free` again for the rest", "time"
                 break
     except KeyboardInterrupt:
-        why = "interrupted: what a run left is adopted by the next one"
-    if refused and not why.startswith("interrupted"):
+        why, ended = "interrupted: what a run left is adopted by the next one", "interrupted"
+    if refused and ended != "interrupted":
         said = "a delete was refused, so something that was to go is still there: see the notes above"
-        why = said if why == "nothing is due" else f"{why}; {said}"
+        why = said if ended == "done" else f"{why}; {said}"
     p.line(f"store {sess.name}: freed {_n(total_objects, 'object')} ({_size(total_bytes)}) in {_n(len(runs), 'run')}; {why}")
     p.result({"store": sess.name, "runs": runs, "objects": total_objects, "bytes": total_bytes, "stopped": why})
-    if why.startswith("interrupted"):
+    if ended == "interrupted":
         return 130
-    return 0 if why == "nothing is due" or (why.startswith("--max-time") and not refused) else 1
+    return 0 if ended in ("done", "time") and not refused else 1
 
 
 # ---- root ---------------------------------------------------------------------------------------------------------------------------------------------

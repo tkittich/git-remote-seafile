@@ -12,7 +12,7 @@ from typing import Any
 from urllib.parse import quote
 from .helper import RemoteHelper
 from . import fence2, repolog
-from .client import SeafileAPIError, SeafileAuthError, SeafileClient, SeafilePermanentError
+from .client import LibraryNotFoundError, SeafileAPIError, SeafileAuthError, SeafileClient, SeafilePermanentError
 from .safety import (
     SafetyError,
     check_preflight_safety,
@@ -253,7 +253,7 @@ def _ensure_library(helper: Any, create: bool, report: CommandReport) -> str | N
         return None
     except SeafilePermanentError as ex:
         name = helper.library_name
-        if not str(ex).startswith("Seafile library not found") or looks_like_library_id(name):
+        if not isinstance(ex, LibraryNotFoundError) or looks_like_library_id(name):
             return str(ex)
         if not create and sys.stdin.isatty():
             report.say(f"       {ex}")
@@ -265,7 +265,7 @@ def _ensure_library(helper: Any, create: bool, report: CommandReport) -> str | N
                 answer = ""
             create = answer.strip().lower() in ("y", "yes")
         if not create:
-            if "--create-library" in str(ex):
+            if ex.says_how_to_create:
                 return str(ex)
             return f"{ex}\nHint: if '{name}' is not a typo, re-run with --create-library to create it"
         try:
@@ -646,7 +646,7 @@ def _verify_upgrade(helper: Any, url: str, report: CommandReport) -> bool:
     if found is None:
         report.verdict(f"the repository has no log after the upgrade: run 'git-remote-seafile doctor {url}'", ok=False)
         return False
-    late = [text for level, text in found if level == "FAIL" and "an older version wrote into this repository" in text]          # an old client's push during the upgrade: run it again
+    late = [f[1] for f in found if f.about == doctor2.STRAYS]          # an old client's push during the upgrade: run it again
     for text in late:
         report.warn(text)
     bad = [text for level, text in found if level == "FAIL" and text not in late]
@@ -657,8 +657,8 @@ def _verify_upgrade(helper: Any, url: str, report: CommandReport) -> bool:
             report.warn(text)
     if not bad:
         report.verdict("checked: the log, its lists and every packfile it names are there", ok=True)
-        if any("recorded as missing objects" in text for level, text in found if level == "warn"):          # a plain fetch and clone fail on such a ref (round 12, P2-6)
-            report.say("Next: check that every machine that uses it is on 0.12; a ref recorded as missing objects makes a plain 'git fetch' or 'git clone' fail: fetch or clone one good branch by name, "
+        if any(f.about == doctor2.BROKEN_REFS for f in found):          # a plain fetch and clone fail on such a ref (round 12, P2-6)
+            report.say("Next: check that every machine that uses it is on 0.12; a ref recorded as broken makes a plain 'git fetch' or 'git clone' fail: fetch or clone one good branch by name, "
                        "then run 'git-remote-seafile repair <url>' in that clone; for a snapshot vault, 'git seafile-snapshot status'.")
         else:
             report.say("Next: check that every machine that uses it is on 0.12, then 'git fetch' in a clone; for a snapshot vault, 'git seafile-snapshot status'.")
