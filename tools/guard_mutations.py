@@ -585,7 +585,7 @@ M = [
     ('git_remote_seafile/repolog.py', '    if data.endswith(b"\\n\\r"):', '    if False:', 'tests.test_repolog'),
     ('git_remote_seafile/client.py', 'return f"----GRSBoundary{uuid.uuid4().hex[:16 + secrets.randbelow(17)]}"', 'return f"----GRSBoundary{uuid.uuid4().hex}"', 'tests.test_repolog'),
     ('git_remote_seafile/lists2.py', '            if attempt == LIST_TRIES:\n                raise\n            continue', '            raise', 'tests.test_repolog'),
-    ('git_remote_seafile/snapshot/cli.py', '            vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)\n            vault_store.note_case_rule_unapplied', '            vault_store.note_case_rule_unapplied', 'tests.test_snapshot_capture.PreviewFirstTests.test_a_preview_before_the_first_snapshot_changes_no_byte'),
+    ('git_remote_seafile/snapshot/cli.py', '            vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)\n            vault_store.mark_a_preview_s_new_index(vault, git_dir, vault_config)\n            vault_store.note_case_rule_unapplied', '            vault_store.mark_a_preview_s_new_index(vault, git_dir, vault_config)\n            vault_store.note_case_rule_unapplied', 'tests.test_snapshot_capture.PreviewFirstTests.test_a_preview_before_the_first_snapshot_changes_no_byte'),
     ('git_remote_seafile/snapshot/vault_store.py', '    if index.exists() and (asked or not checked):', '    if index.exists() and asked:', 'tests.test_snapshot_capture.PreviewFirstTests.test_a_vault_an_older_preview_had_converted_is_read_again_once'),
     ('git_remote_seafile/upgrade2.py', '    if repolog.has_entries(client, repo_id, base):\n        return', '    if False:\n        return', 'tests.test_lockout_note.TheRealPaths.test_a_failure_in_a_repository_another_machine_has_finished_undoes_nothing'),
     ('git_remote_seafile/upgrade2.py', '        if aside_left:\n', '        if "aside" in _names(client, repo_id, f"{base}/objects"):\n', 'tests.test_lockout_note.TheRealPaths.test_after_the_commit_the_upgrade_asks_the_server_nothing'),
@@ -595,7 +595,7 @@ M = [
     ('git_remote_seafile/gc2.py', '            fence2.require_nothing_waiting(client, repo_id, base, parent)\n            if not old', '            if not old', 'tests.test_gc2.FullTests'),
     ('git_remote_seafile/snapshot/payload_gc_run.py', '        fence2.require_nothing_waiting(client, rid, repo_path, parent)          # again', '        pass          # again', 'tests.test_snapshot_payload'),
     ('git_remote_seafile/backup.py', 'and entry["mtime"] > made:', 'and False:', 'tests.test_upgrade_all.ACopySomebodyWentBackTo'),
-    ('git_remote_seafile/backup.py', '    if where == copied and any(', '    if False and any(', 'tests.test_upgrade_all.ACopySomebodyWentBackTo.test_each_trace_of_use_counts_and_none_does_not'),
+    ('git_remote_seafile/backup.py', '    if where == copied and any(', '    if False and any(', 'tests.test_upgrade_all.ACopySomebodyWentBackTo.test_a_copy_without_its_note_is_in_use_only_where_use_left_something'),
     ('git_remote_seafile/upgrade_all.py', 'if copied is not None and not backup.used(client, repo_id, copied, folder):', 'if copied is not None:', 'tests.test_upgrade_all.ACopySomebodyWentBackTo'),
     ('git_remote_seafile/cli.py', 'if backup.used(helper.client, helper.repo_id, copied):', 'if False:', 'tests.test_upgrade_all.ACopySomebodyWentBackTo'),
     ('git_remote_seafile/upgrade2.py', 'moved_before = [n for n in pre2 if seen_before[n]]', 'moved_before = list(pre2)', 'tests.test_lockout_note.FollowingTheAdvice'),
@@ -604,8 +604,6 @@ M = [
     ('git_remote_seafile/doctor2.py', '/{entry[\'name\']}" not in retired:', '/{entry[\'name\']}" in "":', 'tests.test_upgrade2.LargeFilesStoredDuringTheUpgrade'),
     ('git_remote_seafile/listing.py', '        listed = client.list_dir_checked(repo_id, path, fresh=True)\n    if listed is None:', '        return []\n    if listed is None:', 'tests.test_fence2.AFolderItsParentListsIsNeverReadAsEmpty'),
     ('git_remote_seafile/listing.py', '        raise ListedButUnreadableError(f"{path} is listed', '        return []\n        raise ListedButUnreadableError(f"{path} is listed', 'tests.test_fence2.AFolderItsParentListsIsNeverReadAsEmpty'),
-    ('git_remote_seafile/fence2.py', 'return {e["name"] for e in entries_of(client, repo_id, folder)}', 'return {e["name"] for e in client.list_dir(repo_id, folder, fresh=True)}', 'tests.test_fence2.AFolderItsParentListsIsNeverReadAsEmpty'),
-    ('git_remote_seafile/repolog.py', 'found = entries_of(self.client, self.repo_id, folder)', 'found = self.client.list_dir(self.repo_id, folder, fresh=True)', 'tests.test_fence2.AFolderItsParentListsIsNeverReadAsEmpty'),
     ('git_remote_seafile/git_util.py', 'return {**env, "GIT_DEFAULT_HASH": object_format}', 'return {**env}', 'tests.test_upgrade2.UsersDefaultObjectFormatTests'),
     ('git_remote_seafile/snapshot/payload_history.py', 'env=None if fmt is None else', 'env=None if True else', 'tests.test_upgrade2.UsersDefaultObjectFormatTests'),
     ('git_remote_seafile/snapshot/gitrun.py', '    if args[:1] == ["update-index"]:\n        _refuse_ignored_paths(proc.stderr)\n', '', 'tests.test_snapshot_capture.SilentlyLeftOutTests.test_a_path_git_will_not_store_in_a_nested_repository_stops_the_run'),
@@ -630,7 +628,6 @@ M = [
     ('git_remote_seafile/cli.py', '        return False          # exit 0 reads', '        return True          # exit 0 reads', 'tests.test_swallowed_errors.AnUpgradeNobodyVerified'),
     ('git_remote_seafile/upgrade_all.py', '            if converted_it:          # only', '            if False:          # only', 'tests.test_upgrade_all'),
     ('git_remote_seafile/lfs.py', '                    return "unknown"\n', '                    return "none"\n', 'tests.test_swallowed_errors.ALargeFileFolderThatCannotBeListed'),
-    ('git_remote_seafile/gc2.py', 'for e in entries_of(client, repo_id, key)}', 'for e in client.list_dir(repo_id, key, fresh=True)}', 'tests.test_gc2.ForgetIsNotGuessing.test_a_folder_that_cannot_be_listed_afterwards_keeps_the_list'),
     ('git_remote_seafile/client_credentials.py', '                    self._accounts_db_note = f', '                    _unused = f', 'tests.test_swallowed_errors.AnAccountsDatabaseThatCannotBeRead'),
     ('git_remote_seafile/snapshot/payload_guards.py', '        return None\n    return data if isinstance(data, dict) else None', '        return {}\n    return data if isinstance(data, dict) else None', 'tests.test_swallowed_errors.NotesThatSaidNever'),
     ('git_remote_seafile/snapshot/payload_guards.py', '        return f"Warning: could not check whether the Seafile client', '        return None and f"Warning: could not check whether the Seafile client', 'tests.test_swallowed_errors.NotesThatSaidNever'),
@@ -706,6 +703,7 @@ M = [
     ('git_remote_seafile/git_util.py', '            if _config_get(key, *([scope] if scope else []))[2] == 0:', '            if True:', 'tests.test_git_util.TheConfigInjectionIsScrubbedForScratchGitOnly.test_a_repository_git_cannot_read_does_not_hide_the_settings_of_the_account'),
     ('git_remote_seafile/cli.py', 'and not _git_is_talking(args):', 'and not args:', 'tests.test_guide_commands.TheCheckOfTheCheck.test_a_mistyped_command_followed_by_an_address_is_refused'),
     ('git_remote_seafile/client_dirs.py', 'return entries_of(self, repo_id, path, fresh=fresh)', 'return self.list_dir_checked(repo_id, path, fresh=fresh) or []', 'tests.test_fence2.AFolderItsParentListsIsNeverReadAsEmpty.test_the_plain_listing_believes_no_single_not_found_either'),
+    ('git_remote_seafile/snapshot/cli.py', '            vault_store.mark_a_preview_s_new_index(vault, git_dir, vault_config)\n', '', 'tests.test_snapshot_capture.PreviewFirstTests.test_a_preview_before_the_first_snapshot_changes_no_byte'),
 ]
 
 def main() -> None:

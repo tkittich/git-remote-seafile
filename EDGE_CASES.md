@@ -1026,6 +1026,7 @@ Review at `d694b34`. See the specs review `reviews/0.12/round13/report.md` and i
 | W446 | two writers 3, sibling (A) · `gc` did not read retired lists made after its first look, so a name one of them holds could be deleted. Fixed. | Fixed. |
 | W447 | walk, tools (Z) · `gates.py --changed` ran no test for a documents-only change, so a changed guide waited for a full gate. Fixed. | Fixed. |
 | W448 | own review (D) · the plain folder listing answered one "not found" with an empty list, so every new caller read "cannot tell" as "empty" until a review noticed. Fixed: `list_dir` answers empty for a missing folder only when its parent does not list it either. | Fixed. |
+| W449 | a first run after a preview read the whole folder again (E) · `--dry-run` before the first snapshot staged the index byte for byte and recorded nothing, so the first real run took it for an index made before that rule, rebuilt it and said so. Fixed: the preview that is about to make the first index records it. | Fixed. |
 
 ## 12. Retro audit of the 0.10 line (0.10.0 to 0.10.23), written 2026-12-12
 

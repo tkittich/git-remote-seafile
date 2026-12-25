@@ -77,8 +77,11 @@ class BrokenRefTests(Base):
     def test_gc_full_moves_a_broken_refs_surviving_objects_into_removed_and_forget_deletes_them(self):
         # The head records side as broken (as upgrade/repair would), although all its objects are present.
         repolog.commit(self.client, self.rid, REPO, lambda s: replace(s, broken=("refs/heads/side",)))
-        report = gc2.gc(self.client, self.rid, REPO, full_run=True)
+        said: "list[str]" = []
+        report = gc2.gc(self.client, self.rid, REPO, full_run=True, say=said.append)
         self.assertEqual(report.moved, 0, "a broken ref keeps whatever of it exists (3.6.7)")
+        # ... and keeping it is what let the run judge the rest: without its tip the run gives up ("cannot tell what is unused"), which moves nothing too
+        self.assertIn("Every object in the repository is reached", " ".join(said), report.notes)
         gc2.gc(self.client, self.rid, REPO, now=self.newest_time() + 31 * DAY)
         self.assertTrue(self.fetch_side_ok(), "side must still be cloneable")
 

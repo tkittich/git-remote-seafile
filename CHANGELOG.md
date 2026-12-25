@@ -49,6 +49,7 @@ Coming from 0.10: this holds what 0.11 changed (see [0.11.0]) and what is listed
   - A misspelt command before an address (`repiar` for `repair`) is refused; it exited 0 and did nothing.
   - `drill` and `restore` of a repository that is not a snapshot vault are refused (one could report a code repository byte-exact). A mistyped address says that nothing is there.
   - `restore`, `drill`, `payload verify` and `payload gc` use the remote the vault remembers; `--remote` is no longer needed.
+  - A first snapshot after `--dry-run` no longer reads the whole folder a second time and reports that it is rebuilding the index.
   - `doctor <url> --accept-rollback` run outside the clone that refused fails and names that clone.
   - `lfs-setup` beside other remotes (GitHub) now selects the transfer agent for the `seafile://` remotes only; run it again where large files of a push were not reaching Seafile.
   - A single "not found" from the server is no longer read as an empty folder anywhere: the folder above is asked first. A folder it lists and that still cannot be read stops the command with "run the command again".

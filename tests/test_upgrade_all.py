@@ -103,6 +103,13 @@ class ACopySomebodyWentBackTo(TwoRepositories):
                     self.stub.dirs.get(self.rid, set()).discard(f"{self.copied}/{left}")
                 self.assertFalse(backup.used(self.client, self.rid, self.copied))
 
+    def test_a_copy_without_its_note_is_in_use_only_where_use_left_something(self):
+        """A run that stopped left no note to date the files by: what only use makes is then all there is to go on."""
+        del self.files[f"{self.copied}/{backup.DONE_FILE}"]
+        self.assertFalse(backup.used(self.client, self.rid, self.copied))
+        self.push_to("log/0/0000000000")
+        self.assertTrue(backup.used(self.client, self.rid, self.copied))
+
     def test_the_next_upgrade_does_not_call_a_copy_in_use_deletable(self):
         self.push_to("refs/heads/after")
         said: "list[str]" = []

@@ -180,7 +180,7 @@ class TheMigration(_Old):
             return real(writer, plan)
         with mock.patch.object(overlay_migrate, "write_plan", side_effect=fail_the_second):
             code, out, err = self.sf("upgrade")
-        self.assertIn("run `sfblob upgrade --name-all`", out + err)
+        self.assertIn("the last naming pass did not finish: run `sfblob upgrade --name-all`", out + err)
         self.assertNotEqual(code, 0)
         again = self.ok("upgrade", "--name-all")
         self.assertTrue(any(c[:12] in line for line in self.ok("ls", "migrated/_unpinned").splitlines()), again)

@@ -223,6 +223,7 @@ def run_command(args: argparse.Namespace) -> int:
                             write_identity=False)
             # The one thing a preview does write: it stages, and a later run takes what it staged as it is, converted line endings and LFS pointers included (W369).
             vault_store.ensure_byte_exact(vault, git_dir, vault_config=vault_config)
+            vault_store.mark_a_preview_s_new_index(vault, git_dir, vault_config)
             vault_store.note_case_rule_unapplied(vault, source, vault_config, exclude)
             if not args.no_object_compression:
                 profile.choose_profile(vault, git_dir, source, exclude, vault_config, write=False,

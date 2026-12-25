@@ -312,6 +312,13 @@ def ensure_byte_exact(
 INDEX_CHECKED_KEY = "snapshot.indexchecked"
 
 
+def mark_a_preview_s_new_index(vault: Path, git_dir: Path, vault_config: "dict[str, list[str]]") -> None:
+    """A preview that is about to make the vault's first index stages it byte for byte, so it is recorded here: without the mark the first real run read every file again and said a preview
+    could have left them converted.  Only where there is no index yet: nothing is known about one that is already there."""
+    if not (git_dir / "index").exists() and not vault_config.get(INDEX_CHECKED_KEY):
+        gitrun.git(git_dir, vault, ["config", INDEX_CHECKED_KEY, "true"], cwd=vault)
+
+
 def rebuild_index_if_asked_or_due(vault: Path, git_dir: Path, vault_config: "dict[str, list[str]]", *, asked: bool) -> None:
     """Drop the vault's index, so that staging reads every file again: with ``--rebuild-index``, and once for a vault from before 0.12.
 

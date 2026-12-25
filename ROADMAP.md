@@ -189,6 +189,7 @@
 | **W446** | Round 17 fix (A) | `gc` did not read retired lists made after its first look, so a name one of them holds could be deleted. Fixed. | — | Open | 0.12 hold |
 | **W447** | Round 17 fix (Z) | `gates.py --changed` ran no test for a documents-only change, so a changed guide waited for a full gate. Fixed. | — | Open | 0.12 hold |
 | **W448** | Round 17 fix (D) | the plain folder listing answered one "not found" with an empty list, so every new caller read "cannot tell" as "empty" until a review noticed. Fixed: `list_dir` answers empty for a missing folder only when its parent does not list it either. | — | Open | 0.12 hold |
+| **W449** | Round 17 fix (E) | `--dry-run` before the first snapshot staged the index byte for byte and recorded nothing, so the first real run took it for an index made before that rule, rebuilt it and said so. Fixed: the preview that is about to make the first index records it. | — | Open | 0.12 hold |
 | **R13-02, R14-MISSING** | Upgrade | Both initial and later imports must account for all distinct tips. Recheck all _tree callers, including the root and retry path. | — | Open | 0.12 hold |
 | **R13-03, 12** | Git | Walk physical history, verify branch types in doctor, normal repair, retired and local recovery. Recheck fresh clones. | — | Open | 0.12 hold |
 | **R13-04–06** | Snapshot | Compare discovered literals in both staging routes, immutable selection, restore omissions, index, times and warnings. | — | Open | 0.12 hold |

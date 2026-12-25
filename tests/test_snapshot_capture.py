@@ -387,12 +387,14 @@ class PreviewFirstTests(_Fixture):
         self.assertEqual(rc, 0, out + err)
         rc, out, err = self.snapshot()
         self.assertEqual(rc, 0, out + err)
+        self.assertNotIn("rebuilding the vault index", out)          # the preview staged nothing converted, so there is nothing to read again
         self.assertEqual(self.stored("dos.txt"), b"one\r\ntwo\r\n")
 
     def test_a_vault_an_older_preview_had_converted_is_read_again_once(self):
         self.tree()
         from git_remote_seafile.snapshot import vault_store
-        with unittest.mock.patch.object(vault_store, "ensure_byte_exact", lambda *a, **k: None):          # what 0.10's preview did
+        with unittest.mock.patch.object(vault_store, "ensure_byte_exact", lambda *a, **k: None), \
+                unittest.mock.patch.object(vault_store, "mark_a_preview_s_new_index", lambda *a, **k: None):          # what 0.10's preview did
             rc, out, err = self.snapshot("--dry-run")
         self.assertEqual(rc, 0, out + err)
         rc, out, err = self.snapshot()
