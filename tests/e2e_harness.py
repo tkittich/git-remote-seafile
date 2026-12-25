@@ -144,11 +144,22 @@ class _Handler(BaseHTTPRequestHandler):
         drops the connection ("drop"), or **applies a write and loses the answer** ("late": the connection is closed with no reply; a read is not counted, it changes nothing), or
         fails **however often it is asked again** while every other request is answered ("stuck": the client asks a failed read again, so a read that fails once is never seen by a command)."""
         stub = self.stub
+        if stub.beside_runs:          # what another command does in the middle of the measured one is neither counted nor failed
+            return False
         with stub.dir_lock:
             stub.requests += 1
             if stub.requests == stub.sweep_at:
                 stub.stuck_on = (self.command, self.path)
             hit = stub.requests == stub.sweep_at or stub.sweep_mode == "stuck" and 0 < stub.sweep_at < stub.requests and stub.stuck_on == (self.command, self.path)
+            beside = stub.beside if stub.requests == stub.beside_at else None
+        stub.trace.append(f"{self.command} {self.path.split('&_=')[0]}")
+        if beside is not None:
+            stub.beside_runs = True
+            try:
+                beside()
+            finally:
+                stub.beside_runs = False
+            return False
         if not hit:
             return False
         if stub.sweep_mode == "late":
@@ -1058,6 +1069,11 @@ class SeafileStub:
         #: deleted -- what Seafile does, and what a failed nested push leaves (ROADMAP AA10).
         self.explicit_dirs = False
         self.dirs: dict[str, set[str]] = {}
+        #: ``two_writer_sweep.py``: before request number ``beside_at`` of the measured command is handled, ``beside()`` runs another whole command.  ``trace`` lists the counted requests.
+        self.beside_at = 0
+        self.beside: Any = None
+        self.beside_runs = False
+        self.trace: list[str] = []
         self.get_hooks: list[tuple[Any, Any]] = []
         self.captures: "list[Captured]" = []
         #: ``(method, predicate on the request path, function)`` run before a request is handled (``pause``, ``on_request``).
@@ -1108,6 +1124,8 @@ class SeafileStub:
         self.files.clear()
         self.faults.clear()
         self.requests, self.sweep_at, self.swept = 0, 0, ""
+        self.beside_at, self.beside, self.beside_runs = 0, None, False
+        self.trace.clear()
         self.listing_cache.clear()
         self.mtimes.clear()
         self.heads.clear()
