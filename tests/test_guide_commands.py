@@ -143,11 +143,7 @@ EXPECTED_EXIT = {
     ("RUNBOOK.md", "git config --global --get seafile.gittimeout"): (1, "the guide says it: exits 1 when unset"),
 }
 #: commands a guide has wrong: they must go on failing until the guide is fixed, and then leave this list
-GUIDE_BUGS = {
-    ("USER_GUIDE.md", r"cd C:\code\myproject"):
-        "a ```bash block with an unquoted Windows path: bash takes the backslashes out (Git Bash: `cd: C:codemyproject: No such file or directory`); write C:/code/myproject",
-}
-#: what a test without a terminal has to add to a command that asks a question
+GUIDE_BUGS: "dict[tuple[str, str], str]" = {}
 ADDED = {("README.md", "sfblob delete photos/2019"): "--yes",
          ("UPGRADING.md", "git-remote-seafile upgrade seafile://<library> --all"): "--yes",
          ("UPGRADING.md", "git-remote-seafile upgrade seafile://<library>/<path>"): "--yes"}
@@ -163,7 +159,7 @@ SETUPS = {
     ("USER_GUIDE.md", "git remote add origin seafile://Documents/seafile-git/myproject"): "new",
     ("USER_GUIDE.md", "export SEAFILE_SERVER=\"https://corp.example.com/seafile\""): "new",
     ("USER_GUIDE.md", "git remote add origin seafile://seafile-api.corp.example.com/code/myproject"): "new",
-    ("USER_GUIDE.md", r"cd C:\code\myproject"): "new",
+    ("USER_GUIDE.md", "cd C:/code/myproject"): "new",
     ("USER_GUIDE.md", "git pull origin main"): "branches",
     ("USER_GUIDE.md", "git pull --rebase origin main"): "behind",
     ("USER_GUIDE.md", "git config lfs.customtransfer.seafile.path git-remote-seafile"): "lfs-new",
@@ -455,10 +451,9 @@ class TheCheckOfTheCheck(_RunsGuides):
                     self.skipTest("no bash on this machine")
                 self.run_block("README.md", ["git status", broken])
 
-    @unittest.expectedFailure
     def test_a_mistyped_command_followed_by_an_address_is_refused(self):
-        """A product bug this test found: ``_main`` takes any word that is no subcommand, followed by anything, for git's call ``git-remote-seafile <remote> <url>``; with no request on
-        stdin the helper ends 0 and says nothing (a person at a terminal sees it wait).  So a guide's misspelt subcommand would run "successfully": ``test_every_subcommand_is_one``."""
+        """A product bug this test found: ``_main`` took any word that is no subcommand, followed by anything, for git's call ``git-remote-seafile <remote> <url>``; with no request on
+        stdin the helper ended 0 and said nothing (a person at a terminal saw it wait)."""
         if BASH is None:
             self.fail("no bash on this machine")
         self.stub.reset()

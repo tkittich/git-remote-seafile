@@ -572,7 +572,7 @@ Things to know:
 
 ### 8.1 Push an Existing Project to Seafile
 ```bash
-cd C:\code\myproject
+cd C:/code/myproject
 
 # Add the Seafile remote
 git remote add origin seafile://code/myproject

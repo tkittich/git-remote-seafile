@@ -1132,9 +1132,7 @@ def _run_helper(args: list[str]) -> int:
     surfaced as a baffling "library not found" or auth error.
     """
     if not any(arg.lower().startswith("seafile://") for arg in args):
-        sys.stderr.write(f"Error: git-remote-seafile: unknown command '{args[0]}'\n\n")
-        print_help()
-        return 2
+        return _unknown_command(args[0])
     remote_name = args[0]
     url = args[1] if len(args) > 1 else args[0]
     try:
@@ -1146,17 +1144,16 @@ def _run_helper(args: list[str]) -> int:
         return 1
 
 
-def _is_git_invoking_the_helper(args: list[str]) -> bool:
-    """True when ``<subcommand-name> <seafile url>`` is git talking, not a person.
+def _unknown_command(word: str) -> int:
+    sys.stderr.write(f"Error: git-remote-seafile: unknown command '{word}'\n\n")
+    print_help()
+    return 2
 
-    Both shapes are ``name url``, so argv cannot tell them apart.  Git, and only
-    git, runs a helper with ``GIT_DIR`` set, no terminal on stdin, and the
-    protocol's first word waiting on it, so all three must hold.  Peeking does
-    not consume the byte stream: the helper still reads ``capabilities`` itself.
-    """
+
+def _git_is_talking(args: list[str]) -> bool:
+    """True when ``<name> <seafile url>`` has git's first word waiting on stdin, which is not a terminal.  Peeking does
+    not consume the byte stream: the helper still reads ``capabilities`` itself."""
     if len(args) != 2 or not args[1].lower().startswith("seafile://"):
-        return False
-    if not os.environ.get("GIT_DIR"):
         return False
     try:
         stdin = sys.stdin
@@ -1166,6 +1163,15 @@ def _is_git_invoking_the_helper(args: list[str]) -> bool:
         return bool(raw.peek(12)[:12].startswith(b"capabilities"))
     except Exception:
         return False
+
+
+def _is_git_invoking_the_helper(args: list[str]) -> bool:
+    """True when ``<subcommand-name> <seafile url>`` is git talking, not a person.
+
+    Both shapes are ``name url``, so argv cannot tell them apart.  Git, and only
+    git, runs a helper with ``GIT_DIR`` set and the protocol waiting on stdin.
+    """
+    return bool(os.environ.get("GIT_DIR")) and _git_is_talking(args)
 
 
 class _Terminated(SystemExit):
@@ -1318,6 +1324,10 @@ def _main() -> int:
                 return _refuse(f"the {command} command takes no '{extra}'; see: git-remote-seafile {command} --help")
         return _HANDLERS[command](args[1:])
 
+    # A misspelt command before an address has the shape of git's own call, and ended 0 without a word (walk-through of
+    # 2026-12-25, finding 15).  Not by GIT_DIR: ``git ls-remote <address>`` outside a repository sets none.
+    if len(args) > 1 and not command.lower().startswith("seafile://") and not _git_is_talking(args):
+        return _unknown_command(command)
     return _run_helper(args)
 
 

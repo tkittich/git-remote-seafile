@@ -277,7 +277,8 @@ def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
     """The test modules the changed *paths* can reach; ``None`` means the whole suite.
 
     Conservative by construction: a path the map does not know is ``None``, and so
-    is shared code.  ``[]`` means documents only -- no suite (the docs steps run).
+    is shared code.  Documents alone reach only the tests that read them: a guide's commands are run, so a changed
+    guide is tried again here and not only by a full gate; ``[]`` means nothing reads what changed.
     A package module is followed through the imports, not a hand-kept list: every
     test module, snapshot part or tool script that names it -- or names a module
     that imports it -- is reached (review 06cc623: the list missed eight).
@@ -291,6 +292,10 @@ def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
         if path in _SHARED:
             return None
         if path.endswith(_DOC_SUFFIXES) and not path.startswith(("tests/", "tools/", "git_remote_seafile/")):
+            if "/" not in path and path.endswith(".md"):
+                modules.add("test_guide_commands")
+                if path == "EDGE_CASES.md":
+                    modules.add("test_edge_cases")
             continue
         code = True
         if path.startswith("git_remote_seafile/") and path.endswith(".py"):
@@ -346,9 +351,8 @@ def suite_for_changes(paths: list[str], root: Path = _ROOT) -> list[str] | None:
             modules.add("test_docs_consistency")
         else:
             return None
-    if not code:
-        return []
-    modules.update(_ALWAYS)
+    if code:
+        modules.update(_ALWAYS)
     return sorted(m for m in modules if (root / "tests" / f"{m}.py").exists())
 
 
@@ -469,7 +473,7 @@ def main(argv: list[str] | None = None) -> int:
             print("gates: --changed: shared or unmapped code changed, so the whole suite runs",
                   flush=True)
         elif not modules:
-            print("gates: --changed: documents only; the docs steps check them, no suite",
+            print("gates: --changed: nothing a test reads changed; the docs steps check the rest, no suite",
                   flush=True)
             steps = steps[:-1]
         else:

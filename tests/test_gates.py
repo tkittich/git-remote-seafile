@@ -89,8 +89,11 @@ class TestTheChangedMap(unittest.TestCase):
                 self.assertIn("test_snapshot_payload", gates.suite_for_changes([path]))
         self.assertNotIn("test_snapshot_payload", gates.suite_for_changes(["git_remote_seafile/blob/overlay_gc.py"]))
 
-    def test_documents_alone_run_no_suite(self):
-        self.assertEqual(gates.suite_for_changes(["README.md", "DESIGN.md", "notes.txt"]), [])
+    def test_documents_alone_run_the_tests_that_read_them(self):
+        """Walk-through of 2026-12-25: a changed guide was not retried until a full gate."""
+        self.assertEqual(gates.suite_for_changes(["README.md", "DESIGN.md", "notes.txt"]), ["test_guide_commands"])
+        self.assertEqual(gates.suite_for_changes(["EDGE_CASES.md"]), ["test_edge_cases", "test_guide_commands"])
+        self.assertEqual(gates.suite_for_changes(["notes.txt"]), [])
 
     def test_an_area_runs_its_modules_and_the_always_set(self):
         got = gates.suite_for_changes(["git_remote_seafile/lfs.py", "README.md"])

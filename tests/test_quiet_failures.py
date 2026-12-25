@@ -33,7 +33,7 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("upgrade2.py", "quota_short"): (1, ADVICE),
     ("cli.py", "_cmd_lfs_transfer"): (1, FALLBACK),
     ("cli.py", "_cmd_login"): (1, FALLBACK),
-    ("cli.py", "_is_git_invoking_the_helper"): (1, "not git: the subcommand runs and prints"),
+    ("cli.py", "_git_is_talking"): (1, "not git: the subcommand runs, or the word is refused, and either prints"),
     ("cli.py", "_main"): (3, COSMETIC),
     ("client.py", "__init__"): (1, FALLBACK),
     ("client_credentials.py", "_account_row"): (1, FALLBACK),

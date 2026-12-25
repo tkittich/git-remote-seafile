@@ -121,7 +121,7 @@ cli.py:_repair_format_2 | Error(bare) | stderr | {}
 cli.py:_restart_in_utf8_mode_if_needed | Warning | stderr | UTF-8 mode could not be
 cli.py:_restart_in_utf8_mode_if_needed | Warning | stderr | could not restart in UTF-8
 cli.py:_run_helper | Error | stderr | git-remote-seafile fatal error: {}
-cli.py:_run_helper | Error | stderr | git-remote-seafile: unknown command '{}'
+cli.py:_unknown_command | Error | stderr | git-remote-seafile: unknown command '{}'
 cli.py:_upgrade_all | Error(bare) | stderr | this changes every repository of
 cli.py:_upgrade_all | Error(bare) | stderr | {}
 cli.py:_verify_upgrade | Warning | stdout | the upgrade is done, but

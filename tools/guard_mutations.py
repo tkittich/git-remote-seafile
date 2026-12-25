@@ -704,6 +704,7 @@ M = [
     ('git_remote_seafile/upgrade_all.py', '            unlooked += 1\n', '', 'tests.test_upgrade_all.WhatGoesWrongInTheMiddle.test_one_that_cannot_be_looked_at_is_in_the_counts'),
     ('git_remote_seafile/git_util.py', '    if code not in (0, 1) and run_git(["rev-parse", "--git-dir"])[2] != 0:', '    if False:', 'tests.test_git_util.TheConfigInjectionIsScrubbedForScratchGitOnly.test_a_repository_git_cannot_read_does_not_hide_the_settings_of_the_account'),
     ('git_remote_seafile/git_util.py', '            if _config_get(key, *([scope] if scope else []))[2] == 0:', '            if True:', 'tests.test_git_util.TheConfigInjectionIsScrubbedForScratchGitOnly.test_a_repository_git_cannot_read_does_not_hide_the_settings_of_the_account'),
+    ('git_remote_seafile/cli.py', 'and not _git_is_talking(args):', 'and not args:', 'tests.test_guide_commands.TheCheckOfTheCheck.test_a_mistyped_command_followed_by_an_address_is_refused'),
 ]
 
 def main() -> None:
