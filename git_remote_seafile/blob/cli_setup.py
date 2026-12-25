@@ -15,10 +15,64 @@ from .names import NamesError
 from .overlay_session import (CONFIG_FILE, EXIT_REFUSED, Access, Refusal, Session, _n, library_access, load_config, open_address, open_session, read_warning,  # noqa: F401
                               require_write, session_of)
 from .store import Store, StoreError
-from .cli_common import (Machine, Printer, STORE_SETTINGS, _quote, _save, _setting_now, _show_wait, _size, _store_made_by_011, parse_duration)
+from .cli_common import (EXIT_USAGE, Machine, Printer, STORE_SETTINGS, _quote, _save, _setting_now, _show_wait, _size, _store_made_by_011, parse_duration)
+
+
+def _place(address: str) -> "tuple[str, str, str]":
+    """Where an address points, as ``(server, library, folder)``: one store however it was typed (a trailing slash, ``SEAFILE://``).  One that does not parse is itself."""
+    from ..url import parse_seafile_url
+    try:
+        u = parse_seafile_url(address)
+    except ValueError:
+        return "", address, ""
+    return u.server_url or "", u.library_name, u.repo_path.strip("/")
+
+
+def _forget(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    """``init --remove``: this machine's record of a store goes, and nothing else.  The store is never opened: a mistyped or unreachable address must still be forgettable."""
+    data = load_config(m)
+    stores = data["stores"]
+    given, name = args.address, args.store
+    if given is None and name is None:
+        raise Refusal("usage", "which store is to be forgotten?", "name it: sfblob init --remove --store NAME" + (f"   (one of: {', '.join(sorted(stores))})" if stores else ""), EXIT_USAGE)
+    found = [n for n, e in stores.items() if given is not None and (n == given or _place(e["address"]) == _place(given))]
+    if name is None:
+        if len(found) > 1:
+            raise Refusal("which-store", f"{given} is set up here more than once", " or ".join(f"sfblob init --remove --store {n}" for n in sorted(found)))
+        name = found[0] if found else given
+    elif given is not None and name not in found:
+        raise Refusal("usage", f"{given} and --store {name} are not the same store: give one of them", "sfblob init --remove --store NAME", EXIT_USAGE)
+    if name not in stores:
+        raise Refusal("unknown-store", f"this machine has no store {name!r}", "sfblob status   (lists the stores)")
+    address = stores[name]["address"]
+    if args.dry_run:
+        p.line(f"would forget store {name} ({address}) on this machine; nothing is changed")
+        p.result({"store": name, "removed": False, "dry_run": True})
+        return 0
+    del stores[name]
+    _save(m, data)
+    p.line(f"store {name} ({address}) is forgotten on this machine; nothing in the library was changed")
+    p.line(f"to set it up again: sfblob init {address} --store {name}")
+    p.result({"store": name, "address": address, "removed": True})
+    return 0
+
+
+def _say_made_or_found(p: Printer, name: str, address: str, made: bool, stores: "dict[str, Any]") -> None:
+    """A mistyped folder reads as an empty one, so what was made and what was found are never said in the same words (walk-through 2026-12-25, find 7)."""
+    if not made:
+        p.line(f"store {name}: found the store that is already there ({address})")
+        return
+    p.line(f"store {name}: a new, empty store was made at {address} (the folder held none)")
+    p.line(f"expected a store that exists already? Then the address is wrong: `sfblob init --remove --store {name}` forgets this one here "
+           "(the new folder stays in the library until you delete it there)")
+    for other, e in sorted(stores.items()):
+        if other != name and _place(e["address"])[:2] == _place(address)[:2]:
+            p.note(f"Note: this machine already has store {other} in this library ({e['address']}): check that {address} is the folder you meant")
 
 
 def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
+    if args.remove:
+        return _forget(m, p, args)
     if not args.address:
         libs = m.libraries() if m.libraries is not None else None
         if libs:
@@ -38,7 +92,7 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     data = load_config(m)
     stores = data["stores"]
     for n, e in stores.items():
-        if e["address"] == args.address:
+        if _place(e["address"]) == _place(args.address):
             if args.store and args.store != n:
                 raise Refusal("already", f"{args.address} is already set up here as store {n}, not {args.store}", f"sfblob status --store {n}")
             p.line(f"store {n} is already set up here ({args.address})")
@@ -49,8 +103,9 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if name in stores:
         raise Refusal("name-taken", f"a store called {name!r} is already set up here ({stores[name]['address']})", "pick another name: sfblob init ADDRESS --store NAME")
     if args.dry_run:
-        p.line(f"store {name}: would be set up here ({args.address}); nothing is written")
-        p.result({"store": name, "created": False, "dry_run": True})
+        new = store.would_make()
+        p.line(f"store {name}: would be set up here ({args.address}); it " + ("would make a new, empty store: the folder holds none" if new else "is already there") + "; nothing is written")
+        p.result({"store": name, "created": False, "new": new, "dry_run": True})
         return 0
     store.made_here = False
     store.check_root(create=True)
@@ -60,6 +115,7 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     stores[name] = entry
     _save(m, data)
     home = m.realpath(m.home)
+    _say_made_or_found(p, name, args.address, store.made_here, stores)
     p.line(f"store {name}: files under {home} are named from there")
     acc = library_access(store)
     for note in acc.notes(store, args.address):
@@ -68,7 +124,7 @@ def cmd_init(m: Machine, p: Printer, args: argparse.Namespace) -> int:
     if old:
         p.line(f"this is a 0.11 store ({old}): `sfblob upgrade` names what it holds under migrated/ (it changes and frees nothing)")
     p.line("next: sfblob put PATH   (stores files and folders)   or   sfblob ls")
-    p.result({"store": name, "created": True, "owner": acc.owner, "mine": acc.mine, "permission": acc.permission, "shared_with": acc.shared_with})
+    p.result({"store": name, "created": True, "new": store.made_here, "owner": acc.owner, "mine": acc.mine, "permission": acc.permission, "shared_with": acc.shared_with})
     return 0
 
 

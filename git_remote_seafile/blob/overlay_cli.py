@@ -37,16 +37,36 @@ from .cli_status import (_address_011, _paths, _repair, _staging, _store_status,
 
 
 # ---- main ---------------------------------------------------------------------------------------------------------------------------------------------
+#: The options every command takes, before the command or after it (``--store`` alone takes a value: ``_typed_verb`` skips it).
+def _add_common(ap: argparse.ArgumentParser, after_the_verb: bool) -> None:
+    """After the verb an option that is not typed is left out (``SUPPRESS``), or it would overwrite the one typed before the verb."""
+    unset: "dict[str, Any]" = {"default": argparse.SUPPRESS} if after_the_verb else {}
+    ap.add_argument("--store", metavar="NAME", **unset)
+    ap.add_argument("--json", action="store_true", **unset)
+    ap.add_argument("--dry-run", action="store_true", **unset)
+
+
+def _typed_verb(argv: "list[str]") -> str:
+    """The command word, past any common option typed before it."""
+    words = iter(argv)
+    for word in words:
+        if word == "--store":
+            next(words, None)
+        elif not word.startswith("-"):
+            return word
+    return ""
+
+
 def _parser() -> argparse.ArgumentParser:
     ap = argparse.ArgumentParser(prog="sfblob", description="Store files and get them back.")
     ap.add_argument("--version", action="version", version=f"sfblob {__version__}")
+    _add_common(ap, False)
     common = argparse.ArgumentParser(add_help=False)
-    common.add_argument("--store", metavar="NAME", default=None)
-    common.add_argument("--json", action="store_true")
-    common.add_argument("--dry-run", action="store_true")
+    _add_common(common, True)
     sub = ap.add_subparsers(dest="verb", required=True)
-    a = sub.add_parser("init", parents=[common], help="set up a store on this machine")
-    a.add_argument("address", nargs="?")
+    a = sub.add_parser("init", parents=[common], help="set up a store on this machine (--remove forgets one here)")
+    a.add_argument("address", nargs="?", help="seafile://LIBRARY/FOLDER; with --remove the store's name will do")
+    a.add_argument("--remove", action="store_true", help="forget the store on this machine; nothing in the library is changed")
     for verb, words in (("upgrade", "bring a store made by 0.11 up to date (names what it holds under migrated/; frees nothing)"),):
         a = sub.add_parser(verb, parents=[common], help=words)
         a.add_argument("--record", metavar="FILE", action="append", default=[], help="a record file of 0.11 (put --record) that names files")
@@ -156,8 +176,9 @@ def _refuse_what_would_be_ignored(args: argparse.Namespace) -> None:
 
 def run(argv: "list[str]", m: Machine, out: "TextIO | None" = None, err: "TextIO | None" = None) -> int:
     out, err = out or sys.stdout, err or sys.stderr
-    if argv and argv[0] in REMOVED_VERBS:
-        err.write(f"Error: `sfblob {argv[0]}` was removed in 0.12: {REMOVED_VERBS[argv[0]]} (UPGRADING.md, Coming from 0.11)\n")
+    typed = _typed_verb(argv)
+    if typed in REMOVED_VERBS:
+        err.write(f"Error: `sfblob {typed}` was removed in 0.12: {REMOVED_VERBS[typed]} (UPGRADING.md, Coming from 0.11)\n")
         return EXIT_USAGE
     try:
         args = _parser().parse_args(argv)

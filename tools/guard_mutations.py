@@ -602,6 +602,15 @@ M = [
     ('git_remote_seafile/blob/cli_put.py', 'sfblob ls --history {_quote(path)}{store}`', 'sfblob ls {_quote(path)} --at 30d{store}`', 'tests.test_overlay_cli.TheWayToAHiddenFile'),
     ('git_remote_seafile/blob/cli_put.py', 'typed_store = f" --store {name}" if args.store else ""', 'typed_store = ""', 'tests.test_overlay_cli.TheWayToAHiddenFile.test_the_advice_names_the_store_that_was_typed'),
     ('git_remote_seafile/blob/cli_read.py', 'tgt = _resolve(m, entry, known, typed, args.at)\n            base', 'tgt = _resolve(m, entry, known, typed)\n            base', 'tests.test_overlay_cli.TheWayToAHiddenFile.test_a_name_that_was_not_there_at_that_time_is_said_with_the_time'),
+    ('git_remote_seafile/blob/cli_setup.py', '    if not made:\n', '    if True:\n', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_init_says_whether_it_made_a_store_or_found_one'),
+    ('git_remote_seafile/blob/cli_setup.py', 'if other != name and _place', 'if False and _place', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_a_mistyped_address_is_noticed_and_the_advised_command_forgets_it'),
+    ('git_remote_seafile/blob/cli_setup.py', 'if _place(e["address"]) == _place(args.address):', 'if e["address"] == args.address:', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_another_spelling_of_the_address_is_the_same_store'),
+    ('git_remote_seafile/blob/cli_setup.py', '        new = store.would_make()\n', '        new = True\n', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_json_and_dry_run_say_it_too_and_the_dry_run_writes_nothing'),
+    ('git_remote_seafile/blob/cli_setup.py', '    if args.remove:\n        return _forget(m, p, args)\n', '', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_forgetting_takes_a_name_or_an_address_and_never_asks_the_server', 'error_ok'),
+    ('git_remote_seafile/blob/cli_setup.py', '    elif given is not None and name not in found:', '    elif False:', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_forgetting_needs_to_be_told_which_and_a_dry_run_forgets_nothing'),
+    ('git_remote_seafile/blob/cli_setup.py', '    if args.dry_run:\n        p.line(f"would forget store', '    if False:\n        p.line(f"would forget store', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_forgetting_needs_to_be_told_which_and_a_dry_run_forgets_nothing'),
+    ('git_remote_seafile/blob/overlay_cli.py', 'unset: "dict[str, Any]" = {"default": argparse.SUPPRESS} if after_the_verb else {}', 'unset: "dict[str, Any]" = {}', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_the_options_every_command_has_work_before_and_after_it'),
+    ('git_remote_seafile/blob/overlay_cli.py', 'typed = _typed_verb(argv)', 'typed = argv[0] if argv else ""', 'tests.test_overlay_cli.TheStoresThisMachineKnows.test_the_options_every_command_has_work_before_and_after_it'),
 ]
 
 def main() -> None:

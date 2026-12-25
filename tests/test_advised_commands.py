@@ -36,6 +36,7 @@ CURES = {
     "sfblob upgrade": "test_overlay_migrate.TheMigration.test_each_pin_and_what_no_pin_holds_become_names_and_nothing_is_uploaded_again",
     "sfblob upgrade --name-all": "test_overlay_migrate.TheMigration.test_a_naming_pass_after_the_lock_that_failed_is_said_and_name_all_finishes_it",
     "sfblob upgrade --forget-pins": "test_overlay_migrate.TheWayFrom011.test_the_pins_stay_unless_asked_and_go_once_their_files_have_names",
+    "sfblob init --remove --store": "test_overlay_cli.TheStoresThisMachineKnows.test_a_mistyped_address_is_noticed_and_the_advised_command_forgets_it",
     "sfblob free": "test_overlay_cli_delete.AnUndoListedLate.test_it_still_keeps_the_bytes_when_free_runs",
     "sfblob undo": "test_overlay_lost_layer.LostLayer.test_deleting_a_damaged_undo_says_the_delete_applies_again",
 }

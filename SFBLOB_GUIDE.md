@@ -31,7 +31,7 @@ Log in once (the same login as the other tools: `git-remote-seafile login`, or t
 sfblob init seafile://<library>/<folder>
 ```
 
-`init` checks the login and the folder, names the store after its library (`--store NAME` picks another when you have several), and says what to type next. `sfblob init` with no address lists the libraries your login can see. If the folder holds a 0.11 store, `init` says so and names the command that makes it readable here ([section 7](#7-coming-from-011-upgrade)).
+`init` checks the login and the folder, names the store after its library (`--store NAME` picks another when you have several), says whether it **made a new, empty store** or **found one that was already there**, and says what to type next. A mistyped folder reads as an empty one, so "a new store" where you expected yours means the address is wrong: `sfblob init --remove --store NAME` (or `init --remove ADDRESS`) forgets it on this machine. Forgetting removes only this machine's record: nothing in the library changes, and the folder `init` made stays there until you delete it in Seafile. `sfblob init` with no address lists the libraries your login can see. If the folder holds a 0.11 store, `init` says so and names the command that makes it readable here ([section 7](#7-coming-from-011-upgrade)).
 
 ## 2. Put, get, list
 
@@ -243,7 +243,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 
 | Command | What it does |
 |---|---|
-| `init [ADDRESS]` | name a store on this machine; no address lists the libraries |
+| `init [ADDRESS]` | name a store on this machine; no address lists the libraries (`--remove` forgets it here) |
 | `root NAME [FOLDER]` | make a folder a root: one name on every machine (`--remove` forgets it here) |
 | `put PATH...` | store files and folders (`--exclude`, `--dry-run`, `--rehash`) |
 | `get PATH...` | restore (`-o DIR`, `--overwrite`, `--at ID\|AGE\|DATE`); `get NAME -o -` or `cat NAME` writes one file to standard output |
@@ -255,7 +255,7 @@ What the tool does not do, or does only within bounds. Where a number is given i
 | `config [NAME [VALUE]]` | `wait` |
 | `upgrade` | name what a 0.11 store holds (`--record FILE`, `--dry-run`, `--name-all` to name every object nothing names yet, when the last naming pass did not finish) |
 
-Common options: `--store NAME`, `--json`, `--dry-run`.
+Common options, before or after the command: `--store NAME`, `--json`, `--dry-run`.
 
 ## Whose files `get` puts in your folders
 

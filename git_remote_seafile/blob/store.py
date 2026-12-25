@@ -312,8 +312,7 @@ class Store:
         with self._lock:
             if self._marker_checked:
                 return
-            entries = self._list(self.root)
-            names = {str(e.get("name", "")) for e in entries}
+            entries, names = self._root_listing()
             if MARKER in names:
                 self._read_marker()
                 self._marker_checked = True
@@ -328,6 +327,19 @@ class Store:
             self._write_marker()
             self.made_here = True
             self._marker_checked = True
+
+    def _root_listing(self) -> "tuple[list[dict[str, Any]], set[str]]":
+        """The root folder's entries and their names, for the one question of whether a store is there."""
+        entries = self._list(self.root)
+        return entries, {str(e.get("name", "")) for e in entries}
+
+    def would_make(self) -> bool:
+        """``init --dry-run``: would ``check_root(create=True)`` make a new store here (True) or find one (False)?  Refuses what it would refuse; writes nothing."""
+        entries, names = self._root_listing()
+        if MARKER in names:
+            return False
+        self._refuse_unfit_root(entries, names)
+        return True
 
     def _refuse_unfit_root(self, entries: "list[dict[str, Any]]", names: "set[str]") -> None:
         """Every reason (STORE.md D2) a folder with no marker may not become a store; changes nothing.

@@ -223,7 +223,7 @@ def open_session(m: "Machine", given: "str | None") -> Session:
     if name is None:
         if not stores:
             raise Refusal("no-store", "no store is set up on this machine", "sfblob init seafile://LIBRARY/FOLDER")
-        raise Refusal("which-store", "which store?", " or ".join(f"--store {n}" for n in sorted(stores)))
+        raise Refusal("which-store", "which store?", "add " + " or ".join(f"--store {n}" for n in sorted(stores)) + " to the command")
     if name not in stores:
         raise Refusal("unknown-store", f"no store named {name!r} on this machine", "sfblob init seafile://LIBRARY/FOLDER" if not stores else "use one of: " + ", ".join(sorted(stores)))
     return session_of(m, name, stores[name])

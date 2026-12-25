@@ -507,6 +507,119 @@ class TheWayToAHiddenFile(_Cli):
         self.assertIn("d is not in the store as it was at 30d", err)
 
 
+class TheStoresThisMachineKnows(_Cli):
+    """Walk-through 2026-12-25, find 7: `init` of a mistyped address made a second store and read like a success, nothing could forget it, and `--store` before the command was a usage error."""
+
+    GOOD, TYPO = "seafile://testlib/files", "seafile://testlib/fles"
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.machine.open_store = lambda address: self.make("/" + address.split("/", 3)[3].strip("/"))          # each address is its own folder
+
+    def known(self) -> "dict[str, str]":
+        return {name: entry["address"] for name, entry in overlay_session.load_config(self.machine)["stores"].items()}
+
+    def in_the_library(self) -> "dict[str, bytes]":
+        return dict(self.stub.files.get(self.rid, {}))
+
+    def test_init_says_whether_it_made_a_store_or_found_one(self):
+        out = self.ok("init", self.GOOD)
+        self.assertIn("a new, empty store was made", out)
+        self.assertNotIn("found the store", out)
+        self.machine.config_dir = self.work / "second-machine"
+        out = self.ok("init", self.GOOD)
+        self.assertIn("found the store that is already there", out)
+        self.assertNotIn("a new, empty store", out)
+
+    def test_json_and_dry_run_say_it_too_and_the_dry_run_writes_nothing(self):
+        before = self.in_the_library()
+        self.assertIn("would make a new, empty store", self.ok("init", self.GOOD, "--dry-run"))
+        self.assertEqual((self.in_the_library(), self.known()), (before, {}))
+        self.assertIs(json.loads(self.ok("init", self.GOOD, "--json"))["new"], True)
+        self.machine.config_dir = self.work / "second-machine"
+        self.assertIn("is already there", self.ok("init", self.GOOD, "--dry-run"))
+        self.assertIs(json.loads(self.ok("init", self.GOOD, "--json"))["new"], False)
+
+    def test_a_dry_run_of_a_folder_that_is_refused_is_refused(self):
+        self.stub.files.setdefault(self.rid, {})["/mine/letter.txt"] = b"x"
+        for extra in ((), ("--dry-run",)):
+            with self.subTest(extra=extra):
+                code, out, err = self.sf("init", "seafile://testlib/mine", *extra)
+                self.assertEqual(code, 1, out)
+                self.assertIn("is not a blob store", err)
+
+    def test_a_mistyped_address_is_noticed_and_the_advised_command_forgets_it(self):
+        self.ok("init", self.GOOD)
+        code, out, err = self.sf("init", self.TYPO)
+        self.assertEqual(code, 0, err)
+        self.assertIn("a new, empty store was made", out)
+        self.assertIn(f"this machine already has store testlib in this library ({self.GOOD})", err)
+        advised = re.findall(r"`sfblob (init --remove [^`]*)`", out)
+        self.assertEqual([shlex.split(x) for x in advised], [["init", "--remove", "--store", "testlib-fles"]], out)
+        before = self.in_the_library()
+        self.ok(*shlex.split(advised[0]))
+        self.assertEqual(self.known(), {"testlib": self.GOOD})
+        self.assertEqual(self.in_the_library(), before, "forgetting touches nothing in the library")
+        self.ok("ls")
+
+    def test_forgetting_takes_a_name_or_an_address_and_never_asks_the_server(self):
+        for argv in (("init", "--remove", "--store", "testlib-fles"), ("init", "--remove", "testlib-fles"), ("init", "--remove", self.TYPO), ("init", "--remove", self.TYPO + "/")):
+            with self.subTest(argv=argv):
+                self.ok("init", self.GOOD)
+                self.ok("init", self.TYPO)
+                real, self.machine.open_store = self.machine.open_store, lambda address: self.fail("forgetting opened the store: a wrong address could then not be forgotten")
+                requests = len(self.stub.log)
+                out = self.ok(*argv)
+                self.assertEqual(len(self.stub.log), requests)
+                self.machine.open_store = real
+                self.assertEqual(self.known(), {"testlib": self.GOOD})
+                self.assertIn("nothing in the library was changed", out)
+
+    def test_forgetting_needs_to_be_told_which_and_a_dry_run_forgets_nothing(self):
+        self.ok("init", self.GOOD)
+        self.ok("init", self.TYPO)
+        both = dict(self.known())
+        for argv, says in ((("init", "--remove"), "which store"), (("init", "--remove", "nope"), "no store"), (("init", "--remove", "testlib", "--store", "testlib-fles"), "not the same store"),
+                           (("init", "--remove", "--store", "nope"), "no store")):
+            with self.subTest(argv=argv):
+                code, out, err = self.sf(*argv)
+                self.assertNotEqual(code, 0, out)
+                self.assertIn(says, err)
+                self.assertEqual(self.known(), both)
+        self.assertIn("would forget", self.ok("init", "--remove", "testlib", "--dry-run"))
+        self.assertEqual(self.known(), both)
+
+    def test_another_spelling_of_the_address_is_the_same_store(self):
+        self.ok("init", self.GOOD)
+        for spelled in (self.GOOD + "/", "SEAFILE://testlib/files"):
+            with self.subTest(spelled=spelled):
+                self.assertIn("is already set up", self.ok("init", spelled))
+                self.assertEqual(self.known(), {"testlib": self.GOOD})
+
+    def test_the_options_every_command_has_work_before_and_after_it(self):
+        self.ok("init", self.GOOD)
+        self.ok("init", self.TYPO)
+        for argv in (("--store", "testlib", "ls"), ("ls", "--store", "testlib"), ("--store=testlib", "ls")):
+            with self.subTest(argv=argv):
+                self.assertIn("store testlib is empty", self.ok(*argv))
+        self.assertEqual(json.loads(self.ok("--json", "ls", "--store", "testlib"))["store"], "testlib")
+        self.assertIn("would forget", self.ok("--dry-run", "--store", "testlib", "init", "--remove"))
+        for argv in (("verify",), ("--store", "testlib", "verify"), ("--json", "--store=testlib", "gc")):
+            with self.subTest(argv=argv):
+                code, _out, err = self.sf(*argv)
+                self.assertEqual(code, 2)
+                self.assertIn("was removed in 0.12", err)
+
+    def test_the_which_store_hint_can_be_followed_in_either_place(self):
+        self.ok("init", self.GOOD)
+        self.ok("init", self.TYPO)
+        code, _out, err = self.sf("ls")
+        self.assertEqual(code, 1)
+        choice = shlex.split(re.findall(r"--store [\w-]+", err)[0])
+        self.ok(*choice, "ls")
+        self.ok("ls", *choice)
+
+
 class NobodyToAsk(unittest.TestCase):
     def test_an_end_of_input_is_a_no(self):
         """W361: Windows calls the NUL device a terminal, and the prompt ended in a traceback."""
