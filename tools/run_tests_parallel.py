@@ -319,7 +319,8 @@ def _like_a_fresh_machine(env: "dict[str, str]", home: Path) -> "dict[str, str]"
     for name in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_CONFIG_HOME"):
         env[name] = str(home)
     if sys.platform == "win32":
-        env["TEMP"] = env["TMP"] = _as_a_runner_names_it(home / "temporary files")
+        # One short-named folder beside the others, not one inside this worker's home: git stops at 260 characters of path.
+        env["TEMP"] = env["TMP"] = _as_a_runner_names_it(Path(tempfile.gettempdir()) / "runner-temp")
     return env
 
 
