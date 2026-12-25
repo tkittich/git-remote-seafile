@@ -725,7 +725,8 @@ A backup nobody has restored is a hope. The drill restores the newest snapshot
 `git fsck`, downloads a random sample of the payload (default 10 files, `all`
 for every one) and compares each with its SHA-256, then deletes the directory. It
 costs the vault's disk and download once, so run it monthly, not nightly; a
-failure keeps the directory for inspection and exits 1.
+failure exits 1 and keeps the directory for inspection, unless it came before the first
+file was written (nothing at the address, no such branch): then nothing is left.
 
 An interrupted run resumes: objects already uploaded are skipped, and the hash
 cache is saved about once a minute while a tree is hashed (and when an upload then

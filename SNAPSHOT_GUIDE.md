@@ -201,7 +201,8 @@ git seafile-snapshot restore \
 `restore` takes `--remote` (the vault to restore from) and `--into` (a new,
 empty directory); `--source` and `--vault` do not apply — the tree comes from
 the remote, and the guard refuses flags that would be ignored. `restore`
-clones `--no-checkout`, re-applies the settings above, then checks out — and
+clones `--no-checkout`, re-applies the settings above, then checks out — a run that stops before
+it wrote a file (nothing at that address, a mistyped `--ref` or `--only`) leaves no folder behind — and
 verifies the result on **every** run with
 
 ```bash

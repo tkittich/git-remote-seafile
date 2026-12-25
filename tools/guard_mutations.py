@@ -636,6 +636,11 @@ M = [
     ('git_remote_seafile/snapshot/gitrun.py', '        yield os.path.dirname(os.path.realpath(started))\n', '        pass\n', 'tests.test_snapshot_schedule.WhereTheHelperIs.test_a_link_is_followed_to_the_real_program', 'posix'),
     ('git_remote_seafile/snapshot/restore_run.py', '    if not _holds_snapshots(clone):', '    if False:', 'tests.test_snapshot_wrong_address.ARepositoryThatIsNoVault.test_a_drill_does_not_pass_on_it'),
     ('git_remote_seafile/snapshot/restore_run.py', '(_branch_named_by(into, ref) if ref else None) or ', '', 'tests.test_snapshot_wrong_address.ARepositoryThatIsNoVault.test_an_explicit_ref_may_name_any_branch_and_a_commit_before_it'),
+    ('git_remote_seafile/snapshot/restore_run.py', '    if not gitrun.git(into / ".git", None, ["for-each-ref", "--count=1"], cwd=into).stdout.strip():', '    if False:', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_every_command_says_so_and_leaves_no_folder'),
+    ('git_remote_seafile/snapshot/restore_run.py', '        if was_empty and _take_back(into, first_new):', '        if False:', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_a_mistyped_branch_ref_or_path_leaves_nothing_either'),
+    ('git_remote_seafile/snapshot/restore_run.py', 'if [entry.name for entry in into.iterdir()] not in ([], [".git"]):', 'if False:', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_a_folder_that_got_a_file_is_not_touched'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', '        if not history.tips:\n', '        if False:\n', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_every_command_says_so_and_leaves_no_folder'),
+    ('git_remote_seafile/snapshot/payload_gc_run.py', '        if not {"refs", "objects", "log"} & {', '        if False and {', 'tests.test_snapshot_wrong_address.NothingAtTheAddress.test_every_command_says_so_and_leaves_no_folder'),
 ]
 
 def main() -> None:

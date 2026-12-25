@@ -2,6 +2,7 @@ from __future__ import annotations
 
 
 import argparse
+import contextlib
 import os
 import re
 import shutil
@@ -462,6 +463,37 @@ def _resolve_assumed_branch(clone: Path, assumed: str, remote: str) -> str:
     )
 
 
+def _first_missing(path: Path) -> "Path | None":
+    """The topmost folder that creating *path* would make, ``None`` when it is there."""
+    missing = None
+    while not path.exists():
+        missing, path = path, path.parent
+    return missing
+
+
+def _take_back(into: Path, first_new: "Path | None") -> bool:
+    """Remove what a failed run made, when that is no more than the clone's ``.git`` and folders with nothing in them: True when nothing of it is left.
+
+    Only for an *into* that was missing or empty when the run began, so its ``.git`` is this run's.  A folder is removed only while empty.
+    """
+    if into.is_dir():
+        if [entry.name for entry in into.iterdir()] not in ([], [".git"]):
+            return False
+        try:
+            if (into / ".git").is_dir():
+                _remove_tree(into / ".git")
+        except OSError:
+            return False
+    folder = into
+    while first_new is not None:
+        with contextlib.suppress(OSError):          # not empty: somebody else put something there
+            folder.rmdir()
+        if folder == first_new:
+            break
+        folder = folder.parent
+    return True
+
+
 def restore(
     remote: str,
     into: Path,
@@ -480,7 +512,8 @@ def restore(
     not.  The failure says where the partial restore is and what to do: run it
     again when only large files are missing, otherwise delete it first.  It is not
     deleted for the user: a restore that failed its byte check is the evidence
-    worth looking at.
+    worth looking at.  One that failed before it wrote a single file (a mistyped
+    address, branch, ``--ref`` or ``--only``) is no evidence of anything, and leaves nothing.
     """
     from . import runreport
     runreport.RUN_FACTS.pop("left_out", None)          # of this restore, not of an earlier one in the same process
@@ -497,12 +530,15 @@ def restore(
         except common.SnapshotError as exc:
             raise common.SnapshotError(f"{exc}\n{again}") from exc
     was_empty = not into.exists() or not any(into.iterdir())
+    first_new = _first_missing(into)
     try:
         return _restore(remote, into, branch, ref, verify, branch_explicit, allow_low_disk,
                         payload_sample, only)
     except common.SnapshotError as exc:
         if resumable and payload_restore.pending_restore(into):
             raise common.SnapshotError(f"{exc}\n{again}") from exc
+        if was_empty and _take_back(into, first_new):
+            raise common.SnapshotError(f"{exc}\nNothing was written to {into}.") from exc
         if was_empty and into.exists() and any(into.iterdir()):
             raise common.SnapshotError(
                 f"{exc}\nThe partial restore was left in {into} for inspection; "
@@ -579,6 +615,9 @@ def _restore(
         raise common.SnapshotError(
             f"clone failed (rc={proc.returncode})\n{proc.stdout.strip()}"
         )
+
+    if not gitrun.git(into / ".git", None, ["for-each-ref", "--count=1"], cwd=into).stdout.strip():
+        raise common.SnapshotError(remote_ops.nothing_at(remote))          # git clones nothing with a warning and exit 0
 
     vault_store.ensure_byte_exact(into, into / ".git")
     gitrun._run(["git", "-C", str(into), "config", remote_ops._RESTORED_MARK, "true"])
@@ -776,8 +815,13 @@ def restore_drill(
         raise
     started = time.monotonic()
     print(f"restore drill: restoring into {into} (removed afterwards)", flush=True)
-    partial = restore(remote, into, branch, ref, verify=True, branch_explicit=branch_explicit,
-                      allow_low_disk=allow_low_disk, payload_sample=sample)
+    try:
+        partial = restore(remote, into, branch, ref, verify=True, branch_explicit=branch_explicit,
+                          allow_low_disk=allow_low_disk, payload_sample=sample)
+    except common.SnapshotError:
+        with contextlib.suppress(OSError):          # goes only while empty: a restore that wrote something is kept
+            scratch.rmdir()
+        raise
     seconds = time.monotonic() - started
     _remove_tree(scratch)
     verdict = ("what this machine can hold restores byte-exact, NOT every file or name (see above)" if partial

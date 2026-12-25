@@ -352,7 +352,7 @@ def payload_verify(
     remote: str, vault: Path | None, *, count: str, allow_low_disk: bool = False
 ) -> int:
     """Download a sample of the newest snapshot's objects and check their SHA-256."""
-    from . import runreport
+    from . import remote_ops, runreport
     from . import payload_restore
     library, base, server_url = payload_upload.payload_location(remote)
     client = payload_upload._api(lambda: payload_upload._open_client(server_url), "opening the Seafile client")
@@ -364,6 +364,8 @@ def payload_verify(
     history = _hashes_in_history(remote, vault, 1, want_lost=False, newest=True, wanted=wanted)
     sizes, manifests = history.hashes, history.manifests
     if manifests == 0:
+        if not history.tips:
+            raise common.SnapshotError(remote_ops.nothing_at(remote))
         raise common.SnapshotError("found no payload manifest in the newest snapshot of the remote")
     shas = sorted(sizes)
     chosen = shas if count == "all" else sorted(random.sample(shas, min(int(count), len(shas))))
@@ -489,6 +491,10 @@ def payload_gc(
 
     from git_remote_seafile import lists2, payload2, repolog
     head = payload_upload._api(lambda: repolog.writer_head(client, rid, repo_path), "reading the repository's log")
+    if head is None:
+        there = payload_upload._api(lambda: client.list_dir_checked(rid, repo_path, fresh=True), "looking for the repository")
+        if not {"refs", "objects", "log"} & {entry.get("name") for entry in there or ()}:          # no folder, or no repository in it: nothing to upgrade
+            raise common.SnapshotError(remote_ops.nothing_at(remote))
     if head is None or head.seq < 0:
         raise common.SnapshotError(
             "this vault's repository is not in the 0.12 format, so its large files are not cleaned up through the log: run "

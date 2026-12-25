@@ -5,11 +5,13 @@ from __future__ import annotations
 import pathlib
 import subprocess
 import sys
+import tempfile
 import unittest
+import unittest.mock
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 
-from test_snapshot_payload import _git  # noqa: E402
+from test_snapshot_payload import _git, _PayloadFixture, snap  # noqa: E402
 from test_snapshot_tool import _SnapshotFixture  # noqa: E402
 
 
@@ -75,6 +77,66 @@ class AVaultWhoseBranchHasAnotherName(_SnapshotFixture):
         subprocess.run(["git", "push", "-q", str(self.remote), "nightly"], cwd=self.code, check=True, capture_output=True)
         rc, out, err = self.run_tool("drill", "--remote", self.remote)
         self.assertEqual(rc, 0, out + err)
+
+
+class NothingAtTheAddress(_PayloadFixture):
+    """A typing mistake in the address: git clones "an empty repository" with exit 0, and the run went on with it."""
+
+    def setUp(self):
+        super().setUp()
+        self.typo = "seafile://testlib/pvualt"
+        self.scratch = self.case / "tmp"
+        self.scratch.mkdir()
+
+    def run_there(self, *command: object) -> tuple[int, str, str]:
+        with unittest.mock.patch.object(tempfile, "tempdir", str(self.scratch)):
+            return self.run_tool(*command, "--remote", self.typo)
+
+    def test_every_command_says_so_and_leaves_no_folder(self):
+        into = self.case / "new" / "deeper" / "back"
+        for command in (("restore", "--into", into), ("restore", "--into", into, "--ref", "snapshot~1"), ("restore", "--into", into, "--branch", "x"),
+                        ("drill",), ("payload", "verify"), ("payload", "gc")):
+            with self.subTest(command=command):
+                rc, out, err = self.run_there(*command)
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn(f"nothing is at {self.typo}", err)
+                self.assertNotIn("upgrade", err)
+                self.assertEqual(list(self.scratch.iterdir()), [])
+                self.assertFalse((self.case / "new").exists())
+        self.assertEqual([k for k in self.server_files() if "pvualt" in k], [])
+
+    def test_the_command_it_advises_shows_the_right_address(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        rc, out, err = self.run_tool("status", "--source", self.src, "--vault", self.vault)
+        self.assertEqual(rc, 0, out + err)
+        self.assertIn(self.remote, out)
+
+    def test_an_empty_folder_that_was_there_stays_and_can_be_used_again(self):
+        into = self.case / "mine"
+        into.mkdir()
+        self.assertEqual(self.run_there("restore", "--into", into)[0], 1)
+        self.assertEqual(list(into.iterdir()), [])
+        self.assertEqual(self.snapshot()[0], 0)
+        rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", into)
+        self.assertEqual(rc, 0, out + err)
+
+    def test_a_mistyped_branch_ref_or_path_leaves_nothing_either(self):
+        self.assertEqual(self.snapshot()[0], 0)
+        for option in (("--branch", "snapshto"), ("--ref", "no-such-tag"), ("--only", "no-such-file")):
+            with self.subTest(option=option):
+                into = self.case / "back"
+                rc, out, err = self.run_tool("restore", "--remote", self.remote, "--into", into, *option)
+                self.assertEqual(rc, 1, out + err)
+                self.assertIn(f"Nothing was written to {into}", err)
+                self.assertFalse(into.exists())
+
+    def test_a_folder_that_got_a_file_is_not_touched(self):
+        into = self.case / "new" / "back"
+        (into / ".git").mkdir(parents=True)
+        (into / "kept.txt").write_bytes(b"x")
+        self.assertFalse(snap.restore_run._take_back(into, self.case / "new"))
+        self.assertTrue((into / ".git").is_dir())
+        self.assertTrue((into / "kept.txt").is_file())
 
 
 if __name__ == "__main__":

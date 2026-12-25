@@ -83,6 +83,12 @@ def same_place(a: str, b: str) -> bool:
 _RESTORED_MARK = "seafilesnapshot.restored"
 
 
+def nothing_at(remote: str) -> str:
+    """What is said of an address with no branch or tag, which is what a mistyped one looks like."""
+    return (f"nothing is at {remote}: there is no repository there, or an empty one. Check the library and the path for a typing "
+            "mistake; `git seafile-snapshot status`, run in the source folder, shows the address its vault pushes to")
+
+
 def is_restored_snapshot(source: Path) -> bool:
     """True when the source's own ``.git`` is the clone ``--restore`` made: marked, or (restored by an
     older version) its commit holds the tool's own folder."""
