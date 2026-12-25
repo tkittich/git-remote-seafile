@@ -496,7 +496,3 @@ class Housekeeper:
                         "last_space_back": last if space and last is not None else None,
                         "objects": len(listed), "bytes": sum(sizes[h] for h in listed)})
         return out
-
-    def raise_if_refused(self, report: Report) -> None:
-        if report.refused:
-            raise StoreError(report.refused)

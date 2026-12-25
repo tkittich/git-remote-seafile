@@ -55,7 +55,7 @@ M = [
     # round 7, from Gemini, DeepSeek and Qwen
     (B + "store.py", "        # one byte long is a CR, which is JSON whitespace and reads fine; anything that does not parse fails here.\n        self._read_marker()", "        # one byte long is a CR, which is JSON whitespace and reads fine; anything that does not parse fails here.\n        pass", T + "PutGuardTests.test_a_marker_that_is_not_a_marker_when_read_back_is_refused"),
     (B + "store.py", "        # one byte long is a CR, which is JSON whitespace and reads fine; anything that does not parse fails here.\n        self._read_marker()", "        if self.client.get_file_bytes(self.repo_id, f\"{self.root}/{MARKER}\") != body:\n            raise StoreError(\"did not read back\")", T + "PutGuardTests.test_two_first_puts_both_succeed_and_the_winners_marker_stays", "error_ok"),
-    (B + "store.py", "            self._refuse_unfit_root(entries, names)          # what the real put would refuse", "            pass          # what the real put would refuse", T + "DryRunRefusalTests"),
+    (B + "store.py", "            self._refuse_unfit_root(entries, names)\n            self._write_marker()", "            self._write_marker()", T + "UnfitRootTests"),
     ('git_remote_seafile/blob/store.py', '                    if not place_new(stage, destination):\n                        raise DestinationExists(f"{destination} already exists; get does not overwrite")', '                    os.replace(stage, destination)', 'tests.test_blob_round6b.FetchTests.test_get_to_that_loses_a_race_for_the_name_keeps_the_other_file', 'error_ok'),
     (B + "gcreport.py", "or not _FANOUT.fullmatch(fan_name):", "or len(fan_name) != 2:", T + "ReportAndPinRoundSevenTests.test_the_markers_copy_a_pin_comment_and_a_wrong_fanout_name"),
     (B + "gcreport.py", "elif _TEMPORARY.fullmatch(name) and name.startswith(fan_name):", "elif _TEMPORARY.fullmatch(name):", T + "ReportAndPinRoundSevenTests.test_the_markers_copy_a_pin_comment_and_a_wrong_fanout_name"),
@@ -67,7 +67,6 @@ M = [
     ("git_remote_seafile/client.py", "                if not unchanged:\n                    file_resp.close()", "                if False:\n                    file_resp.close()", "tests.test_client_resume.ResumeTests.test_a_partial_that_changes_while_the_request_runs_is_not_appended_to"),
     # round 8 (Opus)
     (B + "store.py", "            if not isinstance(value, list) or not all(isinstance(name, str) for name in value):", "            if False:", T + "RoundSevenTests.test_a_feature_value_that_is_not_a_list_of_names_refuses_the_store"),
-    (B + "store.py", "            self.check_root(create=False)          # reads the marker: a store this version may not write is refused here too\n            self.require_writable()", "            pass", T + "RoundSevenTests.test_a_dry_run_into_a_read_only_store_is_refused"),
     ("tools/gates.py", "            if reached & _blob_imports(root):\n                modules.update(_blob_tests(root))", "            pass", T + "GatesMappingTests"),
     # round 8, batch 2 (DeepSeek, Gemini)
     ("git_remote_seafile/client.py", " or folder != asked:", ":", T + "LandingNameTests.test_a_landing_that_is_not_a_plain_name_is_refused"),

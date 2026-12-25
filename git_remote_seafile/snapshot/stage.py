@@ -655,39 +655,6 @@ def source_tracked_paths(source: Path) -> list[str]:
     return list(dict.fromkeys([p for p in said.split("\0") if p] + embedded.embedded_tracked_paths(source) + embedded.embedded_tracked_paths_walk(source)))
 
 
-def find_virtualenvs(source: Path, excludes: list[str]) -> list[str]:
-    """Directories under *source* that are Python virtualenvs, as index-style paths.
-
-    A virtualenv is a directory holding ``pyvenv.cfg``; the name says nothing
-    (``.venv-audit``, ``env``, ``py312``).  The walk does not descend into one, into
-    ``.git``, into anything *excludes* already covers, or through a Windows
-    junction (git does not follow it either).  The source's own ``pyvenv.cfg`` is
-    not a virtualenv *inside* it, so the root is never reported.
-    """
-    from . import payload_restore
-    found: list[str] = []
-    root = str(source)
-    for dirpath, dirnames, filenames in payload_restore.walk_long(root):
-        rel = payload_restore.below(dirpath, root).replace(os.sep, "/")
-        if rel != "." and "pyvenv.cfg" in filenames:
-            found.append(rel)
-            dirnames[:] = []
-            continue
-        keep = []
-        for name in dirnames:
-            child = name if rel == "." else f"{rel}/{name}"
-            if name == ".git" or is_left_out(child, excludes):
-                continue
-            try:
-                if getattr(os.lstat(payload_restore.extended_path(Path(dirpath, name))), "st_file_attributes", 0) & 0x400:
-                    continue
-            except OSError:
-                continue  # vanished between the listing and the stat; not a venv either way
-            keep.append(name)
-        dirnames[:] = keep
-    return sorted(found)
-
-
 def excluded_summary(excluded: list[str], excludes: "list[str] | tuple[str, ...]" = (),
                      limit: int = 30) -> str:
     """What an exclude left out, by name: a count, then each excluded directory with its files.

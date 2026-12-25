@@ -7,7 +7,7 @@ import os
 import sys
 import time
 from pathlib import Path
-from typing import Any, NamedTuple
+from typing import Any
 
 from . import fence2, push2, remote2
 from .config import RemoteConfig
@@ -89,13 +89,6 @@ _IGNORED_REQUESTS = {
 }
 
 
-#: A deletion of a ref that no longer holds what ``list`` showed git.
-_REF_MOVED = (
-    "the ref changed since this push listed it (now {now}); fetch, "
-    "look at what was added, and delete it again if you still mean to"
-)
-
-
 def _proto_error(dst: str, message: object) -> None:
     """Report one failure to git as ``error <dst> <message>``.
 
@@ -159,35 +152,6 @@ def _destination_error(dst: str) -> str | None:
 
 #: How many times a refused upload halves the pack cap before the push gives up.
 MAX_PACK_SPLITS = 6
-
-
-class _PackListingFailed(Exception):
-    """The listing that verifies an upload could not be read: that proves nothing."""
-
-
-class _PackVerifyFailed(RuntimeError):
-    """The listing was read and some names are missing or at the wrong size.  *wrong* are the ones it **showed** at another size; only those are proved bad."""
-
-    def __init__(self, message: str, wrong: set[str], unlisted: "set[str] | None" = None) -> None:
-        super().__init__(message)
-        self.wrong, self.unlisted = wrong, unlisted or set()
-
-
-class _UploadRefused(Exception):
-    """The server refused a pack's size; carries what to split by and the original error."""
-
-    def __init__(self, size: int, status: str, cause: BaseException) -> None:
-        super().__init__(str(cause))
-        self.size, self.status, self.cause = size, status, cause
-
-
-class _PendingUpdate(NamedTuple):
-    """A ref update that passed its checks and is waiting for the pack."""
-
-    dst: str
-    local_sha: str
-    expected: str | None
-    force: bool
 
 
 _FOUR_GIB = 4 * 1024**3
@@ -276,10 +240,6 @@ class RemoteHelper:
     unreadable_lease: str | None = None
     #: Options already reported as ignored (git sends some twice).  Replaced, never mutated.
     _said_ignored: frozenset[str] = frozenset()
-    #: Hash width (40 or 64) of the refs already on the remote, probed at most
-    #: once per push under the lock; ``None`` is "no ref to read" or "could not
-    #: tell", and the string ``"unprobed"`` is "not asked yet".  Reset per push.
-    _remote_width: "int | None | str" = "unprobed"
     #: The repository log's head once ``list`` has read it; ``None`` for a repository in format 1 (DESIGN_0.12_REDESIGN.md 3.1).
     #: Class defaults, because several tests build a helper without ``__init__``.
     _log: "repolog.Head | None" = None
@@ -301,8 +261,6 @@ class RemoteHelper:
         self.atomic = False
         #: ``option push-option seafile-payload-index=...`` values of this push (see ``payload2.PUSH_OPTION``).
         self.push_options: list[str] = []
-        #: ``(risk,)`` once :meth:`_risk_of_unseen_refs` has asked; ``None`` before.
-        self._history_risk: tuple[str | None] | None = None
         self._refs_cache: dict[str, str] = {}  # refname -> sha1
         self._unreadable_refs: list[str] = []  # listed refs a listing could not read (AA39)
 
@@ -328,20 +286,6 @@ class RemoteHelper:
         """Combine repo_path with relative subpath."""
         clean_rel = rel_path.strip("/")
         return f"{self.repo_path}/{clean_rel}".rstrip("/")
-
-    def _risk_of_unseen_refs(self) -> str | None:
-        """Why this account may not see every ref (a Pro non-owner), asked once per session.
-
-        A failed question is a risk, not an absence of one: "cannot tell" must not switch off
-        a guard that exists for the case where the answer matters.
-        """
-        if self._history_risk is None:
-            try:
-                risk = self.client.hidden_history_risk(self.repo_id)
-            except Exception as ex:
-                risk = f"could not ask the server who owns this library ({_flatten(ex)})"
-            self._history_risk = (risk if isinstance(risk, str) and risk else None,)
-        return self._history_risk[0]
 
     def _warn_if_made_anew(self) -> None:
         """A push to a path that holds nothing while this clone tracks its branches."""
@@ -406,65 +350,6 @@ class RemoteHelper:
             "account: it would delete them here too.\n"
         )
         sys.stderr.flush()
-
-    def _remote_hash_width(self, this_ref: str | None) -> int | None:
-        """40 or 64 from the refs the remote holds *now*; ``None`` when there are none to read.
-
-        The ref being pushed answers it for free when it exists.  Otherwise the
-        first readable ref in the allowed namespaces does, probed once per push.
-        A listing that fails is "cannot tell", not a refusal: the pushes behind
-        it go through the same listing and fail loudly if the server is down.
-        """
-        if isinstance(this_ref, str) and HEX_SHA_RE.fullmatch(this_ref):
-            return len(this_ref)
-        if self._remote_width != "unprobed":
-            return self._remote_width  # type: ignore[return-value]
-        width: int | None = None
-        try:
-            stack = [self._full_path(ns) for ns in reversed(REF_NAMESPACES)]
-            listings = 0
-            while stack and width is None and listings < 64:
-                path = stack.pop()
-                listings += 1
-                for entry in self.client.list_dir(self.repo_id, path):
-                    if not isinstance(entry, dict):
-                        continue
-                    name, kind = str(entry.get("name", "")), entry.get("type")
-                    if kind == "dir":
-                        stack.append(f"{path}/{name}")
-                    elif kind == "file" and not is_conflict_copy(name):
-                        sha = self.client.get_file_text(self.repo_id, f"{path}/{name}")
-                        if isinstance(sha, str) and HEX_SHA_RE.fullmatch(sha.strip()):
-                            width = len(sha.strip())
-                            break
-        except Exception:
-            width = None
-        if width is None:
-            width = self._pack_hash_width()
-        self._remote_width = width
-        return width
-
-    def _pack_hash_width(self) -> int | None:
-        """40 or 64 from the pack names when no ref answers; 0 when both are there.
-
-        A remote whose refs were all deleted still holds its packs, and it is not an
-        empty remote: a push of the other format then wrote 40-hex packs and refs
-        beside 64-hex ones, and gc and every clone failed (review 06cc623, gemini B3).
-        """
-        from .scratch import _PACK_HASH_RE
-
-        try:
-            entries = self.client.list_dir(self.repo_id, self._full_path("objects/pack"))
-        except Exception:
-            return None
-        widths = {
-            len(m.group(1))
-            for entry in entries if isinstance(entry, dict)
-            for m in [_PACK_HASH_RE.search(str(entry.get("name", "")))] if m
-        }
-        if len(widths) > 1:
-            return 0
-        return widths.pop() if widths else None
 
     def _detect_remote_object_format(self, discovered_refs: list[tuple[str, str]]) -> str:
         """Return "sha1" or "sha256" from a non-empty ref listing.

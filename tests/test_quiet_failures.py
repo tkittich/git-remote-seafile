@@ -60,8 +60,6 @@ REVIEWED: dict[tuple[str, str], tuple[int, str]] = {
     ("git_util.py", "sweep_stale_scratch"): (1, CLEANUP),
     ("helper.py", "_notice_due"): (2, "a notice is shown again rather than not at all"),
     ("helper.py", "_objects_present"): (1, SAFER),
-    ("helper.py", "_pack_hash_width"): (1, SAFER),
-    ("helper.py", "_remote_hash_width"): (1, SAFER),
     ("helper.py", "_warn_without_history"): (1, ADVICE),
     ("helper.py", "cmd_fetch"): (1, FALLBACK),
     ("lfs.py", "__init__"): (1, FALLBACK),

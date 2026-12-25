@@ -11,7 +11,6 @@ and deletes them in the same run).  A finished run's two files are removed once 
 from __future__ import annotations
 
 import json
-import os
 import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -32,10 +31,6 @@ class Run:
     name: str
     started: "int | None"          # the listed mtime of ``<run>.json``
     finished: "int | None"         # the listed mtime of ``<run>.done``; ``None``: it died, or it is still going
-
-
-def new_run_name() -> str:
-    return os.urandom(8).hex()
 
 
 def _folder(store: "Store") -> str:

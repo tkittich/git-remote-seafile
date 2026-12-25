@@ -249,36 +249,6 @@ class CacheTests(unittest.TestCase):
             self.cache.path_of(refs.parse(f"sha256:{SHA[:8]}"))
 
 
-class ProgressTests(unittest.TestCase):
-    def test_nothing_is_drawn_unless_standard_error_is_a_terminal_or_it_is_asked_for(self):
-        import io
-        from git_remote_seafile.blob.progress import Progress
-        pipe = io.StringIO()
-        Progress("uploaded", pipe)(5, 10)
-        self.assertEqual(pipe.getvalue(), "")
-        shown = io.StringIO()
-        bar = Progress("uploaded", shown, enabled=True, interval=0)
-        bar(5, 10)
-        bar(10, 10)
-        bar.finish()
-        text = shown.getvalue()
-        self.assertIn("5 B of 10 B uploaded (50%)", text)
-        self.assertIn("(100%)", text)
-        self.assertTrue(text.endswith("\r"))          # the line is wiped before the answer
-
-    def test_a_redraw_is_throttled_but_the_last_update_is_always_drawn(self):
-        import io
-        from git_remote_seafile.blob.progress import Progress
-        now = [0.0]
-        out = io.StringIO()
-        bar = Progress("downloaded", out, enabled=True, interval=1.0, clock=lambda: now[0])
-        for done in (1, 2, 3):
-            now[0] += 0.1
-            bar(done, 10)
-        bar(10, 10)
-        self.assertEqual(out.getvalue().count("progress:"), 2)
-
-
 class FetchLockTests(unittest.TestCase):
     """The lock that makes one fetch of an object at a time across processes (RESUME.md D4)."""
 

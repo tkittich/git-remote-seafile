@@ -212,13 +212,6 @@ def _sample_ratio(path: Path, size: int) -> float | None:
     return comp / raw if raw > 0 else None
 
 
-def _incompressible(path: Path, size: int, ratio: float = _AUTO_INCOMPRESSIBLE) -> bool:
-    """Whether a sample of *path* keeps at least *ratio* of its size under deflate
-    (``--payload-auto-ratio``; 0.9 unless tuned)."""
-    measured = _sample_ratio(path, size)
-    return measured is not None and measured >= ratio
-
-
 def new_survey() -> dict[str, Any]:
     """An empty record for :func:`find_payload_files`: ``small`` and ``big`` are
     ``[count, bytes]``; ``mid`` is ``(size, sample ratio, path)`` per 4-64 MiB file."""

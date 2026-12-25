@@ -305,9 +305,6 @@ class Store:
 
     # -- the marker (D2) --------------------------------------------------------------------------------------
 
-    def _marker_names(self, entries: "list[dict[str, Any]]") -> "list[str]":
-        return [str(e.get("name")) for e in entries if str(e.get("name", "")) == MARKER]
-
     def check_root(self, *, create: bool, known: bool = False) -> None:
         """A root is used only when it carries a store's marker; ``put`` may adopt an empty or missing folder."""
         if self._marker_checked:
@@ -335,8 +332,7 @@ class Store:
     def _refuse_unfit_root(self, entries: "list[dict[str, Any]]", names: "set[str]") -> None:
         """Every reason (STORE.md D2) a folder with no marker may not become a store; changes nothing.
 
-        ``check_root`` calls it before writing the marker and ``would_put`` (``put --dry-run``) calls it so that a dry
-        run refuses what the real run refuses.
+        ``check_root`` calls it before writing the marker.
         """
         holds_git = sorted(names & _GIT_ENTRIES)
         if holds_git:
@@ -614,23 +610,6 @@ class Store:
                 self._drop(directory, temp)
                 raise
         raise AssertionError("unreachable")
-
-    def would_put(self, path: Path) -> Put:
-        """What ``put`` would do, changing nothing (not even the marker): ``uploaded`` says it would upload."""
-        try:
-            hex_digest, size = _sha256_and_size(path)
-        except OSError as exc:
-            raise StoreError(f"cannot read {path}: {exc}") from None
-        ref = refs.full(f"sha256:{hex_digest}")
-        entries = self._list(self.root)
-        names = {str(e.get("name", "")) for e in entries}
-        if MARKER not in names:
-            self._refuse_unfit_root(entries, names)          # what the real put would refuse, said without writing
-        else:
-            self.check_root(create=False)          # reads the marker: a store this version may not write is refused here too
-            self.require_writable()
-        have = self._listed_size(ref) if MARKER in names else None
-        return Put(ref, size, uploaded=have != size)
 
     def _listed_size(self, ref: refs.Ref, *, fresh: bool = False) -> "int | None":
         """The listed size of an object, or ``None``.  ``fresh=False`` may answer from a listing up to

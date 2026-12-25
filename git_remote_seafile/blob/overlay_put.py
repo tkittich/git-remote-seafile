@@ -1034,6 +1034,3 @@ class OverlayWriter:
     def layer_obj(self, seq: int, parents: "list[str]", expires: int, complete: "list[str]", tree: "dict[str, Any]") -> "dict[str, Any]":
         return {"v": 1, "kind": "layer", "seq": seq, "parents": sorted(parents), "expires": expires, "machine": self.machine,
                 "complete": sorted(complete), "links": {"skipped": list(getattr(self, "_skipped", [])), "followed": []}, "tree": tree}
-
-    def write_layer(self, seq: int, parents: "list[str]", expires: int, complete: "list[str]", tree: "dict[str, Any]") -> Written:
-        return self.write_record("layer", self.layer_obj(seq, parents, expires, complete, tree))

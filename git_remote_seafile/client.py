@@ -419,14 +419,6 @@ UPLOAD_LINK_REFRESHES = 8
 #: whole timeout per chunk.  A server set to a shorter lifetime is caught by the failure path instead.
 UPLOAD_LINK_MAX_AGE = 2700.0
 
-#: How long a ref-sized write (a 41-byte file under the lock, behind a fence that
-#: proved ownership moments before) waits for the server's reply.  The 600 s above
-#: is for a multi-gigabyte upload; applied to a ref it widened the gap between the
-#: fence and the write to minutes, and a resend after a timeout could land after
-#: a competitor's write.  A server that has not answered a 41-byte write in this
-#: long is not going to be waited on; the caller reports the ref as unknown.
-REF_WRITE_READ_TIMEOUT_SECONDS = 20
-
 
 def _leave_the_request_alone(request: Any) -> Any:
     """An ``auth`` that changes nothing: its being set keeps requests from reading ``.netrc``."""

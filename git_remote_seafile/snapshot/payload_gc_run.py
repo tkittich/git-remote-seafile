@@ -25,33 +25,6 @@ from . import payload_upload
 from . import vault_store
 
 
-# -- Payload retention (0.12) ---------------------------------------------------
-#
-# A snapshot run never deletes an object, and neither does this command: it takes
-# unused objects out of use through the repository's log, in one entry, and `gc`
-# deletes the files a month later (3.4 and 3.6 of DESIGN_0.12_REDESIGN.md).  It is
-# built around the one way it could lose data: an object that *looks* unreferenced
-# because the reader did not see every manifest that names it, or because a run that
-# is about to name it has not pushed yet.
-#
-# 1. **One entry, checked against its parent.**  The new index, the *removed* list
-#    and the *replaced* list are written and read back before the entry that names
-#    them.  If the parent's refs, indexes or lost record differ from what the run
-#    read, a push landed meanwhile: it stops and says to run again.
-# 2. **A month.**  Nothing is deleted by this command.  A retired name is still on
-#    the server, so a restore (and a writer's recovery) can use it.
-# 3. **Every manifest.**  It reads the manifest of every commit reachable from
-#    every ref of the remote -- and of the local vault, whose un-pushed snapshots
-#    may name objects already uploaded.  A manifest it cannot read, or whose
-#    format it does not know, stops it.
-# 4. **No refs it cannot see.**  A conflict copy or numbered copy of a ref would
-#    hide a snapshot, so their presence stops it.
-# 5. **Only listed names.**  An upload no index lists is a run still working, or a
-#    killed one's; it is left alone (`gc`'s sweep takes it below the floor).
-#
-_OBJECT_NAME = re.compile(r"^[0-9a-f]{64}$")
-
-
 #: ``<ref>=<id>`` as a refusal prints it (``--payload-accept-rewrite``).
 _ACCEPT_VALUE = re.compile(r"^(refs/.+)=([0-9a-f]{12,64})$")
 

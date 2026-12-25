@@ -3586,20 +3586,20 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
             return time.time_ns() - 7200 * 1_000_000_000
 
         self.assertEqual(
-            snap.fs_clock_offset_ns(self.case, is_network=lambda _p: False, probe=probe), 0
+            snap.fs_clock_probe(self.case, is_network=lambda _p: False, probe=probe)[0], 0
         )
         self.assertEqual(calls, [])
-        off = snap.fs_clock_offset_ns(self.case, is_network=lambda _p: True, probe=probe)
+        off = snap.fs_clock_probe(self.case, is_network=lambda _p: True, probe=probe)[0]
         self.assertLess(abs(off + 7200 * 1_000_000_000), 2_000_000_000)
-        near = snap.fs_clock_offset_ns(
+        near = snap.fs_clock_probe(
             self.case, is_network=lambda _p: True, probe=lambda _d: time.time_ns() + 1_000_000_000
-        )
+        )[0]
         self.assertEqual(near, 0)  # a second is a round trip, not a skewed clock
         buf = io.StringIO()
         with contextlib.redirect_stdout(buf):
-            unknown = snap.fs_clock_offset_ns(
+            unknown = snap.fs_clock_probe(
                 self.case, is_network=lambda _p: True, probe=lambda _d: None
-            )
+            )[0]
         self.assertEqual(unknown, 0)
         self.assertIn("could not be measured", buf.getvalue())
 
@@ -3664,11 +3664,11 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         def behind(seconds):
             return lambda _d: time.time_ns() - int(seconds * 1_000_000_000)
 
-        off = snap.fs_clock_offset_ns(self.case, is_network=lambda _p: True, probe=behind(4))
+        off = snap.fs_clock_probe(self.case, is_network=lambda _p: True, probe=behind(4))[0]
         self.assertLess(off, -3_000_000_000, "a 4 s skew was swallowed as noise")
-        ahead = snap.fs_clock_offset_ns(
+        ahead = snap.fs_clock_probe(
             self.case, is_network=lambda _p: True, probe=lambda _d: time.time_ns() + 3_000_000_000
-        )
+        )[0]
         self.assertEqual(ahead, 0)  # ahead is the safe side: it only costs a rehash
 
     def test_names_hfs_ignores_cannot_smuggle_a_dot_git(self):
@@ -3720,7 +3720,7 @@ class PayloadRememberVerifyViewAndClockTests(_PayloadFixture):
         self.assertIn("seafile:// remote", err)
 
     def test_a_preview_does_not_write_a_probe_file_into_the_source(self):
-        with unittest.mock.patch.object(snap.payload_manifest, "fs_clock_offset_ns", return_value=0) as offset:
+        with unittest.mock.patch.object(snap.payload_manifest, "fs_clock_probe", return_value=(0, False)) as offset:
             rc, out, err = self.bare("--dry-run")
         self.assertEqual(rc, 0, out + err)
         offset.assert_not_called()

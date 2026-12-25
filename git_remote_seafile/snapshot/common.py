@@ -19,11 +19,6 @@ RECOMMENDED_EXCLUDES = (
     "build",
 )
 
-# Settings a run remembers in the vault, so a bare re-run repeats the last one.
-# ``source`` is recorded too, and a mismatch is refused (``remembered_settings``)
-# -- the vault names, and belongs to, exactly one source directory.
-_REMEMBERED_KEYS = ("source", "remote", "coderemote", "excludes", "branch")
-
 
 class SnapshotError(RuntimeError):
     """A failure the operator can act on."""

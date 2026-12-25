@@ -83,24 +83,6 @@ def detect_object_format(pack_names: list[str]) -> str:
     return "sha1"
 
 
-def describe_size_delta(saved_kb: int) -> str:
-    """Phrase a compaction's size change, including the negative case.
-
-    Consolidating packfiles usually shrinks a repository, but not always:
-    repacking can produce a slightly *larger* pack when the originals were
-    already tightly packed, or when the new pack happens to delta less well.
-    The delta is reported as a signed number because that is the honest value,
-    but printing it raw produced ``(saved -12.0 KiB)`` -- which reads like a bug,
-    and calls a growth a saving.  So the negative case says what happened.
-    """
-    if saved_kb < 0:
-        return (
-            f"grew by ~{format_bytes(abs(saved_kb) * 1024)} "
-            "(repacking can do this when the existing packs were already tight)"
-        )
-    return f"saved ~{format_bytes(saved_kb * 1024)}"
-
-
 def fetch_and_verify_pack_pair(
     client: SeafileClient,
     repo_id: str,

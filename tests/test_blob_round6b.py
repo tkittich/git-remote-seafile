@@ -163,10 +163,10 @@ class PutGuardTests(StoreCase):
             self.store.put(self.source, pin="ls")
         self.assertEqual(self.files(), {})
 
-    def test_a_dry_run_into_a_vault_is_refused(self):
+    def test_a_vault_is_not_adopted_as_a_store(self):
         self.stub.files.setdefault(self.rid, {})[f"{ROOT}/refs/heads/main"] = b"x"
         with self.assertRaises(store.StoreError):
-            self.store.would_put(self.source)
+            self.store.check_root(create=True)
 
     def test_a_short_reference_does_not_match_a_folder_named_like_an_object(self):
         self.store.put(self.source)
@@ -611,10 +611,11 @@ class RoundSevenTests(StoreCase):
                 other.exists(self.ref())
             self.assertIn("cannot read", str(caught.exception))
 
-    def test_a_dry_run_into_a_read_only_store_is_refused(self):
+    def test_a_read_only_store_takes_no_write(self):
         other = self._marker(ro_compat=["tombstones"])
         with self.assertRaises(store.StoreError):
-            other.would_put(self.source)
+            other.check_root(create=False)
+            other.require_writable()
 
     def test_an_unknown_compat_feature_is_ignored(self):
         other = self._marker(compat=["hint"])
@@ -667,32 +668,28 @@ class RecordRoundSevenTests(unittest.TestCase):
         self.assertIn("newer sfblob", str(caught.exception))
 
 
-class DryRunRefusalTests(StoreCase):
-    """A dry run refuses what the real run refuses (Gemini, DeepSeek and Qwen found three holes in the first fix)."""
+class UnfitRootTests(StoreCase):
+    """A folder that may not become a store (Gemini, DeepSeek and Qwen found three holes in the first fix)."""
 
     def test_under_a_vault_two_levels_up(self):
         self.stub.files.setdefault(self.rid, {})["/vault/refs/heads/main"] = b"x"
         with self.assertRaises(store.StoreError):
-            self.make("/vault/store").would_put(self.source)
+            self.make("/vault/store").check_root(create=True)
 
     def test_under_the_view_folder_of_a_vault(self):
         self.stub.files.setdefault(self.rid, {})["/vault/refs/heads/main"] = b"x"
         with self.assertRaises(store.StoreError):
-            self.make("/vault-view/store").would_put(self.source)
+            self.make("/vault-view/store").check_root(create=True)
 
     def test_in_a_folder_that_is_not_empty_and_not_a_store(self):
         self.stub.files.setdefault(self.rid, {})[f"{ROOT}/somebody-elses.txt"] = b"x"
         with self.assertRaises(store.StoreError):
-            self.store.would_put(self.source)
+            self.store.check_root(create=True)
 
     def test_inside_another_store(self):
         self.store.put(self.source)
         with self.assertRaises(store.StoreError):
-            self.make(f"{ROOT}/inner").would_put(self.source)
-
-    def test_an_empty_new_folder_is_fine_and_nothing_is_written(self):
-        self.assertTrue(self.store.would_put(self.source).uploaded)
-        self.assertEqual(self.files(), {})
+            self.make(f"{ROOT}/inner").check_root(create=True)
 
 
 class ReportAndPinRoundSevenTests(StoreCase):

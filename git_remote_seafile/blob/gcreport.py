@@ -42,9 +42,6 @@ class Report:
     newer: "list[str]" = field(default_factory=list)                # the store's own, written by a later version
     missing: "list[str]" = field(default_factory=list)              # named by a pin, not in the store
 
-    def bytes_of(self, hexes: "list[str]") -> int:
-        return sum(self.objects[h] for h in hexes)
-
 
 def scan(store: "Store") -> Report:
     store.check_root(create=False)

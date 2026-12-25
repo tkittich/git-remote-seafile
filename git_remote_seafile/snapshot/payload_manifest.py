@@ -537,17 +537,6 @@ def _probe_fs_clock(directory: Path) -> int | None:
 _UNPROBED_WINDOW_NS = 3600 * 1_000_000_000
 
 
-def fs_clock_offset_ns(
-    source: Path,
-    *,
-    is_network: Any = _is_network_fs,
-    probe: Any = _probe_fs_clock,
-    note: Any = print,
-) -> int:
-    """Just the offset of :func:`fs_clock_probe` (for callers that need nothing else)."""
-    return int(fs_clock_probe(source, is_network=is_network, probe=probe, note=note)[0])
-
-
 def fs_clock_probe(
     source: Path,
     *,
@@ -610,7 +599,7 @@ def build_manifest(
     minutes to hash and the result is only useful as a whole.
 
     ``clock_offset_ns`` is the source filesystem's clock minus this machine's
-    (:func:`fs_clock_offset_ns`).  The racy rule compares a file's mtime with the
+    (:func:`fs_clock_probe`).  The racy rule compares a file's mtime with the
     moment it was hashed, and an mtime is written by the *filesystem's* clock, so
     the moment is recorded in that clock's domain.  ``racy_window_ns`` is how much
     older than its hash a file must be to be trusted; a file on a device other

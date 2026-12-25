@@ -238,12 +238,6 @@ class Store:
         index = _index if _index is not None else self._path_deletes()
         return [d for q in prefixes(path) for d in index.get(q, ()) if layer.key < d.key and not self._cancelled(undos, d, path)]
 
-    def applies(self, d: Rec, path: str) -> bool:
-        """Does delete record ``d`` (a path record) hide ``path``?  Not if a live undo cancelled it for a path above ``path``."""
-        if d.obj["path"] is None or not under(path, d.obj["path"]):
-            return False
-        return not self._cancelled(self._undos_by_record(), d, path)
-
     def gone_layers(self, *, keeping: bool = False) -> "dict[str, list[Rec]]":
         """Layers a live ``delete --at ID`` hides, by layer id, with every record that hides it (an undo with ``paths: "all"`` cancels one; a list-form undo of a
         layer delete is ignored: the format says a layer comes back whole or not at all, section 7 of the design)."""

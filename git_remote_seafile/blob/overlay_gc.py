@@ -703,9 +703,6 @@ def _sweep_staging(hk: "Housekeeper", out: "Outcome", out_of_time: "Callable[[],
         return
 
 
-_ALL = tuple(f"{i:02x}" for i in range(256))
-
-
 def _done_info(data: "bytes | None") -> "dict[str, Any] | None":
     try:
         info = json.loads(data.decode("utf-8")) if data else None

@@ -1936,8 +1936,6 @@ class WarningAndTipTests(_SnapshotFixture):
         (nested / "pyvenv.cfg").write_bytes(b"home = y\n")
         (nested / "Lib").mkdir()
         (nested / "Lib" / "x.py").write_bytes(b"y = 2\n")          # a virtualenv keeps its modules under Lib/lib: a .py at its root is somebody's file (round 11b, B2)
-        self.assertEqual(snap.find_virtualenvs(self.code, []), [".venv-audit", "tools/py312"])
-        self.assertEqual(snap.find_virtualenvs(self.code, [".venv-audit"]), ["tools/py312"])
         rc, out, err = self.snapshot("--dry-run", "--default-excludes")
         self.assertEqual(rc, 0, out + err)
         self.assertNotIn("Warning: the snapshot includes reproducible build output", out)
