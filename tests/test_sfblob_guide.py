@@ -73,5 +73,21 @@ class TheGuideRuns(_WithAStore):
         self.assertGreater(skipped, 0)
 
 
+class NoEscapeShowsAsText(unittest.TestCase):
+    """Walk-through 2026-12-25, find 14: a patch script wrote a backslash and an n into the guide's prose, where a reader sees them.  Every document, not only this one."""
+
+    def test_no_document_holds_a_typed_escape_outside_code(self):
+        root = GUIDE.parent
+        found = []
+        for doc in sorted([*root.glob("*.md"), *root.glob(".github/**/*.md")]):
+            fenced = False
+            for number, line in enumerate(doc.read_text(encoding="utf-8").splitlines(), 1):
+                if line.lstrip().startswith("```"):
+                    fenced = not fenced
+                elif not fenced and re.search(r"\\[nrt](?![A-Za-z])", re.sub(r"(`+).*?\1", "", line)):
+                    found.append(f"{doc.name}:{number}")
+        self.assertEqual(found, [], "a line break was written as text")
+
+
 if __name__ == "__main__":
     unittest.main()
