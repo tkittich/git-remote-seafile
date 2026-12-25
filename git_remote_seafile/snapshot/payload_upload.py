@@ -16,6 +16,7 @@ from typing import Any
 from git_remote_seafile.client import UPLOAD_RESTARTS, HashingReader, SeafileAPIError, UploadCorruptedError, UploadSourceChangedError, status_of
 
 from .. import git_util
+from ..url import with_url
 from . import common
 from . import gitrun
 from . import profile
@@ -638,7 +639,7 @@ def verify_payload_before_push(
     return named
 
 
-def list_repaired_copies(*, strict: bool = False) -> None:
+def list_repaired_copies(*, strict: bool = False, address: str = "") -> None:
     """A run that uploaded a whole copy of a large file whose listed name was damaged or gone, and has no push to list it, lists it in an
     entry of its own; otherwise a restore would still try only the damaged name and every later run would upload another copy (W13).
 
@@ -652,7 +653,7 @@ def list_repaired_copies(*, strict: bool = False) -> None:
         except Exception as exc:
             if strict:
                 raise common.SnapshotError(f"a repaired copy of a large file could not be listed ({type(exc).__name__}: {exc}); run again") from None
-            print(f"Warning: a repaired copy of a large file could not be listed ({type(exc).__name__}: {exc}); "
+            print(f"Warning: a repaired copy of a large file could not be listed ({type(exc).__name__}: {with_url(str(exc), address)}); "
                   "take a new snapshot, or run payload verify", file=sys.stderr, flush=True)
 
 
@@ -665,10 +666,10 @@ def push_options() -> "list[str]":
     return ["-o", _HANDED_OVER[0]] if _HANDED_OVER else []
 
 
-def end_of_push() -> None:
+def end_of_push(address: str = "") -> None:
     """The push is over, landed or not: the handed-over index is spent and the next run reads the repository afresh."""
     from git_remote_seafile import payload2
-    list_repaired_copies()
+    list_repaired_copies(address=address)
     _HANDED_OVER.clear()
     payload2.reset()
 

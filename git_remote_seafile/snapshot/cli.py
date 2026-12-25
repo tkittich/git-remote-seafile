@@ -10,6 +10,7 @@ import sys
 from datetime import datetime
 
 from ..report import stderr_may_close
+from ..url import with_url
 
 from . import common
 from . import gitrun
@@ -77,12 +78,14 @@ def run_command(args: argparse.Namespace) -> int:
     # Set when the push landed but a check *behind* it failed: the run exits
     # non-zero without unwinding past the remember block.
     late_failure = False
+    address = ""          # the repository, filled in where a message advises a command of the package (``url.with_url``)
 
     for flag in args.retired:          # said, never refused: a scheduled backup that still passes one must go on (a Note, so no exit 3 either)
         print(f"Note: {flag} was removed in 0.12 and does nothing: {cli_args.RETIRED_OPTIONS[flag][1]}. Take it out of the command line.", file=sys.stderr, flush=True)
 
     try:
         cli_checks.take_remembered_remote(args)
+        address = args.remote or ""
         try:
             cli_checks.validate_args(args)
         except common.SnapshotError as exc:
@@ -133,6 +136,7 @@ def run_command(args: argparse.Namespace) -> int:
         source, vault, remote, code_remote, exclude, branch = (
             cli_checks.resolve_snapshot_settings(args)
         )
+        address = remote or address
 
         # status shares the resolution ladder so it reports what the next run
         # would use, and stops before anything that writes: the vault, its
@@ -451,7 +455,7 @@ def run_command(args: argparse.Namespace) -> int:
             elif commit is None and base == remote_tip:
                 print("the remote already has this snapshot; nothing to push")
                 payload_upload.list_repaired_copies(strict=True)
-                payload_upload.end_of_push()
+                payload_upload.end_of_push(address)
                 if base and not args.dry_run:
                     remote_ops.remember_pushed_tip(git_dir, source, branch, base, remote or "")
             else:
@@ -476,7 +480,7 @@ def run_command(args: argparse.Namespace) -> int:
                         message,
                     )
                 finally:
-                    payload_upload.end_of_push()
+                    payload_upload.end_of_push(address)
                 runreport.RUN_FACTS["pushed"] = True
                 if manifest is not None or pushed:
                     try:
@@ -493,7 +497,7 @@ def run_command(args: argparse.Namespace) -> int:
                         # remember everything, and still exit non-zero.
                         # A blank line ends the warning for the ``--json`` reader: the note
                         # below was read as the rest of it.
-                        print(f"Warning: {exc}\n", file=sys.stderr, flush=True)
+                        print(f"Warning: {with_url(str(exc), address)}\n", file=sys.stderr, flush=True)
                         payload_cli.END_OF_RUN_NOTES.append(
                             "the snapshot was pushed, but a payload object it names could not "
                             "be re-verified afterwards; run payload verify and take a new "
@@ -547,7 +551,7 @@ def run_command(args: argparse.Namespace) -> int:
         return 1 if late_failure else 0
 
     except common.SnapshotError as exc:
-        print(f"Error: {exc}", file=sys.stderr)
+        print(f"Error: {with_url(str(exc), address)}", file=sys.stderr)
         return 1
 
 

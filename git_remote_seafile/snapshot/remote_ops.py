@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from . import payload_upload
+from ..url import with_url
 
 import subprocess
 import sys
@@ -212,19 +213,19 @@ def push_kept_branches(git_dir: Path, work_tree: Path, remote: str, branch: str)
                 proc = gitrun.git(git_dir, work_tree, ["push", *payload_upload.push_options(), remote, f"refs/heads/{name}:refs/heads/{name}"],
                                   cwd=work_tree, check=False, status=f"pushing {name}", live_stderr=True, stall_limit=None)
             finally:
-                payload_upload.end_of_push()
+                payload_upload.end_of_push(remote)
             if proc.returncode != 0:
                 sys.stdout.write(proc.stdout or "")
                 raise common.SnapshotError(f"git push exited {proc.returncode}")
         except common.SnapshotError as exc:
-            print(f"Warning: the set-aside branch {name} was not sent ({exc}); it is only in this vault, and the next run tries again", file=sys.stderr, flush=True)
+            print(f"Warning: the set-aside branch {name} was not sent ({with_url(str(exc), remote)}); it is only in this vault, and the next run tries again", file=sys.stderr, flush=True)
             ok = False
             continue
         gitrun.git(git_dir, work_tree, ["config", "--add", _KEPT_KEY, record], cwd=work_tree, check=False)
         try:
             payload_upload.verify_payload_after_push(work_tree, remote, manifest, pushed)
         except common.SnapshotError as exc:
-            print(f"Warning: on the set-aside branch {name}: {exc}", file=sys.stderr, flush=True)
+            print(f"Warning: on the set-aside branch {name}: {with_url(str(exc), remote)}", file=sys.stderr, flush=True)
             ok = False
     return ok
 

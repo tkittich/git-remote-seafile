@@ -2668,7 +2668,34 @@ class PayloadRetentionTests(_PayloadFixture):
         self.assertNotEqual(rc, 0)
         self.assertIn("numbered copies", out + err)
         self.assertIn("refs/heads/snapshot (1)", out + err, "the copy is named")
-        self.assertIn("git-remote-seafile upgrade <url>", out + err, "and so is a safe remedy")
+        self.assertIn(f"git-remote-seafile upgrade {self.remote}", out + err, "and so is a safe remedy")
+        self.assertNotIn("<url>", out + err)
+
+    def test_a_remedy_names_the_address_wherever_the_snapshot_tool_says_it(self):
+        """The upgrade and repair hints printed ``<url>``: the cleanup's own, and one that reaches the tool from the package."""
+        from git_remote_seafile import lists2, repolog
+        self.assertEqual(self.snapshot()[0], 0)
+        repair = f"git-remote-seafile repair {self.remote}"
+        with unittest.mock.patch.object(lists2, "read_seen", side_effect=ValueError("torn")):
+            rc, out, err = self.gc("--payload-delete")
+            self.assertNotEqual(rc, 0)
+            self.assertIn(repair, out + err)
+            self.assertNotIn("<url>", out + err)
+        with unittest.mock.patch.object(repolog, "writer_head", return_value=None):
+            rc, out, err = self.gc("--payload-delete")
+        self.assertIn(f"git-remote-seafile upgrade {self.remote}", out + err)
+        with unittest.mock.patch.object(repolog, "read_head", side_effect=repolog.LogError("run 'git-remote-seafile doctor <url>'")):
+            rc, out, err = self.run_tool("payload", "verify", "--remote", self.remote)
+        self.assertNotEqual(rc, 0)
+        self.assertIn(f"git-remote-seafile doctor {self.remote}", out + err)
+
+    def test_the_weekly_report_that_is_skipped_names_the_address(self):
+        said = io.StringIO()
+        with unittest.mock.patch.object(snap.payload_gc_run, "payload_gc", side_effect=snap.SnapshotError("run 'git-remote-seafile upgrade <url>'")), \
+                unittest.mock.patch.object(snap.run_settings, "_read_config_key", return_value="1"), \
+                unittest.mock.patch.object(snap.gitrun, "_run"), contextlib.redirect_stdout(said):
+            snap.payload_cli.maybe_report_payload_gc(self.case, self.case, self.remote)
+        self.assertIn(f"git-remote-seafile upgrade {self.remote}", said.getvalue())
 
     def test_gc_refuses_a_history_it_cannot_read(self):
         self.assertEqual(self.snapshot()[0], 0)

@@ -7,6 +7,7 @@ import time
 from typing import Any, Callable
 
 from ..report import CommandReport
+from ..url import with_url
 from . import payload_guards
 
 
@@ -101,7 +102,7 @@ def run_reported(
             if warnings and args.exit_warnings:          # the process exits with what the document says
                 raise SystemExit(EXIT_WARNINGS) from None
             raise
-        sys.stderr.write(f"Error: {type(exc).__name__}: {exc}\n")
+        sys.stderr.write(f"Error: {type(exc).__name__}: {with_url(str(exc), getattr(args, 'remote', None) or '')}\n")
         sys.stderr.flush()
         # SIGTERM unwinds as a SystemExit with 128 + the signal number: the document must not say 1 while the process exits 143.
         rc = exc.code if isinstance(exc.code, int) else EXIT_FAILED
@@ -110,7 +111,7 @@ def run_reported(
         # run_command catches SnapshotError; anything else (an OSError from a raw file operation, a GitError that escaped a wrapper)
         # would leave the same document-less traceback.  Reported, then re-raised: an unexpected exception is a bug, and hiding it
         # behind status "failed" would hide the traceback from the person who can fix it.
-        sys.stderr.write(f"Error: {type(exc).__name__}: {exc}\n")
+        sys.stderr.write(f"Error: {type(exc).__name__}: {with_url(str(exc), getattr(args, 'remote', None) or '')}\n")
         sys.stderr.flush()
         rc = EXIT_FAILED
         raise

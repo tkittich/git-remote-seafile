@@ -8,6 +8,7 @@ import time
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
+from ..url import with_url
 from . import common
 from . import gitrun
 from . import vault_store
@@ -665,7 +666,7 @@ def maybe_report_payload_gc(
     try:
         payload_gc_run.payload_gc(remote, vault, delete=False, from_vault=True)
     except Exception as exc:  # a report must never cost the run that already pushed
-        print(f"payload report skipped: {exc}", flush=True)
+        print(f"payload report skipped: {with_url(str(exc), remote)}", flush=True)
         return False
     gitrun._run(
         ["git", "--git-dir", str(git_dir), "config", _REPORT_KEY, f"{current:.0f}"],
